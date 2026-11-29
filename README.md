@@ -256,9 +256,9 @@ The current status of every workstream and gate is in the [roadmap's status sect
 
 Acceptance is based on evidence, not dates, so the roadmap has no release dates.
 
-- **Next: complete the Edit Studio.** The remaining Edit Studio work above, released only when it meets its acceptance tests and produces publishable results.
-- **Then: the Create Studio.** Topic or script to a voiced, illustrated, animated video, with local text-to-speech, consistent characters and scene-by-scene regeneration. It shares the same production model and renderer.
-- **Carousels.** Current carousel work is fixes and hardening (open issues such as [#196](https://github.com/mk-global/creatorbrio/issues/196), [#197](https://github.com/mk-global/creatorbrio/issues/197) and [#198](https://github.com/mk-global/creatorbrio/issues/198)). New carousel capabilities are not yet planned in issues.
+- **Next: autonomous video production.** A complete, editable documentary or short from one instruction, with grounded research, narration through ElevenLabs or a local engine, archival media with recorded rights, and targeted corrections that redo only the affected work. The plan and its six tracked steps are in the [architecture](docs/research/video-studio/autonomous-video-production.md) ([#272](https://github.com/mk-global/creatorbrio/issues/272)); nothing of it is built yet.
+- **Then: the Edit Studio and the rest of the Create Studio.** The remaining Edit Studio work above, and topic or script to a voiced, illustrated, animated video with consistent characters, each released only when it meets its acceptance tests and produces publishable results. Both share the same production model and renderer.
+- **Carousels.** Topic research ([#252](https://github.com/mk-global/creatorbrio/issues/252)-[#256](https://github.com/mk-global/creatorbrio/issues/256)) and export hardening have shipped; further carousel capabilities follow the [product roadmap](https://github.com/mk-global/creatorbrio/issues/258).
 - **Out of scope for now.** A hosted or paid version is a possible later direction that the roadmap deliberately does not plan.
 
 The full plan, with its workstreams, qualification gates and the 113 product requirements behind it, is in [docs/roadmap/video-studio/](docs/roadmap/video-studio/README.md).

@@ -26,7 +26,7 @@ The measure of success is an excellent, complete, editable video from one instru
 |---|---|
 | **ACCEPTED** | A founder decision, recorded in the [decision register](../../roadmap/content-platform/DECISION-REGISTER.md) |
 | **ENGINEERING DECISION** | Decided under #272 on the evidence cited, within accepted constraints; changes need new evidence and a recorded reason |
-| **SPEC AMENDMENT** | Changes the approved Video Studio specification, accepted with the #272 plan; listed in [section 13](#13-deviations-from-the-approved-specification) |
+| **SPEC AMENDMENT** | Changes the approved Video Studio specification; [section 13](#13-deviations-from-the-approved-specification) lists each one and whether the founder accepted it with the #272 plan or it is an engineering decision under #272 |
 | **ASSUMPTION** | Unproven; each has a named test and the prompt that runs it ([E9 section 9](evidence/e9-autonomous-production-research.md#9-unknowns-and-testable-assumptions)) |
 
 The approved specification remains the product contract except where section 13 names a deviation.
@@ -114,7 +114,9 @@ The step ledger is a cache and audit record that tells the controller what is al
 - Its records sit beside the production's store directory, outside the journal, written with the store's atomic-write discipline.
 - Compute that is slow or failure-prone runs as durable jobs in the existing pattern: one lane each for narration, connectors and rendering, with locks, attempts and recovery, never inside a request (AD-09).
 - One algorithm serves both run modes, **reconcile**: compute the fingerprint of every step for the current document revision, reuse each step whose fingerprint matches a succeeded record with verified outputs, and run the rest in dependency order.
-  - A full production is a reconcile from an empty ledger.
+  - A regeneration step runs only when its output is absent, or when its own record shows the output was derived from inputs that have since changed.
+  - Content present in the document with no matching record, because a person wrote it or the ledger was lost, is treated as input: it is verified, never regenerated.
+  - A full production is a reconcile of a document that does not yet hold the outputs.
   - A revision is a reconcile after new change sets.
 - **Concurrency:** at most two model calls at once by default (configurable from one to three), one render at a time (the existing render lane), and narration requests sequential within a chapter so request stitching holds.
 - **Checkpoints:** every completed step is a checkpoint, and every stage boundary closes its agent run and adds an automatic label, so a person can undo or restore any stage.
@@ -186,10 +188,11 @@ It is used only in process by the controller, has no HTTP credential, and can do
 | Action | Today | In an autonomous run |
 |---|---|---|
 | Create a production | Person | Person: the instruction is the person's request |
-| Begin, keep and label its own stage runs | Person | production-service, for runs it started; labels are prefixed `auto:` |
+| Begin, keep and label its own stage runs | Person | production-service, for runs it started; labels are prefixed `auto:` (ENGINEERING DECISION) |
 | Commit validated role proposals | Agent run token | production-service, attributed to the role and run |
 | `setStage` | Person only | production-service, only when the stage's exit policy passes, recorded as an **automatic advance** |
-| Advance scenes through production states | Person for `approved` and `final` | production-service moves scenes to `producing` and `realized` under the autopilot policy with an automatic-advance record; `approved`, `final`, `rejected` and `locked` stay person-only |
+| Advance scenes through production states | Person for `approved` and `final` | production-service moves scenes to `producing` and `realized` under the autopilot policy with an automatic-advance record (ENGINEERING DECISION); `approved`, `final`, `rejected` and `locked` stay person-only |
+| Approve the script | Person only | Person only; under autopilot the script advances by an automatic advance and keeps its `draft` status |
 | `setSceneRealization` | Person only | production-service, after deterministic materialization |
 | Register generated or sourced media | Impossible | production-service, into a managed area of the data folder separate from person imports, with typed provenance |
 | Request preview and render | Person | production-service, for its runs; downloads stay person-only |
@@ -230,14 +233,15 @@ It is used only in process by the controller, has no HTTP credential, and can do
   - its kind and unit;
   - the canonical JSON of the document slices it reads;
   - the output digests of the upstream steps it consumes;
-  - the output-affecting parameters: format profile, style bible, voice and engine for narration, rubric version for reviews.
-- Prompt and model versions are recorded on every step but are not part of the fingerprint.
+  - the output-affecting parameters: format profile, style bible, voice and engine for narration, capability versions for renders, rubric and validator versions for reviews.
+- Prompt and model versions are recorded on every step but are not part of the fingerprint (ENGINEERING DECISION).
   Otherwise any instruction tweak or model change would discard all completed work.
   A person can force a stage to re-run when they want new model output.
 - **Rubric versions are part of every review fingerprint**, so changing the acceptance criteria re-verifies.
 - A step is reused only when a succeeded record has the same fingerprint and every output it names still exists with the recorded digest.
 - Downstream invalidation follows automatically, because a regenerated upstream output has a new digest, which changes every consumer's fingerprint.
-- The ledger is never authoritative for editorial state: if it is lost, every step recomputes and nothing wrong can be produced.
+- Records are kept per fingerprint, not only the latest, so after an undo or an `auto:` label restore the earlier artifacts and review evidence match again instead of being redone.
+- The ledger is never authoritative for editorial state: if it is lost, existing content is re-verified rather than regenerated (section 5.2), and nothing wrong can be produced.
 
 ### 7.3 Selective regeneration and selective verification
 
@@ -260,6 +264,8 @@ It is used only in process by the controller, has no HTTP credential, and can do
   - Their change triggers verification of what they touched and regeneration of what is derived from them.
   - Example: a hand-edited script line regenerates that line's narration.
   - They are never regenerated themselves unless the person explicitly asks.
+- Realization fingerprints and the `diverged` flag are **scene-relative** (ENGINEERING DECISION): they cover a scene's own clips relative to the scene's start, not its absolute timeline position.
+  A timing ripple from an earlier change therefore moves later scenes without marking them hand-edited or invalidating their review evidence; the schema already stores both fields, and nothing computes them yet, so #278 defines and tests this.
 
 ### 7.5 Turning a correction into targets
 
@@ -426,6 +432,8 @@ The estimate rests on delivery history: one founder prompt has reliably shipped 
 Examples are Campaign A's media registry, renderer and Studio page in about a day; the WS1 core in five pull requests over about a day and a half; and the research batch in three pull requests in about ten hours.
 The slice needs roughly twenty-five such pieces.
 
+All five outcome tickets are admitted under FD-N, validated with the canonical ticket policy, and not started; Prompt 2 starts only on the founder's instruction.
+
 | Prompt | Outcome ticket | Outcome | Reuses (partial delivery; these stay open for remaining scope) | Founder-side prerequisites |
 |---|---|---|---|---|
 | 1 | [#272](https://github.com/mk-global/creatorbrio/issues/272) | This architecture, decisions and tracked scope | #258, #264, #265 | |
@@ -471,15 +479,15 @@ If prompt 3 overruns, its local narration adapter moves to prompt 5; it is never
 
 ## 13. Deviations from the approved specification
 
-| Specification | Deviation | Reason |
-|---|---|---|
-| Autopilot still asks a person to approve at storyboard, picture lock and delivery (07 §8, 04 §3) | Stages and scene production advance by recorded automatic advances under policy; delivery acceptance is the only human approval | FD-R: no routine intermediate input; FD-H: an automatic advance is never an approval |
-| Actors are person and agent (07 §6, Production API) | A third, narrower in-process actor, `production-service` | Section 6 |
-| Storyboard has no chapters (04 §2) | Additive chapter grouping of scenes and script sections | Long-form structure, parallel chapter work, chapter-level invalidation |
-| Narration is local (AT-B3; 08) | Pluggable: ElevenLabs or a local engine; AT-B3 stays satisfiable through the local adapter | FD-P |
-| Provider-agnostic agents across runtimes (AT-X4) | CLI runtime only in this slice; others in phase two | FD-O |
-| Edit agent over MCP tools (07 §7) | Schema-bound scoped proposals; no MCP surface in this slice | Simpler to validate and scope; the tool loop stays future work |
-| Create Studio gates G4 and G6 precede the workflow | Neither is on this slice's critical path; this slice claims no Create Studio release | A documentary needs no characters; narration is pluggable |
+| Specification | Deviation | Status | Reason |
+|---|---|---|---|
+| Autopilot still asks a person to approve at storyboard, picture lock and delivery (07 §8, 04 §3) | Stages and scene production advance by recorded automatic advances under policy; delivery acceptance is the only human approval | Accepted with the plan (FD-R) | FD-R: no routine intermediate input; FD-H: an automatic advance is never an approval |
+| Actors are person and agent (07 §6, Production API) | A third, narrower in-process actor, `production-service` | Accepted with the plan; keeping and labelling its own runs and scene production states are engineering decisions | Section 6 |
+| Storyboard has no chapters (04 §2) | Additive chapter grouping of scenes and script sections | Accepted with the plan | Long-form structure, parallel chapter work, chapter-level invalidation |
+| Narration is local (AT-B3; 08) | Pluggable: ElevenLabs or a local engine; AT-B3 stays satisfiable through the local adapter | ACCEPTED (FD-P) | FD-P |
+| Provider-agnostic agents across runtimes (AT-X4) | CLI runtime only in this slice; others in phase two | ACCEPTED (FD-O) | FD-O |
+| Edit agent over MCP tools (07 §7) | Schema-bound scoped proposals; no MCP surface in this slice | Engineering decision (the plan had a tool-using edit agent) | Simpler to validate and scope; the tool loop stays future work |
+| Create Studio gates G4 and G6 precede the workflow | Neither is on this slice's critical path; this slice claims no Create Studio release | Accepted with the plan | A documentary needs no characters; narration is pluggable |
 
 ## 14. Product acceptance contract
 
