@@ -13,6 +13,8 @@ The recommendation is based on source-code study of the open-source ecosystem an
 
 > **Product specification:** the complete product contract for both workflows (footage to video, and script to animated video) is in [`spec/`](spec/README.md) ([#66](https://github.com/mk-global/creatorbrio/issues/66)). It builds on this research and governs where they differ; the differences are listed in [spec/09](spec/09-differences-from-pr64.md).
 
+> **Autonomous production:** the architecture for producing a complete video from one instruction is in [`autonomous-video-production.md`](autonomous-video-production.md) ([#272](https://github.com/mk-global/creatorbrio/issues/272)).
+
 ## The recommendation in one paragraph
 
 CreatorBrio should own the edit model, the editing operations, the Claude controller, the creative-capability library and the Studio UI.
@@ -51,6 +53,7 @@ The working notes behind the documents above, with commit-pinned permalinks:
 | [E6 · Recent discovery](evidence/e6-recent-discovery.md) | 34 projects released or substantially changed in the last 90 days, with verified dates |
 | [E7 · OpenMontage, character animation, local image models](evidence/e7-openmontage-animation.md) | Added for the product specification (#66) |
 | [E8 · Local TTS, sourcing API terms, AI provider terms](evidence/e8-tts-sourcing-providers.md) | Added for the product specification (#66) |
+| [E9 · Autonomous production: agents, evaluation, narration, sourcing](evidence/e9-autonomous-production-research.md) | Added for the autonomous video production architecture (#272), 2026-11-30 |
 
 ## Evidence conventions
 

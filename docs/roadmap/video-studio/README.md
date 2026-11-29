@@ -4,12 +4,16 @@
 
 ## Current status
 
-Status as of 2026-11-08, from merged pull requests and open issues.
+Status as of 2026-11-30, from merged pull requests and open issues.
+No Video Studio capability has merged since 2026-11-08; the Studio page moved into the Design C app shell ([#175](https://github.com/mk-global/creatorbrio/issues/175)).
 A workstream is delivered only when its issue's acceptance criteria are met; every workstream and gate issue below is still open.
 
 **What a person can do today:** edit an Instagram Reel by hand on the Studio page (`/studio`): pair a browser, import media by path, preview with sound, move, trim, split and delete clips, add titles, lower thirds and typed captions, undo and redo, and export an MP4 checked against the Instagram Reel profile.
 It has been verified with synthetic media only; creative acceptance on real footage is pending.
 No AI-assisted video editing exists yet: the Production API has an authority for agent runs, but nothing uses it.
+
+**Autonomous production.** The [autonomous video production architecture](../../research/video-studio/autonomous-video-production.md) ([#272](https://github.com/mk-global/creatorbrio/issues/272)) plans a one-instruction topic-to-video slice of Create Studio in six founder prompts, tracked by [#278](https://github.com/mk-global/creatorbrio/issues/278), [#274](https://github.com/mk-global/creatorbrio/issues/274), [#275](https://github.com/mk-global/creatorbrio/issues/275), [#276](https://github.com/mk-global/creatorbrio/issues/276) and [#277](https://github.com/mk-global/creatorbrio/issues/277).
+By founder decision FD-N it runs ahead of the sequence below; its deviations from this roadmap and the specification are listed in that document's section 13.
 
 | Item | Merged so far | Remaining |
 |---|---|---|
@@ -161,6 +165,7 @@ Each gate must record PASS / CONDITIONAL / FAIL, reproducible evidence, actual h
 - Wikimedia Commons/Openverse can be offered by default; Freesound, Internet Archive, Pexels/Pixabay and provider APIs are optional/opt-in subject to actual terms and access.
 - Noncommercial AI models are not part of the default redistributable product; optional personal-only workflows require a separate decision and clear UI.
 - Voice cloning is **off by default**, enabled only for permitted models with explicit, recorded voice-owner consent.
+- Narration is pluggable (founder decision FD-P, 2026-11-30): ElevenLabs with the person's own key, or a local engine; no engine is mandatory, and the local engine's quality gate G4 is off the autonomous slice's critical path ([architecture](../../research/video-studio/autonomous-video-production.md#9-narration)).
 - Existing local image-generation service remains usable by the founder; public distribution requires a commercially permitted reference model and a public integration contract, checked in #106 and G9.
 - Future hosted/paid usage will use an authorized commercial provider arrangement. **Do not route customers through any individual's Claude subscription.** Obtain contractual/legal confirmation before launch, not before implementing a provider-neutral interface.
 - Aim for a 60-second 1080×1920 render in under five minutes on the M5 Max, conditional up to ten minutes with excellent quality; confirm in G1.
