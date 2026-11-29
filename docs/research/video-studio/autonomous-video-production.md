@@ -122,17 +122,23 @@ The step ledger is a cache and audit record that tells the controller what is al
 - **Concurrency:** at most two model calls at once by default (configurable from one to three), one render at a time (the existing render lane), and narration requests sequential within a chapter so request stitching holds.
 - **Checkpoints:** every completed step is a checkpoint.
   - The controller opens one short agent run per step commit, not one per stage, and keeps it as soon as the commit lands (ENGINEERING DECISION).
-  - While a run is open the engine accepts only that run's change sets, so a person's edit that arrives while a step's commit is open waits for that commit, or the person stops the run.
+  - While a run is open the engine accepts only that run's change sets, so a person's edit that arrives while a step's commit is open is refused with `run_in_progress` and must be retried a moment later, or the person stops the run.
   - A person's edit between steps is accepted and simply triggers a reconcile.
   - A step whose commit is refused as stale is re-evaluated by the next reconcile against the new revision.
-  - Every stage boundary adds an automatic label named `auto-<stage>`.
+  - Every stage boundary adds an automatic label named `auto-<stage>-<n>`, numbered because a revision can pass through a stage again and labelling an existing name replaces it.
+  - Every reconcile ends by labelling the revision it produced (`auto-rev-<n>`), so each settled state of the production has a name.
   - Label names allow only letters, digits, `-` and `_` (at most 64 characters), so the prefix uses a hyphen.
   - A person can restore any stage by restoring its label.
   - "Discard a stage" therefore means restoring that label, which only a person can do.
+- **Undo:** each step commit is its own kept run, so the store's step-by-step undo would remove only the latest automated step, and the next reconcile would put it back.
+  - While a production is autonomous, the person's Undo therefore restores the label of the previous settled revision: one hand edit or one correction, together with the reconcile it caused, is undone as one unit (ENGINEERING DECISION).
+  - The restored state was itself a completed reconcile, so its outputs are present and its ledger records match; reconcile reuses everything and re-applies nothing.
+  - Restoring a label also reverts any later person edits, and the Studio says so before it acts.
+  - #278 adds this behaviour and a test that undoing a hand edit after a reconcile returns the pre-edit content and stays there.
 - **Cancel:** stops new steps, lets a running model call end at its own time limit, cancels jobs, and leaves the ledger consistent.
 - **Resume:** after a restart, steps recorded as running are re-evaluated; their outputs are reused only when present and digest-verified.
   - Today the store refuses every change with `recovery_required` until a person calls `resolveInterruptedRun` with `keep`, `discard` or `resume` ([store document](../../architecture/video-production-store.md#agent-runs-across-a-restart)).
-  - production-service may resolve an interrupted run that it started with `resume`, and with `keep` when the run's change sets already form a complete step (ENGINEERING DECISION).
+  - production-service may resolve an interrupted run that it started with `resume`, and with `keep` when the run's change sets already form a complete step, and only when the store reports the owning process is no longer alive; when that is unknown, the person decides (ENGINEERING DECISION).
   - `discard` stays person-only, and so does any run that production-service did not start.
   - #278 amends the store document in the same change.
 
@@ -227,9 +233,14 @@ Giving the controller the person's authority would let any defect act as the per
 Instead, a narrow `production-service` actor is added (SPEC AMENDMENT).
 It is used only in process by the controller, has no HTTP credential, and can do exactly what this table grants.
 
-It is implemented by narrowing the change-set engine's existing, unused `system` actor to exactly this matrix, not by adding a fourth actor.
-Today `system` is broader than the matrix: it may remove media, set the stage and record scene realization ([section 3](#3-what-exists-today)).
-#278 narrows it and tests that it is refused `removeMedia`, every person-only scene status, script approval, undo, redo and discarding a run.
+It is enforced at two layers, and #278 tests both.
+
+- **Change sets:** the change-set engine's existing, unused `system` actor is narrowed to exactly this matrix, not joined by a fourth actor.
+  Today `system` is broader than the matrix: it may remove media, set the stage and record scene realization ([section 3](#3-what-exists-today)), and it skips two guards that bind agents, the run requirement and the protected-scene guard.
+  Narrowed, it is refused `removeMedia`, every person-only scene status and script approval, must name its open run, and is subject to the protected-scene guard exactly like an agent, so a model proposal committed by the service is never less constrained than the same proposal sent by an agent.
+- **Store calls:** undo, redo, label restore, recovery and discard are store and history functions that take no actor, so the engine cannot refuse them.
+  production-service is therefore an in-process object that exposes only the calls the matrix grants: begin and keep its own runs, add `auto-` labels, apply change sets as `system` within its run, and resolve its own interrupted runs as above.
+  Undo, redo, label restore, recovery and discard are not reachable through it.
 
 | Action | Today | In an autonomous run |
 |---|---|---|
@@ -238,7 +249,7 @@ Today `system` is broader than the matrix: it may remove media, set the stage an
 | Resolve an interrupted run | Person only: the store refuses changes with `recovery_required` until a person chooses `keep`, `discard` or `resume` | production-service may resolve a run it started with `resume`, and with `keep` when the run's change sets already form a complete step; `discard` stays person-only, and a run it did not start is the person's to resolve (ENGINEERING DECISION) |
 | Commit validated role proposals | Agent run token | production-service; `Provenance` carries only the actor, the change set id and a reason, so the run is recorded in the agent-run record and the role and task in the step ledger |
 | `setStage` | Person only | production-service, only when the stage's exit policy passes, recorded as an **automatic advance** |
-| Advance scenes through production states | Person for `approved`, `final`, `locked`, `rejected` and `changes_requested` (`changes/engine.ts`) | production-service moves scenes to `producing` and `realized` under the autopilot policy with an automatic-advance record (ENGINEERING DECISION); `approved`, `final`, `rejected`, `locked` and `changes_requested` stay person-only |
+| Advance scenes through production states | Person for `approved`, `final`, `locked`, `rejected` and `changes_requested` (`changes/engine.ts`) | production-service moves scenes from `proposed` to `producing`, and on to `realized` or `blocked`, under the autopilot policy with an automatic-advance record (ENGINEERING DECISION); today's lifecycle reaches `producing` only through the person-only `approved` status, and editing a scene returns it to `proposed`, so #278 adds this autopilot transition, available only to production-service; `approved`, `final`, `rejected`, `locked` and `changes_requested` stay person-only |
 | Approve the script | Person only | Person only; under autopilot the script advances by an automatic advance and keeps its `draft` status |
 | `setSceneRealization` | Person only | production-service, after deterministic materialization |
 | Register generated or sourced media | Not possible for CreatorBrio-produced files (a person can import a file from outside the data folder) | production-service, into a managed area of the data folder separate from person imports, with typed provenance |
@@ -323,9 +334,10 @@ Today `system` is broader than the matrix: it may remove media, set the stage an
 1. The person writes corrections, optionally anchored to a time in the video, a scene or a package field.
 2. The story director's revision-planner task returns typed targets: claim, script line or section, scene, asset slot, music cue or package field, each with an instruction.
 3. The server checks every target exists and shows the declared targets before anything changes (AT-X1).
-4. The right role proposes the edit for each target; the server commits it in a run scoped to that target, and the extended scope guards (#278, [section 5.4](#54-proposals-and-change-sets)) refuse anything outside the targets.
-5. Reconcile runs, after labelling the revision it started from (`auto-before-<n>`).
-6. The person can undo the revision as one unit by restoring that label.
+4. Before the first target edit is committed, the server labels the current revision (`auto-before-<n>`).
+5. The right role proposes the edit for each target; the server commits it in a run scoped to that target, and the extended scope guards (#278, [section 5.4](#54-proposals-and-change-sets)) refuse anything outside the targets.
+6. Reconcile runs.
+7. The person can undo the whole correction as one unit by restoring the `auto-before-<n>` label; this also reverts any person edits made since, and the Studio says so before it acts.
 
 ### 7.6 Impact by artifact type
 
@@ -455,7 +467,7 @@ The judged parts are the critic's rubric and, for the prototype, the founder's j
   - retrieval time;
   - raw rights metadata;
   - for generated media, the generator, model, plan and input hash.
-- The licence policy follows the roadmap's defaults: public domain, CC0 and CC BY allowed; CC BY-SA review only; non-commercial and no-derivatives excluded from commercial productions.
+- The licence policy is spec 07 section 4.2, unchanged, by usage intent: in a commercial production public domain, CC0 and CC BY are allowed, CC BY-SA needs review and non-commercial is blocked; no-derivatives is blocked in every production once the asset is cropped or composited, which camera motion does; a personal production allows non-commercial with a label and CC BY-SA with its share-alike notice.
 - **NASA:** imagery is public domain in the United States, but insignia, implied endorsement and identifiable people carry limits, and its API has no rights field.
   - Candidates showing insignia, or crediting a third party, get review flags.
   - Candidates showing a real, identifiable person follow [spec 07 §4.2](spec/07-data-models-and-interfaces.md#42-rights-policy) unchanged.
@@ -560,7 +572,7 @@ Anything beyond that is a founder decision.
 | Storyboard has no chapters (04 §2) | Additive chapter grouping of scenes and script sections | Engineering decision within the approved plan | Long-form structure, parallel chapter work, chapter-level invalidation |
 | Narration is local (AT-B3; 08) | Pluggable: ElevenLabs or a local engine; AT-B3 stays satisfiable through the local adapter | ACCEPTED (FD-P) | FD-P |
 | Provider-agnostic agents across runtimes (AT-X4) | CLI runtime only in this slice; others in phase two | ACCEPTED (FD-O) | FD-O |
-| Spec 08 §4 and AD-13: unattended steps use API keys | Person-started local production runs use the person's own CLI even though their steps run unsupervised; scheduled, background-triggered and hosted runs still need API keys | ACCEPTED (FD-O) | Founder decision 2026-11-30 |
+| AD-13 and the content platform RFC ("unattended and hosted steps use API keys"); spec 08 §4 requires runs to be user-initiated | Person-started local production runs use the person's own CLI even though their steps run unsupervised; scheduled, background-triggered and hosted runs still need API keys | ACCEPTED (FD-O) | Founder decision 2026-11-30 |
 | Edit agent over MCP tools (07 §7) | Schema-bound scoped proposals; no MCP surface in this slice | Engineering decision (the plan had a tool-using edit agent) | Simpler to validate and scope; the tool loop stays future work |
 | Create Studio gates G4 and G6 precede the workflow | Neither is on this slice's critical path; this slice claims no Create Studio release | Engineering decision within the approved plan | A documentary needs no characters; narration is pluggable |
 
@@ -570,7 +582,7 @@ The slice is accepted when prompt 6 records all of the following on the founder'
 
 | Criterion | Measure |
 |---|---|
-| One instruction, no routine input | Documentary and short each produced from one instruction; interventions counted, and only genuine blockers allowed |
+| One instruction, no routine input | Documentary and short each produced from one instruction; interventions counted, and only genuine blockers allowed; rights decisions the usage intent requires (for example crew imagery under personal intent) are asked once, batched before the final render, and counted |
 | Duration | 12-15 minutes for the documentary; within the short profile's limit for the short |
 | Factual grounding | Every factual narration line cites at least one claim assessed as supported; no unresolved material factual finding |
 | Technical correctness | Deterministic QA passes: no unintended black or frozen segments, loudness and true peak at the profile's targets, A/V offset within one frame, captions matching narration, re-transcription matching the script |
