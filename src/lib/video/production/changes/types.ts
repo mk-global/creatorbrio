@@ -41,6 +41,7 @@ import type {
 } from "@/types/production";
 import type { BriefItem, BriefValue } from "@/types/creative-brief";
 import type { AdmissionIssue } from "../primitives";
+import type { ScopeTarget } from "./targets";
 
 export type Actor = "user" | "agent" | "system";
 
@@ -149,8 +150,12 @@ export interface ChangeSet {
   /** The agent run this change belongs to; required for agent changes. */
   runId?: string;
   summary: string;
-  /** When present, nothing outside these scenes' footprint may change (spec 04 §7). */
-  scope?: { sceneIds: string[] };
+  /**
+   * When present, nothing outside these targets' footprint may change (spec 04
+   * §7). `sceneIds` is the older form of scene targets; at least one target is
+   * required.
+   */
+  scope?: { sceneIds?: string[]; targets?: ScopeTarget[] };
   ops: ProductionOp[];
 }
 

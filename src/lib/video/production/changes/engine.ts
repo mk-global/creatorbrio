@@ -24,13 +24,15 @@ import type { InvariantContext } from "../invariants";
 import type { AdmissionIssue } from "../primitives";
 import { applyOp, OpFailure, type ApplyState } from "./apply";
 import { checkProtectedScenes, checkScope } from "./scope";
+import { namedScenes, scopeTargets, targetKey, type ScopeTarget } from "./targets";
 import type { Actor, ChangeIssue, ChangeSet, ChangeSetResult, ProductionOp } from "./types";
 import { validateChangeSet } from "./validate";
 
 /** An agent run in progress: only its own change sets may be applied until it ends. */
 export interface OpenRun {
   runId: string;
-  scope: string[] | null;
+  /** What the run may change, or null for anything its actor may change. */
+  scope: ScopeTarget[] | null;
 }
 
 export interface ApplyOptions extends InvariantContext {
@@ -99,13 +101,13 @@ export function applyChangeSet(production: Production, input: unknown, options: 
   const actor = actorIssues(cs.ops, cs.by);
   if (actor.length > 0) return { status: "rejected", stage: "operations", issues: actor };
 
-  let scope: Set<string> | null = cs.scope ? new Set(cs.scope.sceneIds) : null;
+  let scope: ScopeTarget[] | null = scopeTargets(cs.scope);
   if (run?.scope) {
-    const runScope = new Set(run.scope);
-    if (scope && [...scope].some((id) => !runScope.has(id))) {
+    const runScope = new Set(run.scope.map(targetKey));
+    if (scope && scope.some((t) => !runScope.has(targetKey(t)))) {
       return { status: "rejected", stage: "scope", issues: [{ opIndex: null, path: "scope", code: "out_of_scope", message: "a change may narrow its run's scope, not widen it" }] };
     }
-    scope ??= runScope;
+    scope ??= run.scope;
   }
 
   const state: ApplyState = { draft: JSON.parse(JSON.stringify(production)) as Production, changeSet: cs, revision: production.revision + 1 };
@@ -118,7 +120,7 @@ export function applyChangeSet(production: Production, input: unknown, options: 
     }
   }
 
-  const guard = [...checkProtectedScenes(production, state.draft, cs.by, scope), ...(scope ? checkScope(production, state.draft, scope) : [])];
+  const guard = [...checkProtectedScenes(production, state.draft, cs.by, scope && namedScenes(scope)), ...(scope ? checkScope(production, state.draft, scope) : [])];
   if (guard.length > 0) return { status: "rejected", stage: "scope", issues: guard };
 
   const committed = commit(state.draft, production, cs.at, options);

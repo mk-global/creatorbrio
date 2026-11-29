@@ -26,6 +26,7 @@ import {
   type Rec,
 } from "../primitives";
 import { LIMITS } from "../limits";
+import { checkTarget, MAX_SCOPE_TARGETS } from "./targets";
 import type { ChangeIssue, ChangeIssueCode, ChangeSet, OpName } from "./types";
 
 /** The most operations one change set may carry. */
@@ -163,8 +164,13 @@ export function validateChangeSet(input: unknown): { ok: true; changeSet: Change
   if (o.runId !== undefined) id(envelope, o.runId, "runId");
   text(envelope, o.summary, "summary", LIMITS.text.reason);
   if (o.scope !== undefined) {
-    const s = shape(envelope, o.scope, "scope", ["sceneIds"]);
-    if (s) idList(envelope, s.sceneIds, "scope.sceneIds");
+    const s = shape(envelope, o.scope, "scope", [], ["sceneIds", "targets"]);
+    if (s) {
+      if (s.sceneIds !== undefined) idList(envelope, s.sceneIds, "scope.sceneIds");
+      if (s.targets !== undefined) array(envelope, s.targets, "scope.targets", MAX_SCOPE_TARGETS)?.forEach((t, i) => checkTarget(envelope, t, at("scope.targets", i)));
+      const count = (Array.isArray(s.sceneIds) ? s.sceneIds.length : 0) + (Array.isArray(s.targets) ? s.targets.length : 0);
+      if (count === 0) envelope.add("scope", "invalid_value", "a scope names at least one target");
+    }
   }
   const ops = array(envelope, o.ops, "ops", MAX_OPS_PER_CHANGE_SET);
   if (ops && ops.length === 0) envelope.add("ops", "invalid_value", "a change set needs at least one operation");

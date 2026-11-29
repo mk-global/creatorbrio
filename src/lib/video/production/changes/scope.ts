@@ -7,15 +7,19 @@
  * - A locked scene's content never changes.
  * - An agent changes a scene that a person approved (approved, producing,
  *   realized or final) only when the change set names that scene in its scope.
- * - A change set with a scope changes nothing outside the named scenes'
- *   footprint: their scene records, the clips they own and the script lines
- *   only they use. The one exception is a single ripple: clips of other scenes
- *   that start after some point may all shift by the same number of frames,
- *   which is what shortening or lengthening a targeted scene does downstream.
- *   Media may be added, but no listed media may change or disappear.
+ * - A change set with a scope changes nothing outside its targets' footprint
+ *   (`targets.ts`). A scene's footprint is its scene record, the clips it owns
+ *   and the script lines only it uses; a claim, script section or line is that
+ *   entity; an asset slot or music cue is that part of its scene; a package
+ *   field is that field of its deliverable. The one exception is a single
+ *   ripple: clips of other scenes that start after some point may all shift by
+ *   the same number of frames, which is what shortening or lengthening a
+ *   targeted scene does downstream. Media may be added, but no listed media
+ *   may change or disappear.
  */
 
 import type { Clip, Production, Scene, SceneStatus, ScriptLine } from "@/types/production";
+import type { ScopeTarget } from "./targets";
 import type { Actor, ChangeIssue } from "./types";
 
 const PROTECTED: readonly SceneStatus[] = ["approved", "producing", "realized", "final"];
@@ -47,7 +51,11 @@ function footprint(doc: Production, sceneId: string): string | null {
   return JSON.stringify({ scene: sceneContent, clips, lines });
 }
 
-export function checkProtectedScenes(before: Production, after: Production, by: Actor, scope: Set<string> | null): ChangeIssue[] {
+/**
+ * `named` is the set of scenes the change's scope names (scene targets, and the
+ * scene of an asset slot or music cue), or null when the change has no scope.
+ */
+export function checkProtectedScenes(before: Production, after: Production, by: Actor, named: Set<string> | null): ChangeIssue[] {
   const issues: ChangeIssue[] = [];
   before.storyboard?.scenes.forEach((scene, i) => {
     const changed = footprint(before, scene.id) !== footprint(after, scene.id);
@@ -55,7 +63,7 @@ export function checkProtectedScenes(before: Production, after: Production, by: 
     const path = `storyboard.scenes[${i}]`;
     if (scene.status === "locked") {
       issues.push({ opIndex: null, path, code: "forbidden", message: "a locked scene cannot change" });
-    } else if (by === "agent" && PROTECTED.includes(scene.status) && !scope?.has(scene.id)) {
+    } else if (by === "agent" && PROTECTED.includes(scene.status) && !named?.has(scene.id)) {
       issues.push({ opIndex: null, path, code: "out_of_scope", message: `an agent may change this ${scene.status} scene only when the change names it in its scope` });
     }
   });
@@ -63,27 +71,50 @@ export function checkProtectedScenes(before: Production, after: Production, by: 
 }
 
 /**
- * The production as seen from outside the scoped scenes. Clip starts are held
- * aside for the ripple check; clip provenance is left out because a ripple
- * move stamps it without changing what the clip shows.
+ * The production as seen from outside the targets. Clip starts are held aside
+ * for the ripple check; clip and scene provenance are left out because they
+ * record who last touched an entity (a ripple move or a slot choice stamps
+ * them) without changing what it shows.
  */
-function outside(doc: Production, scope: Set<string>) {
-  const inScope = (s: { sceneId?: string }) => s.sceneId !== undefined && scope.has(s.sceneId);
-  const scopeScenes = doc.storyboard?.scenes.filter((s) => scope.has(s.id)) ?? [];
-  const otherScenes = doc.storyboard?.scenes.filter((s) => !scope.has(s.id)) ?? [];
+function outside(doc: Production, targets: readonly ScopeTarget[]) {
+  const of = <K extends ScopeTarget["kind"]>(kind: K) => targets.filter((t): t is Extract<ScopeTarget, { kind: K }> => t.kind === kind);
+  const scenes = new Set(of("scene").map((t) => t.sceneId));
+  const claims = new Set(of("claim").map((t) => t.claimId));
+  const sections = new Set(of("script-section").map((t) => t.sectionId));
+  const lines = new Set(of("script-line").map((t) => t.lineId));
+  const slots = new Set(of("asset-slot").map((t) => `${t.sceneId}\n${t.slotId}`));
+  const cues = new Set(of("music-cue").map((t) => t.sceneId));
+  const fields = new Set(of("package-field").map((t) => `${t.deliverableId}\n${t.field}`));
+
+  const inScope = (s: { sceneId?: string }) => s.sceneId !== undefined && scenes.has(s.sceneId);
+  const scopeScenes = doc.storyboard?.scenes.filter((s) => scenes.has(s.id)) ?? [];
+  const otherScenes = doc.storyboard?.scenes.filter((s) => !scenes.has(s.id)) ?? [];
   const usedOutside = new Set(otherScenes.flatMap((s) => s.scriptLineIds));
   const exclusive = new Set(scopeScenes.flatMap((s) => s.scriptLineIds).filter((id) => !usedOutside.has(id)));
   const starts = new Map<string, number>();
+
+  // A slot or music cue is edited as part of its scene's plan, which returns the scene to `proposed` (spec 04 §3).
+  const planTouched = new Set([...of("asset-slot").map((t) => t.sceneId), ...cues]);
+  const sceneView = (scene: Scene) => {
+    const view: Partial<Scene> = { ...scene, provenance: undefined };
+    if (planTouched.has(scene.id)) view.status = undefined;
+    if (cues.has(scene.id)) view.audio = { ...scene.audio, musicCue: undefined };
+    view.slots = scene.slots.map((slot) => (slots.has(`${scene.id}\n${slot.id}`) ? { id: slot.id, targeted: true } : slot)) as Scene["slots"];
+    return view;
+  };
 
   const view = {
     ...doc,
     revision: undefined,
     updatedAt: undefined,
     media: undefined,
-    storyboard: doc.storyboard && { ...doc.storyboard, scenes: otherScenes },
+    research: doc.research && { ...doc.research, claims: doc.research.claims.filter((c) => !claims.has(c.id)) },
+    storyboard: doc.storyboard && { ...doc.storyboard, scenes: otherScenes.map(sceneView) },
     script: doc.script && {
       ...doc.script,
-      sections: doc.script.sections.map((s) => ({ ...s, lines: s.lines.filter((l) => !exclusive.has(l.id)) })),
+      sections: doc.script.sections
+        .filter((s) => !sections.has(s.id))
+        .map((s) => ({ ...s, lines: s.lines.filter((l) => !exclusive.has(l.id) && !lines.has(l.id)) })),
     },
     timeline: {
       ...doc.timeline,
@@ -100,19 +131,20 @@ function outside(doc: Production, scope: Set<string>) {
     },
     review: {
       comments: doc.review.comments.filter(
-        (c) => !((c.target.kind === "scene" || c.target.kind === "scene-element") && scope.has(c.target.sceneId))
+        (c) => !((c.target.kind === "scene" || c.target.kind === "scene-element") && scenes.has(c.target.sceneId))
       ),
     },
+    deliverables: doc.deliverables.map((d) => (fields.has(`${d.id}\nlabel`) ? { ...d, label: undefined } : d)),
   };
   return { view: JSON.stringify(view), starts };
 }
 
-export function checkScope(before: Production, after: Production, scope: Set<string>): ChangeIssue[] {
+export function checkScope(before: Production, after: Production, targets: readonly ScopeTarget[]): ChangeIssue[] {
   const issues: ChangeIssue[] = [];
-  const a = outside(before, scope);
-  const b = outside(after, scope);
+  const a = outside(before, targets);
+  const b = outside(after, targets);
   if (a.view !== b.view) {
-    issues.push({ opIndex: null, path: "", code: "out_of_scope", message: "the change alters content outside the scenes in its scope" });
+    issues.push({ opIndex: null, path: "", code: "out_of_scope", message: "the change alters content outside the targets in its scope" });
   }
 
   // A single ripple: sorted by their original start, unchanged clips come first, then clips that all moved by one delta.

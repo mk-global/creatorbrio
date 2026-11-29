@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { DEFAULT_CATALOG } from "@/lib/video/capabilities/catalog";
 import { admitProduction } from "@/lib/video/production";
+import { PRODUCTION_SCHEMA_VERSION } from "@/types/production";
 import type { ProductionHistory } from "@/lib/video/production/changes";
-import { generationFile, nodeFs, ProductionStore, type LoadedProduction, type MutationResult, type StoreFs } from "@/lib/video/production/store";
+import { generationFile, nodeFs, ProductionStore, STORE_FORMAT_VERSION, type LoadedProduction, type MutationResult, type StoreFs } from "@/lib/video/production/store";
 import type { LedgerMedia } from "@/lib/video/production";
 import { footageProduction, hybridProduction, MEDIA, scriptProduction } from "./helpers/production-fixtures";
 
@@ -315,14 +316,14 @@ describe("damaged, unsupported and unreadable data is reported, never replaced",
   it("refuses a record or document from a newer CreatorBrio, and will not recover over it", async () => {
     await threeGenerations();
     const record = JSON.parse(await readFile(journalFile(3), "utf-8"));
-    await writeFile(journalFile(3), JSON.stringify({ ...record, formatVersion: 2 }));
+    await writeFile(journalFile(3), JSON.stringify({ ...record, formatVersion: STORE_FORMAT_VERSION + 1 }));
     expect(await open().load(ID)).toMatchObject({ status: "unsupported_version", generation: 3 });
     expect(await open().recover(ID, { fromGeneration: 2 })).toMatchObject({ status: "unsupported_version" });
     expect(await open().apply(ID, rename(9, "x"))).toMatchObject({ status: "unsupported_version" });
 
     await writeFile(journalFile(3), JSON.stringify(record));
     const docFile = path.join(root, ID, "snapshots", `${record.current}.json`);
-    const newer = JSON.stringify({ ...JSON.parse(await readFile(docFile, "utf-8")), schemaVersion: 3 });
+    const newer = JSON.stringify({ ...JSON.parse(await readFile(docFile, "utf-8")), schemaVersion: PRODUCTION_SCHEMA_VERSION + 1 });
     await rm(docFile);
     const { createHash } = await import("node:crypto");
     const hash = createHash("sha256").update(newer).digest("hex");
@@ -675,5 +676,74 @@ describe("admission against the capability catalog", () => {
     expect(state.generation).toBe(1);
     expect(issues(await store.apply(ID, rename(state.history.current.revision, "Renamed")))).toContainEqual(["invalid_value", "timeline.tracks[3].clips[0].capability.params.position"]);
     ok(await store.apply(ID, setParams(state.history.current.revision, cues(30))));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// #280: the label limit on write, automatic-label pruning and format version 2
+
+describe("named versions are bounded on write and automatic ones can be pruned (#280)", () => {
+  /** Rewrites the current record so it already holds `count` labels of the current document. */
+  async function withLabels(count: number): Promise<number> {
+    const store = open();
+    ok(await store.create(footageProduction()));
+    ok(await store.label(ID, "seed"));
+    const g = 2;
+    const record = JSON.parse(await readFile(journalFile(g), "utf-8"));
+    const doc = record.labels[0].production;
+    record.labels = Array.from({ length: count }, (_, i) => ({ name: `v${i}`, revision: record.revision, production: doc }));
+    await writeFile(journalFile(g), JSON.stringify(record));
+    return g;
+  }
+
+  it("refuses the 1,001st label on write, keeps the production readable and still relabels", async () => {
+    await withLabels(1_000);
+    const store = open();
+    const refused = await store.label(ID, "one-too-many");
+    expect(refused).toMatchObject({ status: "rejected", stage: "history" });
+    expect((refused as { issues: { code: string }[] }).issues[0].code).toBe("limit_exceeded");
+    expect(Object.keys((await loaded(open())).history.labels)).toHaveLength(1_000);
+    ok(await store.label(ID, "v7"));
+    expect(Object.keys((await loaded(open())).history.labels)).toHaveLength(1_000);
+  });
+
+  it("removes only automatic labels, journals it, and keeps a person's labels", async () => {
+    const store = open();
+    ok(await store.create(footageProduction()));
+    ok(await store.label(ID, "auto-script-1"));
+    ok(await store.label(ID, "auto-script-2"));
+    ok(await store.label(ID, "sent-to-client"));
+    const result = ok(await store.removeLabels(ID, ["auto-script-1", "auto-gone"]));
+    const record = JSON.parse(await readFile(journalFile(result.generation), "utf-8"));
+    expect(record.event.kind).toBe("unlabel");
+    expect(record.formatVersion).toBe(STORE_FORMAT_VERSION);
+    expect(Object.keys((await loaded(open())).history.labels).sort()).toEqual(["auto-script-2", "sent-to-client"]);
+    expect(await store.removeLabels(ID, ["sent-to-client"])).toMatchObject({ status: "rejected", stage: "history" });
+    expect(Object.keys((await loaded(open())).history.labels).sort()).toEqual(["auto-script-2", "sent-to-client"]);
+  });
+
+  it("reads a format version 1 record whose run scope lists scene ids, as scene targets", async () => {
+    const store = open();
+    ok(await store.create(footageProduction()));
+    const g = ok(await store.beginRun(ID, { runId: "run-old", scope: ["scene-point"] })).generation;
+    const record = JSON.parse(await readFile(journalFile(g), "utf-8"));
+    expect(record.run.scope).toEqual([{ kind: "scene", sceneId: "scene-point" }]);
+    await writeFile(journalFile(g), JSON.stringify({ ...record, formatVersion: 1, run: { ...record.run, scope: ["scene-point"] } }));
+    const state = await loaded(open());
+    expect(state.history.run?.scope).toEqual([{ kind: "scene", sceneId: "scene-point" }]);
+    await writeFile(journalFile(g), JSON.stringify({ ...record, formatVersion: 1, event: { kind: "unlabel", id: "unlabel" } }));
+    expect(await open().load(ID)).toMatchObject({ status: "corrupt" });
+  });
+
+  it("is not reachable over HTTP", async () => {
+    const { readdir: list } = await import("node:fs/promises");
+    const sources: string[] = [];
+    for (const dir of ["src/lib/video/production/api", "src/app/api/video"]) {
+      for (const entry of await list(path.resolve(__dirname, "..", dir), { recursive: true, withFileTypes: true })) {
+        if (entry.isFile() && /\.tsx?$/.test(entry.name)) sources.push(await readFile(path.join(entry.parentPath, entry.name), "utf-8"));
+      }
+    }
+    expect(sources.length).toBeGreaterThan(5);
+    expect(sources.filter((s) => s.includes("removeLabels"))).toEqual([]);
   });
 });

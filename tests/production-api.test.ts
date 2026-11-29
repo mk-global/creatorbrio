@@ -292,6 +292,12 @@ describe("undo, redo and named versions need a confirmed generation", () => {
     }
     expect((await read("prod-hybrid")).body.history.labels).toEqual([{ name: "v1-sent", revision: 9 }]);
   });
+
+  it("keeps the auto- label prefix for automatic production (#280)", async () => {
+    const res = await human("labels", { ...hx, body: { name: "auto-script-1" } });
+    expect([res.status, res.body.error.code]).toEqual([400, "reserved_label"]);
+    expect((await read("prod-hybrid")).body.history.labels).toEqual([]);
+  });
 });
 
 describe("agent runs across a server restart", () => {

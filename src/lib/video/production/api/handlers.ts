@@ -33,7 +33,8 @@ import { MediaJobs } from "../../media/jobs";
 import { MediaRegistry } from "../../media/registry";
 import { RenderJobs } from "../../render/jobs";
 import type { RenderPipeline } from "../../render/render-record";
-import { ID_PATTERN } from "../primitives";
+import { AUTO_LABEL_PREFIX, checkTargetList, type ScopeTarget } from "../changes";
+import { ID_PATTERN, Issues } from "../primitives";
 import { ProductionStore, type MutationResult } from "../store";
 import { AuthorityRegistry, type Authority, type ResolveOptions } from "./authority";
 import { confirmedGeneration, errorResponse, failureResponse, HttpFailure, okResponse, productionView, readJsonObject, selectFields } from "./http";
@@ -195,6 +196,9 @@ export function addLabel(request: Request, productionId: string): Promise<Respon
     const { ctx } = await authorize(request, productionId, { human: true });
     const fields = selectFields(await readJsonObject(request), ["name"], ["expectedGeneration"]);
     if (typeof fields.name !== "string") throw new HttpFailure(errorResponse(400, { code: "invalid_field", message: "name must be a string" }));
+    if (fields.name.startsWith(AUTO_LABEL_PREFIX)) {
+      throw new HttpFailure(errorResponse(400, { code: "reserved_label", message: `label names starting with "${AUTO_LABEL_PREFIX}" are kept for automatic production` }));
+    }
     const pre = fields.expectedGeneration === undefined ? {} : { expectedGeneration: confirmedGeneration(fields) };
     return mutationResponse(await ctx.store.label(productionId, fields.name, pre));
   });
@@ -213,11 +217,17 @@ export function beginAgentRun(request: Request, productionId: string): Promise<R
   return run(async () => {
     const { ctx } = await authorize(request, productionId, { human: true });
     const fields = selectFields(await readJsonObject(request), [], ["scope"]);
-    if (fields.scope !== undefined && !(Array.isArray(fields.scope) && fields.scope.every((s) => typeof s === "string"))) {
-      throw new HttpFailure(errorResponse(400, { code: "invalid_field", message: "scope must be a list of scene ids" }));
+    let scope: ScopeTarget[] | undefined;
+    if (fields.scope !== undefined) {
+      const issues = new Issues();
+      const targets = checkTargetList(issues, fields.scope, "scope");
+      if (!targets || targets.length === 0) {
+        throw new HttpFailure(errorResponse(400, { code: "invalid_field", message: "scope must be a non-empty list of scene ids or typed targets" }));
+      }
+      scope = targets;
     }
     const runId = ctx.newId("run");
-    const result = await ctx.store.beginRun(productionId, { runId, scope: fields.scope as string[] | undefined });
+    const result = await ctx.store.beginRun(productionId, { runId, scope });
     if (result.status !== "applied") return failureResponse(result);
     const token = ctx.authority.mintRunToken(productionId, runId);
     return okResponse({ status: "started", runId, token, generation: result.generation }, 201);
