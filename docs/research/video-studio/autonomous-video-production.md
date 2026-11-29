@@ -126,15 +126,14 @@ The step ledger is a cache and audit record that tells the controller what is al
   - A person's edit between steps is accepted and simply triggers a reconcile.
   - A step whose commit is refused as stale is re-evaluated by the next reconcile against the new revision.
   - Every stage boundary adds an automatic label named `auto-<stage>-<n>`, numbered because a revision can pass through a stage again and labelling an existing name replaces it.
-  - Every reconcile ends by labelling the revision it produced (`auto-rev-<n>`), so each settled state of the production has a name.
   - Label names allow only letters, digits, `-` and `_` (at most 64 characters), so the prefix uses a hyphen.
   - A person can restore any stage by restoring its label.
   - "Discard a stage" therefore means restoring that label, which only a person can do.
-- **Undo:** each step commit is its own kept run, so the store's step-by-step undo would remove only the latest automated step, and the next reconcile would put it back.
-  - While a production is autonomous, the person's Undo therefore restores the label of the previous settled revision: one hand edit or one correction, together with the reconcile it caused, is undone as one unit (ENGINEERING DECISION).
-  - The restored state was itself a completed reconcile, so its outputs are present and its ledger records match; reconcile reuses everything and re-applies nothing.
-  - Restoring a label also reverts any later person edits, and the Studio says so before it acts.
-  - #278 adds this behaviour and a test that undoing a hand edit after a reconcile returns the pre-edit content and stays there.
+- **Undo and redo (requirements; mechanism is an ASSUMPTION owned by #278):** each step commit is its own kept run, so the store's step-by-step undo alone would remove only the latest automated step, and the next reconcile could put it back.
+  - PRD-03 and AT-X2 stay binding: a person can undo, redo and restore revisions, and undo and redo across mixed operations restore identical documents.
+  - An undone edit, whether a hand edit or a correction, is never re-applied by reconcile; a person can redo it.
+  - Automatic labels stay bounded well below the store's label limit, are pruned only by the controller, and person labels are never pruned or replaced.
+  - #278 designs the mechanism and proves it with a test: a hand edit, its reconcile, two undos and one redo, each returning the expected document and staying there.
 - **Cancel:** stops new steps, lets a running model call end at its own time limit, cancels jobs, and leaves the ledger consistent.
 - **Resume:** after a restart, steps recorded as running are re-evaluated; their outputs are reused only when present and digest-verified.
   - Today the store refuses every change with `recovery_required` until a person calls `resolveInterruptedRun` with `keep`, `discard` or `resume` ([store document](../../architecture/video-production-store.md#agent-runs-across-a-restart)).
@@ -237,7 +236,8 @@ It is enforced at two layers, and #278 tests both.
 
 - **Change sets:** the change-set engine's existing, unused `system` actor is narrowed to exactly this matrix, not joined by a fourth actor.
   Today `system` is broader than the matrix: it may remove media, set the stage and record scene realization ([section 3](#3-what-exists-today)), and it skips two guards that bind agents, the run requirement and the protected-scene guard.
-  Narrowed, it is refused `removeMedia`, every person-only scene status and script approval, must name its open run, and is subject to the protected-scene guard exactly like an agent, so a model proposal committed by the service is never less constrained than the same proposal sent by an agent.
+  Narrowed, it is refused `removeMedia`, every person-only scene status and script approval, and every other operation the matrix does not grant (including comments, markers and their resolution, which the engine would otherwise attribute to the person); it must name its open run and is subject to the protected-scene guard exactly like an agent.
+  Model proposals are never translated into the service-only operations (stage, realization, autopilot scene transition), so a model proposal committed by the service is never less constrained than the same proposal sent by an agent.
 - **Store calls:** undo, redo, label restore, recovery and discard are store and history functions that take no actor, so the engine cannot refuse them.
   production-service is therefore an in-process object that exposes only the calls the matrix grants: begin and keep its own runs, add `auto-` labels, apply change sets as `system` within its run, and resolve its own interrupted runs as above.
   Undo, redo, label restore, recovery and discard are not reachable through it.
@@ -245,8 +245,8 @@ It is enforced at two layers, and #278 tests both.
 | Action | Today | In an autonomous run |
 |---|---|---|
 | Create a production | Person | Person: the instruction is the person's request |
-| Begin, keep and label its own runs | Person | production-service, for runs it started: one short run per step commit, kept as soon as the commit lands, so a person's edits between steps are accepted ([section 5.2](#52-the-productionrun-controller)); stage boundaries get an automatic label prefixed `auto-` (ENGINEERING DECISION) |
-| Resolve an interrupted run | Person only: the store refuses changes with `recovery_required` until a person chooses `keep`, `discard` or `resume` | production-service may resolve a run it started with `resume`, and with `keep` when the run's change sets already form a complete step; `discard` stays person-only, and a run it did not start is the person's to resolve (ENGINEERING DECISION) |
+| Begin, keep and label its own runs | Person | production-service, for runs it started: one short run per step commit, kept as soon as the commit lands, so a person's edits between steps are accepted ([section 5.2](#52-the-productionrun-controller)); automatic labels prefixed `auto-` at stage boundaries and before a correction, bounded as in section 5.2 (ENGINEERING DECISION) |
+| Resolve an interrupted run | Person only: the store refuses changes with `recovery_required` until a person chooses `keep`, `discard` or `resume` | production-service may resolve a run it started with `resume`, and with `keep` when the run's change sets already form a complete step, only when the store reports the owning process is no longer alive; `discard` stays person-only, and a run it did not start is the person's to resolve (ENGINEERING DECISION) |
 | Commit validated role proposals | Agent run token | production-service; `Provenance` carries only the actor, the change set id and a reason, so the run is recorded in the agent-run record and the role and task in the step ledger |
 | `setStage` | Person only | production-service, only when the stage's exit policy passes, recorded as an **automatic advance** |
 | Advance scenes through production states | Person for `approved`, `final`, `locked`, `rejected` and `changes_requested` (`changes/engine.ts`) | production-service moves scenes from `proposed` to `producing`, and on to `realized` or `blocked`, under the autopilot policy with an automatic-advance record (ENGINEERING DECISION); today's lifecycle reaches `producing` only through the person-only `approved` status, and editing a scene returns it to `proposed`, so #278 adds this autopilot transition, available only to production-service; `approved`, `final`, `rejected`, `locked` and `changes_requested` stay person-only |
@@ -292,6 +292,7 @@ It is enforced at two layers, and #278 tests both.
   - the canonical JSON of the document slices it reads;
   - the output digests of the upstream steps it consumes;
   - the output-affecting parameters: format profile, style bible, voice and engine for narration, capability versions for renders, rubric and validator versions for reviews.
+- Server-stamped fields (revision, `updatedAt`, provenance stamps) are excluded from the canonical slices, as the change-set engine's scope footprint already does, so a label restore or a timing ripple does not by itself change a fingerprint.
 - Prompt and model versions are recorded on every step but are not part of the fingerprint (ENGINEERING DECISION).
   Otherwise any instruction tweak or model change would discard all completed work.
   A person can force a stage to re-run when they want new model output.
