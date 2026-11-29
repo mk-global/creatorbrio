@@ -231,8 +231,11 @@ More detail:
 
 ## What we're building now
 
-The current work is the **Edit Studio**: taking a creator's raw footage to a finished, editable short video, with AI doing the tedious parts and every AI change reversible.
+The next work is **autonomous video production**: a complete, editable documentary or short from one instruction.
+It is planned in the [architecture](docs/research/video-studio/autonomous-video-production.md) ([#272](https://github.com/mk-global/creatorbrio/issues/272)), and none of it is built yet.
+The **Edit Studio** follows it: taking a creator's raw footage to a finished, editable short video, with AI doing the tedious parts and every AI change reversible.
 It is tracked by [Campaign A, #135](https://github.com/mk-global/creatorbrio/issues/135), within the [Video Studio roadmap](docs/roadmap/video-studio/README.md).
+The Video Studio foundation that both build on is merged, and the lists below show what it covers and what the Edit Studio still needs.
 
 Merged so far:
 
@@ -256,8 +259,14 @@ The current status of every workstream and gate is in the [roadmap's status sect
 
 Acceptance is based on evidence, not dates, so the roadmap has no release dates.
 
-- **Next: autonomous video production.** A complete, editable documentary or short from one instruction, with grounded research, narration through ElevenLabs or a local engine, archival media with recorded rights, and targeted corrections that redo only the affected work. The plan and its six tracked steps are in the [architecture](docs/research/video-studio/autonomous-video-production.md) ([#272](https://github.com/mk-global/creatorbrio/issues/272)); nothing of it is built yet.
-- **Then: the Edit Studio and the rest of the Create Studio.** The remaining Edit Studio work above, and topic or script to a voiced, illustrated, animated video with consistent characters, each released only when it meets its acceptance tests and produces publishable results. Both share the same production model and renderer.
+- **Next: autonomous video production.**
+  A complete, editable documentary or short from one instruction, with grounded research, narration through ElevenLabs or a local engine, archival media with recorded rights, and targeted corrections that redo only the affected work.
+  The plan and its six tracked steps are in the [architecture](docs/research/video-studio/autonomous-video-production.md) ([#272](https://github.com/mk-global/creatorbrio/issues/272)).
+  Nothing of it is built yet.
+- **Then: the Edit Studio and the rest of the Create Studio.**
+  The remaining Edit Studio work above, and topic or script to a voiced, illustrated, animated video with consistent characters.
+  Each is released only when it meets its acceptance tests and produces publishable results.
+  Both share the same production model and renderer.
 - **Carousels.** Topic research ([#252](https://github.com/mk-global/creatorbrio/issues/252)-[#256](https://github.com/mk-global/creatorbrio/issues/256)) and export hardening have shipped; further carousel capabilities follow the [product roadmap](https://github.com/mk-global/creatorbrio/issues/258).
 - **Out of scope for now.** A hosted or paid version is a possible later direction that the roadmap deliberately does not plan.
 

@@ -45,9 +45,9 @@ Verified against the code on `main` (`c4c48f2`) on 2026-11-30.
 | Capability | State | Evidence |
 |---|---|---|
 | Production document | **Rich schema** | `src/types/production.ts` models brief, research dossier and claims, script lines with claim links and delivery, storyboard scenes (visual plans with Ken Burns and scene-spec layers, slots, audio plans, realization fingerprints), timeline, voice and deliverables; 1920x1080 is an admitted canvas; durations up to 4 hours (`src/lib/video/production/time.ts`) |
-| Change sets and history | **Works** | 42 typed operations, revision checks, undo and redo, agent runs kept or discarded as one unit, scope guards (`src/lib/video/production/changes/`) |
+| Change sets and history | **Works** | 42 typed operations, revision checks, undo and redo, agent runs kept or discarded as one unit, scope guards (`src/lib/video/production/changes/`); an open run accepts only its own change sets (`run_in_progress`); scope names scenes only (`scope.sceneIds`), so claims, script lines, asset slots, music cues and package fields cannot be guarded yet (#278) |
 | Durable store | **Works** | Immutable journal, content-addressed documents, cross-process compare-and-swap, recovery (`src/lib/video/production/store/`) |
-| Agent authority | **Works, unused** | Agents may read their production and post change sets inside a run; `setStage`, `removeMedia`, `setSceneRealization` and person-only scene statuses are refused (`changes/engine.ts`); preview, media and render routes are person-only (`api/*-handlers.ts`); nothing starts an agent run today |
+| Agent authority | **Works, unused** | Agents may read their production and post change sets inside a run; `setStage`, `removeMedia`, `setSceneRealization` and person-only scene statuses are refused (`changes/engine.ts`); preview, media and render routes are person-only (`api/*-handlers.ts`); nothing starts an agent run today; the engine also defines a third actor, `system` (`changes/types.ts`), that the API never assigns, and only `agent` is barred from `setStage`, `removeMedia` and `setSceneRealization`, so `system` is refused only the person-only scene statuses and script approval |
 | Media registry | **Person import only** | Import by absolute path; files inside CreatorBrio's own data folder are refused (`media/registry.ts`, `inside_data_directory`), so generated media cannot be registered; provenance is the single value `user-supplied` |
 | Rendering | **Reel only** | `compile()` ignores the storyboard and refuses transitions, camera framing, speed, effects and audio processing (`render/compile.ts`); three capabilities (timed captions, lower third, title card); the only export profile lists 1080x1920, 1080x1350 and 1080x1080, so 1920x1080 is refused (`render/profile.ts`); no range render or render reuse |
 | Render performance | **60 s measured** | 57.7 s and 60.3 s for a 60 s reel at 4 overlay workers on an M5 Max ([G1 record](../../roadmap/video-studio/gates/g1-renderer.md)); nothing longer measured |
@@ -72,15 +72,15 @@ Nothing yet produces, voices, animates, sources, renders at 16:9 or orchestrates
 | D2 | Claude Code workflows, subagents and skills are development tools, not product runtime | ENGINEERING DECISION | Workflows as the run engine: run state lives in a CLI session folder, does not continue after exit, takes no mid-run input; CreatorBrio's isolation disables skill and subagent discovery | E9 1.2 |
 | D3 | Five model roles from spec 07: story director, researcher, scene author, visual critic, edit agent; every task is a bounded, stateless, schema-bound call | ENGINEERING DECISION | Ten persistent roles from the draft; long tool-using agent sessions | Spec 07 §7; E9 1.1 |
 | D4 | Models propose, the server disposes: role output is a JSON proposal that the server validates and commits as change sets | ENGINEERING DECISION | Agents holding tokens, shells or direct API access | Spec 07 §6; FD-H |
-| D5 | A narrow `production-service` actor, used in process by the controller | SPEC AMENDMENT | Reusing the person's authority, or widening agent tokens | Section 6 |
-| D6 | Role-level model routing through the `ModelRuntime` seam; the person's own Claude CLI only in this slice | ACCEPTED (FD-O, FD-R) | Agent SDK (API-key products, "All rights reserved"); API runtime now | E9 1.3 |
-| D7 | Pluggable narration: ElevenLabs and a local engine behind one interface, with an installation, brand and production hierarchy | ACCEPTED (FD-P) | ElevenLabs only; local only | E9 5 |
+| D5 | A narrow `production-service` actor: the engine's existing, unused `system` actor narrowed to a fixed matrix, used in process by the controller | SPEC AMENDMENT | Reusing the person's authority, widening agent tokens, or a fourth actor | Section 6 |
+| D6 | Role-level model routing through the `ModelRuntime` seam; the person's own Claude CLI only in this slice | ACCEPTED (FD-O) | Agent SDK (API-key products, "All rights reserved"); API runtime now | E9 1.3 |
+| D7 | Pluggable narration: ElevenLabs and a local engine behind one interface, with an installation, brand and production hierarchy | ACCEPTED (FD-P); hierarchy ENGINEERING DECISION | ElevenLabs only; local only | E9 5 |
 | D8 | Reuse and invalidation by a fingerprinted step ledger keyed on content, never on who made a change; selective regeneration and selective verification are separate | ENGINEERING DECISION under FD-R | An explicit hand-maintained dependency graph; a separate revision system | Section 7 |
 | D9 | Hard gates are deterministic checks on the real rendered file; model findings are structured, and the controller enforces the readiness policy on them | ENGINEERING DECISION under FD-R | Trusting a model's overall verdict; technical checks alone | E9 2 |
 | D10 | Factual verification runs in a fresh context that sees only the claim and its cited passages, and judges support, not just presence | ACCEPTED (FD-R) | Quote matching alone | E9 4 (no public pipeline grounds claims) |
 | D11 | A representative prototype gates long-form spend, against a measurable visual quality bar | ACCEPTED (FD-R) | Producing every chapter, then reviewing | Section 8.3 |
 | D12 | Keep the existing script-free overlay renderer and FFmpeg; extend capabilities | ENGINEERING DECISION | Remotion (company licence for automated pipelines); HyperFrames (GSAP terms) | E9 3; G1 |
-| D13 | Archival media from NASA and Wikimedia Commons with typed provenance, licence policy and review flags | ENGINEERING DECISION | Generated imagery for historical events | E9 6 |
+| D13 | Archival media from NASA and Wikimedia Commons with typed provenance, the licence and rights policy of spec 07 §4.2, review flags and blocks | ENGINEERING DECISION | Generated imagery for historical events | E9 6 |
 | D14 | No characters, choreography, image-to-video, footage editing, auto-publish or hosted runtime in this slice | ENGINEERING DECISION | | Section 12 |
 
 ## 5. Architecture
@@ -105,7 +105,8 @@ flowchart TD
 ```
 
 The controller is the only orchestrator.
-It never holds editorial state of its own: the canonical production document holds the brief, dossier, script, storyboard, timeline, voice and review state, and the media registry holds every asset.
+It never holds editorial state of its own: the canonical production document holds the brief, dossier, script, storyboard, timeline, voice and the person's review state (comments and approvals), and the media registry holds every asset.
+Model findings are not in the document: they live in the step ledger, bound to the fingerprints of what was reviewed ([section 5.6](#56-canonical-homes-and-schema-additions)).
 The step ledger is a cache and audit record that tells the controller what is already done and still valid.
 
 ### 5.2 The ProductionRun controller
@@ -119,9 +120,21 @@ The step ledger is a cache and audit record that tells the controller what is al
   - A full production is a reconcile of a document that does not yet hold the outputs.
   - A revision is a reconcile after new change sets.
 - **Concurrency:** at most two model calls at once by default (configurable from one to three), one render at a time (the existing render lane), and narration requests sequential within a chapter so request stitching holds.
-- **Checkpoints:** every completed step is a checkpoint, and every stage boundary closes its agent run and adds an automatic label, so a person can undo or restore any stage.
+- **Checkpoints:** every completed step is a checkpoint.
+  - The controller opens one short agent run per step commit, not one per stage, and keeps it as soon as the commit lands (ENGINEERING DECISION).
+  - While a run is open the engine accepts only that run's change sets, so a person's edit that arrives while a step's commit is open waits for that commit, or the person stops the run.
+  - A person's edit between steps is accepted and simply triggers a reconcile.
+  - A step whose commit is refused as stale is re-evaluated by the next reconcile against the new revision.
+  - Every stage boundary adds an automatic label named `auto-<stage>`.
+  - Label names allow only letters, digits, `-` and `_` (at most 64 characters), so the prefix uses a hyphen.
+  - A person can restore any stage by restoring its label.
+  - "Discard a stage" therefore means restoring that label, which only a person can do.
 - **Cancel:** stops new steps, lets a running model call end at its own time limit, cancels jobs, and leaves the ledger consistent.
 - **Resume:** after a restart, steps recorded as running are re-evaluated; their outputs are reused only when present and digest-verified.
+  - Today the store refuses every change with `recovery_required` until a person calls `resolveInterruptedRun` with `keep`, `discard` or `resume` ([store document](../../architecture/video-production-store.md#agent-runs-across-a-restart)).
+  - production-service may resolve an interrupted run that it started with `resume`, and with `keep` when the run's change sets already form a complete step (ENGINEERING DECISION).
+  - `discard` stays person-only, and so does any run that production-service did not start.
+  - #278 amends the store document in the same change.
 
 ### 5.3 Roles, tasks and model routing
 
@@ -141,18 +154,27 @@ A task is one call of one role with a declared input slice, a schema, a time lim
 - **Model routing:** an installation-level configuration maps each role and task (for example "researcher.verify", "critic.creative") to a runtime, model, effort and per-call cap.
   - Shipped defaults put capable models on writing, verification and critique and a faster model on classification.
   - The configured value is validated at startup.
-  - The controller passes it explicitly (`--model`, `--effort`) and clears environment overrides such as `ANTHROPIC_MODEL` and `CLAUDE_CODE_EFFORT_LEVEL` in the child, because they override flags.
+  - The controller passes it explicitly (`--model`, `--effort`) and clears the environment overrides `ANTHROPIC_MODEL` and `CLAUDE_CODE_EFFORT_LEVEL` in the child.
+  - Clearing both keeps the child's configuration explicit.
+  - `CLAUDE_CODE_EFFORT_LEVEL` in particular outranks `--effort`; `--model` outranks `ANTHROPIC_MODEL`.
   - The actual model and cost are recorded on every step.
   - Changing a role's model applies to steps that run afterwards; it does not by itself invalidate completed work ([section 7.2](#72-fingerprints)).
-- **Runtime:** only `claude-code-cli` ships in this slice, as the person's own signed-in, unmodified CLI started by the person's own action (FD-O, AD-13, [spec 08 §4](spec/08-licensing-and-commercial.md#4-ai-providers-and-terms)).
+- **Runtime:** only `claude-code-cli` ships in this slice, as the person's own signed-in, unmodified CLI started by the person's own action (FD-O, which refines AD-13 for this slice, and [spec 08 §4](spec/08-licensing-and-commercial.md#4-ai-providers-and-terms); [section 13](#13-deviations-from-the-approved-specification) lists the deviation).
+  - A production run the person starts from their own local CreatorBrio counts as a person-started local step, even though its steps then run without supervision.
+  - Scheduled, background-triggered and hosted runs still require API keys (phase two, #85 and #104).
+  - "Local" describes the model runtime, which is the person's own CLI.
+  - Hosted narration (ElevenLabs) and archival connectors are separate server-side services (FD-P), not model runtimes, so they do not contradict it.
   - The interface keeps the spec's `ModelRuntime` shape, so the API-key runtime (phase two, #85 and #104) and an OpenAI-compatible runtime add adapters without changing workflow code.
   - Every isolation flag stays explicit, because the CLI's `-p` defaults are changing (E9 1.2).
 
 ### 5.4 Proposals and change sets
 
 - A role never writes; it returns a proposal in its schema.
-- The server validates it (schema, referenced IDs exist, scope, invariants, rights policy), translates it into typed operations, and commits it as a change set inside the stage's agent run, attributed to the role and the run.
-- Admission and scope guards in the change-set engine apply unchanged.
+- The server validates it (schema, referenced IDs exist, scope, invariants, rights policy), translates it into typed operations, and commits it as a change set inside the step's short agent run, attributed to the role and the run.
+- Admission in the change-set engine applies unchanged.
+- Scope does not: the engine's run and change-set scope names scenes only (`scope.sceneIds`), and its guard compares scene footprints.
+- #278 extends scope to typed targets (claim, script section or line, asset slot, music cue, package field), with tests.
+- Until then a non-scene target cannot be guarded, so targeted revision does not claim to guard one.
 - A proposal the server refuses is a step failure with a reason, retried at most twice with the refusal fed back, then reported.
 
 ### 5.5 Production flow and handoffs
@@ -167,7 +189,7 @@ A task is one call of one role with a declared input slice, a schema, a time lim
 | 6 | Style bible | Brand, brief | Style profile for the production | Story director; deterministic token validation | Uses brand type and colour only |
 | 7 | Narration | Script sections, voice | Narration takes, word-timed spine, captions | Narration engine; re-transcription check | Words match the script; timings complete |
 | 8 | Storyboard | Script, timings, style, claims | `storyboard` scenes per chapter | Scene author per chapter, in parallel | Every line covered; quality-bar plan checks pass |
-| 9 | Sourcing | Scene slots | Selected assets with typed provenance | Connectors, optional image service; claim-aware selection with abstention | Rights policy passes or review flag recorded |
+| 9 | Sourcing | Scene slots | Selected assets with typed provenance | Connectors, optional image service; claim-aware selection with abstention | Rights policy ([spec 07 §4.2](spec/07-data-models-and-interfaces.md#42-rights-policy)) evaluated: no blocked asset, review flags recorded |
 | 10 | Materialization | Scenes, assets | Owned timeline clips, realization fingerprints | Deterministic materializer | Compiler admits the plan |
 | 11 | Prototype (first run) | Hook and one chapter | Preview render, findings | Renderer, QA, visual critic | Readiness policy on the prototype |
 | 12 | Chapter production | Remaining chapters | Clips, chapter previews, findings | Stages 8-10 per chapter, two or three in parallel | Readiness policy per chapter and boundary |
@@ -178,6 +200,26 @@ A task is one call of one role with a declared input slice, a schema, a time lim
 
 The short-form instruction runs the same stages with the 9:16 profile and a short structure (one arc, early hook, mobile safe zones).
 
+### 5.6 Canonical homes and schema additions
+
+The architecture relies on the following additions.
+Each owning ticket carries its own schema change, validation and tests.
+
+| Addition | Today | Owning ticket |
+|---|---|---|
+| Claim verification verdict (supported, partial, unsupported, contradicted) plus a reason | `Claim.status` is supported, unsupported, disputed or user-asserted, with no reason (`src/types/research.ts`) | #274 |
+| Narration engine and voice fields on `VoiceSettings`, and a brand narration voice | `VoiceSettings` holds `voiceId`, `defaultDirection` and `lexiconId` (`src/types/production.ts`); brands have no voice (`src/types/brand.ts`) | #274 |
+| Script chapters | A script has sections only | #274 |
+| Storyboard chapter grouping | A storyboard has scenes only | #275 |
+| Typed asset provenance | The media registry records the single value `user-supplied` | #278 |
+| The automatic-advance record | None | #278 |
+| Package copy (title, description, chapters, credits) on deliverables | A `Deliverable` holds an id, a label and a format | #276 |
+| Step ledger records, findings and explanation reports | None | #278 |
+
+- The step ledger, its findings and its reports live beside the store, not in the production document.
+- The document holds the content and the person's review state (comments and approvals); model findings and reports are not document fields.
+- Ledger records are kept per fingerprint, so an undo or a label restore finds the earlier evidence again ([section 7.2](#72-fingerprints)).
+
 ## 6. Authority
 
 Autonomy needs actions that today only a person may take.
@@ -185,18 +227,23 @@ Giving the controller the person's authority would let any defect act as the per
 Instead, a narrow `production-service` actor is added (SPEC AMENDMENT).
 It is used only in process by the controller, has no HTTP credential, and can do exactly what this table grants.
 
+It is implemented by narrowing the change-set engine's existing, unused `system` actor to exactly this matrix, not by adding a fourth actor.
+Today `system` is broader than the matrix: it may remove media, set the stage and record scene realization ([section 3](#3-what-exists-today)).
+#278 narrows it and tests that it is refused `removeMedia`, every person-only scene status, script approval, undo, redo and discarding a run.
+
 | Action | Today | In an autonomous run |
 |---|---|---|
 | Create a production | Person | Person: the instruction is the person's request |
-| Begin, keep and label its own stage runs | Person | production-service, for runs it started; labels are prefixed `auto:` (ENGINEERING DECISION) |
-| Commit validated role proposals | Agent run token | production-service, attributed to the role and run |
+| Begin, keep and label its own runs | Person | production-service, for runs it started: one short run per step commit, kept as soon as the commit lands, so a person's edits between steps are accepted ([section 5.2](#52-the-productionrun-controller)); stage boundaries get an automatic label prefixed `auto-` (ENGINEERING DECISION) |
+| Resolve an interrupted run | Person only: the store refuses changes with `recovery_required` until a person chooses `keep`, `discard` or `resume` | production-service may resolve a run it started with `resume`, and with `keep` when the run's change sets already form a complete step; `discard` stays person-only, and a run it did not start is the person's to resolve (ENGINEERING DECISION) |
+| Commit validated role proposals | Agent run token | production-service; `Provenance` carries only the actor, the change set id and a reason, so the run is recorded in the agent-run record and the role and task in the step ledger |
 | `setStage` | Person only | production-service, only when the stage's exit policy passes, recorded as an **automatic advance** |
-| Advance scenes through production states | Person for `approved` and `final` | production-service moves scenes to `producing` and `realized` under the autopilot policy with an automatic-advance record (ENGINEERING DECISION); `approved`, `final`, `rejected` and `locked` stay person-only |
+| Advance scenes through production states | Person for `approved`, `final`, `locked`, `rejected` and `changes_requested` (`changes/engine.ts`) | production-service moves scenes to `producing` and `realized` under the autopilot policy with an automatic-advance record (ENGINEERING DECISION); `approved`, `final`, `rejected`, `locked` and `changes_requested` stay person-only |
 | Approve the script | Person only | Person only; under autopilot the script advances by an automatic advance and keeps its `draft` status |
 | `setSceneRealization` | Person only | production-service, after deterministic materialization |
-| Register generated or sourced media | Impossible | production-service, into a managed area of the data folder separate from person imports, with typed provenance |
+| Register generated or sourced media | Not possible for CreatorBrio-produced files (a person can import a file from outside the data folder) | production-service, into a managed area of the data folder separate from person imports, with typed provenance |
 | Request preview and render | Person | production-service, for its runs; downloads stay person-only |
-| Undo, redo, restore, recover, discard a run | Person | Person only |
+| Undo, redo, restore, recover, discard a run, discard a stage (restore its label) | Person | Person only |
 | Remove media or change originals | Person | Person only; originals stay immutable |
 | Decide a rights review flag | Person | Person only |
 | Accept delivery, publish | Person | Person only; publishing is out of scope |
@@ -206,7 +253,7 @@ It is used only in process by the controller, has no HTTP credential, and can do
   - the run;
   - the fingerprints of the evidence it relied on: findings, QA reports, rights state.
 - It is never an `Approval`, and no screen presents it as one.
-- A scene a person has commented on or edited by hand is never advanced or regenerated without that person's explicit request.
+- A scene a person has authored, commented on or edited by hand is never advanced or regenerated without that person's explicit request.
 - Model calls hold no token, no shell and no network.
   The one exception is the researcher's existing web search.
   Connector and narration requests are made by server code with keys from the server environment, never by a model.
@@ -240,7 +287,7 @@ It is used only in process by the controller, has no HTTP credential, and can do
 - **Rubric versions are part of every review fingerprint**, so changing the acceptance criteria re-verifies.
 - A step is reused only when a succeeded record has the same fingerprint and every output it names still exists with the recorded digest.
 - Downstream invalidation follows automatically, because a regenerated upstream output has a new digest, which changes every consumer's fingerprint.
-- Records are kept per fingerprint, not only the latest, so after an undo or an `auto:` label restore the earlier artifacts and review evidence match again instead of being redone.
+- Records are kept per fingerprint, not only the latest, so after an undo or an `auto-` label restore the earlier artifacts and review evidence match again instead of being redone.
 - The ledger is never authoritative for editorial state: if it is lost, existing content is re-verified rather than regenerated (section 5.2), and nothing wrong can be produced.
 
 ### 7.3 Selective regeneration and selective verification
@@ -264,6 +311,10 @@ It is used only in process by the controller, has no HTTP credential, and can do
   - Their change triggers verification of what they touched and regeneration of what is derived from them.
   - Example: a hand-edited script line regenerates that line's narration.
   - They are never regenerated themselves unless the person explicitly asks.
+- A hand-edited (`diverged`) or person-authored scene is never re-realized automatically.
+  - If an upstream change makes one inconsistent, for example a timing ripple that moves its narration, the controller raises a material finding that names the scene.
+  - The finding blocks readiness and asks the person to re-realize or adjust the scene.
+- Because the controller opens its agent runs per step commit, a person's edit between steps is accepted and triggers a reconcile ([section 5.2](#52-the-productionrun-controller)).
 - Realization fingerprints and the `diverged` flag are **scene-relative** (ENGINEERING DECISION): they cover a scene's own clips relative to the scene's start, not its absolute timeline position.
   A timing ripple from an earlier change therefore moves later scenes without marking them hand-edited or invalidating their review evidence; the schema already stores both fields, and nothing computes them yet, so #278 defines and tests this.
 
@@ -272,22 +323,26 @@ It is used only in process by the controller, has no HTTP credential, and can do
 1. The person writes corrections, optionally anchored to a time in the video, a scene or a package field.
 2. The story director's revision-planner task returns typed targets: claim, script line or section, scene, asset slot, music cue or package field, each with an instruction.
 3. The server checks every target exists and shows the declared targets before anything changes (AT-X1).
-4. The right role proposes the edit for each target within a scoped run; the change-set engine's scope guards refuse anything outside the targets.
-5. Reconcile runs.
-6. The person can discard the revision run as one unit.
+4. The right role proposes the edit for each target; the server commits it in a run scoped to that target, and the extended scope guards (#278, [section 5.4](#54-proposals-and-change-sets)) refuse anything outside the targets.
+5. Reconcile runs, after labelling the revision it started from (`auto-before-<n>`).
+6. The person can undo the revision as one unit by restoring that label.
 
 ### 7.6 Impact by artifact type
 
 | Change | Regenerated | Re-verified | Reused |
 |---|---|---|---|
 | Thumbnail or title | That packaging artifact | Packaging review | Film, renders, every other review |
-| One scene's visuals or animation | That scene's realization and preview; final assembly and render | That scene's creative review, its two boundary reviews, final deterministic QA | Research, script, narration, other scenes and their reviews |
-| One narration line | That section's narration; timing ripple in its chapter; affected scene realizations; final render | Narration check for the section, affected scene reviews and boundaries, final QA | Other chapters' narration and reviews |
-| One historical statement | The claim's verification; citing lines; their narration; dependent scenes; final render | That claim, editorial review of the touched sections, affected scene reviews, final QA and claims gate | Unrelated claims and chapters |
+| One scene's visuals or animation | That scene's realization and preview; final assembly and render | That scene's creative review, its two boundary reviews, whole-film structure review, final deterministic QA | Research, script, narration, other scenes and their reviews |
+| One narration line | That section's narration; timing ripple in its chapter; affected scene realizations; package chapter timestamps; final render | Narration check for the section, affected scene reviews and boundaries, final QA | Other chapters' narration and reviews |
+| One historical statement | The claim's verification; citing lines; their narration; dependent scenes; package chapter timestamps; final render | That claim, editorial review of the touched sections, affected scene reviews, final QA and claims gate | Unrelated claims and chapters |
 | Background music | That cue and the film mix; final render | Mix and loudness checks, final QA | All picture work and its reviews |
-| Narration voice or engine | All narration and timing (a stage-level change); all realizations whose timing moved; final render | Every timing-dependent review | Research, script, verification, style bible |
+| Narration voice or engine | All narration and timing (a stage-level change); all realizations whose timing moved; package chapter timestamps; final render | Every timing-dependent review | Research, script, verification, style bible |
+| Rewrite, reorder or remove a chapter | That chapter's narration, storyboard, realizations and previews; later chapters' timestamps in the package chapters list; final render | Editorial review of the chapter and its neighbours, its scene reviews, both boundary reviews, whole-film structure review, final QA | Other chapters' narration, scenes and their reviews (their positions move; scene-relative fingerprints keep them valid) |
 
 - Integration boundaries are never skipped: whenever a scene changes, the reviews of its boundaries and the mandatory final validation run again.
+- A hand-edited or person-authored scene is never regenerated by any row above.
+  - If a change in the table makes one inconsistent, for example a timing ripple that moves its narration, the controller raises a material finding naming the scene ([section 7.4](#74-manual-edits-and-ai-corrections-are-the-same-event)).
+  - The finding blocks readiness and asks the person to re-realize or adjust the scene.
 
 ### 7.7 What rendering can reuse
 
@@ -320,7 +375,8 @@ It is used only in process by the controller, has no HTTP credential, and can do
 - The verification task sees the claim and its cited passages, in a fresh context without the script, and judges whether they support it: supported, partial, unsupported or contradicted, with a reason.
 - A material claim reaches narration only when both checks pass.
 - The product says "supported by its cited sources (assessed)", never "verified", because a model verdict is evidence, not proof.
-- Sensitive or unsupported material claims block readiness until removed or corrected.
+- Unsupported or contradicted material claims block readiness until removed or corrected.
+- Sensitive claims (health, finance, legal) keep the specification's rule (PLN-04): an unsupported one blocks until the person confirms or removes it.
 
 ### 8.2 Technical validation (deterministic, on the actual files)
 
@@ -329,6 +385,9 @@ It is used only in process by the controller, has no HTTP credential, and can do
 - Re-transcription of the rendered narration with the installed whisper.cpp, diffed against the script to catch skipped, repeated or mangled words.
 - Caption checks: words match the narration, reading speed, size and contrast, safe zones.
 - Rights gate: no blocked asset, credits complete, review flags decided by a person or the asset removed.
+  - [Spec 07 §4.2](spec/07-data-models-and-interfaces.md#42-rights-policy) applies unchanged.
+  - In a commercial or client production, an asset showing a real, identifiable person without a recorded rights or consent decision is blocked.
+  - In a personal production, the same asset needs review.
 
 ### 8.3 Creative and editorial evaluation
 
@@ -365,7 +424,7 @@ The judged parts are the critic's rubric and, for the prototype, the founder's j
 ## 9. Narration
 
 - **Interface:** one `NarrationEngine` interface returns audio and word timings for a script section (FD-P).
-- **Configuration hierarchy:**
+- **Configuration hierarchy (ENGINEERING DECISION):**
   - **Installation:** which engines are available and their secrets.
     The ElevenLabs key lives only in the server environment, like the Brave key: never logged, stored or given to a model.
     A local engine runs as a separate, user-installed process reached over loopback, which keeps GPL-licensed components such as espeak-ng out of CreatorBrio's process.
@@ -382,8 +441,9 @@ The judged parts are the critic's rubric and, for the prototype, the founder's j
   - The adapter targets the common OpenAI-compatible speech endpoint, which local servers for engines such as Kokoro (Apache-2.0) expose.
   - Timings come from whisper.cpp aligning the known script text, the spec's "engine timings where provided, otherwise forced alignment" rule.
   - Its publishing-quality qualification stays with G4 [#100](https://github.com/mk-global/creatorbrio/issues/100), off the documentary's critical path.
-- **No real voices:** no voice of a real person, living or dead, is ever synthesized or cloned.
-  Historical mission audio, which is public domain, is a separate archival asset with publicity flags.
+- **Real voices (ENGINEERING DECISION for this slice):** CreatorBrio synthesizes and clones no real person's voice in this slice, and never imitates historical figures such as the Apollo 13 crew.
+  - Consented voice cloning under the approved specification (VOC-06 in [spec 01](spec/01-product-requirements.md#voc-06), with its consent record) is unchanged and outside this slice.
+  - Historical mission audio stays a separate public-domain archival asset with publicity flags.
 
 ## 10. Sourcing and rights
 
@@ -397,8 +457,13 @@ The judged parts are the critic's rubric and, for the prototype, the founder's j
   - for generated media, the generator, model, plan and input hash.
 - The licence policy follows the roadmap's defaults: public domain, CC0 and CC BY allowed; CC BY-SA review only; non-commercial and no-derivatives excluded from commercial productions.
 - **NASA:** imagery is public domain in the United States, but insignia, implied endorsement and identifiable people carry limits, and its API has no rights field.
-  - Candidates showing insignia or identifiable people, or crediting a third party, get review flags.
-  - Thumbnails are held to the strictest reading.
+  - Candidates showing insignia, or crediting a third party, get review flags.
+  - Candidates showing a real, identifiable person follow [spec 07 §4.2](spec/07-data-models-and-interfaces.md#42-rights-policy) unchanged.
+  - In a commercial or client production, such an asset without a recorded rights or consent decision is blocked.
+  - In a personal production, it needs review.
+  - The Apollo 13 dogfood runs under personal usage intent unless the founder records a rights decision for the crew imagery.
+  - Whether public-domain archival imagery of public figures in their public role should be review rather than blocked for commercial use is an open founder question, tracked on #275, and is not decided here.
+  - Thumbnails never use identifiable-person imagery without a recorded decision.
   - Generated imagery never appears with NASA insignia.
 - **Wikimedia Commons:** per-file licences, rate limits that are new in 2026, and a User-Agent whose contact information the person running CreatorBrio configures (never hard-coded).
 - Selection is claim-aware: a scene's claims and catalogue metadata (mission, date, caption) rank candidates, and below a threshold the step abstains instead of placing a wrong image.
@@ -417,7 +482,7 @@ The judged parts are the critic's rubric and, for the prototype, the founder's j
 - **Failure classes:** each step failure is classified as user-correctable (missing key, free plan, rights decision), transient (rate limit, timeout; bounded retries with backoff), configuration (engine unreachable, model unavailable) or permanent (schema refusal after retries).
   - The run view shows the class and what to do.
 - **Recovery:** covered by resume (section 5.2) and the ledger's digest checks.
-  A person can also restore any `auto:` stage label through the existing history.
+  A person can also restore any `auto-` stage label through the existing history.
 - **Security:**
   - Model calls keep the existing isolation: no setting sources, strict empty MCP configuration, no memory, no session persistence, path-scoped Read in a per-call folder, input on standard input, and untrusted page and catalogue text inside untrusted-content blocks.
   - Separate model context is not operating-system isolation; the authority matrix, not the model, protects the production.
@@ -431,6 +496,8 @@ Six founder prompts deliver the usable slice (FD-Q).
 The estimate rests on delivery history: one founder prompt has reliably shipped three to five substantial reviewed pull requests.
 Examples are Campaign A's media registry, renderer and Studio page in about a day; the WS1 core in five pull requests over about a day and a half; and the research batch in three pull requests in about ten hours.
 The slice needs roughly twenty-five such pieces.
+Prompt 1 is this architecture and prompt 6 is the dogfood and stabilization, so about 25 pieces fall on the four implementation prompts (2 to 5).
+That is roughly six per prompt, above the three-to-five calibration, so overrun is the main delivery risk.
 
 All five outcome tickets are admitted under FD-N, validated with the canonical ticket policy, and not started; Prompt 2 starts only on the founder's instruction.
 
@@ -440,7 +507,7 @@ All five outcome tickets are admitted under FD-N, validated with the canonical t
 | 2 | [#278](https://github.com/mk-global/creatorbrio/issues/278) | Run foundation: controller, fingerprinted step ledger with regeneration and verification steps, reconcile for person and AI edits alike, role-level model routing on the person's CLI, production-service authority, generated-media registration, budget ledger, 16:9 profile, walking skeleton | #78, #79, #80, #82, #85, #94 | |
 | 3 | [#274](https://github.com/mk-global/creatorbrio/issues/274) | Grounded research into the dossier, independent verification, chaptered script, editorial review, pluggable narration (ElevenLabs and local), word-timed spine, captions; claim, line and section-level reuse | #86, #84, #105 | ElevenLabs paid key, narration budget, brand voice |
 | 4 | [#275](https://github.com/mk-global/creatorbrio/issues/275) | Style bible, storyboard, materialization, camera motion, transitions, diagram, map, timeline and typography capabilities, NASA and Commons connectors with rights, representative prototype gate against the quality bar; scene-level reuse | #87, #81, #89, #107, #88, #80, #95, #93, #105 | Prototype budget; prototype judgment |
-| 5 | [#276](https://github.com/mk-global/creatorbrio/issues/276) | Chapter-parallel long form, short form, music and sound, mix, full-film QA, readiness policy, packaging, targeted revision intake and explanation report, measured render reuse | #90, #81, #93, #94, #96 | Budget |
+| 5 | [#276](https://github.com/mk-global/creatorbrio/issues/276) | Chapter-parallel long form, short form, music and sound, mix, full-film QA, readiness policy, packaging, targeted revision intake and explanation report, measured render reuse; render time target: under twice real time for the 15-minute 1080p master | #90, #81, #93, #94, #96 | Budget |
 | 6 | [#277](https://github.com/mk-global/creatorbrio/issues/277) | Apollo 13 documentary and a short from one instruction each; three to four founder corrections across artifact types, one by hand; recovery; measured time, usage and reuse; stabilization | #96, #265 | Playback acceptance, dogfood budget |
 
 A seventh prompt is allowed only for these technical contingencies, each with evidence:
@@ -449,7 +516,14 @@ A seventh prompt is allowed only for these technical contingencies, each with ev
 - ElevenLabs long-form continuity failing the listening check with no per-chapter workaround;
 - archival retrieval precision for mission-specific scenes too low without a curated-library fallback.
 
-If prompt 3 overruns, its local narration adapter moves to prompt 5; it is never dropped.
+A scope overrun is not a seventh-prompt trigger.
+The ordered cut list is:
+
+1. The local narration adapter moves to prompt 5 (moved, never dropped).
+2. The short form moves to prompt 6.
+3. Measured render reuse stays measurement only.
+
+Anything beyond that is a founder decision.
 
 ### 12.2 Reconciliation with existing work
 
@@ -458,9 +532,9 @@ If prompt 3 overruns, its local narration adapter moves to prompt 5; it is never
 | #258 program | Sequencing changed by FD-N: this slice runs next; #260-#264 stay planned and unchanged |
 | #265 Create Studio, #137 Campaign C, #75 | This slice is a subset; characters, illustration consistency and the remaining workflow B tests stay with them, so no Create Studio release is claimed |
 | #264 Edit Studio, #135, #136, #72, #83 | Not part of this slice; they reuse the run controller, ledger and authority later |
-| #78 WS1 | Gains the production-service actor, automatic advances and chapter grouping |
+| #78 WS1 | Gains the production-service actor (the engine's `system` actor, narrowed), automatic advances and chapter grouping |
 | #79 WS2, #80 WS3 | Gain generated-media registration and typed provenance |
-| #81 WS4 | Gains storyboard materialization, camera motion, transitions, 16:9 and measured long renders |
+| #81 WS4 | Gains storyboard materialization, camera motion, transitions and measured long renders |
 | #82 WS5 | The controller reuses the durable job pattern; no generic job platform |
 | #84 WS7 | Narration engine interface, ElevenLabs and local adapters |
 | #85 WS8, #104 G8 | CLI runtime and role routing now; API-key and OpenAI-compatible runtimes in phase two (FD-O) |
@@ -482,12 +556,13 @@ If prompt 3 overruns, its local narration adapter moves to prompt 5; it is never
 | Specification | Deviation | Status | Reason |
 |---|---|---|---|
 | Autopilot still asks a person to approve at storyboard, picture lock and delivery (07 §8, 04 §3) | Stages and scene production advance by recorded automatic advances under policy; delivery acceptance is the only human approval | Accepted with the plan (FD-R) | FD-R: no routine intermediate input; FD-H: an automatic advance is never an approval |
-| Actors are person and agent (07 §6, Production API) | A third, narrower in-process actor, `production-service` | Accepted with the plan; keeping and labelling its own runs and scene production states are engineering decisions | Section 6 |
-| Storyboard has no chapters (04 §2) | Additive chapter grouping of scenes and script sections | Accepted with the plan | Long-form structure, parallel chapter work, chapter-level invalidation |
+| Actors are person and agent (07 §6, Production API) | At the API the actors stay person and agent; the engine's unused `system` actor is narrowed to an in-process `production-service` | Accepted with the approved plan (FD-R); its run handling, resume and scene states are engineering decisions | Section 6 |
+| Storyboard has no chapters (04 §2) | Additive chapter grouping of scenes and script sections | Engineering decision within the approved plan | Long-form structure, parallel chapter work, chapter-level invalidation |
 | Narration is local (AT-B3; 08) | Pluggable: ElevenLabs or a local engine; AT-B3 stays satisfiable through the local adapter | ACCEPTED (FD-P) | FD-P |
 | Provider-agnostic agents across runtimes (AT-X4) | CLI runtime only in this slice; others in phase two | ACCEPTED (FD-O) | FD-O |
+| Spec 08 §4 and AD-13: unattended steps use API keys | Person-started local production runs use the person's own CLI even though their steps run unsupervised; scheduled, background-triggered and hosted runs still need API keys | ACCEPTED (FD-O) | Founder decision 2026-11-30 |
 | Edit agent over MCP tools (07 §7) | Schema-bound scoped proposals; no MCP surface in this slice | Engineering decision (the plan had a tool-using edit agent) | Simpler to validate and scope; the tool loop stays future work |
-| Create Studio gates G4 and G6 precede the workflow | Neither is on this slice's critical path; this slice claims no Create Studio release | Accepted with the plan | A documentary needs no characters; narration is pluggable |
+| Create Studio gates G4 and G6 precede the workflow | Neither is on this slice's critical path; this slice claims no Create Studio release | Engineering decision within the approved plan | A documentary needs no characters; narration is pluggable |
 
 ## 14. Product acceptance contract
 
@@ -500,7 +575,7 @@ The slice is accepted when prompt 6 records all of the following on the founder'
 | Factual grounding | Every factual narration line cites at least one claim assessed as supported; no unresolved material factual finding |
 | Technical correctness | Deterministic QA passes: no unintended black or frozen segments, loudness and true peak at the profile's targets, A/V offset within one frame, captions matching narration, re-transcription matching the script |
 | Creative quality | Quality-bar plan checks pass; no unresolved material creative finding; founder playback acceptance recorded |
-| Rights | Every asset has typed provenance; no blocked asset; credits complete; review flags decided |
+| Rights | Every asset has typed provenance; no blocked asset, which includes any asset showing a real, identifiable person without a recorded rights or consent decision in a commercial or client production (spec 07 §4.2); credits complete; review flags decided, including those the same assets raise under personal usage intent |
 | Editability | The production opens in the Studio; a hand edit and undo work; originals unchanged |
 | Targeted revision | Three to four corrections across artifact types, one by hand; the explanation report shows unaffected work and valid review evidence reused, only dependent work regenerated and re-verified; the corrected video passes final validation |
 | Recovery | A run interrupted mid-production resumes without repeating completed steps |
