@@ -34,6 +34,11 @@ import type { ReconcileReport, RunRecord } from "./types";
 export const DEFAULT_BUDGET_USD = 2;
 export const MAX_BUDGET_USD = 50;
 export const NOTIFY_DEBOUNCE_MS = 4_000;
+/**
+ * The longest notices can keep postponing a pass: a stream of edits closer
+ * together than the debounce delays it, never starves it.
+ */
+export const NOTIFY_MAX_WAIT_MS = 12_000;
 /** Passes that restart because someone else changed the production in between. */
 const MAX_RETRIES = 3;
 
@@ -58,6 +63,7 @@ export interface ControllerOptions {
   /** Model routes; defaults to `data/video-models.json` or the shipped defaults. */
   routes?: () => Promise<{ ok: true; routes: Record<ModelRole, RoleRoute> } | { ok: false; message: string }>;
   debounceMs?: number;
+  maxWaitMs?: number;
   pollMs?: number;
   /** Replaces the FFmpeg probe of rendered files (tests without FFmpeg). */
   checkRender?: PassDeps["checkRender"];
@@ -74,6 +80,8 @@ interface Entry {
   running: Promise<void> | null;
   dirty: boolean;
   timer: ReturnType<typeof setTimeout> | null;
+  /** When the pending timer must fire at the latest (epoch ms), however many notices arrive. */
+  deadline: number | null;
   abort: AbortController | null;
   trigger: string;
 }
@@ -94,10 +102,10 @@ export class AutopilotController {
 
   // Only what the controller needs, in true private fields: it never keeps the
   // store itself, so the store's history commands are not reachable through it.
-  readonly #tuning: Pick<ControllerOptions, "debounceMs" | "pollMs" | "checkRender">;
+  readonly #tuning: Pick<ControllerOptions, "debounceMs" | "maxWaitMs" | "pollMs" | "checkRender">;
 
   constructor(options: ControllerOptions) {
-    this.#tuning = { debounceMs: options.debounceMs, pollMs: options.pollMs, checkRender: options.checkRender };
+    this.#tuning = { debounceMs: options.debounceMs, maxWaitMs: options.maxWaitMs, pollMs: options.pollMs, checkRender: options.checkRender };
     this.now = options.now ?? (() => new Date().toISOString());
     this.service = new ProductionService(options.store, options.media, options.renders, this.now);
     this.brand =
@@ -116,7 +124,7 @@ export class AutopilotController {
   private entry(productionId: string): Entry {
     let e = this.entries.get(productionId);
     if (!e) {
-      e = { running: null, dirty: false, timer: null, abort: null, trigger: "start" };
+      e = { running: null, dirty: false, timer: null, deadline: null, abort: null, trigger: "start" };
       this.entries.set(productionId, e);
     }
     return e;
@@ -150,13 +158,17 @@ export class AutopilotController {
     return { ok: true, status: (await this.status(productionId))! };
   }
 
-  /** After a forward change set someone else applied: one coalesced pass. */
-  notify(productionId: string): void {
+  /**
+   * After a change set, history command or run end someone else applied: one
+   * coalesced pass. Edits are debounced; a history command asks for a pass at
+   * once, because its pause depends on a pass seeing it.
+   */
+  notify(productionId: string, cause: "edit" | "history" = "edit"): void {
     void (async () => {
       const run = await this.ledger(productionId).readRun();
       if (!run || !LISTENING.has(run.state)) return;
       if (run.state === "running" && this.entries.get(productionId)?.running == null) return; // interrupted: waits for Resume
-      this.schedule(productionId, "edit", this.#tuning.debounceMs ?? NOTIFY_DEBOUNCE_MS);
+      this.schedule(productionId, cause, cause === "history" ? 0 : this.#tuning.debounceMs ?? NOTIFY_DEBOUNCE_MS);
     })().catch((error) => log("notify_failed", { productionId, name: (error as Error)?.name }));
   }
 
@@ -175,16 +187,21 @@ export class AutopilotController {
     return { ok: true, status: (await this.status(productionId))! };
   }
 
-  /** Resume, or Continue after a history command: the current generation becomes the run's starting point. */
+  /**
+   * Resume, or Continue after a history command: go on from the production as
+   * it is now, whose generation becomes the run's starting point. Pressed while
+   * a pass is pending or running, it is recorded all the same; the running pass
+   * adopts it when it next saves, and one more pass follows.
+   */
   async resume(productionId: string): Promise<ControlResult> {
     const ledger = this.ledger(productionId);
     const status = await this.status(productionId);
     if (!status) return { ok: false, code: "no_run", message: "this production has no automatic run" };
-    if (status.active) return { ok: true, status };
-    if (!RESUMABLE.has(status.run.state)) return { ok: false, code: "not_resumable", message: `a ${status.run.state} run cannot be resumed` };
+    if (!status.active && !RESUMABLE.has(status.run.state)) return { ok: false, code: "not_resumable", message: `a ${status.run.state} run cannot be resumed` };
     const loaded = await this.service.load(productionId);
     if (loaded.status !== "ok") return { ok: false, code: "not_found", message: "no such production" };
-    await ledger.updateRun((run) => ({ ...run!, state: "running", reason: null, continuedAtGeneration: loaded.state.generation, historyHold: null, updatedAt: this.now() }));
+    const active = status.active;
+    await ledger.updateRun((run) => ({ ...run!, ...(active ? {} : { state: "running" as const, reason: null }), continuedAtGeneration: Math.max(run!.continuedAtGeneration, loaded.state.generation), historyHold: null, updatedAt: this.now() }));
     log("run_resumed", { productionId, from: status.run.state });
     this.schedule(productionId, "resume", 0);
     return { ok: true, status: (await this.status(productionId))! };
@@ -220,9 +237,12 @@ export class AutopilotController {
       e.dirty = true;
       return;
     }
+    const now = Date.now();
     if (e.timer) clearTimeout(e.timer);
+    e.deadline ??= now + (this.#tuning.maxWaitMs ?? NOTIFY_MAX_WAIT_MS);
     e.timer = setTimeout(() => {
       e.timer = null;
+      e.deadline = null;
       // The abort handle exists before any await, so a Stop at any moment reaches the pass.
       e.abort = new AbortController();
       // A pass that fails even to record its failure (its run record cannot be
@@ -238,7 +258,7 @@ export class AutopilotController {
           this.schedule(productionId, "edit", 0);
         }
       });
-    }, delayMs);
+    }, Math.max(0, Math.min(delayMs, e.deadline - now)));
   }
 
   /** Runs passes until one ends without a concurrent change, holding the production's lease. */

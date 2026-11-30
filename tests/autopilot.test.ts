@@ -730,6 +730,99 @@ describe("decisions, history and evidence a pass must respect", () => {
     expect((await doc()).storyboard).not.toBeNull();
   });
 
+  it("still pauses for an unseen restore when it already holds an older one", { timeout: 180_000 }, async () => {
+    await create();
+    expect((await store.label(ID, "Start")).status).toBe("applied");
+    const c = controller();
+    await c.start(ID);
+    await c.idle(ID);
+    expect((await store.label(ID, "Produced")).status).toBe("applied");
+    let d = await current();
+    expect((await store.restoreLabel(ID, "Start", { changeSetId: "cs-r1", at: AT }, { expectedGeneration: d.generation })).status).toBe("applied");
+    expect((await reconcile(c)).run.state).toBe("paused_for_history");
+    // A second restore no pass sees before the journal has moved past it.
+    d = await current();
+    expect((await store.restoreLabel(ID, "Produced", { changeSetId: "cs-r2", at: AT }, { expectedGeneration: d.generation })).status).toBe("applied");
+    const checked = (await c.status(ID))!.run.historyCheckedThrough!;
+    for (let i = 0; i < 90; i++) expect((await store.label(ID, `named-${i}`)).status).toBe("applied");
+    expect(await store.historySince(ID, checked)).toMatchObject({ status: "ok", complete: false, latest: null });
+    const status = await reconcile(c);
+    expect(status.run.state).toBe("paused_for_history");
+    expect(status.report!.committedChangeSets).toBe(0);
+  });
+
+  it("does not pause for a redo left from before Continue", { timeout: 60_000 }, async () => {
+    await create();
+    const c = controller();
+    await c.start(ID);
+    await c.idle(ID);
+    // An edit automatic production does not depend on, so Continue has nothing to commit and the redo stays.
+    await personEdit([{ op: "renameProduction", name: "Sleep, renamed" }], "Rename");
+    expect((await reconcile(c)).report!.committedChangeSets).toBe(0);
+    const d = await current();
+    expect((await store.undo(ID, { changeSetId: "u1", at: AT }, { expectedGeneration: d.generation })).status).toBe("applied");
+    expect((await reconcile(c)).run.state).toBe("paused_for_history");
+    expect((await c.resume(ID)).ok).toBe(true);
+    await c.idle(ID);
+    expect((await c.status(ID))!.report!.committedChangeSets).toBe(0);
+    expect((await current()).history.redo.length).toBeGreaterThan(0);
+    expect((await store.label(ID, "named-later")).status).toBe("applied");
+    expect((await reconcile(c)).run.state).toBe("idle");
+  });
+
+  it("honours Continue pressed while a pass is waiting to run", { timeout: 60_000 }, async () => {
+    await create();
+    expect((await store.label(ID, "Start")).status).toBe("applied");
+    const c = controller({ debounceMs: 400 });
+    await c.start(ID);
+    await c.idle(ID);
+    const d = await current();
+    expect((await store.restoreLabel(ID, "Start", { changeSetId: "cs-restore", at: AT }, { expectedGeneration: d.generation })).status).toBe("applied");
+    c.notify(ID, "history");
+    await new Promise((r) => setTimeout(r, 30));
+    await c.idle(ID);
+    expect((await c.status(ID))!.run.state).toBe("paused_for_history");
+    // A notice puts a pass in waiting; Continue lands before it runs.
+    c.notify(ID);
+    await new Promise((r) => setTimeout(r, 50));
+    expect((await c.status(ID))!.active).toBe(true);
+    expect((await c.resume(ID)).ok).toBe(true);
+    await new Promise((r) => setTimeout(r, 30));
+    await c.idle(ID);
+    expect((await c.status(ID))!.run.state).toBe("idle");
+    expect((await doc()).storyboard).not.toBeNull();
+  });
+
+  it("runs a pass during a stream of edits closer together than the debounce", { timeout: 60_000 }, async () => {
+    await create();
+    const c = controller({ debounceMs: 300, maxWaitMs: 900 });
+    await c.start(ID);
+    await c.idle(ID);
+    const before = (await c.status(ID))!.run.passes;
+    const started = Date.now();
+    let passedDuringStream = false;
+    while (Date.now() - started < 3_000) {
+      c.notify(ID);
+      await new Promise((r) => setTimeout(r, 60));
+      if ((await c.status(ID))!.run.passes > before) passedDuringStream = true;
+    }
+    expect(passedDuringStream).toBe(true);
+    await c.idle(ID);
+  });
+
+  it("looks at once after a history command, without waiting out the debounce", { timeout: 60_000 }, async () => {
+    await create();
+    const c = controller({ debounceMs: 60_000, maxWaitMs: 120_000 });
+    await c.start(ID);
+    await c.idle(ID);
+    const d = await current();
+    expect((await store.undo(ID, { changeSetId: "u1", at: AT }, { expectedGeneration: d.generation })).status).toBe("applied");
+    c.notify(ID, "history");
+    await new Promise((r) => setTimeout(r, 30));
+    await c.idle(ID);
+    expect((await c.status(ID))!.run.state).toBe("paused_for_history");
+  });
+
   it("pauses when the journal it keeps cannot show whether a version was restored", { timeout: 180_000 }, async () => {
     await create();
     const c = controller();

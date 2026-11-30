@@ -140,6 +140,12 @@ export class Pass {
   private async save(): Promise<void> {
     await this.deps.ledger.updateRun((onDisk) => {
       if (onDisk) this.run.budget.capUsd = onDisk.budget.capUsd;
+      // A Continue pressed during this pass: adopt it rather than write over it.
+      if (onDisk && onDisk.continuedAtGeneration > this.run.continuedAtGeneration) {
+        this.run.continuedAtGeneration = onDisk.continuedAtGeneration;
+        // A hold this pass found for a command after that Continue still stands.
+        if (this.run.historyHold && this.run.historyHold.generation <= onDisk.continuedAtGeneration) this.run.historyHold = null;
+      }
       this.run.updatedAt = this.deps.now();
       return this.run;
     });
@@ -230,13 +236,12 @@ export class Pass {
       if (history.status !== "ok") throw pause("the production's history could not be read, so automatic production paused; press Continue to go on");
       if (history.latest) {
         this.run.historyHold = { generation: history.latest.generation, content: digest(productionSlice(history.latest.left)) };
-      } else if (!history.complete && !this.run.historyHold && digest(productionSlice(history.oldest)) === content) {
+      } else if (!history.complete && digest(productionSlice(history.oldest)) === content) {
         throw pause("automatic production could not tell from the history it keeps whether you undid or restored a version; press Continue to go on");
       }
       this.run.historyCheckedThrough = s.generation;
     }
     if (s.run && !ProductionService.isServiceRun(s.run.runId)) throw new Stop("idle", "an agent run is open; automatic production waits until it ends");
-    if (s.generation > this.run.continuedAtGeneration && s.history.redo.length > 0) throw pause();
     const hold = this.run.historyHold;
     if (hold) {
       if (hold.content === content) throw pause();
