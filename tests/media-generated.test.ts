@@ -7,7 +7,7 @@
  * declares no third-party input and no model makes usable media, on the basis
  * of the brand's own material, and the caller can never state rights.
  */
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import sharp from "sharp";
@@ -80,6 +80,33 @@ describe.skipIf(FFMPEG_MISSING)(`registering generated media${FFMPEG_MISSING ? `
     expect(await code(registry.registerGenerated(inside, { ...BACKGROUND, generator: "someone.else" }))).toBe("unknown_generator");
     expect(await code(registry.registerGenerated(inside, { ...BACKGROUND, generatorVersion: "9" }))).toBe("unknown_generator");
     expect(await code(registry.registerGenerated(inside, { ...BACKGROUND, inputSha256: "nope" }))).toBe("unknown_generator");
+    expect((await registry.list()).length).toBe(0);
+  });
+
+  it("refuses links that lead out of the generated area, however they are placed", async () => {
+    const registry = new MediaRegistry({ dataDir });
+    const outside = await png(path.join(workdir, "personal"));
+    await mkdir(registry.generatedDir, { recursive: true });
+    // A folder inside the area that links to a person's files.
+    await symlink(path.dirname(outside), path.join(registry.generatedDir, "link"));
+    expect(await code(registry.registerGenerated(path.join(registry.generatedDir, "link", path.basename(outside)), BACKGROUND))).toBe("outside_generated_area");
+    // A file inside the area that links out.
+    await symlink(outside, path.join(registry.generatedDir, "file.png"));
+    expect(await code(registry.registerGenerated(path.join(registry.generatedDir, "file.png"), BACKGROUND))).toBe("not_a_file");
+    // A path that climbs out, and a sibling folder whose name only starts the same.
+    expect(await code(registry.registerGenerated(path.join(registry.generatedDir, "..", "..", "..", path.relative(path.dirname(dataDir), outside)), BACKGROUND))).toBe("outside_generated_area");
+    const sibling = await png(registry.generatedDir + "-evil");
+    expect(await code(registry.registerGenerated(sibling, BACKGROUND))).toBe("outside_generated_area");
+    expect((await registry.list()).length).toBe(0);
+  });
+
+  it("refuses everything when the generated area itself is a link", async () => {
+    const registry = new MediaRegistry({ dataDir });
+    const target = path.join(workdir, "anything");
+    const file = await png(target);
+    await mkdir(path.dirname(registry.generatedDir), { recursive: true });
+    await symlink(target, registry.generatedDir);
+    expect(await code(registry.registerGenerated(path.join(registry.generatedDir, path.basename(file)), BACKGROUND))).toBe("outside_generated_area");
     expect((await registry.list()).length).toBe(0);
   });
 
@@ -158,6 +185,9 @@ describe("16:9 productions and their export profile", () => {
     expect(profileFor({ width: 1080, height: 1080 })).toBe(INSTAGRAM_PROFILE);
     expect(profileFor({ width: 1280, height: 720 })).toBe(INSTAGRAM_PROFILE);
     expect(YOUTUBE_PROFILE.video).toEqual(INSTAGRAM_PROFILE.video);
+    // Equal settings, never shared objects: a change to one platform's
+    // settings must not silently change the other's deliverables.
+    for (const key of ["video", "audio", "loudness", "container", "frameRates"] as const) expect(YOUTUBE_PROFILE[key]).not.toBe(INSTAGRAM_PROFILE[key]);
   });
 
   it("makes a new YouTube 16:9 production that is admitted, and keeps the Reel the default", () => {

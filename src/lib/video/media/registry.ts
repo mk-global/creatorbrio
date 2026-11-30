@@ -232,7 +232,11 @@ export class MediaRegistry {
       throw new ImportFailure("unknown_generator", "a generated media needs its input digest and, if any, its model");
     }
     const { source, real, size } = await this.resolveFile(input);
-    const area = await realpath(this.generatedDir).catch(() => null);
+    // The area itself must be a real folder: a link there would let anything
+    // its target holds register as generated. The comparison uses the file's
+    // resolved path, so a link anywhere inside the area cannot reach out.
+    const areaIsFolder = await lstat(this.generatedDir).then((s) => s.isDirectory(), () => false);
+    const area = areaIsFolder ? await realpath(this.generatedDir).catch(() => null) : null;
     if (!area || !real.startsWith(area + path.sep)) {
       throw new ImportFailure("outside_generated_area", "generated media must be written inside the registry's generated folder");
     }

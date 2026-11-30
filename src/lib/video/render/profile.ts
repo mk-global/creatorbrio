@@ -82,7 +82,7 @@ export const INSTAGRAM_PROFILE: ExportProfile = {
  * platform's settings never silently changes the other's deliverables.
  */
 export const YOUTUBE_PROFILE: ExportProfile = {
-  ...INSTAGRAM_PROFILE,
+  ...structuredClone(INSTAGRAM_PROFILE),
   id: "youtube",
   version: 1,
   label: "YouTube (16:9 video)",
