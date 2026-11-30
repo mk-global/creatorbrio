@@ -8,8 +8,10 @@ import sharp from "sharp";
 
 import {
   IMAGE_DIMENSIONS,
+  GENERATION_TIMEOUT_MS,
   ImageGenerationError,
   MAX_IMAGE_BYTES,
+  SERVICE_TIMEOUT_MS,
   editImage,
   generateImage,
   parseImageRequest,
@@ -229,6 +231,11 @@ describe("image client: generateImage", () => {
     const err = await refusal({ prompt: "quiet harbour", aspectRatio: "4:5" });
     expect(err.detail.reason).toBeUndefined();
     expect(JSON.stringify({ message: err.message, ...err.detail })).not.toContain("/Users/founder");
+  });
+
+  it("waits longer than the service's own 300-second limit (#287)", () => {
+    expect(SERVICE_TIMEOUT_MS).toBe(300_000);
+    expect(GENERATION_TIMEOUT_MS).toBeGreaterThan(SERVICE_TIMEOUT_MS);
   });
 
   it("reports a service timeout", async () => {

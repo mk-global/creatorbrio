@@ -28,8 +28,10 @@ export const IMAGE_DIMENSIONS = {
 export type ImageAspectRatio = keyof typeof IMAGE_DIMENSIONS;
 
 export const MAX_PROMPT_CHARS = 2000;
-/** Longer than the service's own 120-second generation limit. */
-export const GENERATION_TIMEOUT_MS = 150_000;
+/** The image service's own limit per generation or edit since it runs FLUX.3 (EngineeringToolsMK #712). */
+export const SERVICE_TIMEOUT_MS = 300_000;
+/** Longer than the service's own limit, so the service's timeout, not ours, ends a slow request (#287). */
+export const GENERATION_TIMEOUT_MS = 330_000;
 /** A 1536x864 PNG from the service is a few MiB; anything past this is wrong. */
 export const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 /** The service's own limit on a decoded source PNG for `/edit`. */
