@@ -1,0 +1,126 @@
+# Automatic production
+
+Automatic production turns one instruction, a brand and a format into a finished, verified video with no further input ([#278](https://github.com/mk-global/creatorbrio/issues/278), controller [#283](https://github.com/mk-global/creatorbrio/issues/283)).
+This page describes the run controller, its step ledger, how it decides what to run, and how to recover a run.
+The architecture it implements is `docs/research/video-studio/autonomous-video-production.md`.
+
+What ships today is the walking skeleton: a silent explainer of three to six title cards, each with one caption line, on a background generated from the brand's colours.
+Research, narration, music, sourcing and critique are later prompts of #278's six.
+
+## Parts
+
+| Part | Responsibility | Where |
+|---|---|---|
+| Controller | One per data directory; owns each production's run: start, stop, resume, continue, budget; schedules reconcile passes | `src/lib/video/autopilot/controller.ts` |
+| Pass | One reconcile: decides which steps still hold, runs the rest, commits in short service runs | `src/lib/video/autopilot/pass.ts` |
+| Production-service | The narrow in-process authority the pass commits through; never reachable over HTTP | `src/lib/video/autopilot/service.ts` |
+| Step ledger | The run record, one record per step fingerprint, model attempts and reports | `src/lib/video/autopilot/ledger.ts` |
+| Fingerprints | Which inputs a step read, without server stamps | `src/lib/video/autopilot/fingerprint.ts` |
+| Model runtime | The one model call, through the person's Claude CLI with a pinned model, effort and cap | `src/lib/video/autopilot/runtime.ts` |
+| Steps | The outline, the background, realizing and laying out scenes, the checks | `outline.ts`, `materialize.ts`, `checks.ts` |
+
+## Steps
+
+| Step | Kind | Reads | Produces |
+|---|---|---|---|
+| `outline` | model (`director.outline`) | the instruction, format and brand name | script lines (the captions) and storyboard scenes with titles, in one change set |
+| `background` | deterministic | brand colours, canvas | a gradient PNG registered as generated media and added to the production |
+| `realize` (per scene) | deterministic | the scene's title, its script lines, its length, the background, canvas, capability versions | the scene's background still, title card and caption clips, its realization and its automatic advance to `realized` |
+| `layout` | deterministic | scene order and lengths | whole scenes moved so they follow one another from frame 0 |
+| `check-scene` (per scene) | verification | the scene and its clips, the validator, policy, profile and usage intent | findings |
+| `render` | render job | the compiled plan without its revision, the profile | the MP4, through the render jobs of [video-rendering.md](video-rendering.md) |
+| `check-render` | verification | the video's own bytes, the plan, the validator and policy | findings from the render's profile verification, ffprobe's canvas and duration, and one non-black frame in the middle of each scene |
+
+When every scene is realized and the render passes its checks with no material finding, the production advances to `review`.
+Each stage advance (`storyboard`, `assembly`, `review`) carries an automatic-advance record and an `auto-<stage>-<pass>` named version.
+An automatic advance is never an approval; delivery stays the person's decision.
+
+## What runs, and what is reused
+
+A step's fingerprint is the SHA-256 of its kind, unit and named inputs, each a canonical JSON slice of the production with sorted keys.
+Server stamps are removed by path, never by key name: revisions, creation and update times, provenance, approval times, `advance`, `stageAdvance`, and a realization's `materializedAtRevision` and `diverged`.
+Substantive content, rights, usage intent and claims always count.
+A verification fingerprint also names its validator and version, the policy version and the configuration that changes its verdict, so changing a check invalidates exactly the evidence it produced.
+
+- A step is reused when a succeeded record has the same fingerprint and the output it recorded is still what the production holds; the render is reused only while the video's bytes still hash to what was recorded.
+- Output that is present with no matching record (a person's work, or a lost ledger) is verified, recorded and never regenerated.
+- A scene whose clips a person edited (`realization.diverged`) is never realized again. If its inputs change afterwards, the pass reports a material `hand_edit_kept` finding naming the scene.
+- The outline is made only when the production has no script and no storyboard. A changed instruction after that is reported as `instruction_changed` and the outline is kept.
+- A person's edit and an agent's change set reach the same fingerprints, so they cause exactly the same work.
+
+Every pass writes a report: each step as ran, reused, skipped or failed, why (naming the inputs that changed), its time, model and cost, the findings, and the change sets it committed.
+An unchanged production reconciles with no step run and nothing committed.
+
+## Committing
+
+Model calls and renders happen outside any run.
+The pass commits in short sections: it begins one service run (`svc-<uuid>`), applies its change sets as the engine's `system` actor and keeps the run, so a section is one undo step.
+Every change set passes the engine's actor rules, scope guards and admission ([video-production-api.md](video-production-api.md), Automatic production); a realize change set is scoped to its own scene.
+A section begins only at the generation the pass read; if someone changed the production in between, the pass starts again from the new state, so a newer edit is never overwritten.
+
+## Triggers
+
+- Creating the run starts the first pass.
+- After a forward change set by a person or an agent, the changes route notifies the controller. Notices are debounced (4 s) and single-flight: edits arriving during a pass cause exactly one more pass.
+- The service's own commits never notify, so the controller cannot trigger itself.
+- After a person's undo, redo, label restore or recovery, nothing commits until they edit forward or press Continue. A pass in that state ends as `paused_for_history` without committing.
+
+## Run states
+
+| State | Meaning | Leaves by |
+|---|---|---|
+| `running` | a pass is working | the pass ending |
+| `idle` | reconciled; waits for an edit | an edit, or Resume |
+| `paused_for_history` | the person undid, redid, restored or recovered | an edit forward, or Continue |
+| `stopped` | the person pressed Stop | Resume |
+| `budget_exhausted` | the next call would pass the cap | raising the budget, then Resume |
+| `failed` | a step failed; the reason says which | Resume |
+| `interrupted` | the server stopped during a pass | Resume |
+
+A run never resumes on its own after a restart: a record that says `running` with no pass in this process reads as `interrupted`, so a restart never starts unattended spend.
+
+## Budget and model spend
+
+Each production has a cap on estimated model spend, $2 unless the person chooses another (at most $50).
+The meters are the spend the Claude CLI reports (`total_cost_usd`), narration characters and other paid media; the last two are zero in this skeleton.
+The figure is an estimate from the CLI, not a bill.
+
+Before every call the pass writes an attempt record reserving the call's cap, which is the role's cap or what remains of the budget, whichever is smaller.
+A call is not started when less than $0.02 remains, and the run stops as `budget_exhausted`.
+After the call the attempt records its outcome: a reported cost counts as spent; an outcome with no reported cost (a timeout, a killed process, an unreadable answer) counts its whole reservation as `uncertainUsd`, and so does an attempt still `reserved` when a pass starts after a crash.
+No call is claimed to happen exactly once.
+A step fingerprint gets at most three attempts, uncertain ones included; then the run fails and says so, rather than retrying without limit.
+
+The proposal and its cost are written to the ledger before anything is committed, so a crash between the call and the commit commits the stored proposal on Resume and never buys it again.
+
+Model routes come from `data/video-models.json` when it exists (validated strictly) or the shipped defaults: `director.outline` on `opus` at `medium` effort, a $0.50 cap and a five-minute deadline.
+The child process gets `--model` and `--effort` explicitly, and `ANTHROPIC_MODEL` and `CLAUDE_CODE_EFFORT_LEVEL` are removed from its environment, so personal CLI settings do not change the run.
+
+## Files
+
+```text
+data/video/<productionId>/autopilot/
+  run.json                  the run record: state, reason, budget, passes, labels it created
+  lock                      the lease: the process and controller instance running a pass
+  steps/<fingerprint>.json  one record per step fingerprint: inputs, outputs, findings, proposal, cost
+  attempts/<attemptId>.json one record per model call: reservation, outcome, cost
+  reports/<n>.json          the newest 50 reconcile reports
+```
+
+The store's collection sweeps only its own folders, so this folder is never collected.
+Files are written atomically; a succeeded step record is replaced only by newer succeeded evidence for the same inputs.
+
+## Recovery
+
+- **Server stopped during a pass.** The run reads as `interrupted`. Resume runs a pass that first charges any attempt still `reserved`, keeps a service run the stopped process left open (refused while that process still lives), and settles step records that were committing against the change sets the store actually holds.
+- **Another process holds the lease.** A pass that cannot take the lease does nothing; a lease whose process is gone is moved aside and taken.
+- **A step keeps failing.** After three attempts the run is `failed` with the reason. Change the instruction or report the issue; Resume tries again only for a step that has attempts left.
+- **The ledger is lost.** Delete nothing else: the next pass verifies and records what the production already holds, and makes only what is missing.
+- **Stop.** Stop aborts the model call or render in flight, records the attempt as cancelled and leaves the ledger consistent.
+
+## Limits
+
+- Each commit section is one undo step, under the store's 100-step history limit.
+- Automatic labels beyond the newest ten that the run created are removed; a person's labels, and `auto-` labels a person made before #280, are never removed.
+- The outline is never regenerated, so a changed instruction does not change an existing video.
+- One model call and one render at a time per production.

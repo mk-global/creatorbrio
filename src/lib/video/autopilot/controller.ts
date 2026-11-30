@@ -1,0 +1,284 @@
+/**
+ * The autopilot controller (#283, under #278): one per data directory, kept
+ * on `globalThis` so development reloads share it. It owns each production's
+ * run lifecycle and schedules reconcile passes:
+ *
+ * - `start` creates the run record and runs the first pass;
+ * - `notify` is called after a forward change set someone else applied. It is
+ *   debounced and single-flight: edits arriving during a pass mark it dirty
+ *   and cause exactly one more pass. The service's own commits never call it,
+ *   so the controller cannot trigger itself;
+ * - `stop` aborts the pass in flight (model call and render included) and
+ *   leaves the ledger consistent;
+ * - `resume` continues a stopped, failed, interrupted, budget-stopped or
+ *   history-paused run. After a history command it is the person's Continue;
+ * - `setBudget` changes the cap.
+ *
+ * Nothing resumes after a restart: a run whose record says `running` but has
+ * no pass in this process reads as `interrupted` until the person resumes it,
+ * so a restart never starts unattended spend.
+ */
+import { randomUUID } from "node:crypto";
+import path from "node:path";
+
+import { getBrandById } from "@/lib/brand";
+import type { ProductionStore } from "@/lib/video/production/store/store";
+import type { MediaRegistry } from "@/lib/video/media/registry";
+import type { RenderJobs } from "@/lib/video/render/jobs";
+import { Ledger } from "./ledger";
+import { Pass, type PassDeps } from "./pass";
+import { loadRoutes, ModelRuntime, type ModelRole, type RoleRoute } from "./runtime";
+import { ProductionService } from "./service";
+import type { ReconcileReport, RunRecord } from "./types";
+
+export const DEFAULT_BUDGET_USD = 2;
+export const MAX_BUDGET_USD = 50;
+export const NOTIFY_DEBOUNCE_MS = 4_000;
+/** Passes that restart because someone else changed the production in between. */
+const MAX_RETRIES = 3;
+
+/** States a person can resume from. */
+const RESUMABLE = new Set<RunRecord["state"]>(["stopped", "failed", "interrupted", "budget_exhausted", "paused_for_history", "idle"]);
+/** States in which a forward edit schedules a pass. */
+const LISTENING = new Set<RunRecord["state"]>(["idle", "paused_for_history", "running"]);
+
+export interface BrandFacts {
+  name: string;
+  colors: { primary?: string; secondary?: string } | null;
+}
+
+export interface ControllerOptions {
+  dataDir: string;
+  store: ProductionStore;
+  media: MediaRegistry;
+  renders: RenderJobs;
+  now?: () => string;
+  /** The brand's name and colours; defaults to the app's brand storage. */
+  brand?: (brandId: string) => Promise<BrandFacts | null>;
+  /** Model routes; defaults to `data/video-models.json` or the shipped defaults. */
+  routes?: () => Promise<{ ok: true; routes: Record<ModelRole, RoleRoute> } | { ok: false; message: string }>;
+  debounceMs?: number;
+  pollMs?: number;
+  /** Replaces the FFmpeg probe of rendered files (tests without FFmpeg). */
+  checkRender?: PassDeps["checkRender"];
+}
+
+export interface RunStatus {
+  run: RunRecord;
+  /** Whether a pass is running in this process now. */
+  active: boolean;
+  report: ReconcileReport | null;
+}
+
+interface Entry {
+  running: Promise<void> | null;
+  dirty: boolean;
+  timer: ReturnType<typeof setTimeout> | null;
+  abort: AbortController | null;
+  trigger: string;
+}
+
+export type ControlResult = { ok: true; status: RunStatus } | { ok: false; code: "not_found" | "no_run" | "not_resumable" | "already_started" | "invalid_budget"; message: string };
+
+function log(event: string, fields: Record<string, unknown>): void {
+  console.info(JSON.stringify({ component: "video-autopilot", event, ...fields }));
+}
+
+export class AutopilotController {
+  readonly instance = randomUUID();
+  readonly service: ProductionService;
+  private readonly entries = new Map<string, Entry>();
+  private readonly now: () => string;
+  private readonly brand: (brandId: string) => Promise<BrandFacts | null>;
+  private readonly routes: NonNullable<ControllerOptions["routes"]>;
+
+  constructor(private readonly options: ControllerOptions) {
+    this.now = options.now ?? (() => new Date().toISOString());
+    this.service = new ProductionService(options.store, options.media, options.renders, this.now);
+    this.brand =
+      options.brand ??
+      (async (brandId) => {
+        const brand = await getBrandById(brandId);
+        return brand ? { name: brand.name, colors: brand.colors } : null;
+      });
+    this.routes = options.routes ?? (() => loadRoutes(options.dataDir));
+  }
+
+  private ledger(productionId: string): Ledger {
+    return new Ledger(this.service.storeRoot, productionId, this.instance);
+  }
+
+  private entry(productionId: string): Entry {
+    let e = this.entries.get(productionId);
+    if (!e) {
+      e = { running: null, dirty: false, timer: null, abort: null, trigger: "start" };
+      this.entries.set(productionId, e);
+    }
+    return e;
+  }
+
+  /** The run as a person should see it; a `running` record with no pass here reads as interrupted. */
+  async status(productionId: string): Promise<RunStatus | null> {
+    const ledger = this.ledger(productionId);
+    const run = await ledger.readRun();
+    if (!run) return null;
+    const active = this.entries.get(productionId)?.running != null;
+    const shown = run.state === "running" && !active ? { ...run, state: "interrupted" as const, reason: "the server stopped while this run was working; press Resume to go on" } : run;
+    return { run: shown, active, report: await ledger.latestReport() };
+  }
+
+  /** Creates the run for a production that has none and starts its first pass. */
+  async start(productionId: string, capUsd = DEFAULT_BUDGET_USD): Promise<ControlResult> {
+    if (!validBudget(capUsd)) return { ok: false, code: "invalid_budget", message: `the budget must be more than $0 and at most $${MAX_BUDGET_USD}` };
+    const loaded = await this.service.load(productionId);
+    if (loaded.status !== "ok") return { ok: false, code: "not_found", message: "no such production" };
+    const ledger = this.ledger(productionId);
+    if (await ledger.readRun()) return { ok: false, code: "already_started", message: "this production already has an automatic run" };
+    const run = ledger.newRun(capUsd, this.now());
+    run.continuedAtGeneration = loaded.state.generation;
+    run.state = "running";
+    await ledger.writeRun(run);
+    log("run_started", { productionId, capUsd });
+    this.schedule(productionId, "start", 0);
+    return { ok: true, status: (await this.status(productionId))! };
+  }
+
+  /** After a forward change set someone else applied: one coalesced pass. */
+  notify(productionId: string): void {
+    void (async () => {
+      const run = await this.ledger(productionId).readRun();
+      if (!run || !LISTENING.has(run.state)) return;
+      if (run.state === "running" && this.entries.get(productionId)?.running == null) return; // interrupted: waits for Resume
+      this.schedule(productionId, "edit", this.options.debounceMs ?? NOTIFY_DEBOUNCE_MS);
+    })().catch((error) => log("notify_failed", { productionId, name: (error as Error)?.name }));
+  }
+
+  async stop(productionId: string): Promise<ControlResult> {
+    const ledger = this.ledger(productionId);
+    const run = await ledger.readRun();
+    if (!run) return { ok: false, code: "no_run", message: "this production has no automatic run" };
+    const e = this.entry(productionId);
+    if (e.timer) clearTimeout(e.timer);
+    e.timer = null;
+    e.dirty = false;
+    e.abort?.abort();
+    if (e.running) await e.running;
+    const latest = (await ledger.readRun())!;
+    if (latest.state !== "stopped") await ledger.writeRun({ ...latest, state: "stopped", reason: null, updatedAt: this.now() });
+    log("run_stopped", { productionId });
+    return { ok: true, status: (await this.status(productionId))! };
+  }
+
+  /** Resume, or Continue after a history command: the current generation becomes the run's starting point. */
+  async resume(productionId: string): Promise<ControlResult> {
+    const ledger = this.ledger(productionId);
+    const status = await this.status(productionId);
+    if (!status) return { ok: false, code: "no_run", message: "this production has no automatic run" };
+    if (status.active) return { ok: true, status };
+    if (!RESUMABLE.has(status.run.state)) return { ok: false, code: "not_resumable", message: `a ${status.run.state} run cannot be resumed` };
+    const loaded = await this.service.load(productionId);
+    if (loaded.status !== "ok") return { ok: false, code: "not_found", message: "no such production" };
+    const run = (await ledger.readRun())!;
+    await ledger.writeRun({ ...run, state: "running", reason: null, continuedAtGeneration: loaded.state.generation, updatedAt: this.now() });
+    log("run_resumed", { productionId, from: status.run.state });
+    this.schedule(productionId, "resume", 0);
+    return { ok: true, status: (await this.status(productionId))! };
+  }
+
+  async setBudget(productionId: string, capUsd: number): Promise<ControlResult> {
+    if (!validBudget(capUsd)) return { ok: false, code: "invalid_budget", message: `the budget must be more than $0 and at most $${MAX_BUDGET_USD}` };
+    const ledger = this.ledger(productionId);
+    const run = await ledger.readRun();
+    if (!run) return { ok: false, code: "no_run", message: "this production has no automatic run" };
+    await ledger.writeRun({ ...run, budget: { ...run.budget, capUsd }, updatedAt: this.now() });
+    log("budget_changed", { productionId, capUsd });
+    return { ok: true, status: (await this.status(productionId))! };
+  }
+
+  /** Resolves once no pass is scheduled or running for the production (tests and shutdown). */
+  async idle(productionId: string): Promise<void> {
+    for (;;) {
+      const e = this.entries.get(productionId);
+      if (!e || (!e.running && !e.timer)) return;
+      if (e.running) await e.running;
+      else await new Promise((r) => setTimeout(r, 20));
+    }
+  }
+
+  private schedule(productionId: string, trigger: string, delayMs: number): void {
+    const e = this.entry(productionId);
+    e.trigger = trigger;
+    if (e.running) {
+      e.dirty = true;
+      return;
+    }
+    if (e.timer) clearTimeout(e.timer);
+    e.timer = setTimeout(() => {
+      e.timer = null;
+      e.running = this.drive(productionId, e).finally(() => {
+        e.running = null;
+        e.abort = null;
+        if (e.dirty) {
+          e.dirty = false;
+          this.schedule(productionId, "edit", 0);
+        }
+      });
+    }, delayMs);
+  }
+
+  /** Runs passes until one ends without a concurrent change, holding the production's lease. */
+  private async drive(productionId: string, e: Entry): Promise<void> {
+    const ledger = this.ledger(productionId);
+    if (!(await ledger.acquire())) {
+      log("lease_held", { productionId });
+      return;
+    }
+    try {
+      for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+        let run = await ledger.readRun();
+        if (!run || run.state === "stopped") return;
+        run = { ...run, state: "running", reason: null };
+        await ledger.writeRun(run);
+        const routes = await this.routes();
+        if (!routes.ok) {
+          await ledger.writeRun({ ...run, state: "failed", reason: `the model configuration is not valid: ${routes.message}`, updatedAt: this.now() });
+          return;
+        }
+        const loaded = await this.service.load(productionId);
+        const brandId = loaded.status === "ok" ? loaded.state.history.current.brandId : "default";
+        const brand = (await this.brand(brandId)) ?? { name: "Brand", colors: null };
+        e.abort = new AbortController();
+        const pass = new Pass(
+          { service: this.service, ledger, runtime: new ModelRuntime(routes.routes), brand, signal: e.abort.signal, now: this.now, log, pollMs: this.options.pollMs, checkRender: this.options.checkRender },
+          run,
+          productionId,
+          attempt === 0 ? e.trigger : "retry"
+        );
+        const outcome = await pass.execute();
+        log("pass_finished", { productionId, pass: outcome.report.pass, state: outcome.run.state, ran: outcome.report.steps.filter((s) => s.outcome === "ran").length, costUsd: outcome.report.costUsd });
+        if (!outcome.retry) return;
+      }
+      const run = (await ledger.readRun())!;
+      await ledger.writeRun({ ...run, state: "idle", reason: "the production kept changing; the next edit tries again", updatedAt: this.now() });
+    } finally {
+      await ledger.release();
+    }
+  }
+}
+
+function validBudget(capUsd: number): boolean {
+  return typeof capUsd === "number" && Number.isFinite(capUsd) && capUsd > 0 && capUsd <= MAX_BUDGET_USD;
+}
+
+const controllers: Map<string, AutopilotController> = ((globalThis as { __creatorbrioAutopilot?: Map<string, AutopilotController> }).__creatorbrioAutopilot ??= new Map());
+
+/** The one controller for a data directory. */
+export function autopilotController(options: ControllerOptions): AutopilotController {
+  const key = path.resolve(/*turbopackIgnore: true*/ options.dataDir);
+  let controller = controllers.get(key);
+  if (!controller) {
+    controller = new AutopilotController(options);
+    controllers.set(key, controller);
+  }
+  return controller;
+}

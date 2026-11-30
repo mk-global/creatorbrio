@@ -1,0 +1,175 @@
+/**
+ * Deterministic materialization (#283, under #278): the brand background,
+ * each scene's realization and the layout that keeps scenes contiguous. None
+ * of it calls a model; the same inputs always give the same operations.
+ *
+ * A scene is realized as three clips it owns, on the Studio's tracks: the
+ * background still, a `graphics.title-card` with the scene's title and a
+ * `captions.timed` cue with its script lines. Title cards and captions sit on
+ * separate graphics tracks because clips on one track cannot overlap.
+ * Re-realizing a scene changes only the clips that differ, and keeps the
+ * scene where it is; `layout` alone moves whole scenes.
+ */
+import { writeFile, mkdir, rename } from "node:fs/promises";
+import path from "node:path";
+import sharp from "sharp";
+
+import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
+import type { ProductionOp } from "@/lib/video/production/changes";
+import { CAPTION_LIMITS } from "@/lib/video/capabilities/captions";
+import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
+import type { Clip, GraphicsClip, Production, Scene, StillClip } from "@/types/production";
+import { canonicalJson } from "@/lib/video/production/changes";
+import { clipSlice, digest } from "./fingerprint";
+import type { Finding } from "./types";
+
+export const BACKGROUND_GENERATOR = { generator: "creatorbrio.brand-background", generatorVersion: "1" } as const;
+export const TITLE_CARD = { id: "graphics.title-card", version: "1.0.0" } as const;
+export const CAPTIONS = { id: "captions.timed", version: "1.0.0" } as const;
+export const BACKGROUND_LABEL = "Brand background";
+
+const HEX = /^#[0-9a-fA-F]{6}$/;
+const FALLBACK = { primary: "#1a1a2e", secondary: "#16213e" };
+
+export interface BackgroundInput {
+  canvas: { width: number; height: number };
+  colors: { primary: string; secondary: string };
+}
+
+/** The background's input, with colours a person typed reduced to safe hex values. */
+export function backgroundInput(doc: Production, colors: { primary?: string; secondary?: string } | null): BackgroundInput {
+  const primary = colors?.primary && HEX.test(colors.primary) ? colors.primary.toLowerCase() : FALLBACK.primary;
+  const secondary = colors?.secondary && HEX.test(colors.secondary) ? colors.secondary.toLowerCase() : FALLBACK.secondary;
+  return { canvas: { width: doc.format.width, height: doc.format.height }, colors: { primary, secondary } };
+}
+
+/**
+ * Writes the background PNG into `generatedDir` and returns its path and the
+ * generator's input digest. A diagonal gradient between the brand's primary
+ * and secondary colours: dark enough for white text, and nothing but the
+ * brand's own material goes into it.
+ */
+export async function writeBackground(generatedDir: string, input: BackgroundInput): Promise<{ file: string; inputSha256: string }> {
+  const inputSha256 = digest({ ...BACKGROUND_GENERATOR, ...input });
+  const { width, height } = input.canvas;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${input.colors.primary}"/><stop offset="1" stop-color="${input.colors.secondary}"/></linearGradient></defs><rect width="100%" height="100%" fill="url(#g)"/><rect width="100%" height="100%" fill="#000" fill-opacity="0.25"/></svg>`;
+  await mkdir(generatedDir, { recursive: true });
+  const file = path.join(/*turbopackIgnore: true*/ generatedDir, `brand-background-${inputSha256.slice(0, 16)}.png`);
+  const tmp = `${file}.tmp`;
+  await writeFile(tmp, await sharp(Buffer.from(svg)).png({ compressionLevel: 9 }).toBuffer());
+  await rename(tmp, file);
+  return { file, inputSha256 };
+}
+
+/** The production's background media, if the service added one. */
+export function backgroundMediaId(doc: Production): string | null {
+  return doc.media.find((m) => m.role === "image" && m.label === BACKGROUND_LABEL)?.mediaId ?? null;
+}
+
+export const framesFor = (doc: Production, ms: number) => Math.max(1, Math.round((ms * doc.format.fps) / 1000));
+
+/** The caption a scene shows: the text of its script lines, in order. */
+export function sceneCaption(doc: Production, scene: Scene): string {
+  const lines = new Map((doc.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l.text]));
+  return scene.scriptLineIds.map((id) => lines.get(id) ?? "").filter(Boolean).join(" ");
+}
+
+export function ownedClips(doc: Production, sceneId: string): Array<{ trackId: string; clip: Clip }> {
+  return doc.timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter((c) => c.sceneId === sceneId).map((clip) => ({ trackId: t.id, clip })));
+}
+
+function timelineEnd(doc: Production): number {
+  return Math.max(0, ...doc.timeline.tracks.flatMap((t) => (t.clips as Clip[]).map((c) => c.start + c.duration)));
+}
+
+/** What would stop a scene from being realized, as findings. */
+export function realizeBlockers(doc: Production, scene: Scene): Finding[] {
+  const findings: Finding[] = [];
+  const caption = sceneCaption(doc, scene);
+  if (scene.title.trim().length === 0 || scene.title.length > TITLE_CARD_LIMITS.title) {
+    findings.push({ code: "title_too_long", severity: "material", sceneId: scene.id, message: `the title must be 1 to ${TITLE_CARD_LIMITS.title} characters to fit a title card` });
+  }
+  if (caption.length === 0 || caption.length > CAPTION_LIMITS.text) {
+    findings.push({ code: "caption_too_long", severity: "material", sceneId: scene.id, message: `the caption must be 1 to ${CAPTION_LIMITS.text} characters` });
+  }
+  return findings;
+}
+
+/** The clips a scene's realization should have, starting at `start`. */
+export function desiredClips(doc: Production, scene: Scene, backgroundId: string, start: number): Array<{ trackId: string; clip: Omit<StillClip, "provenance"> | Omit<GraphicsClip, "provenance"> }> {
+  const duration = framesFor(doc, scene.durationTargetMs.max);
+  return [
+    { trackId: STUDIO_TRACKS.images, clip: { kind: "still", id: `${scene.id}-bg`, start, duration, mediaId: backgroundId, sceneId: scene.id } },
+    {
+      trackId: STUDIO_TRACKS.titles,
+      clip: { kind: "graphics", id: `${scene.id}-title`, start, duration, capability: { ...TITLE_CARD, params: { title: scene.title, align: "center", scrim: false } }, layer: "front", sceneId: scene.id },
+    },
+    {
+      trackId: STUDIO_TRACKS.captions,
+      clip: {
+        kind: "graphics",
+        id: `${scene.id}-cap`,
+        start,
+        duration,
+        capability: { ...CAPTIONS, params: { preset: "sentence", position: "lower", cues: [{ start: 0, end: duration, text: sceneCaption(doc, scene) }] } },
+        layer: "front",
+        sceneId: scene.id,
+      },
+    },
+  ];
+}
+
+/**
+ * The operations that realize a scene: only the clips that differ are
+ * replaced, stale owned clips are removed, then the realization is recorded
+ * and the scene advanced to `realized` under `policy`.
+ */
+export function realizeOps(doc: Production, scene: Scene, backgroundId: string, advance: { policy: string; evidence: string[] }): ProductionOp[] {
+  const owned = ownedClips(doc, scene.id);
+  const start = owned.length > 0 ? Math.min(...owned.map((o) => o.clip.start)) : timelineEnd(doc);
+  const desired = desiredClips(doc, scene, backgroundId, start);
+  const ops: ProductionOp[] = [];
+  const wanted = new Set(desired.map((d) => d.clip.id));
+  for (const o of owned) if (!wanted.has(o.clip.id)) ops.push({ op: "removeClip", clipId: o.clip.id, ripple: false });
+  for (const d of desired) {
+    const existing = owned.find((o) => o.clip.id === d.clip.id);
+    if (existing && existing.trackId === d.trackId && canonicalJson(clipSlice(existing.clip)) === canonicalJson(d.clip)) continue;
+    if (existing) ops.push({ op: "removeClip", clipId: d.clip.id, ripple: false });
+    ops.push({ op: "insertClip", trackId: d.trackId, clip: d.clip as never });
+  }
+  ops.push({ op: "setSceneRealization", sceneId: scene.id, realization: { clipIds: desired.map((d) => d.clip.id) } });
+  const path: Record<string, Array<"producing" | "realized">> = { proposed: ["producing", "realized"], blocked: ["producing", "realized"], realized: ["producing", "realized"], producing: ["realized"] };
+  for (const status of path[scene.status] ?? []) ops.push({ op: "setSceneStatus", sceneId: scene.id, status, advance });
+  return ops;
+}
+
+/** Whether a scene's clips are exactly what realizing it now would give. */
+export function realizedAsDesired(doc: Production, scene: Scene, backgroundId: string): boolean {
+  if (!scene.realization || scene.status !== "realized") return false;
+  const owned = ownedClips(doc, scene.id);
+  if (owned.length === 0) return false;
+  const start = Math.min(...owned.map((o) => o.clip.start));
+  const desired = desiredClips(doc, scene, backgroundId, start);
+  const a = owned.map((o) => ({ trackId: o.trackId, clip: clipSlice(o.clip) })).sort((x, y) => canonicalJson(x).localeCompare(canonicalJson(y)));
+  const b = desired.map((d) => ({ trackId: d.trackId, clip: d.clip })).sort((x, y) => canonicalJson(x).localeCompare(canonicalJson(y)));
+  return canonicalJson(a) === canonicalJson(b);
+}
+
+/** Moves whole scenes so they follow one another in storyboard order from frame 0; empty when already so. */
+export function layoutOps(doc: Production): { ops: ProductionOp[]; moved: string[] } {
+  const ops: ProductionOp[] = [];
+  const moved: string[] = [];
+  let cursor = 0;
+  for (const scene of doc.storyboard?.scenes ?? []) {
+    const owned = ownedClips(doc, scene.id);
+    if (owned.length === 0) continue;
+    const start = Math.min(...owned.map((o) => o.clip.start));
+    const length = Math.max(...owned.map((o) => o.clip.start + o.clip.duration)) - start;
+    if (start !== cursor) {
+      moved.push(scene.id);
+      for (const o of owned) ops.push({ op: "moveClip", clipId: o.clip.id, start: o.clip.start - start + cursor });
+    }
+    cursor += length;
+  }
+  return { ops, moved };
+}

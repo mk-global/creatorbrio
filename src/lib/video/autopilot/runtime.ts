@@ -1,0 +1,145 @@
+/**
+ * The model runtime for automatic production (#283, under #278): one
+ * structured Claude CLI call per role, with the model and effort the role is
+ * routed to, a per-call spending cap, and an honest account of what it cost.
+ *
+ * It reuses `structured-claude.ts` unchanged (the same isolation: Read only,
+ * no setting sources, no MCP, no memory, no session) and adds `--model` and
+ * `--effort`. The child's environment drops `ANTHROPIC_MODEL` and
+ * `CLAUDE_CODE_EFFORT_LEVEL`, so a person's own shell overrides never change
+ * which model a production uses.
+ *
+ * Outcomes, and what each is charged:
+ * - `succeeded`: the CLI's reported `total_cost_usd`;
+ * - `failed`: a result the CLI reported as an error, at its reported cost, or
+ *   a process that never started, at zero;
+ * - `uncertain`: a timeout, a kill, or output that cannot be read. Whether the
+ *   provider was charged is unknown, so the whole reservation is charged;
+ * - `cancelled`: the person stopped it. Charged like `uncertain` unless the CLI
+ *   still reported its cost.
+ * Nothing here retries: the controller decides, within its attempt bound.
+ */
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+import { parseStructuredResult, runStructuredClaude, structuredClaudeArgs } from "@/lib/structured-claude";
+
+export const MODEL_ROLES = ["director.outline"] as const;
+export type ModelRole = (typeof MODEL_ROLES)[number];
+
+export interface RoleRoute {
+  model: string;
+  effort: "low" | "medium" | "high" | "xhigh" | "max";
+  /** The most one call of this role may spend, before the remaining budget is applied. */
+  capUsd: number;
+  timeoutMs: number;
+}
+
+/** Shipped routing; an installation may override it in `data/video-models.json`. */
+export const DEFAULT_ROUTES: Record<ModelRole, RoleRoute> = {
+  "director.outline": { model: "opus", effort: "medium", capUsd: 0.5, timeoutMs: 300_000 },
+};
+
+const MODEL_NAME = /^[a-z0-9][a-z0-9.\-[\]]{0,63}$/;
+const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
+/** Environment variables a person's shell may set that would change the model or effort. */
+const OVERRIDE_VARIABLES = ["ANTHROPIC_MODEL", "CLAUDE_CODE_EFFORT_LEVEL"] as const;
+
+/**
+ * Reads optional routing from `<dataDir>/video-models.json`:
+ * `{ "roles": { "director.outline": { "model": "...", "effort": "...", "capUsd": 0.5 } } }`.
+ * A missing file means the defaults; a file that does not validate is refused
+ * with a message, never half-applied.
+ */
+export async function loadRoutes(dataDir: string): Promise<{ ok: true; routes: Record<ModelRole, RoleRoute> } | { ok: false; message: string }> {
+  let raw: string;
+  try {
+    raw = await readFile(path.join(/*turbopackIgnore: true*/ dataDir, "video-models.json"), "utf-8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { ok: true, routes: { ...DEFAULT_ROUTES } };
+    return { ok: false, message: "video-models.json cannot be read" };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { ok: false, message: "video-models.json is not JSON" };
+  }
+  const roles = (parsed as { roles?: unknown })?.roles;
+  if (typeof parsed !== "object" || parsed === null || Object.keys(parsed).some((k) => k !== "roles") || typeof roles !== "object" || roles === null) {
+    return { ok: false, message: "video-models.json must be { roles: { <role>: { model, effort, capUsd } } }" };
+  }
+  const routes = { ...DEFAULT_ROUTES };
+  for (const [role, value] of Object.entries(roles as Record<string, unknown>)) {
+    if (!(MODEL_ROLES as readonly string[]).includes(role)) return { ok: false, message: `video-models.json names an unknown role: ${role.slice(0, 40)}` };
+    const v = value as Partial<RoleRoute>;
+    const keys = Object.keys(v ?? {});
+    if (
+      typeof v !== "object" ||
+      keys.some((k) => !["model", "effort", "capUsd"].includes(k)) ||
+      typeof v.model !== "string" ||
+      !MODEL_NAME.test(v.model) ||
+      !EFFORTS.has(v.effort as string) ||
+      typeof v.capUsd !== "number" ||
+      !(v.capUsd > 0 && v.capUsd <= 20)
+    ) {
+      return { ok: false, message: `video-models.json: ${role} needs model, effort (low to max) and capUsd (above 0, at most 20)` };
+    }
+    routes[role as ModelRole] = { ...DEFAULT_ROUTES[role as ModelRole], model: v.model, effort: v.effort as RoleRoute["effort"], capUsd: v.capUsd };
+  }
+  return { ok: true, routes };
+}
+
+export interface ModelCall {
+  role: ModelRole;
+  systemPrompt: string;
+  schema: unknown;
+  input: string;
+  /** The cap for this call: at most the role's cap and the run's remaining budget. */
+  capUsd: number;
+  signal?: AbortSignal;
+}
+
+export type ModelOutcome =
+  | { status: "succeeded"; output: unknown; costUsd: number; model: string }
+  | { status: "failed" | "uncertain" | "cancelled"; costUsd: number | null; model: string; message: string };
+
+export class ModelRuntime {
+  constructor(private readonly routes: Record<ModelRole, RoleRoute>) {}
+
+  route(role: ModelRole): RoleRoute {
+    return this.routes[role];
+  }
+
+  async call(call: ModelCall): Promise<ModelOutcome> {
+    const route = this.routes[call.role];
+    const workDir = await mkdtemp(path.join(tmpdir(), "creatorbrio-autopilot-"));
+    try {
+      const args = [
+        ...structuredClaudeArgs(workDir, { systemPrompt: call.systemPrompt, schema: call.schema, budgetUsd: Number(call.capUsd.toFixed(4)) }),
+        "--model",
+        route.model,
+        "--effort",
+        route.effort,
+      ];
+      const env = { ...process.env };
+      for (const name of OVERRIDE_VARIABLES) delete env[name];
+      const outcome = await runStructuredClaude(args, workDir, call.input, route.timeoutMs, call.signal, env);
+      const result = outcome.stdout ? parseStructuredResult(outcome.stdout) : null;
+      const reported = typeof result?.total_cost_usd === "number" && Number.isFinite(result.total_cost_usd) && result.total_cost_usd >= 0 ? result.total_cost_usd : null;
+      if (outcome.startError) return { status: "failed", costUsd: 0, model: route.model, message: "the Claude CLI could not be started" };
+      if (outcome.cancelled) return { status: "cancelled", costUsd: reported, model: route.model, message: "stopped" };
+      if (outcome.timedOut) return { status: "uncertain", costUsd: reported, model: route.model, message: "the model call timed out" };
+      if (!result) return { status: "uncertain", costUsd: null, model: route.model, message: "the Claude CLI's answer could not be read" };
+      if (outcome.exitCode === 0 && !result.is_error && result.structured_output !== undefined && reported !== null) {
+        return { status: "succeeded", output: result.structured_output, costUsd: reported, model: route.model };
+      }
+      if (reported === null) return { status: "uncertain", costUsd: null, model: route.model, message: "the Claude CLI reported no cost" };
+      const why = result.subtype === "error_max_budget_usd" ? "the call reached its spending cap" : "the model call did not return a usable answer";
+      return { status: "failed", costUsd: reported, model: route.model, message: why };
+    } finally {
+      await rm(workDir, { recursive: true, force: true });
+    }
+  }
+}

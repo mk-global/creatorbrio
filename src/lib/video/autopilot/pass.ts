@@ -1,0 +1,582 @@
+/**
+ * One reconcile pass (#283, under #278): decide, for every step of the
+ * walking skeleton, whether its recorded evidence still holds, run only the
+ * steps whose inputs changed or whose output is missing, and commit what they
+ * produce in one short service run per phase.
+ *
+ * Rules (docs/architecture/video-autopilot.md):
+ * - A step is reused only when a succeeded record has the same fingerprint and
+ *   the output it recorded is still what the production holds.
+ * - Output present with no matching record (a person's work, an edit, or a
+ *   lost ledger) is verified, recorded and never regenerated.
+ * - A hand-edited (diverged) realization is never re-realized; when its
+ *   inputs changed since, that is a material finding naming the scene.
+ * - Model calls and renders happen outside any run, so a person's edits are
+ *   refused only while a short commit section holds the production.
+ * - Nothing commits after a person's undo, redo, label restore or recovery
+ *   until they continue (a forward edit, or Continue).
+ */
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+
+import { AUTO_LABEL_PREFIX, type ProductionOp } from "@/lib/video/production/changes";
+import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, framesFor, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, sceneCaption, writeBackground } from "./materialize";
+import { CHECK_POLICY, checkRender, checkScene, RENDER_VALIDATOR, SCENE_VALIDATOR, type RenderEvidence } from "./checks";
+import { changedInputs, clipSlice, digest, fingerprint, sceneSlice } from "./fingerprint";
+import { remainingUsd, type Ledger } from "./ledger";
+import { OUTLINE_SCHEMA, OUTLINE_SYSTEM_PROMPT, outlineInput, outlineOps, parseOutline } from "./outline";
+import type { ModelRuntime } from "./runtime";
+import { ProductionService } from "./service";
+import type { Finding, ReconcileReport, ReportStep, RunRecord, StepKind, StepRecord } from "./types";
+import { profileFor } from "@/lib/video/render/profile";
+import type { Production, ProductionStage } from "@/types/production";
+import type { LoadedProduction } from "@/lib/video/production/store/store";
+
+/** Journal events after which nothing commits until the person continues. */
+export const HISTORY_EVENTS = new Set(["undo", "redo", "restore_label", "recover"]);
+/** Model attempts allowed per step fingerprint, uncertain ones included. */
+export const MAX_ATTEMPTS = 3;
+/** Below this remaining budget no model call is started. */
+export const MIN_CALL_USD = 0.02;
+/** Automatic labels kept; older ones the service created are removed. */
+export const AUTO_LABELS_RETAINED = 10;
+const OUTLINE_PROMPT_VERSION = 1;
+const RENDER_POLL_MS = 500;
+
+export interface PassDeps {
+  service: ProductionService;
+  ledger: Ledger;
+  runtime: ModelRuntime;
+  brand: { name: string; colors: { primary?: string; secondary?: string } | null };
+  signal: AbortSignal;
+  now: () => string;
+  log: (event: string, fields: Record<string, unknown>) => void;
+  /** How often a render job is read while waiting for it. */
+  pollMs?: number;
+  /** Probes the rendered file; the FFmpeg-based check unless a test replaces it. */
+  checkRender?: (evidence: RenderEvidence) => Promise<Finding[]>;
+}
+
+class Stop extends Error {
+  constructor(
+    readonly state: RunRecord["state"],
+    readonly reason: string | null
+  ) {
+    super(reason ?? state);
+  }
+}
+
+class Retry extends Error {}
+
+const STAGE_ORDER: readonly ProductionStage[] = ["brief", "research", "script", "storyboard", "production", "assembly", "review", "finishing", "delivered", "archived"];
+const before = (a: ProductionStage, b: ProductionStage) => STAGE_ORDER.indexOf(a) < STAGE_ORDER.indexOf(b);
+
+export class Pass {
+  private readonly steps: ReportStep[] = [];
+  private readonly findings: Finding[] = [];
+  private committed = 0;
+  private cost = 0;
+  private readonly startedAt: string;
+  private state!: LoadedProduction;
+
+  constructor(
+    private readonly deps: PassDeps,
+    private run: RunRecord,
+    private readonly productionId: string,
+    private readonly trigger: string
+  ) {
+    this.startedAt = deps.now();
+  }
+
+  private get doc(): Production {
+    return this.state.history.current;
+  }
+
+  /** Read through a method so a narrowing made before a commit never outlives it. */
+  private sceneIds(): string[] {
+    return this.doc.storyboard?.scenes.map((s) => s.id) ?? [];
+  }
+
+  /** Runs the pass to its end and returns its report; the run record is saved throughout. */
+  async execute(): Promise<{ report: ReconcileReport; run: RunRecord; retry: boolean }> {
+    let retry = false;
+    try {
+      await this.recover();
+      await this.reload();
+      this.checkHistory();
+      await this.outline();
+      await this.background();
+      await this.realize();
+      await this.verifyScenes();
+      await this.renderAndCheck();
+      await this.setState("idle", null);
+    } catch (error) {
+      if (error instanceof Stop) await this.setState(error.state, error.reason);
+      else if (error instanceof Retry) retry = true;
+      else {
+        this.deps.log("pass_failed", { productionId: this.productionId, name: (error as Error)?.name });
+        await this.setState("failed", "an unexpected error stopped this run; Resume tries again");
+      }
+    }
+    if (this.deps.signal.aborted && this.run.state !== "stopped") await this.setState("stopped", null);
+    this.run.passes += 1;
+    await this.save();
+    const report: ReconcileReport = {
+      pass: this.run.passes,
+      startedAt: this.startedAt,
+      endedAt: this.deps.now(),
+      trigger: this.trigger,
+      steps: this.steps,
+      findings: this.findings,
+      state: this.run.state,
+      committedChangeSets: this.committed,
+      costUsd: Number(this.cost.toFixed(6)),
+    };
+    await this.deps.ledger.writeReport(report);
+    return { report, run: this.run, retry };
+  }
+
+  // -- housekeeping -------------------------------------------------------------
+
+  /** Saves the run; the person may raise the cap during a pass, so the cap on disk wins. */
+  private async save(): Promise<void> {
+    const onDisk = await this.deps.ledger.readRun();
+    if (onDisk) this.run.budget.capUsd = onDisk.budget.capUsd;
+    this.run.updatedAt = this.deps.now();
+    await this.deps.ledger.writeRun(this.run);
+  }
+
+  private async setState(state: RunRecord["state"], reason: string | null): Promise<void> {
+    this.run.state = state;
+    this.run.reason = reason;
+    await this.save();
+  }
+
+  private async reload(): Promise<void> {
+    const loaded = await this.deps.service.load(this.productionId);
+    if (loaded.status !== "ok") throw new Stop("failed", `the production cannot be read (${loaded.status})`);
+    this.state = loaded.state;
+  }
+
+  private checkAbort(): void {
+    if (this.deps.signal.aborted) throw new Stop("stopped", null);
+  }
+
+  private report(kind: StepKind, unit: string, outcome: ReportStep["outcome"], why: string, started: number, cost: number | null = null, model: string | null = null): void {
+    this.steps.push({ kind, unit, outcome, why, elapsedMs: Date.now() - started, costUsd: cost, model });
+    this.deps.log("step", { productionId: this.productionId, pass: this.run.passes + 1, kind, unit, outcome });
+  }
+
+  private async lastRecord(kind: StepKind, unit: string): Promise<StepRecord | null> {
+    const records = (await this.deps.ledger.listSteps()).filter((r) => r.kind === kind && r.unit === unit && r.status === "succeeded");
+    return records.sort((a, b) => a.at.localeCompare(b.at)).pop() ?? null;
+  }
+
+  private record(kind: StepKind, unit: string, fp: { fingerprint: string; inputs: Record<string, string> }, fields: Partial<StepRecord>): StepRecord {
+    return { kind, unit, fingerprint: fp.fingerprint, status: "succeeded", inputs: fp.inputs, outputs: {}, changeSetId: null, findings: [], proposal: null, costUsd: null, model: null, failure: null, at: this.deps.now(), ...fields };
+  }
+
+  /**
+   * After a restart: charges unknown model outcomes their whole reservation,
+   * keeps a service run a stopped process left open, and settles step records
+   * that were committing against the change sets the store actually holds.
+   */
+  private async recover(): Promise<void> {
+    for (const attempt of await this.deps.ledger.listAttempts()) {
+      if (attempt.status !== "reserved") continue;
+      await this.deps.ledger.writeAttempt({ ...attempt, status: "uncertain", endedAt: this.deps.now() });
+      this.run.budget.uncertainUsd += attempt.capUsd;
+    }
+    await this.reload();
+    const open = this.state.run;
+    if (open && ProductionService.isServiceRun(open.runId) && !open.ownedHere) {
+      const kept = await this.deps.service.keepInterruptedRun(this.productionId, open.runId);
+      if (kept.status === "owner_alive") throw new Stop("failed", "another CreatorBrio process is still running this production");
+      if (kept.status !== "applied") throw new Stop("failed", "the interrupted automatic changes could not be kept");
+      await this.reload();
+    }
+    this.run.openRunId = null;
+    const known = new Set(this.state.history.undo.flatMap((s) => s.changeSetIds));
+    for (const record of await this.deps.ledger.listSteps()) {
+      if (record.status !== "committing") continue;
+      if (record.changeSetId && known.has(record.changeSetId)) await this.deps.ledger.writeStep({ ...record, status: "succeeded" });
+      else if (!record.proposal) await this.deps.ledger.writeStep({ ...record, status: "failed", failure: "not committed before the server stopped" });
+    }
+    await this.save();
+  }
+
+  private checkHistory(): void {
+    const s = this.state;
+    if (s.run && !ProductionService.isServiceRun(s.run.runId)) throw new Stop("idle", "an agent run is open; automatic production waits until it ends");
+    const afterHistory = s.history.redo.length > 0 || HISTORY_EVENTS.has(s.lastEvent.kind);
+    if (afterHistory && s.generation > this.run.continuedAtGeneration) {
+      throw new Stop("paused_for_history", "you undid, redid or restored a version; edit or press Continue to let automatic production go on");
+    }
+  }
+
+  // -- committing ----------------------------------------------------------------
+
+  /**
+   * Commits change sets in one short service run, kept as one undo step.
+   * A change by someone else in between makes the pass start again from the
+   * new state, so a newer edit is never overwritten.
+   */
+  private async commit(summary: string, batches: Array<{ id: string; ops: ProductionOp[]; scope?: { sceneIds: string[] } }>): Promise<void> {
+    if (batches.length === 0) return;
+    this.checkAbort();
+    const runId = this.deps.service.newRunId();
+    this.run.openRunId = runId;
+    await this.save();
+    const begun = await this.deps.service.beginRun(this.productionId, runId, null, this.state.generation);
+    if (begun.status === "generation_mismatch" || begun.status === "conflict") throw new Retry();
+    if (begun.status !== "applied") throw new Stop("failed", `automatic production could not begin its changes (${begun.status})`);
+    let revision = begun.production.revision;
+    try {
+      for (const b of batches) {
+        const result = await this.deps.service.apply(this.productionId, { runId, changeSetId: b.id, baseRevision: revision, summary, ops: b.ops, ...(b.scope ? { scope: b.scope } : {}) });
+        if (result.status !== "applied") {
+          this.deps.log("commit_refused", { productionId: this.productionId, status: result.status, issues: "issues" in result ? result.issues.slice(0, 5).map((i) => ({ code: i.code, path: i.path })) : [] });
+          throw new Stop("failed", `the engine refused an automatic change: ${summary}`);
+        }
+        revision = result.production.revision;
+        this.committed += 1;
+      }
+    } finally {
+      const kept = await this.deps.service.keepRun(this.productionId, runId);
+      if (kept.status !== "applied") this.deps.log("keep_failed", { productionId: this.productionId, status: kept.status });
+      this.run.openRunId = null;
+      await this.save();
+      await this.reload();
+    }
+  }
+
+  private async advanceStage(stage: ProductionStage, evidence: string[]): Promise<void> {
+    if (!before(this.doc.stage, stage)) return;
+    await this.commit(`Automatic production reached ${stage}`, [{ id: `cs-stage-${stage}-${digest(evidence).slice(0, 12)}`, ops: [{ op: "setStage", stage, advance: { policy: `autopilot.stage@1`, evidence } }] }]);
+    const name = `${AUTO_LABEL_PREFIX}${stage}-${this.run.passes + 1}`;
+    const labelled = await this.deps.service.label(this.productionId, name);
+    if (labelled.status === "applied") {
+      this.run.labels = [...this.run.labels.filter((l) => l !== name), name];
+      const excess = this.run.labels.slice(0, -AUTO_LABELS_RETAINED);
+      if (excess.length > 0) {
+        const removed = await this.deps.service.removeOwnLabels(this.productionId, excess, this.run.labels);
+        if (removed.status === "applied") this.run.labels = this.run.labels.slice(-AUTO_LABELS_RETAINED);
+      }
+      await this.save();
+    }
+    await this.reload();
+  }
+
+  // -- outline -------------------------------------------------------------------
+
+  private async outline(): Promise<void> {
+    const started = Date.now();
+    const route = this.deps.runtime.route("director.outline");
+    const fp = fingerprint({
+      kind: "outline",
+      unit: this.productionId,
+      inputs: { instruction: this.doc.brief.objective?.value ?? "", format: this.doc.format, brand: this.deps.brand.name, route: { model: route.model, effort: route.effort }, prompt: OUTLINE_PROMPT_VERSION },
+    });
+    if (this.doc.script || this.doc.storyboard) {
+      const last = await this.lastRecord("outline", this.productionId);
+      if (last && last.fingerprint !== fp.fingerprint) {
+        this.findings.push({ code: "instruction_changed", severity: "info", message: "the instruction changed after the outline was made; the outline is kept as it is" });
+      }
+      this.report("outline", this.productionId, "reused", last?.fingerprint === fp.fingerprint ? "unchanged" : "an outline is present; it is never regenerated", started);
+      return;
+    }
+    if (!this.doc.brief.objective?.value) throw new Stop("failed", "the production has no instruction to start from");
+    let record = await this.deps.ledger.readStep(fp.fingerprint);
+    let cost: number | null = null;
+    let model: string | null = null;
+    let why = "no outline yet";
+    if (!(record?.status === "committing" && record.proposal)) {
+      const attempts = (await this.deps.ledger.listAttempts()).filter((a) => a.fingerprint === fp.fingerprint && a.status !== "cancelled");
+      if (attempts.length >= MAX_ATTEMPTS) throw new Stop("failed", `the outline failed ${MAX_ATTEMPTS} times; change the instruction or raise the issue`);
+      const remaining = remainingUsd(this.run.budget);
+      const capUsd = Math.min(route.capUsd, remaining);
+      if (capUsd < MIN_CALL_USD) throw new Stop("budget_exhausted", "the estimated spend reached this production's budget; raise it to continue");
+      this.checkAbort();
+      const attemptId = this.deps.ledger.newAttemptId();
+      const attempt = { attemptId, fingerprint: fp.fingerprint, role: "director.outline", model: route.model, effort: route.effort, capUsd, status: "reserved" as const, costUsd: null, startedAt: this.deps.now(), endedAt: null };
+      await this.deps.ledger.writeAttempt(attempt);
+      const outcome = await this.deps.runtime.call({ role: "director.outline", systemPrompt: OUTLINE_SYSTEM_PROMPT, schema: OUTLINE_SCHEMA, input: outlineInput(this.doc, this.deps.brand.name), capUsd, signal: this.deps.signal });
+      const charged = outcome.status === "succeeded" ? outcome.costUsd : (outcome.costUsd ?? capUsd);
+      if (outcome.status === "succeeded" || outcome.costUsd !== null || outcome.status === "failed") this.run.budget.spentUsd += charged;
+      else this.run.budget.uncertainUsd += charged;
+      this.cost += charged;
+      cost = charged;
+      model = outcome.model;
+      await this.deps.ledger.writeAttempt({ ...attempt, status: outcome.status, costUsd: outcome.status === "succeeded" || outcome.costUsd !== null ? charged : null, endedAt: this.deps.now() });
+      await this.save();
+      if (outcome.status === "cancelled") throw new Stop("stopped", null);
+      if (outcome.status !== "succeeded") {
+        this.report("outline", this.productionId, "failed", outcome.message, started, cost, model);
+        throw new Stop("failed", `the outline could not be made: ${outcome.message}; Resume tries again`);
+      }
+      const parsed = parseOutline(outcome.output);
+      if (!parsed.ok) {
+        this.report("outline", this.productionId, "failed", parsed.message, started, cost, model);
+        throw new Stop("failed", `the outline was not usable: ${parsed.message}; Resume tries again`);
+      }
+      // The proposal and its cost are durable before anything is committed, so a crash never buys it twice.
+      record = this.record("outline", this.productionId, fp, { status: "committing", proposal: parsed.proposal, changeSetId: `cs-outline-${fp.fingerprint.slice(0, 16)}`, costUsd: charged, model });
+      await this.deps.ledger.writeStep(record);
+    } else {
+      why = "committing the outline proposed before the server stopped; no new model call";
+    }
+    const proposal = parseOutline(record!.proposal);
+    if (!proposal.ok) throw new Stop("failed", "the stored outline proposal is not valid");
+    await this.commit("Outline from the instruction", [{ id: record!.changeSetId!, ops: outlineOps(proposal.proposal) }]);
+    await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs: { scenes: digest(this.sceneIds()) }, at: this.deps.now() });
+    this.report("outline", this.productionId, "ran", why, started, cost, model);
+    await this.advanceStage("storyboard", [fp.fingerprint]);
+  }
+
+  // -- background ----------------------------------------------------------------
+
+  private async background(): Promise<void> {
+    const started = Date.now();
+    const input = backgroundInput(this.doc, this.deps.brand.colors);
+    const fp = fingerprint({ kind: "background", unit: this.productionId, inputs: { generator: BACKGROUND_GENERATOR, background: input } });
+    const current = backgroundMediaId(this.doc);
+    const record = await this.deps.ledger.readStep(fp.fingerprint);
+    if (current && record?.status === "succeeded" && record.outputs.mediaId === current) {
+      this.report("background", this.productionId, "reused", "unchanged", started);
+      return;
+    }
+    if (current) {
+      const ours = (await this.deps.ledger.listSteps()).some((r) => r.kind === "background" && r.status === "succeeded" && r.outputs.mediaId === current);
+      if (!ours) {
+        this.report("background", this.productionId, "skipped", "the background was chosen by a person; it is kept", started);
+        return;
+      }
+    }
+    this.checkAbort();
+    const written = await writeBackground(this.deps.service.generatedDir, input);
+    const { record: media } = await this.deps.service.registerGenerated(written.file, { ...BACKGROUND_GENERATOR, model: null, inputSha256: written.inputSha256 });
+    const ops: ProductionOp[] = [];
+    if (current && current !== media.mediaId) ops.push({ op: "relabelMedia", mediaId: current, label: "Brand background (earlier)" });
+    if (current !== media.mediaId) ops.push({ op: "addMedia", media: { mediaId: media.mediaId, role: "image", label: BACKGROUND_LABEL } });
+    if (!this.doc.media.some((m) => m.mediaId === media.mediaId)) await this.commit("Brand background", [{ id: `cs-bg-${fp.fingerprint.slice(0, 16)}`, ops }]);
+    await this.deps.ledger.writeStep(this.record("background", this.productionId, fp, { outputs: { mediaId: media.mediaId } }));
+    const last = await this.lastRecord("background", this.productionId);
+    this.report("background", this.productionId, "ran", current ? `changed: ${changedInputs(last?.inputs, fp.inputs).join(", ") || "background"}` : "no background yet", started);
+  }
+
+  // -- realize and layout --------------------------------------------------------
+
+  private realizeFingerprint(sceneId: string) {
+    const scene = this.doc.storyboard!.scenes.find((s) => s.id === sceneId)!;
+    return fingerprint({
+      kind: "realize",
+      unit: sceneId,
+      inputs: {
+        title: scene.title,
+        caption: sceneCaption(this.doc, scene),
+        durationMs: scene.durationTargetMs.max,
+        background: backgroundMediaId(this.doc),
+        canvas: { width: this.doc.format.width, height: this.doc.format.height, fps: this.doc.format.fps },
+        capabilities: [TITLE_CARD, CAPTION_CAP],
+      },
+    });
+  }
+
+  private async realize(): Promise<void> {
+    const scenes = this.doc.storyboard?.scenes ?? [];
+    const backgroundId = backgroundMediaId(this.doc);
+    if (!backgroundId || scenes.length === 0) return;
+    const batches: Array<{ id: string; ops: ProductionOp[]; scope: { sceneIds: string[] } }> = [];
+    const pending: Array<{ sceneId: string; fp: ReturnType<Pass["realizeFingerprint"]>; started: number; why: string }> = [];
+    // Each scene is realized against the document as the earlier scenes' changes leave it.
+    let working = this.doc;
+    for (const scene of scenes) {
+      const started = Date.now();
+      const fp = this.realizeFingerprint(scene.id);
+      const last = await this.lastRecord("realize", scene.id);
+      if (scene.realization?.diverged) {
+        if (last && last.fingerprint !== fp.fingerprint) {
+          this.findings.push({ code: "hand_edit_kept", severity: "material", sceneId: scene.id, message: `this scene's clips were edited by hand, and its ${changedInputs(last.inputs, fp.inputs).join(" and ")} changed since; automatic production will not overwrite your edit` });
+        }
+        this.report("realize", scene.id, "skipped", "edited by hand; never regenerated", started);
+        continue;
+      }
+      const blockers = realizeBlockers(this.doc, scene);
+      if (blockers.length > 0) {
+        this.findings.push(...blockers);
+        this.report("realize", scene.id, "skipped", blockers.map((b) => b.code).join(", "), started);
+        continue;
+      }
+      const record = await this.deps.ledger.readStep(fp.fingerprint);
+      if (realizedAsDesired(this.doc, scene, backgroundId)) {
+        if (record?.status !== "succeeded") await this.deps.ledger.writeStep(this.record("realize", scene.id, fp, { outputs: { realization: scene.realization!.fingerprint } }));
+        this.report("realize", scene.id, "reused", record?.status === "succeeded" ? "unchanged" : "already as it would be made; recorded", started);
+        continue;
+      }
+      const why = last ? `changed: ${changedInputs(last.inputs, fp.inputs).join(", ") || "clips"}` : "not realized yet";
+      const workingScene = working.storyboard!.scenes.find((s) => s.id === scene.id)!;
+      const ops = realizeOps(working, workingScene, backgroundId, { policy: "autopilot.realize@1", evidence: [fp.fingerprint] });
+      batches.push({ id: `cs-realize-${scene.id}-${fp.fingerprint.slice(0, 12)}`, ops, scope: { sceneIds: [scene.id] } });
+      pending.push({ sceneId: scene.id, fp, started, why });
+      // Later scenes start after this one's clips: account for them without committing yet.
+      working = provisional(working, ops);
+    }
+    // Realizing is deterministic and spends nothing, so it needs no committing record: after a crash the
+    // next pass finds the clips already as they would be made and records them, or makes them again.
+    await this.commit("Realize scenes", batches);
+    for (const p of pending) {
+      const scene = this.doc.storyboard!.scenes.find((s) => s.id === p.sceneId);
+      await this.deps.ledger.writeStep(this.record("realize", p.sceneId, p.fp, { outputs: { realization: scene?.realization?.fingerprint ?? "" }, changeSetId: batches.find((b) => b.id.startsWith(`cs-realize-${p.sceneId}-`))!.id }));
+      this.report("realize", p.sceneId, "ran", p.why, p.started);
+    }
+    await this.layout();
+    const all = (this.doc.storyboard?.scenes ?? []).every((s) => s.realization);
+    if (all) await this.advanceStage("assembly", (this.doc.storyboard?.scenes ?? []).map((s) => s.realization!.fingerprint));
+  }
+
+  private async layout(): Promise<void> {
+    const started = Date.now();
+    const { ops, moved } = layoutOps(this.doc);
+    if (ops.length === 0) {
+      this.report("layout", this.productionId, "reused", "scenes already follow one another", started);
+      return;
+    }
+    await this.commit("Lay scenes out in order", [{ id: `cs-layout-${digest(ops).slice(0, 16)}`, ops, scope: { sceneIds: moved } }]);
+    this.report("layout", this.productionId, "ran", `moved ${moved.join(", ")}`, started);
+  }
+
+  // -- verification --------------------------------------------------------------
+
+  private async verifyScenes(): Promise<void> {
+    const profile = profileFor(this.doc.format);
+    for (const scene of this.doc.storyboard?.scenes ?? []) {
+      const started = Date.now();
+      const fp = fingerprint({
+        kind: "check-scene",
+        unit: scene.id,
+        inputs: {
+          validator: SCENE_VALIDATOR,
+          policy: CHECK_POLICY,
+          profile: { id: profile.id, version: profile.version },
+          usageIntent: this.doc.usageIntent,
+          scene: sceneSlice(scene),
+          clips: ownedClips(this.doc, scene.id).map((o) => ({ track: o.trackId, clip: clipSlice(o.clip) })),
+        },
+      });
+      const record = await this.deps.ledger.readStep(fp.fingerprint);
+      if (record?.status === "succeeded") {
+        this.findings.push(...record.findings);
+        this.report("check-scene", scene.id, "reused", "evidence still valid", started);
+        continue;
+      }
+      const findings = checkScene(this.doc, scene);
+      await this.deps.ledger.writeStep(this.record("check-scene", scene.id, fp, { findings }));
+      this.findings.push(...findings);
+      this.report("check-scene", scene.id, "ran", "scene or check changed", started);
+    }
+  }
+
+  private async renderAndCheck(): Promise<void> {
+    const scenes = this.doc.storyboard?.scenes ?? [];
+    if (scenes.length === 0 || !scenes.every((s) => s.realization)) return;
+    const started = Date.now();
+    const compiled = await this.deps.service.preview(this.doc);
+    if (!compiled.ok) {
+      this.findings.push({ code: "cannot_export", severity: "material", message: `this revision cannot be exported: ${[...new Set(compiled.issues.map((i) => i.code))].join(", ")}` });
+      this.report("render", this.productionId, "skipped", "cannot be exported", started);
+      return;
+    }
+    const profile = profileFor(this.doc.format);
+    // The plan names the revision it was compiled from, a server stamp: the picture is the plan without it.
+    const picture = { ...compiled.plan, revision: undefined };
+    const fp = fingerprint({ kind: "render", unit: this.productionId, inputs: { plan: picture, profile: { id: profile.id, version: profile.version } } });
+    let record = await this.deps.ledger.readStep(fp.fingerprint);
+    let video: { renderId: string; sha256: string; path: string } | null = null;
+    if (record?.status === "succeeded") video = await this.renderOutput(record.outputs.renderId);
+    if (video && video.sha256 === record!.outputs.video) {
+      this.report("render", this.productionId, "reused", "the plan is unchanged and its video is still there", started);
+    } else {
+      this.checkAbort();
+      const { job } = await this.deps.service.requestRender(this.doc);
+      const done = await this.waitForRender(job.renderId);
+      if (done.state !== "succeeded") {
+        this.findings.push({ code: "render_failed", severity: "material", message: "the render did not succeed" });
+        this.report("render", this.productionId, "failed", done.state, started);
+        throw new Stop("failed", "the render did not succeed; Resume tries again");
+      }
+      video = await this.renderOutput(job.renderId);
+      if (!video) throw new Stop("failed", "the render's files cannot be read");
+      record = this.record("render", this.productionId, fp, { outputs: { renderId: job.renderId, video: video.sha256 } });
+      await this.deps.ledger.writeStep(record);
+      this.report("render", this.productionId, "ran", "the plan changed or no video yet", started);
+    }
+
+    const checkStarted = Date.now();
+    const checkFp = fingerprint({ kind: "check-render", unit: this.productionId, inputs: { validator: RENDER_VALIDATOR, policy: CHECK_POLICY, video: video.sha256, plan: digest(picture), profile: { id: profile.id, version: profile.version } } });
+    const checked = await this.deps.ledger.readStep(checkFp.fingerprint);
+    let findings: Finding[];
+    if (checked?.status === "succeeded") {
+      findings = checked.findings;
+      this.report("check-render", this.productionId, "reused", "the video is unchanged", checkStarted);
+    } else {
+      const job = await this.deps.service.readRender(this.productionId, video.renderId);
+      let at = 0;
+      const sceneFrames = scenes.map((s) => {
+        const length = framesFor(this.doc, s.durationTargetMs.max);
+        const frame = at + Math.floor(length / 2);
+        at += length;
+        return { sceneId: s.id, frame };
+      });
+      findings = await (this.deps.checkRender ?? checkRender)({ state: job?.state ?? "missing", verificationOk: !!job?.verification?.ok, videoPath: video.path, canvas: compiled.plan.canvas, durationFrames: compiled.plan.durationFrames, sceneFrames });
+      await this.deps.ledger.writeStep(this.record("check-render", this.productionId, checkFp, { findings }));
+      this.report("check-render", this.productionId, "ran", "a new video", checkStarted);
+    }
+    this.findings.push(...findings);
+    if (!findings.some((f) => f.severity === "material")) await this.advanceStage("review", [fp.fingerprint, checkFp.fingerprint]);
+  }
+
+  /** The render's video and the SHA-256 of its actual bytes, or null when it is not there to reuse. */
+  private async renderOutput(renderId: string | undefined): Promise<{ renderId: string; sha256: string; path: string } | null> {
+    if (!renderId) return null;
+    const job = await this.deps.service.readRender(this.productionId, renderId);
+    if (job?.state !== "succeeded") return null;
+    const file = this.deps.service.renderFile(this.productionId, renderId, "video.mp4");
+    try {
+      const hash = createHash("sha256");
+      for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
+      return { renderId, sha256: hash.digest("hex"), path: file };
+    } catch {
+      return null;
+    }
+  }
+
+  private async waitForRender(renderId: string): Promise<{ state: string }> {
+    for (;;) {
+      const job = await this.deps.service.readRender(this.productionId, renderId);
+      if (!job) return { state: "missing" };
+      if (job.state === "succeeded" || job.state === "failed" || job.state === "cancelled") return job;
+      if (this.deps.signal.aborted) {
+        await this.deps.service.cancelRender(this.productionId, renderId);
+        throw new Stop("stopped", null);
+      }
+      await new Promise((r) => setTimeout(r, this.deps.pollMs ?? RENDER_POLL_MS));
+    }
+  }
+}
+
+/**
+ * The document as the given realize operations would leave its timeline, for
+ * placing later scenes; never committed. Only clip inserts and removals
+ * matter for where the timeline ends.
+ */
+function provisional(doc: Production, ops: ProductionOp[]): Production {
+  const tracks = doc.timeline.tracks.map((t) => ({ ...t, clips: [...t.clips] }));
+  for (const op of ops) {
+    if (op.op === "removeClip") for (const t of tracks) t.clips = t.clips.filter((c) => c.id !== op.clipId) as typeof t.clips;
+    if (op.op === "insertClip") {
+      const t = tracks.find((x) => x.id === op.trackId);
+      if (t) (t.clips as unknown[]).push({ ...op.clip, provenance: { by: "system", changeSetId: "provisional" } });
+    }
+  }
+  return { ...doc, timeline: { ...doc.timeline, tracks: tracks as Production["timeline"]["tracks"] } };
+}

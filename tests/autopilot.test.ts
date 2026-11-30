@@ -1,0 +1,529 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { spawnSync } from "node:child_process";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { hostname, tmpdir } from "node:os";
+import path from "node:path";
+
+// Automatic production (#283, under #278): the run controller against the real
+// store, media registry and render jobs. The model is a subprocess standing in
+// for the Claude CLI and the render pipeline is the test fake, so no network,
+// no model and no FFmpeg are needed; the rendered-file probe is replaced here
+// and exercised for real in the 16:9 render test.
+
+let claudePath = "";
+vi.mock("@/lib/claude-path", () => ({
+  isClaudeAvailable: () => true,
+  getClaudePath: () => claudePath,
+}));
+
+const { AutopilotController } = await import("@/lib/video/autopilot/controller");
+const { ProductionService } = await import("@/lib/video/autopilot/service");
+const { DEFAULT_ROUTES } = await import("@/lib/video/autopilot/runtime");
+const { Ledger } = await import("@/lib/video/autopilot/ledger");
+const { fingerprint, sceneSlice, productionSlice, digest } = await import("@/lib/video/autopilot/fingerprint");
+const { ProductionStore, generationFile } = await import("@/lib/video/production/store");
+const { MediaRegistry } = await import("@/lib/video/media/registry");
+const { RenderJobs } = await import("@/lib/video/render/jobs");
+const { DEFAULT_CATALOG } = await import("@/lib/video/capabilities/catalog");
+const { newAutopilotProduction } = await import("@/lib/video/production/new-production");
+const { fakePipeline } = await import("./helpers/render-fixtures");
+const { FFMPEG_MISSING } = await import("./helpers/media-fixtures");
+const { chromiumPath } = await import("./helpers/native-pdf");
+const E2E_MISSING = FFMPEG_MISSING ?? (chromiumPath() ? null : "Chromium is not installed for Puppeteer");
+import type { AutopilotController as Controller } from "@/lib/video/autopilot/controller";
+import type { Production } from "@/types/production";
+
+const ID = "auto-1";
+const AT = "2026-01-01T10:00:00.000Z";
+const OUTLINE = {
+  scenes: [
+    { title: "Sleep better tonight", caption: "Three small habits that make evenings calmer." },
+    { title: "Morning light", caption: "Get outside within an hour of waking." },
+    { title: "Earlier coffee", caption: "Move the last cup before noon." },
+  ],
+};
+
+const FAKE_CLAUDE = `#!/usr/bin/env node
+const fs = require("node:fs");
+const path = require("node:path");
+const dir = process.env.FAKE_CLAUDE_DIR;
+const n = (fs.existsSync(path.join(dir, "calls")) ? Number(fs.readFileSync(path.join(dir, "calls"), "utf8")) : 0) + 1;
+fs.writeFileSync(path.join(dir, "calls"), String(n));
+fs.writeFileSync(path.join(dir, "argv.json"), JSON.stringify(process.argv.slice(2)));
+let input = "";
+process.stdin.on("data", (c) => (input += c));
+process.stdin.on("end", () => {
+  fs.writeFileSync(path.join(dir, "stdin"), input);
+  const scenario = fs.readFileSync(path.join(dir, "scenario"), "utf8");
+  const output = JSON.parse(fs.readFileSync(path.join(dir, "output.json"), "utf8"));
+  const result = (extra) => process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, total_cost_usd: 0.04, num_turns: 1, ...extra }));
+  if (scenario === "ok") result({ structured_output: output });
+  else if (scenario === "hang") setInterval(() => {}, 1000);
+  else if (scenario === "garbage") process.stdout.write("not json");
+});
+`;
+
+let workdir: string;
+let fakeDir: string;
+let store: InstanceType<typeof ProductionStore>;
+let media: InstanceType<typeof MediaRegistry>;
+let renders: InstanceType<typeof RenderJobs>;
+let pipeline: ReturnType<typeof fakePipeline>;
+const controllers: Controller[] = [];
+
+async function scenario(name: string) {
+  await writeFile(path.join(fakeDir, "scenario"), name);
+}
+async function modelCalls(): Promise<number> {
+  return Number(await readFile(path.join(fakeDir, "calls"), "utf-8").catch(() => "0"));
+}
+
+function controller(overrides: Partial<ConstructorParameters<typeof AutopilotController>[0]> = {}): Controller {
+  const c = new AutopilotController({
+    dataDir: workdir,
+    store,
+    media,
+    renders,
+    now: () => new Date().toISOString(),
+    brand: async () => ({ name: "Synthetic Brand", colors: { primary: "#224466", secondary: "#113355" } }),
+    routes: async () => ({ ok: true, routes: DEFAULT_ROUTES }),
+    debounceMs: 10,
+    pollMs: 10,
+    checkRender: async () => [],
+    ...overrides,
+  });
+  controllers.push(c);
+  return c;
+}
+
+async function create(instruction = "Explain three habits for better sleep") {
+  const result = await store.create(newAutopilotProduction({ id: ID, name: "Sleep", at: AT, format: "youtube", instruction }));
+  expect(result.status).toBe("applied");
+}
+
+async function current() {
+  const loaded = await store.load(ID);
+  if (loaded.status !== "ok") throw new Error(loaded.status);
+  return loaded.state;
+}
+
+async function doc(): Promise<Production> {
+  return (await current()).history.current;
+}
+
+/** Runs one pass through notify and returns its report. */
+async function reconcile(c: Controller) {
+  c.notify(ID);
+  await new Promise((r) => setTimeout(r, 30));
+  await c.idle(ID);
+  return (await c.status(ID))!;
+}
+
+async function personEdit(ops: unknown[], summary = "Edit") {
+  const d = await doc();
+  const result = await store.apply(ID, { id: `cs-${Math.random().toString(36).slice(2)}`, baseRevision: d.revision, at: new Date().toISOString(), by: "user", summary, ops });
+  expect(result.status).toBe("applied");
+}
+
+function ran(status: Awaited<ReturnType<Controller["status"]>>) {
+  return status!.report!.steps.filter((s) => s.outcome === "ran").map((s) => `${s.kind}:${s.unit}`).sort();
+}
+
+beforeEach(async () => {
+  workdir = await mkdtemp(path.join(tmpdir(), "creatorbrio-autopilot-test-"));
+  fakeDir = path.join(workdir, "fake-claude");
+  await mkdir(fakeDir);
+  claudePath = path.join(fakeDir, "claude.cjs");
+  await writeFile(claudePath, FAKE_CLAUDE);
+  await chmod(claudePath, 0o755);
+  await writeFile(path.join(fakeDir, "output.json"), JSON.stringify(OUTLINE));
+  await scenario("ok");
+  process.env.FAKE_CLAUDE_DIR = fakeDir;
+  media = new MediaRegistry({ dataDir: workdir });
+  store = new ProductionStore({ root: path.join(workdir, "video"), ledger: () => media.ledger(), capabilities: DEFAULT_CATALOG });
+  pipeline = fakePipeline();
+  renders = new RenderJobs({ root: path.join(workdir, "video-renders"), pipeline, backoff: () => 0 });
+  await renders.start();
+});
+
+afterEach(async () => {
+  for (const c of controllers.splice(0)) {
+    await c.stop(ID).catch(() => undefined);
+    await c.idle(ID);
+  }
+  renders.stop();
+  await renders.idle();
+  delete process.env.FAKE_CLAUDE_DIR;
+  await rm(workdir, { recursive: true, force: true });
+});
+
+describe("one instruction", () => {
+  it("produces a verified 16:9 title-card video with one model call, then a reconcile executes nothing", { timeout: 60_000 }, async () => {
+    await create();
+    const c = controller();
+    const started = await c.start(ID);
+    expect(started.ok).toBe(true);
+    await c.idle(ID);
+
+    const status = (await c.status(ID))!;
+    expect(status.run.state).toBe("idle");
+    expect(await modelCalls()).toBe(1);
+    const argv = JSON.parse(await readFile(path.join(fakeDir, "argv.json"), "utf-8")) as string[];
+    expect(argv).toEqual(expect.arrayContaining(["--model", "opus", "--effort", "medium"]));
+    expect(JSON.parse(await readFile(path.join(fakeDir, "stdin"), "utf-8"))).toMatchObject({ instruction: "Explain three habits for better sleep", brand: "Synthetic Brand" });
+
+    const d = await doc();
+    expect(d.format).toMatchObject({ width: 1920, height: 1080 });
+    expect(d.stage).toBe("review");
+    expect(d.stageAdvance).toMatchObject({ policy: "autopilot.stage@1" });
+    expect(d.storyboard!.scenes.map((s) => s.status)).toEqual(["realized", "realized", "realized"]);
+    for (const s of d.storyboard!.scenes) {
+      expect(s.realization).toMatchObject({ diverged: false });
+      expect(s.advance).toMatchObject({ policy: "autopilot.realize@1" });
+      expect(s.approvals).toEqual([]);
+    }
+    // Scenes follow one another from frame 0.
+    const titles = d.timeline.tracks.find((t) => t.id === "t-titles")!.clips;
+    expect(titles.map((c) => c.start)).toEqual([0, titles[0].duration, titles[0].duration + titles[1].duration]);
+    expect(pipeline.calls).toHaveLength(1);
+    expect(pipeline.calls[0].request.profileId).toBe("youtube");
+    // The background is generated media with an origin, and rights recorded separately.
+    const bg = d.media.find((m) => m.label === "Brand background")!;
+    const record = (await media.list()).find((m) => m.mediaId === bg.mediaId)!;
+    expect(record.provenance.origin).toMatchObject({ kind: "generated", generator: "creatorbrio.brand-background", model: null });
+    expect(record.provenance.rights.status).not.toBe("unknown");
+
+    expect(status.run.budget.spentUsd).toBeCloseTo(0.04);
+    expect(status.report!.costUsd).toBeCloseTo(0.04);
+    // One undo step per commit section, and automatic labels the service owns.
+    const state = await current();
+    expect(Object.keys(state.history.labels).filter((l) => l.startsWith("auto-")).length).toBeGreaterThanOrEqual(3);
+    expect(status.run.labels.length).toBeGreaterThanOrEqual(3);
+
+    const again = await reconcile(c);
+    expect(ran(again)).toEqual([]);
+    expect(again.report!.committedChangeSets).toBe(0);
+    expect(again.report!.steps.every((s) => s.outcome === "reused" || s.outcome === "skipped")).toBe(true);
+    expect(await modelCalls()).toBe(1);
+    expect(pipeline.calls).toHaveLength(1);
+    expect((await current()).generation).toBe(state.generation);
+  });
+});
+
+describe("incremental reconciliation", () => {
+  async function produced() {
+    await create();
+    const c = controller();
+    await c.start(ID);
+    await c.idle(ID);
+    expect((await c.status(ID))!.run.state).toBe("idle");
+    return c;
+  }
+
+  it("re-runs only one scene's work after a person changes its title, and reuses every other piece of evidence", { timeout: 60_000 }, async () => {
+    const c = await produced();
+    await personEdit([{ op: "editScene", sceneId: "scene-2", patch: { title: "Sunlight first" } }]);
+    const status = await reconcile(c);
+    expect(ran(status)).toEqual(["check-render:auto-1", "check-scene:scene-2", "realize:scene-2", "render:auto-1"]);
+    expect(status.report!.steps.find((s) => s.kind === "realize" && s.unit === "scene-2")!.why).toContain("title");
+    expect(await modelCalls()).toBe(1);
+    const d = await doc();
+    const title = d.timeline.tracks.find((t) => t.id === "t-titles")!.clips.find((c) => c.id === "scene-2-title")!;
+    expect((title as unknown as { capability: { params: { title: string } } }).capability.params.title).toBe("Sunlight first");
+    expect(d.storyboard!.scenes[1].status).toBe("realized");
+    expect(d.storyboard!.scenes[1].title).toBe("Sunlight first");
+  });
+
+  it("gives an agent change set exactly the same invalidation as the person's edit", { timeout: 60_000 }, async () => {
+    const c = await produced();
+    const d = await doc();
+    expect((await store.beginRun(ID, { runId: "agent-run", scope: [{ kind: "scene", sceneId: "scene-2" }] })).status).toBe("applied");
+    const applied = await store.apply(ID, { id: "cs-agent", baseRevision: d.revision, at: AT, by: "agent", runId: "agent-run", summary: "Agent edit", ops: [{ op: "editScene", sceneId: "scene-2", patch: { title: "Sunlight first" } }] });
+    expect(applied.status).toBe("applied");
+    expect((await store.endRun(ID, { runId: "agent-run", decision: "keep", changeSetId: "keep-agent", at: AT })).status).toBe("applied");
+    const status = await reconcile(c);
+    expect(ran(status)).toEqual(["check-render:auto-1", "check-scene:scene-2", "realize:scene-2", "render:auto-1"]);
+  });
+
+  it("never regenerates a hand-edited realization, and names the scene when its inputs change after", { timeout: 60_000 }, async () => {
+    const c = await produced();
+    const before = await doc();
+    const title = before.timeline.tracks.find((t) => t.id === "t-titles")!.clips.find((c) => c.id === "scene-1-title")!;
+    await personEdit([{ op: "setGraphicParams", clipId: "scene-1-title", params: { ...(title as { capability: { params: object } }).capability.params, align: "top" } }]);
+    expect((await doc()).storyboard!.scenes[0].realization!.diverged).toBe(true);
+
+    const first = await reconcile(c);
+    expect(first.report!.steps.find((s) => s.kind === "realize" && s.unit === "scene-1")!.outcome).toBe("skipped");
+    expect(ran(first)).toEqual(["check-render:auto-1", "check-scene:scene-1", "render:auto-1"]);
+
+    await personEdit([{ op: "editScene", sceneId: "scene-1", patch: { title: "A new opening" } }]);
+    const second = await reconcile(c);
+    expect(second.report!.findings).toEqual(expect.arrayContaining([expect.objectContaining({ code: "hand_edit_kept", severity: "material", sceneId: "scene-1" })]));
+    const after = await doc();
+    const kept = after.timeline.tracks.find((t) => t.id === "t-titles")!.clips.find((c) => c.id === "scene-1-title")!;
+    expect((kept as unknown as { capability: { params: { align: string; title: string } } }).capability.params).toMatchObject({ align: "top", title: "Sleep better tonight" });
+  });
+
+  it("coalesces several quick edits into one pass", { timeout: 60_000 }, async () => {
+    await create();
+    const c = controller({ debounceMs: 400 });
+    await c.start(ID);
+    await c.idle(ID);
+    const passes = (await c.status(ID))!.run.passes;
+    await personEdit([{ op: "editScene", sceneId: "scene-2", patch: { title: "One" } }]);
+    c.notify(ID);
+    await personEdit([{ op: "editScene", sceneId: "scene-2", patch: { title: "Two" } }]);
+    c.notify(ID);
+    await personEdit([{ op: "editScene", sceneId: "scene-3", patch: { title: "Three" } }]);
+    c.notify(ID);
+    await new Promise((r) => setTimeout(r, 450));
+    await c.idle(ID);
+    const status = (await c.status(ID))!;
+    expect(status.run.passes).toBe(passes + 1);
+    expect(ran(status)).toEqual(["check-render:auto-1", "check-scene:scene-2", "check-scene:scene-3", "realize:scene-2", "realize:scene-3", "render:auto-1"]);
+  });
+});
+
+describe("history commands", () => {
+  it("leaves undo and redo exactly where the person put them until they continue", { timeout: 60_000 }, async () => {
+    await create();
+    const c = controller();
+    await c.start(ID);
+    await c.idle(ID);
+    const produced = await doc();
+
+    await personEdit([{ op: "editScene", sceneId: "scene-2", patch: { title: "Hand edit" } }]);
+    const edited = await reconcile(c);
+    expect(edited.run.state).toBe("idle");
+    const reconciled = await doc();
+    expect(reconciled.storyboard!.scenes[1].title).toBe("Hand edit");
+
+    // Undo the reconcile, then the hand edit, then redo the hand edit.
+    expect((await store.undo(ID, { changeSetId: "u1", at: AT })).status).toBe("applied");
+    const afterUndo1 = await doc();
+    expect(afterUndo1.storyboard!.scenes[1].title).toBe("Hand edit");
+    expect(afterUndo1.storyboard!.scenes[1].status).toBe("proposed");
+    expect((await reconcile(c)).run.state).toBe("paused_for_history");
+    expect(productionSlice(await doc())).toEqual(productionSlice(afterUndo1));
+
+    expect((await store.undo(ID, { changeSetId: "u2", at: AT })).status).toBe("applied");
+    expect(productionSlice(await doc())).toEqual(productionSlice(produced));
+    expect((await reconcile(c)).report!.committedChangeSets).toBe(0);
+
+    expect((await store.redo(ID, { changeSetId: "r1", at: AT })).status).toBe("applied");
+    expect(productionSlice(await doc())).toEqual(productionSlice(afterUndo1));
+    const paused = await reconcile(c);
+    expect(paused.run.state).toBe("paused_for_history");
+    expect(paused.report!.committedChangeSets).toBe(0);
+    expect(productionSlice(await doc())).toEqual(productionSlice(afterUndo1));
+
+    // Continue: the person's choice, and the run realizes the edit again.
+    expect((await c.resume(ID)).ok).toBe(true);
+    await c.idle(ID);
+    const resumed = await doc();
+    expect(resumed.storyboard!.scenes[1].status).toBe("realized");
+    expect((await c.status(ID))!.run.state).toBe("idle");
+  });
+});
+
+describe("recovery and spend", () => {
+  it("does not call the model again when it crashed after the call and before the commit", { timeout: 60_000 }, async () => {
+    await create();
+    const crashing = controller();
+    const apply = ProductionService.prototype.apply;
+    const spy = vi.spyOn(ProductionService.prototype, "apply").mockImplementationOnce(async () => {
+      throw new Error("simulated crash");
+    });
+    await crashing.start(ID);
+    await crashing.idle(ID);
+    spy.mockRestore();
+    expect(ProductionService.prototype.apply).toBe(apply);
+    expect((await crashing.status(ID))!.run.state).toBe("failed");
+    expect(await modelCalls()).toBe(1);
+
+    // A new controller is a restarted server: Resume commits the stored proposal.
+    const restarted = controller();
+    expect((await restarted.resume(ID)).ok).toBe(true);
+    await restarted.idle(ID);
+    const status = (await restarted.status(ID))!;
+    expect(status.run.state).toBe("idle");
+    expect(await modelCalls()).toBe(1);
+    expect(status.run.budget.spentUsd).toBeCloseTo(0.04);
+    expect((await doc()).storyboard!.scenes).toHaveLength(3);
+  });
+
+  it("charges an unknown outcome its whole reservation and keeps a service run a stopped process left open", { timeout: 60_000 }, async () => {
+    await create();
+    const first = controller();
+    await first.start(ID);
+    await first.idle(ID);
+    // A process that stopped mid-commit: an open service run owned by a dead process, and an attempt with no outcome.
+    const other = new ProductionStore({ root: path.join(workdir, "video"), ledger: () => media.ledger(), capabilities: DEFAULT_CATALOG });
+    const runId = `svc-00000000-0000-4000-8000-000000000001`;
+    const begun = await other.beginRun(ID, { runId });
+    expect(begun.status).toBe("applied");
+    const dead = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf-8" });
+    const file = path.join(workdir, "video", ID, "journal", generationFile((begun as { generation: number }).generation));
+    const record = JSON.parse(await readFile(file, "utf-8"));
+    record.run.owner = { instance: "gone", pid: Number(dead.stdout), host: hostname() };
+    await writeFile(file, JSON.stringify(record));
+    const ledger = new Ledger(path.join(workdir, "video"), ID, "test");
+    await ledger.writeAttempt({ attemptId: "att-00000000-0000-4000-8000-00000000abcd", fingerprint: "f".repeat(64), role: "director.outline", model: "opus", effort: "medium", capUsd: 0.5, status: "reserved", costUsd: null, startedAt: AT, endedAt: null });
+    expect((await first.status(ID))!.run.state).toBe("idle");
+
+    const restarted = controller();
+    expect((await restarted.resume(ID)).ok).toBe(true);
+    await restarted.idle(ID);
+    const status = (await restarted.status(ID))!;
+    expect(status.run.state).toBe("idle");
+    expect(status.run.budget.uncertainUsd).toBeCloseTo(0.5);
+    expect((await current()).run).toBeNull();
+    expect((await ledger.listAttempts()).find((a) => a.attemptId === "att-00000000-0000-4000-8000-00000000abcd")!.status).toBe("uncertain");
+  });
+
+  it("reads a run the server stopped during as interrupted, and resumes only when asked", { timeout: 60_000 }, async () => {
+    await create();
+    const ledger = new Ledger(path.join(workdir, "video"), ID, "test");
+    const run = ledger.newRun(2, AT);
+    await ledger.writeRun({ ...run, state: "running" });
+    const c = controller();
+    expect((await c.status(ID))!.run.state).toBe("interrupted");
+    c.notify(ID);
+    await new Promise((r) => setTimeout(r, 40));
+    await c.idle(ID);
+    expect(await modelCalls()).toBe(0);
+    expect((await c.resume(ID)).ok).toBe(true);
+    await c.idle(ID);
+    expect((await c.status(ID))!.run.state).toBe("idle");
+  });
+
+  it("stops at the budget before a call, and goes on after the person raises it", { timeout: 60_000 }, async () => {
+    await create();
+    const c = controller();
+    await c.start(ID, 0.01);
+    await c.idle(ID);
+    let status = (await c.status(ID))!;
+    expect(status.run.state).toBe("budget_exhausted");
+    expect(status.run.reason).toContain("budget");
+    expect(await modelCalls()).toBe(0);
+    expect((await c.setBudget(ID, 1)).ok).toBe(true);
+    expect((await c.setBudget(ID, 0)).ok).toBe(false);
+    expect((await c.setBudget(ID, 1000)).ok).toBe(false);
+    await c.resume(ID);
+    await c.idle(ID);
+    status = (await c.status(ID))!;
+    expect(status.run.state).toBe("idle");
+    expect(await modelCalls()).toBe(1);
+  });
+
+  it("caps a call at what remains of the budget", { timeout: 60_000 }, async () => {
+    await create();
+    const c = controller();
+    await c.start(ID, 0.3);
+    await c.idle(ID);
+    const argv = JSON.parse(await readFile(path.join(fakeDir, "argv.json"), "utf-8")) as string[];
+    expect(argv[argv.indexOf("--max-budget-usd") + 1]).toBe("0.3");
+  });
+
+  it("stops a model call in flight and records the attempt as cancelled", { timeout: 60_000 }, async () => {
+    await create();
+    await scenario("hang");
+    const c = controller();
+    await c.start(ID);
+    for (let i = 0; i < 200 && (await modelCalls()) === 0; i++) await new Promise((r) => setTimeout(r, 25));
+    const stopped = await c.stop(ID);
+    expect(stopped.ok).toBe(true);
+    const status = (await c.status(ID))!;
+    expect(status.run.state).toBe("stopped");
+    expect((await doc()).storyboard).toBeNull();
+    const attempts = await new Ledger(path.join(workdir, "video"), ID, "test").listAttempts();
+    expect(attempts.map((a) => a.status)).toEqual(["cancelled"]);
+  });
+
+  it("does not retry an unusable answer without limit", { timeout: 60_000 }, async () => {
+    await create();
+    await scenario("garbage");
+    const c = controller();
+    await c.start(ID);
+    await c.idle(ID);
+    for (let i = 0; i < 4; i++) {
+      await c.resume(ID);
+      await c.idle(ID);
+    }
+    const status = (await c.status(ID))!;
+    expect(status.run.state).toBe("failed");
+    expect(await modelCalls()).toBe(3);
+    expect(status.run.budget.uncertainUsd).toBeCloseTo(1.5);
+  });
+});
+
+describe("authority", () => {
+  it("gives production-service no history commands", () => {
+    const members = Object.getOwnPropertyNames(ProductionService.prototype);
+    for (const forbidden of ["undo", "redo", "restoreLabel", "recover", "discardRun", "resolveRun", "removeLabels", "endRun"]) expect(members).not.toContain(forbidden);
+  });
+
+  it("refuses a run id the service did not issue, and labels it does not own", async () => {
+    await create();
+    const c = controller();
+    expect(() => c.service.beginRun(ID, "agent-run", null, 0)).toThrow();
+    expect(() => c.service.label(ID, "Final cut")).toThrow();
+    expect(() => c.service.removeOwnLabels(ID, ["auto-review-1"], [])).toThrow();
+  });
+
+  it("puts no route under the API that can reach production-service commits", async () => {
+    const sources: string[] = [];
+    for (const dir of ["src/lib/video/production/api", "src/app/api/video"]) {
+      for (const entry of await readdir(path.resolve(__dirname, "..", dir), { recursive: true, withFileTypes: true })) {
+        if (entry.isFile() && /\.tsx?$/.test(entry.name)) sources.push(await readFile(path.join(entry.parentPath, entry.name), "utf-8"));
+      }
+    }
+    expect(sources.some((s) => /service\.(apply|beginRun|keepRun|keepInterruptedRun|removeOwnLabels)\(/.test(s))).toBe(false);
+  });
+});
+
+describe("fingerprints", () => {
+  it("ignore server stamps and keep substantive content, rights and usage intent", async () => {
+    await create();
+    const c = controller();
+    await c.start(ID);
+    await c.idle(ID);
+    const d = await doc();
+    const scene = d.storyboard!.scenes[0];
+    const stamped = { ...scene, provenance: { by: "user" as const, changeSetId: "other", at: "2030-01-01T00:00:00.000Z" }, advance: undefined, realization: { ...scene.realization!, materializedAtRevision: 999, diverged: true } };
+    expect(digest(sceneSlice(stamped as typeof scene))).toBe(digest(sceneSlice(scene)));
+    expect(digest(sceneSlice({ ...scene, title: "Different" }))).not.toBe(digest(sceneSlice(scene)));
+    expect(digest(productionSlice({ ...d, revision: 1234, updatedAt: "2030-01-01T00:00:00.000Z" }))).toBe(digest(productionSlice(d)));
+    expect(digest(productionSlice({ ...d, usageIntent: "personal" as Production["usageIntent"] }))).not.toBe(digest(productionSlice(d)));
+    // A field named like a stamp outside a stamp's path still counts.
+    expect(fingerprint({ kind: "k", unit: "u", inputs: { a: { updatedAt: 1 } } }).fingerprint).not.toBe(fingerprint({ kind: "k", unit: "u", inputs: { a: { updatedAt: 2 } } }).fingerprint);
+  });
+});
+
+describe.skipIf(E2E_MISSING)(`a real 16:9 render${E2E_MISSING ? ` (skipped: ${E2E_MISSING})` : ""}`, () => {
+  it("renders, probes the actual file and reaches review", { timeout: 300_000 }, async () => {
+    const { symlink } = await import("node:fs/promises");
+    const { createRenderPipeline } = await import("@/lib/video/render/pipeline");
+    // The bundled fonts are read from the app's node_modules, relative to the working folder.
+    const cwd = process.cwd();
+    await symlink(path.join(cwd, "node_modules"), path.join(workdir, "node_modules"));
+    process.chdir(workdir);
+    try {
+      renders.stop();
+      await renders.idle();
+      renders = new RenderJobs({ root: path.join(workdir, "video-renders"), pipeline: createRenderPipeline({ media }), backoff: () => 0 });
+      await renders.start();
+      await create();
+      const c = controller({ checkRender: undefined });
+      await c.start(ID);
+      await c.idle(ID);
+      const status = (await c.status(ID))!;
+      expect(status.report!.findings.filter((f) => f.severity === "material")).toEqual([]);
+      expect(status.run.state).toBe("idle");
+      expect((await doc()).stage).toBe("review");
+      expect(ran(status)).toEqual(expect.arrayContaining(["render:auto-1", "check-render:auto-1"]));
+    } finally {
+      process.chdir(cwd);
+    }
+  });
+});

@@ -1,0 +1,129 @@
+/**
+ * Automatic video production (#283, under #278): the durable shapes of a
+ * production run, its step ledger, model attempts and reconcile reports.
+ *
+ * A production has at most one run record (`autopilot/run.json`). Steps are
+ * recorded once per fingerprint (`autopilot/steps/<fingerprint>.json`), and a
+ * succeeded step is never rewritten; model attempts are recorded once per
+ * attempt (`autopilot/attempts/<id>.json`), reserved before the call.
+ */
+
+export const RUN_RECORD_VERSION = 1;
+
+/** Why a run is not advancing; `running` is the only state that commits. */
+export type RunState =
+  | "running"
+  | "idle" // reconciled: nothing left to do until something changes
+  | "stopped" // the person pressed Stop
+  | "paused_for_history" // the person undid, redid, restored a label or recovered; waits for Continue
+  | "budget_exhausted"
+  | "interrupted" // the server stopped while the run was working; waits for Resume
+  | "failed"; // a step failed in a way retrying will not fix; the report says which
+
+export interface Budget {
+  /** The cap on estimated model spend, in US dollars. */
+  capUsd: number;
+  /** Estimated spend the CLI reported for completed calls. */
+  spentUsd: number;
+  /** Calls whose outcome is unknown (killed, crashed) count their whole reservation. */
+  uncertainUsd: number;
+  /** Narration characters and other paid media; always zero in this skeleton, recorded so a later prompt meters them. */
+  narrationCharacters: number;
+  otherPaidUsd: number;
+}
+
+export interface RunRecord {
+  version: typeof RUN_RECORD_VERSION;
+  productionId: string;
+  state: RunState;
+  /** Set when state is `failed` or `budget_exhausted`, in words a person can act on. */
+  reason: string | null;
+  budget: Budget;
+  /** The store generation at which the person last pressed Continue after a history command. */
+  continuedAtGeneration: number;
+  /** Reconcile passes run so far; reports are numbered by it. */
+  passes: number;
+  /** The service run currently committing, if any, so a restart can recognise it. */
+  openRunId: string | null;
+  /** Labels this service created, oldest first; only these are ever pruned. */
+  labels: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type StepKind = "outline" | "background" | "realize" | "layout" | "check-scene" | "render" | "check-render";
+
+/** Regeneration steps produce content; verification steps produce findings and never change the production. */
+export const VERIFICATION_STEPS: ReadonlySet<StepKind> = new Set(["check-scene", "check-render"]);
+
+export interface Finding {
+  code: string;
+  /** `material` findings need a person; `info` is reported only. */
+  severity: "material" | "info";
+  message: string;
+  sceneId?: string;
+}
+
+export interface StepRecord {
+  kind: StepKind;
+  /** The scene for per-scene steps, else the production id. */
+  unit: string;
+  fingerprint: string;
+  /**
+   * `committing`: its change set was prepared and may or may not have been
+   * committed (see `changeSetId`); `succeeded` is final, `failed` may be retried.
+   */
+  status: "committing" | "succeeded" | "failed";
+  /** The inputs by name, as digests, so a report can say which one changed. */
+  inputs: Record<string, string>;
+  /** Digests of what the step produced, checked before the record is reused. */
+  outputs: Record<string, string>;
+  changeSetId: string | null;
+  findings: Finding[];
+  /** The model's validated proposal, persisted before anything is committed. */
+  proposal: unknown;
+  costUsd: number | null;
+  model: string | null;
+  failure: string | null;
+  at: string;
+}
+
+export interface AttemptRecord {
+  attemptId: string;
+  /** The fingerprint of the step that made the call. */
+  fingerprint: string;
+  role: string;
+  model: string;
+  effort: string;
+  /** Reserved before the call; an outcome that is never recorded counts this whole amount. */
+  capUsd: number;
+  status: "reserved" | "succeeded" | "failed" | "uncertain" | "cancelled";
+  costUsd: number | null;
+  startedAt: string;
+  endedAt: string | null;
+}
+
+export interface ReportStep {
+  kind: StepKind;
+  unit: string;
+  outcome: "reused" | "ran" | "skipped" | "failed";
+  /** Why it ran or was skipped: the inputs that changed, or the rule that applied. */
+  why: string;
+  elapsedMs: number;
+  costUsd: number | null;
+  model: string | null;
+}
+
+export interface ReconcileReport {
+  pass: number;
+  startedAt: string;
+  endedAt: string;
+  /** What started it: `start`, `resume`, `continue`, or `edit` (a forward change set). */
+  trigger: string;
+  steps: ReportStep[];
+  findings: Finding[];
+  /** How the run ended this pass. */
+  state: RunState;
+  committedChangeSets: number;
+  costUsd: number;
+}

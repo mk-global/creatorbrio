@@ -1,0 +1,140 @@
+/**
+ * Production-service (#283, under #278): the narrow, in-process authority of
+ * automatic production. It is never reachable over HTTP and holds no
+ * credential; the controller is its only caller.
+ *
+ * It may only:
+ * - read a production;
+ * - begin its own short run (ids `svc-…`, which the person's run route never
+ *   issues), commit change sets in it as the engine's `system` actor, and keep
+ *   it; or keep one of its own runs a stopped process left open;
+ * - add `auto-…` labels and remove only those its run record shows it created;
+ * - register media a declared generator wrote;
+ * - compile a preview, request a render of the current revision, read and
+ *   cancel its renders.
+ *
+ * Undo, redo, label restore, recovery and discarding a run are deliberately
+ * not here: those are the person's commands (a test asserts the absence).
+ * Everything it commits still passes the engine's actor rules, scope guards
+ * and admission, so this object adds no authority the engine does not grant.
+ */
+import { randomUUID } from "node:crypto";
+
+import { compile } from "@/lib/video/render/compile";
+import type { CompileResult } from "@/lib/video/render/plan";
+import { DEFAULT_CATALOG } from "@/lib/video/capabilities/catalog";
+import { profileFor } from "@/lib/video/render/profile";
+import type { RenderJobs } from "@/lib/video/render/jobs";
+import type { RenderJob } from "@/lib/video/render/render-record";
+import type { GeneratedOrigin, ImportResult, MediaRegistry } from "@/lib/video/media/registry";
+import { AUTO_LABEL_PREFIX, type ProductionOp, type ScopeTarget } from "@/lib/video/production/changes";
+import type { LoadResult, MutationResult, ProductionStore } from "@/lib/video/production/store/store";
+import type { Production } from "@/types/production";
+
+export const SERVICE_RUN_PREFIX = "svc-";
+const SERVICE_RUN = /^svc-[0-9a-f-]{36}$/;
+
+export class ProductionService {
+  constructor(
+    private readonly store: ProductionStore,
+    private readonly media: MediaRegistry,
+    private readonly renders: RenderJobs,
+    private readonly now: () => string = () => new Date().toISOString()
+  ) {}
+
+  get storeRoot(): string {
+    return this.store.root;
+  }
+
+  get generatedDir(): string {
+    return this.media.generatedDir;
+  }
+
+  load(productionId: string): Promise<LoadResult> {
+    return this.store.load(productionId);
+  }
+
+  newRunId(): string {
+    return `${SERVICE_RUN_PREFIX}${randomUUID()}`;
+  }
+
+  static isServiceRun(runId: string | null | undefined): boolean {
+    return typeof runId === "string" && SERVICE_RUN.test(runId);
+  }
+
+  beginRun(productionId: string, runId: string, scope: readonly ScopeTarget[] | null, expectedGeneration: number): Promise<MutationResult> {
+    if (!ProductionService.isServiceRun(runId)) throw new Error("not a service run id");
+    return this.store.beginRun(productionId, scope ? { runId, scope } : { runId }, { expectedGeneration });
+  }
+
+  /** Commits one change set as the `system` actor in the service's open run. */
+  apply(productionId: string, args: { runId: string; changeSetId: string; baseRevision: number; summary: string; ops: ProductionOp[]; scope?: { sceneIds?: string[]; targets?: ScopeTarget[] } }): Promise<MutationResult> {
+    if (!ProductionService.isServiceRun(args.runId)) throw new Error("not a service run id");
+    return this.store.apply(productionId, {
+      id: args.changeSetId,
+      baseRevision: args.baseRevision,
+      at: this.now(),
+      by: "system",
+      runId: args.runId,
+      summary: args.summary,
+      ops: args.ops,
+      ...(args.scope ? { scope: args.scope } : {}),
+    });
+  }
+
+  /** Keeps the service's own run as one undo step. */
+  keepRun(productionId: string, runId: string): Promise<MutationResult> {
+    if (!ProductionService.isServiceRun(runId)) throw new Error("not a service run id");
+    return this.store.endRun(productionId, { runId, decision: "keep", changeSetId: `keep-${randomUUID()}`, at: this.now() });
+  }
+
+  /**
+   * Keeps one of the service's own runs that a stopped process left open.
+   * Its change sets each passed the engine as complete steps, so keeping
+   * them is consistent; it is refused while the owning process still lives.
+   */
+  async keepInterruptedRun(productionId: string, runId: string): Promise<MutationResult | { status: "owner_alive" }> {
+    if (!ProductionService.isServiceRun(runId)) throw new Error("not a service run id");
+    const loaded = await this.store.load(productionId);
+    if (loaded.status === "ok" && loaded.state.run?.runId === runId && loaded.state.run.ownerAlive !== false) return { status: "owner_alive" };
+    return this.store.resolveInterruptedRun(productionId, { runId, decision: "keep", changeSetId: `keep-${randomUUID()}`, at: this.now() });
+  }
+
+  label(productionId: string, name: string): Promise<MutationResult> {
+    if (!name.startsWith(AUTO_LABEL_PREFIX)) throw new Error("the service only writes auto- labels");
+    return this.store.label(productionId, name);
+  }
+
+  /** Removes labels the service created; `created` is its run record's list, so a person's label is never pruned. */
+  removeOwnLabels(productionId: string, names: readonly string[], created: readonly string[]): Promise<MutationResult> {
+    const own = new Set(created);
+    const refused = names.filter((n) => !own.has(n) || !n.startsWith(AUTO_LABEL_PREFIX));
+    if (refused.length > 0) throw new Error("the service only removes labels it created");
+    return this.store.removeLabels(productionId, names);
+  }
+
+  registerGenerated(file: string, origin: GeneratedOrigin): Promise<ImportResult> {
+    return this.media.registerGenerated(file, origin);
+  }
+
+  async preview(production: Production): Promise<CompileResult> {
+    const media = new Map((await this.media.list()).map((record) => [record.mediaId, record]));
+    return compile(production, media, { profile: profileFor(production.format), catalog: DEFAULT_CATALOG });
+  }
+
+  requestRender(production: Production): Promise<{ created: boolean; job: RenderJob }> {
+    return this.renders.request(production, profileFor(production.format).id);
+  }
+
+  readRender(productionId: string, renderId: string): Promise<RenderJob | null> {
+    return this.renders.read(productionId, renderId);
+  }
+
+  async cancelRender(productionId: string, renderId: string): Promise<void> {
+    await this.renders.cancel(productionId, renderId);
+  }
+
+  renderFile(productionId: string, renderId: string, name: "video.mp4" | "manifest.json"): string {
+    return this.renders.filePath(productionId, renderId, name);
+  }
+}

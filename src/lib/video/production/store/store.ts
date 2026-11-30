@@ -117,6 +117,8 @@ export interface LoadedProduction {
   run: RunStatus | null;
   /** An open run this instance does not own: nothing changes until a person resolves it. */
   recoveryRequired: boolean;
+  /** The event that produced this generation, e.g. `undo` or `change` (#283: automatic production pauses after a person's history command). */
+  lastEvent: { kind: EventKind; id: string };
 }
 
 export type LoadResult = { status: "ok"; state: LoadedProduction } | StoreFailure;
@@ -519,7 +521,14 @@ export class ProductionStore {
       ownedHere,
       ownerAlive: ownedHere ? true : ownerAlive(run.owner),
     };
-    return { productionId, generation: loaded.generation, history: loaded.history, run: status, recoveryRequired: !!run && !ownedHere };
+    return {
+      productionId,
+      generation: loaded.generation,
+      history: loaded.history,
+      run: status,
+      recoveryRequired: !!run && !ownedHere,
+      lastEvent: { kind: loaded.record.event.kind, id: loaded.record.event.id },
+    };
   }
 
   // -- writing ---------------------------------------------------------------
