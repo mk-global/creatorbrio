@@ -43,6 +43,13 @@ export interface RunRecord {
   continuedAtGeneration: number;
   /** The generation through which the history has been checked and found not to need a pause; later checks start here. */
   historyCheckedThrough?: number;
+  /**
+   * The newest history command a pass has seen since Continue, with the
+   * stamp-free digest of the content it left; automatic production stays
+   * paused while the production still has that content. Cleared by Continue
+   * or by a forward change.
+   */
+  historyHold?: { generation: number; content: string } | null;
   /** Reconcile passes run so far; reports are numbered by it. */
   passes: number;
   /** The service run currently committing, if any, so a restart can recognise it. */

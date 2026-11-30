@@ -211,31 +211,38 @@ export class Pass {
 
   /**
    * Pauses after a person's undo, redo, label restore or recovery since they
-   * last pressed Continue, until the production changes from what that
-   * command left. Content decides, not event kinds: naming a version, an agent
-   * run that changed nothing or was discarded, or any other route back to the
-   * same content keeps the pause. Each clean check moves the starting point
-   * forward, so the window stays within what the journal keeps; a journal that
-   * cannot tell, or cannot be read, pauses too.
+   * last pressed Continue, until someone changes the production from what that
+   * command left. The first pass that sees such a command records it and the
+   * content it left (stamp-free) in the run record as the hold, so the journal
+   * the store prunes no longer matters; naming a version, an agent run that
+   * changed nothing or was discarded, or any route back to the same content
+   * keeps the pause. While an agent run is open nothing releases the hold, so
+   * a later discard cannot slip past it. A history that cannot be read pauses,
+   * and so does a journal gap the pass cannot see past with nothing changed.
    */
   private async checkHistory(): Promise<void> {
     const s = this.state;
-    if (s.run && !ProductionService.isServiceRun(s.run.runId)) throw new Stop("idle", "an agent run is open; automatic production waits until it ends");
-    const from = Math.max(this.run.continuedAtGeneration, this.run.historyCheckedThrough ?? 0);
-    if (s.generation <= from) return;
     const pause = (why = "you undid, redid or restored a version; edit or press Continue to let automatic production go on") => new Stop("paused_for_history", why);
-    if (s.history.redo.length > 0) throw pause();
-    const history = await this.deps.service.historySince(this.productionId, from);
-    if (history.status !== "ok") throw pause("the production's history could not be read, so automatic production paused; press Continue to go on");
-    // Content without server stamps, so a discard that brings the content back still counts as unchanged.
-    const same = (doc: Production) => digest(productionSlice(doc)) === digest(productionSlice(s.history.current));
-    if (history.latest && same(history.latest.left)) throw pause();
-    // The journal no longer reaches back to the last check: an older history
-    // command is settled if anything changed within what it keeps.
-    if (!history.latest && !history.complete && same(history.oldest)) {
-      throw pause("automatic production could not tell from the history it keeps whether you undid or restored a version; press Continue to go on");
+    const content = digest(productionSlice(s.history.current));
+    const from = Math.max(this.run.continuedAtGeneration, this.run.historyCheckedThrough ?? 0);
+    if (s.generation > from) {
+      const history = await this.deps.service.historySince(this.productionId, from);
+      if (history.status !== "ok") throw pause("the production's history could not be read, so automatic production paused; press Continue to go on");
+      if (history.latest) {
+        this.run.historyHold = { generation: history.latest.generation, content: digest(productionSlice(history.latest.left)) };
+      } else if (!history.complete && !this.run.historyHold && digest(productionSlice(history.oldest)) === content) {
+        throw pause("automatic production could not tell from the history it keeps whether you undid or restored a version; press Continue to go on");
+      }
+      this.run.historyCheckedThrough = s.generation;
     }
-    this.run.historyCheckedThrough = s.generation;
+    if (s.run && !ProductionService.isServiceRun(s.run.runId)) throw new Stop("idle", "an agent run is open; automatic production waits until it ends");
+    if (s.generation > this.run.continuedAtGeneration && s.history.redo.length > 0) throw pause();
+    const hold = this.run.historyHold;
+    if (hold) {
+      if (hold.content === content) throw pause();
+      // Someone changed the production since: a forward change releases the hold.
+      this.run.historyHold = null;
+    }
   }
 
   // -- committing ----------------------------------------------------------------

@@ -688,19 +688,60 @@ describe("decisions, history and evidence a pass must respect", () => {
     expect((await doc()).storyboard).not.toBeNull();
   });
 
-  it("goes on after more edits than the journal keeps, and records how far it checked", { timeout: 120_000 }, async () => {
-    const c = await (async () => {
-      await create();
-      const ctl = controller();
-      await ctl.start(ID);
-      await ctl.idle(ID);
-      return ctl;
-    })();
-    for (let i = 0; i < 70; i++) await personEdit([{ op: "renameProduction", name: `Sleep ${i}` }], `Rename ${i}`);
+  it("goes on after more edits than the journal keeps, and records how far it checked", { timeout: 180_000 }, async () => {
+    await create();
+    const c = controller();
+    await c.start(ID);
+    await c.idle(ID);
+    const checked = (await c.status(ID))!.run.historyCheckedThrough!;
+    for (let i = 0; i < 80; i++) await personEdit([{ op: "renameProduction", name: `Sleep ${i}` }], `Rename ${i}`);
+    // The journal no longer reaches back to the last check.
+    const gap = await store.historySince(ID, checked);
+    expect(gap).toMatchObject({ status: "ok", complete: false, latest: null });
     const lastEdit = (await current()).generation;
     const status = await reconcile(c);
     expect(status.run.state).toBe("idle");
     expect(status.run.historyCheckedThrough).toBeGreaterThanOrEqual(lastEdit);
+  });
+
+  it("keeps the pause through an agent run longer than the journal, once the run is discarded", { timeout: 180_000 }, async () => {
+    await create();
+    expect((await store.label(ID, "Start")).status).toBe("applied");
+    const c = controller();
+    await c.start(ID);
+    await c.idle(ID);
+    const now = await current();
+    expect((await store.restoreLabel(ID, "Start", { changeSetId: "cs-restore", at: AT }, { expectedGeneration: now.generation })).status).toBe("applied");
+    expect((await store.beginRun(ID, { runId: "agent-long" })).status).toBe("applied");
+    // A pass during the agent run sees the restore and records it.
+    expect((await reconcile(c)).run.state).toBe("idle");
+    for (let i = 0; i < 70; i++) {
+      const d = await doc();
+      expect((await store.apply(ID, { id: `cs-agent-${i}`, baseRevision: d.revision, at: AT, by: "agent", runId: "agent-long", summary: "Agent edit", ops: [{ op: "renameProduction", name: `Agent ${i}` }] })).status).toBe("applied");
+    }
+    expect((await store.endRun(ID, { runId: "agent-long", decision: "discard", changeSetId: "discard-long", at: AT })).status).toBe("applied");
+    const status = await reconcile(c);
+    expect(status.run.state).toBe("paused_for_history");
+    expect((await current()).history.current.storyboard ?? null).toBeNull();
+    // Continue lets it go on.
+    expect((await c.resume(ID)).ok).toBe(true);
+    await c.idle(ID);
+    expect((await c.status(ID))!.run.state).toBe("idle");
+    expect((await doc()).storyboard).not.toBeNull();
+  });
+
+  it("pauses when the journal it keeps cannot show whether a version was restored", { timeout: 180_000 }, async () => {
+    await create();
+    const c = controller();
+    await c.start(ID);
+    await c.idle(ID);
+    // Nothing but named versions, more than the journal keeps: no content changed across the whole kept window.
+    const checked = (await c.status(ID))!.run.historyCheckedThrough!;
+    for (let i = 0; i < 90; i++) expect((await store.label(ID, `named-${i}`)).status).toBe("applied");
+    expect(await store.historySince(ID, checked)).toMatchObject({ status: "ok", complete: false, latest: null });
+    const status = await reconcile(c);
+    expect(status.run.state).toBe("paused_for_history");
+    expect(status.run.reason).toMatch(/could not tell/);
   });
 
   it("pauses, and says why, when the production's history cannot be read", { timeout: 60_000 }, async () => {

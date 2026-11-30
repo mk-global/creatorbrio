@@ -184,7 +184,7 @@ export class AutopilotController {
     if (!RESUMABLE.has(status.run.state)) return { ok: false, code: "not_resumable", message: `a ${status.run.state} run cannot be resumed` };
     const loaded = await this.service.load(productionId);
     if (loaded.status !== "ok") return { ok: false, code: "not_found", message: "no such production" };
-    await ledger.updateRun((run) => ({ ...run!, state: "running", reason: null, continuedAtGeneration: loaded.state.generation, updatedAt: this.now() }));
+    await ledger.updateRun((run) => ({ ...run!, state: "running", reason: null, continuedAtGeneration: loaded.state.generation, historyHold: null, updatedAt: this.now() }));
     log("run_resumed", { productionId, from: status.run.state });
     this.schedule(productionId, "resume", 0);
     return { ok: true, status: (await this.status(productionId))! };
