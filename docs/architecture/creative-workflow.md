@@ -133,7 +133,7 @@ The image service may keep generating an image it already started until it finis
 | Linked pages per message | 3, read within 30 seconds in total |
 | Director | 120 seconds per message; no spending cap unless `DIRECTOR_MAX_BUDGET_USD` sets one |
 | Generated images per message | 5, and never more than the slide count |
-| One image | 330 seconds, longer than the image service's own 300-second limit (#287), or less when the stage has less time left |
+| One image | 270 seconds: longer than the image service's own 240-second limit and shorter than Node fetch's 300-second wait for response headers (#287); less when the stage has less time left |
 | Image stage | 12 minutes |
 | Design Agent | 30 minutes by default (`DESIGN_AGENT_TIMEOUT_SECONDS`, 60 to 3600 seconds), and 5 minutes without output (`DESIGN_AGENT_INACTIVITY_SECONDS`, 60 to 900 seconds, shorter than the deadline); no spending cap unless `DESIGN_AGENT_MAX_BUDGET_USD` sets one |
 

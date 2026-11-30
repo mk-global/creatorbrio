@@ -29,9 +29,20 @@ export type ImageAspectRatio = keyof typeof IMAGE_DIMENSIONS;
 
 export const MAX_PROMPT_CHARS = 2000;
 /** The image service's own limit per generation or edit since it runs FLUX.3 (EngineeringToolsMK #712). */
-export const SERVICE_TIMEOUT_MS = 300_000;
-/** Longer than the service's own limit, so the service's timeout, not ours, ends a slow request (#287). */
-export const GENERATION_TIMEOUT_MS = 330_000;
+export const SERVICE_TIMEOUT_MS = 240_000;
+/**
+ * Node's built-in fetch gives up when response headers take longer than this, whatever the abort signal
+ * says, and the service sends its headers only when the image or its error is ready.
+ */
+export const FETCH_HEADERS_TIMEOUT_MS = 300_000;
+/** Between the two, so the service's own timeout, not ours or fetch's, ends a slow request (#287). */
+export const GENERATION_TIMEOUT_MS = 270_000;
+
+/** True for fetch's own header or body timeout, which is a slow answer, not a missing service. */
+export function isFetchTransportTimeout(err: unknown): boolean {
+  const code = (err as { cause?: { code?: unknown } } | null)?.cause?.code;
+  return code === "UND_ERR_HEADERS_TIMEOUT" || code === "UND_ERR_BODY_TIMEOUT";
+}
 /** A 1536x864 PNG from the service is a few MiB; anything past this is wrong. */
 export const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
 /** The service's own limit on a decoded source PNG for `/edit`. */
@@ -350,7 +361,7 @@ async function requestImage(
     });
   } catch (err) {
     if (signal?.aborted) throw cancelled();
-    if ((err as Error)?.name === "TimeoutError") throw timedOut();
+    if ((err as Error)?.name === "TimeoutError" || isFetchTransportTimeout(err)) throw timedOut();
     throw new ImageGenerationError(503, "image_service_unavailable",
       "The local image service is not running.");
   }
@@ -367,7 +378,7 @@ async function requestImage(
   } catch (err) {
     if (signal?.aborted) throw cancelled();
     if (err instanceof ImageGenerationError) throw err;
-    if ((err as Error)?.name === "TimeoutError") throw timedOut();
+    if ((err as Error)?.name === "TimeoutError" || isFetchTransportTimeout(err)) throw timedOut();
     throw failed();
   }
 
