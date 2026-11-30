@@ -225,7 +225,12 @@ export class AutopilotController {
       e.timer = null;
       // The abort handle exists before any await, so a Stop at any moment reaches the pass.
       e.abort = new AbortController();
-      e.running = this.drive(productionId, e, e.abort.signal).finally(() => {
+      // A pass that fails even to record its failure (its run record cannot be
+      // written) is logged here, never left as an unhandled rejection; the run
+      // then reads as interrupted and resumes when the person asks.
+      e.running = this.drive(productionId, e, e.abort.signal)
+        .catch((error: unknown) => log("pass_crashed", { productionId, name: error instanceof Error ? error.name : "unknown" }))
+        .finally(() => {
         e.running = null;
         e.abort = null;
         if (e.dirty) {

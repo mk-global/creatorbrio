@@ -794,7 +794,11 @@ describe("the newest history command, for automatic production (#283)", () => {
     const store = open({ gc: { interval: 2, journalRetain: 3, graceMs: 0 } });
     ok(await store.create(hybridProduction()));
     for (let i = 0; i < 6; i++) ok(await store.apply("prod-hybrid", rename(9 + i, `Name ${i}`)));
-    expect(await store.historySince("prod-hybrid", 1)).toMatchObject({ status: "ok", latest: null, complete: false });
+    const gap = await store.historySince("prod-hybrid", 1);
+    if (gap.status !== "ok" || gap.complete) throw new Error("expected an incomplete journal");
+    expect(gap.latest).toBeNull();
+    // The oldest record it keeps, so a caller can see whether anything changed since.
+    expect(gap.oldest.name).toBe("Name 2");
     expect(await store.historySince("prod-missing", 0)).toMatchObject({ status: "not_found" });
   });
 });

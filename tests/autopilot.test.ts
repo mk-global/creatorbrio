@@ -688,6 +688,33 @@ describe("decisions, history and evidence a pass must respect", () => {
     expect((await doc()).storyboard).not.toBeNull();
   });
 
+  it("goes on after more edits than the journal keeps, and records how far it checked", { timeout: 120_000 }, async () => {
+    const c = await (async () => {
+      await create();
+      const ctl = controller();
+      await ctl.start(ID);
+      await ctl.idle(ID);
+      return ctl;
+    })();
+    for (let i = 0; i < 70; i++) await personEdit([{ op: "renameProduction", name: `Sleep ${i}` }], `Rename ${i}`);
+    const lastEdit = (await current()).generation;
+    const status = await reconcile(c);
+    expect(status.run.state).toBe("idle");
+    expect(status.run.historyCheckedThrough).toBeGreaterThanOrEqual(lastEdit);
+  });
+
+  it("pauses, and says why, when the production's history cannot be read", { timeout: 60_000 }, async () => {
+    await create();
+    const c = controller();
+    await c.start(ID);
+    await c.idle(ID);
+    c.service.historySince = (async () => ({ status: "io_error", productionId: ID, message: "unreadable" })) as unknown as typeof c.service.historySince;
+    await personEdit([{ op: "renameProduction", name: "Renamed" }], "Rename");
+    const status = await reconcile(c);
+    expect(status.run.state).toBe("paused_for_history");
+    expect(status.run.reason).toMatch(/could not be read/);
+  });
+
   it("counts an unknown outcome even when the server stops again while recovering it", { timeout: 60_000 }, async () => {
     await create();
     const first = controller();

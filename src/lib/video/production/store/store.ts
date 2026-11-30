@@ -57,9 +57,6 @@ import {
   type ProductionHistory,
 } from "../changes";
 import { ownerAlive } from "../../process-owner";
-
-/** Journal events that are a person's history command rather than an edit. */
-export const HISTORY_EVENT_KINDS: readonly EventKind[] = ["undo", "redo", "restore_label", "recover"];
 import { ID_PATTERN } from "../primitives";
 import { errorCode, nodeFs, type StoreFs } from "./fs";
 import {
@@ -74,6 +71,9 @@ import {
   type JournalRecord,
   type StoredStep,
 } from "./format";
+
+/** Journal events that are a person's history command rather than an edit. */
+export const HISTORY_EVENT_KINDS: readonly EventKind[] = ["undo", "redo", "restore_label", "recover"];
 
 // ---------------------------------------------------------------------------
 // Results
@@ -288,23 +288,31 @@ export class ProductionStore {
    * document's content with the current one says whether anything changed the
    * production since, whatever events came between. The store keeps only its
    * newest records, so `complete` says whether the journal still reaches back
-   * to `afterGeneration`.
+   * to `afterGeneration`; when it does not, `oldest` is the document of the
+   * oldest record it keeps.
    */
   async historySince(
     productionId: string,
     afterGeneration: number
-  ): Promise<{ status: "ok"; latest: { generation: number; kind: EventKind; left: Production } | null; complete: boolean } | StoreFailure> {
+  ): Promise<
+    | { status: "ok"; latest: { generation: number; kind: EventKind; left: Production } | null; complete: true }
+    | { status: "ok"; latest: { generation: number; kind: EventKind; left: Production } | null; complete: false; oldest: Production }
+    | StoreFailure
+  > {
     return this.guard(productionId, async () => {
       const all = await this.generations(productionId);
-      const complete = all.length > 0 && all[0] <= afterGeneration + 1;
+      let latest: { generation: number; kind: EventKind; left: Production } | null = null;
       for (const generation of all.filter((g) => g > afterGeneration).reverse()) {
         const record = await this.readRecord(productionId, generation);
         if (HISTORY_EVENT_KINDS.includes(record.event.kind)) {
-          const left = await this.document(productionId, record.current, generation);
-          return { status: "ok" as const, latest: { generation, kind: record.event.kind, left }, complete };
+          latest = { generation, kind: record.event.kind, left: await this.document(productionId, record.current, generation) };
+          break;
         }
       }
-      return { status: "ok" as const, latest: null, complete };
+      if (all.length > 0 && all[0] <= afterGeneration + 1) return { status: "ok" as const, latest, complete: true as const };
+      // The journal no longer reaches back: the oldest record it keeps lets a caller see whether anything changed since.
+      const first = await this.readRecord(productionId, all[0]);
+      return { status: "ok" as const, latest, complete: false as const, oldest: await this.document(productionId, first.current, all[0]) };
     });
   }
 

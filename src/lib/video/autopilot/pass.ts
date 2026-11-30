@@ -228,8 +228,13 @@ export class Pass {
     const history = await this.deps.service.historySince(this.productionId, from);
     if (history.status !== "ok") throw pause("the production's history could not be read, so automatic production paused; press Continue to go on");
     // Content without server stamps, so a discard that brings the content back still counts as unchanged.
-    const unchanged = history.latest && digest(productionSlice(history.latest.left)) === digest(productionSlice(s.history.current));
-    if (history.latest ? unchanged : !history.complete) throw pause();
+    const same = (doc: Production) => digest(productionSlice(doc)) === digest(productionSlice(s.history.current));
+    if (history.latest && same(history.latest.left)) throw pause();
+    // The journal no longer reaches back to the last check: an older history
+    // command is settled if anything changed within what it keeps.
+    if (!history.latest && !history.complete && same(history.oldest)) {
+      throw pause("automatic production could not tell from the history it keeps whether you undid or restored a version; press Continue to go on");
+    }
     this.run.historyCheckedThrough = s.generation;
   }
 
