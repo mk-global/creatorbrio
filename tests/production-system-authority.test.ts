@@ -49,6 +49,24 @@ function refused(result: ChangeSetResult, stage: string, code: string) {
 
 const sceneOf = (doc: Production, id: string): Scene => doc.storyboard!.scenes.find((s) => s.id === id)!;
 
+/**
+ * The hybrid fixture with scene-h1's clips taken out of the scene by the
+ * person, so it is a scene automatic production may fill: in the fixture
+ * itself those clips are the person's, which the service never touches.
+ */
+function serviceProduction(): Production {
+  const doc = hybridProduction();
+  return applied(applyChangeSet(doc, person(doc, [{ op: "setClipScene", clipId: "hx-v1", sceneId: null }, { op: "setClipScene", clipId: "hx-a1", sceneId: null }])));
+}
+
+/** A title-card-like clip the service makes for scene-h1, on the graphics track before the diagram. */
+function serviceCard(doc: Production) {
+  const diagram = doc.timeline.tracks.flatMap((t) => t.clips as Clip[]).find((c) => c.id === "hx-diagram")! as GraphicsClip;
+  const { provenance: _provenance, ...rest } = structuredClone(diagram);
+  void _provenance;
+  return { op: "insertClip", trackId: "hx-gfx", clip: { ...rest, id: "svc-card", start: 0, duration: 60, sceneId: "scene-h1" } };
+}
+
 describe("the system actor is bound to its run and an allow-list", () => {
   it("refuses an automatic change that belongs to no open run", () => {
     const doc = hybridProduction();
@@ -99,7 +117,7 @@ describe("the system actor is bound to its run and an allow-list", () => {
   });
 
   it("never lets a realization or advance travel with plan content, and commits a stage advance alone", () => {
-    const doc = hybridProduction();
+    const doc = serviceProduction();
     const advance = { op: "setSceneStatus", sceneId: "scene-h1", status: "producing", advance: ADVANCE };
     refused(applyChangeSet(doc, svc(doc, [advance, { op: "editScene", sceneId: "scene-h1", patch: { title: "x" } }]), RUN), "operations", "forbidden");
     refused(applyChangeSet(doc, svc(doc, [{ op: "setSceneRealization", sceneId: "scene-h1", realization: { clipIds: ["hx-v1"] } }, { op: "editScriptLine", lineId: "line-1", text: "x" }]), RUN), "operations", "forbidden");
@@ -118,14 +136,15 @@ describe("the system actor is bound to its run and an allow-list", () => {
 
 describe("autopilot transitions and the automatic-advance record", () => {
   it("moves a scene through production with recorded advances that are never approvals", () => {
-    const doc = hybridProduction();
+    const doc = serviceProduction();
     const producing = applied(applyChangeSet(doc, svc(doc, [{ op: "setSceneStatus", sceneId: "scene-h1", status: "producing", advance: ADVANCE }]), scopedTo("scene-h1")));
     expect(sceneOf(producing, "scene-h1").status).toBe("producing");
     expect(sceneOf(producing, "scene-h1").advance).toEqual({ policy: "autopilot.realize@1", runId: "svc-1", at: AT, evidence: EVIDENCE });
     expect(sceneOf(producing, "scene-h1").approvals).toEqual([]);
 
     const realized = applied(applyChangeSet(producing, svc(producing, [
-      { op: "setSceneRealization", sceneId: "scene-h1", realization: { clipIds: ["hx-v1", "hx-a1"] } },
+      serviceCard(producing),
+      { op: "setSceneRealization", sceneId: "scene-h1", realization: { clipIds: ["svc-card"] } },
       { op: "setSceneStatus", sceneId: "scene-h1", status: "realized", advance: ADVANCE },
     ]), scopedTo("scene-h1")));
     const r = sceneOf(realized, "scene-h1").realization!;
@@ -136,7 +155,7 @@ describe("autopilot transitions and the automatic-advance record", () => {
   });
 
   it("refuses transitions outside the autopilot map", () => {
-    const doc = hybridProduction();
+    const doc = serviceProduction();
     refused(applyChangeSet(doc, svc(doc, [{ op: "setSceneStatus", sceneId: "scene-h1", status: "realized", advance: ADVANCE }]), scopedTo("scene-h1")), "operations", "invalid_transition");
     refused(applyChangeSet(doc, svc(doc, [{ op: "setSceneStatus", sceneId: "scene-h2", status: "blocked", advance: ADVANCE }]), scopedTo("scene-h2")), "operations", "invalid_transition");
   });
@@ -171,6 +190,44 @@ describe("autopilot transitions and the automatic-advance record", () => {
     for (const ops of routes) refused(applyChangeSet(edited, svc(edited, ops), scope), "operations", "forbidden");
   });
 
+  it("never changes or advances a hand-edited scene through its clips or its status", () => {
+    const doc = hybridProduction();
+    const edited = applied(applyChangeSet(doc, person(doc, [{ op: "setGraphicParams", clipId: "hx-diagram", params: { style: "bold" } }])));
+    const scope = scopedTo("scene-h2");
+    // Setting the clip back to what was realized, then re-producing.
+    refused(applyChangeSet(edited, svc(edited, [{ op: "setGraphicParams", clipId: "hx-diagram", params: { style: "calm" } }]), scope), "scope", "forbidden");
+    // Overwriting the hand edit with new content.
+    refused(applyChangeSet(edited, svc(edited, [{ op: "setGraphicParams", clipId: "hx-diagram", params: { style: "light" } }]), scope), "scope", "forbidden");
+    // A producing scene the person edited is not advanced to realized.
+    const producing = applied(applyChangeSet(doc, svc(doc, [{ op: "setSceneStatus", sceneId: "scene-h2", status: "producing", advance: ADVANCE }]), scope));
+    const editedWhileProducing = applied(applyChangeSet(producing, person(producing, [{ op: "setGraphicParams", clipId: "hx-diagram", params: { style: "bold" } }])));
+    refused(applyChangeSet(editedWhileProducing, svc(editedWhileProducing, [{ op: "setSceneStatus", sceneId: "scene-h2", status: "realized", advance: ADVANCE }]), scope), "operations", "forbidden");
+  });
+
+  it("never realizes or changes a scene the person filled, or one they marked final", () => {
+    const doc = hybridProduction();
+    // scene-h1 holds the person's clips and no realization.
+    refused(applyChangeSet(doc, svc(doc, [{ op: "setSceneStatus", sceneId: "scene-h1", status: "producing", advance: ADVANCE }]), scopedTo("scene-h1")), "operations", "forbidden");
+    refused(applyChangeSet(doc, svc(doc, [{ op: "setSceneRealization", sceneId: "scene-h1", realization: { clipIds: ["hx-v1", "hx-a1"] } }]), scopedTo("scene-h1")), "operations", "forbidden");
+    refused(applyChangeSet(doc, svc(doc, [{ op: "trimClip", clipId: "hx-v1", edge: "out", toFrame: 50 }]), scopedTo("scene-h1")), "scope", "forbidden");
+    // scene-h2 marked final: its clips and realization stay as the person accepted them.
+    const final = applied(applyChangeSet(doc, person(doc, [{ op: "setSceneStatus", sceneId: "scene-h2", status: "final" }])));
+    const clipIds = [...sceneOf(final, "scene-h2").realization!.clipIds];
+    refused(applyChangeSet(final, svc(final, [{ op: "setGraphicParams", clipId: "hx-diagram", params: { style: "light" } }, { op: "setSceneRealization", sceneId: "scene-h2", realization: { clipIds } }]), scopedTo("scene-h2")), "operations", "forbidden");
+    refused(applyChangeSet(final, svc(final, [{ op: "setGraphicParams", clipId: "hx-diagram", params: { style: "light" } }]), scopedTo("scene-h2")), "scope", "forbidden");
+  });
+
+  it("still moves a held scene as a whole when an earlier scene ripples", () => {
+    const doc = serviceProduction();
+    const edited = applied(applyChangeSet(doc, person(doc, [{ op: "setGraphicParams", clipId: "hx-diagram", params: { style: "bold" } }])));
+    // The service fills scene-h1 with a longer card and ripples everything after it by the same amount.
+    const ripple = edited.timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter((c) => c.start >= 60).map((c) => ({ op: "moveClip", clipId: c.id, start: c.start + 30 })));
+    const card = serviceCard(edited);
+    const moved = applied(applyChangeSet(edited, svc(edited, [...ripple, { ...card, clip: { ...card.clip, duration: 90 } }, { op: "setSceneRealization", sceneId: "scene-h1", realization: { clipIds: ["svc-card"] } }]), scopedTo("scene-h1")));
+    expect(sceneOf(moved, "scene-h2").realization!.diverged).toBe(true);
+    expect(realizationDigest(moved, "scene-h2")).toBe(realizationDigest(edited, "scene-h2"));
+  });
+
   it("moves the stage only forward, and never to delivery or archive", () => {
     const doc = applied(applyChangeSet(hybridProduction(), person(hybridProduction(), [{ op: "setStage", stage: "storyboard" }])));
     const to = (stage: string) => applyChangeSet(doc, svc(doc, [{ op: "setStage", stage, advance: ADVANCE }]), RUN);
@@ -197,7 +254,7 @@ describe("autopilot transitions and the automatic-advance record", () => {
   });
 
   it("drops the advance record when a person changes the status, the plan or the stage", () => {
-    const doc = hybridProduction();
+    const doc = serviceProduction();
     const producing = applied(applyChangeSet(doc, svc(doc, [{ op: "setSceneStatus", sceneId: "scene-h1", status: "producing", advance: ADVANCE }]), scopedTo("scene-h1")));
     const blocked = applied(applyChangeSet(producing, person(producing, [{ op: "setSceneStatus", sceneId: "scene-h1", status: "blocked" }])));
     expect(sceneOf(blocked, "scene-h1").advance).toBeUndefined();
