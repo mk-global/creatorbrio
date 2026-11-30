@@ -35,7 +35,7 @@ let workdir: string;
 let dataDir: string;
 let originalCwd: string;
 let humanKey: string;
-let renders: Module, one: Module, cancel: Module, retry: Module, files: Module, productions: Module, media: Module, session: Module;
+let renders: Module, one: Module, cancel: Module, retry: Module, files: Module, productions: Module, media: Module, session: Module, preview: Module;
 let api: typeof import("@/lib/video/production/api/handlers");
 
 beforeAll(async () => {
@@ -51,6 +51,7 @@ beforeAll(async () => {
   productions = (await import("@/app/api/video/productions/route")) as unknown as Module;
   media = (await import("@/app/api/video/media/route")) as unknown as Module;
   session = (await import("@/app/api/video/session/route")) as unknown as Module;
+  preview = (await import("@/app/api/video/productions/[id]/preview/route")) as unknown as Module;
   api = await import("@/lib/video/production/api/handlers");
   humanKey = await api.apiContext().authority.humanKey();
 });
@@ -154,6 +155,13 @@ function graphicsProduction(extra: Partial<GraphicsClip> = {}): Production {
   };
 }
 
+/** The same title card and captions on a silent 1920x1080 YouTube canvas (#282). */
+function wideProduction(): Production {
+  const base = graphicsProduction();
+  const format = { width: 1920, height: 1080, fps: 30, maxDurationMs: 3_600_000, platform: "youtube" } as const;
+  return { ...base, format, media: [], script: null, deliverables: [{ id: "deliv-yt", label: "YouTube video", format: { ...format } }] };
+}
+
 async function createProduction(production: Production = graphicsProduction()): Promise<void> {
   await registerFixtureMedia(dataDir);
   const created = await send(productions.POST, { human: true, body: { production } });
@@ -212,6 +220,25 @@ describe("requesting a render", () => {
     expect(refused.body.error).toMatchObject({ code: "render_refused", revision: 7 });
     expect(refused.body.error.issues).toContainEqual(expect.objectContaining({ code: "unsupported_feature", clipId: "title", path: expect.stringContaining("/layer") }));
     expect((await send(renders.GET, { human: true }, params())).body.renders).toEqual([]);
+  });
+
+  it("exports a 16:9 production with the YouTube profile unless the request names another (#282)", async () => {
+    // The preview's overlay reads the bundled font from the app's node_modules, which this test's working folder lacks.
+    await symlink(path.join(originalCwd, "node_modules"), path.join(workdir, "node_modules")).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+    });
+    const ctx = usePipeline(fakePipeline());
+    await createProduction(wideProduction());
+    const shown = await send(preview.GET, { human: true }, params());
+    expect(shown.status).toBe(200);
+    expect(shown.body.preview).toMatchObject({ ok: true, plan: { profile: "youtube", canvas: { width: 1920, height: 1080 } } });
+    const forced = await send(renders.POST, { human: true, body: { profile: "instagram" } }, params());
+    expect(forced.status).toBe(422);
+    expect(forced.body.error.issues).toContainEqual(expect.objectContaining({ code: "profile_mismatch" }));
+    const requested = await requestRender();
+    expect(requested.status, JSON.stringify(requested.body)).toBe(202);
+    expect(requested.body.render).toMatchObject({ profile: "youtube" });
+    await ctx.renders.idle();
   });
 
   it("validates the body and the production", async () => {
@@ -463,5 +490,23 @@ describe.skipIf(E2E_MISSING)(`the real pipeline through the API${E2E_MISSING ? `
     const video = await readFile(ctx.renders.filePath(PRODUCTION_ID, id, "video.mp4"));
     expect(manifest.outputs).toContainEqual(expect.objectContaining({ name: "video.mp4", bytes: video.length }));
     expect((await send(files.GET, { human: true }, params(id, "captions.srt"))).buffer.toString()).toContain("Agents plan");
+  });
+});
+
+describe.skipIf(E2E_MISSING)(`a real 16:9 export${E2E_MISSING ? ` (skipped: ${E2E_MISSING})` : ""}`, () => {
+  it("renders a silent title-card and caption production at 1920x1080 and the YouTube profile's verifier passes it (#282)", { timeout: 240_000 }, async () => {
+    await symlink(path.join(originalCwd, "node_modules"), path.join(workdir, "node_modules")).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+    });
+    const ctx = api.apiContext();
+    await createProduction(wideProduction());
+    const requested = await requestRender();
+    expect(requested.status, JSON.stringify(requested.body)).toBe(202);
+    await ctx.renders.idle();
+    const id = requested.body.render.renderId;
+    const done = await send(one.GET, { human: true }, params(id));
+    expect(done.body, JSON.stringify(done.body)).toMatchObject({ state: "succeeded", verification: { ok: true, failedChecks: [] } });
+    const manifest = (await send(files.GET, { human: true }, params(id, "manifest.json"))).body;
+    expect(manifest).toMatchObject({ profile: { id: "youtube", version: 1 }, canvas: { width: 1920, height: 1080, fps: 30 }, inputs: [], verification: { ok: true } });
   });
 });

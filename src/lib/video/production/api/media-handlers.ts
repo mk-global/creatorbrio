@@ -32,6 +32,9 @@ const IMPORT_STATUS: Record<ImportFailureCode, number> = {
   too_large: 413,
   unsupported_media: 415,
   tool_missing: 503,
+  // Generated registration has no route (#282); a person's import never raises these.
+  outside_generated_area: 500,
+  unknown_generator: 500,
 };
 
 function mediaId(raw: string): string {

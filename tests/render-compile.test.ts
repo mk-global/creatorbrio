@@ -87,7 +87,7 @@ const sound = { codec: "aac", sampleRate: 48000, channels: 2 };
 
 function record(mediaId: string, facts: MediaFacts): MediaRecord {
   return {
-    version: 1,
+    version: 2,
     mediaId,
     kind: facts.kind,
     originalName: "fixture.bin",
@@ -95,7 +95,7 @@ function record(mediaId: string, facts: MediaFacts): MediaRecord {
     sizeBytes: 1,
     importedAt: "2026-11-06T00:00:00.000Z",
     facts,
-    provenance: { source: "local-file", rights: "user-supplied" },
+    provenance: { origin: { kind: "local-file" }, rights: { status: "usable", basis: "person-supplied", licence: null, attribution: null, decidedBy: "person" } },
   };
 }
 

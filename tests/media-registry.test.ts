@@ -99,7 +99,7 @@ describe.skipIf(FFMPEG_MISSING)(`importing files${FFMPEG_MISSING ? ` (skipped: $
     const stored = registry.originalPath(record);
     expect(await sha256(stored)).toBe(record.mediaId);
     expect((await stat(stored)).mode & 0o222).toBe(0);
-    expect(record).toMatchObject({ kind: "video", originalName: "clip.mp4", extension: ".mp4", provenance: { source: "local-file", rights: "user-supplied" } });
+    expect(record).toMatchObject({ version: 2, kind: "video", originalName: "clip.mp4", extension: ".mp4", provenance: { origin: { kind: "local-file" }, rights: { status: "usable", basis: "person-supplied", decidedBy: "person" } } });
     expect(record.facts.video).toMatchObject({ codec: "h264", width: 1280, height: 720, rotation: 0, dynamicRange: "sdr" });
     expect(record.facts.audio).toMatchObject({ codec: "aac", sampleRate: 48000 });
     expect(record.facts.durationUs).toBeGreaterThan(1_900_000);

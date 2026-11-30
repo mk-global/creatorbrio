@@ -1,0 +1,175 @@
+/**
+ * Generated media, origin and rights (#282, under #278).
+ *
+ * A media's provenance is two separate facts: its origin (a person's local
+ * file, or a declared CreatorBrio generator) and its usage rights. Generated
+ * origin never implies usable rights by itself: only a generator that
+ * declares no third-party input and no model makes usable media, on the basis
+ * of the brand's own material, and the caller can never state rights.
+ */
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import sharp from "sharp";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { generatedRights, GENERATORS, ImportFailure, LOCAL_FILE_PROVENANCE, MediaRegistry, MEDIA_RECORD_VERSION } from "@/lib/video/media/registry";
+import { admitProduction } from "@/lib/video/production";
+import { newEditProduction } from "@/lib/video/production/new-production";
+import { INSTAGRAM_PROFILE, profileFor, YOUTUBE_PROFILE } from "@/lib/video/render/profile";
+import { FFMPEG_MISSING } from "./helpers/media-fixtures";
+
+const INPUT = "c".repeat(64);
+const BACKGROUND = { generator: "creatorbrio.brand-background", generatorVersion: "1", model: null, inputSha256: INPUT };
+
+let workdir: string;
+let dataDir: string;
+
+beforeEach(async () => {
+  workdir = await realpath(await mkdtemp(path.join(tmpdir(), "creatorbrio-generated-")));
+  dataDir = path.join(workdir, "data");
+  await mkdir(dataDir, { recursive: true });
+});
+
+afterEach(async () => {
+  await rm(workdir, { recursive: true, force: true });
+});
+
+async function png(dir: string, name = "background.png"): Promise<string> {
+  await mkdir(dir, { recursive: true });
+  const file = path.join(dir, name);
+  await sharp({ create: { width: 64, height: 36, channels: 3, background: { r: 20, g: 40, b: 90 } } }).png().toFile(file);
+  return file;
+}
+
+async function code(promise: Promise<unknown>): Promise<string> {
+  try {
+    await promise;
+  } catch (error) {
+    if (error instanceof ImportFailure) return error.code;
+    throw error;
+  }
+  return "none";
+}
+
+describe.skipIf(FFMPEG_MISSING)(`registering generated media${FFMPEG_MISSING ? ` (skipped: ${FFMPEG_MISSING})` : ""}`, () => {
+  it("registers a declared generator's file from the generated area with its origin and declared rights", async () => {
+    const registry = new MediaRegistry({ dataDir });
+    const file = await png(registry.generatedDir);
+    const { record, created } = await registry.registerGenerated(file, BACKGROUND);
+    expect(created).toBe(true);
+    expect(record.version).toBe(MEDIA_RECORD_VERSION);
+    expect(record.kind).toBe("image");
+    expect(record.provenance).toEqual({
+      origin: { kind: "generated", generator: "creatorbrio.brand-background", generatorVersion: "1", model: null, inputSha256: INPUT },
+      rights: { status: "usable", basis: "brand-material", licence: null, attribution: null, decidedBy: "generator-declaration" },
+    });
+    // Stored, content-addressed and in the ledger productions are admitted against.
+    expect((await registry.ledger()).get(record.mediaId)).toEqual({ kind: "image" });
+    const reread = new MediaRegistry({ dataDir });
+    expect((await reread.get(record.mediaId))?.provenance).toEqual(record.provenance);
+  });
+
+  it("refuses files outside the generated area, undeclared generators and malformed origins", async () => {
+    const registry = new MediaRegistry({ dataDir });
+    const outside = await png(path.join(workdir, "elsewhere"));
+    expect(await code(registry.registerGenerated(outside, BACKGROUND))).toBe("outside_generated_area");
+    const elsewhereInData = await png(path.join(dataDir, "uploads"));
+    expect(await code(registry.registerGenerated(elsewhereInData, BACKGROUND))).toBe("outside_generated_area");
+    const inside = await png(registry.generatedDir);
+    expect(await code(registry.registerGenerated(inside, { ...BACKGROUND, generator: "someone.else" }))).toBe("unknown_generator");
+    expect(await code(registry.registerGenerated(inside, { ...BACKGROUND, generatorVersion: "9" }))).toBe("unknown_generator");
+    expect(await code(registry.registerGenerated(inside, { ...BACKGROUND, inputSha256: "nope" }))).toBe("unknown_generator");
+    expect((await registry.list()).length).toBe(0);
+  });
+
+  it("never gives usable rights to model output, even from a declared generator", async () => {
+    const registry = new MediaRegistry({ dataDir });
+    const file = await png(registry.generatedDir);
+    const { record } = await registry.registerGenerated(file, { ...BACKGROUND, model: "some-image-model" });
+    expect(record.provenance.rights).toEqual({ status: "unknown", basis: "none", licence: null, attribution: null, decidedBy: "none" });
+  });
+
+  it("keeps refusing a person's import of anything inside the data folder, generated files included", async () => {
+    const registry = new MediaRegistry({ dataDir });
+    const file = await png(registry.generatedDir);
+    expect(await code(registry.importPath(file))).toBe("inside_data_directory");
+    const own = await png(path.join(workdir, "mine"));
+    const { record } = await registry.importPath(own);
+    expect(record.provenance).toEqual(LOCAL_FILE_PROVENANCE);
+  });
+});
+
+describe("rights derive from a generator's declaration, never from its origin alone", () => {
+  it("is usable only for a declared generator with no third-party input and no model", () => {
+    expect(generatedRights(BACKGROUND).status).toBe("usable");
+    expect(generatedRights({ ...BACKGROUND, generator: "unknown.generator" }).status).toBe("unknown");
+    expect(generatedRights({ ...BACKGROUND, model: "m" }).status).toBe("unknown");
+    for (const declared of Object.values(GENERATORS)) expect(declared.versions.length).toBeGreaterThan(0);
+  });
+});
+
+describe("stored records", () => {
+  async function writeRecord(registry: MediaRegistry, mediaId: string, record: Record<string, unknown>) {
+    await mkdir(registry.objectDir(mediaId), { recursive: true });
+    await writeFile(path.join(registry.objectDir(mediaId), "record.json"), JSON.stringify(record));
+  }
+  const base = (mediaId: string) => ({
+    mediaId,
+    kind: "image",
+    originalName: "logo.png",
+    extension: ".png",
+    sizeBytes: 4,
+    importedAt: "2026-11-06T00:00:00.000Z",
+    facts: { kind: "image", container: "png_pipe" },
+  });
+
+  it("reads a version 1 record as a person's local file", async () => {
+    const registry = new MediaRegistry({ dataDir });
+    const id = "1".repeat(64);
+    await writeRecord(registry, id, { ...base(id), version: 1, provenance: { source: "local-file", rights: "user-supplied" } });
+    const record = await registry.get(id);
+    expect(record?.version).toBe(MEDIA_RECORD_VERSION);
+    expect(record?.provenance).toEqual(LOCAL_FILE_PROVENANCE);
+    // The stored file itself is never rewritten.
+    expect(JSON.parse(await readFile(path.join(registry.objectDir(id), "record.json"), "utf-8")).version).toBe(1);
+  });
+
+  it("ignores records whose provenance is malformed or claims usable rights without a basis", async () => {
+    const registry = new MediaRegistry({ dataDir });
+    const bad: Array<[string, unknown, number]> = [
+      ["2", { origin: { kind: "generated", generator: "g", generatorVersion: "1", model: null, inputSha256: INPUT }, rights: { status: "usable", basis: "none", licence: null, attribution: null, decidedBy: "none" } }, 2],
+      ["3", { origin: { kind: "local-file", extra: 1 }, rights: LOCAL_FILE_PROVENANCE.rights }, 2],
+      ["4", { source: "local-file", rights: "user-supplied" }, 2],
+      ["5", { origin: { kind: "local-file" }, rights: LOCAL_FILE_PROVENANCE.rights }, 1],
+      ["6", { origin: { kind: "local-file" }, rights: { ...LOCAL_FILE_PROVENANCE.rights, status: "cleared-forever" } }, 2],
+    ];
+    for (const [digit, provenance, version] of bad) await writeRecord(registry, digit.repeat(64), { ...base(digit.repeat(64)), version, provenance });
+    const good = "7".repeat(64);
+    await writeRecord(registry, good, { ...base(good), version: 2, provenance: LOCAL_FILE_PROVENANCE });
+    expect((await registry.list()).map((r) => r.mediaId)).toEqual([good]);
+  });
+});
+
+describe("16:9 productions and their export profile", () => {
+  it("picks the profile by canvas", () => {
+    expect(profileFor({ width: 1920, height: 1080 })).toBe(YOUTUBE_PROFILE);
+    expect(profileFor({ width: 1080, height: 1920 })).toBe(INSTAGRAM_PROFILE);
+    expect(profileFor({ width: 1080, height: 1080 })).toBe(INSTAGRAM_PROFILE);
+    expect(profileFor({ width: 1280, height: 720 })).toBe(INSTAGRAM_PROFILE);
+    expect(YOUTUBE_PROFILE.video).toEqual(INSTAGRAM_PROFILE.video);
+  });
+
+  it("makes a new YouTube 16:9 production that is admitted, and keeps the Reel the default", () => {
+    const at = "2026-11-30T10:00:00.000Z";
+    const wide = newEditProduction({ id: "prod-wide", name: "Wide", at, format: "youtube", brandId: "brand-2" });
+    expect(wide.format).toEqual({ width: 1920, height: 1080, fps: 30, maxDurationMs: 3_600_000, platform: "youtube" });
+    expect(wide.brandId).toBe("brand-2");
+    expect(wide.deliverables[0].format).toEqual(wide.format);
+    expect(admitProduction(wide).ok).toBe(true);
+    const reel = newEditProduction({ id: "prod-reel", name: "Reel", at });
+    expect(reel.format).toMatchObject({ width: 1080, height: 1920, platform: "instagram-reel" });
+    expect(reel.brandId).toBe("default");
+    expect(admitProduction(reel).ok).toBe(true);
+  });
+});

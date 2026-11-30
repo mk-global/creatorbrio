@@ -9,7 +9,8 @@ It is also the asset ledger the [production store](video-production-store.md) ad
 ## What a media is
 
 A media is an imported file's exact bytes, named by their SHA-256, which is the `mediaId` productions refer to.
-Its record holds what ffprobe found (kind, container, duration, streams, frame rate, rotation, colour tags and dynamic range), the original file name without its folder, the import time and a provenance claim of `user-supplied` rights.
+Its record holds what ffprobe found (kind, container, duration, streams, frame rate, rotation, colour tags and dynamic range), the original file name without its folder, the import time and its provenance.
+Records are version 2 since #282; a version 1 record, which could only describe a person's import, is read as one and never rewritten.
 HLG and PQ video is recorded as HDR.
 
 Originals are never rewritten, moved or served over HTTP.
@@ -44,6 +45,26 @@ Browser upload is not offered yet: Next.js keeps only the first 10 MB of a body 
    If the same bytes were already registered, the rename fails and the existing record is returned (`200`, `status: "existing"`); concurrent imports of the same file publish exactly once.
 
 A crash before the rename leaves only files under `tmp/`.
+
+## Provenance: origin and rights
+
+A record's `provenance` is two separate facts (#282, under #278):
+
+- `origin`: how the asset came to exist. `{ kind: "local-file" }` for a person's import, or `{ kind: "generated", generator, generatorVersion, model, inputSha256 }` for a file a CreatorBrio generator wrote.
+- `rights`: whether it may be used. `{ status, basis, licence, attribution, decidedBy }`, with `status` one of `usable`, `unknown` or `restricted`.
+
+How an asset came to exist never decides by itself what it may be used for, so a generated asset is not cleared just because CreatorBrio made it.
+A person's import is `usable` on the basis `person-supplied`, decided by the person who supplied it.
+A generated asset is `usable` only when its generator is declared in `GENERATORS` (`src/lib/video/media/registry.ts`) as taking no third-party input and using no model; its basis is then `brand-material`, decided by that `generator-declaration`.
+Every other generated asset, model output included, is `unknown` until a rights policy decides ([#275](https://github.com/mk-global/creatorbrio/issues/275)).
+`usable` without a basis and a decider is refused when a record is read.
+
+## Registering generated media
+
+`registerGenerated(file, origin)` is the inverse of a person's import, and has no HTTP route.
+The file must be inside the registry's own `generated/` folder (`data/video-media/generated/`), which a person's import can never read because it is inside the data folder, and the generator and its version must be declared.
+The caller states the origin only; the registry derives the rights from the generator's declaration.
+The file is then probed, cloned, hashed and published exactly as an import is, so it is content-addressed and in the ledger like any other media.
 
 ## Derived files
 
@@ -109,4 +130,4 @@ They run as child processes without a shell, with a deadline, a bound on capture
 
 - Deleting media and collecting unused originals.
 - Browser upload, and moving imports of very large files out of the request: [#141](https://github.com/mk-global/creatorbrio/issues/141).
-- Transcription, and rights beyond the `user-supplied` claim.
+- Transcription, and a rights policy for generated media that is not brand material ([#275](https://github.com/mk-global/creatorbrio/issues/275)).

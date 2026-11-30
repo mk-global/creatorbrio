@@ -4,10 +4,10 @@
  * cannot carry; the executor encodes with these settings; the verifier checks
  * the file against them.
  */
-import type { FrameRate } from "@/types/production";
+import type { FrameRate, OutputFormat } from "@/types/production";
 
 export interface ExportProfile {
-  id: "instagram";
+  id: "instagram" | "youtube";
   /** Bumped whenever an encoding setting changes, and recorded in the manifest. */
   version: number;
   label: string;
@@ -75,5 +75,28 @@ export const INSTAGRAM_PROFILE: ExportProfile = {
   container: { format: "mp4", faststart: true },
 };
 
-export const EXPORT_PROFILES = { instagram: INSTAGRAM_PROFILE } as const;
+/**
+ * YouTube 16:9 (#282, under #278): 1920x1080 with Instagram's encoding, which
+ * is within what YouTube recommends for 1080p uploads (H.264 High, BT.709,
+ * AAC-LC 48 kHz, faststart). Its own id and version, so a change to one
+ * platform's settings never silently changes the other's deliverables.
+ */
+export const YOUTUBE_PROFILE: ExportProfile = {
+  ...INSTAGRAM_PROFILE,
+  id: "youtube",
+  version: 1,
+  label: "YouTube (16:9 video)",
+  canvases: ["1920x1080"],
+};
+
+export const EXPORT_PROFILES = { instagram: INSTAGRAM_PROFILE, youtube: YOUTUBE_PROFILE } as const;
 export type ExportProfileId = keyof typeof EXPORT_PROFILES;
+
+/**
+ * The profile a production's canvas is exported with: the first that takes
+ * it, else Instagram, whose compiler check then reports the mismatch.
+ */
+export function profileFor(format: Pick<OutputFormat, "width" | "height">): ExportProfile {
+  const canvas = `${format.width}x${format.height}`;
+  return Object.values(EXPORT_PROFILES).find((p) => p.canvases.includes(canvas)) ?? INSTAGRAM_PROFILE;
+}

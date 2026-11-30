@@ -75,7 +75,7 @@ const record = (mediaId: string, derived: MediaView["derived"]): MediaView => ({
   sizeBytes: 1,
   importedAt: "2026-01-01T00:00:00.000Z",
   facts: { kind: "video", container: "mov" },
-  provenance: { source: "local-file", rights: "user-supplied" },
+  provenance: { origin: { kind: "local-file" }, rights: { status: "usable", basis: "person-supplied", licence: null, attribution: null, decidedBy: "person" } },
   derived,
 });
 
