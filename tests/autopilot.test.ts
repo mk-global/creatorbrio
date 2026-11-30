@@ -823,6 +823,43 @@ describe("decisions, history and evidence a pass must respect", () => {
     expect((await c.status(ID))!.run.state).toBe("paused_for_history");
   });
 
+  it("pauses for an undo hidden by a journal gap even when the content changed since", { timeout: 180_000 }, async () => {
+    await create();
+    const c = controller();
+    await c.start(ID);
+    await c.idle(ID);
+    const checked = (await c.status(ID))!.run.historyCheckedThrough!;
+    // The person undoes the last automatic step; then a long agent run changes content and is kept, all before any pass looks.
+    let d = await current();
+    expect((await store.undo(ID, { changeSetId: "u-gap", at: AT }, { expectedGeneration: d.generation })).status).toBe("applied");
+    expect((await store.beginRun(ID, { runId: "agent-gap" })).status).toBe("applied");
+    for (let i = 0; i < 70; i++) {
+      const p = await doc();
+      expect((await store.apply(ID, { id: `cs-gap-${i}`, baseRevision: p.revision, at: AT, by: "agent", runId: "agent-gap", summary: "Agent edit", ops: [{ op: "renameProduction", name: `Agent ${i}` }] })).status).toBe("applied");
+    }
+    expect((await store.endRun(ID, { runId: "agent-gap", decision: "discard", changeSetId: "discard-gap", at: AT })).status).toBe("applied");
+    d = await current();
+    expect(d.history.redo.length).toBeGreaterThan(0);
+    expect(await store.historySince(ID, checked)).toMatchObject({ status: "ok", complete: false, latest: null });
+    const status = await reconcile(c);
+    expect(status.run.state).toBe("paused_for_history");
+    expect(status.report!.committedChangeSets).toBe(0);
+  });
+
+  it("never pushes a waiting pass back: an edit right after a history command does not delay it", { timeout: 60_000 }, async () => {
+    await create();
+    const c = controller({ debounceMs: 60_000, maxWaitMs: 120_000 });
+    await c.start(ID);
+    await c.idle(ID);
+    const d = await current();
+    expect((await store.undo(ID, { changeSetId: "u1", at: AT }, { expectedGeneration: d.generation })).status).toBe("applied");
+    c.notify(ID, "history");
+    c.notify(ID);
+    await new Promise((r) => setTimeout(r, 30));
+    await c.idle(ID);
+    expect((await c.status(ID))!.run.state).toBe("paused_for_history");
+  });
+
   it("pauses when the journal it keeps cannot show whether a version was restored", { timeout: 180_000 }, async () => {
     await create();
     const c = controller();

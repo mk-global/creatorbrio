@@ -4,10 +4,11 @@
  * run lifecycle and schedules reconcile passes:
  *
  * - `start` creates the run record and runs the first pass;
- * - `notify` is called after a forward change set someone else applied. It is
- *   debounced and single-flight: edits arriving during a pass mark it dirty
- *   and cause exactly one more pass. The service's own commits never call it,
- *   so the controller cannot trigger itself;
+ * - `notify` is called after a change set, history command or run end someone
+ *   else applied. Edits are debounced up to a maximum wait; a history command
+ *   asks for a pass at once. Passes are single-flight: notices arriving during
+ *   a pass mark it dirty and cause exactly one more pass. The service's own
+ *   commits never call it, so the controller cannot trigger itself;
  * - `stop` aborts the pass in flight (model call and render included) and
  *   leaves the ledger consistent;
  * - `resume` continues a stopped, failed, interrupted, budget-stopped or
@@ -82,6 +83,8 @@ interface Entry {
   timer: ReturnType<typeof setTimeout> | null;
   /** When the pending timer must fire at the latest (epoch ms), however many notices arrive. */
   deadline: number | null;
+  /** When the pending timer fires (epoch ms); a later notice can bring it forward, never push it back. */
+  fireAt: number | null;
   abort: AbortController | null;
   trigger: string;
 }
@@ -124,7 +127,7 @@ export class AutopilotController {
   private entry(productionId: string): Entry {
     let e = this.entries.get(productionId);
     if (!e) {
-      e = { running: null, dirty: false, timer: null, deadline: null, abort: null, trigger: "start" };
+      e = { running: null, dirty: false, timer: null, deadline: null, fireAt: null, abort: null, trigger: "start" };
       this.entries.set(productionId, e);
     }
     return e;
@@ -179,6 +182,8 @@ export class AutopilotController {
     const e = this.entry(productionId);
     if (e.timer) clearTimeout(e.timer);
     e.timer = null;
+    e.deadline = null;
+    e.fireAt = null;
     e.dirty = false;
     e.abort?.abort();
     if (e.running) await e.running;
@@ -238,11 +243,17 @@ export class AutopilotController {
       return;
     }
     const now = Date.now();
-    if (e.timer) clearTimeout(e.timer);
     e.deadline ??= now + (this.#tuning.maxWaitMs ?? NOTIFY_MAX_WAIT_MS);
+    const fireAt = Math.min(now + delayMs, e.deadline);
+    if (e.timer) {
+      if (e.fireAt !== null && e.fireAt <= fireAt) return;
+      clearTimeout(e.timer);
+    }
+    e.fireAt = fireAt;
     e.timer = setTimeout(() => {
       e.timer = null;
       e.deadline = null;
+      e.fireAt = null;
       // The abort handle exists before any await, so a Stop at any moment reaches the pass.
       e.abort = new AbortController();
       // A pass that fails even to record its failure (its run record cannot be
@@ -258,7 +269,7 @@ export class AutopilotController {
           this.schedule(productionId, "edit", 0);
         }
       });
-    }, Math.max(0, Math.min(delayMs, e.deadline - now)));
+    }, Math.max(0, fireAt - now));
   }
 
   /** Runs passes until one ends without a concurrent change, holding the production's lease. */

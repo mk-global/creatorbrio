@@ -236,7 +236,8 @@ export class Pass {
       if (history.status !== "ok") throw pause("the production's history could not be read, so automatic production paused; press Continue to go on");
       if (history.latest) {
         this.run.historyHold = { generation: history.latest.generation, content: digest(productionSlice(history.latest.left)) };
-      } else if (!history.complete && digest(productionSlice(history.oldest)) === content) {
+      } else if (!history.complete && (digest(productionSlice(history.oldest)) === content || s.history.redo.length > 0)) {
+        // A pending redo across a journal gap is an undo the pass never saw.
         throw pause("automatic production could not tell from the history it keeps whether you undid or restored a version; press Continue to go on");
       }
       this.run.historyCheckedThrough = s.generation;
