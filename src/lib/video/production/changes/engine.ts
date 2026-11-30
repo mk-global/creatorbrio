@@ -23,7 +23,7 @@ import { admitProduction } from "../admit";
 import type { InvariantContext } from "../invariants";
 import type { AdmissionIssue } from "../primitives";
 import { applyOp, OpFailure, type ApplyState } from "./apply";
-import { markDivergence, realizationDigest } from "./realization";
+import { canonicalJson, markDivergence, realizationDigest } from "./realization";
 import { checkProtectedScenes, checkScope } from "./scope";
 import { namedScenes, scopeTargets, targetKey, type ScopeTarget } from "./targets";
 import type { Actor, ChangeIssue, ChangeSet, ChangeSetResult, ProductionOp } from "./types";
@@ -188,19 +188,33 @@ function systemStateIssues(production: Production, ops: ProductionOp[]): ChangeI
 }
 
 /**
- * After a `system` change set applied: a held scene's clips are exactly what
- * they were, apart from moving the whole scene in a ripple (the digest is
- * scene-relative, so a uniform shift leaves it unchanged).
+ * After a `system` change set applied, every held scene is exactly what it
+ * was, whatever operations got there: the scene itself (plan, status,
+ * approvals, realization; only its provenance stamp may differ) and its clips,
+ * apart from the whole scene moving unchanged in time (the clip digest is
+ * scene-relative, so a uniform shift leaves it equal).
  */
 function heldClipIssues(production: Production, draft: Production): ChangeIssue[] {
   const issues: ChangeIssue[] = [];
+  const after = new Map((draft.storyboard?.scenes ?? []).map((s) => [s.id, s]));
   for (const scene of production.storyboard?.scenes ?? []) {
     const held = heldBy(production, scene);
-    if (held && realizationDigest(production, scene.id) !== realizationDigest(draft, scene.id)) {
+    if (!held) continue;
+    const now = after.get(scene.id);
+    if (!now || sceneContent(now) !== sceneContent(scene)) {
+      issues.push({ opIndex: null, path: `storyboard.scenes.${scene.id}`, code: "forbidden", message: `this scene was ${held}; automatic production never changes, removes or replaces it` });
+    } else if (realizationDigest(production, scene.id) !== realizationDigest(draft, scene.id)) {
       issues.push({ opIndex: null, path: `storyboard.scenes.${scene.id}`, code: "forbidden", message: `this scene was ${held}; automatic production never changes its clips` });
     }
   }
   return issues;
+}
+
+/** A scene's content for the held-scene comparison: everything but stamps the engine itself rewrites. */
+function sceneContent(scene: Scene): string {
+  const { provenance: _provenance, ...rest } = scene;
+  void _provenance;
+  return canonicalJson(rest.realization ? { ...rest, realization: { ...rest.realization, diverged: undefined } } : rest);
 }
 
 function actorIssues(ops: ProductionOp[], by: Actor): ChangeIssue[] {

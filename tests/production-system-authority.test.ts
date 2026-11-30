@@ -217,6 +217,28 @@ describe("autopilot transitions and the automatic-advance record", () => {
     refused(applyChangeSet(final, svc(final, [{ op: "setGraphicParams", clipId: "hx-diagram", params: { style: "light" } }]), scopedTo("scene-h2")), "scope", "forbidden");
   });
 
+  it("never unholds a scene the person marked by editing its plan, or by removing and re-adding it", () => {
+    const doc = hybridProduction();
+    for (const status of ["final", "changes_requested"]) {
+      const marked = applied(applyChangeSet(doc, person(doc, [{ op: "setSceneStatus", sceneId: "scene-h2", status }])));
+      refused(applyChangeSet(marked, svc(marked, [{ op: "editScene", sceneId: "scene-h2", patch: { title: "Retitled" } }]), scopedTo("scene-h2")), "scope", "forbidden");
+      const copy = structuredClone(sceneOf(marked, "scene-h2")) as unknown as Record<string, unknown>;
+      for (const owned of ["provenance", "status", "approvals", "comments", "realization", "advance"]) delete copy[owned];
+      refused(applyChangeSet(marked, svc(marked, [{ op: "removeScene", sceneId: "scene-h2" }, { op: "addScene", scene: copy, afterSceneId: "scene-h1" }]), scopedTo("scene-h2")), "scope", "forbidden");
+    }
+  });
+
+  it("refuses an automatic-advance record written into a scene by a person or an agent", () => {
+    const doc = hybridProduction();
+    const scene = { ...structuredClone(sceneOf(doc, "scene-h1")), id: "scene-forged" } as unknown as Record<string, unknown>;
+    for (const owned of ["provenance", "status", "approvals", "comments", "realization"]) delete scene[owned];
+    scene.advance = { policy: "autopilot.realize@1", runId: "forged-run", at: AT, evidence: EVIDENCE };
+    for (const by of ["user", "agent"]) {
+      const r = applyChangeSet(doc, cs(doc, [{ op: "addScene", scene, afterSceneId: "scene-h2" }], by), by === "agent" ? RUN : undefined);
+      refused(r, "change_set", "invalid_op");
+    }
+  });
+
   it("still moves a held scene as a whole when an earlier scene ripples", () => {
     const doc = serviceProduction();
     const edited = applied(applyChangeSet(doc, person(doc, [{ op: "setGraphicParams", clipId: "hx-diagram", params: { style: "bold" } }])));
