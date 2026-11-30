@@ -127,19 +127,33 @@ export class ModelRuntime {
       for (const name of OVERRIDE_VARIABLES) delete env[name];
       const outcome = await runStructuredClaude(args, workDir, call.input, route.timeoutMs, call.signal, env);
       const result = outcome.stdout ? parseStructuredResult(outcome.stdout) : null;
+      const model = answeredBy(result?.modelUsage) ?? route.model;
       const reported = typeof result?.total_cost_usd === "number" && Number.isFinite(result.total_cost_usd) && result.total_cost_usd >= 0 ? result.total_cost_usd : null;
-      if (outcome.startError) return { status: "failed", costUsd: 0, model: route.model, message: "the Claude CLI could not be started" };
-      if (outcome.cancelled) return { status: "cancelled", costUsd: reported, model: route.model, message: "stopped" };
-      if (outcome.timedOut) return { status: "uncertain", costUsd: reported, model: route.model, message: "the model call timed out" };
-      if (!result) return { status: "uncertain", costUsd: null, model: route.model, message: "the Claude CLI's answer could not be read" };
+      if (outcome.startError) return { status: "failed", costUsd: 0, model, message: "the Claude CLI could not be started" };
+      if (outcome.cancelled) return { status: "cancelled", costUsd: reported, model, message: "stopped" };
+      if (outcome.timedOut) return { status: "uncertain", costUsd: reported, model, message: "the model call timed out" };
+      if (!result) return { status: "uncertain", costUsd: null, model, message: "the Claude CLI's answer could not be read" };
       if (outcome.exitCode === 0 && !result.is_error && result.structured_output !== undefined && reported !== null) {
-        return { status: "succeeded", output: result.structured_output, costUsd: reported, model: route.model };
+        return { status: "succeeded", output: result.structured_output, costUsd: reported, model };
       }
-      if (reported === null) return { status: "uncertain", costUsd: null, model: route.model, message: "the Claude CLI reported no cost" };
+      if (reported === null) return { status: "uncertain", costUsd: null, model, message: "the Claude CLI reported no cost" };
       const why = result.subtype === "error_max_budget_usd" ? "the call reached its spending cap" : "the model call did not return a usable answer";
-      return { status: "failed", costUsd: reported, model: route.model, message: why };
+      return { status: "failed", costUsd: reported, model, message: why };
     } finally {
       await rm(workDir, { recursive: true, force: true });
     }
   }
+}
+
+/** The model that did most of the work, by the CLI's reported per-model cost; null when it reported none. */
+function answeredBy(usage: unknown): string | null {
+  if (!usage || typeof usage !== "object" || Array.isArray(usage)) return null;
+  let best: { name: string; cost: number } | null = null;
+  for (const [name, entry] of Object.entries(usage as Record<string, unknown>)) {
+    if (name.length === 0 || name.length > 100) continue;
+    const cost = entry && typeof entry === "object" ? (entry as { costUSD?: unknown }).costUSD : undefined;
+    const value = typeof cost === "number" && Number.isFinite(cost) ? cost : 0;
+    if (!best || value > best.cost) best = { name, cost: value };
+  }
+  return best?.name ?? null;
 }

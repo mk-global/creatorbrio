@@ -100,17 +100,18 @@ export class ProductionService {
     return this.store.resolveInterruptedRun(productionId, { runId, decision: "keep", changeSetId: `keep-${randomUUID()}`, at: this.now() });
   }
 
-  label(productionId: string, name: string): Promise<MutationResult> {
+  /** Labels the current revision, only if nothing was committed since `expectedGeneration`. */
+  label(productionId: string, name: string, expectedGeneration: number): Promise<MutationResult> {
     if (!name.startsWith(AUTO_LABEL_PREFIX)) throw new Error("the service only writes auto- labels");
-    return this.store.label(productionId, name);
+    return this.store.label(productionId, name, { expectedGeneration });
   }
 
   /** Removes labels the service created; `created` is its run record's list, so a person's label is never pruned. */
-  removeOwnLabels(productionId: string, names: readonly string[], created: readonly string[]): Promise<MutationResult> {
+  removeOwnLabels(productionId: string, names: readonly string[], created: readonly string[], expectedGeneration: number): Promise<MutationResult> {
     const own = new Set(created);
     const refused = names.filter((n) => !own.has(n) || !n.startsWith(AUTO_LABEL_PREFIX));
     if (refused.length > 0) throw new Error("the service only removes labels it created");
-    return this.store.removeLabels(productionId, names);
+    return this.store.removeLabels(productionId, names, { expectedGeneration });
   }
 
   registerGenerated(file: string, origin: GeneratedOrigin): Promise<ImportResult> {

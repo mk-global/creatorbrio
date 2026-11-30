@@ -122,7 +122,9 @@ export class AutopilotController {
     const ledger = this.ledger(productionId);
     const run = await ledger.readRun();
     if (!run) return null;
-    const active = this.entries.get(productionId)?.running != null;
+    const e = this.entries.get(productionId);
+    // A pass is active while it runs or is about to: a scheduled timer counts.
+    const active = e?.running != null || e?.timer != null;
     const shown = run.state === "running" && !active ? { ...run, state: "interrupted" as const, reason: "the server stopped while this run was working; press Resume to go on" } : run;
     return { run: shown, active, report: await ledger.latestReport() };
   }
@@ -190,7 +192,10 @@ export class AutopilotController {
     const ledger = this.ledger(productionId);
     const run = await ledger.readRun();
     if (!run) return { ok: false, code: "no_run", message: "this production has no automatic run" };
-    await ledger.writeRun({ ...run, budget: { ...run.budget, capUsd }, updatedAt: this.now() });
+    await ledger.updateRun((onDisk) => {
+      const latest = onDisk ?? run;
+      return { ...latest, budget: { ...latest.budget, capUsd }, updatedAt: this.now() };
+    });
     log("budget_changed", { productionId, capUsd });
     return { ok: true, status: (await this.status(productionId))! };
   }

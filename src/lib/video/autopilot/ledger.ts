@@ -16,6 +16,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { Mutex } from "async-mutex";
 
 import type { AttemptRecord, Budget, ReconcileReport, RunRecord, StepRecord } from "./types";
 import { RUN_RECORD_VERSION } from "./types";
@@ -59,6 +60,8 @@ export function remainingUsd(budget: Budget): number {
   return Math.max(0, budget.capUsd - budget.spentUsd - budget.uncertainUsd - budget.otherPaidUsd);
 }
 
+const RUN_LOCKS = new Map<string, Mutex>();
+
 export class Ledger {
   readonly dir: string;
 
@@ -74,6 +77,21 @@ export class Ledger {
 
   writeRun(run: RunRecord): Promise<void> {
     return writeJsonAtomic(path.join(this.dir, "run.json"), run);
+  }
+
+  /**
+   * Reads, changes and writes the run record as one step among this
+   * process's writers, so a budget change and a pass saving its spend never
+   * overwrite each other. The controller is the only writer (one per server).
+   */
+  async updateRun(change: (onDisk: RunRecord | null) => RunRecord): Promise<RunRecord> {
+    let lock = RUN_LOCKS.get(this.dir);
+    if (!lock) RUN_LOCKS.set(this.dir, (lock = new Mutex()));
+    return lock.runExclusive(async () => {
+      const next = change(await this.readRun());
+      await this.writeRun(next);
+      return next;
+    });
   }
 
   newRun(capUsd: number, at: string): RunRecord {

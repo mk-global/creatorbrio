@@ -137,6 +137,20 @@ export function realizeOps(doc: Production, scene: Scene, backgroundId: string, 
     if (existing) ops.push({ op: "removeClip", clipId: d.clip.id, ripple: false });
     ops.push({ op: "insertClip", trackId: d.trackId, clip: d.clip as never });
   }
+  // A scene that changes length moves every later clip by the same amount in
+  // the same change set: the one uniform ripple a scene's scope allows, so
+  // later scenes never overlap it and keep their scene-relative evidence.
+  if (owned.length > 0) {
+    const oldEnd = Math.max(...owned.map((o) => o.clip.start + o.clip.duration));
+    const newEnd = Math.max(start, ...desired.map((d) => d.clip.start + d.clip.duration));
+    const delta = newEnd - oldEnd;
+    if (delta !== 0) {
+      const own = new Set(owned.map((o) => o.clip.id));
+      for (const track of doc.timeline.tracks) {
+        for (const clip of track.clips) if (!own.has(clip.id) && clip.start >= oldEnd) ops.push({ op: "moveClip", clipId: clip.id, start: clip.start + delta });
+      }
+    }
+  }
   ops.push({ op: "setSceneRealization", sceneId: scene.id, realization: { clipIds: desired.map((d) => d.clip.id) } });
   const path: Record<string, Array<"producing" | "realized">> = { proposed: ["producing", "realized"], blocked: ["producing", "realized"], realized: ["producing", "realized"], producing: ["realized"] };
   for (const status of path[scene.status] ?? []) ops.push({ op: "setSceneStatus", sceneId: scene.id, status, advance });

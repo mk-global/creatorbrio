@@ -416,13 +416,25 @@ describe("recovery and spend", () => {
     expect(await modelCalls()).toBe(1);
   });
 
-  it("caps a call at what remains of the budget", { timeout: 60_000 }, async () => {
+  it("starts a call only when the budget covers its whole per-call cap", { timeout: 60_000 }, async () => {
+    // The CLI checks its cap between turns and an outline is one turn, so a
+    // smaller cap would not bound it: below the role's cap, nothing is bought.
     await create();
     const c = controller();
     await c.start(ID, 0.3);
     await c.idle(ID);
+    expect(await modelCalls()).toBe(0);
+    const stopped = (await c.status(ID))!;
+    expect(stopped.run.state).toBe("budget_exhausted");
+    expect(stopped.run.reason).toContain("$0.50");
+    expect(stopped.run.budget.spentUsd).toBe(0);
+
+    await c.setBudget(ID, 0.5);
+    await c.resume(ID);
+    await c.idle(ID);
+    expect(await modelCalls()).toBe(1);
     const argv = JSON.parse(await readFile(path.join(fakeDir, "argv.json"), "utf-8")) as string[];
-    expect(argv[argv.indexOf("--max-budget-usd") + 1]).toBe("0.3");
+    expect(argv[argv.indexOf("--max-budget-usd") + 1]).toBe("0.5");
   });
 
   it("stops a model call in flight and records the attempt as cancelled", { timeout: 60_000 }, async () => {
@@ -501,18 +513,149 @@ describe("recovery and spend", () => {
   });
 });
 
+describe("decisions, history and evidence a pass must respect", () => {
+  it("shows a just-started or resumed run as running, not interrupted", { timeout: 60_000 }, async () => {
+    await create();
+    const c = controller();
+    const started = await c.start(ID);
+    expect(started.ok && started.status.run.state).toBe("running");
+    expect(started.ok && started.status.active).toBe(true);
+    await c.idle(ID);
+  });
+
+  it("leaves a scene the person marked final or locked as it is, and keeps working on the others", { timeout: 60_000 }, async () => {
+    await create();
+    const c = controller();
+    await c.start(ID);
+    await c.idle(ID);
+    await personEdit([{ op: "setSceneStatus", sceneId: "scene-1", status: "final" }], "Mark final");
+    const settled = await current();
+    let status = await reconcile(c);
+    expect(status.run.state).toBe("idle");
+    // The new status is checked; nothing is made or committed.
+    expect(ran(status)).toEqual(["check-scene:scene-1"]);
+    expect(status.report!.steps.find((s) => s.kind === "realize" && s.unit === "scene-1")!.outcome).toBe("skipped");
+    expect((await current()).generation).toBe(settled.generation);
+    status = await reconcile(c);
+    expect(ran(status)).toEqual([]);
+    expect((await current()).generation).toBe(settled.generation);
+
+    await personEdit([{ op: "setSceneStatus", sceneId: "scene-1", status: "locked" }], "Lock");
+    await personEdit([{ op: "editScene", sceneId: "scene-2", patch: { title: "Sunlight first" } }], "Retitle");
+    status = await reconcile(c);
+    expect(status.run.state).not.toBe("failed");
+    expect(ran(status)).toContain("realize:scene-2");
+    expect(ran(status)).not.toContain("realize:scene-1");
+    expect((await doc()).storyboard!.scenes[0].status).toBe("locked");
+  });
+
+  it("uses the outline it already bought after a restore to before it, without a second model call", { timeout: 60_000 }, async () => {
+    await create();
+    expect((await store.label(ID, "Start")).status).toBe("applied");
+    const c = controller();
+    await c.start(ID);
+    await c.idle(ID);
+    expect(await modelCalls()).toBe(1);
+    const spent = (await c.status(ID))!.run.budget.spentUsd;
+    const before = await current();
+    expect((await store.restoreLabel(ID, "Start", { changeSetId: "cs-restore", at: new Date().toISOString() }, { expectedGeneration: before.generation })).status).toBe("applied");
+    expect((await reconcile(c)).run.state).toBe("paused_for_history");
+
+    await c.resume(ID);
+    await c.idle(ID);
+    const status = (await c.status(ID))!;
+    expect(status.run.state).toBe("idle");
+    expect(await modelCalls()).toBe(1);
+    expect(status.run.budget.spentUsd).toBe(spent);
+    expect(status.report!.steps.find((s) => s.kind === "outline")!.why).toContain("no new model call");
+    expect((await doc()).storyboard!.scenes.map((s) => s.title)).toEqual(OUTLINE.scenes.map((s) => s.title));
+  });
+
+  it("pauses when a person restores a version between the service's commit and its label", { timeout: 60_000 }, async () => {
+    await create();
+    expect((await store.label(ID, "Start")).status).toBe("applied");
+    const c = controller();
+    const label = c.service.label.bind(c.service);
+    let restored = false;
+    c.service.label = (async (...args: Parameters<typeof label>) => {
+      if (!restored) {
+        restored = true;
+        const now = await current();
+        const r = await store.restoreLabel(ID, "Start", { changeSetId: "cs-restore", at: new Date().toISOString() }, { expectedGeneration: now.generation });
+        expect(r.status).toBe("applied");
+      }
+      return label(...args);
+    }) as typeof c.service.label;
+    await c.start(ID);
+    await c.idle(ID);
+    const status = (await c.status(ID))!;
+    expect(status.run.state).toBe("paused_for_history");
+    // The person's restored state stands: no outline, and no label on it.
+    const after = await current();
+    expect(after.history.current.storyboard ?? null).toBeNull();
+    expect(Object.keys(after.history.labels).filter((n) => n.startsWith("auto-"))).toEqual([]);
+  });
+
+  it("runs a render check again when the environment kept it from running", { timeout: 60_000 }, async () => {
+    await create();
+    let missing = true;
+    const c = controller({ checkRender: async () => (missing ? [{ code: "tools_missing", severity: "material" as const, message: "FFmpeg is not installed" }] : []) });
+    await c.start(ID);
+    await c.idle(ID);
+    expect((await doc()).stage).toBe("assembly");
+    missing = false;
+    const status = await reconcile(c);
+    expect(ran(status)).toEqual([`check-render:${ID}`]);
+    expect((await doc()).stage).toBe("review");
+  });
+
+  it("keeps a later scene's review evidence when an earlier scene grows and moves it", { timeout: 60_000 }, async () => {
+    await create();
+    const c = controller();
+    await c.start(ID);
+    await c.idle(ID);
+    const first = (await doc()).storyboard!.scenes[0];
+    await personEdit([{ op: "editScene", sceneId: "scene-1", patch: { durationTargetMs: { min: first.durationTargetMs.max + 2000, max: first.durationTargetMs.max + 2000 } } }], "Longer opening");
+    const status = await reconcile(c);
+    const checks = status.report!.steps.filter((s) => s.kind === "check-scene");
+    expect(status.run.state).toBe("idle");
+    expect(checks.find((s) => s.unit === "scene-1")!.outcome).toBe("ran");
+    expect(checks.filter((s) => s.unit !== "scene-1").map((s) => s.outcome)).toEqual(["reused", "reused"]);
+    // Scenes still follow one another, and the video was made again from the longer plan.
+    expect(ran(status)).toEqual(expect.arrayContaining(["realize:scene-1", `render:${ID}`]));
+    expect(ran(status)).not.toContain("realize:scene-2");
+    expect(status.report!.steps.find((s) => s.kind === "layout")?.outcome ?? "reused").not.toBe("ran");
+  });
+});
+
 describe("authority", () => {
-  it("gives production-service no history commands", () => {
-    const members = Object.getOwnPropertyNames(ProductionService.prototype);
-    for (const forbidden of ["undo", "redo", "restoreLabel", "recover", "discardRun", "resolveRun", "removeLabels", "endRun"]) expect(members).not.toContain(forbidden);
+  it("gives production-service exactly its own members, and none of the store's history commands", () => {
+    const members = Object.getOwnPropertyNames(ProductionService.prototype).filter((m) => m !== "constructor").sort();
+    expect(members).toEqual(["apply", "beginRun", "cancelRender", "generatedDir", "keepInterruptedRun", "keepRun", "label", "load", "newRunId", "preview", "readRender", "registerGenerated", "removeOwnLabels", "renderFile", "requestRender", "storeRoot"]);
+    for (const forbidden of ["undo", "redo", "restoreLabel", "recover", "removeLabels", "endRun", "resolveInterruptedRun", "create"]) expect(members).not.toContain(forbidden);
+  });
+
+  it("keeps an interrupted service run only once its owner is gone, and only its own", async () => {
+    await create();
+    const c = controller();
+    const runId = c.service.newRunId();
+    const loaded = await c.service.load(ID);
+    expect(loaded.status).toBe("ok");
+    const begun = await c.service.beginRun(ID, runId, null, (loaded as { state: { generation: number } }).state.generation);
+    expect(begun.status).toBe("applied");
+    // This process owns the open run, so it is alive.
+    expect(await c.service.keepInterruptedRun(ID, runId)).toEqual({ status: "owner_alive" });
+    expect(() => c.service.apply(ID, { runId: "agent-run", changeSetId: "cs-x", baseRevision: 1, summary: "x", ops: [] })).toThrow();
+    expect(() => c.service.keepRun(ID, "agent-run")).toThrow();
+    expect((await c.service.keepRun(ID, runId)).status).toBe("applied");
   });
 
   it("refuses a run id the service did not issue, and labels it does not own", async () => {
     await create();
     const c = controller();
     expect(() => c.service.beginRun(ID, "agent-run", null, 0)).toThrow();
-    expect(() => c.service.label(ID, "Final cut")).toThrow();
-    expect(() => c.service.removeOwnLabels(ID, ["auto-review-1"], [])).toThrow();
+    expect(() => c.service.label(ID, "Final cut", 0)).toThrow();
+    expect(() => c.service.removeOwnLabels(ID, ["auto-review-1"], [], 0)).toThrow();
   });
 
   it("puts no route under the API that can reach production-service commits", async () => {

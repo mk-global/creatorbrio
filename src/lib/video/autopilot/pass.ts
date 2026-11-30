@@ -34,9 +34,11 @@ import type { LoadedProduction } from "@/lib/video/production/store/store";
 
 /** Journal events after which nothing commits until the person continues. */
 export const HISTORY_EVENTS = new Set(["undo", "redo", "restore_label", "recover"]);
+/** Scene statuses only a person sets; automatic production never moves a scene out of one. */
+const PERSON_HELD: ReadonlySet<string> = new Set(["approved", "changes_requested", "rejected", "final", "locked"]);
 /** Model attempts allowed per step fingerprint, uncertain ones included. */
 export const MAX_ATTEMPTS = 3;
-/** Below this remaining budget no model call is started. */
+/** Model calls are started only with at least this much budget left (and never below their role's whole per-call cap). */
 export const MIN_CALL_USD = 0.02;
 /** Automatic labels kept; older ones the service created are removed. */
 export const AUTO_LABELS_RETAINED = 10;
@@ -140,10 +142,11 @@ export class Pass {
 
   /** Saves the run; the person may raise the cap during a pass, so the cap on disk wins. */
   private async save(): Promise<void> {
-    const onDisk = await this.deps.ledger.readRun();
-    if (onDisk) this.run.budget.capUsd = onDisk.budget.capUsd;
-    this.run.updatedAt = this.deps.now();
-    await this.deps.ledger.writeRun(this.run);
+    await this.deps.ledger.updateRun((onDisk) => {
+      if (onDisk) this.run.budget.capUsd = onDisk.budget.capUsd;
+      this.run.updatedAt = this.deps.now();
+      return this.run;
+    });
   }
 
   private async setState(state: RunRecord["state"], reason: string | null): Promise<void> {
@@ -156,6 +159,9 @@ export class Pass {
     const loaded = await this.deps.service.load(this.productionId);
     if (loaded.status !== "ok") throw new Stop("failed", `the production cannot be read (${loaded.status})`);
     this.state = loaded.state;
+    // A person may undo, redo or restore at any moment of a pass: every
+    // reload looks, so the pass never builds on a state it should pause for.
+    this.checkHistory();
   }
 
   private checkAbort(): void {
@@ -254,12 +260,16 @@ export class Pass {
     if (!before(this.doc.stage, stage)) return;
     await this.commit(`Automatic production reached ${stage}`, [{ id: `cs-stage-${stage}-${digest(evidence).slice(0, 12)}`, ops: [{ op: "setStage", stage, advance: { policy: `autopilot.stage@1`, evidence } }] }]);
     const name = `${AUTO_LABEL_PREFIX}${stage}-${this.run.passes + 1}`;
-    const labelled = await this.deps.service.label(this.productionId, name);
+    const labelled = await this.deps.service.label(this.productionId, name, this.state.generation);
+    if (labelled.status === "generation_mismatch") {
+      await this.reload();
+      throw new Retry();
+    }
     if (labelled.status === "applied") {
       this.run.labels = [...this.run.labels.filter((l) => l !== name), name];
       const excess = this.run.labels.slice(0, -AUTO_LABELS_RETAINED);
       if (excess.length > 0) {
-        const removed = await this.deps.service.removeOwnLabels(this.productionId, excess, this.run.labels);
+        const removed = await this.deps.service.removeOwnLabels(this.productionId, excess, this.run.labels, labelled.generation);
         if (removed.status === "applied") this.run.labels = this.run.labels.slice(-AUTO_LABELS_RETAINED);
       }
       await this.save();
@@ -275,7 +285,9 @@ export class Pass {
     const fp = fingerprint({
       kind: "outline",
       unit: this.productionId,
-      inputs: { instruction: this.doc.brief.objective?.value ?? "", format: this.doc.format, brand: this.deps.brand.name, route: { model: route.model, effort: route.effort }, prompt: OUTLINE_PROMPT_VERSION },
+      // Which model makes the outline is recorded on the step, not fingerprinted:
+      // a routing change never makes a kept outline look out of date.
+      inputs: { instruction: this.doc.brief.objective?.value ?? "", format: this.doc.format, brand: this.deps.brand.name, prompt: OUTLINE_PROMPT_VERSION },
     });
     if (this.doc.script || this.doc.storyboard) {
       const last = await this.lastRecord("outline", this.productionId);
@@ -290,12 +302,19 @@ export class Pass {
     let cost: number | null = null;
     let model: string | null = null;
     let why = "no outline yet";
-    if (!(record?.status === "committing" && record.proposal)) {
+    // A proposal bought earlier for these exact inputs is used again: after a
+    // crash before its commit, or after an undo or restore to before the outline.
+    const reusable = (record?.status === "committing" || record?.status === "succeeded") && record.proposal !== undefined;
+    if (!reusable) {
+      // Every attempt counts, succeeded ones too: at most MAX_ATTEMPTS paid calls per input, whatever happened to them.
       const attempts = (await this.deps.ledger.listAttempts()).filter((a) => a.fingerprint === fp.fingerprint && a.status !== "cancelled");
-      if (attempts.length >= MAX_ATTEMPTS) throw new Stop("failed", `the outline failed ${MAX_ATTEMPTS} times; change the instruction or raise the issue`);
-      const remaining = remainingUsd(this.run.budget);
-      const capUsd = Math.min(route.capUsd, remaining);
-      if (capUsd < MIN_CALL_USD) throw new Stop("budget_exhausted", "the estimated spend reached this production's budget; raise it to continue");
+      if (attempts.length >= MAX_ATTEMPTS) throw new Stop("failed", `the outline was attempted ${MAX_ATTEMPTS} times without being kept; change the instruction to try again`);
+      // The CLI checks its cap between turns and an outline is one turn, so a
+      // call is started only when the budget covers its whole per-call cap.
+      const capUsd = route.capUsd;
+      if (remainingUsd(this.run.budget) < Math.max(capUsd, MIN_CALL_USD)) {
+        throw new Stop("budget_exhausted", `the next model call may cost up to $${capUsd.toFixed(2)}, more than this production's remaining budget; raise it to continue`);
+      }
       this.checkAbort();
       const attemptId = this.deps.ledger.newAttemptId();
       const attempt = { attemptId, fingerprint: fp.fingerprint, role: "director.outline", model: route.model, effort: route.effort, capUsd, status: "reserved" as const, costUsd: null, startedAt: this.deps.now(), endedAt: null };
@@ -307,8 +326,11 @@ export class Pass {
       this.cost += charged;
       cost = charged;
       model = outcome.model;
-      await this.deps.ledger.writeAttempt({ ...attempt, status: outcome.status, costUsd: outcome.status === "succeeded" || outcome.costUsd !== null ? charged : null, endedAt: this.deps.now() });
+      // The charge is saved before the attempt is marked finished: a crash in
+      // between leaves a reserved attempt, which recovery charges again in
+      // full. Counting twice is the safe side; never counting is not.
       await this.save();
+      await this.deps.ledger.writeAttempt({ ...attempt, model: outcome.model, status: outcome.status, costUsd: outcome.status === "succeeded" || outcome.costUsd !== null ? charged : null, endedAt: this.deps.now() });
       if (outcome.status === "cancelled") throw new Stop("stopped", null);
       if (outcome.status !== "succeeded") {
         this.report("outline", this.productionId, "failed", outcome.message, started, cost, model);
@@ -323,7 +345,7 @@ export class Pass {
       record = this.record("outline", this.productionId, fp, { status: "committing", proposal: parsed.proposal, changeSetId: `cs-outline-${fp.fingerprint.slice(0, 16)}`, costUsd: charged, model });
       await this.deps.ledger.writeStep(record);
     } else {
-      why = "committing the outline proposed before the server stopped; no new model call";
+      why = record!.status === "succeeded" ? "the outline made earlier for this instruction; no new model call" : "committing the outline proposed before the server stopped; no new model call";
     }
     const proposal = parseOutline(record!.proposal);
     if (!proposal.ok) throw new Stop("failed", "the stored outline proposal is not valid");
@@ -401,6 +423,14 @@ export class Pass {
         this.report("realize", scene.id, "skipped", "edited by hand; never regenerated", started);
         continue;
       }
+      if (PERSON_HELD.has(scene.status)) {
+        // The person's decision: automatic production never changes such a scene.
+        if (!scene.realization || (last && last.fingerprint !== fp.fingerprint)) {
+          this.findings.push({ code: "person_decision_kept", severity: "material", sceneId: scene.id, message: `you marked this scene ${scene.status.replace("_", " ")}; automatic production leaves it as it is, so ${scene.realization ? "its changed inputs are not applied" : "it has no picture yet"}` });
+        }
+        this.report("realize", scene.id, "skipped", `marked ${scene.status.replace("_", " ")} by you`, started);
+        continue;
+      }
       const blockers = realizeBlockers(this.doc, scene);
       if (blockers.length > 0) {
         this.findings.push(...blockers);
@@ -460,7 +490,8 @@ export class Pass {
           profile: { id: profile.id, version: profile.version },
           usageIntent: this.doc.usageIntent,
           scene: sceneSlice(scene),
-          clips: ownedClips(this.doc, scene.id).map((o) => ({ track: o.trackId, clip: clipSlice(o.clip) })),
+          // Relative to the scene's first frame, so a ripple from an earlier scene keeps this evidence valid.
+          clips: relativeClips(this.doc, scene.id),
         },
       });
       const record = await this.deps.ledger.readStep(fp.fingerprint);
@@ -528,8 +559,10 @@ export class Pass {
         return { sceneId: s.id, frame };
       });
       findings = await (this.deps.checkRender ?? checkRender)({ state: job?.state ?? "missing", verificationOk: !!job?.verification?.ok, videoPath: video.path, canvas: compiled.plan.canvas, durationFrames: compiled.plan.durationFrames, sceneFrames });
-      await this.deps.ledger.writeStep(this.record("check-render", this.productionId, checkFp, { findings }));
-      this.report("check-render", this.productionId, "ran", "a new video", checkStarted);
+      // A check the environment prevented (no FFmpeg, a timeout) is not evidence about the video: it runs again next pass.
+      const environmental = findings.some((f) => ENVIRONMENT_FINDINGS.has(f.code));
+      await this.deps.ledger.writeStep(this.record("check-render", this.productionId, checkFp, { findings, ...(environmental ? { status: "failed" as const, failure: "the check could not run here" } : {}) }));
+      this.report("check-render", this.productionId, environmental ? "failed" : "ran", environmental ? "the check could not run; it runs again on the next pass" : "a new video", checkStarted);
     }
     this.findings.push(...findings);
     if (!findings.some((f) => f.severity === "material")) await this.advanceStage("review", [fp.fingerprint, checkFp.fingerprint]);
@@ -579,4 +612,14 @@ function provisional(doc: Production, ops: ProductionOp[]): Production {
     }
   }
   return { ...doc, timeline: { ...doc.timeline, tracks: tracks as Production["timeline"]["tracks"] } };
+}
+
+/** Render-check findings that say the check could not run, not that the video is wrong. */
+const ENVIRONMENT_FINDINGS: ReadonlySet<string> = new Set(["tools_missing", "unreadable_video"]);
+
+/** A scene's clips with their starts relative to the scene's first frame. */
+function relativeClips(doc: Production, sceneId: string): Array<{ track: string; clip: Record<string, unknown> }> {
+  const owned = ownedClips(doc, sceneId);
+  const first = owned.length > 0 ? Math.min(...owned.map((o) => o.clip.start)) : 0;
+  return owned.map((o) => ({ track: o.trackId, clip: { ...(clipSlice(o.clip) as Record<string, unknown>), start: o.clip.start - first } }));
 }
