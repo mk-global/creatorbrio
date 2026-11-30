@@ -149,7 +149,7 @@ A revision that cannot be exported is still a 200, with the compiler's issues; a
 
 | Method and path | Who | Body | Success |
 |---|---|---|---|
-| `GET /api/video/media` | human | none | 200 `{ media }`: every record with its facts, provenance and `derived` state |
+| `GET /api/video/media` | human | none | 200 `{ media }`: every record with its facts, provenance (`origin` and `rights`, see [provenance](video-media-registry.md#provenance-origin-and-rights)) and `derived` state |
 | `POST /api/video/media` | human | `{ path }`: the absolute path of a local file | 201 `{ status: "created", media }`, or 200 `{ status: "existing", media }` for bytes already registered |
 | `GET /api/video/media/:mediaId` | human | none | 200: the record and its `derived` state (`queued`, `running`, `succeeded`, `failed` with `failure`) |
 | `POST /api/video/media/:mediaId/proxy` | human | none | 202: a failed derived-files job is queued again |
@@ -170,7 +170,7 @@ A real browser showed exactly that before this was changed.
 | Method and path | Who | Body | Success |
 |---|---|---|---|
 | `GET /api/video/productions/:id/renders` | human | none | 200 `{ renders }`: every render of the production, newest first; an unknown production has none |
-| `POST /api/video/productions/:id/renders` | human | `{ profile? }`, default `instagram` | 202 `{ status: "queued", render }`, or 200 `{ status: "existing", render }` while a render of this exact document and profile is queued or running |
+| `POST /api/video/productions/:id/renders` | human | `{ profile? }`: `instagram` or `youtube`; by default the profile the production's canvas takes ([profiles](video-rendering.md#export-profiles)) | 202 `{ status: "queued", render }`, or 200 `{ status: "existing", render }` while a render of this exact document and profile is queued or running |
 | `GET /api/video/productions/:id/renders/:renderId` | human | none | 200: the render's state, attempts, progress, `failure`, `verification` and, once it succeeded, its `files` |
 | `POST /api/video/productions/:id/renders/:renderId/cancel` | human | none | 202 `{ status: "cancelled" \| "cancelling", render }`; while cancelling, the render carries `cancelRequested: true` |
 | `POST /api/video/productions/:id/renders/:renderId/retry` | human | none | 202 `{ status: "queued", render }`: a failed or cancelled render is queued again from its snapshot |

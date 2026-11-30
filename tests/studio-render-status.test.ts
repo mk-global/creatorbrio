@@ -44,6 +44,13 @@ describe("render status", () => {
     expect(status.files).toEqual(["video.mp4", "captions.srt", "captions.vtt", "manifest.json"]);
   });
 
+  it("names the checks a render passed by its profile", () => {
+    const passed = { state: "succeeded" as const, files: ["video.mp4" as const], verification: { ok: true, failedChecks: [] } };
+    expect(renderStatus(render({ ...passed, profile: "instagram" }), 3).verification?.text).toBe("Passed the Instagram Reel checks");
+    expect(renderStatus(render({ ...passed, profile: "youtube" }), 3).verification?.text).toBe("Passed the YouTube video checks");
+    expect(renderStatus(render({ ...passed, profile: "constructor" }), 3).verification?.text).toBe("Passed the export checks");
+  });
+
   it("failed: retryable, with the failure as a sentence, the failed checks and where it stopped", () => {
     const status = renderStatus(
       render({ state: "failed", progress: { stage: "video", done: 10, total: 40 }, failure: { failureClass: "permanent", code: "verification_failed", message: "the export did not pass verification" }, verification: { ok: false, failedChecks: ["faststart", "audio_codec"] } }),
