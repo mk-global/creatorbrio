@@ -6,15 +6,25 @@ import path from "node:path";
 
 // Automatic production (#283, under #278): the run controller against the real
 // store, media registry and render jobs. The model is a subprocess standing in
-// for the Claude CLI and the render pipeline is the test fake, so no network,
-// no model and no FFmpeg are needed; the rendered-file probe is replaced here
-// and exercised for real in the 16:9 render test.
+// for the Claude CLI and the render pipeline is the test fake, so no network
+// and no model are needed. Where FFmpeg is missing (CI, #142), ffprobe is
+// stood in for on the generated PNG stills only (helpers/probe-stand-in.ts,
+// pinned to real ffprobe below); the rendered-file probe is replaced here and
+// exercised for real in the 16:9 render test.
 
 let claudePath = "";
 vi.mock("@/lib/claude-path", () => ({
   isClaudeAvailable: () => true,
   getClaudePath: () => claudePath,
 }));
+
+vi.mock("@/lib/video/media/facts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/video/media/facts")>();
+  const { toolPath } = await vi.importActual<typeof import("@/lib/video/media/tools")>("@/lib/video/media/tools");
+  if (toolPath("ffprobe")) return actual;
+  const { probePngStill } = await import("./helpers/probe-stand-in");
+  return { ...actual, probeFile: (file: string) => probePngStill(file, actual.UnsupportedMedia) };
+});
 
 const { AutopilotController } = await import("@/lib/video/autopilot/controller");
 const { ProductionService } = await import("@/lib/video/autopilot/service");
@@ -625,6 +635,17 @@ describe("decisions, history and evidence a pass must respect", () => {
     expect(ran(status)).toEqual(expect.arrayContaining(["realize:scene-1", `render:${ID}`]));
     expect(ran(status)).not.toContain("realize:scene-2");
     expect(status.report!.steps.find((s) => s.kind === "layout")?.outcome ?? "reused").not.toBe("ran");
+  });
+});
+
+describe.skipIf(FFMPEG_MISSING)(`the ffprobe stand-in${FFMPEG_MISSING ? ` (skipped: ${FFMPEG_MISSING})` : ""}`, () => {
+  it("reports exactly what ffprobe reports for the backgrounds this suite generates", async () => {
+    const { probeFile } = await vi.importActual<typeof import("@/lib/video/media/facts")>("@/lib/video/media/facts");
+    const { probePngStill } = await import("./helpers/probe-stand-in");
+    const { writeBackground, backgroundInput } = await import("@/lib/video/autopilot/materialize");
+    await create();
+    const { file } = await writeBackground(path.join(workdir, "generated"), backgroundInput(await doc(), { primary: "#224466", secondary: "#113355" }));
+    expect(await probePngStill(file)).toEqual(await probeFile(file));
   });
 });
 
