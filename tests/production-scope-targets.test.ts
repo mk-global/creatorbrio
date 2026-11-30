@@ -81,6 +81,35 @@ describe("typed scope targets", () => {
     refused(applyChangeSet(doc, scoped(doc, sfxToo, [cue("scene-point")])));
   });
 
+  it("grants a slot or music-cue target no lifecycle authority over a protected scene", () => {
+    const doc = scriptProduction();
+    const scene = doc.storyboard!.scenes.find((s) => s.status === "approved")!;
+    const slotId = scene.slots[0].id;
+    const created = createHistory(doc);
+    if (!created.ok) throw new Error("fixture not admitted");
+    for (const target of [slot(scene.id, slotId), cue(scene.id)]) {
+      const begun = beginRun(created.history, { runId: "run-narrow", scope: [target] });
+      const h = begun.history;
+      const agent = (ops: unknown[]) => ({ id: "cs-a", baseRevision: h.current.revision, at: AT, by: "agent", runId: "run-narrow", summary: "Agent change", ops });
+      const promote = applyToHistory(h, agent([{ op: "setSceneStatus", sceneId: scene.id, status: "producing" }]));
+      expect(promote.result.status).toBe("rejected");
+      if (promote.result.status === "rejected") expect(promote.result.issues.map((i) => i.code)).toContain("out_of_scope");
+    }
+    const begun = beginRun(created.history, { runId: "run-slot", scope: [slot(scene.id, slotId)] });
+    const choose = { id: "cs-a", baseRevision: begun.history.current.revision, at: AT, by: "agent", runId: "run-slot", summary: "Choose", ops: [{ op: "selectSlotAsset", sceneId: scene.id, slotId, assetId: null }] };
+    expect(applyToHistory(begun.history, choose).result.status).toBe("applied");
+  });
+
+  it("still compares every other scene whole, provenance included", () => {
+    const doc = footageProduction();
+    const music = doc.storyboard!.scenes.find((s) => s.id === "scene-point")!.slots.find((s) => s.id === "slot-music")!;
+    expect(music.selectedAssetId).toBeTruthy();
+    // Choosing the asset already chosen changes nothing it shows but re-stamps scene-point's provenance, which a scope naming only scene-hook must refuse.
+    const noOp = [{ op: "selectSlotAsset", sceneId: "scene-point", slotId: "slot-music", assetId: music.selectedAssetId }];
+    refused(applyChangeSet(doc, { ...scoped(doc, noOp, []), scope: { sceneIds: ["scene-hook"] } }));
+    applied(applyChangeSet(doc, { ...scoped(doc, noOp, []), scope: { sceneIds: ["scene-point"] } }));
+  });
+
   it("accepts a package-field target and refuses anything outside it", () => {
     const doc = footageProduction();
     refused(applyChangeSet(doc, scoped(doc, [{ op: "renameProduction", name: "Renamed" }], [{ kind: "package-field", deliverableId: "deliv-reel", field: "label" }])));

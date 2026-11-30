@@ -731,7 +731,8 @@ describe("named versions are bounded on write and automatic ones can be pruned (
     await writeFile(journalFile(g), JSON.stringify({ ...record, formatVersion: 1, run: { ...record.run, scope: ["scene-point"] } }));
     const state = await loaded(open());
     expect(state.history.run?.scope).toEqual([{ kind: "scene", sceneId: "scene-point" }]);
-    await writeFile(journalFile(g), JSON.stringify({ ...record, formatVersion: 1, event: { kind: "unlabel", id: "unlabel" } }));
+    // Valid as version 1 in every respect but the event kind, which only version 2 knows.
+    await writeFile(journalFile(g), JSON.stringify({ ...record, formatVersion: 1, run: { ...record.run, scope: ["scene-point"] }, event: { kind: "unlabel", id: "unlabel" } }));
     expect(await open().load(ID)).toMatchObject({ status: "corrupt" });
   });
 

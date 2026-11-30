@@ -101,7 +101,8 @@ The limit is enforced when a label is written: a new name beyond it is refused w
 Before #280 the limit was checked only when a record was read, so a 1,001st label was accepted and every later load reported the production as damaged.
 
 Labels named `auto-…` belong to automatic production (#278).
-The person's label route refuses that prefix, and `removeLabels` removes only such names, so a person's label is never pruned or replaced.
+The person's label route refuses that prefix, and `removeLabels` removes only such names.
+Labels named `auto-…` that a person made before #280, when the route still accepted them, are protected by the caller: production-service prunes only names its own run record shows it created ([#283](https://github.com/mk-global/creatorbrio/issues/283)).
 `removeLabels` is journalled as an `unlabel` event and is not reachable over HTTP; only production-service calls it, through its own in-process object.
 
 ## Limits

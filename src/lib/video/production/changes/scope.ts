@@ -72,9 +72,12 @@ export function checkProtectedScenes(before: Production, after: Production, by: 
 
 /**
  * The production as seen from outside the targets. Clip starts are held aside
- * for the ripple check; clip and scene provenance are left out because they
- * record who last touched an entity (a ripple move or a slot choice stamps
- * them) without changing what it shows.
+ * for the ripple check, and clip provenance is left out because a ripple move
+ * stamps it without changing what the clip shows. A scene named only by a
+ * slot or music-cue target is edited through its plan, which stamps its
+ * provenance and may return it to `proposed`: its provenance and status are
+ * left out here, and `checkScope` allows its status only to stay or become
+ * `proposed`. Every other scene outside the targets is compared whole.
  */
 function outside(doc: Production, targets: readonly ScopeTarget[]) {
   const of = <K extends ScopeTarget["kind"]>(kind: K) => targets.filter((t): t is Extract<ScopeTarget, { kind: K }> => t.kind === kind);
@@ -96,8 +99,11 @@ function outside(doc: Production, targets: readonly ScopeTarget[]) {
   // A slot or music cue is edited as part of its scene's plan, which returns the scene to `proposed` (spec 04 §3).
   const planTouched = new Set([...of("asset-slot").map((t) => t.sceneId), ...cues]);
   const sceneView = (scene: Scene) => {
-    const view: Partial<Scene> = { ...scene, provenance: undefined };
-    if (planTouched.has(scene.id)) view.status = undefined;
+    const view: Partial<Scene> = { ...scene };
+    if (planTouched.has(scene.id)) {
+      view.status = undefined;
+      view.provenance = undefined;
+    }
     if (cues.has(scene.id)) view.audio = { ...scene.audio, musicCue: undefined };
     view.slots = scene.slots.map((slot) => (slots.has(`${scene.id}\n${slot.id}`) ? { id: slot.id, targeted: true } : slot)) as Scene["slots"];
     return view;
@@ -136,7 +142,7 @@ function outside(doc: Production, targets: readonly ScopeTarget[]) {
     },
     deliverables: doc.deliverables.map((d) => (fields.has(`${d.id}\nlabel`) ? { ...d, label: undefined } : d)),
   };
-  return { view: JSON.stringify(view), starts };
+  return { view: JSON.stringify(view), starts, planTouched };
 }
 
 export function checkScope(before: Production, after: Production, targets: readonly ScopeTarget[]): ChangeIssue[] {
@@ -145,6 +151,15 @@ export function checkScope(before: Production, after: Production, targets: reado
   const b = outside(after, targets);
   if (a.view !== b.view) {
     issues.push({ opIndex: null, path: "", code: "out_of_scope", message: "the change alters content outside the targets in its scope" });
+  }
+
+  // A slot or music-cue target grants no lifecycle authority over its scene: its status may only stay, or return to `proposed`.
+  for (const sceneId of a.planTouched) {
+    const was = before.storyboard?.scenes.find((s) => s.id === sceneId)?.status;
+    const now = after.storyboard?.scenes.find((s) => s.id === sceneId)?.status;
+    if (was !== undefined && now !== undefined && now !== was && now !== "proposed") {
+      issues.push({ opIndex: null, path: "storyboard", code: "out_of_scope", message: `a slot or music-cue target cannot move its scene to ${now}` });
+    }
   }
 
   // A single ripple: sorted by their original start, unchanged clips come first, then clips that all moved by one delta.
