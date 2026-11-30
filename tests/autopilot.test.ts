@@ -26,7 +26,7 @@ vi.mock("@/lib/video/media/facts", async (importOriginal) => {
   return { ...actual, probeFile: (file: string) => probePngStill(file, actual.UnsupportedMedia) };
 });
 
-const { AutopilotController } = await import("@/lib/video/autopilot/controller");
+const { AutopilotController, planTimer } = await import("@/lib/video/autopilot/controller");
 const { ProductionService } = await import("@/lib/video/autopilot/service");
 const { DEFAULT_ROUTES } = await import("@/lib/video/autopilot/runtime");
 const { Ledger } = await import("@/lib/video/autopilot/ledger");
@@ -846,18 +846,39 @@ describe("decisions, history and evidence a pass must respect", () => {
     expect(status.report!.committedChangeSets).toBe(0);
   });
 
-  it("never pushes a waiting pass back: an edit right after a history command does not delay it", { timeout: 60_000 }, async () => {
+  it("lets a stream of edits postpone the pass, so it runs after the person pauses", { timeout: 60_000 }, async () => {
     await create();
-    const c = controller({ debounceMs: 60_000, maxWaitMs: 120_000 });
+    const c = controller({ debounceMs: 1_500, maxWaitMs: 60_000 });
     await c.start(ID);
     await c.idle(ID);
-    const d = await current();
-    expect((await store.undo(ID, { changeSetId: "u1", at: AT }, { expectedGeneration: d.generation })).status).toBe("applied");
-    c.notify(ID, "history");
-    c.notify(ID);
-    await new Promise((r) => setTimeout(r, 30));
+    const before = (await c.status(ID))!.run.passes;
+    const started = Date.now();
+    // Edits every 200 ms for a second: without the debounce a pass would start 1.5 s after the first one.
+    while (Date.now() - started < 1_000) {
+      c.notify(ID);
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    // Timers never fire early, so nothing can have run before the last edit's debounce.
+    await new Promise((r) => setTimeout(r, Math.max(0, started + 2_000 - Date.now())));
+    expect((await c.status(ID))!.run.passes).toBe(before);
+    await new Promise((r) => setTimeout(r, 1_500));
     await c.idle(ID);
-    expect((await c.status(ID))!.run.state).toBe("paused_for_history");
+    expect((await c.status(ID))!.run.passes).toBe(before + 1);
+  });
+
+  it("debounces edits up to the deadline, and never postpones a pass asked for at once", () => {
+    const deadline = 12_000;
+    // A first edit waits out the debounce.
+    expect(planTimer(null, 1_000, 4_000, deadline)).toEqual({ fireAt: 5_000, urgent: false });
+    // Another edit postpones a pass only edits asked for: the debounce.
+    expect(planTimer({ fireAt: 5_000, urgent: false }, 2_000, 4_000, deadline)).toEqual({ fireAt: 6_000, urgent: false });
+    // A stream of edits is capped by the deadline, so it cannot starve the pass.
+    expect(planTimer({ fireAt: 11_000, urgent: false }, 10_000, 4_000, deadline)).toEqual({ fireAt: 12_000, urgent: false });
+    // A history command brings a waiting pass forward and marks it urgent.
+    expect(planTimer({ fireAt: 6_000, urgent: false }, 2_000, 0, deadline)).toEqual({ fireAt: 2_000, urgent: true });
+    // An edit right after it never pushes the urgent pass back.
+    expect(planTimer({ fireAt: 2_000, urgent: true }, 2_001, 4_000, deadline)).toBe("keep");
+    expect(planTimer({ fireAt: 2_000, urgent: true }, 2_001, 0, deadline)).toBe("keep");
   });
 
   it("pauses when the journal it keeps cannot show whether a version was restored", { timeout: 180_000 }, async () => {

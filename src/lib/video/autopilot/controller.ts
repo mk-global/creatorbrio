@@ -77,14 +77,30 @@ export interface RunStatus {
   report: ReconcileReport | null;
 }
 
+/**
+ * When a waiting pass should run after another notice (pure, for tests). An
+ * edit notice postpones a pass only edits asked for, which is the debounce,
+ * up to the deadline; a pass asked for at once (delay 0: a history command,
+ * Resume, a follow-up pass) is never postponed, and any notice can bring a
+ * pass forward.
+ */
+export function planTimer(pending: { fireAt: number; urgent: boolean } | null, now: number, delayMs: number, deadline: number): "keep" | { fireAt: number; urgent: boolean } {
+  const fireAt = Math.min(now + delayMs, deadline);
+  const urgent = delayMs === 0;
+  if (pending && pending.urgent && pending.fireAt <= fireAt) return "keep";
+  return { fireAt, urgent: urgent || (pending !== null && pending.urgent) };
+}
+
 interface Entry {
   running: Promise<void> | null;
   dirty: boolean;
   timer: ReturnType<typeof setTimeout> | null;
   /** When the pending timer must fire at the latest (epoch ms), however many notices arrive. */
   deadline: number | null;
-  /** When the pending timer fires (epoch ms); a later notice can bring it forward, never push it back. */
+  /** When the pending timer fires (epoch ms). */
   fireAt: number | null;
+  /** Whether the pending timer was asked for at once (history, Resume, a follow-up pass): never postponed. */
+  urgent: boolean;
   abort: AbortController | null;
   trigger: string;
 }
@@ -127,7 +143,7 @@ export class AutopilotController {
   private entry(productionId: string): Entry {
     let e = this.entries.get(productionId);
     if (!e) {
-      e = { running: null, dirty: false, timer: null, deadline: null, fireAt: null, abort: null, trigger: "start" };
+      e = { running: null, dirty: false, timer: null, deadline: null, fireAt: null, urgent: false, abort: null, trigger: "start" };
       this.entries.set(productionId, e);
     }
     return e;
@@ -184,6 +200,7 @@ export class AutopilotController {
     e.timer = null;
     e.deadline = null;
     e.fireAt = null;
+    e.urgent = false;
     e.dirty = false;
     e.abort?.abort();
     if (e.running) await e.running;
@@ -237,23 +254,24 @@ export class AutopilotController {
 
   private schedule(productionId: string, trigger: string, delayMs: number): void {
     const e = this.entry(productionId);
-    e.trigger = trigger;
     if (e.running) {
+      e.trigger = trigger;
       e.dirty = true;
       return;
     }
     const now = Date.now();
     e.deadline ??= now + (this.#tuning.maxWaitMs ?? NOTIFY_MAX_WAIT_MS);
-    const fireAt = Math.min(now + delayMs, e.deadline);
-    if (e.timer) {
-      if (e.fireAt !== null && e.fireAt <= fireAt) return;
-      clearTimeout(e.timer);
-    }
-    e.fireAt = fireAt;
+    const plan = planTimer(e.timer && e.fireAt !== null ? { fireAt: e.fireAt, urgent: e.urgent } : null, now, delayMs, e.deadline);
+    if (plan === "keep") return;
+    if (e.timer) clearTimeout(e.timer);
+    e.trigger = trigger;
+    e.fireAt = plan.fireAt;
+    e.urgent = plan.urgent;
     e.timer = setTimeout(() => {
       e.timer = null;
       e.deadline = null;
       e.fireAt = null;
+      e.urgent = false;
       // The abort handle exists before any await, so a Stop at any moment reaches the pass.
       e.abort = new AbortController();
       // A pass that fails even to record its failure (its run record cannot be
@@ -269,7 +287,7 @@ export class AutopilotController {
           this.schedule(productionId, "edit", 0);
         }
       });
-    }, Math.max(0, fireAt - now));
+    }, Math.max(0, plan.fireAt - now));
   }
 
   /** Runs passes until one ends without a concurrent change, holding the production's lease. */
