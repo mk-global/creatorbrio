@@ -106,7 +106,7 @@ export const SCENE_PATCH_FIELDS = [
   "slots",
 ] as const;
 
-const SCENE_OWNED = ["provenance", "status", "approvals", "comments", "realization"];
+const SCENE_OWNED = ["provenance", "status", "approvals", "comments", "realization", "advance"];
 
 /** Parameters of every operation: required and optional fields with their checks. */
 const OPS: Record<OpName, { required: Record<string, Check>; optional?: Record<string, Check> }> = {
