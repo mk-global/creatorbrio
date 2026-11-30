@@ -30,6 +30,7 @@ import {
   isPlainObject,
   num,
   oneOf,
+  pattern,
   sha256,
   shape,
   text,
@@ -84,7 +85,7 @@ function idList(issues: Issues, value: unknown, path: string, max: number): void
 }
 
 function checkScene(issues: Issues, value: unknown, path: string): void {
-  const o = shape(issues, value, path, SCENE_REQUIRED, ["transitionIn", "realization"]);
+  const o = shape(issues, value, path, SCENE_REQUIRED, ["transitionIn", "realization", "advance"]);
   if (!o) return;
   id(issues, o.id, at(path, "id"));
   text(issues, o.title, at(path, "title"), T.title);
@@ -126,6 +127,8 @@ function checkScene(issues: Issues, value: unknown, path: string): void {
   });
 
   idList(issues, o.comments, at(path, "comments"), C.commentsPerScene);
+
+  if (has(o, "advance")) checkAdvance(issues, o.advance, at(path, "advance"));
 
   if (has(o, "realization")) {
     const rp = at(path, "realization");
@@ -280,3 +283,19 @@ function checkAudioPlan(issues: Issues, value: unknown, path: string, slotIds: S
   }
   if (has(o, "voiceDirection")) checkNarrationDirection(issues, o.voiceDirection, at(path, "voiceDirection"));
 }
+
+/** The most evidence fingerprints one automatic advance may cite. */
+export const MAX_ADVANCE_EVIDENCE = 200;
+
+/** An automatic-advance record (#281): policy, run, time and evidence fingerprints. */
+export function checkAdvance(issues: Issues, value: unknown, path: string): void {
+  const a = shape(issues, value, path, ["policy", "runId", "at", "evidence"]);
+  if (!a) return;
+  pattern(issues, a.policy, at(path, "policy"), ADVANCE_POLICY_PATTERN, "a policy name such as autopilot.realize@1");
+  id(issues, a.runId, at(path, "runId"));
+  timestamp(issues, a.at, at(path, "at"));
+  array(issues, a.evidence, at(path, "evidence"), MAX_ADVANCE_EVIDENCE)?.forEach((e, i) => sha256(issues, e, at(at(path, "evidence"), i)));
+}
+
+/** Policy names: dotted lower-case words and a version, e.g. `autopilot.realize@1`. */
+export const ADVANCE_POLICY_PATTERN = /^[a-z][a-z0-9-]{0,31}(\.[a-z0-9][a-z0-9-]{0,31}){1,3}@\d{1,4}$/;

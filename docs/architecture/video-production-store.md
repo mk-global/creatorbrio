@@ -18,7 +18,7 @@ data/video/<productionId>/
 
 A journal record is the complete persisted state of one production: the current document, the undo and redo steps, the named versions and the open run.
 It refers to every document by hash, so a record is small, and a document shared by many records is stored once.
-Records carry `format` and `formatVersion` (2); documents carry the Production `schemaVersion`.
+Records carry `format` and `formatVersion` (2); documents carry the Production `schemaVersion` (3 since #281, which added automatic-advance records; version 2 documents are migrated unchanged in memory when read).
 Format version 2 (#280) stores an open run's scope as typed targets and adds the `unlabel` event.
 Version 1 records are still read, their run scope (scene ids) as scene targets; a build that knows only version 1 reports a version 2 record as `unsupported_version`, never as damage.
 Media bytes are never stored here: documents refer to media by hash only.

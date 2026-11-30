@@ -8,6 +8,7 @@ import type { ChangeIssue, ProductionOp } from "@/lib/video/production/changes/t
 import type { AdmissionIssue } from "@/lib/video/production/primitives";
 import type { ProductionSummary } from "@/lib/video/production/store/store";
 import type { MediaFacts } from "@/lib/video/media/facts";
+import type { MediaProvenance } from "@/lib/video/media/registry";
 import type { CompileIssue, RenderPlan } from "@/lib/video/render/plan";
 import type { RenderProgress } from "@/lib/video/render/execute-types";
 import type { RenderState } from "@/lib/video/render/render-record";
@@ -59,7 +60,7 @@ export interface MediaView {
   sizeBytes: number;
   importedAt: string;
   facts: MediaFacts;
-  provenance: { source: "local-file"; rights: "user-supplied" };
+  provenance: MediaProvenance;
   derived: {
     state: "queued" | "running" | "succeeded" | "failed";
     attempts: number;

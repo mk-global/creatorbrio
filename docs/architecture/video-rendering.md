@@ -2,7 +2,7 @@
 
 [← Architecture](README.md) · API: [video-production-api.md](video-production-api.md) · Store: [video-production-store.md](video-production-store.md) · Media: [video-media-registry.md](video-media-registry.md) · ADR: [decision 3](adr-creatorbrio-video-studio.md)
 
-Rendering turns one admitted production revision into a verified Instagram MP4 with SRT and WebVTT captions and a manifest (#144, WS4 #81 and WS17 #94, with parts of WS3 #80 and WS5 #82).
+Rendering turns one admitted production revision into a verified MP4 (Instagram, or YouTube for a 16:9 canvas) with SRT and WebVTT captions and a manifest (#144, WS4 #81 and WS17 #94, with parts of WS3 #80 and WS5 #82).
 It lives in `src/lib/video/render/` and `src/lib/video/capabilities/`, and owns `data/video-renders/`.
 It is the single renderer of ADR decision 3: the Studio preview follows the same compiled plan and the same overlay document, so nothing here depends on where it is played.
 
@@ -211,9 +211,16 @@ Files are downloads (`Content-Disposition: attachment`) with `no-store`, `nosnif
 Rendering needs FFmpeg 6.0 or newer with libx264 and the native AAC encoder (tested with 9.0.2), found as described in [the media registry](video-media-registry.md#ffmpeg), and the Chromium that Puppeteer installs, or `PUPPETEER_EXECUTABLE_PATH` when it is an absolute path to an existing file.
 The render tests that need them skip, saying why, where they are missing; CI does not install FFmpeg yet ([#142](https://github.com/mk-global/creatorbrio/issues/142)).
 
+## Export profiles
+
+`render/profile.ts` holds the profiles: `instagram` (1080x1920, 1080x1350 and 1080x1080) and, since #282, `youtube` (1920x1080).
+YouTube uses Instagram's encoding settings (H.264 High, BT.709 limited range, AAC-LC 48 kHz, faststart), which are within what YouTube recommends for 1080p, under its own id and version so a change to one platform's settings never changes the other's deliverables.
+`profileFor(format)` picks the profile whose canvases include the production's, else Instagram, whose compiler check then reports `profile_mismatch`.
+The preview compiles with it, and a render request without a `profile` uses it; a request that names a profile is compiled against that one.
+
 ## Not built yet
 
 - Deleting renders, a bound on their disk use, and sweeping `.staging/` after a crash: [#147](https://github.com/mk-global/creatorbrio/issues/147).
 - Transitions, reframing, speed changes, effects, overlay tracks and behind-subject graphics.
-- Export profiles other than Instagram.
+- Export profiles other than Instagram and YouTube 16:9.
 - FFmpeg 6.x paths are written but tested only on 9.0.2.

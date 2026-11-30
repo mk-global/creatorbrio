@@ -2,7 +2,8 @@
 
 /**
  * Export (#150): the header's Export button and its panel. A person requests
- * an Instagram Reel render of the current revision, sees why a revision
+ * a render of the current revision with the profile its canvas takes (an
+ * Instagram Reel, or a YouTube video at 16:9 since #282), sees why a revision
  * cannot be exported (with the clip to fix), and follows, cancels, retries,
  * plays and downloads this production's renders.
  */
@@ -11,7 +12,8 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { Clapperboard, Film, LoaderCircle, TriangleAlert, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { activeSummary, describeCompileIssue } from "@/lib/video/studio/render-status";
+import { profileFor } from "@/lib/video/render/profile";
+import { activeSummary, deliverableName, describeCompileIssue } from "@/lib/video/studio/render-status";
 import { ExportRenderCard } from "./ExportRenderCard";
 import { useRenders, type RequestOutcome } from "./ExportRenders";
 import { useWorkspace } from "./workspace";
@@ -19,6 +21,8 @@ import { useWorkspace } from "./workspace";
 export function ExportPanel() {
   const { api, state, select } = useWorkspace();
   const { view } = state;
+  const profile = profileFor(view.production.format);
+  const deliverable = deliverableName(profile.id) ?? "video";
   const [open, setOpen] = useState(false);
   const [requesting, setRequesting] = useState(false);
   const [outcome, setOutcome] = useState<RequestOutcome | null>(null);
@@ -53,7 +57,7 @@ export function ExportPanel() {
             <div className="min-w-0 flex-1">
               <Dialog.Title className="text-sm font-semibold">Export</Dialog.Title>
               <Dialog.Description className="mt-0.5 text-xs text-muted-foreground">
-                An Instagram Reel MP4 of revision {view.revision}, verified before you can download it, with SRT and WebVTT captions.
+                {deliverable === "Instagram Reel" ? "An" : "A"} {deliverable} MP4 of revision {view.revision} at {view.production.format.width} × {view.production.format.height}, verified before you can download it, with SRT and WebVTT captions.
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
@@ -66,7 +70,7 @@ export function ExportPanel() {
           <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
             <Button variant="accent" className="w-full" disabled={requesting} onClick={() => void requestRender()}>
               {requesting ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden /> : <Clapperboard className="h-4 w-4" aria-hidden />}
-              Export Instagram Reel
+              Export {deliverable}
             </Button>
 
             <div aria-live="polite">

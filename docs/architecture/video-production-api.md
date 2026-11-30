@@ -34,6 +34,22 @@ A forged actor therefore fails loudly instead of being ignored.
 The server sets the change set's id, time, actor and run itself.
 Agents also cannot approve: the engine refuses person-only statuses and operations for any change set made with an agent token.
 
+### Automatic production
+
+Automatic production (#278) acts as the engine's `system` actor, which no HTTP credential can obtain: production-service is an in-process object, and the server sets `user` or `agent` on every change set it receives.
+Since #281 the engine holds `system` to less than a person and as much as an agent:
+
+- it must belong to its open run, and changes a scene that is approved, producing, realized or final only when its scope names that scene;
+- it may use only the operations in `SYSTEM_OPS` (`src/lib/video/production/changes/engine.ts`). It may never rename a production, remove media, comment, place or remove markers, approve the script or set a person-only scene status;
+- it alone records **automatic advances**. A `setStage` or `setSceneStatus` from `system` must carry `advance: { policy, evidence }`, and the engine stores it with the run and time, on the scene as `advance` or on the production as `stageAdvance`. An advance is never an approval, and a person's own status, stage or plan change removes it. A person's or agent's operation that carries `advance` is refused;
+- its scene transitions are `proposed` to `producing`, `producing` to `realized` or `blocked`, `blocked` to `producing`, and `realized` to `producing`; a scene is **held** while the person marked it with a person-only status, edited its realized clips by hand (they no longer digest to the realization's fingerprint), or put clips in it before anything realized it. `system` never records, replaces or clears a held scene's realization, never changes its status, and never edits, removes or replaces the scene or changes its clips; after every `system` change set the engine compares each held scene and its scene-relative clips with what they were, so only moving the whole scene unchanged in time, as a ripple does, passes. Clips count as the person's when no realization covers them, so automatic production fills and realizes a scene in one change set, and a service edit to realized clips without re-realizing makes the scene held too, which fails closed. The engine decides this from content (`heldBy` in `changes/engine.ts`), never from the stored `diverged` flag, so a hand edit or a person's decision is never regenerated over;
+- it moves the production's stage only forward, and never to `delivered` or `archived`, which stay the person's;
+- a change set that records a realization or an advance may carry only clip, track and media operations besides them, never plan content, and a stage advance travels alone.
+
+A realization's `fingerprint`, `materializedAtRevision` and `diverged` belong to the engine: `setSceneRealization` states only `clipIds`.
+The fingerprint is the digest of the scene's clips taken relative to the scene's earliest clip and without provenance, so moving a whole scene changes nothing.
+`diverged` is recomputed from content at every commit, and is true while the scene's clips differ from what was realized.
+
 ### What this does and does not protect against
 
 - **Protected:**
@@ -133,7 +149,7 @@ A revision that cannot be exported is still a 200, with the compiler's issues; a
 
 | Method and path | Who | Body | Success |
 |---|---|---|---|
-| `GET /api/video/media` | human | none | 200 `{ media }`: every record with its facts, provenance and `derived` state |
+| `GET /api/video/media` | human | none | 200 `{ media }`: every record with its facts, provenance (`origin` and `rights`, see [provenance](video-media-registry.md#provenance-origin-and-rights)) and `derived` state |
 | `POST /api/video/media` | human | `{ path }`: the absolute path of a local file | 201 `{ status: "created", media }`, or 200 `{ status: "existing", media }` for bytes already registered |
 | `GET /api/video/media/:mediaId` | human | none | 200: the record and its `derived` state (`queued`, `running`, `succeeded`, `failed` with `failure`) |
 | `POST /api/video/media/:mediaId/proxy` | human | none | 202: a failed derived-files job is queued again |
@@ -154,7 +170,7 @@ A real browser showed exactly that before this was changed.
 | Method and path | Who | Body | Success |
 |---|---|---|---|
 | `GET /api/video/productions/:id/renders` | human | none | 200 `{ renders }`: every render of the production, newest first; an unknown production has none |
-| `POST /api/video/productions/:id/renders` | human | `{ profile? }`, default `instagram` | 202 `{ status: "queued", render }`, or 200 `{ status: "existing", render }` while a render of this exact document and profile is queued or running |
+| `POST /api/video/productions/:id/renders` | human | `{ profile? }`: `instagram` or `youtube`; by default the profile the production's canvas takes ([profiles](video-rendering.md#export-profiles)) | 202 `{ status: "queued", render }`, or 200 `{ status: "existing", render }` while a render of this exact document and profile is queued or running |
 | `GET /api/video/productions/:id/renders/:renderId` | human | none | 200: the render's state, attempts, progress, `failure`, `verification` and, once it succeeded, its `files` |
 | `POST /api/video/productions/:id/renders/:renderId/cancel` | human | none | 202 `{ status: "cancelled" \| "cancelling", render }`; while cancelling, the render carries `cancelRequested: true` |
 | `POST /api/video/productions/:id/renders/:renderId/retry` | human | none | 202 `{ status: "queued", render }`: a failed or cancelled render is queued again from its snapshot |

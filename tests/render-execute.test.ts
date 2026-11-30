@@ -66,7 +66,7 @@ async function flashClip(file: string, seconds: number): Promise<void> {
 async function register(id: string, file: string, kind: MediaRecord["kind"]): Promise<void> {
   const facts = await probeFile(file);
   const record: MediaRecord = {
-    version: 1,
+    version: 2,
     mediaId: id,
     kind,
     originalName: path.basename(file),
@@ -74,7 +74,7 @@ async function register(id: string, file: string, kind: MediaRecord["kind"]): Pr
     sizeBytes: 1,
     importedAt: "2026-11-06T00:00:00.000Z",
     facts,
-    provenance: { source: "local-file", rights: "user-supplied" },
+    provenance: { origin: { kind: "local-file" }, rights: { status: "usable", basis: "person-supplied", licence: null, attribution: null, decidedBy: "person" } },
   };
   media.set(id, { record, originalPath: file });
 }

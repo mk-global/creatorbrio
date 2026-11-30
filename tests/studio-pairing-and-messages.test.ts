@@ -90,7 +90,7 @@ function media(kind: MediaView["kind"], derived: Partial<MediaView["derived"]>, 
     sizeBytes: 1,
     importedAt: "2026-11-06T00:00:00.000Z",
     facts: { kind, container: "synthetic", ...facts },
-    provenance: { source: "local-file", rights: "user-supplied" },
+    provenance: { origin: { kind: "local-file" }, rights: { status: "usable", basis: "person-supplied", licence: null, attribution: null, decidedBy: "person" } },
     derived: { state: "queued", attempts: 0, files: [], ...derived },
   };
 }
