@@ -440,6 +440,50 @@ describe("recovery and spend", () => {
     expect(attempts.map((a) => a.status)).toEqual(["cancelled"]);
   });
 
+  it("stops a run at once, even while its pass is still setting up", { timeout: 30_000 }, async () => {
+    await create();
+    await scenario("hang");
+    let entered!: () => void;
+    const inSetup = new Promise<void>((r) => (entered = r));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const c = controller({
+      brand: async () => {
+        entered();
+        await gate;
+        return { name: "Synthetic Brand", colors: null };
+      },
+    });
+    await c.start(ID);
+    await inSetup;
+    // The pass is between taking its lease and calling the model: Stop must still reach it.
+    const stopping = c.stop(ID);
+    // Let Stop issue its abort while the pass still waits here, then let the pass go on.
+    await new Promise((r) => setTimeout(r, 100));
+    release();
+    const outcome = await Promise.race([stopping, new Promise<"hung">((r) => setTimeout(() => r("hung"), 5_000))]);
+    expect(outcome).not.toBe("hung");
+    expect((await c.status(ID))!.run.state).toBe("stopped");
+    expect(await modelCalls()).toBe(0);
+  });
+
+  it("reports a rendered file FFmpeg cannot read as a finding, and the run stays consistent", { timeout: 60_000 }, async () => {
+    const { checkRender } = await import("@/lib/video/autopilot/checks");
+    const { writeFile: write } = await import("node:fs/promises");
+    const bogus = path.join(workdir, "bogus.mp4");
+    await write(bogus, "not a video");
+    const findings = await checkRender({ state: "succeeded", verificationOk: true, videoPath: bogus, canvas: { width: 1920, height: 1080, fps: 30 }, durationFrames: 90, sceneFrames: [{ sceneId: "scene-1", frame: 45 }] });
+    expect(findings.map((f) => f.code)).toEqual([FFMPEG_MISSING ? "tools_missing" : "unreadable_video"]);
+    await create();
+    const c = controller({ checkRender: undefined });
+    await c.start(ID);
+    await c.idle(ID);
+    const status = (await c.status(ID))!;
+    expect(status.run.state).toBe("idle");
+    expect((await doc()).stage).toBe("assembly");
+    expect(status.report!.findings.some((f) => f.code === "unreadable_video" || f.code === "tools_missing")).toBe(true);
+  });
+
   it("does not retry an unusable answer without limit", { timeout: 60_000 }, async () => {
     await create();
     await scenario("garbage");

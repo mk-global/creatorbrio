@@ -79,6 +79,16 @@ export async function checkRender(evidence: RenderEvidence): Promise<Finding[]> 
     f("tools_missing", "FFmpeg is not installed, so the rendered file could not be checked");
     return findings;
   }
+  try {
+    await probe(evidence, ffprobe, ffmpeg, f);
+  } catch {
+    // FFmpeg could not read the file at all: a finding, never a crash of the pass.
+    f("unreadable_video", "the rendered video could not be read");
+  }
+  return findings;
+}
+
+async function probe(evidence: RenderEvidence, ffprobe: string, ffmpeg: string, f: (code: string, message: string, sceneId?: string) => void): Promise<void> {
   const { stdout } = await run(ffprobe, ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:format=duration", "-of", "json", `file:${evidence.videoPath}`], { timeout: 60_000 });
   const probed = JSON.parse(stdout) as { streams?: Array<{ width?: number; height?: number }>; format?: { duration?: string } };
   const stream = probed.streams?.[0];
@@ -96,5 +106,4 @@ export async function checkRender(evidence: RenderEvidence): Promise<Finding[]> 
     const stats = await sharp(png as unknown as Buffer).greyscale().stats();
     if ((stats.channels[0]?.mean ?? 0) < BLACK_FRAME_LUMA) f("black_frame", "the frame in the middle of this scene is black", sceneId);
   }
-  return findings;
 }

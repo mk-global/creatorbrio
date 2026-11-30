@@ -215,7 +215,9 @@ export class AutopilotController {
     if (e.timer) clearTimeout(e.timer);
     e.timer = setTimeout(() => {
       e.timer = null;
-      e.running = this.drive(productionId, e).finally(() => {
+      // The abort handle exists before any await, so a Stop at any moment reaches the pass.
+      e.abort = new AbortController();
+      e.running = this.drive(productionId, e, e.abort.signal).finally(() => {
         e.running = null;
         e.abort = null;
         if (e.dirty) {
@@ -227,7 +229,7 @@ export class AutopilotController {
   }
 
   /** Runs passes until one ends without a concurrent change, holding the production's lease. */
-  private async drive(productionId: string, e: Entry): Promise<void> {
+  private async drive(productionId: string, e: Entry, signal: AbortSignal): Promise<void> {
     const ledger = this.ledger(productionId);
     if (!(await ledger.acquire())) {
       log("lease_held", { productionId });
@@ -236,7 +238,7 @@ export class AutopilotController {
     try {
       for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
         let run = await ledger.readRun();
-        if (!run || run.state === "stopped") return;
+        if (!run || run.state === "stopped" || signal.aborted) return;
         run = { ...run, state: "running", reason: null };
         await ledger.writeRun(run);
         const routes = await this.routes();
@@ -247,9 +249,8 @@ export class AutopilotController {
         const loaded = await this.service.load(productionId);
         const brandId = loaded.status === "ok" ? loaded.state.history.current.brandId : "default";
         const brand = (await this.brand(brandId)) ?? { name: "Brand", colors: null };
-        e.abort = new AbortController();
         const pass = new Pass(
-          { service: this.service, ledger, runtime: new ModelRuntime(routes.routes), brand, signal: e.abort.signal, now: this.now, log, pollMs: this.options.pollMs, checkRender: this.options.checkRender },
+          { service: this.service, ledger, runtime: new ModelRuntime(routes.routes), brand, signal, now: this.now, log, pollMs: this.options.pollMs, checkRender: this.options.checkRender },
           run,
           productionId,
           attempt === 0 ? e.trigger : "retry"
