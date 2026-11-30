@@ -99,6 +99,11 @@ export const GENERATORS: Readonly<Record<string, { versions: readonly string[]; 
   "creatorbrio.brand-background": { versions: ["1"], thirdPartyInput: false, usesModel: false },
 };
 
+/** A generator's own declaration; inherited names such as `constructor` are never generators. */
+function declaredGenerator(name: string): (typeof GENERATORS)[string] | undefined {
+  return Object.hasOwn(GENERATORS, name) ? GENERATORS[name] : undefined;
+}
+
 export interface GeneratedOrigin {
   generator: string;
   generatorVersion: string;
@@ -108,7 +113,7 @@ export interface GeneratedOrigin {
 
 /** The rights a generated media gets from its generator's declaration; never from the caller. */
 export function generatedRights(origin: GeneratedOrigin): MediaRights {
-  const declared = GENERATORS[origin.generator];
+  const declared = declaredGenerator(origin.generator);
   if (declared && !declared.thirdPartyInput && !declared.usesModel && origin.model === null) {
     return { status: "usable", basis: "brand-material", licence: null, attribution: null, decidedBy: "generator-declaration" };
   }
@@ -224,7 +229,7 @@ export class MediaRegistry {
    * the caller. Not reachable over HTTP.
    */
   async registerGenerated(input: unknown, origin: GeneratedOrigin): Promise<ImportResult> {
-    const declared = GENERATORS[origin.generator];
+    const declared = typeof origin?.generator === "string" ? declaredGenerator(origin.generator) : undefined;
     if (!declared || !declared.versions.includes(origin.generatorVersion)) {
       throw new ImportFailure("unknown_generator", "only a declared CreatorBrio generator can register media");
     }
