@@ -8,8 +8,11 @@ import sharp from "sharp";
 
 import {
   IMAGE_DIMENSIONS,
+  FETCH_HEADERS_TIMEOUT_MS,
+  GENERATION_TIMEOUT_MS,
   ImageGenerationError,
   MAX_IMAGE_BYTES,
+  SERVICE_TIMEOUT_MS,
   editImage,
   generateImage,
   parseImageRequest,
@@ -231,6 +234,12 @@ describe("image client: generateImage", () => {
     expect(JSON.stringify({ message: err.message, ...err.detail })).not.toContain("/Users/founder");
   });
 
+  it("waits longer than the service's own limit and less than fetch's header limit (#287)", () => {
+    expect(SERVICE_TIMEOUT_MS).toBe(240_000);
+    expect(GENERATION_TIMEOUT_MS).toBeGreaterThan(SERVICE_TIMEOUT_MS);
+    expect(GENERATION_TIMEOUT_MS).toBeLessThan(FETCH_HEADERS_TIMEOUT_MS);
+  });
+
   it("reports a service timeout", async () => {
     handler = replyError(504, "generation_timeout", "timed out");
     const err = await refusal({ prompt: "quiet harbour", aspectRatio: "1:1" });
@@ -414,6 +423,29 @@ describe("prepareEditSource", () => {
 });
 
 describe("generateImage timeout", () => {
+  it.each(["UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT"])(
+    "reports fetch's own %s as a timeout, not as a missing service (#287)",
+    async (code) => {
+      const spy = vi.spyOn(globalThis, "fetch").mockRejectedValue(Object.assign(new TypeError("fetch failed"), { cause: { code } }));
+      try {
+        await expect(generateImage({ prompt: "quiet harbour", aspectRatio: "1:1" as ImageAspectRatio }))
+          .rejects.toMatchObject({ status: 504, code: "image_generation_timeout" });
+      } finally {
+        spy.mockRestore();
+      }
+    }
+  );
+
+  it("still reports a refused connection as a missing service", async () => {
+    const spy = vi.spyOn(globalThis, "fetch").mockRejectedValue(Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNREFUSED" } }));
+    try {
+      await expect(generateImage({ prompt: "quiet harbour", aspectRatio: "1:1" as ImageAspectRatio }))
+        .rejects.toMatchObject({ status: 503, code: "image_service_unavailable" });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("gives up on a service that never answers", async () => {
     handler = () => {}; // never responds
     await expect(
