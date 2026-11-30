@@ -57,8 +57,9 @@ export const SCENE_TRANSITIONS: Record<SceneStatus, readonly SceneStatus[]> = {
 /**
  * Autopilot scene transitions (#281, under #278): production-service moves a
  * scene through production under a recorded policy, never through the
- * person-only `approved`. A realized scene is produced again only while it is
- * not diverged, so a hand-edited realization is never regenerated over.
+ * person-only `approved`. A scene whose realization is diverged (hand-edited)
+ * never moves to `producing`, from any status, so a hand-edited realization is
+ * never regenerated over.
  */
 export const AUTOPILOT_TRANSITIONS: Partial<Record<SceneStatus, readonly SceneStatus[]>> = {
   proposed: ["producing"],
@@ -304,7 +305,8 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
         if (!(AUTOPILOT_TRANSITIONS[scene.status] ?? []).includes(op.status)) {
           fail("invalid_transition", `${path}.status`, `automatic production cannot move a ${scene.status} scene to ${op.status}`);
         }
-        if (scene.status === "realized" && scene.realization?.diverged) {
+        // Whatever the scene's status: after a hand edit and a plan edit the scene is `proposed` with a diverged realization.
+        if (op.status === "producing" && scene.realization?.diverged) {
           fail("forbidden", `${path}.status`, "this scene's realization was edited by hand; automatic production never regenerates over it");
         }
         scene.status = op.status;

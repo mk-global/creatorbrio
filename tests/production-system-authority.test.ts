@@ -150,6 +150,22 @@ describe("autopilot transitions and the automatic-advance record", () => {
     refused(applyChangeSet(edited, svc(edited, again), scopedTo("scene-h2")), "operations", "forbidden");
   });
 
+  it("never re-produces a hand-edited realization after a plan edit returns the scene to proposed", () => {
+    const doc = hybridProduction();
+    const edited = applied(applyChangeSet(doc, person(doc, [{ op: "setGraphicParams", clipId: "hx-diagram", params: { style: "bold" } }])));
+    const retitled = applied(applyChangeSet(edited, person(edited, [{ op: "editScene", sceneId: "scene-h2", patch: { title: "Retitled" } }])));
+    expect(sceneOf(retitled, "scene-h2").status).toBe("proposed");
+    expect(sceneOf(retitled, "scene-h2").realization!.diverged).toBe(true);
+    refused(applyChangeSet(retitled, svc(retitled, [{ op: "setSceneStatus", sceneId: "scene-h2", status: "producing", advance: ADVANCE }]), scopedTo("scene-h2")), "operations", "forbidden");
+  });
+
+  it("lets a change set's own scope name a protected scene under an unscoped run", () => {
+    const doc = hybridProduction();
+    const edit = [{ op: "setGraphicParams", clipId: "hx-diagram", params: { style: "calm" } }];
+    applied(applyChangeSet(doc, { ...svc(doc, edit), scope: { sceneIds: ["scene-h2"] } }, RUN));
+    refused(applyChangeSet(doc, { ...svc(doc, edit), scope: { sceneIds: ["scene-h1"] } }, RUN), "scope", "out_of_scope");
+  });
+
   it("drops the advance record when a person changes the status, the plan or the stage", () => {
     const doc = hybridProduction();
     const producing = applied(applyChangeSet(doc, svc(doc, [{ op: "setSceneStatus", sceneId: "scene-h1", status: "producing", advance: ADVANCE }]), scopedTo("scene-h1")));
