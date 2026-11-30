@@ -64,6 +64,9 @@ describe("what generated media may never be", () => {
     expect(await code(registry.registerGenerated(inside, { ...BACKGROUND, generator: "someone.else" }))).toBe("unknown_generator");
     expect(await code(registry.registerGenerated(inside, { ...BACKGROUND, generatorVersion: "9" }))).toBe("unknown_generator");
     expect(await code(registry.registerGenerated(inside, { ...BACKGROUND, inputSha256: "nope" }))).toBe("unknown_generator");
+    for (const inherited of ["constructor", "toString", "hasOwnProperty", "__proto__"]) {
+      expect(await code(registry.registerGenerated(inside, { ...BACKGROUND, generator: inherited }))).toBe("unknown_generator");
+    }
     expect((await registry.list()).length).toBe(0);
   });
 
@@ -136,6 +139,7 @@ describe("rights derive from a generator's declaration, never from its origin al
     expect(generatedRights(BACKGROUND).status).toBe("usable");
     expect(generatedRights({ ...BACKGROUND, generator: "unknown.generator" }).status).toBe("unknown");
     expect(generatedRights({ ...BACKGROUND, model: "m" }).status).toBe("unknown");
+    for (const inherited of ["constructor", "toString", "hasOwnProperty", "__proto__"]) expect(generatedRights({ ...BACKGROUND, generator: inherited }).status).toBe("unknown");
     for (const declared of Object.values(GENERATORS)) expect(declared.versions.length).toBeGreaterThan(0);
   });
 });
