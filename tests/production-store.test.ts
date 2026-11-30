@@ -332,6 +332,27 @@ describe("damaged, unsupported and unreadable data is reported, never replaced",
     expect(await open().load(ID)).toMatchObject({ status: "unsupported_version" });
   });
 
+  it("loads a document saved at schema version 2, and writes version 3 from then on (#281)", async () => {
+    await threeGenerations();
+    const record = JSON.parse(await readFile(journalFile(3), "utf-8"));
+    const docFile = path.join(root, ID, "snapshots", `${record.current}.json`);
+    const older = JSON.stringify({ ...JSON.parse(await readFile(docFile, "utf-8")), schemaVersion: 2 });
+    const { createHash } = await import("node:crypto");
+    const hash = createHash("sha256").update(older).digest("hex");
+    await writeFile(path.join(root, ID, "snapshots", `${hash}.json`), older);
+    await writeFile(journalFile(3), JSON.stringify({ ...record, current: hash, undo: record.undo.map((s: { after: string }, i: number) => (i === record.undo.length - 1 ? { ...s, after: hash } : s)) }));
+
+    const first = await loaded(open());
+    expect(first.history.current.schemaVersion).toBe(PRODUCTION_SCHEMA_VERSION);
+    expect(first.history.current.name).toBe("Two");
+    ok(await open().apply(ID, rename(first.history.current.revision, "Three")));
+    const next = JSON.parse(await readFile(journalFile(4), "utf-8"));
+    expect(JSON.parse(await readFile(path.join(root, ID, "snapshots", `${next.current}.json`), "utf-8")).schemaVersion).toBe(PRODUCTION_SCHEMA_VERSION);
+    expect((await loaded(open())).history.current.name).toBe("Three");
+    // Undo returns to the migrated state, and the older file is still readable.
+    expect((await loaded(open())).history.undo.at(-1)!.before.schemaVersion).toBe(PRODUCTION_SCHEMA_VERSION);
+  });
+
   it("reports structurally invalid records and documents that are not admissible", async () => {
     await threeGenerations();
     const record = JSON.parse(await readFile(journalFile(3), "utf-8"));
