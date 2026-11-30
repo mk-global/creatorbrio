@@ -23,6 +23,7 @@ import { admitProduction } from "../admit";
 import type { InvariantContext } from "../invariants";
 import type { AdmissionIssue } from "../primitives";
 import { applyOp, OpFailure, type ApplyState } from "./apply";
+import { markDivergence, realizationDigest } from "./realization";
 import { checkProtectedScenes, checkScope } from "./scope";
 import { namedScenes, scopeTargets, targetKey, type ScopeTarget } from "./targets";
 import type { Actor, ChangeIssue, ChangeSet, ChangeSetResult, ProductionOp } from "./types";
@@ -44,12 +45,120 @@ const PERSON_ONLY_STATUSES = new Set(["approved", "final", "locked", "rejected",
 /** Operations an agent may not perform: approvals, stage gates, removing media, recording realisation. */
 const NOT_FOR_AGENTS = new Set<ProductionOp["op"]>(["setStage", "removeMedia", "setSceneRealization"]);
 
+/**
+ * Everything production-service (the `system` actor, #281 under #278) may
+ * commit. It is an allow-list: an operation not listed here is refused.
+ *
+ * - Content it produces from a model proposal or by deterministic
+ *   materialization: brief, research, script, storyboard and timeline edits,
+ *   and adding or relabelling media it registered.
+ * - The service-only operations: `setStage` and `setSceneStatus` as recorded
+ *   automatic advances (they must carry `advance`), and `setSceneRealization`.
+ *   The controller never translates a model proposal into these.
+ *
+ * Refused, among everything unlisted: renaming the production, removing
+ * media, comments, markers and their resolution (which the engine would
+ * attribute to the person), script approval and every person-only status.
+ */
+export const SYSTEM_OPS: ReadonlySet<ProductionOp["op"]> = new Set<ProductionOp["op"]>([
+  "updateBrief",
+  "addMedia",
+  "relabelMedia",
+  "setVoice",
+  "addSource",
+  "upsertClaim",
+  "initScript",
+  "setHookOptions",
+  "selectHook",
+  "addScriptSection",
+  "insertScriptLine",
+  "editScriptLine",
+  "removeScriptLine",
+  "setScriptStatus",
+  "initStoryboard",
+  "addScene",
+  "editScene",
+  "removeScene",
+  "reorderScenes",
+  "selectSlotAsset",
+  "setStoryStructure",
+  "addTrack",
+  "removeTrack",
+  "insertClip",
+  "removeClip",
+  "moveClip",
+  "trimClip",
+  "splitClip",
+  "setClipKeyframes",
+  "setClipFades",
+  "setClipTransition",
+  "setGraphicParams",
+  "setClipScene",
+  "setStage",
+  "setSceneStatus",
+  "setSceneRealization",
+]);
+
+/** Operations that state an automatic advance, which only the `system` actor may send and must. */
+const ADVANCING = new Set<ProductionOp["op"]>(["setStage", "setSceneStatus"]);
+
+/** Service-only operations: the controller decides them; a model proposal is never translated into them. */
+const SERVICE_ONLY = new Set<ProductionOp["op"]>(["setStage", "setSceneStatus", "setSceneRealization"]);
+
+/**
+ * Deterministic materialization that may travel with a scene's realization
+ * and status in one change set: clips, tracks and the media they use. Plan
+ * content (brief, research, script, storyboard), which is what a model
+ * proposal carries, never may.
+ */
+const MATERIALIZATION = new Set<ProductionOp["op"]>([
+  "addMedia",
+  "relabelMedia",
+  "addTrack",
+  "removeTrack",
+  "insertClip",
+  "removeClip",
+  "moveClip",
+  "trimClip",
+  "splitClip",
+  "setClipKeyframes",
+  "setClipFades",
+  "setClipTransition",
+  "setGraphicParams",
+  "setClipScene",
+]);
+
+/** Refuses a `system` change set that mixes service-only operations with plan content, or a stage advance with anything. */
+function serviceMixIssues(ops: ProductionOp[]): ChangeIssue[] {
+  if (!ops.some((op) => SERVICE_ONLY.has(op.op))) return [];
+  const stage = ops.some((op) => op.op === "setStage");
+  const issues: ChangeIssue[] = [];
+  ops.forEach((op, i) => {
+    const allowed = stage ? op.op === "setStage" : SERVICE_ONLY.has(op.op) || MATERIALIZATION.has(op.op);
+    if (!allowed) {
+      const why = stage ? "a stage advance is committed on its own" : "a realization or automatic advance never travels with plan content";
+      issues.push({ opIndex: i, path: `ops[${i}]`, code: "forbidden", message: why });
+    }
+  });
+  return issues;
+}
+
 function actorIssues(ops: ProductionOp[], by: Actor): ChangeIssue[] {
   const issues: ChangeIssue[] = [];
   ops.forEach((op, i) => {
     const path = `ops[${i}]`;
     if (by === "agent" && NOT_FOR_AGENTS.has(op.op)) {
       issues.push({ opIndex: i, path, code: "forbidden", message: `${op.op} is reserved for the person editing or the system` });
+    }
+    if (by === "system" && !SYSTEM_OPS.has(op.op)) {
+      issues.push({ opIndex: i, path, code: "forbidden", message: `automatic production may not ${op.op}` });
+    }
+    const advance = (op as { advance?: unknown }).advance;
+    if (by !== "system" && advance !== undefined) {
+      issues.push({ opIndex: i, path: `${path}.advance`, code: "forbidden", message: "only automatic production records an automatic advance" });
+    }
+    if (by === "system" && ADVANCING.has(op.op) && advance === undefined) {
+      issues.push({ opIndex: i, path, code: "forbidden", message: `automatic production must record ${op.op} as an automatic advance` });
     }
     if (by !== "user" && op.op === "setSceneStatus" && PERSON_ONLY_STATUSES.has(op.status)) {
       issues.push({ opIndex: i, path: `${path}.status`, code: "forbidden", message: `only a person can mark a scene ${op.status}` });
@@ -58,6 +167,7 @@ function actorIssues(ops: ProductionOp[], by: Actor): ChangeIssue[] {
       issues.push({ opIndex: i, path: `${path}.status`, code: "forbidden", message: "only a person can approve the script" });
     }
   });
+  if (by === "system") issues.push(...serviceMixIssues(ops));
   return issues;
 }
 
@@ -73,7 +183,10 @@ export function commit(
 ): { ok: true; production: Production } | { ok: false; issues: AdmissionIssue[] } {
   const next = { ...candidate, revision: from.revision + 1, updatedAt: at };
   const admitted = admitProduction(next, context);
-  return admitted.ok ? { ok: true, production: admitted.production } : { ok: false, issues: admitted.issues };
+  if (!admitted.ok) return { ok: false, issues: admitted.issues };
+  // `diverged` is a pure function of content, so restores and undo keep it consistent (#281).
+  markDivergence(admitted.production);
+  return { ok: true, production: admitted.production };
 }
 
 export function applyChangeSet(production: Production, input: unknown, options: ApplyOptions = {}): ChangeSetResult {
@@ -94,8 +207,8 @@ export function applyChangeSet(production: Production, input: unknown, options: 
   const run = options.run ?? null;
   if (run && cs.runId !== run.runId) return conflict("run_in_progress", "an agent run is in progress; only its own changes are accepted until it ends");
   if (!run && cs.runId !== undefined) return conflict("no_open_run", "this change names an agent run that is not open");
-  if (cs.by === "agent" && cs.runId === undefined) {
-    return { status: "rejected", stage: "change_set", issues: [{ opIndex: null, path: "runId", code: "forbidden", message: "agent changes must belong to an agent run" }] };
+  if ((cs.by === "agent" || cs.by === "system") && cs.runId === undefined) {
+    return { status: "rejected", stage: "change_set", issues: [{ opIndex: null, path: "runId", code: "forbidden", message: `${cs.by === "agent" ? "agent" : "automatic"} changes must belong to an open run` }] };
   }
 
   const actor = actorIssues(cs.ops, cs.by);
@@ -118,6 +231,12 @@ export function applyChangeSet(production: Production, input: unknown, options: 
       if (!(error instanceof OpFailure)) throw error;
       return { status: "rejected", stage: "operations", issues: [{ opIndex: i, path: error.path, code: error.code, message: error.message }] };
     }
+  }
+
+  // The engine owns a realization's fingerprint: the scene's clips once every operation has applied.
+  for (const sceneId of state.realized ?? []) {
+    const scene = state.draft.storyboard?.scenes.find((s) => s.id === sceneId);
+    if (scene?.realization) scene.realization.fingerprint = realizationDigest(state.draft, sceneId);
   }
 
   const guard = [...checkProtectedScenes(production, state.draft, cs.by, scope && namedScenes(scope)), ...(scope ? checkScope(production, state.draft, scope) : [])];

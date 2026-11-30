@@ -34,6 +34,21 @@ A forged actor therefore fails loudly instead of being ignored.
 The server sets the change set's id, time, actor and run itself.
 Agents also cannot approve: the engine refuses person-only statuses and operations for any change set made with an agent token.
 
+### Automatic production
+
+Automatic production (#278) acts as the engine's `system` actor, which no HTTP credential can obtain: production-service is an in-process object, and the server sets `user` or `agent` on every change set it receives.
+Since #281 the engine holds `system` to less than a person and as much as an agent:
+
+- it must belong to its open run, and changes a scene that is approved, producing, realized or final only when its scope names that scene;
+- it may use only the operations in `SYSTEM_OPS` (`src/lib/video/production/changes/engine.ts`). It may never rename a production, remove media, comment, place or remove markers, approve the script or set a person-only scene status;
+- it alone records **automatic advances**. A `setStage` or `setSceneStatus` from `system` must carry `advance: { policy, evidence }`, and the engine stores it with the run and time, on the scene as `advance` or on the production as `stageAdvance`. An advance is never an approval, and a person's own status, stage or plan change removes it. A person's or agent's operation that carries `advance` is refused;
+- its scene transitions are `proposed` to `producing`, `producing` to `realized` or `blocked`, `blocked` to `producing`, and `realized` to `producing` only while the scene's realization is not hand-edited;
+- a change set that records a realization or an advance may carry only clip, track and media operations besides them, never plan content, and a stage advance travels alone.
+
+A realization's `fingerprint`, `materializedAtRevision` and `diverged` belong to the engine: `setSceneRealization` states only `clipIds`.
+The fingerprint is the digest of the scene's clips taken relative to the scene's earliest clip and without provenance, so moving a whole scene changes nothing.
+`diverged` is recomputed from content at every commit, and is true while the scene's clips differ from what was realized.
+
 ### What this does and does not protect against
 
 - **Protected:**

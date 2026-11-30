@@ -5,8 +5,9 @@
  * trusting each operation, so no combination of operations can slip past them.
  *
  * - A locked scene's content never changes.
- * - An agent changes a scene that a person approved (approved, producing,
- *   realized or final) only when the change set names that scene in its scope.
+ * - An agent, or automatic production (the `system` actor, #281), changes a
+ *   scene that is approved, producing, realized or final only when the change
+ *   set names that scene in its scope.
  * - A change set with a scope changes nothing outside its targets' footprint
  *   (`targets.ts`). A scene's footprint is its scene record, the clips it owns
  *   and the script lines only it uses; a claim, script section or line is that
@@ -63,8 +64,9 @@ export function checkProtectedScenes(before: Production, after: Production, by: 
     const path = `storyboard.scenes[${i}]`;
     if (scene.status === "locked") {
       issues.push({ opIndex: null, path, code: "forbidden", message: "a locked scene cannot change" });
-    } else if (by === "agent" && PROTECTED.includes(scene.status) && !named?.has(scene.id)) {
-      issues.push({ opIndex: null, path, code: "out_of_scope", message: `an agent may change this ${scene.status} scene only when the change names it in its scope` });
+    } else if (by !== "user" && PROTECTED.includes(scene.status) && !named?.has(scene.id)) {
+      const who = by === "agent" ? "an agent" : "automatic production";
+      issues.push({ opIndex: null, path, code: "out_of_scope", message: `${who} may change this ${scene.status} scene only when the change names it in its scope` });
     }
   });
   return issues;

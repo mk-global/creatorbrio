@@ -2,7 +2,8 @@ import { describe, it, expect } from "vitest";
 
 import { admitProduction, MAX_SOURCE_US, maxTimelineFrames, type AdmissionResult, type ProductionMigration } from "@/lib/video/production";
 import { MAX_REPORTED_ISSUES } from "@/lib/video/production/primitives";
-import type { Production } from "@/types/production";
+import { PRODUCTION_MIGRATIONS } from "@/lib/video/production/admit";
+import { PRODUCTION_SCHEMA_VERSION, type Production } from "@/types/production";
 import { footageProduction, hybridProduction, MEDIA, scriptProduction } from "./helpers/production-fixtures";
 
 // ---------------------------------------------------------------------------
@@ -143,8 +144,16 @@ describe("schema versions and migrations", () => {
   });
 
   it("refuses a document from a newer CreatorBrio instead of dropping its fields", () => {
-    const doc = { ...footageProduction(), schemaVersion: 3 };
+    const doc = { ...footageProduction(), schemaVersion: PRODUCTION_SCHEMA_VERSION + 1 };
     expectRejected(admitFrozen(doc), "schema_version_too_new", "schemaVersion");
+  });
+
+  it("migrates a version 2 document to version 3 unchanged (#281)", () => {
+    const v2 = { ...footageProduction(), schemaVersion: 2 };
+    const result = admitFrozen(v2);
+    if (!result.ok) throw new Error(JSON.stringify(result.issues));
+    expect(result.migratedFrom).toBe(2);
+    expect(result.production).toEqual({ ...v2, schemaVersion: 3 });
   });
 
   it("migrates an older document step by step, on a copy, then admits it", () => {
@@ -160,7 +169,7 @@ describe("schema versions and migrations", () => {
         return doc;
       },
     };
-    const result = admitFrozen(v1, { migrations: [migration] });
+    const result = admitFrozen(v1, { migrations: [migration, ...PRODUCTION_MIGRATIONS] });
     if (!result.ok) throw new Error(JSON.stringify(result.issues));
     expect(result.migratedFrom).toBe(1);
     expect(result.production.name).toBe("Old name field");
@@ -178,7 +187,7 @@ describe("schema versions and migrations", () => {
   it("still validates a migrated document in full", () => {
     const v1 = { ...footageProduction(), schemaVersion: 1 };
     const sloppy: ProductionMigration = { from: 1, to: 2, migrate: (doc) => ({ ...doc, schemaVersion: 2, revision: -1 }) };
-    expectRejected(admitFrozen(v1, { migrations: [sloppy] }), "out_of_range", "revision");
+    expectRejected(admitFrozen(v1, { migrations: [sloppy, ...PRODUCTION_MIGRATIONS] }), "out_of_range", "revision");
   });
 });
 

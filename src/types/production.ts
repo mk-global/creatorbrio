@@ -18,7 +18,11 @@ import type { ResearchDossier } from "./research";
 // ---------------------------------------------------------------------------
 // Enumerations
 
-export const PRODUCTION_SCHEMA_VERSION = 2 as const;
+/**
+ * Version 3 (#281) adds the optional automatic-advance records (`stageAdvance`,
+ * `Scene.advance`); version 2 documents migrate unchanged.
+ */
+export const PRODUCTION_SCHEMA_VERSION = 3 as const;
 
 export const WORKFLOWS = ["footage", "script", "hybrid"] as const;
 export type Workflow = (typeof WORKFLOWS)[number];
@@ -109,6 +113,25 @@ export interface Production {
   deliverables: Deliverable[];
   createdAt: string;
   updatedAt: string;
+  /** How the current stage was reached when production-service advanced it; absent after a person sets the stage. */
+  stageAdvance?: AutomaticAdvance;
+}
+
+/**
+ * An automatic advance (#281, under #278): a stage or scene status that
+ * production-service moved under a recorded policy. It is never an `Approval`
+ * and is never shown as one (FD-H). The engine stamps the run and time from
+ * the change set, atomically with the transition, and removes it when a
+ * person changes that status or stage.
+ */
+export interface AutomaticAdvance {
+  /** The policy that allowed it, e.g. `autopilot.realize@1`. */
+  policy: string;
+  /** The production-service run that committed it. */
+  runId: string;
+  at: string;
+  /** SHA-256 fingerprints of the evidence it relied on (findings, checks, rights state). */
+  evidence: string[];
 }
 
 export interface MediaRef {
@@ -340,6 +363,8 @@ export interface Scene {
   realization?: Realization;
   frames: StoryboardFrame[];
   provenance: Provenance;
+  /** How the current status was reached when production-service advanced it; absent after any other status change. */
+  advance?: AutomaticAdvance;
 }
 
 export interface VisualPlan {
@@ -383,6 +408,14 @@ export interface Approval {
   scope: "plan" | "realization";
 }
 
+/**
+ * A scene's realization: the timeline clips materialized from its plan.
+ * `fingerprint`, `materializedAtRevision` and `diverged` are set by the engine
+ * (#281). The fingerprint is the scene-relative digest of the clips the scene
+ * owns when it was realized; `diverged` is true while the scene's clips differ
+ * from it, as after a hand edit. Both are scene-relative, so a timing ripple
+ * that moves the whole scene changes neither.
+ */
 export interface Realization {
   /** Timeline clips this scene owns; each carries the scene's id. */
   clipIds: string[];

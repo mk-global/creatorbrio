@@ -42,7 +42,7 @@ import {
   type Issues,
 } from "./primitives";
 import { isFrameRate, MAX_PRODUCTION_DURATION_MS } from "./time";
-import { checkStoryboard } from "./shape-storyboard";
+import { checkAdvance, checkStoryboard } from "./shape-storyboard";
 import { checkTimeline } from "./shape-timeline";
 import { checkNarrationDirection, checkVoice } from "./shape-narration";
 
@@ -76,7 +76,8 @@ export const PRODUCTION_FIELDS = [
 
 /** Every top-level field, in order. The schema version itself is checked by `admit.ts`. */
 export function checkDocument(issues: Issues, doc: Record<string, unknown>): void {
-  shape(issues, doc, "", PRODUCTION_FIELDS);
+  shape(issues, doc, "", PRODUCTION_FIELDS, ["stageAdvance"]);
+  if (has(doc, "stageAdvance")) checkAdvance(issues, doc.stageAdvance, "stageAdvance");
   id(issues, doc.id, "id");
   text(issues, doc.name, "name", T.name);
   id(issues, doc.brandId, "brandId");
