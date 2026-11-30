@@ -52,24 +52,8 @@ async function code(promise: Promise<unknown>): Promise<string> {
   return "none";
 }
 
-describe.skipIf(FFMPEG_MISSING)(`registering generated media${FFMPEG_MISSING ? ` (skipped: ${FFMPEG_MISSING})` : ""}`, () => {
-  it("registers a declared generator's file from the generated area with its origin and declared rights", async () => {
-    const registry = new MediaRegistry({ dataDir });
-    const file = await png(registry.generatedDir);
-    const { record, created } = await registry.registerGenerated(file, BACKGROUND);
-    expect(created).toBe(true);
-    expect(record.version).toBe(MEDIA_RECORD_VERSION);
-    expect(record.kind).toBe("image");
-    expect(record.provenance).toEqual({
-      origin: { kind: "generated", generator: "creatorbrio.brand-background", generatorVersion: "1", model: null, inputSha256: INPUT },
-      rights: { status: "usable", basis: "brand-material", licence: null, attribution: null, decidedBy: "generator-declaration" },
-    });
-    // Stored, content-addressed and in the ledger productions are admitted against.
-    expect((await registry.ledger()).get(record.mediaId)).toEqual({ kind: "image" });
-    const reread = new MediaRegistry({ dataDir });
-    expect((await reread.get(record.mediaId))?.provenance).toEqual(record.provenance);
-  });
-
+// Every refusal here happens before the file is probed, so these run without FFmpeg, in CI too.
+describe("what generated media may never be", () => {
   it("refuses files outside the generated area, undeclared generators and malformed origins", async () => {
     const registry = new MediaRegistry({ dataDir });
     const outside = await png(path.join(workdir, "elsewhere"));
@@ -108,6 +92,26 @@ describe.skipIf(FFMPEG_MISSING)(`registering generated media${FFMPEG_MISSING ? `
     await symlink(target, registry.generatedDir);
     expect(await code(registry.registerGenerated(path.join(registry.generatedDir, path.basename(file)), BACKGROUND))).toBe("outside_generated_area");
     expect((await registry.list()).length).toBe(0);
+  });
+
+});
+
+describe.skipIf(FFMPEG_MISSING)(`registering generated media${FFMPEG_MISSING ? ` (skipped: ${FFMPEG_MISSING})` : ""}`, () => {
+  it("registers a declared generator's file from the generated area with its origin and declared rights", async () => {
+    const registry = new MediaRegistry({ dataDir });
+    const file = await png(registry.generatedDir);
+    const { record, created } = await registry.registerGenerated(file, BACKGROUND);
+    expect(created).toBe(true);
+    expect(record.version).toBe(MEDIA_RECORD_VERSION);
+    expect(record.kind).toBe("image");
+    expect(record.provenance).toEqual({
+      origin: { kind: "generated", generator: "creatorbrio.brand-background", generatorVersion: "1", model: null, inputSha256: INPUT },
+      rights: { status: "usable", basis: "brand-material", licence: null, attribution: null, decidedBy: "generator-declaration" },
+    });
+    // Stored, content-addressed and in the ledger productions are admitted against.
+    expect((await registry.ledger()).get(record.mediaId)).toEqual({ kind: "image" });
+    const reread = new MediaRegistry({ dataDir });
+    expect((await reread.get(record.mediaId))?.provenance).toEqual(record.provenance);
   });
 
   it("never gives usable rights to model output, even from a declared generator", async () => {
