@@ -1,3 +1,5 @@
+import { bindAgentSession, boundConversation } from "@/lib/agent-sessions";
+import { AgentWorkspaceError, ConversationGoneError, conversationFolderExists } from "@/lib/agent-workspace";
 import { NextRequest, NextResponse } from "next/server";
 import { spawn } from "child_process";
 import crossSpawn from "cross-spawn";
@@ -24,11 +26,19 @@ import {
 import { finishCreativeRun, prepareCreativeRun, type CreativeRunInput } from "@/lib/creative-run";
 import { checkConformance } from "@/lib/creative-handoff";
 import { designAgentArgs, designAgentSettings } from "@/lib/design-agent";
+import { designAgentProfileName, ModelApiAddressError } from "@/lib/design-agent-profile";
+import { containedAvailability } from "@/lib/design-agent-availability";
+import { agentListenerPort } from "@/lib/agent-listener";
+import { prepareContainedLaunch, type ContainedLaunch } from "@/lib/contained-launch";
+import { containedServerStatus } from "@/lib/contained-server";
+import { AgentSignInError } from "@/lib/agent-sign-in";
 import { continuationOffer } from "@/lib/assets";
 import {
   beginGeneration,
+  CAROUSEL_BEING_DELETED_ERROR,
   classifyRunExit,
   GENERATION_ALREADY_RUNNING_ERROR,
+  isBeingDeleted,
   type RunOutcome,
 } from "@/lib/generation-status";
 
@@ -117,18 +127,28 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid continue" }, { status: 400 });
   }
 
+  // Read per request, like the other settings; an unknown name is refused, never ignored.
+  const profile = designAgentProfileName();
+  const contained = profile.ok && profile.name === "contained";
+  // The contained agent works in its carousel's own folder, so it needs one.
+  if (contained && (typeof carouselId !== "string" || !carouselId)) {
+    return NextResponse.json({ error: "A design needs a carousel" }, { status: 400 });
+  }
+
   // The carousel's run begins before any work for this request, and a
   // carousel has one active run at a time. From here on, every way this
   // request ends must end the run exactly once.
   const run = typeof carouselId === "string" && carouselId ? beginGeneration(carouselId) : null;
   if (typeof carouselId === "string" && carouselId && !run) {
-    return NextResponse.json({ error: GENERATION_ALREADY_RUNNING_ERROR }, { status: 409 });
+    // A contained carousel's deletion holds the same slot (#241).
+    return NextResponse.json({ error: isBeingDeleted(carouselId) ? CAROUSEL_BEING_DELETED_ERROR : GENERATION_ALREADY_RUNNING_ERROR }, { status: 409 });
   }
   const endGeneration = (outcome: RunOutcome): Promise<void> =>
     run ? run.end(outcome) : Promise.resolve();
 
   // Build dynamic system prompt with the carousel's brand + carousel + style preset context
   let systemPrompt: string;
+  let listenerPort: number | null = null;
   // Everything the creative run needs; null for a chat without a carousel.
   let creative: CreativeRunInput | null = null;
   try {
@@ -153,12 +173,15 @@ export async function POST(request: NextRequest) {
         retryRunId: isRunId(retryRunId) ? retryRunId : null,
         continueRunId: isRunId(continueRunId) ? continueRunId : null,
         resumingSession: resumeSessionId !== null,
+        pageTextForAgent: contained,
       };
     }
+    // The contained agent reaches only its run's listener; the legacy agent
+    // curls this app's own API, at the origin the request arrived on.
+    listenerPort = contained ? await agentListenerPort() : null;
     systemPrompt = buildSystemPrompt({
-      // The agent curls this app's own API, so it must be told the origin the
-      // request arrived on rather than a fixed port.
-      baseUrl: resolveAppOrigin(request),
+      baseUrl: listenerPort !== null ? `http://localhost:${listenerPort}` : resolveAppOrigin(request),
+      contained,
       brand,
       carousel: promptCarousel,
       stylePreset,
@@ -193,7 +216,25 @@ export async function POST(request: NextRequest) {
 
   const stream = new ReadableStream({
     start(controller) {
+      // The contained run's token is redacted from anything relayed, should the agent repeat it.
+      let launch: ContainedLaunch | null = null;
+      // The conversation a resumed contained session is bound to, and the one the run works in.
+      let resumeConversationId: string | null = null;
+      let conversationId: string | null = null;
+      // Kept for the whole request: output and logs written after the run ends are still redacted.
+      let redact = (text: string) => text;
+      // The longest secret `redact` removes, for the one place text is cut before it is logged.
+      let secretLength = 0;
+      // The first call stops the run's processes and removes its folder; a
+      // later one (the CLI's "error" and "exit" can both end a run) waits for
+      // that same stop, so no path releases the carousel's slot before it ends.
+      let finishing: Promise<void> | null = null;
+      const finishLaunch = (): Promise<void> => {
+        if (!finishing && launch) finishing = launch.finish();
+        return finishing ?? Promise.resolve();
+      };
       const send = (event: ChatStreamEvent) => {
+        if (event.type === "token" || event.type === "result") event = { ...event, text: redact(event.text) };
         try {
           controller.enqueue(encoder.encode(encodeChatEvent(event)));
         } catch {
@@ -224,6 +265,38 @@ export async function POST(request: NextRequest) {
           send({ type: "done", sessionId: null });
           close();
           return;
+        }
+        if (!profile.ok || contained) {
+          // A contained run resumes only a session bound to its own carousel (#237),
+          // in the conversation folder it is bound to (#241): the CLI would resume
+          // any session it can find, including the person's own.
+          const sessionRefusal = async () => {
+            if (!resumeSessionId || !carouselId) return null;
+            resumeConversationId = await boundConversation(carouselId, resumeSessionId).catch((error) => {
+              // An unreadable binding is treated as no binding: the chat starts fresh.
+              console.error("[chat] could not read the session bindings", { carouselId, failureCategory: "session_binding", error: String(error) });
+              return null;
+            });
+            // A conversation whose folder is gone cannot be resumed (it is never recreated): refused here, before anything is planned.
+            if (resumeConversationId && !(await conversationFolderExists(carouselId, resumeConversationId))) {
+              console.warn("[chat] a bound conversation's folder no longer exists", { carouselId });
+              resumeConversationId = null;
+            }
+            return resumeConversationId ? null : { code: "session_not_found" as const, message: CHAT_ERROR_MESSAGES.session_not_found };
+          };
+          const refusal = !profile.ok
+            ? { code: "profile_setting_invalid" as const, message: CHAT_ERROR_MESSAGES.profile_setting_invalid }
+            : ((await containedAvailability(claudePath).then((a) =>
+                a.available ? null : { code: "agent_unavailable" as const, message: `${a.reason} ${a.guidance} Nothing was changed.` }
+              )) ?? (await sessionRefusal()));
+          if (refusal) {
+            console.warn("[chat] design run refused before it started", { carouselId: carouselId ?? null, stage: "design", failureCategory: refusal.code });
+            fail(refusal.code, refusal.message);
+            await endGeneration("not-started");
+            send({ type: "done", sessionId: null });
+            close();
+            return;
+          }
         }
         // The creative run comes first: linked pages, the plan and its images.
         // It either hands the Design Agent its task message or ends the run
@@ -274,6 +347,54 @@ export async function POST(request: NextRequest) {
           close();
           return;
         }
+        if (contained) {
+          // Planning can take minutes, and the folders setting or this server's records can change meanwhile, so what the availability check
+          // asked at the start is asked again here, immediately before anything is made in the folders the setting now names (#246).
+          const owner = await containedServerStatus();
+          if (!owner.ok) {
+            console.warn("[chat] contained design agent refused at launch: this server no longer owns the folders it would work in", { carouselId: carouselId ?? null, stage: "design", failureCategory: "agent_unavailable" });
+            fail("agent_unavailable", `${owner.reason} ${owner.guidance} The slides were not changed.`);
+            if (creativeRun) await finishCreativeRun(carouselId!, creativeRun.runId, "failed");
+            await endGeneration("not-started");
+            send({ type: "done", sessionId: null });
+            close();
+            return;
+          }
+          try {
+            launch = await prepareContainedLaunch({
+              carouselId: carouselId!,
+              taskMessage,
+              systemPrompt,
+              resumeSessionId,
+              conversationId: resumeConversationId,
+              budgetUsd,
+              listenerPort: listenerPort!,
+              appOrigin: resolveAppOrigin(request),
+              tokenTtlMs: settings.timeoutMs + 60_000,
+            });
+            redact = launch.redact;
+            secretLength = launch.secretLength;
+            conversationId = launch.conversationId;
+          } catch (err) {
+            // A bound conversation whose folder is gone cannot be resumed: the chat starts fresh.
+            const gone = err instanceof ConversationGoneError;
+            // The error's name and code, and its text only where it is the app's own and names no path.
+            (gone ? console.warn : console.error)("[chat] contained design agent could not be prepared", {
+              carouselId: carouselId ?? null,
+              error: (err as Error)?.name,
+              code: (err as NodeJS.ErrnoException)?.code ?? null,
+              ...(err instanceof AgentWorkspaceError || err instanceof AgentSignInError || err instanceof ModelApiAddressError ? { detail: err.message } : {}),
+            });
+            // A sign-in token that went missing, or a model API setting that was changed, after the availability check says what to do, as that check would have (#246).
+            if (err instanceof AgentSignInError || err instanceof ModelApiAddressError) fail("agent_unavailable", `${err.reason} ${err.guidance} The slides were not changed.`);
+            else fail(gone ? "session_not_found" : "start_failed");
+            if (creativeRun) await finishCreativeRun(carouselId!, creativeRun.runId, "failed");
+            await endGeneration("not-started");
+            send({ type: "done", sessionId: null });
+            close();
+            return;
+          }
+        }
         design(taskMessage, creativeRun);
       })();
 
@@ -285,10 +406,15 @@ export async function POST(request: NextRequest) {
         process.platform === "win32" && /\.(cmd|bat)$/i.test(claudePath);
       const spawner = isWindowsShim ? crossSpawn : spawn;
 
+      // The contained CLI leads its own process group, so a terminal's Ctrl-C
+      // never reaches it directly and every stop reaches the whole group and
+      // what it started (#241); the legacy agent is started as before.
+      const containedRun = launch;
       try {
-        childProcess = spawner(claudePath, designArgs(taskMessage), {
-          cwd: process.cwd(),
-          signal: abortController.signal,
+        childProcess = spawner(claudePath, containedRun ? containedRun.args : designArgs(taskMessage), {
+          cwd: containedRun ? containedRun.cwd : process.cwd(),
+          // The contained profile's explicit allowlist; the legacy agent inherits everything.
+          ...(containedRun ? { env: containedRun.env as NodeJS.ProcessEnv, detached: true } : { signal: abortController.signal }),
           stdio: ["pipe", "pipe", "pipe"],
         });
         // Close stdin — we don't send input to the subprocess
@@ -303,9 +429,46 @@ export async function POST(request: NextRequest) {
         });
         fail("start_failed");
         void (creativeRun ? finishCreativeRun(carouselId!, creativeRun.runId, "failed") : Promise.resolve())
+          .catch((error) => {
+            // The token is still revoked and the run ended below.
+            console.error("[chat] could not record the end of a creative run", { carouselId, message: (error as Error)?.message });
+          })
+          .then(finishLaunch)
           .then(() => endGeneration("not-started"))
           .finally(close);
         return;
+      }
+
+      // Stops the CLI: the contained CLI's whole process group and what it
+      // started, the legacy CLI's own process as before.
+      const kill = (signal: NodeJS.Signals = "SIGTERM") => {
+        if (containedRun) containedRun.signal(signal);
+        else childProcess.kill(signal);
+      };
+      if (containedRun && childProcess.pid !== undefined) {
+        // A stop (the Stop button, a reload, a closed tab, the server shutting
+        // down) ends the contained run as the abort signal ends the legacy one.
+        let abortKill: ReturnType<typeof setTimeout> | null = null;
+        const onAbort = () => {
+          kill("SIGTERM");
+          abortKill ??= setTimeout(() => kill("SIGKILL"), FORCE_KILL_AFTER_MS);
+        };
+        const cli = childProcess;
+        containedRun.track(
+          childProcess.pid,
+          () => {
+            cancelled = true;
+            abortController.abort();
+          },
+          // Until Node reaps the CLI, its process id cannot belong to another process.
+          () => cli.exitCode === null && cli.signalCode === null
+        );
+        if (abortController.signal.aborted) onAbort();
+        else abortController.signal.addEventListener("abort", onAbort, { once: true });
+        childProcess.once("exit", () => {
+          if (abortKill) clearTimeout(abortKill);
+          abortController.signal.removeEventListener("abort", onAbort);
+        });
       }
 
       // The subprocess is what writes this carousel's slides, so export stays
@@ -441,8 +604,8 @@ export async function POST(request: NextRequest) {
           elapsedMs: now - designStarted,
           quietMs: now - (lastOutput ?? designStarted),
         });
-        childProcess.kill();
-        limitKill = setTimeout(() => childProcess.kill("SIGKILL"), FORCE_KILL_AFTER_MS);
+        kill();
+        limitKill = setTimeout(() => kill("SIGKILL"), FORCE_KILL_AFTER_MS);
       };
       const deadline = setTimeout(() => stopFor("deadline"), timeoutMs);
       const watchOutput = () => {
@@ -479,13 +642,22 @@ export async function POST(request: NextRequest) {
         for (const line of lines) handleLine(line);
       });
 
-      let stderrBuf = "";
+      // The agent's error output, kept for the logs. It is kept as it came and redacted only when it is logged, over text that holds every
+      // secret whole, and cut only after that: no cut falls inside a secret before the redaction has seen the rest of it. It is kept up to
+      // the log's size plus the longest secret. When later output was dropped, the text's last secret-length characters are left out of the
+      // log, since they may be the start of a secret whose end was dropped with the output.
+      let stderrRaw = "";
+      let stderrDropped = false;
       const STDERR_CAP = 8192;
       childProcess.stderr?.on("data", (chunk: Buffer) => {
-        if (stderrBuf.length < STDERR_CAP) {
-          stderrBuf = (stderrBuf + chunk.toString()).slice(-STDERR_CAP);
-        }
+        if (stderrRaw.length < STDERR_CAP + secretLength) stderrRaw += chunk.toString();
+        else stderrDropped = true;
       });
+      const loggedStderr = (): string => {
+        const text = redact(stderrRaw);
+        const end = stderrDropped ? Math.max(0, text.length - Math.max(secretLength - 1, 0)) : text.length;
+        return text.slice(Math.max(0, end - STDERR_CAP), end);
+      };
 
       childProcess.on("error", async (err) => {
         clearLimits();
@@ -493,19 +665,21 @@ export async function POST(request: NextRequest) {
         // while the subprocess may still be finishing a write. Release here
         // only if it never started or has already gone; otherwise "exit" will.
         // A release made here is saved before the stream closes, as on exit.
-        let released: Promise<void> = Promise.resolve();
-        if (childProcess.pid === undefined) {
-          released = endGeneration("not-started");
-        } else if (
+        const gone =
+          childProcess.pid === undefined ||
           childProcess.exitCode !== null ||
-          childProcess.signalCode !== null
-        ) {
-          released = endGeneration(outcomeFor(childProcess.exitCode));
+          childProcess.signalCode !== null;
+        const goneOutcome: RunOutcome | null = !gone ? null : childProcess.pid === undefined ? "not-started" : outcomeFor(childProcess.exitCode);
+        let released: Promise<void> = Promise.resolve();
+        if (goneOutcome !== null) {
+          // A contained run releases its carousel's slot only after its
+          // processes are stopped, below (#241); the legacy order is unchanged.
+          if (!containedRun) released = endGeneration(goneOutcome);
         } else {
           // Export stays unavailable until the subprocess exits, so one that
           // ignores the termination request is killed outright.
           const forceKill = setTimeout(() => {
-            childProcess.kill("SIGKILL");
+            kill("SIGKILL");
           }, FORCE_KILL_AFTER_MS);
           childProcess.once("exit", () => clearTimeout(forceKill));
         }
@@ -517,11 +691,17 @@ export async function POST(request: NextRequest) {
           syscall: e?.syscall,
           path: e?.path,
           message: e?.message,
-          stderr: stderrBuf,
+          stderr: loggedStderr(),
         });
-        childProcess.kill();
+        kill();
         fail(childProcess.pid === undefined ? "start_failed" : "agent_failed");
+        if (goneOutcome !== null && containedRun) {
+          await finishLaunch();
+          released = endGeneration(goneOutcome);
+        }
         await released;
+        // A process that is still running keeps its token until it exits.
+        if (gone) await finishLaunch();
         close();
       });
 
@@ -557,17 +737,28 @@ export async function POST(request: NextRequest) {
             platform: process.platform,
             exitCode: code,
             errorCode,
-            stderr: stderrBuf,
+            stderr: loggedStderr(),
           });
         }
 
+        // The agent has exited: its token stops working, whatever it left
+        // running is stopped, and its temporary folder goes.
+        await finishLaunch();
         // Saved before "done", so the editor's next status check sees it.
         const outcome = outcomeFor(code);
         if (creativeRun) await finishDesign(creativeRun, outcome);
-        await endGeneration(outcome);
-
         // A session that could not be resumed is not offered again.
         const nextSessionId = errorCode === "session_not_found" ? null : resolvedSessionId;
+        // The session a contained run hands back is the one its carousel may
+        // resume. It is bound before the carousel's slot is released, so a
+        // request that follows this one finds it (#241).
+        if (conversationId && carouselId && nextSessionId) {
+          await bindAgentSession(carouselId, nextSessionId, conversationId).catch((error) =>
+            console.error("[chat] could not bind the session to its carousel", { carouselId, failureCategory: "session_binding", error: String(error) })
+          );
+        }
+        await endGeneration(outcome);
+
         // Counts, codes, settings and times only: never the message, the plan or slide copy.
         const offer = carouselId && outcome !== "completed" ? await continuationOffer(carouselId).catch(() => null) : null;
         console.info("[chat] run finished", {

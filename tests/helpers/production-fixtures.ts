@@ -5,6 +5,8 @@
  * Timing at 30 fps: one second of source (1 000 000 µs) is 30 frames.
  */
 
+import { realizationDigest } from "@/lib/video/production/changes/realization";
+import { PRODUCTION_SCHEMA_VERSION } from "@/types/production";
 import type {
   AudioClip,
   GraphicsClip,
@@ -71,6 +73,18 @@ function research(): ResearchDossier {
   };
 }
 
+/**
+ * Fixture realizations that claim not to be diverged carry their scenes'
+ * real digests, as the engine would have stamped them (#281); one recorded
+ * as diverged keeps a fingerprint that matches nothing.
+ */
+function settled(doc: Production): Production {
+  for (const s of doc.storyboard?.scenes ?? []) {
+    if (s.realization && !s.realization.diverged) s.realization.fingerprint = realizationDigest(doc, s.id);
+  }
+  return doc;
+}
+
 function scene(id: string, overrides: Partial<Scene>): Scene {
   return {
     id,
@@ -135,8 +149,8 @@ const graphic = (id: string, start: number, duration: number, capabilityId: stri
 
 /** Workflow A: talking-head footage with B-roll, a logo, captions and music. */
 export function footageProduction(): Production {
-  return {
-    schemaVersion: 2,
+  return settled({
+    schemaVersion: PRODUCTION_SCHEMA_VERSION,
     id: "prod-footage",
     name: "Agents plan, then act",
     brandId: "default",
@@ -320,13 +334,13 @@ export function footageProduction(): Production {
     deliverables: [{ id: "deliv-reel", label: "Instagram Reel", format: { width: 1080, height: 1920, fps: 30, maxDurationMs: 90_000, platform: "instagram-reel" } }],
     createdAt: T0,
     updatedAt: T1,
-  };
+  });
 }
 
 /** Workflow B: a generated script narrated by a local voice over illustrations and a diagram. */
 export function scriptProduction(): Production {
-  return {
-    schemaVersion: 2,
+  return settled({
+    schemaVersion: PRODUCTION_SCHEMA_VERSION,
     id: "prod-script",
     name: "Three breathing techniques",
     brandId: "wellness",
@@ -402,14 +416,14 @@ export function scriptProduction(): Production {
     deliverables: [],
     createdAt: T0,
     updatedAt: T0,
-  };
+  });
 }
 
 /** A hybrid: on-camera intro from footage, then a narrated animated segment. */
 export function hybridProduction(): Production {
   const footage = footageProduction();
   const script = scriptProduction();
-  return {
+  return settled({
     ...footage,
     id: "prod-hybrid",
     name: "Agents, explained two ways",
@@ -469,5 +483,5 @@ export function hybridProduction(): Production {
     voice: script.voice,
     review: { comments: [] },
     deliverables: [],
-  };
+  });
 }

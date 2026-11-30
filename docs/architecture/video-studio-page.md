@@ -20,7 +20,7 @@ It is a client of the [Production API](video-production-api.md) and nothing else
    In the Inspector, add a title card, a lower third or captions at the playhead, and edit their text, position, colour and caption cues.
    Every edit is one step in the history: **Undo** and **Redo** in the header, or Cmd/Ctrl+Z and Shift+Cmd/Ctrl+Z.
 5. **Preview** with Space or the transport: the picture, its sound and the music play together, with the captions and graphics the export draws.
-6. **Export** from the header: the render is verified against the Instagram Reel checks before the MP4, the SRT and WebVTT captions and the manifest can be downloaded.
+6. **Export** from the header: the render is verified against the checks of the profile its canvas takes (Instagram Reel, or YouTube video for a 16:9 production) before the MP4, the SRT and WebVTT captions and the manifest can be downloaded.
 
 ## How it is built
 
@@ -71,7 +71,7 @@ The page draws that plan, not its own interpretation of the timeline.
 - **The overlay** is the export's own document, re-seeked to the playhead (`previewOverlayAt()`) in two `sandbox=""` iframes that swap when the next frame has loaded, about 12 times a second while playing and exactly on pause or seek.
   It runs no script, as in the export.
 - **Fonts.** The overlay document embeds its fonts as `data:` URLs.
-  The app's Content-Security-Policy allows `data:` fonts on `/studio` only; every other page keeps the stricter rule (`next.config.ts`, tested in `tests/app-csp.test.ts`).
+  The app's Content-Security-Policy allows `data:` fonts on every page, since slide previews carry their fonts the same way ([#249](https://github.com/mk-global/creatorbrio/issues/249)); `/studio` still has its own rule, which now sends the same policy (`next.config.ts`, tested in `tests/app-csp.test.ts`).
 - **Gain above 1** cannot be played by a media element and is played at 1; no Studio edit produces one today.
 
 ### Timeline
@@ -90,7 +90,7 @@ A draft is kept per clip until it is saved or reverted; the preview shows only w
 
 ### Export and downloads
 
-**Export Instagram Reel** queues a render job for the current revision ([video-rendering.md](video-rendering.md)); the header shows its progress while it runs.
+**Export Instagram Reel** (**Export YouTube video** for a 16:9 production) queues a render job for the current revision ([video-rendering.md](video-rendering.md)); the header shows its progress while it runs.
 A link cannot send the Studio header, so downloads read the file through the API client and save it from memory, which a reel of at most 90 seconds allows.
 The cookie rules are unchanged: a download navigation without the header is refused like any other.
 

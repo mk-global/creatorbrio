@@ -1,13 +1,14 @@
 /**
  * A new, empty Edit Studio production (#150): a footage workflow at the
- * assembly stage, formatted as an Instagram Reel, with the tracks the Studio
+ * assembly stage, formatted as an Instagram Reel or a YouTube 16:9 video
+ * (#282), with the tracks the Studio
  * page edits. It is pure, so the page and the tests make productions the same
  * way, and the store's admission stays the only judge of what is valid.
  *
  * Tracks are listed bottom to top, which is the order the render plan draws
  * picture layers and graphics in.
  */
-import type { Production } from "@/types/production";
+import { PRODUCTION_SCHEMA_VERSION, type Production } from "@/types/production";
 
 /** The tracks of a new production, by role; the Studio places media and graphics on them. */
 export const STUDIO_TRACKS = {
@@ -18,21 +19,47 @@ export const STUDIO_TRACKS = {
   captions: "t-captions",
 } as const;
 
+/**
+ * The formats a new production can be made in (#282). A YouTube video is a
+ * 16:9 1920x1080 canvas whose length limit defaults to an hour, well inside
+ * the document's four-hour bound.
+ */
+export const NEW_PRODUCTION_FORMATS = {
+  "instagram-reel": {
+    label: "Instagram Reel (9:16)",
+    deliverable: "Instagram Reel",
+    format: { width: 1080, height: 1920, fps: 30, maxDurationMs: 90_000, platform: "instagram-reel" },
+    targetDurationMs: { min: 15_000, max: 90_000 },
+  },
+  youtube: {
+    label: "YouTube video (16:9)",
+    deliverable: "YouTube video",
+    format: { width: 1920, height: 1080, fps: 30, maxDurationMs: 3_600_000, platform: "youtube" },
+    targetDurationMs: { min: 30_000, max: 600_000 },
+  },
+} as const;
+export type NewProductionFormat = keyof typeof NEW_PRODUCTION_FORMATS;
+
 export interface NewProductionInput {
   /** A short safe identifier (`ID_PATTERN`). */
   id: string;
   name: string;
   /** ISO 8601 UTC creation time. */
   at: string;
+  /** Defaults to an Instagram Reel. */
+  format?: NewProductionFormat;
+  /** The brand, fixed for the production's life; defaults to the default brand. */
+  brandId?: string;
 }
 
-export function newEditProduction({ id, name, at }: NewProductionInput): Production {
-  const format = { width: 1080, height: 1920, fps: 30, maxDurationMs: 90_000, platform: "instagram-reel" } as const;
+export function newEditProduction({ id, name, at, format: formatId = "instagram-reel", brandId = "default" }: NewProductionInput): Production {
+  const chosen = NEW_PRODUCTION_FORMATS[formatId];
+  const format = chosen.format;
   return {
-    schemaVersion: 2,
+    schemaVersion: PRODUCTION_SCHEMA_VERSION,
     id,
     name,
-    brandId: "default",
+    brandId,
     styleProfileId: null,
     workflow: "footage",
     usageIntent: "commercial",
@@ -43,8 +70,8 @@ export function newEditProduction({ id, name, at }: NewProductionInput): Product
       constraints: [],
       visualDecisions: [],
       assetRelationships: [],
-      platform: "instagram-reel",
-      targetDurationMs: { min: 15_000, max: 90_000 },
+      platform: format.platform,
+      targetDurationMs: { ...chosen.targetDurationMs },
       tone: [],
       mustInclude: [],
       mustAvoid: [],
@@ -69,7 +96,7 @@ export function newEditProduction({ id, name, at }: NewProductionInput): Product
     },
     voice: null,
     review: { comments: [] },
-    deliverables: [{ id: "deliv-reel", label: "Instagram Reel", format: { ...format } }],
+    deliverables: [{ id: formatId === "youtube" ? "deliv-youtube" : "deliv-reel", label: chosen.deliverable, format: { ...format } }],
     createdAt: at,
     updatedAt: at,
   };

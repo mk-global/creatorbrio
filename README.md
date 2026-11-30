@@ -94,6 +94,23 @@ The same idea is being extended to video: one production that you can edit by ha
 CreatorBrio is developed on macOS, and CI runs on Linux.
 Windows has code paths for starting the app but is not tested, and `/stop` does not work there.
 
+The contained Design Agent profile, which is off by default, opt-in and not qualified, has stricter requirements.
+If it is ever activated, macOS is the first platform ([AD-48](docs/roadmap/content-platform/DECISION-REGISTER.md)).
+On Linux it runs with **bubblewrap and socat** installed (for example `sudo apt install bubblewrap socat`), but it is unsupported there, because Claude Code's sandbox leaves the shared temporary folders writable on Linux; Debian 12 is the only Linux it has been tested on.
+It is not available on native Windows or WSL2, which have not been tested.
+It has been tested on Claude Code 2.1.328, refuses versions older than 2.1.219, and warns about any other version.
+The contained Design Agent signs in with a separate token made from your Claude account, which counts against its usage, and not with your Claude Code sign-in.
+Planning (the Visual Director) still uses your own Claude Code sign-in, so Claude Code must also be installed and signed in once in a terminal, and the planner shares your normal sign-in storage and locks.
+Make the Design Agent's token with `claude setup-token`, save the token it prints, alone, in `~/.creatorbrio/design-agent-token` (or the absolute path `CREATORBRIO_DESIGN_AGENT_TOKEN_FILE` names), and `chmod 600` it; the token lasts a year.
+CreatorBrio checks the token file, not that the token is still valid.
+It never uses the `ANTHROPIC_BASE_URL` your own Claude Code uses, so its token is not sent wherever that points.
+`CREATORBRIO_DESIGN_AGENT_API_BASE_URL` in `.env.local` is an evaluation and operator setting that gives it a model API address of its own: one absolute `http` or `https` address with no user name or password in it, or unset for the CLI's default.
+A plain `http` address that is not on this computer sends the token unencrypted.
+`HTTPS_PROXY` is still passed on and is a deliberate operator choice: an HTTPS proxy alone can see the token when its certificate authority is trusted by the system.
+A managed policy settings file on the computer can name a key helper or set the model address, and the profile does not close that.
+Only one CreatorBrio server at a time can run the contained agent over the same data folder and agent folders, and a legacy-profile server over the same folders is not kept out.
+`npm run doctor` checks the platform, the sandbox prerequisites, the version, the token file and the model API setting, without printing the token.
+
 ### Install and start
 
 With Claude Code:
@@ -130,6 +147,15 @@ If setup cannot find the Claude CLI, set `CLAUDE_CLI_PATH` in `.env.local` to th
 5. Ask for changes in the same chat, such as *"make slide 3 more minimal"* or *"write the caption and hashtags"*.
 6. Open **Export** and choose **Instagram · PNG ZIP** or **LinkedIn · PDF** (a Reel cover also offers its single PNG first).
 
+To start from a topic instead, choose **Research a topic** under "Start from" in New project, or press **Research it** beside the idea field on Home.
+Give the topic and, if you like, up to three links to pages you trust.
+CreatorBrio searches the web for the topic with Claude's web search, through your Claude Code sign-in, so no other account or key is needed.
+A Brave Search key of your own is optional (see Settings): with one, Brave does the searching, and Claude's web search stands in if Brave refuses the key, limits requests or can't be reached.
+CreatorBrio reads the pages and shows what they say: findings found in a page show their quote and source, and the rest are marked not checked and left out of the design.
+Review the findings and the sources, and edit the suggested direction if you want to.
+Then press **Confirm and create design**: that confirmation is your request, so the editor opens and the design starts, and nothing is designed before it.
+Research needs Claude Code signed in, as designing does.
+
 The design step has a 30-minute time limit (`DESIGN_AGENT_TIMEOUT_SECONDS`, 60 to 3600) and no spending cap unless you set `DESIGN_AGENT_MAX_BUDGET_USD` in `.env.local`.
 It is also stopped after 5 minutes without output (`DESIGN_AGENT_INACTIVITY_SECONDS`, 60 to 900 and shorter than the time limit), so a stuck run ends early; either way the saved slides are kept and **Continue** carries on from them.
 Planning has a 120-second time limit and no spending cap unless you set `DIRECTOR_MAX_BUDGET_USD`.
@@ -150,7 +176,9 @@ How the page works is described in [docs/architecture/video-studio-page.md](docs
   The design agent runs under your Claude Code configuration, so your own Claude Code settings and instructions, and this repository's `CLAUDE.md`, also apply to it ([#156](https://github.com/mk-global/creatorbrio/issues/156)).
   The planning step is isolated from them.
 - **Research.** Links you paste are fetched to read their text, and the design agent may fetch web pages while it researches a topic.
-- **Fonts.** The preview and the export load typefaces from Google Fonts.
+  Topic research sends the topic to Anthropic through Claude Code for Claude's web search, or to Brave Search when you have set `BRAVE_SEARCH_API_KEY` (and to Anthropic as well when Brave refuses the key, limits requests or can't be reached), reads the resulting pages and your links itself, and sends their text to Anthropic through Claude Code to find what they say ([docs/architecture/research.md](docs/architecture/research.md)).
+- **Fonts.** CreatorBrio's server fetches the typefaces the preview and the export use from Google Fonts; the preview loads them from the server, never from Google itself.
+  The brand font picker still loads the typefaces it shows from Google Fonts, in the app's own page.
 - **Generated images** go only to the image service on this machine; any other address is refused.
 - **The Video Studio** sends nothing out: it uses FFmpeg and Chromium locally, with bundled fonts.
 
@@ -181,7 +209,9 @@ flowchart LR
 **Carousels.**
 The **Visual Director** is a separate Claude CLI call that can only read copies of the carousel's own images; it returns a plan the server validates in full (slide count, each slide's treatment, which images go where, and any to generate).
 The plan's intent is stored on the carousel as its **Creative Brief**.
-The **design agent** then receives your message and the plan; the chat route runs it with `--allowedTools Bash WebFetch Read`, and it saves each slide by calling the app's own API.
+The **design agent** then receives your message and the plan, and saves each slide by calling the app's own API.
+Today it runs with `--allowedTools Bash WebFetch Read` and your own Claude Code configuration, under local trust: it acts with your own permissions on your own computer ([design-agent.md](docs/architecture/design-agent.md#legacy)).
+A contained profile, which runs it inside Claude Code's sandbox with access to only its own carousel, is off by default, opt-in and not qualified (`CREATORBRIO_DESIGN_AGENT_PROFILE`, see [design-agent.md](docs/architecture/design-agent.md#profiles)).
 After it finishes, the server compares the slides with the plan and reports any differences without changing them.
 Slides are body-level HTML; one function, `wrapSlideHtml()`, turns them into full documents for both the preview and the export, so what you see is what you download.
 
@@ -201,8 +231,11 @@ More detail:
 
 ## What we're building now
 
-The current work is the **Edit Studio**: taking a creator's raw footage to a finished, editable short video, with AI doing the tedious parts and every AI change reversible.
+The next work is **autonomous video production**: a complete, editable documentary or short from one instruction.
+It is planned in the [architecture](docs/research/video-studio/autonomous-video-production.md) ([#272](https://github.com/mk-global/creatorbrio/issues/272)), and none of it is built yet.
+The **Edit Studio** follows it: taking a creator's raw footage to a finished, editable short video, with AI doing the tedious parts and every AI change reversible.
 It is tracked by [Campaign A, #135](https://github.com/mk-global/creatorbrio/issues/135), within the [Video Studio roadmap](docs/roadmap/video-studio/README.md).
+The Video Studio foundation that both build on is merged, and the lists below show what it covers and what the Edit Studio still needs.
 
 Merged so far:
 
@@ -226,9 +259,15 @@ The current status of every workstream and gate is in the [roadmap's status sect
 
 Acceptance is based on evidence, not dates, so the roadmap has no release dates.
 
-- **Next: complete the Edit Studio.** The remaining Edit Studio work above, released only when it meets its acceptance tests and produces publishable results.
-- **Then: the Create Studio.** Topic or script to a voiced, illustrated, animated video, with local text-to-speech, consistent characters and scene-by-scene regeneration. It shares the same production model and renderer.
-- **Carousels.** Current carousel work is fixes and hardening (open issues such as [#196](https://github.com/mk-global/creatorbrio/issues/196), [#197](https://github.com/mk-global/creatorbrio/issues/197) and [#198](https://github.com/mk-global/creatorbrio/issues/198)). New carousel capabilities are not yet planned in issues.
+- **Next: autonomous video production.**
+  A complete, editable documentary or short from one instruction, with grounded research, narration through ElevenLabs or a local engine, archival media with recorded rights, and targeted corrections that redo only the affected work.
+  The plan and its six tracked steps are in the [architecture](docs/research/video-studio/autonomous-video-production.md) ([#272](https://github.com/mk-global/creatorbrio/issues/272)).
+  Nothing of it is built yet.
+- **Then: the Edit Studio and the rest of the Create Studio.**
+  The remaining Edit Studio work above, and topic or script to a voiced, illustrated, animated video with consistent characters.
+  Each is released only when it meets its acceptance tests and produces publishable results.
+  Both share the same production model and renderer.
+- **Carousels.** Topic research ([#252](https://github.com/mk-global/creatorbrio/issues/252)-[#256](https://github.com/mk-global/creatorbrio/issues/256)) and export hardening have shipped; further carousel capabilities follow the [product roadmap](https://github.com/mk-global/creatorbrio/issues/258).
 - **Out of scope for now.** A hosted or paid version is a possible later direction that the roadmap deliberately does not plan.
 
 The full plan, with its workstreams, qualification gates and the 113 product requirements behind it, is in [docs/roadmap/video-studio/](docs/roadmap/video-studio/README.md).
@@ -264,7 +303,8 @@ Application source and your data are kept apart: Git tracks only the source, and
 | `data/templates.json` | Saved templates |
 | `data/style-presets.json` | Style presets the design agent can save |
 | `data/staged-actions.json` | Records for an internal API that the UI does not use |
-| `data/.font-cache/` | Cached Google Fonts used by export |
+| `data/.font-cache/` | Cached Google Fonts used by the preview and export |
+| `data/design-agent-sessions.json` | Which Claude sessions each carousel's contained Design Agent may resume (only with the contained profile) |
 | `data/generation-runs.json` | Whether each carousel's last chat run finished, and its last creative run, including a plan kept for 24 hours so a run stopped before design can be retried |
 | `data/asset-staging/` | Generated images waiting to be added to a carousel; removed once added, or after 24 hours |
 | `data/video/` | Video Studio productions, each with its full edit history |
@@ -272,7 +312,11 @@ Application source and your data are kept apart: Git tracks only the source, and
 | `data/video-renders/` | Exported videos, their captions and manifests |
 | `data/video-auth/`, `data/video-studio.key` | Paired browser sessions and the local key the Video Studio API uses; keep them private |
 | `public/uploads/` | Uploaded logos and reference images, and generated images |
-| `.env.local` | Local settings such as `CLAUDE_CLI_PATH`, the time and spending limits above, and `IMAGE_SERVICE_URL` (loopback addresses only) |
+| `~/.creatorbrio/design-agent/` | Only with the contained Design Agent profile: each carousel's folder for its current conversation and its staged copies of reference images, and `.home`, the server-owned home of the agent's Claude Code, which holds the CLI's own state for contained conversations (account metadata and transcripts) and nothing of yours (`CREATORBRIO_DESIGN_AGENT_WORKSPACES` moves it); a new conversation replaces the previous folder; `/reset` does not remove it |
+| `~/.creatorbrio/design-agent-token` | Only with the contained Design Agent profile: its own Claude Code sign-in token, which you create (see Requirements); keep it private (`chmod 600`) |
+| `data/.contained-server`, `~/.creatorbrio/design-agent/.contained-server` | Only with the contained Design Agent profile: which server process runs the contained agent over these folders; removed when it stops |
+| `/tmp/cb<user id in base 36>/` (under `/private/tmp/` on macOS) | Only with the contained Design Agent profile: each run's temporary folder and the Visual Director's image copies, private to you; removed after each run, and leftovers at the next server start |
+| `.env.local` | Local settings such as `CLAUDE_CLI_PATH`, the time and spending limits above, `IMAGE_SERVICE_URL` (loopback addresses only), and, for topic research, an optional Brave Search key of your own (`BRAVE_SEARCH_API_KEY`) and a spending cap for each run (`RESEARCH_MAX_BUDGET_USD`) |
 
 Chat transcripts, and the session ID that lets the next message continue the conversation, are kept in your browser's local storage for each carousel; Claude Code also keeps its own record of each session.
 Carousel exports are built in memory and downloaded, not stored; Video Studio exports are kept in `data/video-renders/` so they can be downloaded again.
@@ -288,7 +332,7 @@ Inside Claude Code:
 | Command | What it does |
 |---|---|
 | `/start [port]` | Set up if needed, start the server in the background and open the browser. Safe to re-run. |
-| `/stop [port]` | Stop this checkout's CreatorBrio server, whatever its port. Other applications and other checkouts' servers are never stopped. macOS and Linux. |
+| `/stop [port]` | Stop this checkout's CreatorBrio server, whatever its port. With the contained Design Agent profile it also stops the processes of that agent (and a leftover Visual Director that has no controlling terminal) that outlive the server and work in the profile's folders; nothing else the server started is stopped. Other applications and other checkouts' servers are never stopped. macOS and Linux. |
 | `/reset` | Delete local carousels, templates, brands, style presets and uploads, then re-seed defaults. Asks first. |
 | `/doctor` | Check Node, the Claude CLI, dependencies, data files and port 3000. |
 

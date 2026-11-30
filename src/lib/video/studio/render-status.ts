@@ -86,10 +86,16 @@ export function renderStatus(render: RenderView, currentRevision: number): Rende
     failure: render.state === "failed" && render.failure ? sentence(render.failure.message) : null,
     verification: render.verification
       ? render.verification.ok
-        ? { ok: true, text: "Passed the Instagram Reel checks" }
+        ? { ok: true, text: `Passed the ${deliverableName(render.profile) ?? "export"} checks` }
         : { ok: false, text: `Failed checks: ${render.verification.failedChecks.join(", ") || "unnamed"}` }
       : null,
   };
+}
+
+/** What a profile's render is called in the Studio (#282); null for a profile it does not know. */
+const DELIVERABLES: Record<string, string> = { instagram: "Instagram Reel", youtube: "YouTube video" };
+export function deliverableName(profileId: string): string | null {
+  return Object.hasOwn(DELIVERABLES, profileId) ? DELIVERABLES[profileId] : null;
 }
 
 const LABELS: Record<RenderView["state"], string> = {

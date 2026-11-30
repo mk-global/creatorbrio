@@ -16,7 +16,7 @@ import { compile } from "../../render/compile";
 import { bundledFonts } from "../../render/fonts";
 import { RenderFailure } from "../../render/execute-types";
 import { buildOverlay } from "../../render/overlay";
-import { INSTAGRAM_PROFILE } from "../../render/profile";
+import { profileFor } from "../../render/profile";
 import { authorize, run } from "./handlers";
 import { errorResponse, failureResponse, okResponse } from "./http";
 
@@ -29,7 +29,7 @@ export function getPreview(request: Request, productionId: string): Promise<Resp
     const head = { productionId, revision: production.revision, generation: loaded.state.generation };
 
     const media = new Map((await ctx.media.list()).map((record) => [record.mediaId, record]));
-    const compiled = compile(production, media, { profile: INSTAGRAM_PROFILE, catalog: DEFAULT_CATALOG });
+    const compiled = compile(production, media, { profile: profileFor(production.format), catalog: DEFAULT_CATALOG });
     if (!compiled.ok) return okResponse({ ...head, preview: { ok: false, issues: compiled.issues } });
 
     let overlay;

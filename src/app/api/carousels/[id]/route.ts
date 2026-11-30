@@ -1,3 +1,8 @@
+import { forgetAgentSessions } from "@/lib/agent-sessions";
+import { removeCarouselWorkDir } from "@/lib/agent-workspace";
+import { designAgentProfileName } from "@/lib/design-agent-profile";
+import { containedServerStatus } from "@/lib/contained-server";
+import { ALREADY_BEING_DELETED_ERROR, DELETE_WHILE_RUNNING_ERROR, isBeingDeleted, reserveForDeletion } from "@/lib/generation-status";
 import { NextResponse } from "next/server";
 import { getCarousel, updateCarousel, deleteCarousel, carouselResponse } from "@/lib/carousels";
 import { dataErrorResponse } from "@/lib/api-errors";
@@ -63,9 +68,39 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
-  const deleted = await deleteCarousel(id);
-  if (!deleted) {
-    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  // A contained run's processes can still write its folders, so they are
+  // never removed while the run is live (#227). The delete takes the
+  // carousel's run slot, so a run cannot start while it is under way either
+  // (#241). The slot is in one server process's memory, so the exclusion holds
+  // within one server process, which is why only the server that owns the
+  // folders deletes. The legacy profile has no folders and deletes as before.
+  const profile = designAgentProfileName();
+  // The slot holds only within this server, so a contained server deletes
+  // only while it owns the agent folders and the data folder (#246).
+  if (profile.ok && profile.name === "contained") {
+    const ownership = await containedServerStatus();
+    if (!ownership.ok) return NextResponse.json({ error: `${ownership.reason} ${ownership.guidance}` }, { status: 409 });
   }
-  return NextResponse.json({ success: true });
+  const release = profile.ok && profile.name === "contained" ? reserveForDeletion(id) : null;
+  if (profile.ok && profile.name === "contained" && !release) {
+    return NextResponse.json({ error: isBeingDeleted(id) ? ALREADY_BEING_DELETED_ERROR : DELETE_WHILE_RUNNING_ERROR }, { status: 409 });
+  }
+  try {
+    const deleted = await deleteCarousel(id);
+    if (!deleted) {
+      return NextResponse.json({ error: "Not found" }, { status: 404 });
+    }
+    // The contained Design Agent's folders go with their carousel (#227).
+    await removeCarouselWorkDir(id).catch((err) => {
+      // The carousel's folder is named by its id; the error's text can hold absolute paths, so only its name and code are logged.
+      console.error("[carousels] could not remove the design agent's folder", { carouselId: id, error: (err as Error)?.name, code: (err as NodeJS.ErrnoException)?.code ?? null });
+    });
+    // So are the sessions its contained runs may resume (#237).
+    await forgetAgentSessions(id).catch((err) => {
+      console.error("[carousels] could not forget the design agent's sessions", { carouselId: id, message: (err as Error)?.message });
+    });
+    return NextResponse.json({ success: true });
+  } finally {
+    release?.();
+  }
 }

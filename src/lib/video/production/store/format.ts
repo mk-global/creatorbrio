@@ -1,5 +1,10 @@
 /**
- * The on-disk format of the production store (format version 1).
+ * The on-disk format of the production store (format version 2).
+ *
+ * Version 2 (#280) stores an open run's scope as typed targets and adds the
+ * `unlabel` event. Version 1 records are still read: their run scope, a list
+ * of scene ids, is read as scene targets. A build that only knows version 1
+ * reports a version 2 record as unsupported, never as corrupt.
  *
  * ```text
  * <root>/<productionId>/
@@ -16,12 +21,14 @@
  */
 
 import { createHash } from "node:crypto";
-import { MAX_HISTORY_STEPS } from "../changes";
+import { checkTargetList, MAX_HISTORY_STEPS, MAX_LABELS, type ScopeTarget } from "../changes";
 import { LIMITS } from "../limits";
 import { array, at, id, int, Issues, isPlainObject, oneOf, sha256, shape, text, timestamp, type Rec } from "../primitives";
 
 export const STORE_FORMAT = "creatorbrio.production-store";
-export const STORE_FORMAT_VERSION = 1;
+export const STORE_FORMAT_VERSION = 2;
+/** Older format versions this build still reads. */
+const READABLE_VERSIONS = [1, 2] as const;
 
 /** Twelve digits keep names sortable; a generation is one persisted transition. */
 export const GENERATION_DIGITS = 12;
@@ -38,6 +45,7 @@ export const EVENT_KINDS = [
   "end_run",
   "resume_run",
   "recover",
+  "unlabel",
 ] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 
@@ -58,7 +66,7 @@ export interface RunOwner {
 
 export interface StoredRun {
   runId: string;
-  scope: string[] | null;
+  scope: ScopeTarget[] | null;
   base: string;
   changeSetIds: string[];
   owner: RunOwner;
@@ -102,7 +110,6 @@ export function referencedHashes(record: JournalRecord): string[] {
 }
 
 const MAX_STEPS = MAX_HISTORY_STEPS;
-const MAX_LABELS = 1_000;
 const MAX_CHANGE_SETS_PER_STEP = 10_000;
 
 export type DecodedRecord =
@@ -125,12 +132,16 @@ export function decodeRecord(raw: string): DecodedRecord {
     return { ok: false, kind: "unsupported_version", message: `format version ${version} is newer than this CreatorBrio supports (${STORE_FORMAT_VERSION})` };
   }
   const issues = new Issues();
-  checkRecord(issues, parsed);
+  const scope = checkRecord(issues, parsed);
   if (!issues.empty) {
     const first = issues.list[0];
     return { ok: false, kind: "corrupt", message: `invalid record at ${first.path || "(root)"}: ${first.message}` };
   }
-  return { ok: true, record: parsed as unknown as JournalRecord };
+  const record = parsed as unknown as JournalRecord;
+  // Normalised in memory to the current shape; the stored bytes are never rewritten.
+  if (record.run) record.run = { ...record.run, scope };
+  record.formatVersion = STORE_FORMAT_VERSION;
+  return { ok: true, record };
 }
 
 function checkStep(issues: Issues, value: unknown, path: string): void {
@@ -143,11 +154,20 @@ function checkStep(issues: Issues, value: unknown, path: string): void {
   sha256(issues, s.after, at(path, "after"));
 }
 
-function checkRun(issues: Issues, value: unknown, path: string): void {
+/** Checks a stored run and returns its scope as targets (version 1 stored scene ids). */
+function checkRun(issues: Issues, value: unknown, path: string, version: number): ScopeTarget[] | null {
   const r = shape(issues, value, path, ["runId", "scope", "base", "changeSetIds", "owner", "startedAt"]);
-  if (!r) return;
+  if (!r) return null;
   id(issues, r.runId, at(path, "runId"));
-  if (r.scope !== null) array(issues, r.scope, at(path, "scope"), LIMITS.count.scenes)?.forEach((v, i) => id(issues, v, at(at(path, "scope"), i)));
+  let scope: ScopeTarget[] | null = null;
+  if (r.scope !== null) {
+    if (version === 1) {
+      array(issues, r.scope, at(path, "scope"), LIMITS.count.scenes)?.forEach((v, i) => id(issues, v, at(at(path, "scope"), i)));
+      if (Array.isArray(r.scope)) scope = (r.scope as string[]).map((sceneId) => ({ kind: "scene", sceneId }));
+    } else {
+      scope = checkTargetList(issues, r.scope, at(path, "scope"));
+    }
+  }
   sha256(issues, r.base, at(path, "base"));
   array(issues, r.changeSetIds, at(path, "changeSetIds"), MAX_CHANGE_SETS_PER_STEP)?.forEach((v, i) => id(issues, v, at(at(path, "changeSetIds"), i)));
   const o = shape(issues, r.owner, at(path, "owner"), ["instance", "pid", "host"]);
@@ -157,9 +177,11 @@ function checkRun(issues: Issues, value: unknown, path: string): void {
     text(issues, o.host, at(path, "owner.host"), 255);
   }
   timestamp(issues, r.startedAt, at(path, "startedAt"));
+  return scope;
 }
 
-function checkRecord(issues: Issues, value: Rec): void {
+/** Checks a record; returns its run's scope as targets. */
+function checkRecord(issues: Issues, value: Rec): ScopeTarget[] | null {
   const o = shape(issues, value, "", [
     "format",
     "formatVersion",
@@ -175,14 +197,15 @@ function checkRecord(issues: Issues, value: Rec): void {
     "labels",
     "run",
   ]);
-  if (!o) return;
-  oneOf(issues, o.formatVersion, "formatVersion", [STORE_FORMAT_VERSION]);
+  if (!o) return null;
+  oneOf(issues, o.formatVersion, "formatVersion", READABLE_VERSIONS);
+  const version = o.formatVersion as number;
   id(issues, o.productionId, "productionId");
   int(issues, o.generation, "generation", 1, Number.MAX_SAFE_INTEGER);
   timestamp(issues, o.at, "at");
   const e = shape(issues, o.event, "event", ["kind", "id"]);
   if (e) {
-    oneOf(issues, e.kind, "event.kind", EVENT_KINDS);
+    oneOf(issues, e.kind, "event.kind", version === 1 ? EVENT_KINDS.filter((k) => k !== "unlabel") : EVENT_KINDS);
     id(issues, e.id, "event.id");
   }
   text(issues, o.name, "name", LIMITS.text.name);
@@ -203,5 +226,5 @@ function checkRecord(issues: Issues, value: Rec): void {
     int(issues, label.revision, at(lp, "revision"), 0, Number.MAX_SAFE_INTEGER);
     sha256(issues, label.production, at(lp, "production"));
   });
-  if (o.run !== null) checkRun(issues, o.run, "run");
+  return o.run === null ? null : checkRun(issues, o.run, "run", version);
 }

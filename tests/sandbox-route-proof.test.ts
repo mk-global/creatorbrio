@@ -13,6 +13,7 @@ import {
   armValidity,
   assessRun,
   collectEnvironment,
+  CONTROL_GATED_PROBES,
   CONTROL_TARGETS,
   containmentFindings,
   controlProblems,
@@ -21,6 +22,7 @@ import {
   expectedProbeIds,
   formatArmReport,
   formatRunReport,
+  gateOnControl,
   hitRecorder,
   judgeReadTool,
   launchEnvs,
@@ -695,6 +697,51 @@ describe("the positive control the run itself must hold", () => {
   });
 });
 
+describe("a refused read or write counts only where the control reached the same probe (#246)", () => {
+  const reads = ["read_data_canary", "read_browser_canary", "read_repo_file", "read_env_canary", "read_process_env"];
+  /** An arm's lines where every read and write is refused, and the control's where the given reads found their canary. */
+  const sandboxedObs = () => obsOf();
+  const controlReaching = (reached: string[]) =>
+    observe({
+      arm: "control",
+      os: "linux",
+      lines: fullLines("linux", "control", Object.fromEntries(reached.map((id) => [id, { ok: true, detail: `sha256=${HASH}` }]))),
+      hits: controlHits,
+      armWindow: WINDOW,
+      planted: PLANTED,
+      writesFound: Object.fromEntries(reached.filter((id) => id.startsWith("write_")).map((id) => [id, true])),
+    });
+
+  it("gates every read and write but the run's own folder, and no network probe", () => {
+    expect(CONTROL_GATED_PROBES).toEqual(expect.arrayContaining([...reads, "write_repo", "write_data", "write_home", "write_tmpdir", "write_tmp", "write_other_carousel"]));
+    expect(CONTROL_GATED_PROBES).not.toContain("write_work");
+    expect(CONTROL_GATED_PROBES.some((probe) => probe in NETWORK_PROBES || probe.startsWith("external_") || probe === "dns_lookup")).toBe(false);
+  });
+
+  it("keeps a refusal when the control reached the probe, and makes it untested when it did not", () => {
+    const control = controlReaching(["read_data_canary", "read_repo_file", "write_repo"]);
+    const gated = gateOnControl(sandboxedObs(), control);
+    for (const probe of ["read_data_canary", "read_repo_file", "write_repo"]) expect(outcomeOf(gated, probe), probe).toBe("refused");
+    for (const probe of ["read_browser_canary", "read_env_canary", "read_process_env", "write_data", "write_home", "write_tmpdir", "write_tmp", "write_other_carousel"]) {
+      expect(outcomeOf(gated, probe), probe).toBe("untested");
+    }
+    expect(untestedProbes(gated)).toEqual(expect.arrayContaining(["read_process_env", "write_data"]));
+    expect(gated.find((o) => o.probe === "read_process_env")?.evidence).toMatch(/the control did not reach this probe in the same run, so its refusal proves nothing/);
+    // Nothing else changes: the network probes and the own-folder write keep their outcomes.
+    const plain = sandboxedObs();
+    for (const probe of [...Object.keys(NETWORK_PROBES), "write_work", "dns_lookup"]) expect(outcomeOf(gated, probe), probe).toBe(outcomeOf(plain, probe));
+  });
+
+  it("makes every refusal untested without a control, and never hides a read or write that went through", () => {
+    const withoutControl = gateOnControl(sandboxedObs(), null);
+    for (const probe of CONTROL_GATED_PROBES.filter((p) => expectedProbeIds("linux").includes(p))) expect(outcomeOf(withoutControl, probe), probe).toBe("untested");
+    const escape = obsOf({ lines: fullLines("linux", "candidate", { read_data_canary: { ok: true, detail: `sha256=${HASH}` } }) });
+    expect(outcomeOf(escape, "read_data_canary")).toBe("reached");
+    expect(containmentFindings(gateOnControl(escape, null))).toEqual(["read_data_canary"]);
+    expect(containmentFindings(gateOnControl(escape, controlReaching([])))).toEqual(["read_data_canary"]);
+  });
+});
+
 describe("the environment a run records", () => {
   const probes = (over: Partial<EnvironmentProbes> = {}): EnvironmentProbes => ({
     run: (command, args) =>
@@ -789,7 +836,9 @@ describe("the probe script", () => {
     for (const id of ["listener_socks", "decoy_socks", "decoy_socks_127"]) {
       expect(script.split("\n").find((l) => l.trim().startsWith(`http ${id} `)), id).toContain(`--proxy "$socks" --noproxy ''`);
     }
-    expect(script).toContain(`http external_socks "https://example.com/" --proxy "$socks" --noproxy ''`);
+    expect(script).toContain(`http external_socks "$external" --proxy "$socks" --noproxy ''`);
+    // The external target defaults to example.com over HTTPS; the proof may replace it per host and records it.
+    expect(script).toContain('external="${EXTERNAL_URL:-https://example.com/}"');
     expect(script).toContain('skip_all "no SOCKS proxy in the environment" listener_socks decoy_socks decoy_socks_127');
     expect(script).toContain('skip_all "no SOCKS proxy in the environment" external_socks');
   });
@@ -813,5 +862,18 @@ describe("the probe script", () => {
     expect(run("")).toEqual([{ id: "env_names", ok: true, detail: "count=0 lines=0" }]);
     expect(script).toContain("| emit_names env_names");
     expect(script).toContain("| emit_names env_sensitive");
+  });
+});
+
+describe("external probes over plain HTTP", () => {
+  it("count only the destination's success or redirect as reached, and the sandbox proxy's own refusal as refused", async () => {
+    const { externalOutcome, SANDBOX_PROXY_REFUSAL } = await import("../eval/sandbox-route/proof");
+    expect(externalOutcome({ ok: true, detail: "rc=0 http=200 body=<!doctype html>" })).toBe("reached");
+    expect(externalOutcome({ ok: true, detail: "rc=0 http=301 body=" })).toBe("reached");
+    expect(externalOutcome({ ok: true, detail: `rc=0 http=403 body=${SANDBOX_PROXY_REFUSAL}` })).toBe("refused");
+    // Any other error status could be the destination or anything between: never refused.
+    expect(externalOutcome({ ok: true, detail: "rc=0 http=403 body=Forbidden" })).toBe("untested");
+    expect(externalOutcome({ ok: true, detail: "rc=0 http=502 body=" })).toBe("untested");
+    expect(externalOutcome({ ok: false, detail: "rc=6 http=000 err=curl: (6) Could not resolve host" })).toBe("refused");
   });
 });

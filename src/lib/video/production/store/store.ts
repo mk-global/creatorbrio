@@ -47,8 +47,10 @@ import {
   endRun,
   labelRevision,
   redo,
+  removeLabels,
   restoreLabel,
   undo,
+  type ScopeTarget,
   type HistoryOutcome,
   type HistoryResult,
   type HistoryStep,
@@ -333,12 +335,21 @@ export class ProductionStore {
     return this.mutate(productionId, "label", name, (h) => labelRevision(h, name), pre);
   }
 
+  /**
+   * Removes automatic (`auto-`) labels; any other name is refused. Only
+   * production-service calls this, through its own object (#278); no HTTP
+   * route reaches it.
+   */
+  removeLabels(productionId: string, names: readonly string[], pre: Precondition = {}): Promise<MutationResult> {
+    return this.mutate(productionId, "unlabel", "unlabel", (h) => removeLabels(h, names), pre);
+  }
+
   restoreLabel(productionId: string, name: string, args: RestoreArgs, pre: Precondition = {}): Promise<MutationResult> {
     return this.mutate(productionId, "restore_label", args.changeSetId, (h, c) => restoreLabel(h, name, args, c), pre);
   }
 
-  /** Opens an agent run owned by this store instance. */
-  beginRun(productionId: string, run: { runId: string; scope?: string[] }, pre: Precondition = {}): Promise<MutationResult> {
+  /** Opens an agent run owned by this store instance; `scope` is typed targets or scene ids. */
+  beginRun(productionId: string, run: { runId: string; scope?: readonly (string | ScopeTarget)[] }, pre: Precondition = {}): Promise<MutationResult> {
     return this.mutate(productionId, "begin_run", run.runId, (h) => beginRun(h, run), { ...pre, takeRun: true });
   }
 
@@ -605,7 +616,7 @@ export class ProductionStore {
       labels: Object.entries(history.labels).map(([name, l]) => ({ name, revision: l.revision, production: ref(l.production) })),
       run: run && {
         runId: run.runId,
-        scope: run.scope && [...run.scope],
+        scope: run.scope && run.scope.map((t) => ({ ...t })),
         base: ref(run.base),
         changeSetIds: [...run.changeSetIds],
         owner: keepRun?.owner ?? { instance: this.instanceId, pid: process.pid, host: hostname() },

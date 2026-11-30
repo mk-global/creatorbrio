@@ -42,7 +42,7 @@ describe.skipIf(FFMPEG_MISSING)(`waveform peaks timing${FFMPEG_MISSING ? ` (skip
     ]);
     const facts = await probeFile(file);
     const record: MediaRecord = {
-      version: 1,
+      version: 2,
       mediaId: "a".repeat(64),
       kind: "video",
       originalName: "late.mp4",
@@ -50,7 +50,7 @@ describe.skipIf(FFMPEG_MISSING)(`waveform peaks timing${FFMPEG_MISSING ? ` (skip
       sizeBytes: 1,
       importedAt: "2026-11-06T00:00:00.000Z",
       facts,
-      provenance: { source: "local-file", rights: "user-supplied" },
+      provenance: { origin: { kind: "local-file" }, rights: { status: "usable", basis: "person-supplied", licence: null, attribution: null, decidedBy: "person" } },
     };
     const out = await mkdtemp(path.join(dir, "derived-"));
     await buildDerived(record, file, out, new AbortController().signal);

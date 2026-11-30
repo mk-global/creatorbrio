@@ -51,6 +51,19 @@ export default function Home() {
 
   return (
     <div className="space-y-14 lg:space-y-20">
+      {status?.claude.available && status.designAgent?.profile === "contained" && !status.designAgent.available && (
+        <PageNotice
+          tone="alert"
+          title="The Design Agent can't run on this computer"
+          action={
+            <Link href="/settings#design-agent" className="btn btn-quiet btn-sm">
+              What it needs
+            </Link>
+          }
+        >
+          You can still open, arrange and export existing work. {status.designAgent.reason}
+        </PageNotice>
+      )}
       {status && !status.claude.available && (
         <PageNotice
           tone="alert"
@@ -132,12 +145,23 @@ export default function Home() {
                 </option>
               ))}
             </select>
+            <button
+              type="button"
+              className="btn btn-quiet h-11 flex-[1_1_auto] sm:flex-none"
+              disabled={!idea.trim()}
+              onClick={() => {
+                handOffIdea(idea.trim());
+                router.push(`/create?format=${ideaFormat}&from=idea&start=research`);
+              }}
+            >
+              Research it
+            </button>
             <button type="submit" className="btn btn-create h-11 flex-[1_1_auto] sm:flex-none" disabled={!idea.trim()}>
               Set up project
             </button>
           </div>
         </form>
-        <p className="mt-2 pl-1 text-[13px] text-graphite">Nothing is designed until you press Send in the editor.</p>
+        <p className="mt-2 pl-1 text-[13px] text-graphite">Nothing is designed until you press Send in the editor, or confirm a direction after research.</p>
       </section>
 
       <section aria-labelledby="recent">

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useAppStatus } from "@/components/app/useAppStatus";
+import { useAppStatus, type DesignAgentStatus } from "@/components/app/useAppStatus";
 import { useStudioStatus } from "@/components/app/useStudioStatus";
 
 function Row({ id, title, status, children }: { id?: string; title: string; status?: React.ReactNode; children: React.ReactNode }) {
@@ -13,6 +13,42 @@ function Row({ id, title, status, children }: { id?: string; title: string; stat
       </div>
       <div className="max-w-[64ch] min-w-0 space-y-2 text-[15px] text-ink/85">{children}</div>
     </div>
+  );
+}
+
+/** The Design Agent's profile (#227): contained, with its CLI version and any warning, or why it cannot run. */
+function DesignAgentTag({ status }: { status: DesignAgentStatus }) {
+  if (status.profile !== "contained") return <span className="tag tag-neutral">{status.profile === "invalid" ? "Setting invalid" : "Not contained"}</span>;
+  if (!status.available) return <span className="tag tag-alert">Unavailable</span>;
+  return status.versionWarning ? <span className="tag tag-alert">Untested version</span> : <span className="tag tag-ok">Contained</span>;
+}
+
+function DesignAgentDetail({ status }: { status?: DesignAgentStatus }) {
+  if (!status) return <p>Whether the Design Agent runs inside Claude Code&apos;s sandbox, with only its own carousel in reach.</p>;
+  if (status.profile !== "contained") {
+    return status.profile === "invalid" ? (
+      <p>CREATORBRIO_DESIGN_AGENT_PROFILE in .env.local is neither legacy nor contained, so designs are refused until it is corrected.</p>
+    ) : (
+      <p>The Design Agent runs with your own Claude Code configuration and without the sandbox. The contained profile is off by default, optional and not qualified.</p>
+    );
+  }
+  if (!status.available) {
+    return (
+      <>
+        <p>{status.reason} Designing by chat is unavailable until it is fixed; existing work can still be opened, arranged and exported.</p>
+        <p>{status.guidance}</p>
+      </>
+    );
+  }
+  return (
+    <>
+      <p>
+        The Design Agent runs inside Claude Code&apos;s sandbox on Claude Code {status.cliVersion}. It is set up to reach only its own carousel through CreatorBrio, write only its own
+        folders, and not read your home folder or CreatorBrio&apos;s files.
+      </p>
+      <p>This is not qualified. On Linux, its shell can also write the shared temporary folders.</p>
+      {status.versionWarning && <p>{status.versionWarning} Run <code>npm run doctor</code> to check it.</p>}
+    </>
   );
 }
 
@@ -45,10 +81,28 @@ export default function SettingsPage() {
             <>
               <p>CreatorBrio couldn&apos;t find Claude Code. You can still open, arrange and export existing work.</p>
               <p>Install Claude Code, sign in once in a terminal, then restart CreatorBrio.</p>
+              {status.designAgent?.profile === "contained" && <p>The Design Agent also needs a token of its own, described under Design Agent protection below.</p>}
+            </>
+          ) : status?.designAgent?.profile === "contained" ? (
+            <>
+              <p>
+                Designing by chat runs Claude Code on this computer. Planning (the Visual Director) uses your own Claude Code sign-in, which it shares with your normal Claude Code, including its sign-in storage and locks, so you still sign in once in a terminal.
+              </p>
+              <p>
+                The Design Agent signs in with a separate token made from your Claude account, which counts against its usage. CreatorBrio checks that Claude Code can be found and that the token file is there and private, not that you are signed in or that the token is
+                still valid.
+              </p>
             </>
           ) : (
             <p>Designing by chat runs Claude Code on this computer, with your own Claude account. CreatorBrio checks that it can be found, not that you are signed in.</p>
           )}
+        </Row>
+        <Row
+          id="design-agent"
+          title="Design Agent protection"
+          status={!status?.designAgent ? (status ? null : checking) : <DesignAgentTag status={status.designAgent} />}
+        >
+          <DesignAgentDetail status={status?.designAgent} />
         </Row>
         <Row
           title="Image generation"
@@ -57,6 +111,42 @@ export default function SettingsPage() {
           <p>
             Optional. When an image service is set up, designs can generate or edit images on this computer.
             {status?.imageGeneration.configured && " Whether it is running is only known when a design asks it for an image."}
+          </p>
+        </Row>
+        <Row
+          id="research"
+          title="Web search for research"
+          status={
+            !status ? (
+              checking
+            ) : status.research?.search.provider === "brave" ? (
+              <span className="tag tag-ok">Brave Search</span>
+            ) : status.research?.search.provider === "claude" ? (
+              <span className="tag tag-ok">Claude web search</span>
+            ) : (
+              <span className="tag tag-neutral">Needs Claude Code</span>
+            )
+          }
+        >
+          <p>
+            Research searches the web for your topic with Claude&apos;s web search, through your Claude Code sign-in, so no other account or key is needed. It then
+            reads the pages itself, together with any links you give it. Claude&apos;s web search isn&apos;t offered on every Claude Code connection (Amazon Bedrock
+            doesn&apos;t have it, for example); when it isn&apos;t available, research says so and you can add links or use Brave Search.
+          </p>
+          <p>
+            <strong>Brave Search, optional.</strong> With a Brave Search API key of your own, Brave does the searching and Claude reads what the pages say. Brave is a
+            separate search service: it works where Claude&apos;s web search isn&apos;t available, and its searches count against your Brave allowance instead of your
+            Claude usage. If Brave refuses the key, limits requests or can&apos;t be reached, research uses Claude&apos;s web search instead.
+          </p>
+          {status && !status.research?.search.configured && (
+            <div>
+              <p>To add it, put this line in .env.local in the CreatorBrio folder with your key, then restart CreatorBrio:</p>
+              <Command>BRAVE_SEARCH_API_KEY=your-key</Command>
+            </div>
+          )}
+          <p>
+            Searching with Claude and reading the pages use your Claude Code sign-in. To cap what one research run may spend in all, set RESEARCH_MAX_BUDGET_USD in
+            .env.local as well.
           </p>
         </Row>
         <Row
@@ -103,6 +193,16 @@ export default function SettingsPage() {
         </Row>
         <Row title="What leaves this computer">
           <p>When you design by chat, your message, your brand and the project go to Claude through Claude Code. Links you paste are fetched while designing.</p>
+          <p>
+            When you research a topic, CreatorBrio fetches the pages itself: your links and the pages a web search finds. To search, the topic goes to Claude through
+            Claude Code for Claude&apos;s web search, or to Brave Search when it is set up (and to Claude as well when Brave refuses the key, limits requests or can&apos;t be
+            reached). The topic, the project&apos;s format, your brand&apos;s name and style words, and each page&apos;s address, title and text go to Claude through
+            Claude Code.
+          </p>
+          <p>
+            What is kept on this computer is the topic, your links, the findings with the short quotes they cite, what the pages don&apos;t establish and the
+            suggested direction, with each page&apos;s address, title and a fingerprint of its text. The text of a page is never kept.
+          </p>
           <p>The Video Studio sends nothing out. Fonts for slides load from Google Fonts.</p>
         </Row>
         <Row title="About">

@@ -27,7 +27,8 @@ import type { MediaKind } from "@/types/production";
 import type { LedgerMedia } from "../production/invariants";
 import { probeFile, UnsupportedMedia, type MediaFacts } from "./facts";
 
-export const MEDIA_RECORD_VERSION = 1;
+/** Version 2 (#282) splits provenance into origin and rights; version 1 records are read as local files. */
+export const MEDIA_RECORD_VERSION = 2;
 /** Large enough for half an hour of iPhone 4K HDR; larger files are refused rather than half-copied. */
 export const MAX_IMPORT_BYTES = 32 * 1024 ** 3;
 const SHA256 = /^[0-9a-f]{64}$/;
@@ -44,10 +45,91 @@ export interface MediaRecord {
   sizeBytes: number;
   importedAt: string;
   facts: MediaFacts;
-  provenance: { source: "local-file"; rights: "user-supplied" };
+  provenance: MediaProvenance;
 }
 
-export type ImportFailureCode = "invalid_path" | "not_found" | "not_a_file" | "inside_data_directory" | "too_large" | "unsupported_media" | "tool_missing";
+/**
+ * Where a media came from and whether it may be used (#282, under #278).
+ * They are separate facts: how an asset came to exist never decides by
+ * itself what it may be used for, so a generated asset is not cleared just
+ * because CreatorBrio made it.
+ */
+export interface MediaProvenance {
+  origin: MediaOrigin;
+  rights: MediaRights;
+}
+
+export type MediaOrigin =
+  | { kind: "local-file" }
+  | {
+      kind: "generated";
+      /** A generator from `GENERATORS`, e.g. `creatorbrio.brand-background`. */
+      generator: string;
+      generatorVersion: string;
+      /** The model that produced it, or null for a deterministic generator. */
+      model: string | null;
+      /** SHA-256 of the generator's canonical input. */
+      inputSha256: string;
+    };
+
+export interface MediaRights {
+  /** `usable` only with a basis someone or something accountable stated; `unknown` until a policy decides. */
+  status: "usable" | "unknown" | "restricted";
+  basis: "person-supplied" | "brand-material" | "none";
+  licence: string | null;
+  attribution: string | null;
+  /** Who decided: the person importing it, a generator's declaration, or nobody yet. */
+  decidedBy: "person" | "generator-declaration" | "none";
+}
+
+/** What a person importing a file asserts by doing so: they supplied it and answer for its use. */
+export const LOCAL_FILE_PROVENANCE: MediaProvenance = {
+  origin: { kind: "local-file" },
+  rights: { status: "usable", basis: "person-supplied", licence: null, attribution: null, decidedBy: "person" },
+};
+
+/**
+ * Generators allowed to register media, with what each declares about its
+ * input. A generator that declares no third-party input and no model makes
+ * media from the brand's own material only, so that declaration is its
+ * rights basis. Every other generator's media is `unknown` until a rights
+ * policy (#275) decides; the caller can never state rights itself.
+ */
+export const GENERATORS: Readonly<Record<string, { versions: readonly string[]; thirdPartyInput: boolean; usesModel: boolean }>> = {
+  "creatorbrio.brand-background": { versions: ["1"], thirdPartyInput: false, usesModel: false },
+};
+
+/** A generator's own declaration; inherited names such as `constructor` are never generators. */
+function declaredGenerator(name: string): (typeof GENERATORS)[string] | undefined {
+  return Object.hasOwn(GENERATORS, name) ? GENERATORS[name] : undefined;
+}
+
+export interface GeneratedOrigin {
+  generator: string;
+  generatorVersion: string;
+  model: string | null;
+  inputSha256: string;
+}
+
+/** The rights a generated media gets from its generator's declaration; never from the caller. */
+export function generatedRights(origin: GeneratedOrigin): MediaRights {
+  const declared = declaredGenerator(origin.generator);
+  if (declared && !declared.thirdPartyInput && !declared.usesModel && origin.model === null) {
+    return { status: "usable", basis: "brand-material", licence: null, attribution: null, decidedBy: "generator-declaration" };
+  }
+  return { status: "unknown", basis: "none", licence: null, attribution: null, decidedBy: "none" };
+}
+
+export type ImportFailureCode =
+  | "invalid_path"
+  | "not_found"
+  | "not_a_file"
+  | "inside_data_directory"
+  | "outside_generated_area"
+  | "unknown_generator"
+  | "too_large"
+  | "unsupported_media"
+  | "tool_missing";
 
 export class ImportFailure extends Error {
   constructor(
@@ -120,12 +202,57 @@ export class MediaRegistry {
     return dir;
   }
 
+  /** Where generators write files before registering them; inside the registry, so people can never import from it. */
+  get generatedDir(): string {
+    return path.join(/*turbopackIgnore: true*/ this.root, "generated");
+  }
+
   /**
    * Imports a local file by absolute path. The file is probed before anything
    * is copied, so a file that is not media is never copied; the stored copy is
    * probed again, and that is the record's truth.
    */
   async importPath(input: unknown, originalName?: string): Promise<ImportResult> {
+    const { source, real, size } = await this.resolveFile(input);
+    const dataReal = await realpath(this.dataDir).catch(() => this.dataDir);
+    if (real === dataReal || real.startsWith(dataReal + path.sep)) {
+      throw new ImportFailure("inside_data_directory", "files inside CreatorBrio's own data folder cannot be imported");
+    }
+    return this.publish(real, (originalName ?? path.basename(source)).slice(0, 255), size, LOCAL_FILE_PROVENANCE);
+  }
+
+  /**
+   * Registers a file a CreatorBrio generator wrote (#282). It is the inverse
+   * of a person's import: the file must be inside the registry's generated
+   * area, which people can never import from, and the generator must be
+   * declared in `GENERATORS`. Rights come from that declaration, never from
+   * the caller. Not reachable over HTTP.
+   */
+  async registerGenerated(input: unknown, origin: GeneratedOrigin): Promise<ImportResult> {
+    const declared = typeof origin?.generator === "string" ? declaredGenerator(origin.generator) : undefined;
+    if (!declared || !declared.versions.includes(origin.generatorVersion)) {
+      throw new ImportFailure("unknown_generator", "only a declared CreatorBrio generator can register media");
+    }
+    if (!SHA256.test(origin.inputSha256) || (origin.model !== null && (typeof origin.model !== "string" || origin.model.length === 0 || origin.model.length > 100))) {
+      throw new ImportFailure("unknown_generator", "a generated media needs its input digest and, if any, its model");
+    }
+    const { source, real, size } = await this.resolveFile(input);
+    // The area itself must be a real folder: a link there would let anything
+    // its target holds register as generated. The comparison uses the file's
+    // resolved path, so a link anywhere inside the area cannot reach out.
+    const areaIsFolder = await lstat(this.generatedDir).then((s) => s.isDirectory(), () => false);
+    const area = areaIsFolder ? await realpath(this.generatedDir).catch(() => null) : null;
+    if (!area || !real.startsWith(area + path.sep)) {
+      throw new ImportFailure("outside_generated_area", "generated media must be written inside the registry's generated folder");
+    }
+    const provenance: MediaProvenance = {
+      origin: { kind: "generated", generator: origin.generator, generatorVersion: origin.generatorVersion, model: origin.model, inputSha256: origin.inputSha256 },
+      rights: generatedRights(origin),
+    };
+    return this.publish(real, path.basename(source).slice(0, 255), size, provenance);
+  }
+
+  private async resolveFile(input: unknown): Promise<{ source: string; real: string; size: number }> {
     if (typeof input !== "string" || !path.isAbsolute(input) || input.length > 4096 || input.includes("\0")) {
       throw new ImportFailure("invalid_path", "give the absolute path of a file on this computer");
     }
@@ -143,24 +270,23 @@ export class MediaRegistry {
     } catch {
       throw new ImportFailure("not_found", "the file cannot be opened");
     }
-    const dataReal = await realpath(this.dataDir).catch(() => this.dataDir);
-    if (real === dataReal || real.startsWith(dataReal + path.sep)) {
-      throw new ImportFailure("inside_data_directory", "files inside CreatorBrio's own data folder cannot be imported");
-    }
-    if (info.size > this.maxImportBytes) throw new ImportFailure("too_large", `files over ${Math.round(this.maxImportBytes / 1024 ** 3)} GiB cannot be imported`);
+    return { source, real, size: info.size };
+  }
+
+  private async publish(real: string, name: string, size: number, provenance: MediaProvenance): Promise<ImportResult> {
+    if (size > this.maxImportBytes) throw new ImportFailure("too_large", `files over ${Math.round(this.maxImportBytes / 1024 ** 3)} GiB cannot be imported`);
     await probeOrFail(real);
 
     const work = await this.scratch();
     try {
-      const name = (originalName ?? path.basename(source)).slice(0, 255);
       const ext = path.extname(name).toLowerCase();
       const extension = EXTENSION.test(ext) ? ext : ".bin";
       const stored = path.join(/*turbopackIgnore: true*/ work, `original${extension}`);
       // A copy-on-write clone where the filesystem supports it (APFS), a full copy elsewhere.
       await copyFile(real, stored, constants.COPYFILE_FICLONE);
       await chmod(stored, 0o444);
-      const { sha256, size } = await hashFile(stored);
-      if (size > this.maxImportBytes) throw new ImportFailure("too_large", "the file grew past the import limit while it was being copied");
+      const { sha256, size: copied } = await hashFile(stored);
+      if (copied > this.maxImportBytes) throw new ImportFailure("too_large", "the file grew past the import limit while it was being copied");
       const facts = await probeOrFail(stored);
       const record: MediaRecord = {
         version: MEDIA_RECORD_VERSION,
@@ -168,10 +294,10 @@ export class MediaRegistry {
         kind: facts.kind,
         originalName: name,
         extension,
-        sizeBytes: size,
+        sizeBytes: copied,
         importedAt: this.now(),
         facts,
-        provenance: { source: "local-file", rights: "user-supplied" },
+        provenance,
       };
       await writeFile(path.join(/*turbopackIgnore: true*/ work, "record.json"), JSON.stringify(record, null, 2) + "\n", { mode: 0o644 });
       await mkdir(path.join(/*turbopackIgnore: true*/ this.root, "objects"), { recursive: true });
@@ -255,8 +381,9 @@ async function readRecord(file: string): Promise<MediaRecord | null> {
   try {
     const parsed = JSON.parse(await readFile(file, "utf-8")) as Partial<MediaRecord>;
     const facts = parsed.facts as Partial<MediaFacts> | undefined;
+    const provenance = readProvenance(parsed.version, parsed.provenance);
     if (
-      parsed.version !== MEDIA_RECORD_VERSION ||
+      !provenance ||
       typeof parsed.mediaId !== "string" ||
       !SHA256.test(parsed.mediaId) ||
       !KINDS.has(parsed.kind as MediaKind) ||
@@ -271,8 +398,50 @@ async function readRecord(file: string): Promise<MediaRecord | null> {
     ) {
       return null;
     }
-    return parsed as MediaRecord;
+    return { ...(parsed as MediaRecord), version: MEDIA_RECORD_VERSION, provenance };
   } catch {
     return null;
   }
+}
+
+const RIGHTS_STATUS = new Set(["usable", "unknown", "restricted"]);
+const RIGHTS_BASIS = new Set(["person-supplied", "brand-material", "none"]);
+const DECIDED_BY = new Set(["person", "generator-declaration", "none"]);
+const shortText = (v: unknown, max: number) => typeof v === "string" && v.length > 0 && v.length <= max;
+const exactKeys = (o: object, keys: string[]) => Object.keys(o).length === keys.length && keys.every((k) => Object.prototype.hasOwnProperty.call(o, k));
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * A record's provenance, read strictly. A version 1 record only ever held a
+ * person's import, so it is read as one; a version 2 record must hold an
+ * origin and rights in their exact shape, and rights may say `usable` only
+ * with a basis and a decider.
+ */
+function readProvenance(version: unknown, value: unknown): MediaProvenance | null {
+  if (version === 1) {
+    return isObject(value) && value.source === "local-file" && value.rights === "user-supplied" && exactKeys(value, ["source", "rights"]) ? LOCAL_FILE_PROVENANCE : null;
+  }
+  if (version !== MEDIA_RECORD_VERSION || !isObject(value) || !exactKeys(value, ["origin", "rights"])) return null;
+  const { origin, rights } = value;
+  if (!isObject(origin) || !isObject(rights)) return null;
+  let originOk = false;
+  if (origin.kind === "local-file") originOk = exactKeys(origin, ["kind"]);
+  else if (origin.kind === "generated") {
+    originOk =
+      exactKeys(origin, ["kind", "generator", "generatorVersion", "model", "inputSha256"]) &&
+      shortText(origin.generator, 100) &&
+      shortText(origin.generatorVersion, 20) &&
+      (origin.model === null || shortText(origin.model, 100)) &&
+      typeof origin.inputSha256 === "string" &&
+      SHA256.test(origin.inputSha256);
+  }
+  const rightsOk =
+    exactKeys(rights, ["status", "basis", "licence", "attribution", "decidedBy"]) &&
+    RIGHTS_STATUS.has(rights.status as string) &&
+    RIGHTS_BASIS.has(rights.basis as string) &&
+    DECIDED_BY.has(rights.decidedBy as string) &&
+    (rights.licence === null || shortText(rights.licence, 200)) &&
+    (rights.attribution === null || shortText(rights.attribution, 500)) &&
+    (rights.status !== "usable" || (rights.basis !== "none" && rights.decidedBy !== "none"));
+  return originOk && rightsOk ? (value as unknown as MediaProvenance) : null;
 }

@@ -226,6 +226,8 @@ describe("action hierarchy", () => {
           "src/components/brands/BrandEditor.tsx": 1,
           // "Create and open editor" on the summary bar.
           "src/components/create/CreateFlow.tsx": 1,
+          // "Confirm and create design" on the research screen's summary bar, which starts the design (#253).
+          "src/components/research/DirectionForm.tsx": 1,
           // The Studio's "Create" for a new production.
           "src/components/studio/ProductionPickerCreate.tsx": 1,
         }).map(([f, n]) => [path.normalize(f), n]),
@@ -311,7 +313,7 @@ describe("CreatorBrio's identity never reaches a person's brand", () => {
   });
 
   it("wraps slides for preview and export without any product colour or font", () => {
-    const wrapped = wrapSlideHtml(sampleSlideHtml("instagram-carousel", BRANDS[1]), "4:5").toUpperCase();
+    const wrapped = wrapSlideHtml(sampleSlideHtml("instagram-carousel", BRANDS[1]), "4:5", { previewOrigin: "http://localhost:3000" }).toUpperCase();
     for (const hex of productHex) expect(wrapped).not.toContain(hex);
     expect(wrapped).not.toMatch(/INSTRUMENT SANS|GEIST|--BRAND-|--COLOR-CROP|--COLOR-CREATE/);
   });
