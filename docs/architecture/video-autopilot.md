@@ -67,7 +67,7 @@ A section begins only at the generation the pass read; if someone changed the pr
 - Creating the run starts the first pass.
 - `notify` asks for a pass after a forward change set by a person or an agent; the Production API's changes route calls it from [#284](https://github.com/mk-global/creatorbrio/issues/284). Notices are debounced (4 s) and single-flight: edits arriving during a pass cause exactly one more pass.
 - The service's own commits never notify, so the controller cannot trigger itself.
-- After a person's undo, redo, label restore or recovery, nothing commits until they edit forward or press Continue. A pass in that state ends as `paused_for_history` without committing. The pass looks after every reload, not only when it starts, and its named versions are written only at the generation it read, so a history command that lands during a pass pauses it rather than being built on.
+- After a person's undo, redo, label restore or recovery, nothing commits until they edit forward or press Continue. A pass in that state ends as `paused_for_history` without committing. The pass looks after every reload, not only when it starts, and its named versions are written only at the generation it read, so a history command that lands during a pass pauses it rather than being built on. What decides is the newest journal event since Continue that changes content: naming a version or opening a run after a restore does not hide the restore, and a journal too short to tell pauses too (`ProductionStore.latestEvent`, read-only).
 
 ## Run states
 
@@ -95,14 +95,14 @@ The cap is never shrunk to fit what remains, because the Claude CLI checks `--ma
 The budget is therefore an estimate-based limit, not a hard one: a call can still cost more than its cap, and whatever the CLI reports is charged.
 After the call the attempt records its outcome: a reported cost counts as spent; an outcome with no reported cost (a timeout, a killed process, an unreadable answer) counts its whole reservation as `uncertainUsd`, and so does an attempt still `reserved` when a pass starts after a crash.
 No call is claimed to happen exactly once.
-The charge is saved before the attempt is marked finished, so a crash in between leaves a reserved attempt that recovery charges again in full: counted twice rather than never.
+The charge is saved before the attempt is marked finished, so a crash in between leaves a reserved attempt that recovery charges again in full: counted twice rather than never. Recovery follows the same order: it saves the whole reservation as uncertain spend before marking the attempt uncertain.
 A step fingerprint gets at most three attempts, succeeded and uncertain ones included; then the run fails and says so, rather than retrying without limit.
 The step records the model that actually answered, from the CLI's per-model usage, not only the route's alias.
 
 The proposal and its cost are written to the ledger before anything is committed, so a crash between the call and the commit commits the stored proposal on Resume and never buys it again.
 
 Model routes come from `data/video-models.json` when it exists (validated strictly) or the shipped defaults: `director.outline` on `opus` at `medium` effort, a $0.50 cap and a five-minute deadline.
-The child process gets `--model` and `--effort` explicitly, and `ANTHROPIC_MODEL` and `CLAUDE_CODE_EFFORT_LEVEL` are removed from its environment, so personal CLI settings do not change the run.
+The child process gets `--model` and `--effort` explicitly, and the shell variables that would change the model, its aliases, the effort or thinking (`ANTHROPIC_MODEL`, the `ANTHROPIC_DEFAULT_*_MODEL` aliases, `ANTHROPIC_SMALL_FAST_MODEL`, `CLAUDE_CODE_EFFORT_LEVEL`, `MAX_THINKING_TOKENS`) are removed from its environment. Settings files the CLI reads itself still apply; the model that actually answered is recorded from the CLI's own usage report either way.
 
 ## Files
 

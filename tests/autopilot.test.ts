@@ -627,6 +627,72 @@ describe("decisions, history and evidence a pass must respect", () => {
     expect(Object.keys(after.history.labels).filter((n) => n.startsWith("auto-"))).toEqual([]);
   });
 
+  it("still pauses when the person names the version they restored before the pass reads it", { timeout: 60_000 }, async () => {
+    await create();
+    expect((await store.label(ID, "Start")).status).toBe("applied");
+    const c = controller();
+    const label = c.service.label.bind(c.service);
+    let restored = false;
+    c.service.label = (async (...args: Parameters<typeof label>) => {
+      if (!restored) {
+        restored = true;
+        const now = await current();
+        expect((await store.restoreLabel(ID, "Start", { changeSetId: "cs-restore", at: new Date().toISOString() }, { expectedGeneration: now.generation })).status).toBe("applied");
+        // Naming a version changes no content, so it must not hide the restore.
+        expect((await store.label(ID, "Back-to-start")).status).toBe("applied");
+      }
+      return label(...args);
+    }) as typeof c.service.label;
+    await c.start(ID);
+    await c.idle(ID);
+    expect((await c.status(ID))!.run.state).toBe("paused_for_history");
+    expect((await current()).history.current.storyboard ?? null).toBeNull();
+  });
+
+  it("counts an unknown outcome even when the server stops again while recovering it", { timeout: 60_000 }, async () => {
+    await create();
+    const first = controller();
+    await first.start(ID);
+    await first.idle(ID);
+    const ledger = new Ledger(path.join(workdir, "video"), ID, "test");
+    const attemptId = "att-00000000-0000-4000-8000-00000000beef";
+    await ledger.writeAttempt({ attemptId, fingerprint: "e".repeat(64), role: "director.outline", model: "opus", effort: "medium", capUsd: 0.5, status: "reserved", costUsd: null, startedAt: AT, endedAt: null });
+    // The server stops right after recovery marks the attempt uncertain.
+    const write = Ledger.prototype.writeAttempt;
+    Ledger.prototype.writeAttempt = async function (this: InstanceType<typeof Ledger>, attempt: Parameters<typeof write>[0]) {
+      await write.call(this, attempt);
+      if (attempt.attemptId === attemptId && attempt.status === "uncertain") throw new Error("the server stopped");
+    };
+    try {
+      const crashed = controller();
+      await crashed.resume(ID);
+      await crashed.idle(ID);
+    } finally {
+      Ledger.prototype.writeAttempt = write;
+    }
+    const restarted = controller();
+    await restarted.resume(ID);
+    await restarted.idle(ID);
+    expect((await restarted.status(ID))!.run.budget.uncertainUsd).toBeGreaterThanOrEqual(0.5);
+  });
+
+  it("realizes a later scene the person changed in the same edit that lengthened an earlier one", { timeout: 60_000 }, async () => {
+    await create();
+    const c = controller();
+    await c.start(ID);
+    await c.idle(ID);
+    const first = (await doc()).storyboard!.scenes[0];
+    await personEdit([
+      { op: "editScene", sceneId: "scene-1", patch: { durationTargetMs: { min: first.durationTargetMs.max + 2000, max: first.durationTargetMs.max + 2000 } } },
+      { op: "editScene", sceneId: "scene-2", patch: { title: "Sunlight first" } },
+    ], "Longer opening, new second title");
+    const status = await reconcile(c);
+    expect(status.run.state).toBe("idle");
+    expect(ran(status)).toEqual(expect.arrayContaining(["realize:scene-1", "realize:scene-2", `render:${ID}`]));
+    expect(ran(status)).not.toContain("realize:scene-3");
+    expect((await doc()).storyboard!.scenes.map((s) => s.status)).toEqual(["realized", "realized", "realized"]);
+  });
+
   it("runs a render check again when the environment kept it from running", { timeout: 60_000 }, async () => {
     await create();
     let missing = true;
@@ -673,8 +739,12 @@ describe.skipIf(FFMPEG_MISSING)(`the ffprobe stand-in${FFMPEG_MISSING ? ` (skipp
 describe("authority", () => {
   it("gives production-service exactly its own members, and none of the store's history commands", () => {
     const members = Object.getOwnPropertyNames(ProductionService.prototype).filter((m) => m !== "constructor").sort();
-    expect(members).toEqual(["apply", "beginRun", "cancelRender", "generatedDir", "keepInterruptedRun", "keepRun", "label", "load", "newRunId", "preview", "readRender", "registerGenerated", "removeOwnLabels", "renderFile", "requestRender", "storeRoot"]);
+    expect(members).toEqual(["apply", "beginRun", "cancelRender", "generatedDir", "keepInterruptedRun", "keepRun", "label", "latestEvent", "load", "newRunId", "preview", "readRender", "registerGenerated", "removeOwnLabels", "renderFile", "requestRender", "storeRoot"]);
     for (const forbidden of ["undo", "redo", "restoreLabel", "recover", "removeLabels", "endRun", "resolveInterruptedRun", "create"]) expect(members).not.toContain(forbidden);
+    // Nor through a field at runtime: the store it holds is a true private field.
+    const svc = new ProductionService(store, media, renders);
+    expect(Object.keys(svc)).toEqual([]);
+    expect((svc as unknown as Record<string, unknown>).store).toBeUndefined();
   });
 
   it("keeps an interrupted service run only once its owner is gone, and only its own", async () => {

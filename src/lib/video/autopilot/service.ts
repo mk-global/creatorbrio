@@ -28,6 +28,7 @@ import type { RenderJobs } from "@/lib/video/render/jobs";
 import type { RenderJob } from "@/lib/video/render/render-record";
 import type { GeneratedOrigin, ImportResult, MediaRegistry } from "@/lib/video/media/registry";
 import { AUTO_LABEL_PREFIX, type ProductionOp, type ScopeTarget } from "@/lib/video/production/changes";
+import type { EventKind } from "@/lib/video/production/store/format";
 import type { LoadResult, MutationResult, ProductionStore } from "@/lib/video/production/store/store";
 import type { Production } from "@/types/production";
 
@@ -35,23 +36,35 @@ export const SERVICE_RUN_PREFIX = "svc-";
 const SERVICE_RUN = /^svc-[0-9a-f-]{36}$/;
 
 export class ProductionService {
-  constructor(
-    private readonly store: ProductionStore,
-    private readonly media: MediaRegistry,
-    private readonly renders: RenderJobs,
-    private readonly now: () => string = () => new Date().toISOString()
-  ) {}
+  // Truly private (#fields), so the store's history commands are unreachable
+  // through this object at runtime, not only to the type checker.
+  readonly #store: ProductionStore;
+  readonly #media: MediaRegistry;
+  readonly #renders: RenderJobs;
+  readonly #now: () => string;
+
+  constructor(store: ProductionStore, media: MediaRegistry, renders: RenderJobs, now: () => string = () => new Date().toISOString()) {
+    this.#store = store;
+    this.#media = media;
+    this.#renders = renders;
+    this.#now = now;
+  }
 
   get storeRoot(): string {
-    return this.store.root;
+    return this.#store.root;
   }
 
   get generatedDir(): string {
-    return this.media.generatedDir;
+    return this.#media.generatedDir;
   }
 
   load(productionId: string): Promise<LoadResult> {
-    return this.store.load(productionId);
+    return this.#store.load(productionId);
+  }
+
+  /** The newest content-bearing journal event after a generation (read-only). */
+  latestEvent(productionId: string, afterGeneration: number, ignore: readonly EventKind[]) {
+    return this.#store.latestEvent(productionId, afterGeneration, ignore);
   }
 
   newRunId(): string {
@@ -64,16 +77,16 @@ export class ProductionService {
 
   beginRun(productionId: string, runId: string, scope: readonly ScopeTarget[] | null, expectedGeneration: number): Promise<MutationResult> {
     if (!ProductionService.isServiceRun(runId)) throw new Error("not a service run id");
-    return this.store.beginRun(productionId, scope ? { runId, scope } : { runId }, { expectedGeneration });
+    return this.#store.beginRun(productionId, scope ? { runId, scope } : { runId }, { expectedGeneration });
   }
 
   /** Commits one change set as the `system` actor in the service's open run. */
   apply(productionId: string, args: { runId: string; changeSetId: string; baseRevision: number; summary: string; ops: ProductionOp[]; scope?: { sceneIds?: string[]; targets?: ScopeTarget[] } }): Promise<MutationResult> {
     if (!ProductionService.isServiceRun(args.runId)) throw new Error("not a service run id");
-    return this.store.apply(productionId, {
+    return this.#store.apply(productionId, {
       id: args.changeSetId,
       baseRevision: args.baseRevision,
-      at: this.now(),
+      at: this.#now(),
       by: "system",
       runId: args.runId,
       summary: args.summary,
@@ -85,7 +98,7 @@ export class ProductionService {
   /** Keeps the service's own run as one undo step. */
   keepRun(productionId: string, runId: string): Promise<MutationResult> {
     if (!ProductionService.isServiceRun(runId)) throw new Error("not a service run id");
-    return this.store.endRun(productionId, { runId, decision: "keep", changeSetId: `keep-${randomUUID()}`, at: this.now() });
+    return this.#store.endRun(productionId, { runId, decision: "keep", changeSetId: `keep-${randomUUID()}`, at: this.#now() });
   }
 
   /**
@@ -95,15 +108,15 @@ export class ProductionService {
    */
   async keepInterruptedRun(productionId: string, runId: string): Promise<MutationResult | { status: "owner_alive" }> {
     if (!ProductionService.isServiceRun(runId)) throw new Error("not a service run id");
-    const loaded = await this.store.load(productionId);
+    const loaded = await this.#store.load(productionId);
     if (loaded.status === "ok" && loaded.state.run?.runId === runId && loaded.state.run.ownerAlive !== false) return { status: "owner_alive" };
-    return this.store.resolveInterruptedRun(productionId, { runId, decision: "keep", changeSetId: `keep-${randomUUID()}`, at: this.now() });
+    return this.#store.resolveInterruptedRun(productionId, { runId, decision: "keep", changeSetId: `keep-${randomUUID()}`, at: this.#now() });
   }
 
   /** Labels the current revision, only if nothing was committed since `expectedGeneration`. */
   label(productionId: string, name: string, expectedGeneration: number): Promise<MutationResult> {
     if (!name.startsWith(AUTO_LABEL_PREFIX)) throw new Error("the service only writes auto- labels");
-    return this.store.label(productionId, name, { expectedGeneration });
+    return this.#store.label(productionId, name, { expectedGeneration });
   }
 
   /** Removes labels the service created; `created` is its run record's list, so a person's label is never pruned. */
@@ -111,31 +124,31 @@ export class ProductionService {
     const own = new Set(created);
     const refused = names.filter((n) => !own.has(n) || !n.startsWith(AUTO_LABEL_PREFIX));
     if (refused.length > 0) throw new Error("the service only removes labels it created");
-    return this.store.removeLabels(productionId, names, { expectedGeneration });
+    return this.#store.removeLabels(productionId, names, { expectedGeneration });
   }
 
   registerGenerated(file: string, origin: GeneratedOrigin): Promise<ImportResult> {
-    return this.media.registerGenerated(file, origin);
+    return this.#media.registerGenerated(file, origin);
   }
 
   async preview(production: Production): Promise<CompileResult> {
-    const media = new Map((await this.media.list()).map((record) => [record.mediaId, record]));
+    const media = new Map((await this.#media.list()).map((record) => [record.mediaId, record]));
     return compile(production, media, { profile: profileFor(production.format), catalog: DEFAULT_CATALOG });
   }
 
   requestRender(production: Production): Promise<{ created: boolean; job: RenderJob }> {
-    return this.renders.request(production, profileFor(production.format).id);
+    return this.#renders.request(production, profileFor(production.format).id);
   }
 
   readRender(productionId: string, renderId: string): Promise<RenderJob | null> {
-    return this.renders.read(productionId, renderId);
+    return this.#renders.read(productionId, renderId);
   }
 
   async cancelRender(productionId: string, renderId: string): Promise<void> {
-    await this.renders.cancel(productionId, renderId);
+    await this.#renders.cancel(productionId, renderId);
   }
 
   renderFile(productionId: string, renderId: string, name: "video.mp4" | "manifest.json"): string {
-    return this.renders.filePath(productionId, renderId, name);
+    return this.#renders.filePath(productionId, renderId, name);
   }
 }

@@ -31,7 +31,7 @@ export type ModelRole = (typeof MODEL_ROLES)[number];
 export interface RoleRoute {
   model: string;
   effort: "low" | "medium" | "high" | "xhigh" | "max";
-  /** The most one call of this role may spend, before the remaining budget is applied. */
+  /** The most one call of this role may spend; a call starts only when the remaining budget covers all of it. */
   capUsd: number;
   timeoutMs: number;
 }
@@ -43,8 +43,16 @@ export const DEFAULT_ROUTES: Record<ModelRole, RoleRoute> = {
 
 const MODEL_NAME = /^[a-z0-9][a-z0-9.\-[\]]{0,63}$/;
 const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
-/** Environment variables a person's shell may set that would change the model or effort. */
-const OVERRIDE_VARIABLES = ["ANTHROPIC_MODEL", "CLAUDE_CODE_EFFORT_LEVEL"] as const;
+/** Environment variables a person's shell may set that would change the model, its aliases, effort or thinking. */
+const OVERRIDE_VARIABLES = [
+  "ANTHROPIC_MODEL",
+  "ANTHROPIC_DEFAULT_OPUS_MODEL",
+  "ANTHROPIC_DEFAULT_SONNET_MODEL",
+  "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+  "ANTHROPIC_SMALL_FAST_MODEL",
+  "CLAUDE_CODE_EFFORT_LEVEL",
+  "MAX_THINKING_TOKENS",
+] as const;
 
 /**
  * Reads optional routing from `<dataDir>/video-models.json`:
@@ -96,7 +104,7 @@ export interface ModelCall {
   systemPrompt: string;
   schema: unknown;
   input: string;
-  /** The cap for this call: at most the role's cap and the run's remaining budget. */
+  /** The cap for this call, the role's cap; the controller starts a call only when the remaining budget covers it. */
   capUsd: number;
   signal?: AbortSignal;
 }

@@ -165,8 +165,7 @@ export class AutopilotController {
     e.dirty = false;
     e.abort?.abort();
     if (e.running) await e.running;
-    const latest = (await ledger.readRun())!;
-    if (latest.state !== "stopped") await ledger.writeRun({ ...latest, state: "stopped", reason: null, updatedAt: this.now() });
+    await ledger.updateRun((latest) => (latest!.state === "stopped" ? latest! : { ...latest!, state: "stopped", reason: null, updatedAt: this.now() }));
     log("run_stopped", { productionId });
     return { ok: true, status: (await this.status(productionId))! };
   }
@@ -180,8 +179,7 @@ export class AutopilotController {
     if (!RESUMABLE.has(status.run.state)) return { ok: false, code: "not_resumable", message: `a ${status.run.state} run cannot be resumed` };
     const loaded = await this.service.load(productionId);
     if (loaded.status !== "ok") return { ok: false, code: "not_found", message: "no such production" };
-    const run = (await ledger.readRun())!;
-    await ledger.writeRun({ ...run, state: "running", reason: null, continuedAtGeneration: loaded.state.generation, updatedAt: this.now() });
+    await ledger.updateRun((run) => ({ ...run!, state: "running", reason: null, continuedAtGeneration: loaded.state.generation, updatedAt: this.now() }));
     log("run_resumed", { productionId, from: status.run.state });
     this.schedule(productionId, "resume", 0);
     return { ok: true, status: (await this.status(productionId))! };
@@ -242,13 +240,12 @@ export class AutopilotController {
     }
     try {
       for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-        let run = await ledger.readRun();
-        if (!run || run.state === "stopped" || signal.aborted) return;
-        run = { ...run, state: "running", reason: null };
-        await ledger.writeRun(run);
+        const onDisk = await ledger.readRun();
+        if (!onDisk || onDisk.state === "stopped" || signal.aborted) return;
+        const run = await ledger.updateRun((r) => ({ ...r!, state: "running", reason: null }));
         const routes = await this.routes();
         if (!routes.ok) {
-          await ledger.writeRun({ ...run, state: "failed", reason: `the model configuration is not valid: ${routes.message}`, updatedAt: this.now() });
+          await ledger.updateRun((r) => ({ ...r!, state: "failed", reason: `the model configuration is not valid: ${routes.message}`, updatedAt: this.now() }));
           return;
         }
         const loaded = await this.service.load(productionId);
@@ -264,8 +261,7 @@ export class AutopilotController {
         log("pass_finished", { productionId, pass: outcome.report.pass, state: outcome.run.state, ran: outcome.report.steps.filter((s) => s.outcome === "ran").length, costUsd: outcome.report.costUsd });
         if (!outcome.retry) return;
       }
-      const run = (await ledger.readRun())!;
-      await ledger.writeRun({ ...run, state: "idle", reason: "the production kept changing; the next edit tries again", updatedAt: this.now() });
+      await ledger.updateRun((r) => ({ ...r!, state: "idle", reason: "the production kept changing; the next edit tries again", updatedAt: this.now() }));
     } finally {
       await ledger.release();
     }

@@ -34,6 +34,8 @@ import type { LoadedProduction } from "@/lib/video/production/store/store";
 
 /** Journal events after which nothing commits until the person continues. */
 export const HISTORY_EVENTS = new Set(["undo", "redo", "restore_label", "recover"]);
+/** Journal events that change no content, so they never decide whether a pass pauses. */
+const CONTENT_NEUTRAL_EVENTS = ["label", "unlabel", "begin_run", "resume_run"] as const;
 /** Model attempts allowed per step fingerprint, uncertain ones included. */
 export const MAX_ATTEMPTS = 3;
 /** Model calls are started only with at least this much budget left (and never below their role's whole per-call cap). */
@@ -103,7 +105,6 @@ export class Pass {
     try {
       await this.recover();
       await this.reload();
-      this.checkHistory();
       await this.outline();
       await this.background();
       await this.realize();
@@ -159,7 +160,7 @@ export class Pass {
     this.state = loaded.state;
     // A person may undo, redo or restore at any moment of a pass: every
     // reload looks, so the pass never builds on a state it should pause for.
-    this.checkHistory();
+    await this.checkHistory();
   }
 
   private checkAbort(): void {
@@ -188,8 +189,10 @@ export class Pass {
   private async recover(): Promise<void> {
     for (const attempt of await this.deps.ledger.listAttempts()) {
       if (attempt.status !== "reserved") continue;
-      await this.deps.ledger.writeAttempt({ ...attempt, status: "uncertain", endedAt: this.deps.now() });
+      // Charge first, then mark: a crash between the two counts the call twice, never not at all.
       this.run.budget.uncertainUsd += attempt.capUsd;
+      await this.save();
+      await this.deps.ledger.writeAttempt({ ...attempt, status: "uncertain", endedAt: this.deps.now() });
     }
     await this.reload();
     const open = this.state.run;
@@ -209,13 +212,21 @@ export class Pass {
     await this.save();
   }
 
-  private checkHistory(): void {
+  /**
+   * Pauses after a person's undo, redo, label restore or recovery since they
+   * last pressed Continue, until they edit forward. What decides is the newest
+   * event that changes content: naming a version or opening a run after a
+   * restore must not hide it. A journal too short to tell pauses too.
+   */
+  private async checkHistory(): Promise<void> {
     const s = this.state;
     if (s.run && !ProductionService.isServiceRun(s.run.runId)) throw new Stop("idle", "an agent run is open; automatic production waits until it ends");
-    const afterHistory = s.history.redo.length > 0 || HISTORY_EVENTS.has(s.lastEvent.kind);
-    if (afterHistory && s.generation > this.run.continuedAtGeneration) {
-      throw new Stop("paused_for_history", "you undid, redid or restored a version; edit or press Continue to let automatic production go on");
-    }
+    if (s.generation <= this.run.continuedAtGeneration) return;
+    const pause = () => new Stop("paused_for_history", "you undid, redid or restored a version; edit or press Continue to let automatic production go on");
+    if (s.history.redo.length > 0) throw pause();
+    const latest = await this.deps.service.latestEvent(this.productionId, this.run.continuedAtGeneration, CONTENT_NEUTRAL_EVENTS);
+    if (latest.status !== "ok") throw new Retry();
+    if (latest.kind === null ? !latest.complete : HISTORY_EVENTS.has(latest.kind)) throw pause();
   }
 
   // -- committing ----------------------------------------------------------------
@@ -595,13 +606,16 @@ export class Pass {
 
 /**
  * The document as the given realize operations would leave its timeline, for
- * placing later scenes; never committed. Only clip inserts and removals
- * matter for where the timeline ends.
+ * placing later scenes; never committed. Clip inserts, removals and moves
+ * (the ripple that follows a scene's change of length) all count.
  */
 function provisional(doc: Production, ops: ProductionOp[]): Production {
   const tracks = doc.timeline.tracks.map((t) => ({ ...t, clips: [...t.clips] }));
   for (const op of ops) {
     if (op.op === "removeClip") for (const t of tracks) t.clips = t.clips.filter((c) => c.id !== op.clipId) as typeof t.clips;
+    if (op.op === "moveClip") {
+      for (const t of tracks) t.clips = t.clips.map((c) => (c.id === op.clipId ? { ...c, start: op.start } : c)) as typeof t.clips;
+    }
     if (op.op === "insertClip") {
       const t = tracks.find((x) => x.id === op.trackId);
       if (t) (t.clips as unknown[]).push({ ...op.clip, provenance: { by: "system", changeSetId: "provisional" } });

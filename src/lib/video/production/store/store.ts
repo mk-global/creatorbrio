@@ -279,6 +279,29 @@ export class ProductionStore {
     });
   }
 
+  /**
+   * The newest journal event after `afterGeneration` whose kind is not in
+   * `ignore`, or null when every later event is ignored. Read-only. The store
+   * keeps only its newest records, so `complete` says whether the journal still
+   * reaches back to `afterGeneration`; a null kind from an incomplete journal
+   * means "not known".
+   */
+  async latestEvent(
+    productionId: string,
+    afterGeneration: number,
+    ignore: readonly EventKind[]
+  ): Promise<{ status: "ok"; kind: EventKind | null; complete: boolean } | StoreFailure> {
+    return this.guard(productionId, async () => {
+      const all = await this.generations(productionId);
+      const complete = all.length > 0 && all[0] <= afterGeneration + 1;
+      for (const generation of all.filter((g) => g > afterGeneration).reverse()) {
+        const { kind } = (await this.readRecord(productionId, generation)).event;
+        if (!ignore.includes(kind)) return { status: "ok" as const, kind, complete };
+      }
+      return { status: "ok" as const, kind: null, complete };
+    });
+  }
+
   /** Lists productions; one unreadable production is reported, not fatal. */
   async list(): Promise<ListResult> {
     let entries: string[];
