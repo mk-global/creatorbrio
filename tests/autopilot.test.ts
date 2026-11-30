@@ -559,6 +559,27 @@ describe("decisions, history and evidence a pass must respect", () => {
     expect((await doc()).storyboard!.scenes[0].status).toBe("locked");
   });
 
+  it("leaves a scene whose clips the person took over as it is, and says so", { timeout: 60_000 }, async () => {
+    await create();
+    const c = controller();
+    await c.start(ID);
+    await c.idle(ID);
+    // The person keeps scene 2's clips but drops its realization: the clips are now theirs.
+    await personEdit([
+      { op: "setSceneStatus", sceneId: "scene-2", status: "changes_requested" },
+      { op: "setSceneStatus", sceneId: "scene-2", status: "proposed" },
+      { op: "setSceneRealization", sceneId: "scene-2", realization: null },
+    ], "Take over scene 2");
+    const before = (await doc()).timeline;
+    await personEdit([{ op: "editScene", sceneId: "scene-2", patch: { title: "Sunlight first" } }], "Retitle");
+    const status = await reconcile(c);
+    expect(status.run.state).not.toBe("failed");
+    expect(ran(status)).not.toContain("realize:scene-2");
+    expect(status.report!.findings.map((f) => `${f.code}:${f.sceneId}`)).toContain("hand_made_kept:scene-2");
+    const owned = (t: Production["timeline"]) => t.tracks.flatMap((k) => k.clips.filter((x) => x.sceneId === "scene-2").map((x) => x.id)).sort();
+    expect(owned((await doc()).timeline)).toEqual(owned(before));
+  });
+
   it("uses the outline it already bought after a restore to before it, without a second model call", { timeout: 60_000 }, async () => {
     await create();
     expect((await store.label(ID, "Start")).status).toBe("applied");

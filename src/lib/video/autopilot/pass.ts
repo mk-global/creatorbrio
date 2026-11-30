@@ -19,7 +19,7 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 
-import { AUTO_LABEL_PREFIX, type ProductionOp } from "@/lib/video/production/changes";
+import { AUTO_LABEL_PREFIX, heldBy, type ProductionOp } from "@/lib/video/production/changes";
 import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, framesFor, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, sceneCaption, writeBackground } from "./materialize";
 import { CHECK_POLICY, checkRender, checkScene, RENDER_VALIDATOR, SCENE_VALIDATOR, type RenderEvidence } from "./checks";
 import { changedInputs, clipSlice, digest, fingerprint, sceneSlice } from "./fingerprint";
@@ -34,8 +34,6 @@ import type { LoadedProduction } from "@/lib/video/production/store/store";
 
 /** Journal events after which nothing commits until the person continues. */
 export const HISTORY_EVENTS = new Set(["undo", "redo", "restore_label", "recover"]);
-/** Scene statuses only a person sets; automatic production never moves a scene out of one. */
-const PERSON_HELD: ReadonlySet<string> = new Set(["approved", "changes_requested", "rejected", "final", "locked"]);
 /** Model attempts allowed per step fingerprint, uncertain ones included. */
 export const MAX_ATTEMPTS = 3;
 /** Model calls are started only with at least this much budget left (and never below their role's whole per-call cap). */
@@ -416,19 +414,17 @@ export class Pass {
       const started = Date.now();
       const fp = this.realizeFingerprint(scene.id);
       const last = await this.lastRecord("realize", scene.id);
-      if (scene.realization?.diverged) {
-        if (last && last.fingerprint !== fp.fingerprint) {
-          this.findings.push({ code: "hand_edit_kept", severity: "material", sceneId: scene.id, message: `this scene's clips were edited by hand, and its ${changedInputs(last.inputs, fp.inputs).join(" and ")} changed since; automatic production will not overwrite your edit` });
+      // The engine's rule: a scene the person marked, edited by hand or filled
+      // themselves is theirs. It is never regenerated, and named when its inputs changed.
+      const held = heldBy(this.doc, scene);
+      if (held) {
+        const changed = last !== null && last.fingerprint !== fp.fingerprint;
+        if (held === "edited by hand" && changed) {
+          this.findings.push({ code: "hand_edit_kept", severity: "material", sceneId: scene.id, message: `this scene's clips were edited by hand, and its ${changedInputs(last!.inputs, fp.inputs).join(" and ")} changed since; automatic production will not overwrite your edit` });
+        } else if (held !== "edited by hand" && (changed || !scene.realization)) {
+          this.findings.push({ code: held === "made by hand" ? "hand_made_kept" : "person_decision_kept", severity: "material", sceneId: scene.id, message: `this scene was ${held}; automatic production leaves it as it is, so ${scene.realization ? "its changed inputs are not applied" : "it gets no title card from automatic production"}` });
         }
-        this.report("realize", scene.id, "skipped", "edited by hand; never regenerated", started);
-        continue;
-      }
-      if (PERSON_HELD.has(scene.status)) {
-        // The person's decision: automatic production never changes such a scene.
-        if (!scene.realization || (last && last.fingerprint !== fp.fingerprint)) {
-          this.findings.push({ code: "person_decision_kept", severity: "material", sceneId: scene.id, message: `you marked this scene ${scene.status.replace("_", " ")}; automatic production leaves it as it is, so ${scene.realization ? "its changed inputs are not applied" : "it has no picture yet"}` });
-        }
-        this.report("realize", scene.id, "skipped", `marked ${scene.status.replace("_", " ")} by you`, started);
+        this.report("realize", scene.id, "skipped", held === "edited by hand" ? "edited by hand; never regenerated" : `${held}; left as it is`, started);
         continue;
       }
       const blockers = realizeBlockers(this.doc, scene);
