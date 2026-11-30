@@ -63,8 +63,13 @@ Every other generated asset, model output included, is `unknown` until a rights 
 
 `registerGenerated(file, origin)` is the inverse of a person's import, and has no HTTP route.
 The file must be inside the registry's own `generated/` folder (`data/video-media/generated/`), which a person's import can never read because it is inside the data folder, and the generator and its version must be declared.
+The folder must be a real folder, not a link, and the file is compared by its resolved path, so neither a linked file nor a link to a folder elsewhere can bring outside files in.
 The caller states the origin only; the registry derives the rights from the generator's declaration.
 The file is then probed, cloned, hashed and published exactly as an import is, so it is content-addressed and in the ledger like any other media.
+
+A media is its bytes, so the first registration of a given content decides its provenance.
+If a generator writes bytes a person already imported, it gets the person's record, with the person's rights, and its own origin is not recorded; if a person imports bytes a generator already registered, they get the generated record.
+The brand background is a deterministic gradient a person is unlikely to import byte for byte, and a caller that needs its own origin recorded checks the returned record (#275 owns this for model output).
 
 ## Derived files
 
