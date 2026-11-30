@@ -18,7 +18,7 @@
  * through admission.
  */
 
-import type { Production } from "@/types/production";
+import { PRODUCTION_STAGES, type Production, type ProductionStage } from "@/types/production";
 import { admitProduction } from "../admit";
 import type { InvariantContext } from "../invariants";
 import type { AdmissionIssue } from "../primitives";
@@ -143,6 +143,36 @@ function serviceMixIssues(ops: ProductionOp[]): ChangeIssue[] {
   return issues;
 }
 
+/** Stages automatic production never sets: delivery is the person's acceptance, and archiving is theirs too. */
+const PERSON_ONLY_STAGES: ReadonlySet<ProductionStage> = new Set(["delivered", "archived"]);
+
+/**
+ * What `system` may do depends on the production it acts on (#281):
+ * - it only moves the stage forward, and never to a person-only stage;
+ * - it never records, replaces or clears the realization of a scene whose
+ *   clips were edited by hand, nor moves such a scene to `producing`. The
+ *   check compares the scene's clips as they are now with the fingerprint
+ *   they were realized with, so no stored flag has to be trusted.
+ */
+function systemStateIssues(production: Production, ops: ProductionOp[]): ChangeIssue[] {
+  const issues: ChangeIssue[] = [];
+  ops.forEach((op, i) => {
+    if (op.op === "setStage") {
+      if (PERSON_ONLY_STAGES.has(op.stage)) {
+        issues.push({ opIndex: i, path: `ops[${i}].stage`, code: "forbidden", message: `only a person can mark a production ${op.stage}` });
+      } else if (PRODUCTION_STAGES.indexOf(op.stage) <= PRODUCTION_STAGES.indexOf(production.stage)) {
+        issues.push({ opIndex: i, path: `ops[${i}].stage`, code: "forbidden", message: `automatic production only moves the stage forward, not from ${production.stage} to ${op.stage}` });
+      }
+    }
+    const sceneId = op.op === "setSceneRealization" || (op.op === "setSceneStatus" && op.status === "producing") ? op.sceneId : null;
+    const realization = sceneId ? production.storyboard?.scenes.find((s) => s.id === sceneId)?.realization : undefined;
+    if (sceneId && realization && realizationDigest(production, sceneId) !== realization.fingerprint) {
+      issues.push({ opIndex: i, path: `ops[${i}].sceneId`, code: "forbidden", message: "this scene's realization was edited by hand; automatic production never regenerates over it" });
+    }
+  });
+  return issues;
+}
+
 function actorIssues(ops: ProductionOp[], by: Actor): ChangeIssue[] {
   const issues: ChangeIssue[] = [];
   ops.forEach((op, i) => {
@@ -211,7 +241,7 @@ export function applyChangeSet(production: Production, input: unknown, options: 
     return { status: "rejected", stage: "change_set", issues: [{ opIndex: null, path: "runId", code: "forbidden", message: `${cs.by === "agent" ? "agent" : "automatic"} changes must belong to an open run` }] };
   }
 
-  const actor = actorIssues(cs.ops, cs.by);
+  const actor = [...actorIssues(cs.ops, cs.by), ...(cs.by === "system" ? systemStateIssues(production, cs.ops) : [])];
   if (actor.length > 0) return { status: "rejected", stage: "operations", issues: actor };
 
   let scope: ScopeTarget[] | null = scopeTargets(cs.scope);

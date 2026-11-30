@@ -150,6 +150,36 @@ describe("autopilot transitions and the automatic-advance record", () => {
     refused(applyChangeSet(edited, svc(edited, again), scopedTo("scene-h2")), "operations", "forbidden");
   });
 
+  it("never records, replaces or clears a hand-edited realization, by any route", () => {
+    const doc = hybridProduction();
+    const clipIds = [...sceneOf(doc, "scene-h2").realization!.clipIds];
+    const scope = scopedTo("scene-h2");
+    // Unedited, the service may record the realization again.
+    applied(applyChangeSet(doc, svc(doc, [{ op: "setSceneRealization", sceneId: "scene-h2", realization: { clipIds } }]), scope));
+
+    const edited = applied(applyChangeSet(doc, person(doc, [{ op: "setGraphicParams", clipId: "hx-diagram", params: { style: "bold" } }])));
+    const routes: unknown[][] = [
+      // Re-record, then re-produce.
+      [{ op: "setSceneRealization", sceneId: "scene-h2", realization: { clipIds } }, { op: "setSceneStatus", sceneId: "scene-h2", status: "producing", advance: ADVANCE }],
+      // Clear, then re-produce.
+      [{ op: "setSceneRealization", sceneId: "scene-h2", realization: null }, { op: "setSceneStatus", sceneId: "scene-h2", status: "producing", advance: ADVANCE }],
+      // Overwrite the hand edit in place and record that as the realization.
+      [{ op: "setGraphicParams", clipId: "hx-diagram", params: { style: "light" } }, { op: "setSceneRealization", sceneId: "scene-h2", realization: { clipIds } }],
+      // Clear alone.
+      [{ op: "setSceneRealization", sceneId: "scene-h2", realization: null }],
+    ];
+    for (const ops of routes) refused(applyChangeSet(edited, svc(edited, ops), scope), "operations", "forbidden");
+  });
+
+  it("moves the stage only forward, and never to delivery or archive", () => {
+    const doc = applied(applyChangeSet(hybridProduction(), person(hybridProduction(), [{ op: "setStage", stage: "storyboard" }])));
+    const to = (stage: string) => applyChangeSet(doc, svc(doc, [{ op: "setStage", stage, advance: ADVANCE }]), RUN);
+    expect(applied(to("assembly")).stage).toBe("assembly");
+    for (const stage of ["delivered", "archived", "storyboard", "brief"]) refused(to(stage), "operations", "forbidden");
+    // The person still decides delivery.
+    expect(applied(applyChangeSet(doc, person(doc, [{ op: "setStage", stage: "delivered" }]))).stage).toBe("delivered");
+  });
+
   it("never re-produces a hand-edited realization after a plan edit returns the scene to proposed", () => {
     const doc = hybridProduction();
     const edited = applied(applyChangeSet(doc, person(doc, [{ op: "setGraphicParams", clipId: "hx-diagram", params: { style: "bold" } }])));
