@@ -4,7 +4,7 @@
  * Pure: no file system, network or model access.
  */
 
-export { applyChangeSet, commit, SYSTEM_OPS } from "./engine";
+export { applyChangeSet, commit, heldBy, SYSTEM_OPS } from "./engine";
 export { canonicalJson, markDivergence, realizationDigest } from "./realization";
 export type { ApplyOptions, OpenRun } from "./engine";
 export { applyToHistory, AUTO_LABEL_PREFIX, beginRun, createHistory, endRun, labelRevision, MAX_HISTORY_STEPS, MAX_LABELS, redo, removeLabels, restoreLabel, undo } from "./history";

@@ -18,7 +18,7 @@
  * through admission.
  */
 
-import { PRODUCTION_STAGES, type Production, type ProductionStage } from "@/types/production";
+import { PRODUCTION_STAGES, type Clip, type Production, type ProductionStage, type Scene } from "@/types/production";
 import { admitProduction } from "../admit";
 import type { InvariantContext } from "../invariants";
 import type { AdmissionIssue } from "../primitives";
@@ -147,15 +147,31 @@ function serviceMixIssues(ops: ProductionOp[]): ChangeIssue[] {
 const PERSON_ONLY_STAGES: ReadonlySet<ProductionStage> = new Set(["delivered", "archived"]);
 
 /**
+ * Why a scene is the person's to change, or null when automatic production may
+ * realize it (#281): the person marked it with a person-only status, edited
+ * its realized clips by hand (they no longer digest to the realization's
+ * fingerprint), or put clips in it before anything realized it. Computed from
+ * content, never from the stored `diverged` flag.
+ */
+export function heldBy(production: Production, scene: Scene): string | null {
+  if (PERSON_ONLY_STATUSES.has(scene.status)) return `marked ${scene.status.replace("_", " ")} by the person`;
+  if (scene.realization) return realizationDigest(production, scene.id) !== scene.realization.fingerprint ? "edited by hand" : null;
+  return ownsClips(production, scene.id) ? "made by hand" : null;
+}
+
+function ownsClips(production: Production, sceneId: string): boolean {
+  return production.timeline.tracks.some((t) => (t.clips as Clip[]).some((c) => c.sceneId === sceneId));
+}
+
+/**
  * What `system` may do depends on the production it acts on (#281):
  * - it only moves the stage forward, and never to a person-only stage;
- * - it never records, replaces or clears the realization of a scene whose
- *   clips were edited by hand, nor moves such a scene to `producing`. The
- *   check compares the scene's clips as they are now with the fingerprint
- *   they were realized with, so no stored flag has to be trusted.
+ * - it never records, replaces or clears the realization of a held scene
+ *   (`heldBy`), nor moves one to another status.
  */
 function systemStateIssues(production: Production, ops: ProductionOp[]): ChangeIssue[] {
   const issues: ChangeIssue[] = [];
+  const scenes = new Map((production.storyboard?.scenes ?? []).map((s) => [s.id, s]));
   ops.forEach((op, i) => {
     if (op.op === "setStage") {
       if (PERSON_ONLY_STAGES.has(op.stage)) {
@@ -164,12 +180,26 @@ function systemStateIssues(production: Production, ops: ProductionOp[]): ChangeI
         issues.push({ opIndex: i, path: `ops[${i}].stage`, code: "forbidden", message: `automatic production only moves the stage forward, not from ${production.stage} to ${op.stage}` });
       }
     }
-    const sceneId = op.op === "setSceneRealization" || (op.op === "setSceneStatus" && op.status === "producing") ? op.sceneId : null;
-    const realization = sceneId ? production.storyboard?.scenes.find((s) => s.id === sceneId)?.realization : undefined;
-    if (sceneId && realization && realizationDigest(production, sceneId) !== realization.fingerprint) {
-      issues.push({ opIndex: i, path: `ops[${i}].sceneId`, code: "forbidden", message: "this scene's realization was edited by hand; automatic production never regenerates over it" });
-    }
+    const scene = op.op === "setSceneRealization" || op.op === "setSceneStatus" ? scenes.get(op.sceneId) : undefined;
+    const held = scene ? heldBy(production, scene) : null;
+    if (held) issues.push({ opIndex: i, path: `ops[${i}].sceneId`, code: "forbidden", message: `this scene was ${held}; automatic production never regenerates or advances it` });
   });
+  return issues;
+}
+
+/**
+ * After a `system` change set applied: a held scene's clips are exactly what
+ * they were, apart from moving the whole scene in a ripple (the digest is
+ * scene-relative, so a uniform shift leaves it unchanged).
+ */
+function heldClipIssues(production: Production, draft: Production): ChangeIssue[] {
+  const issues: ChangeIssue[] = [];
+  for (const scene of production.storyboard?.scenes ?? []) {
+    const held = heldBy(production, scene);
+    if (held && realizationDigest(production, scene.id) !== realizationDigest(draft, scene.id)) {
+      issues.push({ opIndex: null, path: `storyboard.scenes.${scene.id}`, code: "forbidden", message: `this scene was ${held}; automatic production never changes its clips` });
+    }
+  }
   return issues;
 }
 
@@ -269,7 +299,11 @@ export function applyChangeSet(production: Production, input: unknown, options: 
     if (scene?.realization) scene.realization.fingerprint = realizationDigest(state.draft, sceneId);
   }
 
-  const guard = [...checkProtectedScenes(production, state.draft, cs.by, scope && namedScenes(scope)), ...(scope ? checkScope(production, state.draft, scope) : [])];
+  const guard = [
+    ...(cs.by === "system" ? heldClipIssues(production, state.draft) : []),
+    ...checkProtectedScenes(production, state.draft, cs.by, scope && namedScenes(scope)),
+    ...(scope ? checkScope(production, state.draft, scope) : []),
+  ];
   if (guard.length > 0) return { status: "rejected", stage: "scope", issues: guard };
 
   const committed = commit(state.draft, production, cs.at, options);
