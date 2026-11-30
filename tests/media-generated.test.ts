@@ -11,7 +11,18 @@ import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node
 import { tmpdir } from "node:os";
 import path from "node:path";
 import sharp from "sharp";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// Where FFmpeg is missing (CI, #142), ffprobe is stood in for on PNG stills
+// only (helpers/probe-stand-in.ts), so registration runs there too; the last
+// test here pins the stand-in to real ffprobe wherever FFmpeg exists.
+vi.mock("@/lib/video/media/facts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/video/media/facts")>();
+  const { toolPath } = await vi.importActual<typeof import("@/lib/video/media/tools")>("@/lib/video/media/tools");
+  if (toolPath("ffprobe")) return actual;
+  const { probePngStill } = await import("./helpers/probe-stand-in");
+  return { ...actual, probeFile: (file: string) => probePngStill(file, actual.UnsupportedMedia) };
+});
 
 import { generatedRights, GENERATORS, ImportFailure, LOCAL_FILE_PROVENANCE, MediaRegistry, MEDIA_RECORD_VERSION } from "@/lib/video/media/registry";
 import { admitProduction } from "@/lib/video/production";
@@ -99,7 +110,7 @@ describe("what generated media may never be", () => {
 
 });
 
-describe.skipIf(FFMPEG_MISSING)(`registering generated media${FFMPEG_MISSING ? ` (skipped: ${FFMPEG_MISSING})` : ""}`, () => {
+describe("registering generated media", () => {
   it("registers a declared generator's file from the generated area with its origin and declared rights", async () => {
     const registry = new MediaRegistry({ dataDir });
     const file = await png(registry.generatedDir);
@@ -209,5 +220,14 @@ describe("16:9 productions and their export profile", () => {
     expect(reel.format).toMatchObject({ width: 1080, height: 1920, platform: "instagram-reel" });
     expect(reel.brandId).toBe("default");
     expect(admitProduction(reel).ok).toBe(true);
+  });
+});
+
+describe.skipIf(FFMPEG_MISSING)(`the ffprobe stand-in${FFMPEG_MISSING ? ` (skipped: ${FFMPEG_MISSING})` : ""}`, () => {
+  it("reports exactly what ffprobe reports for the stills this suite registers", async () => {
+    const { probeFile } = await vi.importActual<typeof import("@/lib/video/media/facts")>("@/lib/video/media/facts");
+    const { probePngStill } = await import("./helpers/probe-stand-in");
+    const file = await png(path.join(workdir, "pin"));
+    expect(await probePngStill(file)).toEqual(await probeFile(file));
   });
 });

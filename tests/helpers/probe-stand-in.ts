@@ -1,9 +1,10 @@
 /**
- * A stand-in for ffprobe on the PNG stills automatic production generates,
- * for suites that must also run where FFmpeg is missing (CI has none, #142).
- * It returns the facts ffprobe reports for such a file; `tests/autopilot.test.ts`
- * compares the two wherever FFmpeg exists, so they cannot drift apart. Any
- * other file is refused, so nothing else is ever stood in for.
+ * A stand-in for ffprobe on PNG stills, such as the backgrounds automatic
+ * production generates, for suites that must also run where FFmpeg is missing
+ * (CI has none, #142). It returns the facts ffprobe reports for such a file;
+ * every suite that uses it also compares the two wherever FFmpeg exists, so
+ * they cannot drift apart. Any other file is refused, so nothing else is ever
+ * stood in for.
  *
  * It imports only types from the facts module, because the suite mocks that
  * module with this helper: a runtime import would make the mock wait on itself.
