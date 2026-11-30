@@ -18,7 +18,9 @@ data/video/<productionId>/
 
 A journal record is the complete persisted state of one production: the current document, the undo and redo steps, the named versions and the open run.
 It refers to every document by hash, so a record is small, and a document shared by many records is stored once.
-Records carry `format` and `formatVersion` (1); documents carry the Production `schemaVersion`.
+Records carry `format` and `formatVersion` (2); documents carry the Production `schemaVersion`.
+Format version 2 (#280) stores an open run's scope as typed targets and adds the `unlabel` event.
+Version 1 records are still read, their run scope (scene ids) as scene targets; a build that knows only version 1 reports a version 2 record as `unsupported_version`, never as damage.
 Media bytes are never stored here: documents refer to media by hash only.
 
 ## One mutation path
@@ -91,6 +93,17 @@ Every 16 generations the store deletes journal records outside the newest 64.
 It also deletes documents and temporary files that no retained record names and that are older than ten minutes.
 Writing a document that already exists refreshes its modification time, so collection does not remove a document a slow writer is about to reference.
 If any retained record cannot be read, collection leaves documents alone.
+
+## Named versions
+
+A production keeps at most 1,000 named versions (`MAX_LABELS`).
+The limit is enforced when a label is written: a new name beyond it is refused with `limit_exceeded`, while relabelling an existing name still works (#280).
+Before #280 the limit was checked only when a record was read, so a 1,001st label was accepted and every later load reported the production as damaged.
+
+Labels named `auto-…` belong to automatic production (#278).
+The person's label route refuses that prefix, and `removeLabels` removes only such names.
+Labels named `auto-…` that a person made before #280, when the route still accepted them, are protected by the caller: production-service prunes only names its own run record shows it created ([#283](https://github.com/mk-global/creatorbrio/issues/283)).
+`removeLabels` is journalled as an `unlabel` event and is not reachable over HTTP; only production-service calls it, through its own in-process object.
 
 ## Limits
 

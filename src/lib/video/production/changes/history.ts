@@ -19,10 +19,21 @@ import { admitProduction } from "../admit";
 import type { InvariantContext } from "../invariants";
 import { id, Issues, timestamp } from "../primitives";
 import { applyChangeSet, commit, type OpenRun } from "./engine";
+import { checkTargetList, type ScopeTarget } from "./targets";
 import type { ChangeIssue, ChangeSetResult } from "./types";
 
 /** How many undo steps are kept; older ones are dropped. */
 export const MAX_HISTORY_STEPS = 100;
+
+/** How many named versions one production may keep; a new name beyond this is refused (#280). */
+export const MAX_LABELS = 1_000;
+
+/**
+ * Labels with this prefix belong to production-service (#278): it creates and
+ * prunes them; the person's label route refuses the prefix, and pruning
+ * refuses every other name, so a person's label is never removed or replaced.
+ */
+export const AUTO_LABEL_PREFIX = "auto-";
 
 export interface HistoryStep {
   label: string;
@@ -163,11 +174,39 @@ export function labelRevision(history: ProductionHistory, name: string): History
   const issues = new Issues();
   id(issues, name, "name");
   if (!issues.empty) return { history, result: historyIssue("name", "label names are short identifiers") };
+  const exists = Object.prototype.hasOwnProperty.call(history.labels, name);
+  if (!exists && Object.keys(history.labels).length >= MAX_LABELS) {
+    return {
+      history,
+      result: { status: "rejected", stage: "history", issues: [{ opIndex: null, path: "name", code: "limit_exceeded", message: `a production keeps at most ${MAX_LABELS} named versions; relabel an existing name instead` }] },
+    };
+  }
   const labels = { ...history.labels, [name]: { revision: history.current.revision, production: history.current } };
   return {
     history: { ...history, labels },
     result: { status: "applied", production: history.current, changeSetId: name, fromRevision: history.current.revision, revision: history.current.revision },
   };
+}
+
+/**
+ * Removes automatic labels (`auto-` names) that production-service pruned.
+ * Names that are not automatic are refused; names already gone are ignored,
+ * so a retried prune is harmless. The content and revision do not change.
+ */
+export function removeLabels(history: ProductionHistory, names: readonly string[]): HistoryOutcome {
+  const notAuto = names.findIndex((n) => typeof n !== "string" || !n.startsWith(AUTO_LABEL_PREFIX));
+  if (notAuto >= 0) return { history, result: historyIssue(`names[${notAuto}]`, "only automatic labels can be removed") };
+  const labels = { ...history.labels };
+  let removed = 0;
+  for (const name of names) {
+    if (Object.prototype.hasOwnProperty.call(labels, name)) {
+      delete labels[name];
+      removed++;
+    }
+  }
+  const current = history.current;
+  const result: HistoryResult = { status: "applied", production: current, changeSetId: "unlabel", fromRevision: current.revision, revision: current.revision };
+  return { history: removed === 0 ? history : { ...history, labels }, result };
 }
 
 /** Restores a labelled version's content as the next revision; undoable like any change. */
@@ -188,15 +227,27 @@ export function restoreLabel(
   return { history: { ...history, current: restored.production, undo: pushStep(history.undo, step), redo: [] }, result: restored.result };
 }
 
-/** Opens an agent run. While it is open, only its change sets are accepted. */
-export function beginRun(history: ProductionHistory, run: { runId: string; scope?: string[] }): HistoryOutcome {
+/**
+ * Opens an agent run. While it is open, only its change sets are accepted.
+ * `scope` lists what the run may change: typed targets, or scene ids (the
+ * older form, read as scene targets).
+ */
+export function beginRun(history: ProductionHistory, run: { runId: string; scope?: readonly (string | ScopeTarget)[] }): HistoryOutcome {
   const blocked = busy(history);
   if (blocked) return { history, result: blocked };
   const issues = new Issues();
   id(issues, run.runId, "runId");
-  run.scope?.forEach((s, i) => id(issues, s, `scope[${i}]`));
-  if (!issues.empty) return { history, result: historyIssue("runId", "run ids and scoped scene ids are short identifiers") };
-  const active: ActiveRun = { runId: run.runId, scope: run.scope ? [...run.scope] : null, base: history.current, changeSetIds: [] };
+  if (!issues.empty) return { history, result: historyIssue("runId", "run ids are short identifiers") };
+  let scope: ScopeTarget[] | null = null;
+  if (run.scope !== undefined) {
+    const scopeIssues = new Issues();
+    scope = checkTargetList(scopeIssues, run.scope, "scope");
+    if (!scope || scope.length === 0) {
+      const first = scopeIssues.list[0];
+      return { history, result: historyIssue(first?.path ?? "scope", first ? `scope: ${first.message}` : "a run's scope names at least one target") };
+    }
+  }
+  const active: ActiveRun = { runId: run.runId, scope, base: history.current, changeSetIds: [] };
   return {
     history: { ...history, run: active },
     result: { status: "applied", production: history.current, changeSetId: run.runId, fromRevision: history.current.revision, revision: history.current.revision },

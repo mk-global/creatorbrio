@@ -111,14 +111,20 @@ Each body may carry only the fields listed for its endpoint.
 | `GET /api/video/productions/:id` | human, or the agent of this production's run | — | 200: the document, the history as revisions, labels, the run and `recoveryRequired` |
 | `POST /api/video/productions/:id/changes` | human, agent | `{ baseRevision, summary, ops, scope? }` | 200 `{ changeSetId, fromRevision, revision, generation }` |
 | `POST /api/video/productions/:id/undo`, `…/redo` | human | `{ expectedGeneration }` | 200 |
-| `POST /api/video/productions/:id/labels` | human | `{ name, expectedGeneration? }` | 200 |
+| `POST /api/video/productions/:id/labels` | human | `{ name, expectedGeneration? }` | 200; names starting with `auto-` are kept for automatic production and refused with `reserved_label` |
 | `POST /api/video/productions/:id/labels/:name/restore` | human | `{ expectedGeneration }` | 200 |
-| `POST /api/video/productions/:id/runs` | human | `{ scope? }` | 201 `{ runId, token, generation }`; the run id is issued by the server |
+| `POST /api/video/productions/:id/runs` | human | `{ scope? }`: scene ids, or typed targets (see below) | 201 `{ runId, token, generation }`; the run id is issued by the server |
 | `POST /api/video/productions/:id/runs/:runId/decision` | human | `{ decision: "keep" \| "discard" \| "resume", expectedGeneration }` | 200; `resume` (interrupted runs only) returns a new `token` |
 | `POST /api/video/productions/:id/recover` | human | `{ fromGeneration, expectedGeneration }` | 200 |
 | `GET /api/video/productions/:id/preview` | human | none | 200 `{ productionId, revision, generation, preview }`: `preview` is `{ ok: true, plan, overlay: { html, activeRanges } }`, or `{ ok: false, issues }` when the revision cannot be exported |
 
 Each route exports only the methods listed, so Next.js answers any other method with 405.
+
+A change set's `scope` is `{ sceneIds?, targets? }` with at least one entry, and a run's `scope` is a list of scene ids or targets (#280).
+A target is one of `{ kind: "scene", sceneId }`, `{ kind: "claim", claimId }`, `{ kind: "script-section", sectionId }`, `{ kind: "script-line", lineId }`, `{ kind: "asset-slot", sceneId, slotId }`, `{ kind: "music-cue", sceneId }` or `{ kind: "package-field", deliverableId, field: "label" }`.
+Nothing outside the targets' footprint may change, apart from one uniform ripple of later clips; a change may narrow its run's scope but never widen it.
+Reading a production returns an open run's `scope` as typed targets, scene ids included as scene targets.
+A slot or music-cue target also lets its scene return to `proposed`, which editing a scene's plan always does.
 
 The preview is compiled by the same compiler and overlay builder the export uses, for the stored revision, so the Studio draws what the export would draw ([video-studio-page.md](video-studio-page.md#preview)).
 A revision that cannot be exported is still a 200, with the compiler's issues; an overlay that cannot be built answers 503 when it is a configuration problem (such as a missing font) and 500 otherwise, with the renderer's code.
@@ -176,7 +182,7 @@ Every error is `{ "error": { "code", "message", …details } }`, sent with `Cach
 
 | Status | Code | When |
 |---|---|---|
-| 400 | `invalid_json`, `invalid_body`, `invalid_id`, `invalid_field`, `missing_field`, `unknown_field`, `server_owned_field`, `invalid_request` | The request is malformed, or names a field the server owns |
+| 400 | `invalid_json`, `invalid_body`, `invalid_id`, `invalid_field`, `missing_field`, `unknown_field`, `server_owned_field`, `invalid_request`, `reserved_label` | The request is malformed, or names a field the server owns |
 | 401 | `authority_required`, `invalid_credential`, `ambiguous_credential`, `invalid_pairing_code`, `not_paired` | No valid credential |
 | 403 | `request_refused` | Non-loopback Host, or a cross-site Origin on a write; for pairing, any check in [Pairing a browser](#pairing-a-browser) |
 | 403 | `session_request_refused` | A session cookie on a request without the Studio header (outside the media-element exception), with cross-site fetch metadata, or without this app's Origin on a write |

@@ -51,6 +51,9 @@ const scene = (doc: Production, id: string) => doc.storyboard!.scenes.find((s) =
 
 // ---------------------------------------------------------------------------
 
+
+const sceneTarget = (sceneId: string) => ({ kind: "scene" as const, sceneId });
+
 describe("a change set is one atomic, revisioned transition", () => {
   it("applies, advances the revision and stamps the update time", () => {
     const doc = footageProduction();
@@ -320,12 +323,12 @@ describe("actors, agent runs and scope", () => {
     const doc = footageProduction();
     const edit = [{ op: "trimClip", clipId: "clip-b1", edge: "out", toFrame: 95 }];
     rejected(apply(doc, agent(doc, edit), { run }), "scope", "out_of_scope");
-    applied(apply(doc, agent(doc, edit), { run: { runId: "run-1", scope: ["scene-point"] } }));
+    applied(apply(doc, agent(doc, edit), { run: { runId: "run-1", scope: [sceneTarget("scene-point")] } }));
   });
 
   it("lets a scoped change touch only its scenes' footprint", () => {
     const doc = footageProduction();
-    const scoped = { run: { runId: "run-1", scope: ["scene-point"] } };
+    const scoped = { run: { runId: "run-1", scope: [sceneTarget("scene-point")] } };
     rejected(apply(doc, agent(doc, [{ op: "renameProduction", name: "x" }]), scoped), "scope", "out_of_scope");
     rejected(apply(doc, agent(doc, [{ op: "setClipKeyframes", clipId: "clip-m1", property: "gainDb", keyframes: [] }]), scoped), "scope", "out_of_scope");
     rejected(apply(doc, agent(doc, [{ op: "editScene", sceneId: "scene-point", patch: { title: "x" } }], { scope: { sceneIds: ["scene-hook"] } }), scoped), "scope", "out_of_scope");
@@ -334,7 +337,7 @@ describe("actors, agent runs and scope", () => {
 
   it("allows one uniform ripple of other scenes' clips after a targeted change, and nothing else", () => {
     const doc = hybridProduction();
-    const scoped = { run: { runId: "run-1", scope: ["scene-h1"] } };
+    const scoped = { run: { runId: "run-1", scope: [sceneTarget("scene-h1")] } };
     const shorten = [
       { op: "trimClip", clipId: "hx-v1", edge: "out", toFrame: 45 },
       { op: "trimClip", clipId: "hx-a1", edge: "out", toFrame: 45 },
@@ -353,7 +356,7 @@ describe("actors, agent runs and scope", () => {
   it("refuses a change that widens its run's scope", () => {
     const doc = footageProduction();
     const result = apply(doc, agent(doc, [{ op: "renameProduction", name: "x" }], { scope: { sceneIds: ["scene-hook"] } }), {
-      run: { runId: "run-1", scope: ["scene-point"] },
+      run: { runId: "run-1", scope: [sceneTarget("scene-point")] },
     });
     rejected(result, "scope", "out_of_scope");
   });
@@ -442,7 +445,7 @@ describe("property: a scoped agent run never changes what it was not asked to ch
           { op: "updateBrief", patch: { tone: "breezy" } },
         ])
       );
-      const result = apply(doc, changeSet(doc, ops, { by: "agent", runId: "run-p", id: `cs-p${round}` }), { run: { runId: "run-p", scope: [scope] } });
+      const result = apply(doc, changeSet(doc, ops, { by: "agent", runId: "run-p", id: `cs-p${round}` }), { run: { runId: "run-p", scope: [sceneTarget(scope)] } });
       if (result.status === "applied") {
         outcomes.applied++;
         expect(outsideContent(result.production, scope)).toBe(outsideContent(doc, scope));
