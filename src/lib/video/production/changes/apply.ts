@@ -10,6 +10,7 @@
 
 import type {
   AudioClip,
+  AutomaticAdvance,
   Clip,
   Keyframe,
   Production,
@@ -24,7 +25,7 @@ import type {
   VideoClip,
 } from "@/types/production";
 import { framesToSourceSpanUs } from "../time";
-import type { Actor, ChangeIssueCode, ChangeSet, ProductionOp } from "./types";
+import type { Actor, AdvanceRequest, ChangeIssueCode, ChangeSet, ProductionOp } from "./types";
 
 export class OpFailure extends Error {
   constructor(
@@ -53,11 +54,27 @@ export const SCENE_TRANSITIONS: Record<SceneStatus, readonly SceneStatus[]> = {
   locked: [],
 };
 
+/**
+ * Autopilot scene transitions (#281, under #278): production-service moves a
+ * scene through production under a recorded policy, never through the
+ * person-only `approved`. A scene whose realization is diverged (hand-edited)
+ * never moves to `producing`, from any status, so a hand-edited realization is
+ * never regenerated over.
+ */
+export const AUTOPILOT_TRANSITIONS: Partial<Record<SceneStatus, readonly SceneStatus[]>> = {
+  proposed: ["producing"],
+  producing: ["realized", "blocked"],
+  realized: ["producing"],
+  blocked: ["producing"],
+};
+
 export interface ApplyState {
   draft: Production;
   changeSet: ChangeSet;
   /** The revision the draft will have once admitted. */
   revision: number;
+  /** Scenes whose realization this change set recorded; the engine stamps their fingerprints. */
+  realized?: Set<string>;
 }
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -67,6 +84,11 @@ function stamp(state: ApplyState): Provenance {
 }
 
 const commenter = (by: Actor): "user" | "agent" => (by === "agent" ? "agent" : "user");
+
+/** The stored advance: what the change set states, plus its run and time. The engine has checked the actor and run. */
+function advanceRecord(state: ApplyState, advance: AdvanceRequest): AutomaticAdvance {
+  return { policy: advance.policy, runId: state.changeSet.runId!, at: state.changeSet.at, evidence: [...advance.evidence] };
+}
 
 // ---------------------------------------------------------------------------
 // Finders
@@ -153,6 +175,8 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
       return;
     case "setStage":
       doc.stage = op.stage;
+      if (op.advance) doc.stageAdvance = advanceRecord(state, op.advance);
+      else delete doc.stageAdvance;
       return;
     case "updateBrief": {
       const brief = doc.brief as unknown as Record<string, unknown>;
@@ -251,8 +275,9 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
         if (value === null) delete target[key];
         else target[key] = copy(value);
       }
-      // Editing the plan withdraws any approval of it (spec 04 §3).
+      // Editing the plan withdraws any approval of it (spec 04 §3), and any automatic advance.
       scene.status = "proposed";
+      delete scene.advance;
       scene.provenance = stamp(state);
       return;
     }
@@ -276,10 +301,23 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
     }
     case "setSceneStatus": {
       const scene = findScene(doc, op.sceneId, `${path}.sceneId`);
+      if (op.advance) {
+        if (!(AUTOPILOT_TRANSITIONS[scene.status] ?? []).includes(op.status)) {
+          fail("invalid_transition", `${path}.status`, `automatic production cannot move a ${scene.status} scene to ${op.status}`);
+        }
+        // Whatever the scene's status: after a hand edit and a plan edit the scene is `proposed` with a diverged realization.
+        if (op.status === "producing" && scene.realization?.diverged) {
+          fail("forbidden", `${path}.status`, "this scene's realization was edited by hand; automatic production never regenerates over it");
+        }
+        scene.status = op.status;
+        scene.advance = advanceRecord(state, op.advance);
+        return;
+      }
       if (!SCENE_TRANSITIONS[scene.status].includes(op.status)) {
         fail("invalid_transition", `${path}.status`, `a ${scene.status} scene cannot become ${op.status}`);
       }
       scene.status = op.status;
+      delete scene.advance;
       if (op.status === "approved" || op.status === "final") {
         scene.approvals.push({ by: "user", at: state.changeSet.at, revision: state.revision, scope: op.status === "approved" ? "plan" : "realization" });
       }
@@ -288,7 +326,11 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
     case "setSceneRealization": {
       const scene = findScene(doc, op.sceneId, `${path}.sceneId`);
       if (op.realization === null) delete scene.realization;
-      else scene.realization = copy(op.realization);
+      else {
+        // The fingerprint is stamped from the scene's clips once every operation has applied (engine.ts).
+        scene.realization = { clipIds: [...op.realization.clipIds], materializedAtRevision: state.revision, fingerprint: "", diverged: false };
+        (state.realized ??= new Set()).add(scene.id);
+      }
       return;
     }
     case "selectSlotAsset": {

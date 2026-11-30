@@ -185,7 +185,7 @@ describe("timeline operations keep source and frames consistent", () => {
   it("removes with ripple, shifting later clips on the track, in one atomic change", () => {
     const doc = footageProduction();
     const next = applied(apply(doc, changeSet(doc, [
-      { op: "setSceneRealization", sceneId: "scene-hook", realization: { clipIds: ["clip-v1"], materializedAtRevision: 6, fingerprint: "fp-hook", diverged: true } },
+      { op: "setSceneRealization", sceneId: "scene-hook", realization: { clipIds: ["clip-v1"] } },
       { op: "removeClip", clipId: "clip-a1", ripple: true },
     ])));
     expect(clip(next, "clip-a1")).toBeUndefined();
@@ -314,7 +314,7 @@ describe("actors, agent runs and scope", () => {
   it("keeps approvals, stage gates and realisation records away from agents and the system", () => {
     const doc = hybridProduction();
     rejected(apply(doc, agent(doc, [{ op: "setSceneStatus", sceneId: "scene-h1", status: "approved" }]), { run }), "operations", "forbidden");
-    rejected(apply(doc, changeSet(doc, [{ op: "setSceneStatus", sceneId: "scene-h1", status: "approved" }], { by: "system" })), "operations", "forbidden");
+    rejected(apply(doc, changeSet(doc, [{ op: "setSceneStatus", sceneId: "scene-h1", status: "approved" }], { by: "system", runId: "run-1" }), { run }), "operations", "forbidden");
     rejected(apply(doc, agent(doc, [{ op: "setStage", stage: "finishing" }]), { run }), "operations", "forbidden");
     rejected(apply(doc, agent(doc, [{ op: "setScriptStatus", status: "approved" }]), { run }), "operations", "forbidden");
   });

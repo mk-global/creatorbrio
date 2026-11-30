@@ -34,6 +34,22 @@ A forged actor therefore fails loudly instead of being ignored.
 The server sets the change set's id, time, actor and run itself.
 Agents also cannot approve: the engine refuses person-only statuses and operations for any change set made with an agent token.
 
+### Automatic production
+
+Automatic production (#278) acts as the engine's `system` actor, which no HTTP credential can obtain: production-service is an in-process object, and the server sets `user` or `agent` on every change set it receives.
+Since #281 the engine holds `system` to less than a person and as much as an agent:
+
+- it must belong to its open run, and changes a scene that is approved, producing, realized or final only when its scope names that scene;
+- it may use only the operations in `SYSTEM_OPS` (`src/lib/video/production/changes/engine.ts`). It may never rename a production, remove media, comment, place or remove markers, approve the script or set a person-only scene status;
+- it alone records **automatic advances**. A `setStage` or `setSceneStatus` from `system` must carry `advance: { policy, evidence }`, and the engine stores it with the run and time, on the scene as `advance` or on the production as `stageAdvance`. An advance is never an approval, and a person's own status, stage or plan change removes it. A person's or agent's operation that carries `advance` is refused;
+- its scene transitions are `proposed` to `producing`, `producing` to `realized` or `blocked`, `blocked` to `producing`, and `realized` to `producing`; a scene is **held** while the person marked it with a person-only status, edited its realized clips by hand (they no longer digest to the realization's fingerprint), or put clips in it before anything realized it. `system` never records, replaces or clears a held scene's realization, never changes its status, and never edits, removes or replaces the scene or changes its clips; after every `system` change set the engine compares each held scene and its scene-relative clips with what they were, so only moving the whole scene unchanged in time, as a ripple does, passes. Clips count as the person's when no realization covers them, so automatic production fills and realizes a scene in one change set, and a service edit to realized clips without re-realizing makes the scene held too, which fails closed. The engine decides this from content (`heldBy` in `changes/engine.ts`), never from the stored `diverged` flag, so a hand edit or a person's decision is never regenerated over;
+- it moves the production's stage only forward, and never to `delivered` or `archived`, which stay the person's;
+- a change set that records a realization or an advance may carry only clip, track and media operations besides them, never plan content, and a stage advance travels alone.
+
+A realization's `fingerprint`, `materializedAtRevision` and `diverged` belong to the engine: `setSceneRealization` states only `clipIds`.
+The fingerprint is the digest of the scene's clips taken relative to the scene's earliest clip and without provenance, so moving a whole scene changes nothing.
+`diverged` is recomputed from content at every commit, and is true while the scene's clips differ from what was realized.
+
 ### What this does and does not protect against
 
 - **Protected:**

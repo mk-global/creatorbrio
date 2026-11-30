@@ -7,7 +7,7 @@
  * Tracks are listed bottom to top, which is the order the render plan draws
  * picture layers and graphics in.
  */
-import type { Production } from "@/types/production";
+import { PRODUCTION_SCHEMA_VERSION, type Production } from "@/types/production";
 
 /** The tracks of a new production, by role; the Studio places media and graphics on them. */
 export const STUDIO_TRACKS = {
@@ -29,7 +29,7 @@ export interface NewProductionInput {
 export function newEditProduction({ id, name, at }: NewProductionInput): Production {
   const format = { width: 1080, height: 1920, fps: 30, maxDurationMs: 90_000, platform: "instagram-reel" } as const;
   return {
-    schemaVersion: 2,
+    schemaVersion: PRODUCTION_SCHEMA_VERSION,
     id,
     name,
     brandId: "default",

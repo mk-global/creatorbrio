@@ -26,6 +26,8 @@ import {
   type Rec,
 } from "../primitives";
 import { LIMITS } from "../limits";
+import { ADVANCE_POLICY_PATTERN, MAX_ADVANCE_EVIDENCE } from "../shape-storyboard";
+import { pattern } from "../primitives";
 import { checkTarget, MAX_SCOPE_TARGETS } from "./targets";
 import type { ChangeIssue, ChangeIssueCode, ChangeSet, OpName } from "./types";
 
@@ -59,6 +61,21 @@ const entity = (serverOwned: readonly string[]): Check => (i, v, p) => {
   }
 };
 
+/** An automatic advance's policy and evidence; the engine adds the run and time. */
+const advanceC: Check = (i, v, p) => {
+  const a = shape(i, v, p, ["policy", "evidence"]);
+  if (!a) return;
+  pattern(i, a.policy, at(p, "policy"), ADVANCE_POLICY_PATTERN, "a policy name such as autopilot.realize@1");
+  array(i, a.evidence, at(p, "evidence"), MAX_ADVANCE_EVIDENCE)?.forEach((e, k) => sha256(i, e, at(at(p, "evidence"), k)));
+};
+
+/** A realization as an operation states it: the clips only; the engine sets the rest. */
+const realizationC: Check = (i, v, p) => {
+  if (v === null) return;
+  const r = shape(i, v, p, ["clipIds"]);
+  if (r) array(i, r.clipIds, at(p, "clipIds"), LIMITS.count.realizationClips)?.forEach((x, k) => id(i, x, at(at(p, "clipIds"), k)));
+};
+
 /** A patch: only the listed fields may appear. Their values are validated once applied. */
 const patch = (allowed: readonly string[]): Check => (i, v, p) => void shape(i, v, p, [], allowed);
 
@@ -89,12 +106,12 @@ export const SCENE_PATCH_FIELDS = [
   "slots",
 ] as const;
 
-const SCENE_OWNED = ["provenance", "status", "approvals", "comments", "realization"];
+const SCENE_OWNED = ["provenance", "status", "approvals", "comments", "realization", "advance"];
 
 /** Parameters of every operation: required and optional fields with their checks. */
 const OPS: Record<OpName, { required: Record<string, Check>; optional?: Record<string, Check> }> = {
   renameProduction: { required: { name: textC(LIMITS.text.name) } },
-  setStage: { required: { stage: enumC(PRODUCTION_STAGES) } },
+  setStage: { required: { stage: enumC(PRODUCTION_STAGES) }, optional: { advance: advanceC } },
   updateBrief: { required: { patch: patch(BRIEF_PATCH_FIELDS) } },
   addMedia: { required: { media: objectC } },
   relabelMedia: { required: { mediaId: mediaIdC, label: textC(LIMITS.text.label) } },
@@ -118,8 +135,8 @@ const OPS: Record<OpName, { required: Record<string, Check>; optional?: Record<s
   editScene: { required: { sceneId: idC, patch: patch(SCENE_PATCH_FIELDS) } },
   removeScene: { required: { sceneId: idC } },
   reorderScenes: { required: { sceneIds: idList } },
-  setSceneStatus: { required: { sceneId: idC, status: enumC(SCENE_STATUSES) } },
-  setSceneRealization: { required: { sceneId: idC, realization: objectOrNull } },
+  setSceneStatus: { required: { sceneId: idC, status: enumC(SCENE_STATUSES) }, optional: { advance: advanceC } },
+  setSceneRealization: { required: { sceneId: idC, realization: realizationC } },
   selectSlotAsset: { required: { sceneId: idC, slotId: idC, assetId: mediaOrNull } },
   setStoryStructure: { required: { structure: objectOrNull } },
   addTrack: { required: { track: objectC, index: frameC } },
