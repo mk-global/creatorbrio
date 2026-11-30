@@ -22,7 +22,7 @@ import { createReadStream } from "node:fs";
 import { AUTO_LABEL_PREFIX, heldBy, type ProductionOp } from "@/lib/video/production/changes";
 import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, framesFor, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, sceneCaption, writeBackground } from "./materialize";
 import { CHECK_POLICY, checkRender, checkScene, RENDER_VALIDATOR, SCENE_VALIDATOR, type RenderEvidence } from "./checks";
-import { changedInputs, clipSlice, digest, fingerprint, sceneSlice } from "./fingerprint";
+import { changedInputs, clipSlice, digest, fingerprint, productionSlice, sceneSlice } from "./fingerprint";
 import { remainingUsd, type Ledger } from "./ledger";
 import { OUTLINE_SCHEMA, OUTLINE_SYSTEM_PROMPT, outlineInput, outlineOps, parseOutline } from "./outline";
 import type { ModelRuntime } from "./runtime";
@@ -33,9 +33,6 @@ import type { Production, ProductionStage } from "@/types/production";
 import type { LoadedProduction } from "@/lib/video/production/store/store";
 
 /** Journal events after which nothing commits until the person continues. */
-export const HISTORY_EVENTS = new Set(["undo", "redo", "restore_label", "recover"]);
-/** Journal events that change no content, so they never decide whether a pass pauses. */
-const CONTENT_NEUTRAL_EVENTS = ["label", "unlabel", "begin_run", "resume_run"] as const;
 /** Model attempts allowed per step fingerprint, uncertain ones included. */
 export const MAX_ATTEMPTS = 3;
 /** Model calls are started only with at least this much budget left (and never below their role's whole per-call cap). */
@@ -214,19 +211,26 @@ export class Pass {
 
   /**
    * Pauses after a person's undo, redo, label restore or recovery since they
-   * last pressed Continue, until they edit forward. What decides is the newest
-   * event that changes content: naming a version or opening a run after a
-   * restore must not hide it. A journal too short to tell pauses too.
+   * last pressed Continue, until the production changes from what that
+   * command left. Content decides, not event kinds: naming a version, an agent
+   * run that changed nothing or was discarded, or any other route back to the
+   * same content keeps the pause. Each clean check moves the starting point
+   * forward, so the window stays within what the journal keeps; a journal that
+   * cannot tell, or cannot be read, pauses too.
    */
   private async checkHistory(): Promise<void> {
     const s = this.state;
     if (s.run && !ProductionService.isServiceRun(s.run.runId)) throw new Stop("idle", "an agent run is open; automatic production waits until it ends");
-    if (s.generation <= this.run.continuedAtGeneration) return;
-    const pause = () => new Stop("paused_for_history", "you undid, redid or restored a version; edit or press Continue to let automatic production go on");
+    const from = Math.max(this.run.continuedAtGeneration, this.run.historyCheckedThrough ?? 0);
+    if (s.generation <= from) return;
+    const pause = (why = "you undid, redid or restored a version; edit or press Continue to let automatic production go on") => new Stop("paused_for_history", why);
     if (s.history.redo.length > 0) throw pause();
-    const latest = await this.deps.service.latestEvent(this.productionId, this.run.continuedAtGeneration, CONTENT_NEUTRAL_EVENTS);
-    if (latest.status !== "ok") throw new Retry();
-    if (latest.kind === null ? !latest.complete : HISTORY_EVENTS.has(latest.kind)) throw pause();
+    const history = await this.deps.service.historySince(this.productionId, from);
+    if (history.status !== "ok") throw pause("the production's history could not be read, so automatic production paused; press Continue to go on");
+    // Content without server stamps, so a discard that brings the content back still counts as unchanged.
+    const unchanged = history.latest && digest(productionSlice(history.latest.left)) === digest(productionSlice(s.history.current));
+    if (history.latest ? unchanged : !history.complete) throw pause();
+    this.run.historyCheckedThrough = s.generation;
   }
 
   // -- committing ----------------------------------------------------------------

@@ -28,7 +28,6 @@ import type { RenderJobs } from "@/lib/video/render/jobs";
 import type { RenderJob } from "@/lib/video/render/render-record";
 import type { GeneratedOrigin, ImportResult, MediaRegistry } from "@/lib/video/media/registry";
 import { AUTO_LABEL_PREFIX, type ProductionOp, type ScopeTarget } from "@/lib/video/production/changes";
-import type { EventKind } from "@/lib/video/production/store/format";
 import type { LoadResult, MutationResult, ProductionStore } from "@/lib/video/production/store/store";
 import type { Production } from "@/types/production";
 
@@ -62,9 +61,9 @@ export class ProductionService {
     return this.#store.load(productionId);
   }
 
-  /** The newest content-bearing journal event after a generation (read-only). */
-  latestEvent(productionId: string, afterGeneration: number, ignore: readonly EventKind[]) {
-    return this.#store.latestEvent(productionId, afterGeneration, ignore);
+  /** The newest history command after a generation and whether content moved since (read-only). */
+  historySince(productionId: string, afterGeneration: number) {
+    return this.#store.historySince(productionId, afterGeneration);
   }
 
   newRunId(): string {

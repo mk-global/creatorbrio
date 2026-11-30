@@ -90,6 +90,11 @@ The one exception is production-service's own runs (ids `svc-…`, [video-autopi
 An agent's interrupted run is always the person's decision.
 If the original owner tries to continue after someone else ended its run, the engine answers `no_open_run`.
 
+## History for automatic production
+
+`historySince(productionId, afterGeneration)` is a read-only query for automatic production ([video-autopilot.md](video-autopilot.md)): it returns the newest history command (undo, redo, label restore, recovery) after a generation with the document it left, and whether the journal still reaches back that far, since only the newest records are retained.
+It changes nothing and takes no lock.
+
 ## Disk use
 
 Every 16 generations the store deletes journal records outside the newest 64.

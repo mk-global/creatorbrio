@@ -57,6 +57,9 @@ import {
   type ProductionHistory,
 } from "../changes";
 import { ownerAlive } from "../../process-owner";
+
+/** Journal events that are a person's history command rather than an edit. */
+export const HISTORY_EVENT_KINDS: readonly EventKind[] = ["undo", "redo", "restore_label", "recover"];
 import { ID_PATTERN } from "../primitives";
 import { errorCode, nodeFs, type StoreFs } from "./fs";
 import {
@@ -280,25 +283,28 @@ export class ProductionStore {
   }
 
   /**
-   * The newest journal event after `afterGeneration` whose kind is not in
-   * `ignore`, or null when every later event is ignored. Read-only. The store
-   * keeps only its newest records, so `complete` says whether the journal still
-   * reaches back to `afterGeneration`; a null kind from an incomplete journal
-   * means "not known".
+   * The newest history command (undo, redo, label restore, recovery) after
+   * `afterGeneration`, with the document it left; read-only. Comparing that
+   * document's content with the current one says whether anything changed the
+   * production since, whatever events came between. The store keeps only its
+   * newest records, so `complete` says whether the journal still reaches back
+   * to `afterGeneration`.
    */
-  async latestEvent(
+  async historySince(
     productionId: string,
-    afterGeneration: number,
-    ignore: readonly EventKind[]
-  ): Promise<{ status: "ok"; kind: EventKind | null; complete: boolean } | StoreFailure> {
+    afterGeneration: number
+  ): Promise<{ status: "ok"; latest: { generation: number; kind: EventKind; left: Production } | null; complete: boolean } | StoreFailure> {
     return this.guard(productionId, async () => {
       const all = await this.generations(productionId);
       const complete = all.length > 0 && all[0] <= afterGeneration + 1;
       for (const generation of all.filter((g) => g > afterGeneration).reverse()) {
-        const { kind } = (await this.readRecord(productionId, generation)).event;
-        if (!ignore.includes(kind)) return { status: "ok" as const, kind, complete };
+        const record = await this.readRecord(productionId, generation);
+        if (HISTORY_EVENT_KINDS.includes(record.event.kind)) {
+          const left = await this.document(productionId, record.current, generation);
+          return { status: "ok" as const, latest: { generation, kind: record.event.kind, left }, complete };
+        }
       }
-      return { status: "ok" as const, kind: null, complete };
+      return { status: "ok" as const, latest: null, complete };
     });
   }
 

@@ -92,7 +92,12 @@ export class AutopilotController {
   private readonly brand: (brandId: string) => Promise<BrandFacts | null>;
   private readonly routes: NonNullable<ControllerOptions["routes"]>;
 
-  constructor(private readonly options: ControllerOptions) {
+  // Only what the controller needs, in true private fields: it never keeps the
+  // store itself, so the store's history commands are not reachable through it.
+  readonly #tuning: Pick<ControllerOptions, "debounceMs" | "pollMs" | "checkRender">;
+
+  constructor(options: ControllerOptions) {
+    this.#tuning = { debounceMs: options.debounceMs, pollMs: options.pollMs, checkRender: options.checkRender };
     this.now = options.now ?? (() => new Date().toISOString());
     this.service = new ProductionService(options.store, options.media, options.renders, this.now);
     this.brand =
@@ -151,7 +156,7 @@ export class AutopilotController {
       const run = await this.ledger(productionId).readRun();
       if (!run || !LISTENING.has(run.state)) return;
       if (run.state === "running" && this.entries.get(productionId)?.running == null) return; // interrupted: waits for Resume
-      this.schedule(productionId, "edit", this.options.debounceMs ?? NOTIFY_DEBOUNCE_MS);
+      this.schedule(productionId, "edit", this.#tuning.debounceMs ?? NOTIFY_DEBOUNCE_MS);
     })().catch((error) => log("notify_failed", { productionId, name: (error as Error)?.name }));
   }
 
@@ -252,7 +257,7 @@ export class AutopilotController {
         const brandId = loaded.status === "ok" ? loaded.state.history.current.brandId : "default";
         const brand = (await this.brand(brandId)) ?? { name: "Brand", colors: null };
         const pass = new Pass(
-          { service: this.service, ledger, runtime: new ModelRuntime(routes.routes), brand, signal, now: this.now, log, pollMs: this.options.pollMs, checkRender: this.options.checkRender },
+          { service: this.service, ledger, runtime: new ModelRuntime(routes.routes), brand, signal, now: this.now, log, pollMs: this.#tuning.pollMs, checkRender: this.#tuning.checkRender },
           run,
           productionId,
           attempt === 0 ? e.trigger : "retry"

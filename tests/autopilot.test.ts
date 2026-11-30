@@ -60,6 +60,7 @@ const dir = process.env.FAKE_CLAUDE_DIR;
 const n = (fs.existsSync(path.join(dir, "calls")) ? Number(fs.readFileSync(path.join(dir, "calls"), "utf8")) : 0) + 1;
 fs.writeFileSync(path.join(dir, "calls"), String(n));
 fs.writeFileSync(path.join(dir, "argv.json"), JSON.stringify(process.argv.slice(2)));
+fs.writeFileSync(path.join(dir, "env.json"), JSON.stringify(Object.keys(process.env).filter((k) => /^(ANTHROPIC_|CLAUDE_CODE_EFFORT|MAX_THINKING)/.test(k))));
 let input = "";
 process.stdin.on("data", (c) => (input += c));
 process.stdin.on("end", () => {
@@ -229,6 +230,19 @@ describe("incremental reconciliation", () => {
     expect((await c.status(ID))!.run.state).toBe("idle");
     return c;
   }
+
+  it("runs the model without a person's model, alias, effort or thinking overrides", { timeout: 60_000 }, async () => {
+    const names = ["ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "CLAUDE_CODE_EFFORT_LEVEL", "MAX_THINKING_TOKENS"];
+    const saved = names.map((n) => [n, process.env[n]] as const);
+    for (const n of names) process.env[n] = "personal-setting";
+    try {
+      await produced();
+    } finally {
+      for (const [n, v] of saved) if (v === undefined) delete process.env[n]; else process.env[n] = v;
+    }
+    const seen = JSON.parse(await readFile(path.join(fakeDir, "env.json"), "utf-8")) as string[];
+    for (const n of names) expect(seen).not.toContain(n);
+  });
 
   it("re-runs only one scene's work after a person changes its title, and reuses every other piece of evidence", { timeout: 60_000 }, async () => {
     const c = await produced();
@@ -649,6 +663,31 @@ describe("decisions, history and evidence a pass must respect", () => {
     expect((await current()).history.current.storyboard ?? null).toBeNull();
   });
 
+  it("stays paused after a restore that an agent run then left unchanged, kept empty or discarded", { timeout: 60_000 }, async () => {
+    await create();
+    expect((await store.label(ID, "Start")).status).toBe("applied");
+    const c = controller();
+    await c.start(ID);
+    await c.idle(ID);
+    const now = await current();
+    expect((await store.restoreLabel(ID, "Start", { changeSetId: "cs-restore", at: AT }, { expectedGeneration: now.generation })).status).toBe("applied");
+    // An agent run that changed nothing, kept.
+    expect((await store.beginRun(ID, { runId: "agent-empty" })).status).toBe("applied");
+    expect((await store.endRun(ID, { runId: "agent-empty", decision: "keep", changeSetId: "keep-empty", at: AT })).status).toBe("applied");
+    expect((await reconcile(c)).run.state).toBe("paused_for_history");
+    // An agent run whose change was discarded.
+    expect((await store.beginRun(ID, { runId: "agent-discarded" })).status).toBe("applied");
+    const d = await doc();
+    expect((await store.apply(ID, { id: "cs-agent-x", baseRevision: d.revision, at: AT, by: "agent", runId: "agent-discarded", summary: "Agent edit", ops: [{ op: "renameProduction", name: "Something else" }] })).status).toBe("applied");
+    expect((await store.endRun(ID, { runId: "agent-discarded", decision: "discard", changeSetId: "discard-x", at: AT })).status).toBe("applied");
+    expect((await reconcile(c)).run.state).toBe("paused_for_history");
+    expect((await current()).history.current.storyboard ?? null).toBeNull();
+    // A forward edit by the person lets it go on.
+    await personEdit([{ op: "renameProduction", name: "Sleep better" }], "Rename");
+    expect((await reconcile(c)).run.state).toBe("idle");
+    expect((await doc()).storyboard).not.toBeNull();
+  });
+
   it("counts an unknown outcome even when the server stops again while recovering it", { timeout: 60_000 }, async () => {
     await create();
     const first = controller();
@@ -657,18 +696,30 @@ describe("decisions, history and evidence a pass must respect", () => {
     const ledger = new Ledger(path.join(workdir, "video"), ID, "test");
     const attemptId = "att-00000000-0000-4000-8000-00000000beef";
     await ledger.writeAttempt({ attemptId, fingerprint: "e".repeat(64), role: "director.outline", model: "opus", effort: "medium", capUsd: 0.5, status: "reserved", costUsd: null, startedAt: AT, endedAt: null });
-    // The server stops right after recovery marks the attempt uncertain.
+    // The server stops right after recovery marks the attempt uncertain: nothing is written after that.
     const write = Ledger.prototype.writeAttempt;
+    const writeRun = Ledger.prototype.writeRun;
+    let stopped = false;
     Ledger.prototype.writeAttempt = async function (this: InstanceType<typeof Ledger>, attempt: Parameters<typeof write>[0]) {
+      if (stopped) throw new Error("the server stopped");
       await write.call(this, attempt);
-      if (attempt.attemptId === attemptId && attempt.status === "uncertain") throw new Error("the server stopped");
+      if (attempt.attemptId === attemptId && attempt.status === "uncertain") {
+        stopped = true;
+        throw new Error("the server stopped");
+      }
+    };
+    Ledger.prototype.writeRun = async function (this: InstanceType<typeof Ledger>, run: Parameters<typeof writeRun>[0]) {
+      if (stopped) throw new Error("the server stopped");
+      return writeRun.call(this, run);
     };
     try {
       const crashed = controller();
-      await crashed.resume(ID);
-      await crashed.idle(ID);
+      // A stopped server writes nothing more, so its own failure handling throws too.
+      await crashed.resume(ID).catch(() => undefined);
+      await crashed.idle(ID).catch(() => undefined);
     } finally {
       Ledger.prototype.writeAttempt = write;
+      Ledger.prototype.writeRun = writeRun;
     }
     const restarted = controller();
     await restarted.resume(ID);
@@ -739,12 +790,15 @@ describe.skipIf(FFMPEG_MISSING)(`the ffprobe stand-in${FFMPEG_MISSING ? ` (skipp
 describe("authority", () => {
   it("gives production-service exactly its own members, and none of the store's history commands", () => {
     const members = Object.getOwnPropertyNames(ProductionService.prototype).filter((m) => m !== "constructor").sort();
-    expect(members).toEqual(["apply", "beginRun", "cancelRender", "generatedDir", "keepInterruptedRun", "keepRun", "label", "latestEvent", "load", "newRunId", "preview", "readRender", "registerGenerated", "removeOwnLabels", "renderFile", "requestRender", "storeRoot"]);
+    expect(members).toEqual(["apply", "beginRun", "cancelRender", "generatedDir", "historySince", "keepInterruptedRun", "keepRun", "label", "load", "newRunId", "preview", "readRender", "registerGenerated", "removeOwnLabels", "renderFile", "requestRender", "storeRoot"]);
     for (const forbidden of ["undo", "redo", "restoreLabel", "recover", "removeLabels", "endRun", "resolveInterruptedRun", "create"]) expect(members).not.toContain(forbidden);
     // Nor through a field at runtime: the store it holds is a true private field.
     const svc = new ProductionService(store, media, renders);
     expect(Object.keys(svc)).toEqual([]);
     expect((svc as unknown as Record<string, unknown>).store).toBeUndefined();
+    // Nor through the controller: it holds no reference to the store.
+    const c = controller();
+    for (const value of Object.values(c as unknown as Record<string, unknown>)) expect(value).not.toBe(store);
   });
 
   it("keeps an interrupted service run only once its owner is gone, and only its own", async () => {

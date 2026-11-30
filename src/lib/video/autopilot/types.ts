@@ -41,6 +41,8 @@ export interface RunRecord {
   budget: Budget;
   /** The store generation at which the person last pressed Continue after a history command. */
   continuedAtGeneration: number;
+  /** The generation through which the history has been checked and found not to need a pause; later checks start here. */
+  historyCheckedThrough?: number;
   /** Reconcile passes run so far; reports are numbered by it. */
   passes: number;
   /** The service run currently committing, if any, so a restart can recognise it. */

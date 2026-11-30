@@ -769,3 +769,32 @@ describe("named versions are bounded on write and automatic ones can be pruned (
     expect(sources.filter((s) => s.includes("removeLabels"))).toEqual([]);
   });
 });
+
+describe("the newest history command, for automatic production (#283)", () => {
+  it("finds the newest undo, redo, restore or recovery after a generation, with the document it left", async () => {
+    const store = open();
+    ok(await store.create(hybridProduction()));
+    ok(await store.label("prod-hybrid", "start"));
+    ok(await store.apply("prod-hybrid", rename(9, "One")));
+    const afterEdit = (await loaded(store, "prod-hybrid")).generation;
+    const none = await store.historySince("prod-hybrid", 0);
+    expect(none).toMatchObject({ status: "ok", latest: null, complete: true });
+
+    ok(await store.restoreLabel("prod-hybrid", "start", { changeSetId: "cs-restore", at: at() }));
+    ok(await store.label("prod-hybrid", "named-after"));
+    const found = await store.historySince("prod-hybrid", afterEdit);
+    if (found.status !== "ok") throw new Error(found.status);
+    expect(found.latest).toMatchObject({ kind: "restore_label", generation: afterEdit + 1 });
+    expect(found.latest!.left.name).toBe(hybridProduction().name);
+    // Nothing after the generation that holds it.
+    expect(await store.historySince("prod-hybrid", afterEdit + 1)).toMatchObject({ status: "ok", latest: null });
+  });
+
+  it("says when the journal no longer reaches back far enough, and reports an unknown production", async () => {
+    const store = open({ gc: { interval: 2, journalRetain: 3, graceMs: 0 } });
+    ok(await store.create(hybridProduction()));
+    for (let i = 0; i < 6; i++) ok(await store.apply("prod-hybrid", rename(9 + i, `Name ${i}`)));
+    expect(await store.historySince("prod-hybrid", 1)).toMatchObject({ status: "ok", latest: null, complete: false });
+    expect(await store.historySince("prod-missing", 0)).toMatchObject({ status: "not_found" });
+  });
+});
