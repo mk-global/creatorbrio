@@ -15,14 +15,13 @@
  *   refused only while a short commit section holds the production.
  * - Nothing commits after a person's undo, redo, label restore or recovery
  *   until they continue (a forward edit, or Continue).
- *
- * Parts one to three (#297, #298, #299): everything up to the scenes'
- * realization, their layout and checks; the render and its check arrive in
- * the part that follows, and nothing in the app starts a pass yet.
  */
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+
 import { AUTO_LABEL_PREFIX, heldBy, type ProductionOp } from "@/lib/video/production/changes";
-import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, sceneCaption, writeBackground } from "./materialize";
-import { CHECK_POLICY, checkScene, SCENE_VALIDATOR, type RenderEvidence } from "./checks";
+import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, framesFor, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, sceneCaption, writeBackground } from "./materialize";
+import { CHECK_POLICY, checkRender, checkScene, RENDER_VALIDATOR, SCENE_VALIDATOR, type RenderEvidence } from "./checks";
 import { changedInputs, clipSlice, digest, fingerprint, productionSlice, sceneSlice } from "./fingerprint";
 import { remainingUsd, type Ledger } from "./ledger";
 import { OUTLINE_SCHEMA, OUTLINE_SYSTEM_PROMPT, outlineInput, outlineOps, parseOutline } from "./outline";
@@ -40,6 +39,7 @@ export const MIN_CALL_USD = 0.02;
 /** Automatic labels kept; older ones the service created are removed. */
 export const AUTO_LABELS_RETAINED = 10;
 const OUTLINE_PROMPT_VERSION = 1;
+const RENDER_POLL_MS = 500;
 
 export interface PassDeps {
   service: ProductionService;
@@ -105,6 +105,7 @@ export class Pass {
       await this.background();
       await this.realize();
       await this.verifyScenes();
+      await this.renderAndCheck();
       await this.setState("idle", null);
     } catch (error) {
       if (error instanceof Stop) await this.setState(error.state, error.reason);
@@ -533,6 +534,95 @@ export class Pass {
       this.report("check-scene", scene.id, "ran", "scene or check changed", started);
     }
   }
+
+  private async renderAndCheck(): Promise<void> {
+    const scenes = this.doc.storyboard?.scenes ?? [];
+    if (scenes.length === 0 || !scenes.every((s) => s.realization)) return;
+    const started = Date.now();
+    const compiled = await this.deps.service.preview(this.doc);
+    if (!compiled.ok) {
+      this.findings.push({ code: "cannot_export", severity: "material", message: `this revision cannot be exported: ${[...new Set(compiled.issues.map((i) => i.code))].join(", ")}` });
+      this.report("render", this.productionId, "skipped", "cannot be exported", started);
+      return;
+    }
+    const profile = profileFor(this.doc.format);
+    // The plan names the revision it was compiled from, a server stamp: the picture is the plan without it.
+    const picture = { ...compiled.plan, revision: undefined };
+    const fp = fingerprint({ kind: "render", unit: this.productionId, inputs: { plan: picture, profile: { id: profile.id, version: profile.version } } });
+    let record = await this.deps.ledger.readStep(fp.fingerprint);
+    let video: { renderId: string; sha256: string; path: string } | null = null;
+    if (record?.status === "succeeded") video = await this.renderOutput(record.outputs.renderId);
+    if (video && video.sha256 === record!.outputs.video) {
+      this.report("render", this.productionId, "reused", "the plan is unchanged and its video is still there", started);
+    } else {
+      this.checkAbort();
+      const { job } = await this.deps.service.requestRender(this.doc);
+      const done = await this.waitForRender(job.renderId);
+      if (done.state !== "succeeded") {
+        this.findings.push({ code: "render_failed", severity: "material", message: "the render did not succeed" });
+        this.report("render", this.productionId, "failed", done.state, started);
+        throw new Stop("failed", "the render did not succeed; Resume tries again");
+      }
+      video = await this.renderOutput(job.renderId);
+      if (!video) throw new Stop("failed", "the render's files cannot be read");
+      record = this.record("render", this.productionId, fp, { outputs: { renderId: job.renderId, video: video.sha256 } });
+      await this.deps.ledger.writeStep(record);
+      this.report("render", this.productionId, "ran", "the plan changed or no video yet", started);
+    }
+
+    const checkStarted = Date.now();
+    const checkFp = fingerprint({ kind: "check-render", unit: this.productionId, inputs: { validator: RENDER_VALIDATOR, policy: CHECK_POLICY, video: video.sha256, plan: digest(picture), profile: { id: profile.id, version: profile.version } } });
+    const checked = await this.deps.ledger.readStep(checkFp.fingerprint);
+    let findings: Finding[];
+    if (checked?.status === "succeeded") {
+      findings = checked.findings;
+      this.report("check-render", this.productionId, "reused", "the video is unchanged", checkStarted);
+    } else {
+      const job = await this.deps.service.readRender(this.productionId, video.renderId);
+      let at = 0;
+      const sceneFrames = scenes.map((s) => {
+        const length = framesFor(this.doc, s.durationTargetMs.max);
+        const frame = at + Math.floor(length / 2);
+        at += length;
+        return { sceneId: s.id, frame };
+      });
+      findings = await (this.deps.checkRender ?? checkRender)({ state: job?.state ?? "missing", verificationOk: !!job?.verification?.ok, videoPath: video.path, canvas: compiled.plan.canvas, durationFrames: compiled.plan.durationFrames, sceneFrames });
+      // A check the environment prevented (no FFmpeg, a timeout) is not evidence about the video: it runs again next pass.
+      const environmental = findings.some((f) => ENVIRONMENT_FINDINGS.has(f.code));
+      await this.deps.ledger.writeStep(this.record("check-render", this.productionId, checkFp, { findings, ...(environmental ? { status: "failed" as const, failure: "the check could not run here" } : {}) }));
+      this.report("check-render", this.productionId, environmental ? "failed" : "ran", environmental ? "the check could not run; it runs again on the next pass" : "a new video", checkStarted);
+    }
+    this.findings.push(...findings);
+    if (!findings.some((f) => f.severity === "material")) await this.advanceStage("review", [fp.fingerprint, checkFp.fingerprint]);
+  }
+
+  /** The render's video and the SHA-256 of its actual bytes, or null when it is not there to reuse. */
+  private async renderOutput(renderId: string | undefined): Promise<{ renderId: string; sha256: string; path: string } | null> {
+    if (!renderId) return null;
+    const job = await this.deps.service.readRender(this.productionId, renderId);
+    if (job?.state !== "succeeded") return null;
+    const file = this.deps.service.renderFile(this.productionId, renderId, "video.mp4");
+    try {
+      const hash = createHash("sha256");
+      for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
+      return { renderId, sha256: hash.digest("hex"), path: file };
+    } catch {
+      return null;
+    }
+  }
+
+  private async waitForRender(renderId: string): Promise<{ state: string }> {
+    for (;;) {
+      const job = await this.deps.service.readRender(this.productionId, renderId);
+      if (!job) return { state: "missing" };
+      if (job.state === "succeeded" || job.state === "failed" || job.state === "cancelled") return job;
+      if (this.deps.signal.aborted) {
+        await this.deps.service.cancelRender(this.productionId, renderId);
+        throw new Stop("stopped", null);
+      }
+      await new Promise((r) => setTimeout(r, this.deps.pollMs ?? RENDER_POLL_MS));
+    }
+  }
 }
 
 /**
@@ -554,6 +644,9 @@ function provisional(doc: Production, ops: ProductionOp[]): Production {
   }
   return { ...doc, timeline: { ...doc.timeline, tracks: tracks as Production["timeline"]["tracks"] } };
 }
+
+/** Render-check findings that say the check could not run, not that the video is wrong. */
+const ENVIRONMENT_FINDINGS: ReadonlySet<string> = new Set(["tools_missing", "unreadable_video"]);
 
 /** A scene's clips with their starts relative to the scene's first frame. */
 function relativeClips(doc: Production, sceneId: string): Array<{ track: string; clip: Record<string, unknown> }> {
