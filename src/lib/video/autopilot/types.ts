@@ -4,7 +4,7 @@
  *
  * A production has at most one run record (`autopilot/run.json`). Steps are
  * recorded once per fingerprint (`autopilot/steps/<fingerprint>.json`), and a
- * succeeded step is never rewritten; model attempts are recorded once per
+ * succeeded step is never replaced by unfinished evidence; model attempts are recorded once per
  * attempt (`autopilot/attempts/<id>.json`), reserved before the call.
  */
 

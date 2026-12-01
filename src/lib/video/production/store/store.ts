@@ -300,19 +300,30 @@ export class ProductionStore {
     | StoreFailure
   > {
     return this.guard(productionId, async () => {
-      const all = await this.generations(productionId);
-      let latest: { generation: number; kind: EventKind; left: Production } | null = null;
-      for (const generation of all.filter((g) => g > afterGeneration).reverse()) {
-        const record = await this.readRecord(productionId, generation);
-        if (HISTORY_EVENT_KINDS.includes(record.event.kind)) {
-          latest = { generation, kind: record.event.kind, left: await this.document(productionId, record.current, generation) };
-          break;
+      // Reads take no lock, so a commit may delete old records or documents between the listing and a read: list again.
+      for (let attempt = 0; ; attempt++) {
+        const all = await this.generations(productionId);
+        if (all.length === 0) throw new Abort({ status: "not_found", productionId, message: "no production with this id" });
+        try {
+          let latest: { generation: number; kind: EventKind; left: Production } | null = null;
+          for (const generation of all.filter((g) => g > afterGeneration).reverse()) {
+            const record = await this.readRecord(productionId, generation);
+            if (HISTORY_EVENT_KINDS.includes(record.event.kind)) {
+              latest = { generation, kind: record.event.kind, left: await this.document(productionId, record.current, generation) };
+              break;
+            }
+          }
+          if (all[0] <= afterGeneration + 1) return { status: "ok" as const, latest, complete: true as const };
+          // The journal no longer reaches back: the oldest record it keeps lets a caller see whether anything changed since.
+          const first = await this.readRecord(productionId, all[0]);
+          return { status: "ok" as const, latest, complete: false as const, oldest: await this.document(productionId, first.current, all[0]) };
+        } catch (error) {
+          // A record or document that pruning removed shows as missing; only a journal that moved on is worth reading again.
+          if (!(error instanceof Abort) || attempt >= 4) throw error;
+          const again = await this.generations(productionId);
+          if (again[0] === all[0]) throw error;
         }
       }
-      if (all.length > 0 && all[0] <= afterGeneration + 1) return { status: "ok" as const, latest, complete: true as const };
-      // The journal no longer reaches back: the oldest record it keeps lets a caller see whether anything changed since.
-      const first = await this.readRecord(productionId, all[0]);
-      return { status: "ok" as const, latest, complete: false as const, oldest: await this.document(productionId, first.current, all[0]) };
     });
   }
 
