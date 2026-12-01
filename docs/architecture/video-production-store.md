@@ -86,6 +86,8 @@ An open run records its owner: the store instance that began it, with the proces
 Another store instance, for example after a restart, reports `recoveryRequired`, including whether the owning process is still alive on this host.
 It refuses every change with `recovery_required` until a person calls `resolveInterruptedRun` with `keep`, `discard` or `resume`.
 A run is therefore never kept, discarded or continued automatically, and its edits stay marked as part of an unfinished run.
+The one exception is production-service's own runs (ids `svc-…`, #283): when the person resumes automatic production, the service keeps a run of its own that a stopped process left open, because each change set in it was a complete step; it is refused while that process still lives.
+An agent's interrupted run is always the person's decision.
 If the original owner tries to continue after someone else ended its run, the engine answers `no_open_run`.
 
 ## History for automatic production
