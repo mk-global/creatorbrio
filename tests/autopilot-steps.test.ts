@@ -265,6 +265,10 @@ describe("checks", () => {
     expect(await evidence(video("black", `color=c=black:${size}`))).toEqual(["black_frame"]);
     // Dark, but with bright detail: a dark brand with white text is not black.
     expect(await evidence(video("dark-text", `color=c=black:${size},drawbox=x=140:y=80:w=40:h=12:color=white:t=fill`))).toEqual([]);
+    // Nearly black is black: a stray bright pixel, a tiny mark or faint noise does not make a frame visible.
+    for (const [name, filter] of [["one-pixel", "drawbox=x=10:y=10:w=1:h=1:color=white:t=fill"], ["tiny-mark", "drawbox=x=10:y=10:w=4:h=4:color=white:t=fill"], ["noise", "noise=alls=12:allf=t"]]) {
+      expect(await evidence(video(name, `color=c=black:${size},${filter}`)), name).toEqual(["black_frame"]);
+    }
     const good = video("good", `color=c=0x224466:${size}`);
     expect(await evidence(good, { canvas: { width: 1920, height: 1080, fps: 30 } })).toEqual(["wrong_canvas"]);
     // Planned for ten seconds: the duration is wrong, and the frame at nine seconds is not there; each said once.

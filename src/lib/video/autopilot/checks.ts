@@ -5,8 +5,9 @@
  * - `check-scene` reads one scene and the clips it owns.
  * - `check-render` reads the rendered file itself: the render job's own
  *   profile verification, the canvas and duration ffprobe reports, and one
- *   frame from the middle of each scene, which must not be black (dark with
- *   no bright detail: a dark brand background with white text is not black).
+ *   frame from the middle of each scene, which must not be black (dark, with
+ *   almost no bright pixels: a dark brand background with white text is not
+ *   black, and a stray bright pixel or faint noise does not make black visible).
  *
  * Each names its validator and version and the policy version; both are part
  * of its fingerprint, so changing a check invalidates exactly the evidence it
@@ -31,8 +32,9 @@ export const RENDER_VALIDATOR = { id: "autopilot.check-render", version: 1 } as 
 export const CHECK_POLICY = "autopilot.checks@1";
 /** A sampled frame counts as black when its mean luminance (0 to 255) is below this... */
 export const BLACK_FRAME_LUMA = 6;
-/** ...and no pixel is brighter than this, so dark frames with visible text are not black. */
-export const BLACK_FRAME_PEAK = 48;
+/** ...and fewer than this share of its pixels are brighter than `BRIGHT_LUMA`: text covers far more. */
+export const BLACK_FRAME_BRIGHT_SHARE = 0.001;
+const BRIGHT_LUMA = 48;
 
 export function checkScene(doc: Production, scene: Scene): Finding[] {
   const findings: Finding[] = [];
@@ -102,25 +104,30 @@ async function probe(evidence: RenderEvidence, ffprobe: string, ffmpeg: string, 
   if (!Number.isFinite(seconds) || Math.abs(seconds - expected) > 2 / evidence.canvas.fps + 0.05) f("wrong_duration", "the video's duration does not match the plan");
   for (const { sceneId, frame } of evidence.sceneFrames) {
     // Each scene's frame on its own: one that cannot be taken never hides the others.
-    let luma: { mean: number; peak: number };
+    let luma: { mean: number; brightShare: number };
     try {
       luma = await frameLuma(ffmpeg, evidence.videoPath, (frame / evidence.canvas.fps).toFixed(3));
     } catch {
       f("frame_unavailable", "the frame in the middle of this scene could not be taken from the video", sceneId);
       continue;
     }
-    if (luma.mean < BLACK_FRAME_LUMA && luma.peak <= BLACK_FRAME_PEAK) f("black_frame", "the frame in the middle of this scene is black", sceneId);
+    if (luma.mean < BLACK_FRAME_LUMA && luma.brightShare < BLACK_FRAME_BRIGHT_SHARE) f("black_frame", "the frame in the middle of this scene is black", sceneId);
   }
 }
 
-async function frameLuma(ffmpeg: string, videoPath: string, at: string): Promise<{ mean: number; peak: number }> {
+async function frameLuma(ffmpeg: string, videoPath: string, at: string): Promise<{ mean: number; brightShare: number }> {
   const { stdout: png } = await run(ffmpeg, ["-nostdin", "-v", "error", "-ss", at, "-i", `file:${videoPath}`, "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1"], {
     encoding: "buffer",
     maxBuffer: 1 << 26,
     timeout: 60_000,
   });
-  const stats = await sharp(png as unknown as Buffer).greyscale().stats();
-  const channel = stats.channels[0];
-  if (!channel) throw new Error("no frame");
-  return { mean: channel.mean, peak: channel.max };
+  const { data, info } = await sharp(png as unknown as Buffer).greyscale().raw().toBuffer({ resolveWithObject: true });
+  if (info.channels !== 1 || data.length === 0) throw new Error("no frame");
+  let sum = 0;
+  let bright = 0;
+  for (const value of data) {
+    sum += value;
+    if (value > BRIGHT_LUMA) bright++;
+  }
+  return { mean: sum / data.length, brightShare: bright / data.length };
 }
