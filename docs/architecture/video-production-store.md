@@ -91,7 +91,8 @@ If the original owner tries to continue after someone else ended its run, the en
 ## History for automatic production
 
 `historySince(productionId, afterGeneration)` is a read-only query for automatic production (#283): it returns the newest history command (undo, redo, label restore, recovery) after a generation with the document it left, and whether the journal still reaches back that far, since only the newest records are retained.
-It changes nothing and takes no lock.
+It changes nothing and takes no lock, so a commit may delete an old record while it reads: it then lists the journal again, a bounded number of times.
+A production folder whose journal holds no record is reported as not found.
 
 ## Disk use
 
