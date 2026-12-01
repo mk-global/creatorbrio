@@ -17,6 +17,11 @@ data/video/<productionId>/
   autopilot/                  automatic production's run record and step ledger (#283); never collected
 ```
 
+Automatic production's folder holds its run record, step records, model attempts and reports, and its lease under `autopilot/lease/`.
+The lease is a sequence of numbered records, each created whole and exclusively, and the highest is current: a process takes a free lease, or one whose owner process is gone, by creating the next number, and releases it by recording the release as the next number, so nothing is deleted to take it and two processes never both hold it.
+A lease owned under another host name is never taken, and neither is one whose owner was recorded without a process start time while its process id is in use again.
+If either keeps a production's automatic run from starting, stop the server, delete that production's `autopilot/lease/` folder and start it again.
+
 A journal record is the complete persisted state of one production: the current document, the undo and redo steps, the named versions and the open run.
 It refers to every document by hash, so a record is small, and a document shared by many records is stored once.
 Records carry `format` and `formatVersion` (2); documents carry the Production `schemaVersion` (3 since #281, which added automatic-advance records; version 2 documents are migrated unchanged in memory when read).

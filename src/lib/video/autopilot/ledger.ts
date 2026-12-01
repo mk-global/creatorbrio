@@ -14,7 +14,7 @@
  * HTTP; only the controller reads and writes it.
  */
 import { randomUUID } from "node:crypto";
-import { link, mkdir, readdir, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
+import { link, mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Mutex } from "async-mutex";
 
@@ -51,6 +51,8 @@ interface LeaseOwner extends ProcessOwner {
 type LeaseRecord = LeaseOwner | { released: true; instance: string };
 
 const LEASE_FILE = /^(\d{10})\.json$/;
+/** A temporary lease file older than this was left by a process that died while writing it. */
+const STALE_TMP_MS = 60_000;
 const leaseFile = (n: number) => `${String(n).padStart(10, "0")}.json`;
 
 /**
@@ -60,8 +62,8 @@ const leaseFile = (n: number) => `${String(n).padStart(10, "0")}.json`;
  */
 async function createExclusive(file: string, record: LeaseRecord): Promise<boolean> {
   const tmp = `${file}.${randomUUID()}.tmp`;
-  await writeFile(tmp, JSON.stringify(record), { mode: 0o600 });
   try {
+    await writeFile(tmp, JSON.stringify(record), { mode: 0o600 });
     await link(tmp, file);
     return true;
   } catch (error) {
@@ -99,10 +101,10 @@ export function newBudget(capUsd: number): Budget {
   return { capUsd, spentUsd: 0, uncertainUsd: 0, narrationCharacters: 0, otherPaidUsd: 0 };
 }
 
-/** What is left of the cap after completed and uncertain spend; nothing when any amount is not a finite number. */
+/** What is left of the cap after completed and uncertain spend; nothing when any amount is negative or not a finite number. */
 export function remainingUsd(budget: Budget): number {
   const amounts = [budget.capUsd, budget.spentUsd, budget.uncertainUsd, budget.otherPaidUsd];
-  if (!amounts.every((n) => typeof n === "number" && Number.isFinite(n))) return 0;
+  if (!amounts.every((n) => typeof n === "number" && Number.isFinite(n) && n >= 0)) return 0;
   return Math.max(0, budget.capUsd - budget.spentUsd - budget.uncertainUsd - budget.otherPaidUsd);
 }
 
@@ -193,6 +195,7 @@ export class Ledger {
       }
       // Older numbers can no longer be current; leaving them would only grow the folder.
       await Promise.all(numbers.filter((m) => m < n).map((m) => rm(path.join(dir, leaseFile(m)), { force: true })));
+      await this.sweepTemporary(dir);
       return true;
     }
     return false;
@@ -206,6 +209,17 @@ export class Ledger {
     if (!sameOwner(top.record, { ...currentProcess(), instance: this.instance })) return;
     if (await createExclusive(path.join(dir, leaseFile(top.n + 1)), { released: true, instance: this.instance })) {
       await rm(path.join(dir, leaseFile(top.n)), { force: true });
+    }
+  }
+
+  /** Removes temporary files a process left when it died mid-write; a recent one may still be another contender's. */
+  private async sweepTemporary(dir: string): Promise<void> {
+    const cutoff = Date.now() - STALE_TMP_MS;
+    for (const name of await readdir(dir).catch(() => [] as string[])) {
+      if (!name.endsWith(".tmp")) continue;
+      const file = path.join(dir, name);
+      const info = await stat(file).catch(() => null);
+      if (info && info.mtimeMs < cutoff) await rm(file, { force: true });
     }
   }
 

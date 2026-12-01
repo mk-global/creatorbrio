@@ -5,10 +5,28 @@
  * separately; these tests hold each guarantee it relies on, directly.
  */
 import { spawn, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+/** A seam on the ledger's file system: a test may hold one hard link until it lets it go. */
+const linkHook = vi.hoisted(() => ({ pause: null as null | { target: string; reached: () => void; release: Promise<void> } }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    link: async (existing: string, target: string) => {
+      const pause = linkHook.pause;
+      if (pause && target.endsWith(pause.target)) {
+        linkHook.pause = null;
+        pause.reached();
+        await pause.release;
+      }
+      return actual.link(existing, target);
+    },
+  };
+});
 
 import { changedInputs, clipSlice, digest, fingerprint, productionSlice, sceneSlice } from "@/lib/video/autopilot/fingerprint";
 import { Ledger, newBudget, remainingUsd, REPORTS_RETAINED } from "@/lib/video/autopilot/ledger";
@@ -70,6 +88,8 @@ describe("the budget", () => {
     expect(remainingUsd({ ...newBudget(2), spentUsd: NaN })).toBe(0);
     expect(remainingUsd({ ...newBudget(2), uncertainUsd: null as unknown as number })).toBe(0);
     expect(remainingUsd({ ...newBudget(Infinity) })).toBe(0);
+    expect(remainingUsd({ ...newBudget(2), spentUsd: -100 })).toBe(0);
+    expect(remainingUsd({ ...newBudget(-1) })).toBe(0);
   });
 });
 
@@ -220,6 +240,42 @@ describe("the lease", () => {
     expect(await ledger.acquire()).toBe(true);
     // Taken as a dead owner's lease, under a new number, rather than assumed to be its own.
     expect((await leases(ledger)).map((l) => [l.n, l.record.pid])).toEqual([[2, process.pid]]);
+  });
+
+  it("is not taken by a contender whose view went out of date while others took, released and took it again", async () => {
+    const late = new Ledger(root, "prod-a", "instance-late");
+    const a = new Ledger(root, "prod-a", "instance-a");
+    const b = new Ledger(root, "prod-a", "instance-b");
+    await writeLease(late, 3, { pid: deadPid(), host: hostname(), instance: "gone" });
+    let reached!: () => void;
+    const atLink = new Promise<void>((resolve) => (reached = resolve));
+    let release!: () => void;
+    linkHook.pause = { target: `${path.sep}lease${path.sep}${LEASE_FILE(4)}`, reached, release: new Promise<void>((resolve) => (release = resolve)) };
+    // The late contender reads the dead lease 3 and stops just before creating 4.
+    const lateTry = late.acquire();
+    await atLink;
+    expect(await a.acquire()).toBe(true); // 4
+    await a.release(); // 5, released
+    expect(await b.acquire()).toBe(true); // 6
+    release();
+    // It creates 4 (tidied away meanwhile), sees 6 above it and withdraws; b keeps its lease.
+    expect(await lateTry).toBe(false);
+    expect((await leases(b)).map((l) => [l.n, l.record.instance])).toEqual([[6, "instance-b"]]);
+    expect(await b.acquire()).toBe(true);
+  });
+
+  it("clears temporary files a dead process left, but not one another contender may be writing", async () => {
+    const ledger = new Ledger(root, "prod-a", "instance-a");
+    const lease = path.join(ledger.dir, "lease");
+    await mkdir(lease, { recursive: true });
+    const old = path.join(lease, `${LEASE_FILE(1)}.left-by-a-crash.tmp`);
+    const fresh = path.join(lease, `${LEASE_FILE(1)}.being-written.tmp`);
+    await writeFile(old, "{}");
+    await writeFile(fresh, "{}");
+    const anHourAgo = new Date(Date.now() - 3_600_000);
+    await utimes(old, anHourAgo, anHourAgo);
+    expect(await ledger.acquire()).toBe(true);
+    expect((await readdir(lease)).sort()).toEqual([LEASE_FILE(1), path.basename(fresh)].sort());
   });
 
   it("is taken past a damaged record", async () => {
