@@ -4,7 +4,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 
-// One reconcile pass (#297, #298, under #283 and #278), driven directly
+// One reconcile pass (#297, #298, #299, under #283 and #278), driven directly
 // against the real store, media registry and render jobs, with the render
 // pipeline faked and the model a subprocess standing in for the Claude CLI, so
 // no network and no model are needed. Where FFmpeg is missing (CI, #142),
@@ -118,6 +118,24 @@ async function pass({ signal = new AbortController().signal, brand = BRAND }: { 
   const run = (await l.readRun()) ?? l.newRun(2, AT);
   const deps = { service, ledger: l, runtime: new ModelRuntime(DEFAULT_ROUTES), brand, signal, now: () => new Date().toISOString(), log: () => undefined, pollMs: 10, checkRender: async () => [] };
   return new Pass(deps, run, ID, "test").execute();
+}
+
+/** A person's change to the production, as the Studio would commit it. */
+async function personChange(ops: unknown[], summary = "Edit") {
+  const doc = (await current()).history.current;
+  const result = await store.apply(ID, { id: `cs-${Math.random().toString(36).slice(2)}`, baseRevision: doc.revision, at: AT, by: "user", summary, ops: ops as never });
+  expect(result.status).toBe("applied");
+}
+
+/** The units of the given kind that a pass ran, in order. */
+function ranUnits(report: Awaited<ReturnType<typeof pass>>["report"], kind: string): string[] {
+  return report.steps.filter((s) => s.kind === kind && s.outcome === "ran").map((s) => s.unit);
+}
+
+/** A title card's parameters. */
+async function titleParams(clipId: string) {
+  const clip = (await current()).history.current.timeline.tracks.find((t) => t.id === "t-titles")!.clips.find((c) => c.id === clipId)!;
+  return (clip as unknown as { capability: { params: Record<string, unknown> } }).capability.params;
 }
 
 /** What the last pass's report says of a step. */
@@ -323,6 +341,77 @@ describe("the brand background", () => {
     const { report } = await pass({ brand: { ...BRAND, colors: { primary: "#663322", secondary: "#331100" } } });
     expect(stepOf(report, "background")).toMatchObject({ outcome: "skipped" });
     expect(backgroundMediaId((await current()).history.current)).toBe(kept);
+  });
+});
+
+describe("realizing the scenes", () => {
+  const longer = (ms: number) => ({ min: ms + 2000, max: ms + 2000 });
+
+  it("realizes every scene, checks each one and labels the assembly stage", async () => {
+    const { report } = await pass();
+    const state = await current();
+    expect(state.history.current.storyboard!.scenes.map((s) => s.status)).toEqual(["realized", "realized", "realized"]);
+    expect(ranUnits(report, "realize")).toEqual(["scene-1", "scene-2", "scene-3"]);
+    expect(ranUnits(report, "check-scene")).toEqual(["scene-1", "scene-2", "scene-3"]);
+    expect(await titleParams("scene-2-title")).toMatchObject({ title: "Morning light" });
+    expect(state.history.labels["auto-assembly-1"].production.stage).toBe("assembly");
+  });
+
+  it("realizes and checks again only the scene whose title the person changed", async () => {
+    await pass();
+    await personChange([{ op: "editScene", sceneId: "scene-2", patch: { title: "Sunlight first" } }]);
+    const { report } = await pass();
+    expect(ranUnits(report, "realize")).toEqual(["scene-2"]);
+    expect(report.steps.find((s) => s.kind === "realize" && s.unit === "scene-2")!.why).toContain("title");
+    expect(ranUnits(report, "check-scene")).toEqual(["scene-2"]);
+    expect(await titleParams("scene-2-title")).toMatchObject({ title: "Sunlight first" });
+    expect((await current()).history.current.storyboard!.scenes[1].status).toBe("realized");
+  });
+
+  it("never regenerates a hand-edited realization, and names the scene when its inputs change after", async () => {
+    await pass();
+    await personChange([{ op: "setGraphicParams", clipId: "scene-1-title", params: { ...(await titleParams("scene-1-title")), align: "top" } }]);
+    expect((await current()).history.current.storyboard!.scenes[0].realization!.diverged).toBe(true);
+    const first = await pass();
+    expect(first.report.steps.find((s) => s.kind === "realize" && s.unit === "scene-1")).toMatchObject({ outcome: "skipped", why: "edited by hand; never regenerated" });
+    await personChange([{ op: "editScene", sceneId: "scene-1", patch: { title: "A new opening" } }]);
+    const second = await pass();
+    expect(second.report.findings).toEqual(expect.arrayContaining([expect.objectContaining({ code: "hand_edit_kept", severity: "material", sceneId: "scene-1" })]));
+    expect(await titleParams("scene-1-title")).toMatchObject({ align: "top", title: "Sleep better tonight" });
+  });
+
+  it("leaves a scene the person marked final as it is, and keeps working on the others", async () => {
+    await pass();
+    await personChange([{ op: "setSceneStatus", sceneId: "scene-1", status: "final" }], "Mark final");
+    await personChange([{ op: "editScene", sceneId: "scene-2", patch: { title: "Sunlight first" } }], "Retitle");
+    const { report } = await pass();
+    expect(ranUnits(report, "realize")).toEqual(["scene-2"]);
+    expect(report.steps.find((s) => s.kind === "realize" && s.unit === "scene-1")!.outcome).toBe("skipped");
+    expect((await current()).history.current.storyboard!.scenes[0].status).toBe("final");
+  });
+
+  it("keeps a later scene's check evidence when an earlier scene grows and moves it", async () => {
+    await pass();
+    const first = (await current()).history.current.storyboard!.scenes[0];
+    await personChange([{ op: "editScene", sceneId: "scene-1", patch: { durationTargetMs: longer(first.durationTargetMs.max) } }], "Longer opening");
+    const { report } = await pass();
+    expect(ranUnits(report, "realize")).toEqual(["scene-1"]);
+    expect(report.steps.filter((s) => s.kind === "check-scene").map((s) => `${s.unit}:${s.outcome}`)).toEqual(["scene-1:ran", "scene-2:reused", "scene-3:reused"]);
+    // Realizing the longer scene moved the later ones with it; the layout had nothing left to do.
+    expect(ranUnits(report, "layout")).toEqual([]);
+  });
+
+  it("realizes a later scene the person changed in the same edit that lengthened an earlier one", async () => {
+    await pass();
+    const first = (await current()).history.current.storyboard!.scenes[0];
+    await personChange([
+      { op: "editScene", sceneId: "scene-1", patch: { durationTargetMs: longer(first.durationTargetMs.max) } },
+      { op: "editScene", sceneId: "scene-2", patch: { title: "Sunlight first" } },
+    ], "Longer opening, new second title");
+    const { report, run } = await pass();
+    expect(run.state).not.toBe("failed");
+    expect(ranUnits(report, "realize")).toEqual(["scene-1", "scene-2"]);
+    expect((await current()).history.current.storyboard!.scenes.map((s) => s.status)).toEqual(["realized", "realized", "realized"]);
   });
 });
 
