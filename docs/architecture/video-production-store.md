@@ -14,6 +14,7 @@ data/video/<productionId>/
   snapshots/<sha256>.json     immutable production documents, named by content hash
   tmp/                        files being written; never read
   quarantine/                 copies of damaged files, kept by explicit recovery
+  autopilot/                  automatic production's run record and step ledger (#283); never collected
 ```
 
 A journal record is the complete persisted state of one production: the current document, the undo and redo steps, the named versions and the open run.
@@ -86,6 +87,11 @@ Another store instance, for example after a restart, reports `recoveryRequired`,
 It refuses every change with `recovery_required` until a person calls `resolveInterruptedRun` with `keep`, `discard` or `resume`.
 A run is therefore never kept, discarded or continued automatically, and its edits stay marked as part of an unfinished run.
 If the original owner tries to continue after someone else ended its run, the engine answers `no_open_run`.
+
+## History for automatic production
+
+`historySince(productionId, afterGeneration)` is a read-only query for automatic production (#283): it returns the newest history command (undo, redo, label restore, recovery) after a generation with the document it left, and whether the journal still reaches back that far, since only the newest records are retained.
+It changes nothing and takes no lock.
 
 ## Disk use
 
