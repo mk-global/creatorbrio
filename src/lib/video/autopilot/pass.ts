@@ -17,8 +17,8 @@
  *   until they continue (a forward edit, or Continue).
  *
  * This first part (#297) recovers what a stopped server left and checks
- * the history; the steps arrive in the parts that follow, and nothing in the
- * app starts a pass yet.
+ * the history; the steps arrive in the parts that follow, the rules document
+ * with the controller, and nothing in the app starts a pass yet.
  */
 import type { RenderEvidence } from "./checks";
 import { digest, productionSlice } from "./fingerprint";
@@ -52,7 +52,6 @@ class Stop extends Error {
 }
 
 class Retry extends Error {}
-
 
 export class Pass {
   private readonly steps: ReportStep[] = [];
@@ -140,6 +139,9 @@ export class Pass {
    * After a restart: charges unknown model outcomes their whole reservation,
    * keeps a service run a stopped process left open, and settles step records
    * that were committing against the change sets the store actually holds.
+   * A service run this process left open is stale (one pass runs per
+   * production at a time), for example when keeping it after a commit failed;
+   * it is kept too, so later commits are not refused until a restart.
    */
   private async recover(): Promise<void> {
     for (const attempt of await this.deps.ledger.listAttempts()) {
@@ -151,9 +153,9 @@ export class Pass {
     }
     await this.reload();
     const open = this.state.run;
-    if (open && ProductionService.isServiceRun(open.runId) && !open.ownedHere) {
-      const kept = await this.deps.service.keepInterruptedRun(this.productionId, open.runId);
-      if (kept.status === "owner_alive") throw new Stop("failed", "another CreatorBrio process is still running this production");
+    if (open && ProductionService.isServiceRun(open.runId)) {
+      const kept = open.ownedHere ? await this.deps.service.keepRun(this.productionId, open.runId) : await this.deps.service.keepInterruptedRun(this.productionId, open.runId);
+      if (kept.status === "owner_alive") throw new Stop("failed", "another CreatorBrio process may still be running this production; Resume tries again once it has stopped");
       if (kept.status !== "applied") throw new Stop("failed", "the interrupted automatic changes could not be kept");
       await this.reload();
     }

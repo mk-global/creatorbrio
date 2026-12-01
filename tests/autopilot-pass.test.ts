@@ -108,8 +108,36 @@ describe("recovering what a stopped server left", () => {
   it("refuses to go on while another process may still own the service run", async () => {
     await leftOpen({ instance: "elsewhere", pid: process.pid, host: "another-host.invalid" });
     const { run } = await pass();
-    expect(run).toMatchObject({ state: "failed", reason: "another CreatorBrio process is still running this production" });
+    expect(run).toMatchObject({ state: "failed", reason: "another CreatorBrio process may still be running this production; Resume tries again once it has stopped" });
     expect((await current()).run).not.toBeNull();
+  });
+
+  it("keeps a service run this process left open, so later commits are not refused", async () => {
+    // As when keeping its own run failed after a commit: the run is still open, owned here.
+    expect((await store.beginRun(ID, { runId: "svc-00000000-0000-4000-8000-000000000002" })).status).toBe("applied");
+    expect((await current()).run).toMatchObject({ ownedHere: true });
+    expect((await pass()).run.state).toBe("idle");
+    expect((await current()).run).toBeNull();
+  });
+
+  it("counts a call twice, never not at all, when the server stops between charging and marking it", async () => {
+    const attemptId = "att-00000000-0000-4000-8000-00000000abcd";
+    await ledger().writeAttempt({ attemptId, fingerprint: "f".repeat(64), role: "director.outline", model: "opus", effort: "medium", capUsd: 0.5, status: "reserved", costUsd: null, startedAt: AT, endedAt: null });
+    const write = Ledger.prototype.writeAttempt;
+    Ledger.prototype.writeAttempt = async () => {
+      throw new Error("the server stopped");
+    };
+    try {
+      await pass();
+    } finally {
+      Ledger.prototype.writeAttempt = write;
+    }
+    // The charge was saved before the attempt could be marked.
+    expect((await ledger().readRun())!.budget.uncertainUsd).toBeCloseTo(0.5);
+    expect((await ledger().listAttempts())[0].status).toBe("reserved");
+    const { run } = await pass();
+    expect(run.budget.uncertainUsd).toBeCloseTo(1);
+    expect((await ledger().listAttempts())[0].status).toBe("uncertain");
   });
 
   it("settles steps that were committing against the change sets the store holds", async () => {
@@ -151,16 +179,61 @@ describe("the person's history", () => {
     expect(run.reason).toMatch(/could not be read/);
   });
 
+  it("adopts a budget raised and a Continue pressed during the pass", async () => {
+    await personEdit("First");
+    await pass();
+    expect((await store.undo(ID, { changeSetId: "u1", at: AT })).status).toBe("applied");
+    const continuedAt = (await current()).generation;
+    const read = service.historySince.bind(service);
+    // The person raises the budget and presses Continue while the pass reads the history.
+    service.historySince = (async (id: string, after: number) => {
+      await ledger().updateRun((r) => ({ ...r!, budget: { ...r!.budget, capUsd: 9 }, continuedAtGeneration: continuedAt, historyHold: null }));
+      return read(id, after);
+    }) as typeof service.historySince;
+    await pass();
+    const saved = (await ledger().readRun())!;
+    expect(saved).toMatchObject({ continuedAtGeneration: continuedAt, historyHold: null });
+    expect(saved.budget.capUsd).toBe(9);
+    service.historySince = read;
+    expect((await pass()).run.state).toBe("idle");
+  });
+
+  it("keeps the pause for an undo made after a Continue pressed during the pass", async () => {
+    await personEdit("First");
+    await pass();
+    const continuedAt = (await current()).generation;
+    expect((await store.undo(ID, { changeSetId: "u1", at: AT })).status).toBe("applied");
+    const read = service.historySince.bind(service);
+    service.historySince = (async (id: string, after: number) => {
+      await ledger().updateRun((r) => ({ ...r!, continuedAtGeneration: continuedAt, historyHold: null }));
+      return read(id, after);
+    }) as typeof service.historySince;
+    const { run } = await pass();
+    expect(run.state).toBe("paused_for_history");
+    expect(run.historyHold).not.toBeNull();
+    expect((await ledger().readRun())!.historyHold).not.toBeNull();
+  });
+
   it("waits while an agent run is open", async () => {
     expect((await store.beginRun(ID, { runId: "run-1" })).status).toBe("applied");
     expect((await pass()).run).toMatchObject({ state: "waiting", reason: "an agent run is open; automatic production waits until it ends" });
   });
 });
 
-it("stops at once when asked to", async () => {
+it("stops at once when asked to, leaving the production as it was", async () => {
+  const before = (await current()).generation;
   const controller = new AbortController();
   controller.abort();
   const { run, report } = await pass(controller.signal);
   expect(run.state).toBe("stopped");
   expect(report.committedChangeSets).toBe(0);
+  expect((await current()).generation).toBe(before);
+});
+
+it("records an unexpected error as failed, with a reason a person can act on", async () => {
+  service.load = (async () => {
+    throw new Error("boom");
+  }) as typeof service.load;
+  const { run } = await pass();
+  expect(run).toMatchObject({ state: "failed", reason: "an unexpected error stopped this run; Resume tries again" });
 });
