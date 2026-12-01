@@ -46,7 +46,6 @@ export const DEFAULT_ROUTES: Record<ModelRole, RoleRoute> = {
 
 const MODEL_NAME = /^[a-z0-9][a-z0-9.\-[\]]{0,63}$/;
 const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
-/** Environment variables a person's shell may set that would change the model, its aliases, effort or thinking. */
 /** The smallest per-call cap the runtime passes to the CLI. */
 export const MIN_CAP_USD = 0.01;
 
@@ -99,9 +98,9 @@ export async function loadRoutes(dataDir: string): Promise<{ ok: true; routes: R
       !MODEL_NAME.test(v.model) ||
       !EFFORTS.has(v.effort as string) ||
       typeof v.capUsd !== "number" ||
-      !(v.capUsd > 0 && v.capUsd <= 20)
+      !(v.capUsd >= MIN_CAP_USD && v.capUsd <= 20)
     ) {
-      return { ok: false, message: `video-models.json: ${role} needs model, effort (low to max) and capUsd (above 0, at most 20)` };
+      return { ok: false, message: `video-models.json: ${role} needs model, effort (low to max) and capUsd (at least 0.01, at most 20)` };
     }
     routes[role as ModelRole] = { ...DEFAULT_ROUTES[role as ModelRole], model: v.model, effort: v.effort as RoleRoute["effort"], capUsd: v.capUsd };
   }

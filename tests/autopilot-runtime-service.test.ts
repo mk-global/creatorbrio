@@ -101,6 +101,8 @@ describe("routing", () => {
       JSON.stringify({ roles: { "director.script": { model: "opus", effort: "low", capUsd: 1 } } }),
       JSON.stringify({ roles: { "director.outline": { model: "opus", effort: "extreme", capUsd: 1 } } }),
       JSON.stringify({ roles: { "director.outline": { model: "opus", effort: "low", capUsd: 0 } } }),
+      // Below the smallest cap a call may carry: a route the runtime would refuse on every call.
+      JSON.stringify({ roles: { "director.outline": { model: "opus", effort: "low", capUsd: 0.005 } } }),
       JSON.stringify({ roles: { "director.outline": { model: "opus", effort: "low", capUsd: 21 } } }),
       JSON.stringify({ roles: { "director.outline": { model: "Opus Latest!", effort: "low", capUsd: 1 } } }),
       JSON.stringify({ roles: { "director.outline": { model: "opus", effort: "low", capUsd: 1, timeoutMs: 1 } } }),
