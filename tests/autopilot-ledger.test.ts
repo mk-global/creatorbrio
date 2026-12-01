@@ -5,15 +5,15 @@
  * separately; these tests hold each guarantee it relies on, directly.
  */
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { changedInputs, clipSlice, digest, fingerprint, sceneSlice } from "@/lib/video/autopilot/fingerprint";
+import { changedInputs, clipSlice, digest, fingerprint, productionSlice, sceneSlice } from "@/lib/video/autopilot/fingerprint";
 import { Ledger, newBudget, remainingUsd, REPORTS_RETAINED } from "@/lib/video/autopilot/ledger";
 import type { AttemptRecord, ReconcileReport, StepRecord } from "@/lib/video/autopilot/types";
-import type { Clip, Scene } from "@/types/production";
+import type { Clip, Production, Scene } from "@/types/production";
 
 let root: string;
 beforeEach(async () => {
@@ -65,6 +65,12 @@ describe("the budget", () => {
     expect(remainingUsd({ ...newBudget(2), spentUsd: 0.5, uncertainUsd: 0.5, otherPaidUsd: 0.25 })).toBe(0.75);
     expect(remainingUsd({ ...newBudget(1), uncertainUsd: 3 })).toBe(0);
   });
+
+  it("fails closed: an amount that is not a finite number leaves nothing to spend", () => {
+    expect(remainingUsd({ ...newBudget(2), spentUsd: NaN })).toBe(0);
+    expect(remainingUsd({ ...newBudget(2), uncertainUsd: null as unknown as number })).toBe(0);
+    expect(remainingUsd({ ...newBudget(Infinity) })).toBe(0);
+  });
 });
 
 describe("the run record", () => {
@@ -94,7 +100,48 @@ describe("the run record", () => {
   });
 });
 
+describe("a production's folder", () => {
+  it("is refused for an id that is not a short identifier", () => {
+    for (const id of ["../escape", "a/b", "", ".hidden"]) expect(() => new Ledger(root, id, "i1")).toThrow(/short identifiers/);
+  });
+});
+
 describe("the lease", () => {
+  it("goes to exactly one of many instances racing for it", { timeout: 60_000 }, async () => {
+    for (let round = 0; round < 25; round++) {
+      const id = `race-${round}`;
+      const contenders = Array.from({ length: 8 }, (_, i) => new Ledger(root, id, `instance-${i}`));
+      const won = await Promise.all(contenders.map((c) => c.acquire()));
+      expect(won.filter(Boolean), `round ${round}`).toHaveLength(1);
+      const lock = JSON.parse(await readFile(path.join(contenders[0].dir, "lock"), "utf-8")) as { instance: string };
+      expect(lock.instance).toBe(`instance-${won.indexOf(true)}`);
+    }
+  });
+
+  it("goes to exactly one of many instances racing to break a dead owner's lease, and is then held", { timeout: 60_000 }, async () => {
+    const dead = deadPid();
+    for (let round = 0; round < 25; round++) {
+      const id = `stale-${round}`;
+      const contenders = Array.from({ length: 8 }, (_, i) => new Ledger(root, id, `instance-${i}`));
+      await mkdir(contenders[0].dir, { recursive: true });
+      await writeFile(path.join(contenders[0].dir, "lock"), JSON.stringify({ pid: dead, host: hostname(), instance: "gone" }));
+      const won = (await Promise.all(contenders.map((c) => c.acquire()))).filter(Boolean).length;
+      // A contender that lost the race to break it may simply be refused this time; never two holders.
+      expect(won, `round ${round}`).toBeLessThanOrEqual(1);
+      const holders = (await Promise.all(contenders.map((c) => c.acquire()))).filter(Boolean).length;
+      expect(holders, `round ${round}`).toBe(1);
+      const lock = JSON.parse(await readFile(path.join(contenders[0].dir, "lock"), "utf-8")) as { instance: string };
+      expect(lock.instance).toMatch(/^instance-/);
+    }
+  });
+
+  it("is never broken while its owner process lives, even with a reused-looking record from another host", async () => {
+    const ledger = new Ledger(root, "prod-a", "instance-b");
+    await mkdir(ledger.dir, { recursive: true });
+    await writeFile(path.join(ledger.dir, "lock"), JSON.stringify({ pid: deadPid(), host: "another-host", instance: "elsewhere" }));
+    expect(await ledger.acquire()).toBe(false);
+  });
+
   it("is held by one instance at a time while its owner lives, and released only by its owner", async () => {
     const a = new Ledger(root, "prod-a", "instance-a");
     const b = new Ledger(root, "prod-a", "instance-b");
@@ -129,6 +176,18 @@ describe("step records", () => {
     // The same inputs made again (after an undo) may record newer succeeded evidence.
     await ledger.writeStep(step({ status: "succeeded", changeSetId: "cs-2" }));
     expect((await ledger.readStep(FP(1)))?.changeSetId).toBe("cs-2");
+  });
+
+  it("never lets concurrent writes replace succeeded evidence with an unfinished record", async () => {
+    const ledger = new Ledger(root, "prod-a", "i1");
+    for (let round = 0; round < 20; round++) {
+      const fp = FP(100 + round);
+      const writes = await Promise.allSettled([ledger.writeStep(step({ fingerprint: fp, status: "succeeded" })), ledger.writeStep(step({ fingerprint: fp, status: "committing" }))]);
+      const record = await ledger.readStep(fp);
+      // Whichever came first, succeeded evidence is never followed by an unfinished record.
+      if (record?.status === "committing") expect(writes[1].status).toBe("fulfilled");
+      if (writes[1].status === "fulfilled" && writes[0].status === "fulfilled") expect(record?.status).toBe("succeeded");
+    }
   });
 
   it("lets a failed step be retried", async () => {
@@ -207,5 +266,20 @@ describe("fingerprints", () => {
     expect(digest(clipSlice({ ...clip, provenance: { by: "agent" } } as unknown as Clip))).toBe(digest(clipSlice(clip)));
     // `revision` inside a clip's parameters is content, not the document stamp.
     expect(digest(clipSlice({ ...clip, params: { revision: 2 } } as unknown as Clip))).not.toBe(digest(clipSlice(clip)));
+  });
+
+  it("compare whole productions without their stamps", () => {
+    const production = {
+      revision: 3,
+      createdAt: AT,
+      updatedAt: AT,
+      name: "Sleep",
+      brief: { updatedAt: AT, objective: { value: "x" } },
+      storyboard: null,
+      timeline: { tracks: [{ id: "t", clips: [{ id: "c1", start: 0, provenance: { by: "user" } }] }] },
+    } as unknown as Production;
+    const restamped = { ...production, revision: 9, updatedAt: "2026-12-02T00:00:00.000Z", brief: { ...production.brief, updatedAt: "2026-12-02T00:00:00.000Z" }, timeline: { tracks: [{ id: "t", clips: [{ id: "c1", start: 0, provenance: { by: "agent" } }] }] } } as unknown as Production;
+    expect(digest(productionSlice(restamped))).toBe(digest(productionSlice(production)));
+    expect(digest(productionSlice({ ...production, name: "Rest" }))).not.toBe(digest(productionSlice(production)));
   });
 });
