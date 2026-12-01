@@ -68,18 +68,23 @@ export interface StructuredCliOutcome {
   startError: boolean;
 }
 
-/** Runs the CLI once with `input` on stdin; never throws. Stderr is dropped: it can echo the input. */
+/**
+ * Runs the CLI once with `input` on stdin; never throws. Stderr is dropped: it can echo the input.
+ * `env` replaces the child's environment; it defaults to the server's own (automatic video
+ * production, #283, passes one without the person's model and effort overrides).
+ */
 export function runStructuredClaude(
   args: string[],
   cwd: string,
   input: string,
   timeoutMs: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  env: NodeJS.ProcessEnv = process.env
 ): Promise<StructuredCliOutcome> {
   return new Promise<StructuredCliOutcome>((resolve) => {
     let child: ChildProcess;
     try {
-      child = crossSpawn(getClaudePath(), args, { cwd, stdio: ["pipe", "pipe", "pipe"], env: process.env });
+      child = crossSpawn(getClaudePath(), args, { cwd, stdio: ["pipe", "pipe", "pipe"], env });
     } catch {
       resolve({ exitCode: null, stdout: "", timedOut: false, cancelled: false, startError: true });
       return;
