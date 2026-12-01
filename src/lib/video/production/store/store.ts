@@ -300,7 +300,7 @@ export class ProductionStore {
     | StoreFailure
   > {
     return this.guard(productionId, async () => {
-      // Reads take no lock, so a commit may delete old records between the listing and a read: list again.
+      // Reads take no lock, so a commit may delete old records or documents between the listing and a read: list again.
       for (let attempt = 0; ; attempt++) {
         const all = await this.generations(productionId);
         if (all.length === 0) throw new Abort({ status: "not_found", productionId, message: "no production with this id" });
@@ -318,8 +318,10 @@ export class ProductionStore {
           const first = await this.readRecord(productionId, all[0]);
           return { status: "ok" as const, latest, complete: false as const, oldest: await this.document(productionId, first.current, all[0]) };
         } catch (error) {
-          const vanished = error instanceof Abort && error.failure.status === "io_error" && "code" in error.failure && error.failure.code === "ENOENT";
-          if (!vanished || attempt >= 4) throw error;
+          // A record or document that pruning removed shows as missing; only a journal that moved on is worth reading again.
+          if (!(error instanceof Abort) || attempt >= 4) throw error;
+          const again = await this.generations(productionId);
+          if (again[0] === all[0]) throw error;
         }
       }
     });

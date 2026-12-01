@@ -806,25 +806,33 @@ describe("the newest history command, for automatic production (#283)", () => {
     expect(newest.latest!.left.name).toBe("One");
   });
 
-  it("lists again when a commit deletes a record it was about to read", async () => {
+  it("lists again when a commit prunes the record it was about to read, and reports damage it cannot explain", async () => {
     const seed = open({ gc: { interval: 1000, journalRetain: 1000, graceMs: 0 } });
     ok(await seed.create(hybridProduction()));
     for (let i = 0; i < 3; i++) ok(await seed.apply("prod-hybrid", rename(9 + i, `Name ${i}`)));
-    let vanishOnce = true;
+    const journal = path.join(root, "prod-hybrid", "journal");
+    const oldest = (await readdir(journal)).sort()[0];
+    let prunes = 1;
     const racing = open({
       fs: {
         ...nodeFs,
         async readFile(file) {
-          if (vanishOnce && file.includes(`${path.sep}journal${path.sep}`)) {
-            vanishOnce = false;
+          if (prunes > 0 && file.includes(`${path.sep}journal${path.sep}`)) {
+            // A commit's collection runs between the listing and this read.
+            prunes--;
+            await rm(path.join(journal, oldest));
             throw Object.assign(new Error("gone"), { code: "ENOENT" });
           }
           return nodeFs.readFile(file);
         },
       },
     });
-    expect(await racing.historySince("prod-hybrid", 0)).toMatchObject({ status: "ok", latest: null, complete: true });
-    expect(vanishOnce).toBe(false);
+    const result = await racing.historySince("prod-hybrid", 0);
+    expect(result).toMatchObject({ status: "ok", latest: null, complete: false });
+    expect(prunes).toBe(0);
+    // A missing record while the journal has not moved is damage, not a race: it is reported.
+    const broken = open({ fs: { ...nodeFs, readFile: async (file) => (file.includes(`${path.sep}journal${path.sep}`) ? Promise.reject(Object.assign(new Error("gone"), { code: "ENOENT" })) : nodeFs.readFile(file)) } });
+    expect(await broken.historySince("prod-hybrid", 0)).toMatchObject({ status: "io_error", code: "ENOENT" });
   });
 
   it("says when the journal no longer reaches back far enough, and reports an unknown production", async () => {

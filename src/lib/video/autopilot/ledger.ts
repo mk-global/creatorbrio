@@ -3,8 +3,7 @@
  * run, beside its journal in `data/video/<productionId>/autopilot/`.
  *
  *   run.json                 RunRecord, replaced atomically
- *   lock                     the controller's exclusive lease: its owner process and instance
- *   lock.break               held only while a dead owner's lease is being removed
+ *   lease/<n>.json           the controller's exclusive lease, numbered; the highest is current
  *   steps/<fingerprint>.json StepRecord; final once succeeded
  *   attempts/<id>.json       AttemptRecord; reserved before a model call
  *   reports/<pass>.json      ReconcileReport
@@ -16,7 +15,6 @@
  */
 import { randomUUID } from "node:crypto";
 import { link, mkdir, readdir, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
-import { hostname } from "node:os";
 import path from "node:path";
 import { Mutex } from "async-mutex";
 
@@ -49,15 +47,20 @@ async function writeJsonAtomic(file: string, value: unknown): Promise<void> {
 interface LeaseOwner extends ProcessOwner {
   instance: string;
 }
+/** A lease is held by an owner, or released by one: release writes the next number, never deletes. */
+type LeaseRecord = LeaseOwner | { released: true; instance: string };
+
+const LEASE_FILE = /^(\d{10})\.json$/;
+const leaseFile = (n: number) => `${String(n).padStart(10, "0")}.json`;
 
 /**
- * Creates `file` holding `owner`, only if it does not exist: the content is
+ * Creates `file` holding `record`, only if it does not exist: the content is
  * written to a temporary file first and hard-linked into place, so the file
  * is never seen empty or half written (the production store's own pattern).
  */
-async function createExclusive(file: string, owner: LeaseOwner): Promise<boolean> {
+async function createExclusive(file: string, record: LeaseRecord): Promise<boolean> {
   const tmp = `${file}.${randomUUID()}.tmp`;
-  await writeFile(tmp, JSON.stringify(owner), { mode: 0o600 });
+  await writeFile(tmp, JSON.stringify(record), { mode: 0o600 });
   try {
     await link(tmp, file);
     return true;
@@ -69,8 +72,8 @@ async function createExclusive(file: string, owner: LeaseOwner): Promise<boolean
   }
 }
 
-/** The lease's owner; `gone` when there is no lease; null when the file is not a lease. */
-async function readOwner(file: string): Promise<LeaseOwner | "gone" | null> {
+/** A lease record; `gone` when the file no longer exists; null when it is not a lease record. */
+async function readLease(file: string): Promise<LeaseRecord | "gone" | null> {
   let raw: string;
   try {
     raw = await readFile(file, "utf-8");
@@ -79,16 +82,18 @@ async function readOwner(file: string): Promise<LeaseOwner | "gone" | null> {
     throw error;
   }
   try {
-    const v = JSON.parse(raw) as Partial<LeaseOwner>;
-    if (typeof v.pid !== "number" || typeof v.instance !== "string") return null;
-    // A lease written before owners carried their host was written on this host.
-    return { pid: v.pid, host: typeof v.host === "string" ? v.host : hostname(), instance: v.instance, ...(typeof v.startedAt === "number" ? { startedAt: v.startedAt } : {}) };
+    const v = JSON.parse(raw) as Record<string, unknown>;
+    if (typeof v.instance !== "string") return null;
+    if (v.released === true) return { released: true, instance: v.instance };
+    if (typeof v.pid !== "number" || typeof v.host !== "string") return null;
+    return { pid: v.pid, host: v.host, instance: v.instance, ...(typeof v.startedAt === "number" ? { startedAt: v.startedAt } : {}) };
   } catch {
     return null;
   }
 }
 
-const sameOwner = (a: LeaseOwner | null, b: LeaseOwner | null) => JSON.stringify(a) === JSON.stringify(b);
+const isOwner = (r: LeaseRecord | null): r is LeaseOwner => r !== null && !("released" in r);
+const sameOwner = (a: LeaseOwner, b: LeaseOwner) => a.instance === b.instance && a.pid === b.pid && a.host === b.host && a.startedAt === b.startedAt;
 
 export function newBudget(capUsd: number): Budget {
   return { capUsd, spentUsd: 0, uncertainUsd: 0, narrationCharacters: 0, otherPaidUsd: 0 };
@@ -158,51 +163,69 @@ export class Ledger {
   // -- lease -------------------------------------------------------------------
 
   /**
-   * Takes the production's lease. The lease is created whole and exclusively
-   * (hard link), so two processes never both hold it. A lease whose owner
-   * process is gone (by process id and start time, `process-owner.ts`) is
-   * removed under `lock.break`, which one contender holds at a time, and only
-   * if it is still the lease that was judged stale: a lease created meanwhile
-   * belongs to a live owner. A lease owned on another host is never broken.
+   * Takes the production's lease. Leases are numbered files under `lease/`,
+   * each created whole and exclusively (hard link), and the highest number is
+   * the current one. A free lease (none, or released) or one whose owner
+   * process is gone (process id and start time, `process-owner.ts`) is taken
+   * by creating the next number, which only one contender can do; nothing is
+   * deleted to take a lease, so a lease never disappears from under its owner.
+   * A contender that created a number from an out-of-date view finds a higher
+   * one and withdraws. A lease owned on another host is never taken: if the
+   * machine's host name changed, stop the server and delete `lease/`.
    */
   async acquire(): Promise<boolean> {
-    await mkdir(this.dir, { recursive: true });
-    const lock = path.join(this.dir, "lock");
+    const dir = path.join(this.dir, "lease");
+    await mkdir(dir, { recursive: true });
     const mine: LeaseOwner = { ...currentProcess(), instance: this.instance };
-    for (let attempt = 0; attempt < 3; attempt++) {
-      if (await createExclusive(lock, mine)) return true;
-      const owner = await readOwner(lock);
-      if (owner === "gone") continue; // released between the create and the read
-      if (owner?.instance === this.instance) return true;
-      if (owner && ownerAlive(owner) !== false) return false;
-      if (!(await this.breakStale(lock, owner))) return false;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const top = await this.currentLease(dir);
+      if (top?.record === "gone") continue; // tidied away after a newer lease was taken
+      const held = top && isOwner(top.record) ? top.record : null;
+      if (held && sameOwner(held, mine)) return true;
+      if (held && ownerAlive(held) !== false) return false;
+      const n = (top?.n ?? 0) + 1;
+      if (!(await createExclusive(path.join(dir, leaseFile(n)), mine))) continue;
+      const numbers = await this.leaseNumbers(dir);
+      if (numbers[numbers.length - 1] !== n) {
+        // Our view was out of date: a newer lease exists, so this number is not the lease.
+        await rm(path.join(dir, leaseFile(n)), { force: true });
+        continue;
+      }
+      // Older numbers can no longer be current; leaving them would only grow the folder.
+      await Promise.all(numbers.filter((m) => m < n).map((m) => rm(path.join(dir, leaseFile(m)), { force: true })));
+      return true;
     }
     return false;
   }
 
-  /** Removes a stale lease if it is still the one judged stale; false when another contender is breaking it. */
-  private async breakStale(lock: string, stale: LeaseOwner | null): Promise<boolean> {
-    const breaker = `${lock}.break`;
-    if (!(await createExclusive(breaker, { ...currentProcess(), instance: this.instance }))) {
-      // A breaker that died while breaking would block every later one: clear it, and let the next attempt break.
-      const other = await readOwner(breaker);
-      if (other !== "gone" && (other === null || ownerAlive(other) === false)) await rm(breaker, { force: true });
-      return false;
+  /** Releases the lease if this instance, in this process, holds it, by recording the release as the next number. */
+  async release(): Promise<void> {
+    const dir = path.join(this.dir, "lease");
+    const top = await this.currentLease(dir).catch(() => null);
+    if (!top || top.record === "gone" || !isOwner(top.record)) return;
+    if (!sameOwner(top.record, { ...currentProcess(), instance: this.instance })) return;
+    if (await createExclusive(path.join(dir, leaseFile(top.n + 1)), { released: true, instance: this.instance })) {
+      await rm(path.join(dir, leaseFile(top.n)), { force: true });
     }
-    try {
-      const again = await readOwner(lock);
-      // Only an owner removes its own lease, and a dead one cannot, so the lease is unchanged since it was read here.
-      if (again !== "gone" && sameOwner(again, stale)) await rm(lock, { force: true });
-    } finally {
-      await rm(breaker, { force: true });
-    }
-    return true;
   }
 
-  async release(): Promise<void> {
-    const lock = path.join(this.dir, "lock");
-    const owner = await readOwner(lock).catch(() => null);
-    if (owner !== "gone" && owner?.instance === this.instance) await rm(lock, { force: true });
+  private async leaseNumbers(dir: string): Promise<number[]> {
+    let names: string[];
+    try {
+      names = await readdir(dir);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    }
+    return names.map((name) => LEASE_FILE.exec(name)).filter((m): m is RegExpExecArray => m !== null).map((m) => Number(m[1])).sort((a, b) => a - b);
+  }
+
+  /** The highest-numbered lease and its record (null when unreadable, which is treated as free to take). */
+  private async currentLease(dir: string): Promise<{ n: number; record: LeaseRecord | "gone" | null } | null> {
+    const numbers = await this.leaseNumbers(dir);
+    if (numbers.length === 0) return null;
+    const n = numbers[numbers.length - 1];
+    return { n, record: await readLease(path.join(dir, leaseFile(n))) };
   }
 
   // -- steps -------------------------------------------------------------------
