@@ -790,6 +790,51 @@ describe("the newest history command, for automatic production (#283)", () => {
     expect(await store.historySince("prod-hybrid", afterEdit + 1)).toMatchObject({ status: "ok", latest: null });
   });
 
+  it("reports the newest of several history commands, of every kind, and the event a loaded production came from", async () => {
+    const store = open();
+    ok(await store.create(hybridProduction()));
+    ok(await store.apply("prod-hybrid", rename(9, "One")));
+    expect((await loaded(store, "prod-hybrid")).lastEvent.kind).toBe("change");
+    const start = (await loaded(store, "prod-hybrid")).generation;
+    ok(await store.undo("prod-hybrid", { changeSetId: "cs-undo", at: at() }));
+    expect((await loaded(store, "prod-hybrid")).lastEvent).toMatchObject({ kind: "undo", id: "cs-undo" });
+    expect(await store.historySince("prod-hybrid", start)).toMatchObject({ status: "ok", latest: { kind: "undo", generation: start + 1 } });
+    ok(await store.redo("prod-hybrid", { changeSetId: "cs-redo", at: at() }));
+    const newest = await store.historySince("prod-hybrid", start);
+    if (newest.status !== "ok") throw new Error(newest.status);
+    expect(newest.latest).toMatchObject({ kind: "redo", generation: start + 2 });
+    expect(newest.latest!.left.name).toBe("One");
+  });
+
+  it("lists again when a commit prunes the record it was about to read, and reports damage it cannot explain", async () => {
+    const seed = open({ gc: { interval: 1000, journalRetain: 1000, graceMs: 0 } });
+    ok(await seed.create(hybridProduction()));
+    for (let i = 0; i < 3; i++) ok(await seed.apply("prod-hybrid", rename(9 + i, `Name ${i}`)));
+    const journal = path.join(root, "prod-hybrid", "journal");
+    const oldest = (await readdir(journal)).sort()[0];
+    let prunes = 1;
+    const racing = open({
+      fs: {
+        ...nodeFs,
+        async readFile(file) {
+          if (prunes > 0 && file.includes(`${path.sep}journal${path.sep}`)) {
+            // A commit's collection runs between the listing and this read.
+            prunes--;
+            await rm(path.join(journal, oldest));
+            throw Object.assign(new Error("gone"), { code: "ENOENT" });
+          }
+          return nodeFs.readFile(file);
+        },
+      },
+    });
+    const result = await racing.historySince("prod-hybrid", 0);
+    expect(result).toMatchObject({ status: "ok", latest: null, complete: false });
+    expect(prunes).toBe(0);
+    // A missing record while the journal has not moved is damage, not a race: it is reported.
+    const broken = open({ fs: { ...nodeFs, readFile: async (file) => (file.includes(`${path.sep}journal${path.sep}`) ? Promise.reject(Object.assign(new Error("gone"), { code: "ENOENT" })) : nodeFs.readFile(file)) } });
+    expect(await broken.historySince("prod-hybrid", 0)).toMatchObject({ status: "io_error", code: "ENOENT" });
+  });
+
   it("says when the journal no longer reaches back far enough, and reports an unknown production", async () => {
     const store = open({ gc: { interval: 2, journalRetain: 3, graceMs: 0 } });
     ok(await store.create(hybridProduction()));
@@ -800,5 +845,8 @@ describe("the newest history command, for automatic production (#283)", () => {
     // The oldest record it keeps, so a caller can see whether anything changed since.
     expect(gap.oldest.name).toBe("Name 2");
     expect(await store.historySince("prod-missing", 0)).toMatchObject({ status: "not_found" });
+    // A production folder with no journal is not a production.
+    await mkdir(path.join(root, "prod-empty", "journal"), { recursive: true });
+    expect(await store.historySince("prod-empty", 0)).toMatchObject({ status: "not_found" });
   });
 });

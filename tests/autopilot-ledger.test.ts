@@ -4,16 +4,34 @@
  * arithmetic and step fingerprints. The controller that uses them arrives
  * separately; these tests hold each guarantee it relies on, directly.
  */
-import { spawnSync } from "node:child_process";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { hostname, tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { changedInputs, clipSlice, digest, fingerprint, sceneSlice } from "@/lib/video/autopilot/fingerprint";
+/** A seam on the ledger's file system: a test may hold one hard link until it lets it go. */
+const linkHook = vi.hoisted(() => ({ pause: null as null | { target: string; reached: () => void; release: Promise<void> } }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    link: async (existing: string, target: string) => {
+      const pause = linkHook.pause;
+      if (pause && target.endsWith(pause.target)) {
+        linkHook.pause = null;
+        pause.reached();
+        await pause.release;
+      }
+      return actual.link(existing, target);
+    },
+  };
+});
+
+import { changedInputs, clipSlice, digest, fingerprint, productionSlice, sceneSlice } from "@/lib/video/autopilot/fingerprint";
 import { Ledger, newBudget, remainingUsd, REPORTS_RETAINED } from "@/lib/video/autopilot/ledger";
 import type { AttemptRecord, ReconcileReport, StepRecord } from "@/lib/video/autopilot/types";
-import type { Clip, Scene } from "@/types/production";
+import type { Clip, Production, Scene } from "@/types/production";
 
 let root: string;
 beforeEach(async () => {
@@ -65,6 +83,14 @@ describe("the budget", () => {
     expect(remainingUsd({ ...newBudget(2), spentUsd: 0.5, uncertainUsd: 0.5, otherPaidUsd: 0.25 })).toBe(0.75);
     expect(remainingUsd({ ...newBudget(1), uncertainUsd: 3 })).toBe(0);
   });
+
+  it("fails closed: an amount that is not a finite number leaves nothing to spend", () => {
+    expect(remainingUsd({ ...newBudget(2), spentUsd: NaN })).toBe(0);
+    expect(remainingUsd({ ...newBudget(2), uncertainUsd: null as unknown as number })).toBe(0);
+    expect(remainingUsd({ ...newBudget(Infinity) })).toBe(0);
+    expect(remainingUsd({ ...newBudget(2), spentUsd: -100 })).toBe(0);
+    expect(remainingUsd({ ...newBudget(-1) })).toBe(0);
+  });
 });
 
 describe("the run record", () => {
@@ -94,7 +120,105 @@ describe("the run record", () => {
   });
 });
 
+describe("a production's folder", () => {
+  it("is refused for an id that is not a short identifier", () => {
+    for (const id of ["../escape", "a/b", "", ".hidden"]) expect(() => new Ledger(root, id, "i1")).toThrow(/short identifiers/);
+  });
+});
+
+const LEASE_FILE = (n: number) => `${String(n).padStart(10, "0")}.json`;
+
+async function leases(ledger: Ledger): Promise<Array<{ n: number; record: Record<string, unknown> }>> {
+  const dir = path.join(ledger.dir, "lease");
+  const names = (await readdir(dir)).filter((n) => /^\d{10}\.json$/.test(n)).sort();
+  return Promise.all(names.map(async (name) => ({ n: Number(name.slice(0, 10)), record: JSON.parse(await readFile(path.join(dir, name), "utf-8")) as Record<string, unknown> })));
+}
+
+async function writeLease(ledger: Ledger, n: number, record: Record<string, unknown>) {
+  await mkdir(path.join(ledger.dir, "lease"), { recursive: true });
+  await writeFile(path.join(ledger.dir, "lease", LEASE_FILE(n)), JSON.stringify(record));
+}
+
+/** Races `count` separate processes for one production's lease, and counts winners while every one is still alive. */
+async function raceProcesses(productionId: string, count: number): Promise<{ won: number; errors: string[] }> {
+  const jiti = path.join(process.cwd(), "node_modules", ".bin", "jiti");
+  const script = path.join(process.cwd(), "tests", "helpers", "lease-contender.ts");
+  const env = { ...process.env, JITI_ALIAS: JSON.stringify({ "@": path.join(process.cwd(), "src") }) };
+  const children = Array.from({ length: count }, (_, i) => spawn(jiti, [script, root, productionId, `process-${i}`], { env, stdio: ["pipe", "pipe", "pipe"] }));
+  const linesOf = (child: (typeof children)[number]) => {
+    const waiting: Array<(line: string) => void> = [];
+    let buffer = "";
+    child.stdout!.on("data", (chunk: Buffer) => {
+      buffer += chunk.toString();
+      let at: number;
+      while ((at = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, at);
+        buffer = buffer.slice(at + 1);
+        waiting.shift()?.(line);
+      }
+    });
+    return () => new Promise<string>((resolve) => waiting.push(resolve));
+  };
+  const next = children.map(linesOf);
+  try {
+    expect(await Promise.all(next.map((read) => read()))).toEqual(Array(count).fill("ready"));
+    const answers = next.map((read) => read());
+    for (const child of children) child.stdin!.write("go\n");
+    const results = (await Promise.all(answers)).map((line) => JSON.parse(line) as { won?: boolean; error?: string });
+    return { won: results.filter((r) => r.won).length, errors: results.flatMap((r) => (r.error ? [r.error] : [])) };
+  } finally {
+    for (const child of children) child.stdin!.end();
+    await Promise.all(children.map((child) => new Promise((resolve) => (child.exitCode !== null ? resolve(null) : child.once("exit", resolve)))));
+  }
+}
+
 describe("the lease", () => {
+  it("goes to exactly one of many instances racing for it", { timeout: 60_000 }, async () => {
+    for (let round = 0; round < 25; round++) {
+      const contenders = Array.from({ length: 8 }, (_, i) => new Ledger(root, `race-${round}`, `instance-${i}`));
+      const won = await Promise.all(contenders.map((c) => c.acquire()));
+      expect(won.filter(Boolean), `round ${round}`).toHaveLength(1);
+      const current = await leases(contenders[0]);
+      expect(current.map((l) => l.n)).toEqual([1]);
+      expect(current[0].record.instance).toBe(`instance-${won.indexOf(true)}`);
+    }
+  });
+
+  it("goes to exactly one of many instances racing to take a dead owner's lease", { timeout: 60_000 }, async () => {
+    const dead = deadPid();
+    for (let round = 0; round < 25; round++) {
+      const contenders = Array.from({ length: 8 }, (_, i) => new Ledger(root, `stale-${round}`, `instance-${i}`));
+      await writeLease(contenders[0], 1, { pid: dead, host: hostname(), instance: "gone" });
+      const won = await Promise.all(contenders.map((c) => c.acquire()));
+      expect(won.filter(Boolean), `round ${round}`).toHaveLength(1);
+      // Taken by the next number; the dead owner's record is tidied away.
+      const current = await leases(contenders[0]);
+      expect(current.map((l) => l.n)).toEqual([2]);
+      expect(current[0].record.instance).toBe(`instance-${won.indexOf(true)}`);
+    }
+  });
+
+  it("goes to exactly one of many separate processes, for a free lease and for a dead owner's", { timeout: 120_000 }, async () => {
+    for (let round = 0; round < 2; round++) {
+      const free = await raceProcesses(`free-${round}`, 6);
+      expect(free, `free round ${round}`).toEqual({ won: 1, errors: [] });
+      await writeLease(new Ledger(root, `dead-${round}`, "setup"), 1, { pid: deadPid(), host: hostname(), instance: "gone" });
+      const stale = await raceProcesses(`dead-${round}`, 6);
+      expect(stale, `dead round ${round}`).toEqual({ won: 1, errors: [] });
+    }
+  });
+
+  it("is never taken while its owner lives, nor from an owner on another host", async () => {
+    const ledger = new Ledger(root, "prod-a", "instance-b");
+    await writeLease(ledger, 4, { pid: deadPid(), host: "another-host", instance: "elsewhere" });
+    expect(await ledger.acquire()).toBe(false);
+    // An older dead record below a live one changes nothing: only the highest number is the lease.
+    await writeLease(ledger, 4, { pid: process.pid, host: hostname(), instance: "instance-a" });
+    await writeLease(ledger, 2, { pid: deadPid(), host: hostname(), instance: "gone" });
+    expect(await ledger.acquire()).toBe(false);
+    expect((await leases(ledger)).map((l) => l.n)).toEqual([2, 4]);
+  });
+
   it("is held by one instance at a time while its owner lives, and released only by its owner", async () => {
     const a = new Ledger(root, "prod-a", "instance-a");
     const b = new Ledger(root, "prod-a", "instance-b");
@@ -104,17 +228,62 @@ describe("the lease", () => {
     await b.release(); // not b's to release
     expect(await b.acquire()).toBe(false);
     await a.release();
+    // Released by recording the release as the next number, never by deleting the lease.
+    expect((await leases(a)).map((l) => [l.n, l.record.released ?? false])).toEqual([[2, true]]);
+    expect(await b.acquire()).toBe(true);
+    expect((await leases(b)).map((l) => [l.n, l.record.instance])).toEqual([[3, "instance-b"]]);
+  });
+
+  it("is not its own for an instance of the same name in another process", async () => {
+    const ledger = new Ledger(root, "prod-a", "instance-a");
+    await writeLease(ledger, 1, { pid: deadPid(), host: hostname(), instance: "instance-a" });
+    expect(await ledger.acquire()).toBe(true);
+    // Taken as a dead owner's lease, under a new number, rather than assumed to be its own.
+    expect((await leases(ledger)).map((l) => [l.n, l.record.pid])).toEqual([[2, process.pid]]);
+  });
+
+  it("is not taken by a contender whose view went out of date while others took, released and took it again", async () => {
+    const late = new Ledger(root, "prod-a", "instance-late");
+    const a = new Ledger(root, "prod-a", "instance-a");
+    const b = new Ledger(root, "prod-a", "instance-b");
+    await writeLease(late, 3, { pid: deadPid(), host: hostname(), instance: "gone" });
+    let reached!: () => void;
+    const atLink = new Promise<void>((resolve) => (reached = resolve));
+    let release!: () => void;
+    linkHook.pause = { target: `${path.sep}lease${path.sep}${LEASE_FILE(4)}`, reached, release: new Promise<void>((resolve) => (release = resolve)) };
+    // The late contender reads the dead lease 3 and stops just before creating 4.
+    const lateTry = late.acquire();
+    await atLink;
+    expect(await a.acquire()).toBe(true); // 4
+    await a.release(); // 5, released
+    expect(await b.acquire()).toBe(true); // 6
+    release();
+    // It creates 4 (tidied away meanwhile), sees 6 above it and withdraws; b keeps its lease.
+    expect(await lateTry).toBe(false);
+    expect((await leases(b)).map((l) => [l.n, l.record.instance])).toEqual([[6, "instance-b"]]);
     expect(await b.acquire()).toBe(true);
   });
 
-  it("breaks a lease whose owner process is gone, and leaves nothing stale behind", async () => {
-    const ledger = new Ledger(root, "prod-a", "instance-b");
-    await ledger.acquire();
-    await ledger.release();
-    await writeFile(path.join(ledger.dir, "lock"), JSON.stringify({ pid: deadPid(), instance: "instance-a" }));
+  it("clears temporary files a dead process left, but not one another contender may be writing", async () => {
+    const ledger = new Ledger(root, "prod-a", "instance-a");
+    const lease = path.join(ledger.dir, "lease");
+    await mkdir(lease, { recursive: true });
+    const old = path.join(lease, `${LEASE_FILE(1)}.left-by-a-crash.tmp`);
+    const fresh = path.join(lease, `${LEASE_FILE(1)}.being-written.tmp`);
+    await writeFile(old, "{}");
+    await writeFile(fresh, "{}");
+    const anHourAgo = new Date(Date.now() - 3_600_000);
+    await utimes(old, anHourAgo, anHourAgo);
     expect(await ledger.acquire()).toBe(true);
-    await ledger.release();
-    expect((await readdir(ledger.dir)).filter((n) => n.startsWith("lock"))).toEqual([]);
+    expect((await readdir(lease)).sort()).toEqual([LEASE_FILE(1), path.basename(fresh)].sort());
+  });
+
+  it("is taken past a damaged record", async () => {
+    const ledger = new Ledger(root, "prod-a", "instance-a");
+    await mkdir(path.join(ledger.dir, "lease"), { recursive: true });
+    await writeFile(path.join(ledger.dir, "lease", LEASE_FILE(3)), "{not json");
+    expect(await ledger.acquire()).toBe(true);
+    expect((await leases(ledger)).map((l) => l.n)).toEqual([4]);
   });
 });
 
@@ -129,6 +298,18 @@ describe("step records", () => {
     // The same inputs made again (after an undo) may record newer succeeded evidence.
     await ledger.writeStep(step({ status: "succeeded", changeSetId: "cs-2" }));
     expect((await ledger.readStep(FP(1)))?.changeSetId).toBe("cs-2");
+  });
+
+  it("never lets concurrent writes replace succeeded evidence with an unfinished record", async () => {
+    const ledger = new Ledger(root, "prod-a", "i1");
+    for (let round = 0; round < 20; round++) {
+      const fp = FP(100 + round);
+      const writes = await Promise.allSettled([ledger.writeStep(step({ fingerprint: fp, status: "succeeded" })), ledger.writeStep(step({ fingerprint: fp, status: "committing" }))]);
+      const record = await ledger.readStep(fp);
+      // Whichever came first, succeeded evidence is never followed by an unfinished record.
+      if (record?.status === "committing") expect(writes[1].status).toBe("fulfilled");
+      if (writes[1].status === "fulfilled" && writes[0].status === "fulfilled") expect(record?.status).toBe("succeeded");
+    }
   });
 
   it("lets a failed step be retried", async () => {
@@ -207,5 +388,20 @@ describe("fingerprints", () => {
     expect(digest(clipSlice({ ...clip, provenance: { by: "agent" } } as unknown as Clip))).toBe(digest(clipSlice(clip)));
     // `revision` inside a clip's parameters is content, not the document stamp.
     expect(digest(clipSlice({ ...clip, params: { revision: 2 } } as unknown as Clip))).not.toBe(digest(clipSlice(clip)));
+  });
+
+  it("compare whole productions without their stamps", () => {
+    const production = {
+      revision: 3,
+      createdAt: AT,
+      updatedAt: AT,
+      name: "Sleep",
+      brief: { updatedAt: AT, objective: { value: "x" } },
+      storyboard: null,
+      timeline: { tracks: [{ id: "t", clips: [{ id: "c1", start: 0, provenance: { by: "user" } }] }] },
+    } as unknown as Production;
+    const restamped = { ...production, revision: 9, updatedAt: "2026-12-02T00:00:00.000Z", brief: { ...production.brief, updatedAt: "2026-12-02T00:00:00.000Z" }, timeline: { tracks: [{ id: "t", clips: [{ id: "c1", start: 0, provenance: { by: "agent" } }] }] } } as unknown as Production;
+    expect(digest(productionSlice(restamped))).toBe(digest(productionSlice(production)));
+    expect(digest(productionSlice({ ...production, name: "Rest" }))).not.toBe(digest(productionSlice(production)));
   });
 });
