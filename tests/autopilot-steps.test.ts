@@ -7,11 +7,19 @@
  * Where FFmpeg is missing (CI, #142), ffprobe is stood in for on the
  * generated PNG background only (helpers/probe-stand-in.ts).
  */
+import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import sharp from "sharp";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+/** Lets a test hide FFmpeg from the render check, as on a machine without it. */
+const tools = vi.hoisted(() => ({ hidden: false }));
+vi.mock("@/lib/video/media/tools", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/video/media/tools")>();
+  return { ...actual, toolPath: (name: Parameters<typeof actual.toolPath>[0]) => (tools.hidden ? null : actual.toolPath(name)) };
+});
 
 vi.mock("@/lib/video/media/facts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/video/media/facts")>();
@@ -29,6 +37,7 @@ const { ProductionStore } = await import("@/lib/video/production/store");
 const { MediaRegistry } = await import("@/lib/video/media/registry");
 const { DEFAULT_CATALOG } = await import("@/lib/video/capabilities/catalog");
 const { FFMPEG_MISSING } = await import("./helpers/media-fixtures");
+const { toolPath } = await vi.importActual<typeof import("@/lib/video/media/tools")>("@/lib/video/media/tools");
 import type { ProductionOp } from "@/lib/video/production/changes";
 import type { Production } from "@/types/production";
 
@@ -106,10 +115,19 @@ describe("the outline", () => {
       { scenes: [...OUTLINE.scenes.slice(1), { ...OUTLINE.scenes[0], extra: 1 }] },
       { scenes: [...OUTLINE.scenes.slice(1), { title: "x".repeat(OUTLINE_LIMITS.title + 1), caption: "c" }] },
       { scenes: [...OUTLINE.scenes.slice(1), { title: "Bell\u0007", caption: "c" }] },
+      // Everything a title card or caption refuses, and bidirectional overrides, refuse the whole outline.
+      ...["Line one\nLine two", "Tab\there", "Return\rhere", "Next\u0085line", "Line\u2028separator", "Para\u2029separator", "Rev\u202eersed", "Iso\u2067late"].map((title) => ({ scenes: [...OUTLINE.scenes.slice(1), { title, caption: "c" }] })),
+      { scenes: [...OUTLINE.scenes.slice(1), { title: "t", caption: "Caption\twith a tab" }] },
       { scenes: [...OUTLINE.scenes.slice(1), { title: "  ", caption: "c" }] },
     ]) {
       expect(parseOutline(bad).ok, JSON.stringify(bad)?.slice(0, 80)).toBe(false);
     }
+  });
+
+  it("counts length as a title card does, in characters rather than code units", () => {
+    const title = "\u{1F319}".repeat(OUTLINE_LIMITS.title);
+    expect(parseOutline({ scenes: [{ title, caption: "c" }, ...OUTLINE.scenes.slice(1)] }).ok).toBe(true);
+    expect(parseOutline({ scenes: [{ title: title + "\u{1F319}", caption: "c" }, ...OUTLINE.scenes.slice(1)] }).ok).toBe(false);
   });
 
   it("gives the model the instruction and brand as data, and each scene time to be read", () => {
@@ -176,6 +194,8 @@ describe("realizing scenes through the engine", () => {
     expect(realizeBlockers(d, scene)).toEqual([]);
     expect(realizeBlockers(d, { ...scene, title: "x".repeat(200) }).map((f) => f.code)).toEqual(["title_too_long"]);
     expect(realizeBlockers(d, { ...scene, scriptLineIds: [] }).map((f) => f.code)).toEqual(["caption_too_long"]);
+    // A title a person typed with a line break cannot go on a title card: said, not silently stuck.
+    expect(realizeBlockers(d, { ...scene, title: "Two\nlines" }).map((f) => f.code)).toEqual(["unusable_text"]);
   });
 });
 
@@ -214,10 +234,40 @@ describe("checks", () => {
     expect((await checkRender({ ...evidence, state: "succeeded" })).map((f) => f.code)).toEqual(["render_not_verified"]);
   });
 
+  it("reports missing FFmpeg as a finding, never a pass", async () => {
+    tools.hidden = true;
+    try {
+      const findings = await checkRender({ state: "succeeded", verificationOk: true, videoPath: "/nonexistent.mp4", canvas: { width: 1920, height: 1080, fps: 30 }, durationFrames: 300, sceneFrames: [] });
+      expect(findings.map((f) => f.code)).toEqual(["tools_missing"]);
+    } finally {
+      tools.hidden = false;
+    }
+  });
+
   it.skipIf(FFMPEG_MISSING)("reports a file FFmpeg cannot read as a finding, not a crash", async () => {
     const file = path.join(workdir, "broken.mp4");
     await writeFile(file, "not a video");
     const findings = await checkRender({ state: "succeeded", verificationOk: true, videoPath: file, canvas: { width: 1920, height: 1080, fps: 30 }, durationFrames: 300, sceneFrames: [] });
     expect(findings.map((f) => f.code)).toEqual(["unreadable_video"]);
+  });
+
+  it.skipIf(FFMPEG_MISSING)("passes a good file and finds a wrong canvas, a wrong duration, a black frame and a frame it cannot take", { timeout: 60_000 }, async () => {
+    /** A two-second 320x180 video at 30 fps from an FFmpeg test source. */
+    const video = (name: string, source: string) => {
+      const file = path.join(workdir, `${name}.mp4`);
+      execFileSync(toolPath("ffmpeg")!, ["-nostdin", "-v", "error", "-f", "lavfi", "-i", source, "-c:v", "mpeg4", "-q:v", "2", "-pix_fmt", "yuv420p", "-y", file]);
+      return file;
+    };
+    const size = "s=320x180:d=2:r=30";
+    const evidence = (videoPath: string, over: Partial<Parameters<typeof checkRender>[0]> = {}) =>
+      checkRender({ state: "succeeded", verificationOk: true, videoPath, canvas: { width: 320, height: 180, fps: 30 }, durationFrames: 60, sceneFrames: [{ sceneId: "scene-1", frame: 30 }], ...over }).then((fs) => fs.map((f) => f.code));
+    expect(await evidence(video("brand", `color=c=0x224466:${size}`))).toEqual([]);
+    expect(await evidence(video("black", `color=c=black:${size}`))).toEqual(["black_frame"]);
+    // Dark, but with bright detail: a dark brand with white text is not black.
+    expect(await evidence(video("dark-text", `color=c=black:${size},drawbox=x=140:y=80:w=40:h=12:color=white:t=fill`))).toEqual([]);
+    const good = video("good", `color=c=0x224466:${size}`);
+    expect(await evidence(good, { canvas: { width: 1920, height: 1080, fps: 30 } })).toEqual(["wrong_canvas"]);
+    // Planned for ten seconds: the duration is wrong, and the frame at nine seconds is not there; each said once.
+    expect(await evidence(good, { durationFrames: 300, sceneFrames: [{ sceneId: "scene-1", frame: 30 }, { sceneId: "scene-2", frame: 270 }] })).toEqual(["wrong_duration", "frame_unavailable"]);
   });
 });

@@ -10,13 +10,15 @@
  * Re-realizing a scene changes only the clips that differ, and keeps the
  * scene where it is; `layout` alone moves whole scenes.
  */
-import { writeFile, mkdir, rename } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { writeFile, mkdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
 
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import type { ProductionOp } from "@/lib/video/production/changes";
 import { CAPTION_LIMITS } from "@/lib/video/capabilities/captions";
+import { FORBIDDEN_TEXT, textLength } from "@/lib/video/capabilities/params";
 import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
 import type { Clip, GraphicsClip, Production, Scene, StillClip } from "@/types/production";
 import { canonicalJson } from "@/lib/video/production/changes";
@@ -55,9 +57,15 @@ export async function writeBackground(generatedDir: string, input: BackgroundInp
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${input.colors.primary}"/><stop offset="1" stop-color="${input.colors.secondary}"/></linearGradient></defs><rect width="100%" height="100%" fill="url(#g)"/><rect width="100%" height="100%" fill="#000" fill-opacity="0.25"/></svg>`;
   await mkdir(generatedDir, { recursive: true });
   const file = path.join(/*turbopackIgnore: true*/ generatedDir, `brand-background-${inputSha256.slice(0, 16)}.png`);
-  const tmp = `${file}.tmp`;
-  await writeFile(tmp, await sharp(Buffer.from(svg)).png({ compressionLevel: 9 }).toBuffer());
-  await rename(tmp, file);
+  // A temporary name of its own: two productions with the same brand and canvas write the same file.
+  const tmp = `${file}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(tmp, await sharp(Buffer.from(svg)).png({ compressionLevel: 9 }).toBuffer());
+    await rename(tmp, file);
+  } catch (error) {
+    await rm(tmp, { force: true });
+    throw error;
+  }
   return { file, inputSha256 };
 }
 
@@ -86,11 +94,14 @@ function timelineEnd(doc: Production): number {
 export function realizeBlockers(doc: Production, scene: Scene): Finding[] {
   const findings: Finding[] = [];
   const caption = sceneCaption(doc, scene);
-  if (scene.title.trim().length === 0 || scene.title.length > TITLE_CARD_LIMITS.title) {
+  if (scene.title.trim().length === 0 || textLength(scene.title) > TITLE_CARD_LIMITS.title) {
     findings.push({ code: "title_too_long", severity: "material", sceneId: scene.id, message: `the title must be 1 to ${TITLE_CARD_LIMITS.title} characters to fit a title card` });
   }
-  if (caption.length === 0 || caption.length > CAPTION_LIMITS.text) {
+  if (caption.length === 0 || textLength(caption) > CAPTION_LIMITS.text) {
     findings.push({ code: "caption_too_long", severity: "material", sceneId: scene.id, message: `the caption must be 1 to ${CAPTION_LIMITS.text} characters` });
+  }
+  if (FORBIDDEN_TEXT.test(scene.title) || FORBIDDEN_TEXT.test(caption)) {
+    findings.push({ code: "unusable_text", severity: "material", sceneId: scene.id, message: "the title or caption contains a line break, tab or control character, which title cards and captions cannot show" });
   }
   return findings;
 }

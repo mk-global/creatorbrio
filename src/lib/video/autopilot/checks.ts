@@ -5,7 +5,8 @@
  * - `check-scene` reads one scene and the clips it owns.
  * - `check-render` reads the rendered file itself: the render job's own
  *   profile verification, the canvas and duration ffprobe reports, and one
- *   frame from the middle of each scene, which must not be black.
+ *   frame from the middle of each scene, which must not be black (dark with
+ *   no bright detail: a dark brand background with white text is not black).
  *
  * Each names its validator and version and the policy version; both are part
  * of its fingerprint, so changing a check invalidates exactly the evidence it
@@ -16,6 +17,7 @@ import { promisify } from "node:util";
 import sharp from "sharp";
 
 import { CAPTION_LIMITS } from "@/lib/video/capabilities/captions";
+import { textLength } from "@/lib/video/capabilities/params";
 import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
 import { toolPath } from "@/lib/video/media/tools";
 import type { Clip, GraphicsClip, Production, Scene } from "@/types/production";
@@ -27,8 +29,10 @@ const run = promisify(execFile);
 export const SCENE_VALIDATOR = { id: "autopilot.check-scene", version: 1 } as const;
 export const RENDER_VALIDATOR = { id: "autopilot.check-render", version: 1 } as const;
 export const CHECK_POLICY = "autopilot.checks@1";
-/** Mean luminance (0 to 255) below which a sampled frame counts as black. */
+/** A sampled frame counts as black when its mean luminance (0 to 255) is below this... */
 export const BLACK_FRAME_LUMA = 6;
+/** ...and no pixel is brighter than this, so dark frames with visible text are not black. */
+export const BLACK_FRAME_PEAK = 48;
 
 export function checkScene(doc: Production, scene: Scene): Finding[] {
   const findings: Finding[] = [];
@@ -45,11 +49,11 @@ export function checkScene(doc: Production, scene: Scene): Finding[] {
   for (const clip of owned) {
     if (clip.kind !== "graphics") continue;
     const params = (clip as GraphicsClip).capability.params as Record<string, unknown>;
-    if (typeof params.title === "string" && params.title.length > TITLE_CARD_LIMITS.title) f("title_too_long", "material", "the title is longer than a title card holds");
+    if (typeof params.title === "string" && textLength(params.title) > TITLE_CARD_LIMITS.title) f("title_too_long", "material", "the title is longer than a title card holds");
     const cues = Array.isArray(params.cues) ? (params.cues as Array<{ start: number; end: number; text: string }>) : [];
     for (const cue of cues) {
       if (cue.end > clip.duration || cue.start < 0) f("caption_outside_scene", "material", "a caption cue runs outside its clip");
-      if (typeof cue.text === "string" && cue.text.length > CAPTION_LIMITS.text) f("caption_too_long", "material", "a caption cue is too long");
+      if (typeof cue.text === "string" && textLength(cue.text) > CAPTION_LIMITS.text) f("caption_too_long", "material", "a caption cue is too long");
     }
   }
   return findings;
@@ -97,13 +101,26 @@ async function probe(evidence: RenderEvidence, ffprobe: string, ffmpeg: string, 
   const expected = evidence.durationFrames / evidence.canvas.fps;
   if (!Number.isFinite(seconds) || Math.abs(seconds - expected) > 2 / evidence.canvas.fps + 0.05) f("wrong_duration", "the video's duration does not match the plan");
   for (const { sceneId, frame } of evidence.sceneFrames) {
-    const at = (frame / evidence.canvas.fps).toFixed(3);
-    const { stdout: png } = await run(ffmpeg, ["-nostdin", "-v", "error", "-ss", at, "-i", `file:${evidence.videoPath}`, "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1"], {
-      encoding: "buffer",
-      maxBuffer: 1 << 26,
-      timeout: 60_000,
-    });
-    const stats = await sharp(png as unknown as Buffer).greyscale().stats();
-    if ((stats.channels[0]?.mean ?? 0) < BLACK_FRAME_LUMA) f("black_frame", "the frame in the middle of this scene is black", sceneId);
+    // Each scene's frame on its own: one that cannot be taken never hides the others.
+    let luma: { mean: number; peak: number };
+    try {
+      luma = await frameLuma(ffmpeg, evidence.videoPath, (frame / evidence.canvas.fps).toFixed(3));
+    } catch {
+      f("frame_unavailable", "the frame in the middle of this scene could not be taken from the video", sceneId);
+      continue;
+    }
+    if (luma.mean < BLACK_FRAME_LUMA && luma.peak <= BLACK_FRAME_PEAK) f("black_frame", "the frame in the middle of this scene is black", sceneId);
   }
+}
+
+async function frameLuma(ffmpeg: string, videoPath: string, at: string): Promise<{ mean: number; peak: number }> {
+  const { stdout: png } = await run(ffmpeg, ["-nostdin", "-v", "error", "-ss", at, "-i", `file:${videoPath}`, "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "pipe:1"], {
+    encoding: "buffer",
+    maxBuffer: 1 << 26,
+    timeout: 60_000,
+  });
+  const stats = await sharp(png as unknown as Buffer).greyscale().stats();
+  const channel = stats.channels[0];
+  if (!channel) throw new Error("no frame");
+  return { mean: channel.mean, peak: channel.max };
 }

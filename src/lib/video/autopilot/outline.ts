@@ -9,6 +9,7 @@
  * engine refuses a change set that mixes those with plan content anyway, so a
  * model proposal can never become a service-only decision.
  */
+import { FORBIDDEN_TEXT, textLength } from "@/lib/video/capabilities/params";
 import type { ProductionOp } from "@/lib/video/production/changes";
 import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
 import type { Production } from "@/types/production";
@@ -58,7 +59,10 @@ export function outlineInput(doc: Production, brandName: string): string {
   });
 }
 
-const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
+/** Bidirectional overrides and isolates: they reorder how text displays, which a title never needs. */
+const BIDI_CONTROL = /[\u202a-\u202e\u2066-\u2069]/;
+/** Text the title-card and captions capabilities would refuse, or a model has no reason to send. */
+const unusable = (text: string) => FORBIDDEN_TEXT.test(text) || BIDI_CONTROL.test(text);
 
 /** Validates the model's output strictly; anything else is a failed step, never a partial outline. */
 export function parseOutline(value: unknown): { ok: true; proposal: OutlineProposal } | { ok: false; message: string } {
@@ -73,7 +77,7 @@ export function parseOutline(value: unknown): { ok: true; proposal: OutlinePropo
     if (keys !== "caption,title" || typeof title !== "string" || typeof caption !== "string") return { ok: false, message: "a scene is not { title, caption }" };
     const t = title.trim();
     const c = caption.trim();
-    if (!t || !c || t.length > OUTLINE_LIMITS.title || c.length > OUTLINE_LIMITS.caption || CONTROL.test(t) || CONTROL.test(c)) {
+    if (!t || !c || textLength(t) > OUTLINE_LIMITS.title || textLength(c) > OUTLINE_LIMITS.caption || unusable(t) || unusable(c)) {
       return { ok: false, message: "a scene's title or caption is empty, too long or contains control characters" };
     }
     out.push({ title: t, caption: c });
