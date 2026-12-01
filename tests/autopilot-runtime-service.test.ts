@@ -12,12 +12,19 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 let claudePath = "";
+/** Lets a test decide whether an interrupted run's owner process is alive (true), gone (false) or on another host (null). */
+const owner = vi.hoisted(() => ({ alive: undefined as boolean | null | undefined }));
+vi.mock("@/lib/video/process-owner", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/video/process-owner")>();
+  return { ...actual, ownerAlive: (o: Parameters<typeof actual.ownerAlive>[0]) => (owner.alive === undefined ? actual.ownerAlive(o) : owner.alive) };
+});
+
 vi.mock("@/lib/claude-path", () => ({
   isClaudeAvailable: () => true,
   getClaudePath: () => claudePath,
 }));
 
-const { DEFAULT_ROUTES, loadRoutes, ModelRuntime } = await import("@/lib/video/autopilot/runtime");
+const { DEFAULT_ROUTES, loadRoutes, ModelRuntime, OVERRIDE_VARIABLES } = await import("@/lib/video/autopilot/runtime");
 const { ProductionService } = await import("@/lib/video/autopilot/service");
 const { ProductionStore } = await import("@/lib/video/production/store");
 const { MediaRegistry } = await import("@/lib/video/media/registry");
@@ -31,7 +38,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const dir = process.env.FAKE_CLAUDE_DIR;
 fs.writeFileSync(path.join(dir, "argv.json"), JSON.stringify(process.argv.slice(2)));
-fs.writeFileSync(path.join(dir, "env.json"), JSON.stringify(Object.keys(process.env).filter((k) => /^(ANTHROPIC_|CLAUDE_CODE_EFFORT|MAX_THINKING)/.test(k))));
+fs.writeFileSync(path.join(dir, "env.json"), JSON.stringify(Object.keys(process.env).filter((k) => /^(ANTHROPIC_|CLAUDE_CODE_EFFORT|MAX_THINKING)/.test(k)).sort()));
 let input = "";
 process.stdin.on("data", (c) => (input += c));
 process.stdin.on("end", () => {
@@ -43,6 +50,11 @@ process.stdin.on("end", () => {
   else if (scenario === "cap") result({ is_error: true, subtype: "error_max_budget_usd", total_cost_usd: 0.5 });
   else if (scenario === "no-cost") result({ structured_output: { ok: true }, total_cost_usd: undefined });
   else if (scenario === "hang") setInterval(() => {}, 1000);
+  else if (scenario === "hang-then-report") {
+    // Prints a settled-looking zero cost as it is stopped: not an account of what the call cost.
+    process.on("SIGTERM", () => { result({ is_error: true, subtype: "error_during_execution", total_cost_usd: 0 }); process.exit(143); });
+    setInterval(() => {}, 1000);
+  }
   else if (scenario === "garbage") process.stdout.write("not json");
 });
 `;
@@ -92,6 +104,8 @@ describe("routing", () => {
       JSON.stringify({ roles: { "director.outline": { model: "opus", effort: "low", capUsd: 21 } } }),
       JSON.stringify({ roles: { "director.outline": { model: "Opus Latest!", effort: "low", capUsd: 1 } } }),
       JSON.stringify({ roles: { "director.outline": { model: "opus", effort: "low", capUsd: 1, timeoutMs: 1 } } }),
+      JSON.stringify({ roles: { "director.outline": null } }),
+      JSON.stringify({ roles: { "director.outline": ["opus", "low", 1] } }),
     ]) {
       await writeFile(path.join(workdir, "video-models.json"), body);
       const loaded = await loadRoutes(workdir);
@@ -104,22 +118,35 @@ describe("routing", () => {
 describe("a model call", () => {
   it("passes the routed model, effort and the call's cap, and drops the person's model and effort overrides", async () => {
     const saved = { ...process.env };
-    Object.assign(process.env, { ANTHROPIC_MODEL: "x", ANTHROPIC_DEFAULT_OPUS_MODEL: "x", CLAUDE_CODE_EFFORT_LEVEL: "max", MAX_THINKING_TOKENS: "1" });
+    // Every override set, and a provider setting the call must keep.
+    for (const name of OVERRIDE_VARIABLES) process.env[name] = "sentinel";
+    process.env.ANTHROPIC_BASE_URL = "http://127.0.0.1:9";
     try {
       const outcome = await new ModelRuntime(DEFAULT_ROUTES).call(CALL);
       expect(outcome).toEqual({ status: "succeeded", output: { ok: true }, costUsd: 0.04, model: "claude-opus-5-5" });
     } finally {
-      for (const name of ["ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "CLAUDE_CODE_EFFORT_LEVEL", "MAX_THINKING_TOKENS"]) {
+      for (const name of [...OVERRIDE_VARIABLES, "ANTHROPIC_BASE_URL"]) {
         if (saved[name] === undefined) delete process.env[name];
         else process.env[name] = saved[name];
       }
     }
+    expect([...OVERRIDE_VARIABLES].sort()).toEqual(["ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "CLAUDE_CODE_EFFORT_LEVEL", "MAX_THINKING_TOKENS"]);
     const argv = JSON.parse(await readFile(path.join(fakeDir, "argv.json"), "utf-8")) as string[];
     expect(argv.slice(argv.indexOf("--model"), argv.indexOf("--model") + 2)).toEqual(["--model", "opus"]);
     expect(argv.slice(argv.indexOf("--effort"), argv.indexOf("--effort") + 2)).toEqual(["--effort", "medium"]);
     expect(argv.slice(argv.indexOf("--max-budget-usd"), argv.indexOf("--max-budget-usd") + 2)).toEqual(["--max-budget-usd", "0.25"]);
-    expect(JSON.parse(await readFile(path.join(fakeDir, "env.json"), "utf-8"))).toEqual([]);
+    const childEnv = JSON.parse(await readFile(path.join(fakeDir, "env.json"), "utf-8")) as string[];
+    expect(childEnv.filter((name) => (OVERRIDE_VARIABLES as readonly string[]).includes(name))).toEqual([]);
+    expect(childEnv).toContain("ANTHROPIC_BASE_URL");
     expect(await readFile(path.join(fakeDir, "stdin"), "utf-8")).toBe("Explain sleep");
+  });
+
+  it("refuses a cap that is not a finite amount between a cent and the role's cap, without starting the CLI", async () => {
+    for (const capUsd of [Number.NaN, Infinity, -1, 0, 0.00001, DEFAULT_ROUTES["director.outline"].capUsd + 0.01]) {
+      await rm(path.join(fakeDir, "argv.json"), { force: true });
+      expect(await new ModelRuntime(DEFAULT_ROUTES).call({ ...CALL, capUsd }), String(capUsd)).toEqual({ status: "failed", costUsd: 0, model: "opus", message: "the call's spending cap is not valid" });
+      await expect(readFile(path.join(fakeDir, "argv.json"))).rejects.toThrow();
+    }
   });
 
   it("charges a reported error its reported cost, and says when the call reached its cap", async () => {
@@ -144,6 +171,16 @@ describe("a model call", () => {
     const pending = new ModelRuntime(DEFAULT_ROUTES).call({ ...CALL, signal: controller.signal });
     setTimeout(() => controller.abort(), 300);
     expect(await pending).toMatchObject({ status: "cancelled", message: "stopped" });
+  });
+
+  it("leaves the cost of a timed-out or stopped call unknown, even when the CLI prints one as it stops", { timeout: 30_000 }, async () => {
+    await scenario("hang-then-report");
+    const quick = new ModelRuntime({ "director.outline": { ...DEFAULT_ROUTES["director.outline"], timeoutMs: 500 } });
+    expect(await quick.call(CALL)).toMatchObject({ status: "uncertain", costUsd: null });
+    const controller = new AbortController();
+    const pending = new ModelRuntime(DEFAULT_ROUTES).call({ ...CALL, signal: controller.signal });
+    setTimeout(() => controller.abort(), 300);
+    expect(await pending).toMatchObject({ status: "cancelled", costUsd: null });
   });
 
   it("charges nothing when the CLI cannot be started", async () => {
@@ -200,7 +237,18 @@ describe("production-service authority", () => {
     expect((await service.beginRun(ID, runId, null, loaded.state.generation)).status).toBe("applied");
     // This process owns the open run and is alive.
     expect(await service.keepInterruptedRun(ID, runId)).toEqual({ status: "owner_alive" });
-    expect((await service.keepRun(ID, runId)).status).toBe("applied");
+    // Another instance, as after a restart: refused while the owner is on another host, kept once it is gone.
+    const later = new ProductionService(new ProductionStore({ root: path.join(workdir, "video"), ledger: () => media.ledger(), capabilities: DEFAULT_CATALOG }), media, renders);
+    try {
+      owner.alive = null;
+      expect(await later.keepInterruptedRun(ID, runId)).toEqual({ status: "owner_alive" });
+      owner.alive = false;
+      expect((await later.keepInterruptedRun(ID, runId)).status).toBe("applied");
+    } finally {
+      owner.alive = undefined;
+    }
+    const after = await later.load(ID);
+    expect(after.status === "ok" && after.state.run).toBe(null);
   });
 
   it("writes only auto- labels, and removes only labels it created", async () => {

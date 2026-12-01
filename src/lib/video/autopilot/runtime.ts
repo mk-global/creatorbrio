@@ -14,9 +14,12 @@
  * - `failed`: a result the CLI reported as an error, at its reported cost, or
  *   a process that never started, at zero;
  * - `uncertain`: a timeout, a kill, or output that cannot be read. Whether the
- *   provider was charged is unknown, so the whole reservation is charged;
- * - `cancelled`: the person stopped it. Charged like `uncertain` unless the CLI
- *   still reported its cost.
+ *   provider was charged is unknown, so its cost is unknown (null) and the
+ *   caller charges the whole reservation;
+ * - `cancelled`: the person stopped it. Charged like `uncertain`: a cost the
+ *   CLI prints while it is being stopped is not a settled account.
+ * A cap that is not a finite amount between a cent and the role's own cap is
+ * refused before any process starts.
  * Nothing here retries: the controller decides, within its attempt bound.
  */
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -44,7 +47,11 @@ export const DEFAULT_ROUTES: Record<ModelRole, RoleRoute> = {
 const MODEL_NAME = /^[a-z0-9][a-z0-9.\-[\]]{0,63}$/;
 const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
 /** Environment variables a person's shell may set that would change the model, its aliases, effort or thinking. */
-const OVERRIDE_VARIABLES = [
+/** The smallest per-call cap the runtime passes to the CLI. */
+export const MIN_CAP_USD = 0.01;
+
+/** Variables that would replace the routed model, effort or thinking budget; removed from the child's environment. */
+export const OVERRIDE_VARIABLES = [
   "ANTHROPIC_MODEL",
   "ANTHROPIC_DEFAULT_OPUS_MODEL",
   "ANTHROPIC_DEFAULT_SONNET_MODEL",
@@ -85,6 +92,8 @@ export async function loadRoutes(dataDir: string): Promise<{ ok: true; routes: R
     const keys = Object.keys(v ?? {});
     if (
       typeof v !== "object" ||
+      v === null ||
+      Array.isArray(v) ||
       keys.some((k) => !["model", "effort", "capUsd"].includes(k)) ||
       typeof v.model !== "string" ||
       !MODEL_NAME.test(v.model) ||
@@ -122,6 +131,9 @@ export class ModelRuntime {
 
   async call(call: ModelCall): Promise<ModelOutcome> {
     const route = this.routes[call.role];
+    if (!(Number.isFinite(call.capUsd) && call.capUsd >= MIN_CAP_USD && call.capUsd <= route.capUsd)) {
+      return { status: "failed", costUsd: 0, model: route.model, message: "the call's spending cap is not valid" };
+    }
     const workDir = await mkdtemp(path.join(tmpdir(), "creatorbrio-autopilot-"));
     try {
       const args = [
@@ -138,8 +150,8 @@ export class ModelRuntime {
       const model = answeredBy(result?.modelUsage) ?? route.model;
       const reported = typeof result?.total_cost_usd === "number" && Number.isFinite(result.total_cost_usd) && result.total_cost_usd >= 0 ? result.total_cost_usd : null;
       if (outcome.startError) return { status: "failed", costUsd: 0, model, message: "the Claude CLI could not be started" };
-      if (outcome.cancelled) return { status: "cancelled", costUsd: reported, model, message: "stopped" };
-      if (outcome.timedOut) return { status: "uncertain", costUsd: reported, model, message: "the model call timed out" };
+      if (outcome.cancelled) return { status: "cancelled", costUsd: null, model, message: "stopped" };
+      if (outcome.timedOut) return { status: "uncertain", costUsd: null, model, message: "the model call timed out" };
       if (!result) return { status: "uncertain", costUsd: null, model, message: "the Claude CLI's answer could not be read" };
       if (outcome.exitCode === 0 && !result.is_error && result.structured_output !== undefined && reported !== null) {
         return { status: "succeeded", output: result.structured_output, costUsd: reported, model };

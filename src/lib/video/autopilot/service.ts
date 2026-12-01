@@ -10,8 +10,9 @@
  *   it; or keep one of its own runs a stopped process left open;
  * - add `auto-…` labels and remove only those its run record shows it created;
  * - register media a declared generator wrote;
- * - compile a preview, request a render of the current revision, read and
- *   cancel its renders.
+ * - compile a preview, request a render of a production document it loaded,
+ *   and read or cancel a render by id. Render records do not say who asked
+ *   for them, so callers pass only the ids of renders they requested.
  *
  * Undo, redo, label restore, recovery and discarding a run are deliberately
  * not here: those are the person's commands (a test asserts the absence).
