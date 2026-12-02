@@ -16,21 +16,21 @@
  * - Nothing commits after a person's undo, redo, label restore or recovery
  *   until they continue (a forward edit, or Continue).
  *
- * Parts one and two (#297, #298): recovery, the history check, committing
- * with stage labels, the outline and the brand background; the scenes'
- * realization, their checks and the render arrive in the parts that follow,
- * the rules document with the controller, and nothing in the app starts a
- * pass yet.
+ * Parts one to three (#297, #298, #299): everything up to the scenes'
+ * realization, their layout and checks; the render and its check arrive in
+ * the part that follows, the rules document with the controller, and nothing
+ * in the app starts a pass yet.
  */
-import { AUTO_LABEL_PREFIX, type ProductionOp } from "@/lib/video/production/changes";
-import { BACKGROUND_GENERATOR, BACKGROUND_LABEL, backgroundInput, backgroundMediaId, writeBackground } from "./materialize";
-import type { RenderEvidence } from "./checks";
-import { changedInputs, digest, fingerprint, productionSlice } from "./fingerprint";
+import { AUTO_LABEL_PREFIX, heldBy, type ProductionOp } from "@/lib/video/production/changes";
+import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, sceneCaption, writeBackground } from "./materialize";
+import { CHECK_POLICY, checkScene, SCENE_VALIDATOR, type RenderEvidence } from "./checks";
+import { changedInputs, clipSlice, digest, fingerprint, productionSlice, sceneSlice } from "./fingerprint";
 import { remainingUsd, type Ledger } from "./ledger";
 import { OUTLINE_SCHEMA, OUTLINE_SYSTEM_PROMPT, outlineInput, outlineOps, parseOutline } from "./outline";
 import type { ModelRuntime } from "./runtime";
 import { ProductionService } from "./service";
 import type { Finding, ReconcileReport, ReportStep, RunRecord, StepKind, StepRecord } from "./types";
+import { profileFor } from "@/lib/video/render/profile";
 import { PRODUCTION_STAGES, type Production, type ProductionStage } from "@/types/production";
 import type { LoadedProduction } from "@/lib/video/production/store/store";
 
@@ -106,6 +106,8 @@ export class Pass {
       await this.reload();
       await this.outline();
       await this.background();
+      await this.realize();
+      await this.verifyScenes();
       await this.setState("idle", null);
     } catch (error) {
       if (error instanceof Stop) await this.setState(error.state, error.reason);
@@ -431,5 +433,151 @@ export class Pass {
     if (ops.length === 0) this.report("background", this.productionId, "reused", "already as it would be made; recorded", started);
     else this.report("background", this.productionId, "ran", current ? `changed: ${changedInputs(last?.inputs, fp.inputs).join(", ") || "background"}` : "no background yet", started);
   }
+
+  // -- realize and layout --------------------------------------------------------
+
+  private realizeFingerprint(sceneId: string) {
+    const scene = this.doc.storyboard!.scenes.find((s) => s.id === sceneId)!;
+    return fingerprint({
+      kind: "realize",
+      unit: sceneId,
+      inputs: {
+        title: scene.title,
+        caption: sceneCaption(this.doc, scene),
+        durationMs: scene.durationTargetMs.max,
+        background: backgroundMediaId(this.doc),
+        canvas: { width: this.doc.format.width, height: this.doc.format.height, fps: this.doc.format.fps },
+        capabilities: [TITLE_CARD, CAPTION_CAP],
+      },
+    });
+  }
+
+  private async realize(): Promise<void> {
+    const scenes = this.doc.storyboard?.scenes ?? [];
+    const backgroundId = backgroundMediaId(this.doc);
+    if (!backgroundId || scenes.length === 0) return;
+    const batches: Array<{ id: string; ops: ProductionOp[]; scope: { sceneIds: string[] } }> = [];
+    const pending: Array<{ sceneId: string; changeSetId: string; fp: ReturnType<Pass["realizeFingerprint"]>; started: number; why: string }> = [];
+    // Each scene is realized against the document as the earlier scenes' changes leave it.
+    let working = this.doc;
+    for (const scene of scenes) {
+      const started = Date.now();
+      const fp = this.realizeFingerprint(scene.id);
+      const last = await this.lastRecord("realize", scene.id);
+      // The engine's rule: a scene the person marked, edited by hand or filled
+      // themselves is theirs. It is never regenerated, and named when its inputs changed.
+      const held = heldBy(this.doc, scene);
+      if (held) {
+        const changed = last !== null && last.fingerprint !== fp.fingerprint;
+        if (held === "edited by hand" && changed) {
+          this.findings.push({ code: "hand_edit_kept", severity: "material", sceneId: scene.id, message: `this scene's clips were edited by hand, and its ${changedInputs(last!.inputs, fp.inputs).join(" and ")} changed since; automatic production will not overwrite your edit` });
+        } else if (held !== "edited by hand" && (changed || !scene.realization)) {
+          this.findings.push({ code: held === "made by hand" ? "hand_made_kept" : "person_decision_kept", severity: "material", sceneId: scene.id, message: `this scene was ${held}; automatic production leaves it as it is, so ${scene.realization ? "its changed inputs are not applied" : "it gets no title card from automatic production"}` });
+        }
+        this.report("realize", scene.id, "skipped", held === "edited by hand" ? "edited by hand; never regenerated" : `${held}; left as it is`, started);
+        continue;
+      }
+      const blockers = realizeBlockers(this.doc, scene);
+      if (blockers.length > 0) {
+        this.findings.push(...blockers);
+        this.report("realize", scene.id, "skipped", blockers.map((b) => b.code).join(", "), started);
+        continue;
+      }
+      const record = await this.deps.ledger.readStep(fp.fingerprint);
+      if (realizedAsDesired(this.doc, scene, backgroundId)) {
+        if (record?.status !== "succeeded") await this.deps.ledger.writeStep(this.record("realize", scene.id, fp, { outputs: { realization: scene.realization!.fingerprint } }));
+        this.report("realize", scene.id, "reused", record?.status === "succeeded" ? "unchanged" : "already as it would be made; recorded", started);
+        continue;
+      }
+      const why = last ? `changed: ${changedInputs(last.inputs, fp.inputs).join(", ") || "clips"}` : "not realized yet";
+      const workingScene = working.storyboard!.scenes.find((s) => s.id === scene.id)!;
+      const ops = realizeOps(working, workingScene, backgroundId, { policy: "autopilot.realize@1", evidence: [fp.fingerprint] });
+      const changeSetId = `cs-realize-${scene.id}-${fp.fingerprint.slice(0, 12)}`;
+      batches.push({ id: changeSetId, ops, scope: { sceneIds: [scene.id] } });
+      pending.push({ sceneId: scene.id, changeSetId, fp, started, why });
+      // Later scenes start after this one's clips: account for them without committing yet.
+      working = provisional(working, ops);
+    }
+    // Realizing is deterministic and spends nothing, so it needs no committing record: after a crash the
+    // next pass finds the clips already as they would be made and records them, or makes them again.
+    await this.commit("Realize scenes", batches);
+    for (const p of pending) {
+      const scene = this.doc.storyboard!.scenes.find((s) => s.id === p.sceneId);
+      await this.deps.ledger.writeStep(this.record("realize", p.sceneId, p.fp, { outputs: { realization: scene?.realization?.fingerprint ?? "" }, changeSetId: p.changeSetId }));
+      this.report("realize", p.sceneId, "ran", p.why, p.started);
+    }
+    await this.layout();
+    const all = (this.doc.storyboard?.scenes ?? []).every((s) => s.realization);
+    if (all) await this.advanceStage("assembly", (this.doc.storyboard?.scenes ?? []).map((s) => s.realization!.fingerprint));
+  }
+
+  private async layout(): Promise<void> {
+    const started = Date.now();
+    const { ops, moved } = layoutOps(this.doc);
+    if (ops.length === 0) {
+      this.report("layout", this.productionId, "reused", "scenes already follow one another", started);
+      return;
+    }
+    await this.commit("Lay scenes out in order", [{ id: `cs-layout-${digest(ops).slice(0, 16)}`, ops, scope: { sceneIds: moved } }]);
+    this.report("layout", this.productionId, "ran", `moved ${moved.join(", ")}`, started);
+  }
+
+  // -- verification --------------------------------------------------------------
+
+  private async verifyScenes(): Promise<void> {
+    const profile = profileFor(this.doc.format);
+    for (const scene of this.doc.storyboard?.scenes ?? []) {
+      const started = Date.now();
+      const fp = fingerprint({
+        kind: "check-scene",
+        unit: scene.id,
+        inputs: {
+          validator: SCENE_VALIDATOR,
+          policy: CHECK_POLICY,
+          profile: { id: profile.id, version: profile.version },
+          usageIntent: this.doc.usageIntent,
+          scene: sceneSlice(scene),
+          // Relative to the scene's first frame, so a ripple from an earlier scene keeps this evidence valid.
+          clips: relativeClips(this.doc, scene.id),
+        },
+      });
+      const record = await this.deps.ledger.readStep(fp.fingerprint);
+      if (record?.status === "succeeded") {
+        this.findings.push(...record.findings);
+        this.report("check-scene", scene.id, "reused", "evidence still valid", started);
+        continue;
+      }
+      const findings = checkScene(this.doc, scene);
+      await this.deps.ledger.writeStep(this.record("check-scene", scene.id, fp, { findings }));
+      this.findings.push(...findings);
+      this.report("check-scene", scene.id, "ran", "scene or check changed", started);
+    }
+  }
 }
 
+/**
+ * The document as the given realize operations would leave its timeline, for
+ * placing later scenes; never committed. Clip inserts, removals and moves
+ * (the ripple that follows a scene's change of length) all count.
+ */
+function provisional(doc: Production, ops: ProductionOp[]): Production {
+  const tracks = doc.timeline.tracks.map((t) => ({ ...t, clips: [...t.clips] }));
+  for (const op of ops) {
+    if (op.op === "removeClip") for (const t of tracks) t.clips = t.clips.filter((c) => c.id !== op.clipId) as typeof t.clips;
+    if (op.op === "moveClip") {
+      for (const t of tracks) t.clips = t.clips.map((c) => (c.id === op.clipId ? { ...c, start: op.start } : c)) as typeof t.clips;
+    }
+    if (op.op === "insertClip") {
+      const t = tracks.find((x) => x.id === op.trackId);
+      if (t) (t.clips as unknown[]).push({ ...op.clip, provenance: { by: "system", changeSetId: "provisional" } });
+    }
+  }
+  return { ...doc, timeline: { ...doc.timeline, tracks: tracks as Production["timeline"]["tracks"] } };
+}
+
+/** A scene's clips with their starts relative to the scene's first frame. */
+function relativeClips(doc: Production, sceneId: string): Array<{ track: string; clip: Record<string, unknown> }> {
+  const owned = ownedClips(doc, sceneId);
+  const first = owned.length > 0 ? Math.min(...owned.map((o) => o.clip.start)) : 0;
+  return owned.map((o) => ({ track: o.trackId, clip: { ...(clipSlice(o.clip) as Record<string, unknown>), start: o.clip.start - first } }));
+}

@@ -4,7 +4,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 
-// One reconcile pass (#297, #298, under #283 and #278), driven directly
+// One reconcile pass (#297, #298, #299, under #283 and #278), driven directly
 // against the real store, media registry and render jobs, with the render
 // pipeline faked and the model a subprocess standing in for the Claude CLI, so
 // no network and no model are needed. Where FFmpeg is missing (CI, #142),
@@ -119,6 +119,24 @@ async function pass({ signal = new AbortController().signal, brand = BRAND, log 
   const run = (await l.readRun()) ?? l.newRun(2, AT);
   const deps = { service, ledger: l, runtime: new ModelRuntime(DEFAULT_ROUTES), brand, signal, now: () => new Date().toISOString(), log, pollMs: 10, checkRender: async () => [] };
   return new Pass(deps, run, ID, "test").execute();
+}
+
+/** A person's change to the production, as the Studio would commit it. */
+async function personChange(ops: unknown[], summary = "Edit") {
+  const doc = (await current()).history.current;
+  const result = await store.apply(ID, { id: `cs-${Math.random().toString(36).slice(2)}`, baseRevision: doc.revision, at: AT, by: "user", summary, ops: ops as never });
+  expect(result.status).toBe("applied");
+}
+
+/** The units of the given kind that a pass ran, in order. */
+function ranUnits(report: Awaited<ReturnType<typeof pass>>["report"], kind: string): string[] {
+  return report.steps.filter((s) => s.kind === kind && s.outcome === "ran").map((s) => s.unit);
+}
+
+/** A title card's parameters. */
+async function titleParams(clipId: string) {
+  const clip = (await current()).history.current.timeline.tracks.find((t) => t.id === "t-titles")!.clips.find((c) => c.id === clipId)!;
+  return (clip as unknown as { capability: { params: Record<string, unknown> } }).capability.params;
 }
 
 /** What the last pass's report says of a step. */
@@ -529,6 +547,157 @@ describe("the brand background", () => {
     const { report } = await pass({ brand: { ...BRAND, colors: { primary: "#663322", secondary: "#331100" } } });
     expect(stepOf(report, "background")).toMatchObject({ outcome: "skipped" });
     expect(backgroundMediaId((await current()).history.current)).toBe(kept);
+  });
+});
+
+// Realizing runs two or three passes per test: generous limits for a loaded machine.
+describe("realizing the scenes", { timeout: 30_000 }, () => {
+  const longer = (ms: number) => ({ min: ms + 2000, max: ms + 2000 });
+  /** A scene's clips and where they start. */
+  const clipsOf = async (sceneId: string) =>
+    (await current()).history.current.timeline.tracks.flatMap((t) => t.clips.filter((c) => c.sceneId === sceneId).map((c) => `${c.id}@${c.start}`)).sort();
+  const realizeSteps = (report: Awaited<ReturnType<typeof pass>>["report"]) => report.steps.filter((s) => s.kind === "realize").map((s) => `${s.unit}:${s.outcome}:${s.why}`);
+
+  it("realizes every scene, checks each one and labels the assembly stage", async () => {
+    const { report } = await pass();
+    const state = await current();
+    expect(state.history.current.storyboard!.scenes.map((s) => s.status)).toEqual(["realized", "realized", "realized"]);
+    expect(ranUnits(report, "realize")).toEqual(["scene-1", "scene-2", "scene-3"]);
+    expect(ranUnits(report, "check-scene")).toEqual(["scene-1", "scene-2", "scene-3"]);
+    expect(await titleParams("scene-2-title")).toMatchObject({ title: "Morning light" });
+    expect(state.history.labels["auto-assembly-1"].production.stage).toBe("assembly");
+  });
+
+  it("realizes and checks again only the scene whose title the person changed", async () => {
+    await pass();
+    await personChange([{ op: "editScene", sceneId: "scene-2", patch: { title: "Sunlight first" } }]);
+    const { report } = await pass();
+    expect(ranUnits(report, "realize")).toEqual(["scene-2"]);
+    expect(report.steps.find((s) => s.kind === "realize" && s.unit === "scene-2")!.why).toContain("title");
+    expect(ranUnits(report, "check-scene")).toEqual(["scene-2"]);
+    expect(await titleParams("scene-2-title")).toMatchObject({ title: "Sunlight first" });
+    expect((await current()).history.current.storyboard!.scenes[1].status).toBe("realized");
+  });
+
+  it("never regenerates a hand-edited realization, and names the scene when its inputs change after", async () => {
+    await pass();
+    await personChange([{ op: "setGraphicParams", clipId: "scene-1-title", params: { ...(await titleParams("scene-1-title")), align: "top" } }]);
+    expect((await current()).history.current.storyboard!.scenes[0].realization!.diverged).toBe(true);
+    const first = await pass();
+    expect(first.report.steps.find((s) => s.kind === "realize" && s.unit === "scene-1")).toMatchObject({ outcome: "skipped", why: "edited by hand; never regenerated" });
+    await personChange([{ op: "editScene", sceneId: "scene-1", patch: { title: "A new opening" } }]);
+    const second = await pass();
+    expect(second.report.findings).toEqual(expect.arrayContaining([expect.objectContaining({ code: "hand_edit_kept", severity: "material", sceneId: "scene-1" })]));
+    expect(await titleParams("scene-1-title")).toMatchObject({ align: "top", title: "Sleep better tonight" });
+  });
+
+  it("leaves a scene the person marked final as it is, and keeps working on the others", async () => {
+    await pass();
+    await personChange([{ op: "setSceneStatus", sceneId: "scene-1", status: "final" }], "Mark final");
+    await personChange([{ op: "editScene", sceneId: "scene-2", patch: { title: "Sunlight first" } }], "Retitle");
+    const { report } = await pass();
+    expect(ranUnits(report, "realize")).toEqual(["scene-2"]);
+    expect(report.steps.find((s) => s.kind === "realize" && s.unit === "scene-1")!.outcome).toBe("skipped");
+    expect((await current()).history.current.storyboard!.scenes[0].status).toBe("final");
+  });
+
+  it("keeps a later scene's check evidence when an earlier scene grows and moves it", async () => {
+    await pass();
+    const first = (await current()).history.current.storyboard!.scenes[0];
+    await personChange([{ op: "editScene", sceneId: "scene-1", patch: { durationTargetMs: longer(first.durationTargetMs.max) } }], "Longer opening");
+    const { report } = await pass();
+    expect(ranUnits(report, "realize")).toEqual(["scene-1"]);
+    expect(report.steps.filter((s) => s.kind === "check-scene").map((s) => `${s.unit}:${s.outcome}`)).toEqual(["scene-1:ran", "scene-2:reused", "scene-3:reused"]);
+    // Realizing the longer scene moved the later ones with it; the layout had nothing left to do.
+    expect(ranUnits(report, "layout")).toEqual([]);
+  });
+
+  it("realizes a later scene the person changed in the same edit that lengthened an earlier one", async () => {
+    await pass();
+    const first = (await current()).history.current.storyboard!.scenes[0];
+    await personChange([
+      { op: "editScene", sceneId: "scene-1", patch: { durationTargetMs: longer(first.durationTargetMs.max) } },
+      { op: "editScene", sceneId: "scene-2", patch: { title: "Sunlight first" } },
+    ], "Longer opening, new second title");
+    const { report, run } = await pass();
+    expect(run.state).not.toBe("failed");
+    expect(ranUnits(report, "realize")).toEqual(["scene-1", "scene-2"]);
+    expect((await current()).history.current.storyboard!.scenes.map((s) => s.status)).toEqual(["realized", "realized", "realized"]);
+  });
+
+  it("realizes every scene again, each within its own scene, when the background changes", async () => {
+    await pass();
+    const { report, run } = await pass({ brand: { ...BRAND, colors: { primary: "#AA2233", secondary: "#331122" } } });
+    // The scenes are realized already, so the engine refuses changes to them unless each run names its scene.
+    expect(run.state).not.toBe("failed");
+    expect(ranUnits(report, "realize")).toEqual(["scene-1", "scene-2", "scene-3"]);
+  });
+
+  it("records scenes it finds already made when the server stopped before recording them", async () => {
+    const write = Ledger.prototype.writeStep;
+    const spy = vi.spyOn(Ledger.prototype, "writeStep").mockImplementation(async function (this: Ledger, record: StepRecord) {
+      if (record.kind === "realize") throw new Error("the server stopped");
+      return write.call(this, record);
+    });
+    try {
+      await pass();
+    } finally {
+      spy.mockRestore();
+    }
+    expect((await current()).history.current.storyboard!.scenes.map((s) => s.status)).toEqual(["realized", "realized", "realized"]);
+    const { report } = await pass();
+    expect(realizeSteps(report)).toEqual(["scene-1", "scene-2", "scene-3"].map((id) => `${id}:reused:already as it would be made; recorded`));
+    expect(realizeSteps((await pass()).report)).toEqual(["scene-1", "scene-2", "scene-3"].map((id) => `${id}:reused:unchanged`));
+  });
+
+  it("leaves a scene the person made by hand as it is, and names it", async () => {
+    await pass();
+    // The person keeps scene 2's clips but drops its realization: the clips are now theirs.
+    await personChange([
+      { op: "setSceneStatus", sceneId: "scene-2", status: "changes_requested" },
+      { op: "setSceneStatus", sceneId: "scene-2", status: "proposed" },
+      { op: "setSceneRealization", sceneId: "scene-2", realization: null },
+    ], "Take over scene 2");
+    const before = await clipsOf("scene-2");
+    await personChange([{ op: "editScene", sceneId: "scene-2", patch: { title: "Sunlight first" } }], "Retitle");
+    const { report, run } = await pass();
+    expect(run.state).not.toBe("failed");
+    expect(ranUnits(report, "realize")).not.toContain("scene-2");
+    expect(report.findings).toContainEqual(expect.objectContaining({ code: "hand_made_kept", severity: "material", sceneId: "scene-2" }));
+    expect(await clipsOf("scene-2")).toEqual(before);
+  });
+
+  it("moves locked and hand-edited later scenes with an earlier scene that grows, without changing them", async () => {
+    await pass();
+    await personChange([{ op: "setSceneStatus", sceneId: "scene-3", status: "final" }], "Final");
+    await personChange([{ op: "setSceneStatus", sceneId: "scene-3", status: "locked" }], "Lock");
+    await personChange([{ op: "setGraphicParams", clipId: "scene-2-title", params: { ...(await titleParams("scene-2-title")), align: "top" } }]);
+    const first = (await current()).history.current.storyboard!.scenes[0];
+    await personChange([{ op: "editScene", sceneId: "scene-1", patch: { durationTargetMs: longer(first.durationTargetMs.max), title: "Longer" } }], "Longer");
+    const { report, run } = await pass();
+    expect(run.state).not.toBe("failed");
+    expect(ranUnits(report, "realize")).toEqual(["scene-1"]);
+    expect(await titleParams("scene-2-title")).toMatchObject({ align: "top" });
+    expect((await current()).history.current.storyboard!.scenes[2].status).toBe("locked");
+    expect(realizeSteps((await pass()).report)).toContain("scene-2:skipped:edited by hand; never regenerated");
+  });
+
+  it("skips a scene whose text a title card cannot show, keeps reporting why, and names a changed caption", async () => {
+    await pass();
+    await personChange([{ op: "editScene", sceneId: "scene-2", patch: { title: "Tab\there" } }]);
+    const blocked = await pass();
+    expect(blocked.run.state).not.toBe("failed");
+    expect(ranUnits(blocked.report, "realize")).toEqual([]);
+    const reasons = blocked.report.findings.filter((f) => f.sceneId === "scene-2");
+    expect(reasons).toContainEqual(expect.objectContaining({ code: "unusable_text" }));
+    // Nothing changed: the scene check is reused, and its findings are still reported.
+    const again = await pass();
+    expect(again.report.steps.find((s) => s.kind === "check-scene" && s.unit === "scene-2")!.outcome).toBe("reused");
+    expect(again.report.findings.filter((f) => f.sceneId === "scene-2")).toEqual(reasons);
+    const line = (await current()).history.current.storyboard!.scenes[0].scriptLineIds[0];
+    await personChange([{ op: "editScriptLine", lineId: line, text: "A different caption." }]);
+    const recaptioned = await pass();
+    expect(recaptioned.report.steps.find((s) => s.kind === "realize" && s.unit === "scene-1")).toMatchObject({ outcome: "ran", why: "changed: caption" });
   });
 });
 
