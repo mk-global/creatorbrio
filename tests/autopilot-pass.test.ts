@@ -434,11 +434,14 @@ describe("committing", () => {
     expect((await store.label(ID, "persons-label")).status).toBe("applied");
     await ledger().writeRun({ ...ledger().newRun(2, AT), labels: own });
     const { run } = await pass();
+    // Each stage the pass reaches adds a label; as many of the oldest go.
     expect(run.labels).toHaveLength(10);
-    expect(run.labels).not.toContain("auto-old-0");
+    const dropped = own.filter((name) => !run.labels.includes(name));
+    expect(dropped.length).toBeGreaterThan(0);
+    expect(dropped).toEqual(own.slice(0, dropped.length));
     const labels = Object.keys((await current()).history.labels);
-    expect(labels).not.toContain("auto-old-0");
-    expect(labels).toEqual(expect.arrayContaining(["auto-old-1", "persons-label"]));
+    for (const name of dropped) expect(labels).not.toContain(name);
+    expect(labels).toEqual(expect.arrayContaining([...run.labels, "persons-label"]));
   });
 });
 
