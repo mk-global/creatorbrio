@@ -438,7 +438,7 @@ export class Pass {
     const backgroundId = backgroundMediaId(this.doc);
     if (!backgroundId || scenes.length === 0) return;
     const batches: Array<{ id: string; ops: ProductionOp[]; scope: { sceneIds: string[] } }> = [];
-    const pending: Array<{ sceneId: string; fp: ReturnType<Pass["realizeFingerprint"]>; started: number; why: string }> = [];
+    const pending: Array<{ sceneId: string; changeSetId: string; fp: ReturnType<Pass["realizeFingerprint"]>; started: number; why: string }> = [];
     // Each scene is realized against the document as the earlier scenes' changes leave it.
     let working = this.doc;
     for (const scene of scenes) {
@@ -473,8 +473,9 @@ export class Pass {
       const why = last ? `changed: ${changedInputs(last.inputs, fp.inputs).join(", ") || "clips"}` : "not realized yet";
       const workingScene = working.storyboard!.scenes.find((s) => s.id === scene.id)!;
       const ops = realizeOps(working, workingScene, backgroundId, { policy: "autopilot.realize@1", evidence: [fp.fingerprint] });
-      batches.push({ id: `cs-realize-${scene.id}-${fp.fingerprint.slice(0, 12)}`, ops, scope: { sceneIds: [scene.id] } });
-      pending.push({ sceneId: scene.id, fp, started, why });
+      const changeSetId = `cs-realize-${scene.id}-${fp.fingerprint.slice(0, 12)}`;
+      batches.push({ id: changeSetId, ops, scope: { sceneIds: [scene.id] } });
+      pending.push({ sceneId: scene.id, changeSetId, fp, started, why });
       // Later scenes start after this one's clips: account for them without committing yet.
       working = provisional(working, ops);
     }
@@ -483,7 +484,7 @@ export class Pass {
     await this.commit("Realize scenes", batches);
     for (const p of pending) {
       const scene = this.doc.storyboard!.scenes.find((s) => s.id === p.sceneId);
-      await this.deps.ledger.writeStep(this.record("realize", p.sceneId, p.fp, { outputs: { realization: scene?.realization?.fingerprint ?? "" }, changeSetId: batches.find((b) => b.id.startsWith(`cs-realize-${p.sceneId}-`))!.id }));
+      await this.deps.ledger.writeStep(this.record("realize", p.sceneId, p.fp, { outputs: { realization: scene?.realization?.fingerprint ?? "" }, changeSetId: p.changeSetId }));
       this.report("realize", p.sceneId, "ran", p.why, p.started);
     }
     await this.layout();
