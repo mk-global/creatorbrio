@@ -569,9 +569,10 @@ export class Pass {
       this.report("render", this.productionId, "reused", "the plan is unchanged and its video is still there", started);
     } else {
       this.checkAbort();
-      const { job, created } = await this.deps.service.requestRender(this.doc);
-      // A render already in progress for this revision may be a person's: stopping never cancels it.
-      const done = await this.waitForRender(job.renderId, created);
+      // A render already in progress for this revision is joined, not duplicated: after a restart it is
+      // usually this run's own, queued again, so stopping cancels whichever render the pass waits for.
+      const { job } = await this.deps.service.requestRender(this.doc);
+      const done = await this.waitForRender(job.renderId);
       if (done.state !== "succeeded") {
         this.findings.push({ code: "render_failed", severity: "material", message: "the render did not succeed" });
         this.report("render", this.productionId, "failed", done.state, started);
@@ -608,8 +609,9 @@ export class Pass {
       this.report("check-render", this.productionId, environmental ? "failed" : "ran", environmental ? "the check could not run; it runs again on the next pass" : "a new video", checkStarted);
     }
     this.findings.push(...findings);
-    // Review waits while any material finding stands, the scenes' as well as the video's.
-    if (!this.findings.some((f) => f.severity === "material")) await this.advanceStage("review", [fp.fingerprint, checkFp.fingerprint]);
+    // Review follows the video's check. A scene the person keeps against changed inputs is reported on
+    // every pass but never holds review: only the person can settle it, and they may choose to keep it.
+    if (!findings.some((f) => f.severity === "material")) await this.advanceStage("review", [fp.fingerprint, checkFp.fingerprint]);
   }
 
   /** The render's video and the SHA-256 of its actual bytes, or null when it is not there to reuse. */
@@ -627,13 +629,13 @@ export class Pass {
     }
   }
 
-  private async waitForRender(renderId: string, ours: boolean): Promise<{ state: string }> {
+  private async waitForRender(renderId: string): Promise<{ state: string }> {
     for (;;) {
       const job = await this.deps.service.readRender(this.productionId, renderId);
       if (!job) return { state: "missing" };
       if (job.state === "succeeded" || job.state === "failed" || job.state === "cancelled") return job;
       if (this.deps.signal.aborted) {
-        if (ours) await this.deps.service.cancelRender(this.productionId, renderId);
+        await this.deps.service.cancelRender(this.productionId, renderId);
         throw new Stop("stopped", null);
       }
       await new Promise((r) => setTimeout(r, this.deps.pollMs ?? RENDER_POLL_MS));

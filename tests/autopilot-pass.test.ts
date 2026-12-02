@@ -790,14 +790,16 @@ describe("the render", { timeout: 30_000 }, () => {
     expect(run.state).toBe("idle");
   });
 
-  it("holds the review stage while a scene's material finding stands", async () => {
+  it("reaches review while reporting a scene the person keeps against changed inputs", async () => {
     await pass({ checkRender: environmental("tools_missing") });
     await personChange([{ op: "setGraphicParams", clipId: "scene-1-title", params: { ...(await titleParams("scene-1-title")), align: "top" } }]);
     await personChange([{ op: "editScene", sceneId: "scene-1", patch: { title: "A new opening" } }]);
     const { report } = await pass();
-    expect(report.findings).toContainEqual(expect.objectContaining({ code: "hand_edit_kept", severity: "material" }));
+    expect(report.findings).toContainEqual(expect.objectContaining({ code: "hand_edit_kept", severity: "material", sceneId: "scene-1" }));
     expect(ranUnits(report, "check-render")).toEqual([ID]);
-    expect(await reviewed()).toBe(false);
+    // Only the person can settle a scene they keep; review is not held hostage to it.
+    expect(await reviewed()).toBe(true);
+    expect((await pass()).report.findings).toContainEqual(expect.objectContaining({ code: "hand_edit_kept", sceneId: "scene-1" }));
   });
 
   it("holds the review stage while the video has a material finding, and keeps reporting it", async () => {
@@ -838,19 +840,18 @@ describe("the render", { timeout: 30_000 }, () => {
     expect(await renders.list(ID)).toEqual([]);
   });
 
-  it("never cancels a render it did not start, such as a person's", async () => {
+  it("cancels the render it waits for when stopped, even one requested before a restart", async () => {
     const controller = new AbortController();
     const request = service.requestRender.bind(service);
-    // The render service answers with a job already in progress for this revision.
+    // The render service answers with a job already in progress for this revision, as after a restart.
     vi.spyOn(service, "requestRender").mockImplementation(async (doc) => ({ ...(await request(doc)), created: false }));
     renderStep = async (input) => {
       controller.abort();
       await untilAborted(input.signal);
     };
     expect((await pass({ signal: controller.signal })).run.state).toBe("stopped");
-    const [job] = await renders.list(ID);
-    expect(job.state).not.toBe("cancelled");
-    await service.cancelRender(ID, job.renderId);
+    await renders.idle();
+    expect((await renders.list(ID)).map((j) => j.state)).toEqual(["cancelled"]);
   });
 
   it("cancels the render it is waiting for when asked to stop", async () => {
