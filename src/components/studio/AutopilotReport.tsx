@@ -1,0 +1,75 @@
+"use client";
+
+/**
+ * The latest pass of an automatic run (#284): each step as made, reused,
+ * skipped or failed, with the reason the server gave, and the findings that
+ * need the person, material ones first.
+ */
+import { AlertTriangle, CheckCircle2, CircleDot, RefreshCw, SkipForward, XCircle } from "lucide-react";
+
+import { reportHeadline } from "@/lib/video/studio/autopilot-status";
+import type { AutopilotRunView } from "@/lib/video/studio/types";
+
+const STEP_LABEL: Record<string, string> = {
+  outline: "Outline",
+  background: "Brand background",
+  realize: "Scene",
+  layout: "Scene order",
+  "check-scene": "Check scene",
+  render: "Render",
+  "check-render": "Check video",
+};
+
+const OUTCOME = {
+  ran: { icon: RefreshCw, label: "made" },
+  reused: { icon: CheckCircle2, label: "reused" },
+  skipped: { icon: SkipForward, label: "skipped" },
+  failed: { icon: XCircle, label: "failed" },
+} as const;
+
+export function AutopilotReport({ run }: { run: AutopilotRunView }) {
+  const report = run.report;
+  if (!report) return <p className="text-xs text-muted-foreground">The first pass is starting.</p>;
+  const findings = [...report.findings].sort((a, b) => (a.severity === b.severity ? 0 : a.severity === "material" ? -1 : 1));
+  return (
+    <div>
+      <h3 className="text-xs font-medium text-foreground">
+        {reportHeadline(report)}
+        {report.costUsd > 0 && <span className="font-normal text-muted-foreground"> · estimated ${report.costUsd.toFixed(2)}</span>}
+      </h3>
+      <ul className="mt-1.5 space-y-0.5">
+        {report.steps.map((step, i) => {
+          const { icon: Icon, label } = OUTCOME[step.outcome];
+          return (
+            <li key={i} className="flex items-start gap-1.5 text-xs">
+              <Icon className={step.outcome === "failed" ? "mt-0.5 h-3 w-3 shrink-0 text-destructive" : "mt-0.5 h-3 w-3 shrink-0 text-muted-foreground"} aria-hidden />
+              <span className="min-w-0">
+                <span className="text-foreground">
+                  {STEP_LABEL[step.kind] ?? step.kind}
+                  {step.unit.startsWith("scene-") && ` ${step.unit.slice("scene-".length)}`}
+                </span>
+                <span className="text-muted-foreground"> {label}: {step.why}</span>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {findings.length > 0 && (
+        <>
+          <h3 className="mt-3 text-xs font-medium text-foreground">Findings</h3>
+          <ul className="mt-1 space-y-0.5">
+            {findings.map((f, i) => (
+              <li key={i} className="flex items-start gap-1.5 text-xs">
+                {f.severity === "material" ? <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-destructive" aria-hidden /> : <CircleDot className="mt-0.5 h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />}
+                <span className="text-foreground">
+                  {f.sceneId && <span className="text-muted-foreground">Scene {f.sceneId.replace(/^scene-/, "")}: </span>}
+                  {f.message}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}

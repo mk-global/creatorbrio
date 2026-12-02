@@ -1,0 +1,133 @@
+"use client";
+
+/**
+ * "Make a video from one instruction" (#284): an instruction, a brand and a
+ * format, then the server creates the production and starts its automatic
+ * run, and the page opens it. The brand defaults to the one chosen for new
+ * work; brand and format are fixed for the production's life. The server
+ * checks everything again; the page checks only so a person hears early.
+ */
+import { useId, useState, type FormEvent } from "react";
+import { Loader2, Sparkles } from "lucide-react";
+
+import { useApp } from "@/components/app/AppContext";
+import { Button } from "@/components/ui/button";
+import { BRIEF_LIMITS } from "@/lib/creative-brief";
+import { StudioApiError } from "@/lib/video/studio/api";
+import { createErrorMessage } from "@/lib/video/studio/studio-messages";
+import { cn } from "@/lib/utils";
+import { useStudioApi } from "./workspace";
+
+const FORMATS = [
+  { id: "youtube", label: "YouTube", detail: "16:9, 1920 × 1080" },
+  { id: "instagram-reel", label: "Instagram Reel", detail: "9:16, 1080 × 1920" },
+] as const;
+
+export const AUTOPILOT_DEFAULT_BUDGET_USD = 2;
+
+const field =
+  "w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50";
+
+export function ProductionPickerAutopilot({ onCreated }: { onCreated: (id: string) => void }) {
+  const api = useStudioApi();
+  const { brands, selectedBrandId, defaultBrandId } = useApp();
+  const [instruction, setInstruction] = useState("");
+  const [format, setFormat] = useState<(typeof FORMATS)[number]["id"]>("youtube");
+  const [brandId, setBrandId] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const id = useId();
+  const chosenBrand = brandId ?? selectedBrandId ?? defaultBrandId ?? brands[0]?.id ?? null;
+  const length = instruction.replace(/\s+/g, " ").trim().length;
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (sending) return;
+    if (length === 0) return setError("Say what the video should be about.");
+    if (length > BRIEF_LIMITS.value) return setError(`The instruction can be at most ${BRIEF_LIMITS.value} characters.`);
+    setSending(true);
+    setError(null);
+    try {
+      const started = await api.startAutopilot({ instruction, format, ...(chosenBrand ? { brandId: chosenBrand } : {}), budgetUsd: AUTOPILOT_DEFAULT_BUDGET_USD });
+      onCreated(started.productionId);
+    } catch (e) {
+      setError(createErrorMessage(e instanceof StudioApiError ? e : new StudioApiError(0, "unexpected_error", "something went wrong in the page")));
+      setSending(false);
+    }
+  }
+
+  return (
+    <form onSubmit={(e) => void submit(e)} noValidate className="rounded-xl border border-border bg-surface p-4" aria-labelledby={`${id}-title`}>
+      <h3 id={`${id}-title`} className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+        <Sparkles className="h-3.5 w-3.5" aria-hidden />
+        Make a video from one instruction
+      </h3>
+      <p id={`${id}-help`} className="mt-0.5 text-xs text-muted-foreground">
+        CreatorBrio writes a short outline of title cards with captions on your brand&apos;s colours, renders it and checks the result. You can edit every part after.
+      </p>
+      <label htmlFor={`${id}-instruction`} className="sr-only">
+        Instruction
+      </label>
+      <textarea
+        id={`${id}-instruction`}
+        value={instruction}
+        onChange={(e) => {
+          setInstruction(e.target.value);
+          if (error) setError(null);
+        }}
+        rows={3}
+        placeholder="e.g. Explain three small habits that help busy people sleep better"
+        disabled={sending}
+        aria-describedby={error ? `${id}-help ${id}-count ${id}-error` : `${id}-help ${id}-count`}
+        aria-invalid={error ? true : undefined}
+        className={cn(field, "mt-3 resize-y")}
+      />
+      <p id={`${id}-count`} className={cn("mt-1 text-right text-[11px] tabular-nums", length > BRIEF_LIMITS.value ? "text-destructive" : "text-muted-foreground")}>
+        {length} / {BRIEF_LIMITS.value}
+      </p>
+
+      <div className="mt-2 grid gap-3 sm:grid-cols-2">
+        <fieldset disabled={sending}>
+          <legend className="text-xs font-medium text-foreground">Format</legend>
+          <div className="mt-1.5 flex flex-col gap-1.5">
+            {FORMATS.map((f) => (
+              <label key={f.id} className="flex cursor-pointer items-center gap-2 text-sm text-foreground">
+                <input type="radio" name={`${id}-format`} value={f.id} checked={format === f.id} onChange={() => setFormat(f.id)} className="accent-foreground" />
+                {f.label}
+                <span className="text-xs text-muted-foreground">{f.detail}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <div>
+          <label htmlFor={`${id}-brand`} className="text-xs font-medium text-foreground">
+            Brand
+          </label>
+          <select id={`${id}-brand`} value={chosenBrand ?? ""} onChange={(e) => setBrandId(e.target.value)} disabled={sending || brands.length === 0} className={cn(field, "mt-1.5 h-10")}>
+            {brands.length === 0 && <option value="">Default brand</option>}
+            {brands.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+        <p className="text-xs text-muted-foreground">
+          Uses your Claude Code, up to an estimated ${AUTOPILOT_DEFAULT_BUDGET_USD.toFixed(2)} of model spend. You can raise it later.
+        </p>
+        <Button type="submit" disabled={sending} className="shrink-0">
+          {sending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Sparkles className="h-4 w-4" aria-hidden />}
+          Make video
+        </Button>
+      </div>
+      {error && (
+        <p id={`${id}-error`} role="alert" className="mt-2 text-sm text-destructive">
+          {error}
+        </p>
+      )}
+    </form>
+  );
+}

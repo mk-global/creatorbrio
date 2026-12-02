@@ -14,6 +14,7 @@ import { StudioApiError } from "@/lib/video/studio/api";
 import { sortProductions } from "@/lib/video/studio/production-ids";
 import { readErrorMessage } from "@/lib/video/studio/studio-messages";
 import type { ProductionSummary } from "@/lib/video/studio/types";
+import { ProductionPickerAutopilot } from "./ProductionPickerAutopilot";
 import { ProductionPickerCreate } from "./ProductionPickerCreate";
 import { useStudioApi } from "./workspace";
 
@@ -59,7 +60,8 @@ export function ProductionPicker({ onOpen }: { onOpen: (id: string | null) => vo
       <div className="w-full max-w-2xl">
         <h2 className="type-section">Productions</h2>
         <p className="mt-1 text-sm text-muted-foreground">Open a production to edit it, or start a new one.</p>
-        <div className="mt-6">
+        <div className="mt-6 space-y-3">
+          <ProductionPickerAutopilot onCreated={(id) => onOpen(id)} />
           <ProductionPickerCreate onCreated={(id) => onOpen(id)} />
         </div>
 
