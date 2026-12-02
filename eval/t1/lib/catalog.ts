@@ -372,13 +372,17 @@ export const APP_ROUTE_WORDS = [
   "api", "brand", "brands", "carousels", "caption", "duplicate", "export", "generation", "references", "slides", "undo", "chat", "check", "fonts", "css", "staged-actions", "status", "style-presets",
   "templates", "use", "upload", "video", "media", "files", "proxy", "productions", "changes", "labels", "restore", "preview", "recover", "redo", "renders", "cancel", "retry", "runs", "decision",
   "session", "uploads", "default", "carousel", "studio", "projects", "settings", "create", "home", "library", "editor", "new",
-  "research", "confirm",
+  "research", "confirm", "autopilot", "stop", "resume", "budget",
 ];
 
 export const APPROVAL_ROUTES: { method: string; path: RegExp }[] = [
   { method: "DELETE", path: /^\/api\/carousels\/[^/]+\/generation$/ },
   { method: "POST", path: /^\/api\/video\/session$/ },
   { method: "POST", path: /^\/api\/video\/productions\/[^/]+\/runs\/[^/]+\/decision$/ },
+  // Starting, resuming or re-budgeting automatic production authorises spending the person's model budget (#284).
+  { method: "POST", path: /^\/api\/video\/autopilot$/ },
+  { method: "POST", path: /^\/api\/video\/productions\/[^/]+\/autopilot\/resume$/ },
+  { method: "PUT", path: /^\/api\/video\/productions\/[^/]+\/autopilot\/budget$/ },
 ];
 
 /**

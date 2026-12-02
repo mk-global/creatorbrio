@@ -132,8 +132,8 @@ Files are written atomically; a succeeded step record is replaced only by newer 
 
 ## In the app
 
-Nothing in the app starts a run yet.
-The Production API's automatic production routes, the Studio's entry point and its run view arrive with [#284](https://github.com/mk-global/creatorbrio/issues/284).
+A person starts a run with `POST /api/video/autopilot` and reads, stops, resumes and re-budgets it through the routes in [video-production-api.md](video-production-api.md#automatic-production-runs); agents are refused.
+The Studio's entry point and its run view arrive with the later parts of [#284](https://github.com/mk-global/creatorbrio/issues/284).
 
 ## Limits
 

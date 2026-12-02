@@ -184,6 +184,21 @@ Render files are sent as downloads (`Content-Disposition: attachment; filename="
 A download link cannot send the Studio header, so the Studio page reads a render file with the header and saves it from memory; a navigation without the header is refused like any other cookie request.
 A render's lifecycle, failure codes and recovery are in [video-rendering.md](video-rendering.md#render-jobs).
 
+### Automatic production runs
+
+| Method and path | Who | Body | Success |
+|---|---|---|---|
+| `POST /api/video/autopilot` | human | `{ instruction, format, brandId?, budgetUsd? }`: the instruction (line breaks and runs of spaces become single spaces; 1 to 300 characters), `youtube` or `instagram-reel`, one of the person's brands (the default brand when absent) and the cap on estimated model spend (more than 0, at most 50; 2 when absent) | 201 `{ status: "started", productionId, run }` |
+| `GET /api/video/productions/:id/autopilot` | human | none | 200 `{ run }`: state, reason, passes, whether a pass is running, the budget with `estimate: true`, and the latest report's steps and findings; `{ run: null }` for a production made by hand, which has none; 404 `not_found` for a production that does not exist |
+| `POST /api/video/productions/:id/autopilot/stop` | human | `{}` | 200 `{ run }`; the pass in flight, its model call and its render are stopped |
+| `POST /api/video/productions/:id/autopilot/resume` | human | `{}` | 200 `{ run }`: starts a pass from the production as it is now, from any state: it resumes a stopped, failed, interrupted or budget-stopped run, continues one paused after an undo, redo or restored version, and runs a pass on an idle or waiting run |
+| `PUT /api/video/productions/:id/autopilot/budget` | human | `{ capUsd }` | 200 `{ run }`; 400 `invalid_budget` outside more than 0 to 50 |
+
+Starting a run spends the person's model budget through their Claude CLI, so these routes are a person's only; agents get 403 on every one.
+The production is created as the person: the instruction is the brief's objective, and brand and format are fixed for its life like any production's.
+A run view carries no paths, owners, model output or provider messages.
+How a run decides what to do is in [video-autopilot.md](video-autopilot.md).
+
 ### Confirmation
 
 Commands that replace content or end a run need `expectedGeneration`: the `generation` from the caller's latest read, or from the `production_corrupt` error for recovery.
