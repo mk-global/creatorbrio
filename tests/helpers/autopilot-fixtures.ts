@@ -78,19 +78,28 @@ export interface AutopilotWorkspace {
 export async function autopilotWorkspace(): Promise<AutopilotWorkspace> {
   const workdir = await mkdtemp(path.join(tmpdir(), "creatorbrio-autopilot-test-"));
   const fakeDir = path.join(workdir, "fake-claude");
-  await mkdir(fakeDir);
-  const claudePath = path.join(fakeDir, "claude.cjs");
-  await writeFile(claudePath, FAKE_CLAUDE);
-  await chmod(claudePath, 0o755);
-  await writeFile(path.join(fakeDir, "output.json"), JSON.stringify(OUTLINE));
   const scenario = (name: Scenario) => writeFile(path.join(fakeDir, "scenario"), name);
-  await scenario("ok");
-  process.env.FAKE_CLAUDE_DIR = fakeDir;
+  const claudePath = path.join(fakeDir, "claude.cjs");
   const media = new MediaRegistry({ dataDir: workdir });
   const store = new ProductionStore({ root: path.join(workdir, "video"), ledger: () => media.ledger(), capabilities: DEFAULT_CATALOG });
   const pipeline = fakePipeline();
   const renders = new RenderJobs({ root: path.join(workdir, "video-renders"), pipeline, backoff: () => 0 });
-  await renders.start();
+  try {
+    await mkdir(fakeDir);
+    await writeFile(claudePath, FAKE_CLAUDE);
+    await chmod(claudePath, 0o755);
+    await writeFile(path.join(fakeDir, "output.json"), JSON.stringify(OUTLINE));
+    await scenario("ok");
+    await renders.start();
+  } catch (error) {
+    // A setup that failed leaves nothing behind, and its own error is the one reported.
+    renders.stop();
+    await rm(workdir, { recursive: true, force: true });
+    throw error;
+  }
+  // Set last, and restored on dispose, so a failed setup never leaves it changed.
+  const previous = process.env.FAKE_CLAUDE_DIR;
+  process.env.FAKE_CLAUDE_DIR = fakeDir;
   return {
     workdir,
     fakeDir,
@@ -108,7 +117,8 @@ export async function autopilotWorkspace(): Promise<AutopilotWorkspace> {
     async dispose() {
       renders.stop();
       await renders.idle();
-      delete process.env.FAKE_CLAUDE_DIR;
+      if (previous === undefined) delete process.env.FAKE_CLAUDE_DIR;
+      else process.env.FAKE_CLAUDE_DIR = previous;
       await rm(workdir, { recursive: true, force: true });
     },
   };
