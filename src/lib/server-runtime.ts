@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { statSync } from "node:fs";
 
 /**
  * Whether this server must be restarted because the Node.js binary it runs
@@ -26,13 +26,19 @@ export interface ServerRuntimeProbe {
   buildsOnDemand: boolean;
   /** The path of the Node.js binary this process runs from. */
   execPath: string;
+  /** False when the path does not exist; throws when that cannot be told. */
   exists: (path: string) => boolean;
+}
+
+/** False when the path does not exist; any other error (an unreadable folder, for example) throws, so the check fails open. */
+export function runtimeExists(path: string): boolean {
+  return statSync(path, { throwIfNoEntry: false }) !== undefined;
 }
 
 const LIVE_PROBE: ServerRuntimeProbe = {
   buildsOnDemand: process.env.NODE_ENV === "development",
   execPath: process.execPath,
-  exists: existsSync,
+  exists: runtimeExists,
 };
 
 // One event per server lifetime for each outcome: status is read by every page.
@@ -47,7 +53,8 @@ export function serverRestartRequired(probe: ServerRuntimeProbe = LIVE_PROBE): b
   } catch (error) {
     if (!reportedUnchecked) {
       reportedUnchecked = true;
-      console.warn("[server] could not check the Node.js runtime", { failureCategory: "runtime_check_failed", error: String(error) });
+      // The error's code only: its message names the path.
+      console.warn("[server] could not check the Node.js runtime", { failureCategory: "runtime_check_failed", code: (error as NodeJS.ErrnoException)?.code ?? "unknown" });
     }
     return false;
   }

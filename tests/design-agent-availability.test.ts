@@ -1,8 +1,10 @@
 import { execFileSync } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { chmod, link, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { containedAvailability, modelApiAvailability, platformAvailability, versionAvailability, type AvailabilityChecks } from "@/lib/design-agent-availability";
 import { AGENT_TOKEN_FILE_ENV } from "@/lib/agent-sign-in";
 import { AGENT_WORKSPACES_ENV } from "@/lib/agent-workspace";
@@ -176,6 +178,14 @@ describe("the doctor command", () => {
    * The doctor runs from the home's own folder, never from the checkout the tests run in, whose `.env.local` it would otherwise read (#246).
    */
   const DOCTOR = path.resolve("scripts/doctor.mjs");
+  // The doctor asks the server on its port whether it must be restarted (#309); a port nothing listens on keeps it away from a running CreatorBrio.
+  let closedPort = "";
+  beforeAll(async () => {
+    const probe = createServer();
+    await new Promise<void>((done) => probe.listen(0, "127.0.0.1", () => done()));
+    closedPort = String((probe.address() as AddressInfo).port);
+    await new Promise<void>((done) => probe.close(() => done()));
+  });
   const doctorHome = async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "cb-doctor-"));
     const bin = path.join(dir, "bin");
@@ -186,7 +196,7 @@ describe("the doctor command", () => {
     const preload = path.join(dir, "as-linux.mjs");
     await writeFile(preload, 'Object.defineProperty(process, "platform", { value: "linux" });\n');
     const run = async (settings: Record<string, string | undefined>, options: { asLinux?: boolean } = {}) => {
-      const env: Record<string, string> = { PATH: bin, HOME: dir, CLAUDE_CLI_PATH: stub, CREATORBRIO_DESIGN_AGENT_PROFILE: "contained" };
+      const env: Record<string, string> = { PATH: bin, HOME: dir, PORT: closedPort, CLAUDE_CLI_PATH: stub, CREATORBRIO_DESIGN_AGENT_PROFILE: "contained" };
       for (const [name, value] of Object.entries(settings)) if (value !== undefined) env[name] = value;
       await rm(calls, { force: true });
       let out = "";
@@ -219,7 +229,7 @@ describe("the doctor command", () => {
         started = execFileSync(process.execPath, [DOCTOR], {
           encoding: "utf8",
           cwd: checkout,
-          env: { PATH: dir, HOME: dir, CLAUDE_CLI_PATH: path.join(dir, "claude-stub"), CREATORBRIO_DESIGN_AGENT_PROFILE: "contained", CREATORBRIO_DESIGN_AGENT_TOKEN_FILE: file } as unknown as NodeJS.ProcessEnv,
+          env: { PATH: dir, HOME: dir, PORT: closedPort, CLAUDE_CLI_PATH: path.join(dir, "claude-stub"), CREATORBRIO_DESIGN_AGENT_PROFILE: "contained", CREATORBRIO_DESIGN_AGENT_TOKEN_FILE: file } as unknown as NodeJS.ProcessEnv,
         });
       } catch (err) {
         // A refused setting makes the doctor exit non-zero; what it printed is what is read.

@@ -253,7 +253,10 @@ It is not available on Windows or WSL2, which have not been tested, and it refus
 Another version from 2.1.219 runs with a warning in Settings, because its sandbox may behave differently.
 Install Claude Code 2.1.328 where it does not update itself, and point `CLAUDE_CLI_PATH` at it.
 When the contained agent cannot run, a design is refused with `agent_unavailable`, Home says why and links to Settings, and Settings says what it needs.
-Under either profile, when the Node.js binary the server runs from was removed, a design or a Continue is refused with `restart_required` before any other check, nothing is planned and a Continue offer is kept (#309).
 That refusal comes before anything is planned, with one exception.
 Planning can take minutes, so this server's ownership of its folders, the token file and the model API setting are asked again immediately before the launch.
 A design whose ownership was lost, or whose old token or setting is no longer usable and has no valid replacement, is refused with `agent_unavailable` after it was planned, with nothing made in the agent's folders and the slides unchanged.
+
+Under either profile, a development server whose Node.js binary was removed (for example by a Homebrew upgrade) refuses a design or a Continue with `restart_required` (#309).
+It is the first check once the run's stream starts, ahead of the settings, profile, availability and session checks, so nothing is planned and a Continue offer is kept.
+A production server builds nothing on demand, keeps working without its binary, and never refuses for this reason.

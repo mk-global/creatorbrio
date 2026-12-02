@@ -195,7 +195,12 @@ if (missingData.length === 0) {
 }
 
 // 5. The app's port: 3000, or PORT as `npm run dev` and `/start [port]` use it.
-const PORT = /^[1-9][0-9]{0,4}$/.test(process.env.PORT ?? "") ? process.env.PORT : "3000";
+const PORT_SETTING = process.env.PORT;
+const PORT_VALID = /^[1-9][0-9]{0,4}$/.test(PORT_SETTING ?? "") && Number(PORT_SETTING) <= 65535;
+const PORT = PORT_VALID ? PORT_SETTING : "3000";
+if (PORT_SETTING !== undefined && PORT_SETTING !== "" && !PORT_VALID) {
+  add(WARN, "PORT", "is not a port number from 1 to 65535, so port 3000 is checked instead");
+}
 let portStatus = "free";
 let portFree = true;
 if (platform() !== "win32") {
@@ -230,7 +235,8 @@ async function runningServerCheck(port) {
       : [INFO, label, `no CreatorBrio server answered on port ${port}, so its Node.js runtime could not be checked`];
   }
   if (body?.server?.restartRequired === true) {
-    return [WARN, label, `Node.js was updated while CreatorBrio was running: restart it (\`/stop ${port}\`, then \`/start\`); designs are refused until then`];
+    const start = port === "3000" ? "/start" : `/start ${port}`;
+    return [WARN, label, `Node.js was updated while CreatorBrio was running: restart it (\`/stop ${port}\`, then \`${start}\`); designs are refused until then`];
   }
   if (body?.server?.restartRequired === false) return [CHECK, label, "no restart needed"];
   return [INFO, label, "this server does not report its Node.js runtime"];

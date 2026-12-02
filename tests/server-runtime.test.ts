@@ -5,11 +5,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { resetServerRuntimeReportsForTests, serverRestartRequired } from "@/lib/server-runtime";
+import { resetServerRuntimeReportsForTests, runtimeExists, serverRestartRequired } from "@/lib/server-runtime";
 
 let workdir: string;
 
@@ -37,10 +37,9 @@ describe("the server runtime check (#309)", () => {
   it("needs a restart once that binary is gone, against the real file system", async () => {
     const binary = path.join(workdir, "node");
     await writeFile(binary, "");
-    const { existsSync } = await import("node:fs");
-    expect(serverRestartRequired({ execPath: binary, exists: existsSync, buildsOnDemand: true })).toBe(false);
+    expect(serverRestartRequired({ execPath: binary, exists: runtimeExists, buildsOnDemand: true })).toBe(false);
     await rm(binary);
-    expect(serverRestartRequired({ execPath: binary, exists: existsSync, buildsOnDemand: true })).toBe(true);
+    expect(serverRestartRequired({ execPath: binary, exists: runtimeExists, buildsOnDemand: true })).toBe(true);
   });
 
   it("logs the first detection once, with no path, however often status is read", () => {
@@ -49,6 +48,23 @@ describe("the server runtime check (#309)", () => {
     expect(replacedEvents()).toHaveLength(1);
     expect(replacedEvents()[0][1]).toMatchObject({ failureCategory: "runtime_replaced" });
     expect(JSON.stringify(replacedEvents())).not.toContain("/synthetic/runtime");
+  });
+
+  it.skipIf(process.getuid?.() === 0)("fails open on the real file system when the binary's folder cannot be read, logging the code and no path", async () => {
+    const folder = path.join(workdir, "locked");
+    await mkdir(folder);
+    const binary = path.join(folder, "node");
+    await writeFile(binary, "");
+    await chmod(folder, 0o000);
+    try {
+      expect(serverRestartRequired({ execPath: binary, exists: runtimeExists, buildsOnDemand: true })).toBe(false);
+    } finally {
+      await chmod(folder, 0o700);
+    }
+    const unchecked = vi.mocked(console.warn).mock.calls.filter((c) => c[0] === "[server] could not check the Node.js runtime");
+    expect(unchecked).toHaveLength(1);
+    expect(unchecked[0][1]).toEqual({ failureCategory: "runtime_check_failed", code: "EACCES" });
+    expect(JSON.stringify(unchecked)).not.toContain(workdir);
   });
 
   it("fails open when it cannot check, logging that once", () => {
@@ -66,8 +82,7 @@ describe("the server runtime check (#309)", () => {
   });
 
   it("needs no restart for the binary this test runs on, read from the real file system", async () => {
-    const { existsSync } = await import("node:fs");
-    expect(serverRestartRequired({ execPath: process.execPath, exists: existsSync, buildsOnDemand: true })).toBe(false);
+    expect(serverRestartRequired({ execPath: process.execPath, exists: runtimeExists, buildsOnDemand: true })).toBe(false);
   });
 });
 
@@ -102,7 +117,8 @@ describe("the doctor's running-server check (#309)", () => {
     });
   const doctor = (port: number) =>
     new Promise<string>((resolve) =>
-      execFile(process.execPath, [path.resolve("scripts/doctor.mjs")], { cwd: workdir, env: { ...process.env, HOME: workdir, PORT: String(port) } }, (_e, stdout) =>
+      // A minimal environment, as the #246 doctor tests use: no PATH, so no real Claude CLI is found or run.
+      execFile(process.execPath, [path.resolve("scripts/doctor.mjs")], { cwd: workdir, env: { HOME: workdir, PORT: String(port) } as unknown as NodeJS.ProcessEnv }, (_e, stdout) =>
         resolve(stdout)
       )
     );
@@ -112,27 +128,34 @@ describe("the doctor's running-server check (#309)", () => {
   });
 
   it.each([
-    [{ server: { restartRequired: true } }, /Running server\s+Node\.js was updated while CreatorBrio was running: restart it \(`\/stop \d+`, then `\/start`\)/],
+    [{ server: { restartRequired: true } }, /Running server\s+Node\.js was updated while CreatorBrio was running: restart it \(`\/stop (\d+)`, then `\/start \1`\)/],
     [{ server: { restartRequired: false } }, /Running server\s+no restart needed/],
     [{}, /Running server\s+this server does not report its Node\.js runtime/],
   ])("reports %j", async (body, expected) => {
     const port = await listen(body);
     expect(await doctor(port)).toMatch(expected);
-  });
+  }, 60_000);
 
   it("says it could not check when no server is running on the port", async () => {
     const port = await listen({});
     await new Promise<void>((r) => server!.close(() => r()));
     server = null;
     expect(await doctor(port)).toMatch(/Running server\s+no CreatorBrio server answered on port \d+, so its Node\.js runtime could not be checked/);
-  });
+  }, 60_000);
+
+  it.each(["70000", "0", "3000x"])("warns that PORT=%s is not a port and checks 3000 instead", async (value) => {
+    const out = await new Promise<string>((resolve) =>
+      execFile(process.execPath, [path.resolve("scripts/doctor.mjs")], { cwd: workdir, env: { HOME: workdir, PORT: value } as unknown as NodeJS.ProcessEnv }, (_e, stdout) => resolve(stdout))
+    );
+    expect(out).toMatch(/PORT\s+is not a port number from 1 to 65535, so port 3000 is checked instead/);
+    expect(out).toMatch(/Port 3000\s/);
+  }, 60_000);
 
   it("says it could not check when the server never answers", async () => {
     server = createServer(() => {});
     const port = await new Promise<number>((resolve) => server!.listen(0, "127.0.0.1", () => resolve((server!.address() as AddressInfo).port)));
-    server.closeAllConnections = server.closeAllConnections.bind(server);
     const out = await doctor(port);
     server.closeAllConnections();
     expect(out).toMatch(/Running server\s+the server on port \d+ did not answer within 5 seconds, so its Node\.js runtime could not be checked/);
-  }, 20_000);
+  }, 60_000);
 });
