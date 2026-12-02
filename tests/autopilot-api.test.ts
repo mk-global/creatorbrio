@@ -129,6 +129,10 @@ async function start(body: Record<string, unknown> = { instruction: "Explain thr
 describe("who may start and control a run", () => {
   it("refuses anyone without a credential and every agent", async () => {
     expect((await call("start", { body: { instruction: "x", format: "youtube" } })).status).toBe(401);
+    for (const route of ["read", "stop", "resume"]) {
+      expect((await call(route, { ...of("prod-footage"), ...(route === "read" ? {} : { body: {} }) })).status, route).toBe(401);
+    }
+    expect((await call("budget", { ...of("prod-footage"), method: "PUT", body: { capUsd: 3 } })).status).toBe(401);
     const created = await human("collection", { body: { production: (await import("./helpers/production-fixtures")).footageProduction() } });
     expect(created.status).toBe(201);
     const run = await human("runs", { body: {}, ...of("prod-footage") });
@@ -158,6 +162,9 @@ describe("starting from one instruction", () => {
     expect(await refused({ instruction: "A video", format: "youtube", budgetUsd: 0 })).toBe("invalid_field");
     expect(await refused({ instruction: "A video", format: "youtube", budgetUsd: 51 })).toBe("invalid_field");
     expect(await refused({ instruction: "A video", format: "youtube", by: "system" })).toBeTruthy();
+    expect(await refused({ instruction: "A video", format: "youtube", extra: 1 })).toBe("unknown_field");
+    expect(await refused({ instruction: "A\u0007video", format: "youtube" })).toBe("invalid_field");
+    expect(await refused({ instruction: "A video", format: "toString" })).toBe("invalid_field");
     expect(await refused({ format: "youtube" })).toBeTruthy();
   });
 
@@ -171,9 +178,14 @@ describe("starting from one instruction", () => {
 
     const read = await human("read", of(id));
     expect(read.status).toBe(200);
+    // The view is a fixed set of fields: nothing else from the run record reaches a client.
+    expect(Object.keys(read.body.run).sort()).toEqual(["active", "budget", "passes", "reason", "report", "state"]);
+    expect(Object.keys(read.body.run.budget).sort()).toEqual(["capUsd", "estimate", "narrationCharacters", "otherPaidUsd", "spentUsd", "uncertainUsd"]);
     expect(read.body.run).toMatchObject({ budget: { capUsd: 2, estimate: true } });
     expect(read.text).not.toContain(workdir);
 
+    expect((await human("stop", { ...of(id), body: { extra: 1 } })).status).toBe(400);
+    expect((await human("resume", { ...of(id), body: { extra: 1 } })).status).toBe(400);
     const stopped = await human("stop", { ...of(id), body: {} });
     expect(stopped.body.run.state).toBe("stopped");
     const resumed = await human("resume", { ...of(id), body: {} });
@@ -183,6 +195,20 @@ describe("starting from one instruction", () => {
     expect((await human("budget", { ...of(id), method: "PUT", body: { capUsd: 5 } })).body.run.budget.capUsd).toBe(5);
     expect((await human("budget", { ...of(id), method: "PUT", body: { capUsd: -1 } })).status).toBe(400);
     expect((await human("budget", { ...of(id), method: "PUT", body: { capUsd: 5, extra: 1 } })).status).toBe(400);
+  });
+
+  it("carries the person's budget and brand into the run and the production, at the limits exactly", { timeout: 60_000 }, async () => {
+    await writeFile(path.join(fakeDir, "scenario"), "hang");
+    const { createBrand } = await import("@/lib/brand");
+    const brand = await createBrand({ name: "Second brand" });
+    const id = await start({ instruction: "Explain sleep", format: "instagram-reel", brandId: brand.id, budgetUsd: 0.5 });
+    expect((await human("read", of(id))).body.run.budget.capUsd).toBe(0.5);
+    expect((await human("production", of(id))).body.production).toMatchObject({ brandId: brand.id, format: { width: 1080, height: 1920 } });
+    await human("stop", { ...of(id), body: {} });
+
+    const longest = await start({ instruction: "a".repeat(300), format: "youtube", budgetUsd: 50 });
+    expect((await human("read", of(longest))).body.run.budget.capUsd).toBe(50);
+    await human("stop", { ...of(longest), body: {} });
   });
 
   it("names the production from the instruction without splitting a character", { timeout: 60_000 }, async () => {
@@ -199,6 +225,12 @@ describe("starting from one instruction", () => {
     const none = await human("read", of("prod-footage"));
     expect(none.status, none.text).toBe(200);
     expect(none.body).toEqual({ run: null });
+    for (const route of ["stop", "resume"]) {
+      const res = await human(route, { ...of("prod-footage"), body: {} });
+      expect(res.status, route).toBe(404);
+      expect(res.body.error.code, route).toBe("no_run");
+    }
+    expect((await human("budget", { ...of("prod-footage"), method: "PUT", body: { capUsd: 3 } })).body.error.code).toBe("no_run");
     const missing = await human("read", of("nothing-here"));
     expect(missing.status).toBe(404);
     expect(missing.body.error.code).toBe("not_found");
