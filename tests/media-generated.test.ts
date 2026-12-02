@@ -132,6 +132,7 @@ describe("registering generated media", () => {
     const registry = new MediaRegistry({ dataDir });
     const file = await png(registry.generatedDir);
     const { record } = await registry.registerGenerated(file, { ...BACKGROUND, model: "some-image-model" });
+    expect(record.provenance.origin).toMatchObject({ kind: "generated", model: "some-image-model" });
     expect(record.provenance.rights).toEqual({ status: "unknown", basis: "none", licence: null, attribution: null, decidedBy: "none" });
   });
 
@@ -229,5 +230,12 @@ describe.skipIf(FFMPEG_MISSING)(`the ffprobe stand-in${FFMPEG_MISSING ? ` (skipp
     const { probePngStill } = await import("./helpers/probe-stand-in");
     const file = await png(path.join(workdir, "pin"));
     expect(await probePngStill(file)).toEqual(await probeFile(file));
+    const rgba = path.join(workdir, "pin", "alpha.png");
+    await sharp({ create: { width: 64, height: 36, channels: 4, background: { r: 20, g: 40, b: 90, alpha: 0.5 } } }).png().toFile(rgba);
+    expect(await probePngStill(rgba)).toEqual(await probeFile(rgba));
+    // What it is not pinned against, it refuses.
+    const palette = path.join(workdir, "pin", "palette.png");
+    await sharp({ create: { width: 64, height: 36, channels: 3, background: { r: 20, g: 40, b: 90 } } }).png({ palette: true }).toFile(palette);
+    await expect(probePngStill(palette)).rejects.toThrow(/8-bit RGB or RGBA/);
   });
 });
