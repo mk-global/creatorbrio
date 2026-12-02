@@ -144,11 +144,19 @@ describe("the doctor's running-server check (#309)", () => {
   }, 60_000);
 
   it.each(["70000", "0", "3000x"])("warns that PORT=%s is not a port and checks 3000 instead", async (value) => {
+    // The fallback is port 3000, where a person's CreatorBrio may be running: the doctor's fetch is replaced so nothing is sent,
+    // and each call records the address it was asked for.
+    const offline = path.join(workdir, "offline.mjs");
+    await writeFile(offline, 'globalThis.fetch = async (url) => { console.log(`FETCH ${url}`); throw new TypeError("fetch failed"); };\n');
     const out = await new Promise<string>((resolve) =>
-      execFile(process.execPath, [path.resolve("scripts/doctor.mjs")], { cwd: workdir, env: { HOME: workdir, PORT: value } as unknown as NodeJS.ProcessEnv }, (_e, stdout) => resolve(stdout))
+      execFile(process.execPath, ["--import", offline, path.resolve("scripts/doctor.mjs")], { cwd: workdir, env: { HOME: workdir, PORT: value } as unknown as NodeJS.ProcessEnv }, (_e, stdout) =>
+        resolve(stdout)
+      )
     );
     expect(out).toMatch(/PORT\s+is not a port number from 1 to 65535, so port 3000 is checked instead/);
     expect(out).toMatch(/Port 3000\s/);
+    expect(out.split("\n").filter((l) => l.startsWith("FETCH "))).toEqual(["FETCH http://127.0.0.1:3000/api/status"]);
+    expect(out).toMatch(/Running server\s+no CreatorBrio server answered on port 3000, so its Node\.js runtime could not be checked/);
   }, 60_000);
 
   it("says it could not check when the server never answers", async () => {
