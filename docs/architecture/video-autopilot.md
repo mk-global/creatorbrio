@@ -132,9 +132,9 @@ Files are written atomically; a succeeded step record is replaced only by newer 
 
 ## In the app
 
-A person starts a run with `POST /api/video/autopilot` and reads, stops, resumes and re-budgets it through the routes in [video-production-api.md](video-production-api.md#automatic-production-runs); agents are refused.
+A person starts a run from the Studio's **Make a video from one instruction**, or with `POST /api/video/autopilot` ([video-production-api.md](video-production-api.md#automatic-production-runs)); agents are refused.
+The Studio's **Automatic production** panel follows the run, stops, resumes, continues and re-budgets it, and its **Outline** edits titles and captions ([video-studio-page.md](video-studio-page.md#automatic-production)).
 If the run cannot be started after the production was created (its run record cannot be written), the production stays as one made by hand, with no run; no route attaches a run to an existing production, so start again from the instruction.
-The Studio's entry point and its run view arrive with the later parts of [#284](https://github.com/mk-global/creatorbrio/issues/284).
 
 ## Limits
 
