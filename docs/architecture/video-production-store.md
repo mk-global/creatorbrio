@@ -14,7 +14,13 @@ data/video/<productionId>/
   snapshots/<sha256>.json     immutable production documents, named by content hash
   tmp/                        files being written; never read
   quarantine/                 copies of damaged files, kept by explicit recovery
+  autopilot/                  automatic production's run record and step ledger (#283); never collected
 ```
+
+Automatic production's folder holds its run record, step records, model attempts and reports, and its lease under `autopilot/lease/`.
+The lease is a sequence of numbered records, each created whole and exclusively, and the highest is current: a process takes a free lease, or one whose owner process is gone, by creating the next number, and releases it by recording the release as the next number, so nothing is deleted to take it and two processes never both hold it.
+A lease owned under another host name is never taken, and neither is one whose owner was recorded without a process start time while its process id is in use again.
+If either keeps a production's automatic run from starting, stop the server, delete that production's `autopilot/lease/` folder and start it again.
 
 A journal record is the complete persisted state of one production: the current document, the undo and redo steps, the named versions and the open run.
 It refers to every document by hash, so a record is small, and a document shared by many records is stored once.
@@ -85,7 +91,15 @@ An open run records its owner: the store instance that began it, with the proces
 Another store instance, for example after a restart, reports `recoveryRequired`, including whether the owning process is still alive on this host.
 It refuses every change with `recovery_required` until a person calls `resolveInterruptedRun` with `keep`, `discard` or `resume`.
 A run is therefore never kept, discarded or continued automatically, and its edits stay marked as part of an unfinished run.
+The one exception is production-service's own runs (ids `svc-…`, #283): when the person resumes automatic production, the service keeps a run of its own that a stopped process left open, because each change set in it was a complete step; it is refused while that process still lives.
+An agent's interrupted run is always the person's decision.
 If the original owner tries to continue after someone else ended its run, the engine answers `no_open_run`.
+
+## History for automatic production
+
+`historySince(productionId, afterGeneration)` is a read-only query for automatic production (#283): it returns the newest history command (undo, redo, label restore, recovery) after a generation with the document it left, and whether the journal still reaches back that far, since only the newest records are retained.
+It changes nothing and takes no lock, so a commit may delete an old record while it reads: it then lists the journal again, a bounded number of times.
+A production folder whose journal holds no record is reported as not found.
 
 ## Disk use
 

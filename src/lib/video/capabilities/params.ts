@@ -17,7 +17,7 @@ import type { CapabilityIssue } from "./types";
 export const MAX_CAPABILITY_ISSUES = 50;
 
 /** C0 controls (tab and newline included: layout owns line breaks), DEL, C1 controls and the Unicode line and paragraph separators. */
-const FORBIDDEN_TEXT = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+export const FORBIDDEN_TEXT = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 /** The only colour form a capability accepts; anything else could carry CSS. */
 export const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
 

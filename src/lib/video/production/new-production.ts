@@ -101,3 +101,24 @@ export function newEditProduction({ id, name, at, format: formatId = "instagram-
     updatedAt: at,
   };
 }
+
+export interface NewAutopilotProductionInput extends NewProductionInput {
+  /** The person's one instruction, at most `BRIEF_LIMITS.value` characters. */
+  instruction: string;
+}
+
+/**
+ * A production automatic production starts from (#283): the script workflow
+ * at its first stage, with the person's instruction as the brief's objective
+ * and nothing else decided. Brand and format are fixed here, as for any
+ * production; the run fills in the rest.
+ */
+export function newAutopilotProduction(input: NewAutopilotProductionInput): Production {
+  const base = newEditProduction(input);
+  return {
+    ...base,
+    workflow: "script",
+    stage: "brief",
+    brief: { ...base.brief, objective: { value: input.instruction, source: "explicit", at: input.at } },
+  };
+}

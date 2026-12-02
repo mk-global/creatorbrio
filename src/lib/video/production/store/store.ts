@@ -72,6 +72,9 @@ import {
   type StoredStep,
 } from "./format";
 
+/** Journal events that are a person's history command rather than an edit. */
+export const HISTORY_EVENT_KINDS: readonly EventKind[] = ["undo", "redo", "restore_label", "recover"];
+
 // ---------------------------------------------------------------------------
 // Results
 
@@ -117,6 +120,8 @@ export interface LoadedProduction {
   run: RunStatus | null;
   /** An open run this instance does not own: nothing changes until a person resolves it. */
   recoveryRequired: boolean;
+  /** The event that produced this generation, e.g. `undo` or `change` (#283: automatic production pauses after a person's history command). */
+  lastEvent: { kind: EventKind; id: string };
 }
 
 export type LoadResult = { status: "ok"; state: LoadedProduction } | StoreFailure;
@@ -274,6 +279,51 @@ export class ProductionStore {
     return this.guard(productionId, async () => {
       const loaded = await this.readCurrent(productionId);
       return { status: "ok", state: this.describe(productionId, loaded) };
+    });
+  }
+
+  /**
+   * The newest history command (undo, redo, label restore, recovery) after
+   * `afterGeneration`, with the document it left; read-only. Comparing that
+   * document's content with the current one says whether anything changed the
+   * production since, whatever events came between. The store keeps only its
+   * newest records, so `complete` says whether the journal still reaches back
+   * to `afterGeneration`; when it does not, `oldest` is the document of the
+   * oldest record it keeps.
+   */
+  async historySince(
+    productionId: string,
+    afterGeneration: number
+  ): Promise<
+    | { status: "ok"; latest: { generation: number; kind: EventKind; left: Production } | null; complete: true }
+    | { status: "ok"; latest: { generation: number; kind: EventKind; left: Production } | null; complete: false; oldest: Production }
+    | StoreFailure
+  > {
+    return this.guard(productionId, async () => {
+      // Reads take no lock, so a commit may delete old records or documents between the listing and a read: list again.
+      for (let attempt = 0; ; attempt++) {
+        const all = await this.generations(productionId);
+        if (all.length === 0) throw new Abort({ status: "not_found", productionId, message: "no production with this id" });
+        try {
+          let latest: { generation: number; kind: EventKind; left: Production } | null = null;
+          for (const generation of all.filter((g) => g > afterGeneration).reverse()) {
+            const record = await this.readRecord(productionId, generation);
+            if (HISTORY_EVENT_KINDS.includes(record.event.kind)) {
+              latest = { generation, kind: record.event.kind, left: await this.document(productionId, record.current, generation) };
+              break;
+            }
+          }
+          if (all[0] <= afterGeneration + 1) return { status: "ok" as const, latest, complete: true as const };
+          // The journal no longer reaches back: the oldest record it keeps lets a caller see whether anything changed since.
+          const first = await this.readRecord(productionId, all[0]);
+          return { status: "ok" as const, latest, complete: false as const, oldest: await this.document(productionId, first.current, all[0]) };
+        } catch (error) {
+          // A record or document that pruning removed shows as missing; only a journal that moved on is worth reading again.
+          if (!(error instanceof Abort) || attempt >= 4) throw error;
+          const again = await this.generations(productionId);
+          if (again[0] === all[0]) throw error;
+        }
+      }
     });
   }
 
@@ -519,7 +569,14 @@ export class ProductionStore {
       ownedHere,
       ownerAlive: ownedHere ? true : ownerAlive(run.owner),
     };
-    return { productionId, generation: loaded.generation, history: loaded.history, run: status, recoveryRequired: !!run && !ownedHere };
+    return {
+      productionId,
+      generation: loaded.generation,
+      history: loaded.history,
+      run: status,
+      recoveryRequired: !!run && !ownedHere,
+      lastEvent: { kind: loaded.record.event.kind, id: loaded.record.event.id },
+    };
   }
 
   // -- writing ---------------------------------------------------------------
