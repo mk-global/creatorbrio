@@ -170,7 +170,7 @@ Your Claude account's own usage limits always apply; the costs CreatorBrio logs 
 4. Add a title card or captions from the Inspector, then **Export** an Instagram Reel and download the MP4 once it passes the checks.
 
 To make a video from one instruction instead, type the instruction under **Make a video from one instruction**, choose a format and brand, and press **Make video**.
-The **Automatic production** panel shows each step, its cost estimate and the result; edit a scene's title or caption in its **Outline** and only that scene's work and the render run again.
+The **Automatic production** panel shows each step and its result, and the run's estimated spend; edit a scene's title or caption in its **Outline** and only that scene's work and the render run again.
 
 How the page works is described in [docs/architecture/video-studio-page.md](docs/architecture/video-studio-page.md).
 
