@@ -26,7 +26,8 @@ vi.mock("@/lib/video/media/facts", async (importOriginal) => {
   return { ...actual, probeFile: (file: string) => probePngStill(file, actual.UnsupportedMedia) };
 });
 
-import { Pass } from "@/lib/video/autopilot/pass";
+import { Pass, stageBefore } from "@/lib/video/autopilot/pass";
+import { WORKFLOW_STAGES } from "@/lib/video/production";
 import { ProductionService } from "@/lib/video/autopilot/service";
 import { DEFAULT_ROUTES, ModelRuntime } from "@/lib/video/autopilot/runtime";
 import { Ledger } from "@/lib/video/autopilot/ledger";
@@ -473,6 +474,18 @@ describe("committing", () => {
     expect(run.state).toBe("idle");
     expect(events).toContainEqual(["label_refused", { productionId: ID, status: "invalid" }]);
     expect(run.labels).not.toContain("auto-storyboard-1");
+  });
+
+  it("orders stages as every workflow passes through them, so a stage is never advanced backwards", () => {
+    for (const path of Object.values(WORKFLOW_STAGES)) {
+      path.forEach((stage, i) => {
+        for (const later of path.slice(i + 1)) {
+          expect(stageBefore(stage, later)).toBe(true);
+          expect(stageBefore(later, stage)).toBe(false);
+        }
+        expect(stageBefore(stage, stage)).toBe(false);
+      });
+    }
   });
 
   it("keeps only the newest ten automatic labels it created, and never a person's", async () => {
