@@ -133,10 +133,10 @@ async function modelCalls(): Promise<number> {
 }
 
 /** Runs one pass on the run record the ledger holds (a new one, with a $2 budget, the first time). */
-async function pass({ signal = new AbortController().signal, brand = BRAND, checkRender = async (): Promise<Finding[]> => [] }: { signal?: AbortSignal; brand?: typeof BRAND; checkRender?: (evidence: RenderEvidence) => Promise<Finding[]> } = {}) {
+async function pass({ signal = new AbortController().signal, brand = BRAND, log = () => undefined, checkRender = async (): Promise<Finding[]> => [] }: { signal?: AbortSignal; brand?: typeof BRAND; log?: (event: string, fields: Record<string, unknown>) => void; checkRender?: (evidence: RenderEvidence) => Promise<Finding[]> } = {}) {
   const l = ledger();
   const run = (await l.readRun()) ?? l.newRun(2, AT);
-  const deps = { service, ledger: l, runtime: new ModelRuntime(DEFAULT_ROUTES), brand, signal, now: () => new Date().toISOString(), log: () => undefined, pollMs: 10, checkRender };
+  const deps = { service, ledger: l, runtime: new ModelRuntime(DEFAULT_ROUTES), brand, signal, now: () => new Date().toISOString(), log, pollMs: 10, checkRender };
   return new Pass(deps, run, ID, "test").execute();
 }
 
@@ -466,6 +466,15 @@ describe("committing", () => {
     }
   });
 
+  it("says so in the log when a stage label is refused, and goes on", async () => {
+    vi.spyOn(service, "label").mockResolvedValueOnce({ status: "invalid", productionId: ID, issues: [] } as never);
+    const events: Array<[string, Record<string, unknown>]> = [];
+    const { run } = await pass({ log: (event, fields) => void events.push([event, fields]) });
+    expect(run.state).toBe("idle");
+    expect(events).toContainEqual(["label_refused", { productionId: ID, status: "invalid" }]);
+    expect(run.labels).not.toContain("auto-storyboard-1");
+  });
+
   it("keeps only the newest ten automatic labels it created, and never a person's", async () => {
     const own = Array.from({ length: 10 }, (_, i) => `auto-old-${i}`);
     for (const name of own) expect((await store.label(ID, name)).status).toBe("applied");
@@ -521,6 +530,18 @@ describe("the brand background", () => {
     expect(backgroundMediaId((await current()).history.current)).toBe(second);
     await pass();
     expect(backgroundMediaId((await current()).history.current)).toBe(first);
+  });
+
+  it("keeps the name a person gave the background it made", async () => {
+    await pass();
+    const made = backgroundMediaId((await current()).history.current)!;
+    const before = (await current()).history.current;
+    expect((await store.apply(ID, { id: "cs-rename", baseRevision: before.revision, at: AT, by: "user", summary: "Rename", ops: [{ op: "relabelMedia", mediaId: made, label: "My gradient" }] })).status).toBe("applied");
+    const { report } = await pass();
+    expect(stepOf(report, "background")).toMatchObject({ outcome: "skipped" });
+    const doc = (await current()).history.current;
+    expect(doc.media.find((m) => m.mediaId === made)!.label).toBe("My gradient");
+    expect(backgroundMediaId(doc)).toBeNull();
   });
 
   it("never replaces a background it has no record of making", async () => {
@@ -756,6 +777,24 @@ describe("the render", { timeout: 30_000 }, () => {
     expect(seen).toHaveLength(1);
     expect(seen[0]).toMatchObject({ state: "succeeded", verificationOk: true, videoPath: await videoOf() });
     expect(seen[0].sceneFrames).toEqual(await middles());
+  });
+
+  it("samples no frame for a scene the person holds with no clips, and every other scene's middle", async () => {
+    await pass();
+    const doc = (await current()).history.current;
+    const owned = ownedClips(doc, "scene-2").map((o) => o.clip.id);
+    expect(owned.length).toBeGreaterThan(0);
+    // The person marks the scene final, then empties it: its realization lists no clips, and they are removed.
+    await personChange([{ op: "setSceneStatus", sceneId: "scene-2", status: "final" }], "Mark final");
+    await personChange([{ op: "setSceneRealization", sceneId: "scene-2", realization: { clipIds: [] } }, ...owned.map((clipId) => ({ op: "removeClip", clipId, ripple: false }))], "Empty scene 2");
+    const seen: RenderEvidence[] = [];
+    const { report } = await pass({ checkRender: async (evidence) => (seen.push(evidence), []) });
+    // A scene the person holds is left as they made it, with no clips.
+    expect(report.steps.find((x) => x.kind === "realize" && x.unit === "scene-2")!.outcome).toBe("skipped");
+    expect(seen).toHaveLength(1);
+    expect(seen[0].sceneFrames.map((f) => f.sceneId)).toEqual(["scene-1", "scene-3"]);
+    for (const { frame } of seen[0].sceneFrames) expect(Number.isInteger(frame) && frame >= 0 && frame < seen[0].durationFrames).toBe(true);
+    expect(seen[0].sceneFrames).toEqual((await middles()).filter((f) => f.sceneId !== "scene-2"));
   });
 
   it("samples each scene where its clips are, when a scene the person kept is not its target length", async () => {

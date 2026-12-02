@@ -39,6 +39,8 @@ import type { LoadedProduction } from "@/lib/video/production/store/store";
 export const MAX_ATTEMPTS = 3;
 /** Model calls are started only with at least this much budget left (and never below their role's whole per-call cap). */
 export const MIN_CALL_USD = 0.02;
+/** The name an earlier background the service made is kept under when the colours change. */
+const EARLIER_BACKGROUND_LABEL = "Brand background (earlier)";
 /** Automatic labels kept; older ones the service created are removed. */
 export const AUTO_LABELS_RETAINED = 10;
 const OUTLINE_PROMPT_VERSION = 1;
@@ -416,10 +418,17 @@ export class Pass {
     this.checkAbort();
     const written = await writeBackground(this.deps.service.generatedDir, input);
     const { record: media } = await this.deps.service.registerGenerated(written.file, { ...BACKGROUND_GENERATOR, model: null, inputSha256: written.inputSha256 });
+    const present = this.doc.media.find((m) => m.mediaId === media.mediaId);
+    // The background the service would make is here under a name the person gave it, with none named
+    // the background: their choice of name is kept, never renamed back.
+    if (present && !current && present.label !== EARLIER_BACKGROUND_LABEL) {
+      await this.deps.ledger.writeStep(this.record("background", this.productionId, fp, { outputs: { mediaId: media.mediaId } }));
+      this.report("background", this.productionId, "skipped", "the person renamed the background; it is kept as they named it", started);
+      return;
+    }
     const ops: ProductionOp[] = [];
-    if (current && current !== media.mediaId) ops.push({ op: "relabelMedia", mediaId: current, label: "Brand background (earlier)" });
+    if (current && current !== media.mediaId) ops.push({ op: "relabelMedia", mediaId: current, label: EARLIER_BACKGROUND_LABEL });
     // Colours set back to earlier ones make an earlier background again: it is named the background once more.
-    const present = this.doc.media.some((m) => m.mediaId === media.mediaId);
     if (current !== media.mediaId) ops.push(present ? { op: "relabelMedia", mediaId: media.mediaId, label: BACKGROUND_LABEL } : { op: "addMedia", media: { mediaId: media.mediaId, role: "image", label: BACKGROUND_LABEL } });
     const last = await this.lastRecord("background", this.productionId);
     if (ops.length > 0) await this.commit("Brand background", [{ id: `cs-bg-${fp.fingerprint.slice(0, 16)}-${digest([current]).slice(0, 8)}`, ops }]);
