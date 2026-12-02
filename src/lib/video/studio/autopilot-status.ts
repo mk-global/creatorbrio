@@ -90,18 +90,31 @@ export function panelView(
  * Whether the editor must reload after reading the run: when the run reports a
  * pass the page has not seen that committed changes, the first read included,
  * since a pass may have ended between the editor's first load and that read.
+ * Only the latest pass is reported, so when passes were skipped over since the
+ * last read (a pass that committed, then a retry that committed nothing), an
+ * unseen pass may have committed: the editor reloads then too.
  * `seen` is the mark of the last pass seen, undefined before the first read.
  */
 export function passToReload(seen: string | null | undefined, run: Pick<AutopilotRunView, "report">): { mark: string | null; reload: boolean } {
-  const mark = run.report ? `${run.report.pass}:${run.report.committedChangeSets}` : null;
-  return { mark, reload: mark !== seen && !!run.report && run.report.committedChangeSets > 0 };
+  if (!run.report) return { mark: null, reload: false };
+  const mark = `${run.report.pass}:${run.report.committedChangeSets}`;
+  if (mark === seen) return { mark, reload: false };
+  const lastSeenPass = seen === undefined ? null : seen === null ? 0 : Number(seen.split(":")[0]);
+  const skippedOver = lastSeenPass !== null && run.report.pass > lastSeenPass + 1;
+  return { mark, reload: run.report.committedChangeSets > 0 || skippedOver };
 }
 
-/** The latest pass in a few words; a pass that stopped before any step did not find that nothing needed doing. */
+/**
+ * The latest pass in a few words. A pass that stopped before any step did not
+ * find that nothing needed doing, and neither did one where a step failed.
+ */
 export function reportHeadline(report: NonNullable<AutopilotRunView["report"]>): string {
   if (report.steps.length === 0) return `Pass ${report.pass}: no steps run`;
+  const count = (n: number) => `${n} ${n === 1 ? "step" : "steps"}`;
   const ran = report.steps.filter((s) => s.outcome === "ran").length;
-  return `Pass ${report.pass}: ${ran === 0 ? "nothing needed doing" : `${ran} ${ran === 1 ? "step" : "steps"} made`}`;
+  const failed = report.steps.filter((s) => s.outcome === "failed").length;
+  if (failed > 0) return `Pass ${report.pass}: ${ran > 0 ? `${count(ran)} made, ` : ""}${count(failed)} failed`;
+  return `Pass ${report.pass}: ${ran === 0 ? "nothing needed doing" : `${count(ran)} made`}`;
 }
 
 /** The server words reasons as clauses; the panel shows them as sentences. */
