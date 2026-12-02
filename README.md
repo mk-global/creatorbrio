@@ -360,7 +360,7 @@ On macOS and Linux, CreatorBrio looks for `claude` in `~/.local/bin`, `/usr/loca
 If yours is elsewhere, set `CLAUDE_CLI_PATH` in `.env.local` and restart the server.
 
 **Pages or a design hang after Node.js was updated.**
-CreatorBrio keeps running from the Node.js it was started with, and a package manager that removes the old version (Homebrew does) leaves it unable to build pages and API routes it has not used yet, so those requests never finish.
+The development server that `/start` and `npm run dev` run keeps using the Node.js it was started with, and a package manager that removes the old version (Homebrew does) leaves it unable to build pages and API routes it has not used yet, so those requests never finish. A production server (`npm start` after `npm run build`) builds nothing on demand and is not affected.
 Home and Settings then say **Restart CreatorBrio to keep working**, designs are refused until you do, and `npm run doctor` reports it for the server on port 3000 (or `PORT`).
 Stop CreatorBrio and start it again with `/stop` and `/start`; your projects are kept.
 Keeping the app working across Node.js updates without a restart is tracked in [#308](https://github.com/mk-global/creatorbrio/issues/308).

@@ -30,7 +30,7 @@ describe("the server runtime check (#309)", () => {
   it("needs no restart while the binary the server runs from exists", async () => {
     const binary = path.join(workdir, "node");
     await writeFile(binary, "");
-    expect(serverRestartRequired({ execPath: binary, exists: (p) => p === binary })).toBe(false);
+    expect(serverRestartRequired({ execPath: binary, exists: (p) => p === binary, buildsOnDemand: true })).toBe(false);
     expect(console.warn).not.toHaveBeenCalled();
   });
 
@@ -38,13 +38,13 @@ describe("the server runtime check (#309)", () => {
     const binary = path.join(workdir, "node");
     await writeFile(binary, "");
     const { existsSync } = await import("node:fs");
-    expect(serverRestartRequired({ execPath: binary, exists: existsSync })).toBe(false);
+    expect(serverRestartRequired({ execPath: binary, exists: existsSync, buildsOnDemand: true })).toBe(false);
     await rm(binary);
-    expect(serverRestartRequired({ execPath: binary, exists: existsSync })).toBe(true);
+    expect(serverRestartRequired({ execPath: binary, exists: existsSync, buildsOnDemand: true })).toBe(true);
   });
 
   it("logs the first detection once, with no path, however often status is read", () => {
-    const probe = { execPath: "/synthetic/runtime/bin/node", exists: () => false };
+    const probe = { execPath: "/synthetic/runtime/bin/node", exists: () => false, buildsOnDemand: true };
     for (let i = 0; i < 5; i++) expect(serverRestartRequired(probe)).toBe(true);
     expect(replacedEvents()).toHaveLength(1);
     expect(replacedEvents()[0][1]).toMatchObject({ failureCategory: "runtime_replaced" });
@@ -52,15 +52,22 @@ describe("the server runtime check (#309)", () => {
   });
 
   it("fails open when it cannot check, logging that once", () => {
-    const probe = { execPath: "/synthetic/node", exists: () => { throw new Error("synthetic stat failure"); } };
+    const probe = { execPath: "/synthetic/node", exists: () => { throw new Error("synthetic stat failure"); }, buildsOnDemand: true };
     expect(serverRestartRequired(probe)).toBe(false);
     expect(serverRestartRequired(probe)).toBe(false);
     const unchecked = vi.mocked(console.warn).mock.calls.filter((c) => c[0] === "[server] could not check the Node.js runtime");
     expect(unchecked).toHaveLength(1);
   });
 
-  it("is false for the binary this test runs on", () => {
-    expect(serverRestartRequired()).toBe(false);
+  it("never asks a production server to restart: it builds nothing on demand and keeps answering", () => {
+    const probe = { execPath: "/synthetic/runtime/bin/node", exists: () => false, buildsOnDemand: false };
+    expect(serverRestartRequired(probe)).toBe(false);
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it("needs no restart for the binary this test runs on, read from the real file system", async () => {
+    const { existsSync } = await import("node:fs");
+    expect(serverRestartRequired({ execPath: process.execPath, exists: existsSync, buildsOnDemand: true })).toBe(false);
   });
 });
 
@@ -106,20 +113,18 @@ describe("the doctor's running-server check (#309)", () => {
 
   it.each([
     [{ server: { restartRequired: true } }, /Running server\s+Node\.js was updated while CreatorBrio was running: restart it \(`\/stop \d+`, then `\/start`\)/],
-    [{ server: { restartRequired: false } }, /Running server\s+its Node\.js runtime is still installed/],
+    [{ server: { restartRequired: false } }, /Running server\s+no restart needed/],
     [{}, /Running server\s+this server does not report its Node\.js runtime/],
   ])("reports %j", async (body, expected) => {
     const port = await listen(body);
-    const out = await doctor(port);
-    expect(out).toMatch(new RegExp(`Port ${port}\\s+in use`));
-    expect(out).toMatch(expected);
+    expect(await doctor(port)).toMatch(expected);
   });
 
-  it("skips the check when nothing listens on the port", async () => {
+  it("says it could not check when no server is running on the port", async () => {
     const port = await listen({});
     await new Promise<void>((r) => server!.close(() => r()));
     server = null;
-    expect(await doctor(port)).not.toMatch(/Running server/);
+    expect(await doctor(port)).toMatch(/Running server\s+no CreatorBrio server answered on port \d+, so its Node\.js runtime could not be checked/);
   });
 
   it("says it could not check when the server never answers", async () => {
@@ -128,6 +133,6 @@ describe("the doctor's running-server check (#309)", () => {
     server.closeAllConnections = server.closeAllConnections.bind(server);
     const out = await doctor(port);
     server.closeAllConnections();
-    expect(out).toMatch(/Running server\s+nothing answered on port \d+ within 5 seconds, so its Node\.js runtime could not be checked/);
+    expect(out).toMatch(/Running server\s+the server on port \d+ did not answer within 5 seconds, so its Node\.js runtime could not be checked/);
   }, 20_000);
 });

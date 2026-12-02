@@ -46,6 +46,7 @@ Next.js still shows compile and runtime errors without it.
 - **Computer status** on Home and Settings asks `GET /api/status`: whether Claude Code is found and whether image generation is set up, with no paths, URLs or secrets.
   It also says whether the server must be restarted because the Node.js binary it runs from was removed, for example by a Homebrew upgrade (`server.restartRequired`, #309); Home and Settings then show **Restart CreatorBrio to keep working** (`src/components/app/RestartNotice.tsx`).
   The development server builds each route on first use from that binary, so until the restart, routes it has not built yet never answer; keeping the app working across upgrades is #308.
+  A production server builds nothing on demand and kept answering every route with its binary removed, so it always reports `false` (`src/lib/server-runtime.ts`).
   Image generation is read through the capability registry (`src/lib/creative-capabilities.ts`), so no API route reaches the image client.
 
 ## Project formats

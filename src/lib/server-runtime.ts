@@ -12,23 +12,35 @@ import { existsSync } from "node:fs";
  * the process itself changes, so the only reliable sign is that the binary's
  * path no longer exists.
  *
+ * Only a server that builds routes on demand is affected. A production server
+ * (`next start`) builds nothing at runtime and was seen answering every route,
+ * including ones never requested before, after its binary was removed, so it
+ * is never told to restart and never refuses a design.
+ *
  * The check fails open: if it cannot tell, it says no restart is needed and
  * logs once that it could not check, so a fault in the check never blocks
  * designs. Keeping the server working across upgrades is #308.
  */
 export interface ServerRuntimeProbe {
+  /** Whether this server builds routes on first request: the development server. */
+  buildsOnDemand: boolean;
   /** The path of the Node.js binary this process runs from. */
   execPath: string;
   exists: (path: string) => boolean;
 }
 
-const LIVE_PROBE: ServerRuntimeProbe = { execPath: process.execPath, exists: existsSync };
+const LIVE_PROBE: ServerRuntimeProbe = {
+  buildsOnDemand: process.env.NODE_ENV === "development",
+  execPath: process.execPath,
+  exists: existsSync,
+};
 
 // One event per server lifetime for each outcome: status is read by every page.
 let reportedReplaced = false;
 let reportedUnchecked = false;
 
 export function serverRestartRequired(probe: ServerRuntimeProbe = LIVE_PROBE): boolean {
+  if (!probe.buildsOnDemand) return false;
   let present: boolean;
   try {
     present = probe.exists(probe.execPath);

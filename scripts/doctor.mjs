@@ -216,7 +216,7 @@ add(portFree ? CHECK : INFO, `Port ${PORT}`, portStatus);
 
 // 6. Whether the server on that port must be restarted because the Node.js
 // binary it runs from was removed, for example by a Homebrew upgrade (#309).
-// Only that server knows, so it is asked; nothing answering is not an error.
+// Only that server knows, so it is asked; no server answering is not an error.
 async function runningServerCheck(port) {
   const label = "Running server";
   let body;
@@ -224,16 +224,18 @@ async function runningServerCheck(port) {
     const res = await fetch(`http://127.0.0.1:${port}/api/status`, { signal: AbortSignal.timeout(5000) });
     if (!res.ok) return [INFO, label, `port ${port} answered ${res.status}, so its Node.js runtime could not be checked`];
     body = await res.json();
-  } catch {
-    return [INFO, label, `nothing answered on port ${port} within 5 seconds, so its Node.js runtime could not be checked`];
+  } catch (error) {
+    return error?.name === "TimeoutError"
+      ? [INFO, label, `the server on port ${port} did not answer within 5 seconds, so its Node.js runtime could not be checked`]
+      : [INFO, label, `no CreatorBrio server answered on port ${port}, so its Node.js runtime could not be checked`];
   }
   if (body?.server?.restartRequired === true) {
     return [WARN, label, `Node.js was updated while CreatorBrio was running: restart it (\`/stop ${port}\`, then \`/start\`); designs are refused until then`];
   }
-  if (body?.server?.restartRequired === false) return [CHECK, label, "its Node.js runtime is still installed"];
+  if (body?.server?.restartRequired === false) return [CHECK, label, "no restart needed"];
   return [INFO, label, "this server does not report its Node.js runtime"];
 }
-if (!portFree) add(...(await runningServerCheck(PORT)));
+add(...(await runningServerCheck(PORT)));
 
 // Output
 const labelWidth = Math.max(...checks.map((c) => c.label.length));
