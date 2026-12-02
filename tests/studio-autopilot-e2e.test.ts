@@ -16,6 +16,8 @@ import path from "node:path";
 import puppeteer, { type Browser, type ElementHandle, type Page } from "puppeteer";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { newEditProduction } from "@/lib/video/production/new-production";
+
 import { FFMPEG_MISSING } from "./helpers/media-fixtures";
 import { chromiumPath } from "./helpers/native-pdf";
 import { builtAppMissing, startBuiltApp, type BuiltApp } from "./helpers/studio-app";
@@ -58,12 +60,20 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
   let page: Page;
   let key = "";
 
-  const api = async <T,>(route: string): Promise<T> => {
-    const res = await fetch(`${app.url}${route}`, { headers: { "x-creatorbrio-human-key": key } });
+  const api = async <T,>(route: string, body?: unknown): Promise<T> => {
+    const init = body === undefined ? {} : { method: "POST", body: JSON.stringify(body) };
+    const res = await fetch(`${app.url}${route}`, { ...init, headers: { "x-creatorbrio-human-key": key, "content-type": "application/json" } });
     const json = await res.json();
-    if (!res.ok) throw new Error(`GET ${route} answered ${res.status}: ${JSON.stringify(json).slice(0, 300)}`);
+    if (!res.ok) throw new Error(`${init.method ?? "GET"} ${route} answered ${res.status}: ${JSON.stringify(json).slice(0, 300)}`);
     return json as T;
   };
+  let id = "";
+  const run = () => api<{ run: Run & { budget: { capUsd: number } } }>(`/api/video/productions/${id}/autopilot`).then((r) => r.run);
+  const settled = (after: number) =>
+    until(`a pass after pass ${after}`, async () => {
+      const r = await run();
+      return r.passes > after && !r.active && r.state !== "running" ? r : null;
+    }, 180_000);
   const byName = (name: string) => page.waitForSelector(`::-p-aria(${name})`, { timeout: 30_000 }) as Promise<ElementHandle<Element>>;
 
   beforeAll(async () => {
@@ -90,8 +100,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     await (await byName("Instruction")).type("Explain three small habits that help busy people sleep better");
     await (await byName('[name="Make video"][role="button"]')).click();
     await page.waitForFunction(() => new URL(location.href).searchParams.has("production"), { timeout: 30_000 });
-    const id = new URL(page.url()).searchParams.get("production")!;
-    const run = () => api<{ run: Run }>(`/api/video/productions/${id}/autopilot`).then((r) => r.run);
+    id = new URL(page.url()).searchParams.get("production")!;
     const production = () => api<{ revision: number; production: { stage: string; format: { width: number; height: number }; storyboard: { scenes: { title: string; status: string }[] } } }>(`/api/video/productions/${id}`);
 
     const first = await until("the first pass", async () => {
@@ -107,6 +116,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     const { renders } = await api<{ renders: { state: string; verification?: { ok: boolean }; profile: string }[] }>(`/api/video/productions/${id}/renders`);
     expect(renders[0]).toMatchObject({ state: "succeeded", profile: "youtube", verification: { ok: true } });
 
+    expect(await page.$('::-p-aria([name="Automatic production"][role="region"])')).not.toBeNull();
     // The panel says so, and the Outline lists the scenes.
     await page.waitForFunction(() => document.body.innerText.includes("Up to date") && document.body.innerText.includes("Ready for your review"), { timeout: 30_000 });
     const title = await byName("Scene 2 title");
@@ -114,16 +124,52 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     await title.type("Sunlight first");
     await page.keyboard.press("Enter");
 
-    const second = await until("the pass after the edit", async () => {
-      const r = await run();
-      return r.passes > first.passes && !r.active && r.state !== "running" ? r : null;
-    }, 180_000);
+    const second = await settled(first.passes);
+    // Exactly that scene's realization and check, and the video's render and check: nothing else ran.
     const ran = second.report!.steps.filter((s) => s.outcome === "ran").map((s) => `${s.kind}:${s.unit}`);
-    expect(ran).toEqual(expect.arrayContaining(["realize:scene-2", "check-scene:scene-2", `render:${id}`, `check-render:${id}`]));
-    expect(ran).not.toContain("realize:scene-1");
-    expect(ran).not.toContain("realize:scene-3");
-    expect(ran).not.toContain(`outline:${id}`);
+    expect(ran.sort()).toEqual(["check-render:" + id, "check-scene:scene-2", "realize:scene-2", "render:" + id].sort());
     expect((await production()).production.storyboard.scenes[1]).toMatchObject({ title: "Sunlight first", status: "realized" });
     expect(second.budget.spentUsd).toBeCloseTo(0.05);
+    // The edited field kept keyboard focus through the save and the pass.
+    expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))).toBe("Scene 2 title");
+  });
+
+  it("sets the budget, stops a run and resumes it from the panel", { timeout: 300_000 }, async () => {
+    expect(id).not.toBe("");
+    const before = await run();
+    await (await byName("Budget (USD)")).type("3");
+    await (await byName('[name="Set budget"][role="button"]')).click();
+    await until("the new budget", async () => (await run()).budget.capUsd === 3);
+    await page.waitForFunction(() => document.body.innerText.includes("of $3.00"), { timeout: 30_000 });
+
+    // An edit makes the run wait for more; Stop ends that wait or the pass it started.
+    const title = await byName("Scene 3 title");
+    await title.click({ clickCount: 3 });
+    await title.type("Coffee before noon");
+    await page.keyboard.press("Enter");
+    await (await byName('[name="Stop"][role="button"]')).click();
+    const stopped = await until("the stopped run", async () => {
+      const r = await run();
+      return r.state === "stopped" && !r.active ? r : null;
+    });
+    await page.waitForFunction(() => document.body.innerText.includes("Stopped"), { timeout: 30_000 });
+
+    await (await byName('[name="Resume"][role="button"]')).click();
+    const resumed = await settled(stopped.passes);
+    expect(resumed.state).toBe("idle");
+    expect(resumed.passes).toBeGreaterThan(before.passes);
+    const scenes = (await api<{ production: { storyboard: { scenes: { title: string; status: string }[] } } }>(`/api/video/productions/${id}`)).production.storyboard.scenes;
+    expect(scenes[2]).toMatchObject({ title: "Coffee before noon", status: "realized" });
+    await page.waitForFunction(() => document.body.innerText.includes("Up to date"), { timeout: 30_000 });
+  });
+
+  it("shows no automatic panel on a production made by hand", { timeout: 120_000 }, async () => {
+    const handMade = "hand-made-reel";
+    await api(`/api/video/productions`, { production: newEditProduction({ id: handMade, name: "Hand made reel", at: new Date().toISOString() }) });
+    expect((await api<{ run: unknown }>(`/api/video/productions/${handMade}/autopilot`)).run).toBeNull();
+    await page.goto(`${app.url}/studio?production=${handMade}`, { waitUntil: "networkidle0" });
+    await page.waitForFunction(() => document.body.innerText.includes("Hand made reel"), { timeout: 30_000 });
+    await sleep(2_000);
+    expect(await page.$('::-p-aria([name="Automatic production"][role="region"])')).toBeNull();
   });
 });

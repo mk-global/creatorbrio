@@ -13,6 +13,7 @@ import { useId, useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronRight, Loader2, Pause, Play, Sparkles } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { MAX_BUDGET_USD } from "@/lib/video/autopilot/budget-limits";
 import { panelView } from "@/lib/video/studio/autopilot-status";
 import { cn } from "@/lib/utils";
 import { AutopilotReport } from "./AutopilotReport";
@@ -51,8 +52,8 @@ export function AutopilotPanel() {
 
   async function raise() {
     const value = Number(cap);
-    if (!Number.isFinite(value) || value <= spent || value > 50) {
-      say(`Choose a budget above ${usd(spent)} and at most $50.00.`);
+    if (!Number.isFinite(value) || value <= spent || value > MAX_BUDGET_USD) {
+      say(`Choose a budget above ${usd(spent)} and at most ${usd(MAX_BUDGET_USD)}.`);
       return;
     }
     const refused = await setBudget(value);
