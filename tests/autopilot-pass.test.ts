@@ -136,6 +136,13 @@ async function personEdit(name: string, id = `cs-${Math.random().toString(36).sl
   expect((await store.apply(ID, { id, baseRevision: doc.revision, at: AT, by: "user", summary: "Rename", ops: [{ op: "renameProduction", name }] })).status).toBe("applied");
 }
 
+/** A person's change to the brief's objective, the instruction the outline is made from. */
+async function briefEdit(objective: string) {
+  const doc = (await current()).history.current;
+  const result = await store.apply(ID, { id: `cs-b-${Math.random().toString(36).slice(2)}`, baseRevision: doc.revision, at: AT, by: "user", summary: "Brief", ops: [{ op: "updateBrief", patch: { objective: { value: objective, source: "explicit", at: AT } } }] } as never);
+  expect(result.status).toBe("applied");
+}
+
 /** Opens a service run from another store, as a process that stopped mid-commit left it, owned by `owner`. */
 async function leftOpen(owner: { instance: string; pid: number; host: string }) {
   const other = new ProductionStore({ root: path.join(workdir, "video"), ledger: () => media.ledger(), capabilities: DEFAULT_CATALOG });
@@ -175,8 +182,36 @@ describe("recovering what a stopped server left", () => {
   it("refuses to go on while another process may still own the service run", async () => {
     await leftOpen({ instance: "elsewhere", pid: process.pid, host: "another-host.invalid" });
     const { run } = await pass();
-    expect(run).toMatchObject({ state: "failed", reason: "another CreatorBrio process is still running this production" });
+    expect(run).toMatchObject({ state: "failed", reason: "another CreatorBrio process may still be running this production; Resume tries again once it has stopped" });
     expect((await current()).run).not.toBeNull();
+  });
+
+  it("keeps a service run this process left open, so later commits are not refused", async () => {
+    // As when keeping its own run failed after a commit: the run is still open, owned here.
+    expect((await store.beginRun(ID, { runId: "svc-00000000-0000-4000-8000-000000000002" })).status).toBe("applied");
+    expect((await current()).run).toMatchObject({ ownedHere: true });
+    expect((await pass()).run.state).toBe("idle");
+    expect((await current()).run).toBeNull();
+  });
+
+  it("counts a call twice, never not at all, when the server stops between charging and marking it", async () => {
+    const attemptId = "att-00000000-0000-4000-8000-00000000abcd";
+    await ledger().writeAttempt({ attemptId, fingerprint: "f".repeat(64), role: "director.outline", model: "opus", effort: "medium", capUsd: 0.5, status: "reserved", costUsd: null, startedAt: AT, endedAt: null });
+    const write = Ledger.prototype.writeAttempt;
+    Ledger.prototype.writeAttempt = async () => {
+      throw new Error("the server stopped");
+    };
+    try {
+      await pass();
+    } finally {
+      Ledger.prototype.writeAttempt = write;
+    }
+    // The charge was saved before the attempt could be marked.
+    expect((await ledger().readRun())!.budget.uncertainUsd).toBeCloseTo(0.5);
+    expect((await ledger().listAttempts())[0].status).toBe("reserved");
+    const { run } = await pass();
+    expect(run.budget.uncertainUsd).toBeCloseTo(1);
+    expect((await ledger().listAttempts())[0].status).toBe("uncertain");
   });
 
   it("settles steps that were committing against the change sets the store holds", async () => {
@@ -216,6 +251,41 @@ describe("the person's history", () => {
     const { run } = await pass();
     expect(run.state).toBe("paused_for_history");
     expect(run.reason).toMatch(/could not be read/);
+  });
+
+  it("adopts a budget raised and a Continue pressed during the pass", async () => {
+    await personEdit("First");
+    await pass();
+    expect((await store.undo(ID, { changeSetId: "u1", at: AT })).status).toBe("applied");
+    const continuedAt = (await current()).generation;
+    const read = service.historySince.bind(service);
+    // The person raises the budget and presses Continue while the pass reads the history.
+    service.historySince = (async (id: string, after: number) => {
+      await ledger().updateRun((r) => ({ ...r!, budget: { ...r!.budget, capUsd: 9 }, continuedAtGeneration: continuedAt, historyHold: null }));
+      return read(id, after);
+    }) as typeof service.historySince;
+    await pass();
+    const saved = (await ledger().readRun())!;
+    expect(saved).toMatchObject({ continuedAtGeneration: continuedAt, historyHold: null });
+    expect(saved.budget.capUsd).toBe(9);
+    service.historySince = read;
+    expect((await pass()).run.state).toBe("idle");
+  });
+
+  it("keeps the pause for an undo made after a Continue pressed during the pass", async () => {
+    await personEdit("First");
+    await pass();
+    const continuedAt = (await current()).generation;
+    expect((await store.undo(ID, { changeSetId: "u1", at: AT })).status).toBe("applied");
+    const read = service.historySince.bind(service);
+    service.historySince = (async (id: string, after: number) => {
+      await ledger().updateRun((r) => ({ ...r!, continuedAtGeneration: continuedAt, historyHold: null }));
+      return read(id, after);
+    }) as typeof service.historySince;
+    const { run } = await pass();
+    expect(run.state).toBe("paused_for_history");
+    expect(run.historyHold).not.toBeNull();
+    expect((await ledger().readRun())!.historyHold).not.toBeNull();
   });
 
   it("waits while an agent run is open", async () => {
@@ -274,8 +344,9 @@ describe("the outline", () => {
   it("stops a call in flight and charges it the whole reservation", { timeout: 30_000 }, async () => {
     await scenario("hang");
     const controller = new AbortController();
-    setTimeout(() => controller.abort(), 300);
-    const { run } = await pass({ signal: controller.signal });
+    // Stop once the call has started, however slow the machine.
+    const started = setInterval(() => void modelCalls().then((n) => n > 0 && controller.abort()), 20);
+    const { run } = await pass({ signal: controller.signal }).finally(() => clearInterval(started));
     expect(run.state).toBe("stopped");
     expect(run.budget.uncertainUsd).toBeCloseTo(DEFAULT_ROUTES["director.outline"].capUsd);
     expect(await ledger().listAttempts()).toEqual([expect.objectContaining({ status: "cancelled", costUsd: null })]);
@@ -287,6 +358,87 @@ describe("the outline", () => {
     for (let i = 0; i < 3; i++) expect((await pass()).run).toMatchObject({ state: "failed", reason: expect.stringMatching(/^the outline could not be made/) });
     expect((await pass()).run.reason).toBe("the outline was attempted 3 times without being kept; change the instruction to try again");
     expect(await modelCalls()).toBe(3);
+  });
+
+  it("gives up after three answers that are not a usable outline, without a fourth call", { timeout: 30_000 }, async () => {
+    await writeFile(path.join(fakeDir, "output.json"), JSON.stringify({ scenes: [] }));
+    for (let i = 0; i < 3; i++) expect((await pass()).run.reason).toMatch(/^the outline was not usable/);
+    expect((await pass()).run.reason).toBe("the outline was attempted 3 times without being kept; change the instruction to try again");
+    expect(await modelCalls()).toBe(3);
+  });
+
+  it("keeps the outline when the instruction changes, and says so", async () => {
+    await pass();
+    await briefEdit("Something else entirely");
+    const { report } = await pass();
+    expect(await modelCalls()).toBe(1);
+    expect(stepOf(report, "outline")).toMatchObject({ outcome: "reused" });
+    expect(report.findings.map((f) => f.code)).toContain("instruction_changed");
+  });
+
+  it("buys a new answer when the instruction changed after an earlier one was bought", async () => {
+    const spy = vi.spyOn(ProductionService.prototype, "apply").mockImplementationOnce(async () => {
+      throw new Error("simulated crash");
+    });
+    try {
+      await pass();
+    } finally {
+      spy.mockRestore();
+    }
+    await briefEdit("Something else entirely");
+    await pass();
+    expect(await modelCalls()).toBe(2);
+  });
+
+  it("saves the charge before marking the call finished", async () => {
+    const write = Ledger.prototype.writeAttempt;
+    let charged: number | null = null;
+    const spy = vi.spyOn(Ledger.prototype, "writeAttempt").mockImplementation(async function (this: Ledger, attempt) {
+      if (attempt.status !== "reserved") charged = (await ledger().readRun())!.budget.spentUsd;
+      return write.call(this, attempt);
+    });
+    try {
+      await pass();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(charged).toBeCloseTo(0.04);
+  });
+});
+
+describe("committing", () => {
+  it("starts again from the new state when the person changes the production as it begins to commit", async () => {
+    const begin = ProductionService.prototype.beginRun;
+    let edited = false;
+    const spy = vi.spyOn(ProductionService.prototype, "beginRun").mockImplementation(async function (this: ProductionService, ...args) {
+      if (!edited) {
+        edited = true;
+        await personEdit("Concurrent");
+      }
+      return begin.apply(this, args);
+    });
+    try {
+      const { retry } = await pass();
+      expect(retry).toBe(true);
+      // The person's change stands; nothing was committed over it.
+      expect((await current()).history.current.name).toBe("Concurrent");
+      expect((await current()).history.current.storyboard).toBeFalsy();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("keeps only the newest ten automatic labels it created, and never a person's", async () => {
+    const own = Array.from({ length: 10 }, (_, i) => `auto-old-${i}`);
+    for (const name of own) expect((await store.label(ID, name)).status).toBe("applied");
+    expect((await store.label(ID, "persons-label")).status).toBe("applied");
+    await ledger().writeRun({ ...ledger().newRun(2, AT), labels: own });
+    const { run } = await pass();
+    expect(run.labels).toHaveLength(10);
+    expect(run.labels).not.toContain("auto-old-0");
+    const labels = Object.keys((await current()).history.labels);
+    expect(labels).not.toContain("auto-old-0");
+    expect(labels).toEqual(expect.arrayContaining(["auto-old-1", "persons-label"]));
   });
 });
 
@@ -313,6 +465,23 @@ describe("the brand background", () => {
     expect(doc.media.find((m) => m.mediaId === earlier)!.label).toBe("Brand background (earlier)");
   });
 
+  it("names the earlier background the background again when the colours are set back", async () => {
+    await pass();
+    const first = backgroundMediaId((await current()).history.current)!;
+    await pass({ brand: { ...BRAND, colors: { primary: "#663322", secondary: "#331100" } } });
+    const second = backgroundMediaId((await current()).history.current)!;
+    const { report } = await pass();
+    expect(stepOf(report, "background")).toMatchObject({ outcome: "ran", why: "changed: background" });
+    const doc = (await current()).history.current;
+    expect(backgroundMediaId(doc)).toBe(first);
+    expect(doc.media.find((m) => m.mediaId === second)!.label).toBe("Brand background (earlier)");
+    // Changing them once more, and back, works the same way.
+    await pass({ brand: { ...BRAND, colors: { primary: "#663322", secondary: "#331100" } } });
+    expect(backgroundMediaId((await current()).history.current)).toBe(second);
+    await pass();
+    expect(backgroundMediaId((await current()).history.current)).toBe(first);
+  });
+
   it("never replaces a background it has no record of making", async () => {
     await pass();
     const kept = backgroundMediaId((await current()).history.current);
@@ -326,10 +495,20 @@ describe("the brand background", () => {
   });
 });
 
-it("stops at once when asked to", async () => {
+it("stops at once when asked to, leaving the production as it was", async () => {
+  const before = (await current()).generation;
   const controller = new AbortController();
   controller.abort();
   const { run, report } = await pass({ signal: controller.signal });
   expect(run.state).toBe("stopped");
   expect(report.committedChangeSets).toBe(0);
+  expect((await current()).generation).toBe(before);
+});
+
+it("records an unexpected error as failed, with a reason a person can act on", async () => {
+  service.load = (async () => {
+    throw new Error("boom");
+  }) as typeof service.load;
+  const { run } = await pass();
+  expect(run).toMatchObject({ state: "failed", reason: "an unexpected error stopped this run; Resume tries again" });
 });

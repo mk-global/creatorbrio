@@ -19,7 +19,8 @@
  * Parts one and two (#297, #298): recovery, the history check, committing
  * with stage labels, the outline and the brand background; the scenes'
  * realization, their checks and the render arrive in the parts that follow,
- * and nothing in the app starts a pass yet.
+ * the rules document with the controller, and nothing in the app starts a
+ * pass yet.
  */
 import { AUTO_LABEL_PREFIX, type ProductionOp } from "@/lib/video/production/changes";
 import { BACKGROUND_GENERATOR, BACKGROUND_LABEL, backgroundInput, backgroundMediaId, writeBackground } from "./materialize";
@@ -184,6 +185,9 @@ export class Pass {
    * After a restart: charges unknown model outcomes their whole reservation,
    * keeps a service run a stopped process left open, and settles step records
    * that were committing against the change sets the store actually holds.
+   * A service run this process left open is stale (one pass runs per
+   * production at a time), for example when keeping it after a commit failed;
+   * it is kept too, so later commits are not refused until a restart.
    */
   private async recover(): Promise<void> {
     for (const attempt of await this.deps.ledger.listAttempts()) {
@@ -195,9 +199,9 @@ export class Pass {
     }
     await this.reload();
     const open = this.state.run;
-    if (open && ProductionService.isServiceRun(open.runId) && !open.ownedHere) {
-      const kept = await this.deps.service.keepInterruptedRun(this.productionId, open.runId);
-      if (kept.status === "owner_alive") throw new Stop("failed", "another CreatorBrio process is still running this production");
+    if (open && ProductionService.isServiceRun(open.runId)) {
+      const kept = open.ownedHere ? await this.deps.service.keepRun(this.productionId, open.runId) : await this.deps.service.keepInterruptedRun(this.productionId, open.runId);
+      if (kept.status === "owner_alive") throw new Stop("failed", "another CreatorBrio process may still be running this production; Resume tries again once it has stopped");
       if (kept.status !== "applied") throw new Stop("failed", "the interrupted automatic changes could not be kept");
       await this.reload();
     }
@@ -292,7 +296,8 @@ export class Pass {
       await this.reload();
       throw new Retry();
     }
-    if (labelled.status === "applied") {
+    if (labelled.status !== "applied") this.deps.log("label_refused", { productionId: this.productionId, status: labelled.status });
+    else {
       this.run.labels = [...this.run.labels.filter((l) => l !== name), name];
       const excess = this.run.labels.slice(0, -AUTO_LABELS_RETAINED);
       if (excess.length > 0) {
@@ -333,7 +338,8 @@ export class Pass {
     // crash before its commit, or after an undo or restore to before the outline.
     const reusable = (record?.status === "committing" || record?.status === "succeeded") && record.proposal !== undefined;
     if (!reusable) {
-      // Every attempt counts, succeeded ones too: at most MAX_ATTEMPTS paid calls per input, whatever happened to them.
+      // Every attempt counts, succeeded and uncertain ones too, except one the person stopped (still
+      // charged in full): at most MAX_ATTEMPTS paid calls per input, the budget bounding the rest.
       const attempts = (await this.deps.ledger.listAttempts()).filter((a) => a.fingerprint === fp.fingerprint && a.status !== "cancelled");
       if (attempts.length >= MAX_ATTEMPTS) throw new Stop("failed", `the outline was attempted ${MAX_ATTEMPTS} times without being kept; change the instruction to try again`);
       // The CLI checks its cap between turns and an outline is one turn, so a
@@ -368,7 +374,8 @@ export class Pass {
         this.report("outline", this.productionId, "failed", parsed.message, started, cost, model);
         throw new Stop("failed", `the outline was not usable: ${parsed.message}; Resume tries again`);
       }
-      // The proposal and its cost are durable before anything is committed, so a crash never buys it twice.
+      // The proposal and its cost are durable before anything is committed, so a crash after this point
+      // never buys it twice; one before it buys again, within MAX_ATTEMPTS.
       record = this.record("outline", this.productionId, fp, { status: "committing", proposal: parsed.proposal, changeSetId: `cs-outline-${fp.fingerprint.slice(0, 16)}`, costUsd: charged, model });
       await this.deps.ledger.writeStep(record);
     } else {
@@ -406,11 +413,14 @@ export class Pass {
     const { record: media } = await this.deps.service.registerGenerated(written.file, { ...BACKGROUND_GENERATOR, model: null, inputSha256: written.inputSha256 });
     const ops: ProductionOp[] = [];
     if (current && current !== media.mediaId) ops.push({ op: "relabelMedia", mediaId: current, label: "Brand background (earlier)" });
-    if (current !== media.mediaId) ops.push({ op: "addMedia", media: { mediaId: media.mediaId, role: "image", label: BACKGROUND_LABEL } });
-    if (!this.doc.media.some((m) => m.mediaId === media.mediaId)) await this.commit("Brand background", [{ id: `cs-bg-${fp.fingerprint.slice(0, 16)}`, ops }]);
-    await this.deps.ledger.writeStep(this.record("background", this.productionId, fp, { outputs: { mediaId: media.mediaId } }));
+    // Colours set back to earlier ones make an earlier background again: it is named the background once more.
+    const present = this.doc.media.some((m) => m.mediaId === media.mediaId);
+    if (current !== media.mediaId) ops.push(present ? { op: "relabelMedia", mediaId: media.mediaId, label: BACKGROUND_LABEL } : { op: "addMedia", media: { mediaId: media.mediaId, role: "image", label: BACKGROUND_LABEL } });
     const last = await this.lastRecord("background", this.productionId);
-    this.report("background", this.productionId, "ran", current ? `changed: ${changedInputs(last?.inputs, fp.inputs).join(", ") || "background"}` : "no background yet", started);
+    if (ops.length > 0) await this.commit("Brand background", [{ id: `cs-bg-${fp.fingerprint.slice(0, 16)}-${digest([current]).slice(0, 8)}`, ops }]);
+    await this.deps.ledger.writeStep(this.record("background", this.productionId, fp, { outputs: { mediaId: media.mediaId } }));
+    if (ops.length === 0) this.report("background", this.productionId, "reused", "already as it would be made; recorded", started);
+    else this.report("background", this.productionId, "ran", current ? `changed: ${changedInputs(last?.inputs, fp.inputs).join(", ") || "background"}` : "no background yet", started);
   }
 }
 
