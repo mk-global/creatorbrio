@@ -13,6 +13,7 @@ import { Loader2, Sparkles } from "lucide-react";
 import { useApp } from "@/components/app/AppContext";
 import { Button } from "@/components/ui/button";
 import { BRIEF_LIMITS } from "@/lib/creative-brief";
+import { DEFAULT_BUDGET_USD } from "@/lib/video/autopilot/budget-limits";
 import { StudioApiError } from "@/lib/video/studio/api";
 import { createErrorMessage } from "@/lib/video/studio/studio-messages";
 import { cn } from "@/lib/utils";
@@ -22,8 +23,6 @@ const FORMATS = [
   { id: "youtube", label: "YouTube", detail: "16:9, 1920 × 1080" },
   { id: "instagram-reel", label: "Instagram Reel", detail: "9:16, 1080 × 1920" },
 ] as const;
-
-export const AUTOPILOT_DEFAULT_BUDGET_USD = 2;
 
 const field =
   "w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50";
@@ -48,7 +47,7 @@ export function ProductionPickerAutopilot({ onCreated }: { onCreated: (id: strin
     setSending(true);
     setError(null);
     try {
-      const started = await api.startAutopilot({ instruction, format, ...(chosenBrand ? { brandId: chosenBrand } : {}), budgetUsd: AUTOPILOT_DEFAULT_BUDGET_USD });
+      const started = await api.startAutopilot({ instruction, format, ...(chosenBrand ? { brandId: chosenBrand } : {}), budgetUsd: DEFAULT_BUDGET_USD });
       onCreated(started.productionId);
     } catch (e) {
       setError(createErrorMessage(e instanceof StudioApiError ? e : new StudioApiError(0, "unexpected_error", "something went wrong in the page")));
@@ -116,7 +115,7 @@ export function ProductionPickerAutopilot({ onCreated }: { onCreated: (id: strin
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-muted-foreground">
-          Uses your Claude Code, up to an estimated ${AUTOPILOT_DEFAULT_BUDGET_USD.toFixed(2)} of model spend. You can raise it later.
+          Uses your Claude Code, up to an estimated ${DEFAULT_BUDGET_USD.toFixed(2)} of model spend. You can raise it later.
         </p>
         <Button type="submit" disabled={sending} className="shrink-0">
           {sending ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Sparkles className="h-4 w-4" aria-hidden />}

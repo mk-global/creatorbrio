@@ -7,7 +7,10 @@
  * sees exactly the change a person would make anywhere else. An edit is sent
  * when the field loses focus or Enter is pressed, and only when it changed.
  */
-import { useState } from "react";
+import { useRef, useState } from "react";
+
+import { CAPTION_LIMITS } from "@/lib/video/capabilities/captions";
+import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
 
 import type { CommandOutcome } from "@/lib/video/studio/production-session";
 import type { Production, Scene } from "@/types/production";
@@ -19,14 +22,25 @@ function captionLine(production: Production, scene: Scene) {
 }
 
 function Field({ label, value, max, disabled, onCommit }: { label: string; value: string; max: number; disabled: boolean; onCommit: (next: string) => Promise<CommandOutcome> }) {
-  // Keyed by its value, so a new value from the server starts a fresh draft.
+  // The field stays mounted, so it keeps focus; a new stored value starts a fresh draft.
+  // `base` is null after a refused edit, so the next render takes the stored text again.
+  const [base, setBase] = useState<string | null>(value);
   const [draft, setDraft] = useState(value);
+  if (base !== value) {
+    setBase(value);
+    setDraft(value);
+  }
+  const pending = useRef(false);
   const commit = () => {
+    // A field left as it was sends nothing, even when the stored text has spacing the field would tidy.
+    if (pending.current || draft === value) return;
     const next = draft.replace(/\s+/g, " ").trim();
     if (!next || next === value) return setDraft(value);
+    pending.current = true;
     // An edit that was not applied (a pass committed first, say) must not look saved.
     void onCommit(next).then((outcome) => {
-      if (outcome !== "applied") setDraft(value);
+      pending.current = false;
+      if (outcome !== "applied") setBase(null);
     });
   };
   return (
@@ -34,18 +48,19 @@ function Field({ label, value, max, disabled, onCommit }: { label: string; value
       aria-label={label}
       value={draft}
       maxLength={max}
-      disabled={disabled}
+      // Read-only rather than disabled while a command runs, so the field keeps keyboard focus.
+      readOnly={disabled}
       onChange={(e) => setDraft(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => {
         if (e.key === "Enter") {
           e.preventDefault();
-          (e.target as HTMLInputElement).blur();
+          commit();
         } else if (e.key === "Escape") {
           setDraft(value);
         }
       }}
-      className="h-8 w-full rounded-md border border-border bg-surface px-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+      className="h-8 w-full rounded-md border border-border bg-surface px-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring read-only:opacity-60"
     />
   );
 }
@@ -65,10 +80,10 @@ export function OutlinePanel() {
             <li key={scene.id} className="grid grid-cols-[1.25rem_minmax(0,1fr)] gap-x-1.5 gap-y-1">
               <span className="pt-1.5 text-right text-xs text-muted-foreground tabular-nums">{i + 1}</span>
               <Field
-                key={`t-${scene.title}`}
+                key="title"
                 label={`Scene ${i + 1} title`}
                 value={scene.title}
-                max={80}
+                max={TITLE_CARD_LIMITS.title}
                 disabled={state.busy}
                 onCommit={(title) => session.apply(`Title of scene ${i + 1}`, [{ op: "editScene", sceneId: scene.id, patch: { title } }])}
               />
@@ -76,10 +91,10 @@ export function OutlinePanel() {
                 <>
                   <span />
                   <Field
-                    key={`c-${line.text}`}
+                    key={`caption-${line.id}`}
                     label={`Scene ${i + 1} caption`}
                     value={line.text}
-                    max={120}
+                    max={CAPTION_LIMITS.text}
                     disabled={state.busy}
                     onCommit={(text) => session.apply(`Caption of scene ${i + 1}`, [{ op: "editScriptLine", lineId: line.id, text }])}
                   />
