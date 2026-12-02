@@ -113,10 +113,10 @@ async function modelCalls(): Promise<number> {
 }
 
 /** Runs one pass on the run record the ledger holds (a new one, with a $2 budget, the first time). */
-async function pass({ signal = new AbortController().signal, brand = BRAND }: { signal?: AbortSignal; brand?: typeof BRAND } = {}) {
+async function pass({ signal = new AbortController().signal, brand = BRAND, log = () => undefined }: { signal?: AbortSignal; brand?: typeof BRAND; log?: (event: string, fields: Record<string, unknown>) => void } = {}) {
   const l = ledger();
   const run = (await l.readRun()) ?? l.newRun(2, AT);
-  const deps = { service, ledger: l, runtime: new ModelRuntime(DEFAULT_ROUTES), brand, signal, now: () => new Date().toISOString(), log: () => undefined, pollMs: 10, checkRender: async () => [] };
+  const deps = { service, ledger: l, runtime: new ModelRuntime(DEFAULT_ROUTES), brand, signal, now: () => new Date().toISOString(), log, pollMs: 10, checkRender: async () => [] };
   return new Pass(deps, run, ID, "test").execute();
 }
 
@@ -446,6 +446,15 @@ describe("committing", () => {
     }
   });
 
+  it("says so in the log when a stage label is refused, and goes on", async () => {
+    vi.spyOn(service, "label").mockResolvedValueOnce({ status: "invalid", productionId: ID, issues: [] } as never);
+    const events: Array<[string, Record<string, unknown>]> = [];
+    const { run } = await pass({ log: (event, fields) => void events.push([event, fields]) });
+    expect(run.state).toBe("idle");
+    expect(events).toContainEqual(["label_refused", { productionId: ID, status: "invalid" }]);
+    expect(run.labels).not.toContain("auto-storyboard-1");
+  });
+
   it("keeps only the newest ten automatic labels it created, and never a person's", async () => {
     const own = Array.from({ length: 10 }, (_, i) => `auto-old-${i}`);
     for (const name of own) expect((await store.label(ID, name)).status).toBe("applied");
@@ -501,6 +510,18 @@ describe("the brand background", () => {
     expect(backgroundMediaId((await current()).history.current)).toBe(second);
     await pass();
     expect(backgroundMediaId((await current()).history.current)).toBe(first);
+  });
+
+  it("keeps the name a person gave the background it made", async () => {
+    await pass();
+    const made = backgroundMediaId((await current()).history.current)!;
+    const before = (await current()).history.current;
+    expect((await store.apply(ID, { id: "cs-rename", baseRevision: before.revision, at: AT, by: "user", summary: "Rename", ops: [{ op: "relabelMedia", mediaId: made, label: "My gradient" }] })).status).toBe("applied");
+    const { report } = await pass();
+    expect(stepOf(report, "background")).toMatchObject({ outcome: "skipped" });
+    const doc = (await current()).history.current;
+    expect(doc.media.find((m) => m.mediaId === made)!.label).toBe("My gradient");
+    expect(backgroundMediaId(doc)).toBeNull();
   });
 
   it("never replaces a background it has no record of making", async () => {
