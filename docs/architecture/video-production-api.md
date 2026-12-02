@@ -130,7 +130,7 @@ Each body may carry only the fields listed for its endpoint.
 | `POST /api/video/productions/:id/labels` | human | `{ name, expectedGeneration? }` | 200; names starting with `auto-` are kept for automatic production and refused with `reserved_label` |
 | `POST /api/video/productions/:id/labels/:name/restore` | human | `{ expectedGeneration }` | 200 |
 | `POST /api/video/productions/:id/runs` | human | `{ scope? }`: scene ids, or typed targets (see below) | 201 `{ runId, token, generation }`; the run id is issued by the server |
-| `POST /api/video/productions/:id/runs/:runId/decision` | human | `{ decision: "keep" \| "discard" \| "resume", expectedGeneration }` | 200; `resume` (interrupted runs only) returns a new `token` |
+| `POST /api/video/productions/:id/runs/:runId/decision` | human | `{ decision: "keep" \| "discard" \| "resume", expectedGeneration }` | 200; `resume` (interrupted runs only) returns a new `token`; automatic production's own runs (`svc-…`) are kept or discarded but never resumed as an agent run (409 `service_run`) |
 | `POST /api/video/productions/:id/recover` | human | `{ fromGeneration, expectedGeneration }` | 200 |
 | `GET /api/video/productions/:id/preview` | human | none | 200 `{ productionId, revision, generation, preview }`: `preview` is `{ ok: true, plan, overlay: { html, activeRanges } }`, or `{ ok: false, issues }` when the revision cannot be exported |
 
@@ -196,6 +196,8 @@ A render's lifecycle, failure codes and recovery are in [video-rendering.md](vid
 
 Starting a run spends the person's model budget through their Claude CLI, so these routes are a person's only; agents get 403 on every one.
 The production is created as the person: the instruction is the brief's objective, and brand and format are fixed for its life like any production's.
+After a change set through `changes`, an undo, redo, label restore or recovery, or a run's keep, discard or resume is applied, the route notifies the production's automatic run, if it has one: a forward edit lets it reconcile, and a history command lets it see that command at once and pause on it until the person edits forward or presses Continue.
+A notification runs after the change is applied and outside the answer: it never changes the route's answer, and one that fails is logged with the production id and cause only.
 A run view carries no paths, owners, model output or provider messages.
 How a run decides what to do is in [video-autopilot.md](video-autopilot.md).
 
@@ -224,7 +226,7 @@ Every error is `{ "error": { "code", "message", …details } }`, sent with `Cach
 | 413 | `too_large` | The file to import is over the import limit (32 GiB) |
 | 415 | `unsupported_media` | The file to import is not video, audio or a still image that ffprobe can read |
 | 503 | `tool_missing` | ffprobe is not installed |
-| 409 | `stale_revision` (with `expectedRevision`, `actualRevision`), `run_in_progress`, `no_open_run`, `already_exists`, `generation_mismatch` (with both generations), `run_not_interrupted`, `unsupported_version` | Conflicts with the current state |
+| 409 | `stale_revision` (with `expectedRevision`, `actualRevision`), `run_in_progress`, `no_open_run`, `already_exists`, `generation_mismatch` (with both generations), `run_not_interrupted`, `service_run`, `unsupported_version` | Conflicts with the current state |
 | 413 | `body_too_large` | The body exceeds 2 MiB |
 | 415 | `unsupported_media_type` | The body is not JSON |
 | 422 | `rejected` (with `stage` and `issues`) | The engine refused the change; nothing was written |
