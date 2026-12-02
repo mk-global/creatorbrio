@@ -24,6 +24,7 @@ function report(steps: Partial<ReportStep>[], findings: Partial<Finding>[] = [])
 
 const reused = { kind: "realize", unit: "scene-1", outcome: "reused", why: "unchanged" } as const;
 const ran = { kind: "render", unit: "p", outcome: "ran", why: "the plan changed" } as const;
+const failed = { kind: "render", unit: "p", outcome: "failed", why: "the render failed" } as const;
 
 describe("the panel's state", () => {
   it("says up to date only for an idle run with nothing for the person to decide", () => {
@@ -60,6 +61,11 @@ describe("the latest pass's headline", () => {
     expect(reportHeadline(report([reused, reused]))).toBe("Pass 3: nothing needed doing");
     expect(reportHeadline(report([reused, ran]))).toBe("Pass 3: 1 step made");
     expect(reportHeadline(report([ran, ran]))).toBe("Pass 3: 2 steps made");
+  });
+
+  it("never says nothing needed doing when a step failed", () => {
+    expect(reportHeadline(report([reused, failed]))).toBe("Pass 3: 1 step failed");
+    expect(reportHeadline(report([ran, failed, failed]))).toBe("Pass 3: 1 step made, 2 steps failed");
   });
 });
 
@@ -111,7 +117,8 @@ describe("the panel as a whole", () => {
   });
 
   it("when the run cannot be read, says so, shows nothing as current and offers no control", () => {
-    const view = panelView(run({ state: "running", active: true }), "review", "this browser is not paired", "Budget raised.");
+    // A stage that is named whatever the run is doing, so leaving it out is the problem branch's decision.
+    const view = panelView(run({ state: "running", active: true }), "storyboard", "this browser is not paired", "Budget raised.");
     expect(view).toEqual({
       status: { label: "Not reachable", tone: "attention" },
       working: false,
@@ -138,5 +145,12 @@ describe("reloading the editor after a pass", () => {
 
   it("reloads for a new pass that committed changes", () => {
     expect(passToReload("1:3", withPass(2, 1))).toEqual({ mark: "2:1", reload: true });
+  });
+
+  it("reloads when passes were skipped over since the last read, since an unseen one may have committed", () => {
+    expect(passToReload("1:3", withPass(3, 0))).toEqual({ mark: "3:0", reload: true });
+    // No pass at the last read, and the latest is not the first: an earlier one went unseen.
+    expect(passToReload(null, withPass(2, 0))).toEqual({ mark: "2:0", reload: true });
+    expect(passToReload(null, withPass(1, 0))).toEqual({ mark: "1:0", reload: false });
   });
 });
