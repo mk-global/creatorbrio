@@ -333,6 +333,58 @@ describe("edits through the changes route", () => {
     expect(await calls()).toBe(1);
   });
 
+  it("tell the run at once after each history command, and nothing after a refused one", { timeout: 120_000 }, async () => {
+    // Edits wait a minute here, so a pass within seconds can only come from a history notice.
+    const ctx = handlers.apiContext();
+    const { autopilotController } = await import("@/lib/video/autopilot/controller");
+    autopilotController({ dataDir: ctx.dataDir, store: ctx.store, media: ctx.media, renders: ctx.renders, now: ctx.now, debounceMs: 60_000, maxWaitMs: 120_000 });
+    const id = await start();
+    await controller().idle(id);
+    const read = async () => (await human("read", of(id))).body.run as { passes: number; state: string; active: boolean };
+    const generation = async () => (await human("production", of(id))).body.generation as number;
+    const passAfter = async (before: number) => {
+      await vi.waitFor(async () => {
+        const run = await read();
+        expect(run.passes).toBeGreaterThan(before);
+        expect(run.active).toBe(false);
+      }, { timeout: 15_000, interval: 50 });
+      return read();
+    };
+    expect((await human("labels", { ...of(id), body: { name: "made" } })).status).toBe(200);
+
+    // Refused commands tell the run nothing.
+    const before = await read();
+    expect((await human("undo", { ...of(id), body: { expectedGeneration: 1 } })).status).toBe(409);
+    const { revision } = (await human("production", of(id))).body;
+    expect((await human("changes", { ...of(id), body: { baseRevision: revision - 1, summary: "Stale", ops: [{ op: "renameProduction", name: "Stale" }] } })).status).toBe(409);
+    await new Promise((r) => setTimeout(r, 500));
+    expect(await read()).toMatchObject({ passes: before.passes, active: false });
+
+    expect((await human("undo", { ...of(id), body: { expectedGeneration: await generation() } })).status).toBe(200);
+    const undone = await passAfter(before.passes);
+    expect(undone.state).toBe("paused_for_history");
+    expect((await human("redo", { ...of(id), body: { expectedGeneration: await generation() } })).status).toBe(200);
+    const redone = await passAfter(undone.passes);
+    expect((await human("restore", { params: { id, name: "made" }, body: { expectedGeneration: await generation() } })).status).toBe(200);
+    const restored = await passAfter(redone.passes);
+    expect(restored.state).toBe("paused_for_history");
+
+    // An agent's edit waits for the minute; keeping its run is a history notice and is heard at once.
+    expect((await human("resume", { ...of(id), body: {} })).status).toBe(200);
+    const resumed = await passAfter(restored.passes);
+    const begun = await human("runs", { ...of(id), body: { scope: ["scene-1"] } });
+    expect(begun.status, begun.text).toBe(201);
+    const current = (await human("production", of(id))).body.revision;
+    const edited = await call("changes", { ...of(id), token: begun.body.token, body: { baseRevision: current, summary: "Agent retitles scene 1", ops: [{ op: "editScene", sceneId: "scene-1", patch: { title: "A new opening" } }] } });
+    expect(edited.status, edited.text).toBe(200);
+    await vi.waitFor(async () => expect((await read()).active).toBe(true), { timeout: 5_000, interval: 50 });
+    const kept = await human("decision", { params: { id, runId: begun.body.runId }, body: { decision: "keep", expectedGeneration: await generation() } });
+    expect(kept.status, kept.text).toBe(200);
+    const after = await passAfter(resumed.passes);
+    expect(after.state).toBe("idle");
+    expect(await calls()).toBe(1);
+  });
+
   it("never fail the request when the run cannot be told, and say so without content", async () => {
     const created = await human("collection", { body: { production: (await import("./helpers/production-fixtures")).footageProduction() } });
     expect(created.status).toBe(201);
