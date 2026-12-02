@@ -72,6 +72,7 @@ describe("the production service", () => {
   });
 
   it("is reached by no route under the API", async () => {
+    // Neither by import, under any name, nor by a call shaped like its commits.
     const sources: string[] = [];
     for (const dir of ["src/lib/video/production/api", "src/app/api/video"]) {
       for (const entry of await readdir(path.resolve(__dirname, "..", dir), { recursive: true, withFileTypes: true })) {
@@ -79,12 +80,13 @@ describe("the production service", () => {
       }
     }
     expect(sources.length).toBeGreaterThan(0);
-    expect(sources.some((s) => /service\.(apply|beginRun|keepRun|keepInterruptedRun|removeOwnLabels)\(/.test(s))).toBe(false);
+    expect(sources.some((s) => /autopilot\/service["']|\bProductionService\b/.test(s))).toBe(false);
+    expect(sources.some((s) => /service\.(apply|beginRun|keepRun|keepInterruptedRun|removeOwnLabels)\(/i.test(s))).toBe(false);
   });
 });
 
 describe("fingerprints", () => {
-  it("ignore server stamps and keep substantive content, rights and usage intent", { timeout: 30_000 }, async () => {
+  it("ignore server stamps and keep substantive content and usage intent", { timeout: 30_000 }, async () => {
     await ws.create();
     // One pass realizes every scene, so the scene carries a realization and an automatic advance.
     const ledger = new Ledger(path.join(ws.workdir, "video"), ID, "test");
