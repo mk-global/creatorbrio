@@ -756,7 +756,9 @@ describe("decisions, history and evidence a pass must respect", () => {
     expect(ran(status)).not.toContain("realize:scene-3");
     expect((await doc()).storyboard!.scenes.map((s) => s.status)).toEqual(["realized", "realized", "realized"]);
   });
+});
 
+describe.skipIf(FFMPEG_MISSING)(`the ffprobe stand-in${FFMPEG_MISSING ? ` (skipped: ${FFMPEG_MISSING})` : ""}`, () => {
   it("reports exactly what ffprobe reports for the backgrounds this suite generates", async () => {
     const { probeFile } = await vi.importActual<typeof import("@/lib/video/media/facts")>("@/lib/video/media/facts");
     const { probePngStill } = await import("./helpers/probe-stand-in");

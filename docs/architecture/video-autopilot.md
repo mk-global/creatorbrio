@@ -76,7 +76,7 @@ A section begins only at the generation the pass read; if someone changed the pr
 |---|---|---|
 | `running` | a pass is working | the pass ending |
 | `idle` | reconciled; waits for an edit | an edit, or Resume |
-| `waiting` | not reconciled yet: an agent run is open, or the production kept changing through three attempts; the reason says which, and the Studio (#284) shows "Waiting", never "Up to date" | the next change notice (the agent run's end, an edit), or Resume |
+| `waiting` | not reconciled yet: an agent run is open, or the production kept changing through four tries at a pass; the reason says which, and the Studio (#284) shows "Waiting", never "Up to date" | the next change notice (the agent run's end, an edit), or Resume |
 | `paused_for_history` | the person undid, redid, restored or recovered | an edit forward, or Continue |
 | `stopped` | the person pressed Stop | Resume |
 | `budget_exhausted` | the remaining budget does not cover the next call's whole cap | raising the budget, then Resume |
@@ -126,7 +126,7 @@ Files are written atomically; a succeeded step record is replaced only by newer 
 
 - **Server stopped during a pass.** The run reads as `interrupted`. Resume runs a pass that first charges any attempt still `reserved`, keeps a service run the stopped process left open (refused while that process still lives), and settles step records that were committing against the change sets the store actually holds.
 - **Another process holds the lease.** A pass that cannot take the lease does nothing. A lease is taken by creating the next number, which only one contender can do, and only when the current one is released or its owner is gone; nothing is deleted to take it, so a lease never disappears from under its owner. The owner is recorded as a process id with its start time, so a process id the operating system reuses for another process does not keep the lease. A lease owned on another host is never taken: if this machine's host name changed, stop the server, delete `autopilot/lease/`, start it and press Resume.
-- **A step keeps failing.** After three attempts the run is `failed` with the reason. Change the instruction or report the issue; Resume tries again only for a step that has attempts left.
+- **A step keeps failing.** A model step (the outline) gets three attempts; after them the run is `failed` with the reason. Change the instruction or report the issue; Resume tries again only for a step that has attempts left. A failed render costs no model spend and is tried again on every Resume.
 - **The ledger is lost.** Delete nothing else: the next pass verifies and records what the production already holds, and makes only what is missing.
 - **Stop.** Stop aborts the model call or render in flight, records the attempt as cancelled and leaves the ledger consistent. A render of the same revision already in progress is joined rather than duplicated (after a restart it is usually the run's own, queued again), and render records carry no requester, so Stop also cancels a render a person asked for of exactly that revision; rendering again is local.
 
