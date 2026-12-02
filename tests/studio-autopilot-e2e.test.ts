@@ -156,7 +156,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
 
     await (await byName('[name="Resume"][role="button"]')).click();
     const resumed = await settled(stopped.passes);
-    expect(resumed.state).toBe("idle");
+    expect(resumed.state, JSON.stringify({ stopped, resumed })).toBe("idle");
     expect(resumed.passes).toBeGreaterThan(before.passes);
     const scenes = (await api<{ production: { storyboard: { scenes: { title: string; status: string }[] } } }>(`/api/video/productions/${id}`)).production.storyboard.scenes;
     expect(scenes[2]).toMatchObject({ title: "Coffee before noon", status: "realized" });
