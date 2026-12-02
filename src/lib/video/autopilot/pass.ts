@@ -15,12 +15,15 @@
  *   refused only while a short commit section holds the production.
  * - Nothing commits after a person's undo, redo, label restore or recovery
  *   until they continue (a forward edit, or Continue).
+ *
+ * Parts one to four (#297 to #300) make the whole pass; the rules document
+ * arrives with the controller, and nothing in the app starts a pass yet.
  */
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 
 import { AUTO_LABEL_PREFIX, heldBy, type ProductionOp } from "@/lib/video/production/changes";
-import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, framesFor, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, sceneCaption, writeBackground } from "./materialize";
+import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, sceneCaption, writeBackground } from "./materialize";
 import { CHECK_POLICY, checkRender, checkScene, RENDER_VALIDATOR, SCENE_VALIDATOR, type RenderEvidence } from "./checks";
 import { changedInputs, clipSlice, digest, fingerprint, productionSlice, sceneSlice } from "./fingerprint";
 import { remainingUsd, type Ledger } from "./ledger";
@@ -187,6 +190,9 @@ export class Pass {
    * After a restart: charges unknown model outcomes their whole reservation,
    * keeps a service run a stopped process left open, and settles step records
    * that were committing against the change sets the store actually holds.
+   * A service run this process left open is stale (one pass runs per
+   * production at a time), for example when keeping it after a commit failed;
+   * it is kept too, so later commits are not refused until a restart.
    */
   private async recover(): Promise<void> {
     for (const attempt of await this.deps.ledger.listAttempts()) {
@@ -198,9 +204,9 @@ export class Pass {
     }
     await this.reload();
     const open = this.state.run;
-    if (open && ProductionService.isServiceRun(open.runId) && !open.ownedHere) {
-      const kept = await this.deps.service.keepInterruptedRun(this.productionId, open.runId);
-      if (kept.status === "owner_alive") throw new Stop("failed", "another CreatorBrio process is still running this production");
+    if (open && ProductionService.isServiceRun(open.runId)) {
+      const kept = open.ownedHere ? await this.deps.service.keepRun(this.productionId, open.runId) : await this.deps.service.keepInterruptedRun(this.productionId, open.runId);
+      if (kept.status === "owner_alive") throw new Stop("failed", "another CreatorBrio process may still be running this production; Resume tries again once it has stopped");
       if (kept.status !== "applied") throw new Stop("failed", "the interrupted automatic changes could not be kept");
       await this.reload();
     }
@@ -295,7 +301,8 @@ export class Pass {
       await this.reload();
       throw new Retry();
     }
-    if (labelled.status === "applied") {
+    if (labelled.status !== "applied") this.deps.log("label_refused", { productionId: this.productionId, status: labelled.status });
+    else {
       this.run.labels = [...this.run.labels.filter((l) => l !== name), name];
       const excess = this.run.labels.slice(0, -AUTO_LABELS_RETAINED);
       if (excess.length > 0) {
@@ -336,7 +343,8 @@ export class Pass {
     // crash before its commit, or after an undo or restore to before the outline.
     const reusable = (record?.status === "committing" || record?.status === "succeeded") && record.proposal !== undefined;
     if (!reusable) {
-      // Every attempt counts, succeeded ones too: at most MAX_ATTEMPTS paid calls per input, whatever happened to them.
+      // Every attempt counts, succeeded and uncertain ones too, except one the person stopped (still
+      // charged in full): at most MAX_ATTEMPTS paid calls per input, the budget bounding the rest.
       const attempts = (await this.deps.ledger.listAttempts()).filter((a) => a.fingerprint === fp.fingerprint && a.status !== "cancelled");
       if (attempts.length >= MAX_ATTEMPTS) throw new Stop("failed", `the outline was attempted ${MAX_ATTEMPTS} times without being kept; change the instruction to try again`);
       // The CLI checks its cap between turns and an outline is one turn, so a
@@ -371,7 +379,8 @@ export class Pass {
         this.report("outline", this.productionId, "failed", parsed.message, started, cost, model);
         throw new Stop("failed", `the outline was not usable: ${parsed.message}; Resume tries again`);
       }
-      // The proposal and its cost are durable before anything is committed, so a crash never buys it twice.
+      // The proposal and its cost are durable before anything is committed, so a crash after this point
+      // never buys it twice; one before it buys again, within MAX_ATTEMPTS.
       record = this.record("outline", this.productionId, fp, { status: "committing", proposal: parsed.proposal, changeSetId: `cs-outline-${fp.fingerprint.slice(0, 16)}`, costUsd: charged, model });
       await this.deps.ledger.writeStep(record);
     } else {
@@ -409,11 +418,14 @@ export class Pass {
     const { record: media } = await this.deps.service.registerGenerated(written.file, { ...BACKGROUND_GENERATOR, model: null, inputSha256: written.inputSha256 });
     const ops: ProductionOp[] = [];
     if (current && current !== media.mediaId) ops.push({ op: "relabelMedia", mediaId: current, label: "Brand background (earlier)" });
-    if (current !== media.mediaId) ops.push({ op: "addMedia", media: { mediaId: media.mediaId, role: "image", label: BACKGROUND_LABEL } });
-    if (!this.doc.media.some((m) => m.mediaId === media.mediaId)) await this.commit("Brand background", [{ id: `cs-bg-${fp.fingerprint.slice(0, 16)}`, ops }]);
-    await this.deps.ledger.writeStep(this.record("background", this.productionId, fp, { outputs: { mediaId: media.mediaId } }));
+    // Colours set back to earlier ones make an earlier background again: it is named the background once more.
+    const present = this.doc.media.some((m) => m.mediaId === media.mediaId);
+    if (current !== media.mediaId) ops.push(present ? { op: "relabelMedia", mediaId: media.mediaId, label: BACKGROUND_LABEL } : { op: "addMedia", media: { mediaId: media.mediaId, role: "image", label: BACKGROUND_LABEL } });
     const last = await this.lastRecord("background", this.productionId);
-    this.report("background", this.productionId, "ran", current ? `changed: ${changedInputs(last?.inputs, fp.inputs).join(", ") || "background"}` : "no background yet", started);
+    if (ops.length > 0) await this.commit("Brand background", [{ id: `cs-bg-${fp.fingerprint.slice(0, 16)}-${digest([current]).slice(0, 8)}`, ops }]);
+    await this.deps.ledger.writeStep(this.record("background", this.productionId, fp, { outputs: { mediaId: media.mediaId } }));
+    if (ops.length === 0) this.report("background", this.productionId, "reused", "already as it would be made; recorded", started);
+    else this.report("background", this.productionId, "ran", current ? `changed: ${changedInputs(last?.inputs, fp.inputs).join(", ") || "background"}` : "no background yet", started);
   }
 
   // -- realize and layout --------------------------------------------------------
@@ -439,7 +451,7 @@ export class Pass {
     const backgroundId = backgroundMediaId(this.doc);
     if (!backgroundId || scenes.length === 0) return;
     const batches: Array<{ id: string; ops: ProductionOp[]; scope: { sceneIds: string[] } }> = [];
-    const pending: Array<{ sceneId: string; fp: ReturnType<Pass["realizeFingerprint"]>; started: number; why: string }> = [];
+    const pending: Array<{ sceneId: string; changeSetId: string; fp: ReturnType<Pass["realizeFingerprint"]>; started: number; why: string }> = [];
     // Each scene is realized against the document as the earlier scenes' changes leave it.
     let working = this.doc;
     for (const scene of scenes) {
@@ -474,8 +486,9 @@ export class Pass {
       const why = last ? `changed: ${changedInputs(last.inputs, fp.inputs).join(", ") || "clips"}` : "not realized yet";
       const workingScene = working.storyboard!.scenes.find((s) => s.id === scene.id)!;
       const ops = realizeOps(working, workingScene, backgroundId, { policy: "autopilot.realize@1", evidence: [fp.fingerprint] });
-      batches.push({ id: `cs-realize-${scene.id}-${fp.fingerprint.slice(0, 12)}`, ops, scope: { sceneIds: [scene.id] } });
-      pending.push({ sceneId: scene.id, fp, started, why });
+      const changeSetId = `cs-realize-${scene.id}-${fp.fingerprint.slice(0, 12)}`;
+      batches.push({ id: changeSetId, ops, scope: { sceneIds: [scene.id] } });
+      pending.push({ sceneId: scene.id, changeSetId, fp, started, why });
       // Later scenes start after this one's clips: account for them without committing yet.
       working = provisional(working, ops);
     }
@@ -484,7 +497,7 @@ export class Pass {
     await this.commit("Realize scenes", batches);
     for (const p of pending) {
       const scene = this.doc.storyboard!.scenes.find((s) => s.id === p.sceneId);
-      await this.deps.ledger.writeStep(this.record("realize", p.sceneId, p.fp, { outputs: { realization: scene?.realization?.fingerprint ?? "" }, changeSetId: batches.find((b) => b.id.startsWith(`cs-realize-${p.sceneId}-`))!.id }));
+      await this.deps.ledger.writeStep(this.record("realize", p.sceneId, p.fp, { outputs: { realization: scene?.realization?.fingerprint ?? "" }, changeSetId: p.changeSetId }));
       this.report("realize", p.sceneId, "ran", p.why, p.started);
     }
     await this.layout();
@@ -556,8 +569,9 @@ export class Pass {
       this.report("render", this.productionId, "reused", "the plan is unchanged and its video is still there", started);
     } else {
       this.checkAbort();
-      const { job } = await this.deps.service.requestRender(this.doc);
-      const done = await this.waitForRender(job.renderId);
+      const { job, created } = await this.deps.service.requestRender(this.doc);
+      // A render already in progress for this revision may be a person's: stopping never cancels it.
+      const done = await this.waitForRender(job.renderId, created);
       if (done.state !== "succeeded") {
         this.findings.push({ code: "render_failed", severity: "material", message: "the render did not succeed" });
         this.report("render", this.productionId, "failed", done.state, started);
@@ -579,12 +593,13 @@ export class Pass {
       this.report("check-render", this.productionId, "reused", "the video is unchanged", checkStarted);
     } else {
       const job = await this.deps.service.readRender(this.productionId, video.renderId);
-      let at = 0;
-      const sceneFrames = scenes.map((s) => {
-        const length = framesFor(this.doc, s.durationTargetMs.max);
-        const frame = at + Math.floor(length / 2);
-        at += length;
-        return { sceneId: s.id, frame };
+      // The middle of each scene's clips as they are: a scene the person kept may not be its target length.
+      const sceneFrames = scenes.flatMap((s) => {
+        const owned = ownedClips(this.doc, s.id);
+        if (owned.length === 0) return [];
+        const start = Math.min(...owned.map((o) => o.clip.start));
+        const end = Math.max(...owned.map((o) => o.clip.start + o.clip.duration));
+        return [{ sceneId: s.id, frame: start + Math.floor((end - start) / 2) }];
       });
       findings = await (this.deps.checkRender ?? checkRender)({ state: job?.state ?? "missing", verificationOk: !!job?.verification?.ok, videoPath: video.path, canvas: compiled.plan.canvas, durationFrames: compiled.plan.durationFrames, sceneFrames });
       // A check the environment prevented (no FFmpeg, a timeout) is not evidence about the video: it runs again next pass.
@@ -593,7 +608,8 @@ export class Pass {
       this.report("check-render", this.productionId, environmental ? "failed" : "ran", environmental ? "the check could not run; it runs again on the next pass" : "a new video", checkStarted);
     }
     this.findings.push(...findings);
-    if (!findings.some((f) => f.severity === "material")) await this.advanceStage("review", [fp.fingerprint, checkFp.fingerprint]);
+    // Review waits while any material finding stands, the scenes' as well as the video's.
+    if (!this.findings.some((f) => f.severity === "material")) await this.advanceStage("review", [fp.fingerprint, checkFp.fingerprint]);
   }
 
   /** The render's video and the SHA-256 of its actual bytes, or null when it is not there to reuse. */
@@ -611,13 +627,13 @@ export class Pass {
     }
   }
 
-  private async waitForRender(renderId: string): Promise<{ state: string }> {
+  private async waitForRender(renderId: string, ours: boolean): Promise<{ state: string }> {
     for (;;) {
       const job = await this.deps.service.readRender(this.productionId, renderId);
       if (!job) return { state: "missing" };
       if (job.state === "succeeded" || job.state === "failed" || job.state === "cancelled") return job;
       if (this.deps.signal.aborted) {
-        await this.deps.service.cancelRender(this.productionId, renderId);
+        if (ours) await this.deps.service.cancelRender(this.productionId, renderId);
         throw new Stop("stopped", null);
       }
       await new Promise((r) => setTimeout(r, this.deps.pollMs ?? RENDER_POLL_MS));
