@@ -32,7 +32,7 @@ import type { ModelRuntime } from "./runtime";
 import { ProductionService } from "./service";
 import type { Finding, ReconcileReport, ReportStep, RunRecord, StepKind, StepRecord } from "./types";
 import { profileFor } from "@/lib/video/render/profile";
-import type { Production, ProductionStage } from "@/types/production";
+import { PRODUCTION_STAGES, type Production, type ProductionStage } from "@/types/production";
 import type { LoadedProduction } from "@/lib/video/production/store/store";
 
 /** Model attempts allowed per step fingerprint, uncertain ones included. */
@@ -71,8 +71,8 @@ class Stop extends Error {
 
 class Retry extends Error {}
 
-const STAGE_ORDER: readonly ProductionStage[] = ["brief", "research", "script", "storyboard", "production", "assembly", "review", "finishing", "delivered", "archived"];
-const before = (a: ProductionStage, b: ProductionStage) => STAGE_ORDER.indexOf(a) < STAGE_ORDER.indexOf(b);
+/** Whether stage a comes before stage b. The production's own stage list orders every workflow's path. */
+export const stageBefore = (a: ProductionStage, b: ProductionStage) => PRODUCTION_STAGES.indexOf(a) < PRODUCTION_STAGES.indexOf(b);
 
 export class Pass {
   private readonly steps: ReportStep[] = [];
@@ -295,7 +295,7 @@ export class Pass {
   }
 
   private async advanceStage(stage: ProductionStage, evidence: string[]): Promise<void> {
-    if (!before(this.doc.stage, stage)) return;
+    if (!stageBefore(this.doc.stage, stage)) return;
     await this.commit(`Automatic production reached ${stage}`, [{ id: `cs-stage-${stage}-${digest(evidence).slice(0, 12)}`, ops: [{ op: "setStage", stage, advance: { policy: `autopilot.stage@1`, evidence } }] }]);
     const name = `${AUTO_LABEL_PREFIX}${stage}-${this.run.passes + 1}`;
     const labelled = await this.deps.service.label(this.productionId, name, this.state.generation);
