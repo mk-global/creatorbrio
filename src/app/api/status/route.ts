@@ -7,6 +7,7 @@ import { containedAvailability } from "@/lib/design-agent-availability";
 import { agentTokenFile, tokenGuidance } from "@/lib/agent-sign-in";
 import { configuredSearchProviders } from "@/lib/research/providers";
 import { braveKeyConfigured } from "@/lib/research/search";
+import { serverRestartRequired } from "@/lib/server-runtime";
 
 /**
  * What Settings and Home tell a person about this computer (#175): whether
@@ -27,11 +28,17 @@ import { braveKeyConfigured } from "@/lib/research/search";
  * run needs Claude Code for its synthesis and cannot start without it. Whether
  * Claude's web search works on the person's connection is only known when
  * research tries it, so it is not claimed here.
+ *
+ * `server.restartRequired` is true when the Node.js binary this server runs
+ * from was removed, for example by a Homebrew upgrade (#309): the server must
+ * be restarted before routes it has not built yet can answer. Only the
+ * boolean is sent, never the path or the version.
  */
 export async function GET() {
   const capabilities = await capabilityStatus({ referenceCount: 0, intactAssetCount: 0 });
   const claudeAvailable = isClaudeAvailable();
   return NextResponse.json({
+    server: { restartRequired: serverRestartRequired() },
     claude: { available: claudeAvailable },
     imageGeneration: { configured: isAvailable(capabilities, "image-generation") },
     designAgent: await designAgentStatus(),

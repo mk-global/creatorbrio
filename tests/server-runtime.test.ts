@@ -1,0 +1,133 @@
+/**
+ * Whether the server must be restarted because the Node.js binary it runs from
+ * was removed (#309), and what `/api/status` and the doctor say about it.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { resetServerRuntimeReportsForTests, serverRestartRequired } from "@/lib/server-runtime";
+
+let workdir: string;
+
+beforeEach(async () => {
+  resetServerRuntimeReportsForTests();
+  workdir = await mkdtemp(path.join(tmpdir(), "creatorbrio-runtime-"));
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+});
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await rm(workdir, { recursive: true, force: true });
+});
+
+const replacedEvents = () => vi.mocked(console.warn).mock.calls.filter((c) => String(c[0]).includes("Node.js runtime this server started with was removed"));
+
+describe("the server runtime check (#309)", () => {
+  it("needs no restart while the binary the server runs from exists", async () => {
+    const binary = path.join(workdir, "node");
+    await writeFile(binary, "");
+    expect(serverRestartRequired({ execPath: binary, exists: (p) => p === binary })).toBe(false);
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it("needs a restart once that binary is gone, against the real file system", async () => {
+    const binary = path.join(workdir, "node");
+    await writeFile(binary, "");
+    const { existsSync } = await import("node:fs");
+    expect(serverRestartRequired({ execPath: binary, exists: existsSync })).toBe(false);
+    await rm(binary);
+    expect(serverRestartRequired({ execPath: binary, exists: existsSync })).toBe(true);
+  });
+
+  it("logs the first detection once, with no path, however often status is read", () => {
+    const probe = { execPath: "/synthetic/runtime/bin/node", exists: () => false };
+    for (let i = 0; i < 5; i++) expect(serverRestartRequired(probe)).toBe(true);
+    expect(replacedEvents()).toHaveLength(1);
+    expect(replacedEvents()[0][1]).toMatchObject({ failureCategory: "runtime_replaced" });
+    expect(JSON.stringify(replacedEvents())).not.toContain("/synthetic/runtime");
+  });
+
+  it("fails open when it cannot check, logging that once", () => {
+    const probe = { execPath: "/synthetic/node", exists: () => { throw new Error("synthetic stat failure"); } };
+    expect(serverRestartRequired(probe)).toBe(false);
+    expect(serverRestartRequired(probe)).toBe(false);
+    const unchecked = vi.mocked(console.warn).mock.calls.filter((c) => c[0] === "[server] could not check the Node.js runtime");
+    expect(unchecked).toHaveLength(1);
+  });
+
+  it("is false for the binary this test runs on", () => {
+    expect(serverRestartRequired()).toBe(false);
+  });
+});
+
+describe("the status route's restart field (#309)", () => {
+  afterEach(() => {
+    vi.doUnmock("@/lib/server-runtime");
+    vi.resetModules();
+  });
+
+  it.each([true, false])("reports restartRequired %s as a boolean and nothing else about the runtime", async (required) => {
+    vi.resetModules();
+    vi.doMock("@/lib/server-runtime", () => ({ serverRestartRequired: () => required }));
+    const { GET } = await import("@/app/api/status/route");
+    const body = await (await GET()).json();
+    expect(body.server).toEqual({ restartRequired: required });
+    expect(JSON.stringify(body)).not.toContain(process.execPath);
+    expect(JSON.stringify(body)).not.toContain(process.versions.node);
+  });
+});
+
+describe("the doctor's running-server check (#309)", () => {
+  // A fake server on a free port stands in for CreatorBrio; the doctor is pointed at it with PORT.
+  let server: Server | null = null;
+  const listen = (body: unknown) =>
+    new Promise<number>((resolve, reject) => {
+      server = createServer((req, res) => {
+        res.writeHead(req.url === "/api/status" ? 200 : 404, { "content-type": "application/json" });
+        res.end(JSON.stringify(body));
+      });
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", () => resolve((server!.address() as AddressInfo).port));
+    });
+  const doctor = (port: number) =>
+    new Promise<string>((resolve) =>
+      execFile(process.execPath, [path.resolve("scripts/doctor.mjs")], { cwd: workdir, env: { ...process.env, HOME: workdir, PORT: String(port) } }, (_e, stdout) =>
+        resolve(stdout)
+      )
+    );
+  afterEach(async () => {
+    await new Promise<void>((r) => (server ? server.close(() => r()) : r()));
+    server = null;
+  });
+
+  it.each([
+    [{ server: { restartRequired: true } }, /Running server\s+Node\.js was updated while CreatorBrio was running: restart it \(`\/stop \d+`, then `\/start`\)/],
+    [{ server: { restartRequired: false } }, /Running server\s+its Node\.js runtime is still installed/],
+    [{}, /Running server\s+this server does not report its Node\.js runtime/],
+  ])("reports %j", async (body, expected) => {
+    const port = await listen(body);
+    const out = await doctor(port);
+    expect(out).toMatch(new RegExp(`Port ${port}\\s+in use`));
+    expect(out).toMatch(expected);
+  });
+
+  it("skips the check when nothing listens on the port", async () => {
+    const port = await listen({});
+    await new Promise<void>((r) => server!.close(() => r()));
+    server = null;
+    expect(await doctor(port)).not.toMatch(/Running server/);
+  });
+
+  it("says it could not check when the server never answers", async () => {
+    server = createServer(() => {});
+    const port = await new Promise<number>((resolve) => server!.listen(0, "127.0.0.1", () => resolve((server!.address() as AddressInfo).port)));
+    server.closeAllConnections = server.closeAllConnections.bind(server);
+    const out = await doctor(port);
+    server.closeAllConnections();
+    expect(out).toMatch(/Running server\s+nothing answered on port \d+ within 5 seconds, so its Node\.js runtime could not be checked/);
+  }, 20_000);
+});

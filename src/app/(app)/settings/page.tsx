@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { RestartNotice } from "@/components/app/RestartNotice";
 import { useAppStatus, type DesignAgentStatus } from "@/components/app/useAppStatus";
 import { useStudioStatus } from "@/components/app/useStudioStatus";
 
@@ -70,6 +71,11 @@ export default function SettingsPage() {
     <div>
       <h1 className="type-title">Settings</h1>
       <p className="mt-2 max-w-[62ch] text-graphite">Whether everything is working, and where your work is kept.</p>
+      {status?.server?.restartRequired && (
+        <div className="mt-6">
+          <RestartNotice status={status} />
+        </div>
+      )}
 
       <div className="panel mt-8 px-6">
         <Row

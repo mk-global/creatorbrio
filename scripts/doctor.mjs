@@ -194,24 +194,46 @@ if (missingData.length === 0) {
   add(WARN, "Data files", `${missingData.length} missing: ${missingData.join(", ")} — run /start`);
 }
 
-// 5. Port 3000
+// 5. The app's port: 3000, or PORT as `npm run dev` and `/start [port]` use it.
+const PORT = /^[1-9][0-9]{0,4}$/.test(process.env.PORT ?? "") ? process.env.PORT : "3000";
 let portStatus = "free";
 let portFree = true;
 if (platform() !== "win32") {
-  const pid = tryExec("lsof -ti :3000");
+  const pid = tryExec(`lsof -ti :${PORT}`);
   if (pid) {
-    portStatus = `in use by PID ${pid.split("\n")[0]} — \`/stop 3000\` stops it if it is this checkout's server`;
+    portStatus = `in use by PID ${pid.split("\n")[0]} — \`/stop ${PORT}\` stops it if it is this checkout's server`;
     portFree = false;
   }
 } else {
   // Best-effort on Windows; non-fatal
   const out = tryExec("netstat -ano -p tcp");
-  if (out && /:3000\s+.+LISTENING/i.test(out)) {
-    portStatus = "in use (run `netstat -ano | findstr :3000` for details)";
+  if (out && new RegExp(`:${PORT}\\s+.+LISTENING`, "i").test(out)) {
+    portStatus = `in use (run \`netstat -ano | findstr :${PORT}\` for details)`;
     portFree = false;
   }
 }
-add(portFree ? CHECK : INFO, "Port 3000", portStatus);
+add(portFree ? CHECK : INFO, `Port ${PORT}`, portStatus);
+
+// 6. Whether the server on that port must be restarted because the Node.js
+// binary it runs from was removed, for example by a Homebrew upgrade (#309).
+// Only that server knows, so it is asked; nothing answering is not an error.
+async function runningServerCheck(port) {
+  const label = "Running server";
+  let body;
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/status`, { signal: AbortSignal.timeout(5000) });
+    if (!res.ok) return [INFO, label, `port ${port} answered ${res.status}, so its Node.js runtime could not be checked`];
+    body = await res.json();
+  } catch {
+    return [INFO, label, `nothing answered on port ${port} within 5 seconds, so its Node.js runtime could not be checked`];
+  }
+  if (body?.server?.restartRequired === true) {
+    return [WARN, label, `Node.js was updated while CreatorBrio was running: restart it (\`/stop ${port}\`, then \`/start\`); designs are refused until then`];
+  }
+  if (body?.server?.restartRequired === false) return [CHECK, label, "its Node.js runtime is still installed"];
+  return [INFO, label, "this server does not report its Node.js runtime"];
+}
+if (!portFree) add(...(await runningServerCheck(PORT)));
 
 // Output
 const labelWidth = Math.max(...checks.map((c) => c.label.length));

@@ -334,7 +334,7 @@ Inside Claude Code:
 | `/start [port]` | Set up if needed, start the server in the background and open the browser. Safe to re-run. |
 | `/stop [port]` | Stop this checkout's CreatorBrio server, whatever its port. With the contained Design Agent profile it also stops the processes of that agent (and a leftover Visual Director that has no controlling terminal) that outlive the server and work in the profile's folders; nothing else the server started is stopped. Other applications and other checkouts' servers are never stopped. macOS and Linux. |
 | `/reset` | Delete local carousels, templates, brands, style presets and uploads, then re-seed defaults. Asks first. |
-| `/doctor` | Check Node, the Claude CLI, dependencies, data files and port 3000. |
+| `/doctor` | Check Node, the Claude CLI, dependencies, data files and port 3000 (or `PORT`), and whether the server running there must be restarted because Node.js was updated. |
 
 From a terminal:
 
@@ -358,6 +358,12 @@ Install Node 20.9 or later from [nodejs.org](https://nodejs.org) or with [nvm](h
 Install Claude Code and sign in by running `claude` once.
 On macOS and Linux, CreatorBrio looks for `claude` in `~/.local/bin`, `/usr/local/bin`, `/opt/homebrew/bin`, `~/.npm-global/bin` and on your `PATH`; on Windows, in `%APPDATA%\npm`, `%LOCALAPPDATA%\Programs\claude` and on your `PATH`.
 If yours is elsewhere, set `CLAUDE_CLI_PATH` in `.env.local` and restart the server.
+
+**Pages or a design hang after Node.js was updated.**
+CreatorBrio keeps running from the Node.js it was started with, and a package manager that removes the old version (Homebrew does) leaves it unable to build pages and API routes it has not used yet, so those requests never finish.
+Home and Settings then say **Restart CreatorBrio to keep working**, designs are refused until you do, and `npm run doctor` reports it for the server on port 3000 (or `PORT`).
+Stop CreatorBrio and start it again with `/stop` and `/start`; your projects are kept.
+Keeping the app working across Node.js updates without a restart is tracked in [#308](https://github.com/mk-global/creatorbrio/issues/308).
 
 **Port 3000 is in use.**
 Run `/stop 3000` to stop it if it is this checkout's CreatorBrio server (anything else on the port is left alone and named), or use another port as shown in [Install and start](#install-and-start).

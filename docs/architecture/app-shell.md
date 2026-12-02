@@ -44,6 +44,8 @@ Next.js still shows compile and runtime errors without it.
 - **Video Studio status** on Home and Settings asks `GET /api/video/session?status=1`, which answers paired or not with a 200, so an unpaired visit logs no 401 ([video-production-api.md](video-production-api.md)).
   Productions are listed only when the browser is paired.
 - **Computer status** on Home and Settings asks `GET /api/status`: whether Claude Code is found and whether image generation is set up, with no paths, URLs or secrets.
+  It also says whether the server must be restarted because the Node.js binary it runs from was removed, for example by a Homebrew upgrade (`server.restartRequired`, #309); Home and Settings then show **Restart CreatorBrio to keep working** (`src/components/app/RestartNotice.tsx`).
+  The development server builds each route on first use from that binary, so until the restart, routes it has not built yet never answer; keeping the app working across upgrades is #308.
   Image generation is read through the capability registry (`src/lib/creative-capabilities.ts`), so no API route reaches the image client.
 
 ## Project formats
