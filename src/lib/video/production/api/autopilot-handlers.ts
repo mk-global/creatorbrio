@@ -68,7 +68,7 @@ const round = (usd: number) => Math.round(usd * 1e6) / 1e6;
 
 function controlResponse(result: ControlResult, status = 200): Response {
   if (result.ok) return okResponse({ run: runView(result.status) }, status);
-  const http = { not_found: 404, no_run: 404, not_resumable: 409, already_started: 409, invalid_budget: 400 }[result.code];
+  const http = { not_found: 404, no_run: 404, already_started: 409, invalid_budget: 400 }[result.code];
   return errorResponse(http, { code: result.code, message: result.message });
 }
 
