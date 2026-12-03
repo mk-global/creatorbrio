@@ -1,0 +1,201 @@
+/**
+ * The automatic-production panel's wording (#284): it never calls a video
+ * current while it is not, and never quiet while a person has to decide.
+ */
+import { describe, expect, it } from "vitest";
+
+import type { Finding, ReportStep } from "@/lib/video/autopilot/types";
+import { autopilotStatus, panelView, passToReload, reasonSentence, reportHeadline, stageLabel } from "@/lib/video/studio/autopilot-status";
+import type { AutopilotRunView } from "@/lib/video/studio/types";
+
+function report(steps: Partial<ReportStep>[], findings: Partial<Finding>[] = []): NonNullable<AutopilotRunView["report"]> {
+  return {
+    pass: 3,
+    startedAt: "2026-11-30T00:00:00.000Z",
+    endedAt: "2026-11-30T00:00:01.000Z",
+    trigger: "edit",
+    state: "idle",
+    committedChangeSets: 0,
+    costUsd: 0,
+    steps: steps as ReportStep[],
+    findings: findings as Finding[],
+  };
+}
+
+const reused = { kind: "realize", unit: "scene-1", outcome: "reused", why: "unchanged" } as const;
+const ran = { kind: "render", unit: "p", outcome: "ran", why: "the plan changed" } as const;
+const failed = { kind: "render", unit: "p", outcome: "failed", why: "the render failed" } as const;
+
+describe("the panel's state", () => {
+  it("says up to date only for an idle run with nothing for the person to decide", () => {
+    expect(autopilotStatus({ state: "idle", active: false, report: report([reused]) })).toEqual({ label: "Up to date", tone: "neutral" });
+    expect(autopilotStatus({ state: "idle", active: false, report: report([reused], [{ code: "hand_edited", severity: "info", message: "kept" }]) })).toEqual({ label: "Up to date", tone: "neutral" });
+  });
+
+  it("asks for a decision when an idle run's latest pass left a material finding", () => {
+    const status = autopilotStatus({ state: "idle", active: false, report: report([reused], [{ code: "hand_edit_kept", severity: "material", message: "will not overwrite your edit", sceneId: "scene-2" }]) });
+    expect(status).toEqual({ label: "Needs your decision", tone: "attention" });
+  });
+
+  it("says working, never up to date, while a pass runs or an edit's pass is due", () => {
+    expect(autopilotStatus({ state: "idle", active: true, report: report([reused]) })).toEqual({ label: "Working", tone: "neutral" });
+    expect(autopilotStatus({ state: "running", active: false, report: null }).label).toBe("Working");
+    expect(autopilotStatus({ state: "idle", active: true, report: report([reused], [{ code: "hand_edit_kept", severity: "material", message: "kept" }]) }).label).toBe("Working");
+  });
+
+  it("says waiting, never up to date, while the video is not current", () => {
+    expect(autopilotStatus({ state: "waiting", active: false, report: report([]) })).toEqual({ label: "Waiting", tone: "neutral" });
+  });
+
+  it("marks failures and budget stops for attention", () => {
+    expect(autopilotStatus({ state: "failed", active: false, report: null }).tone).toBe("attention");
+    expect(autopilotStatus({ state: "budget_exhausted", active: false, report: null })).toEqual({ label: "Budget reached", tone: "attention" });
+    // Redo, a restored version and recovery pause too; the reason line says which.
+    expect(autopilotStatus({ state: "paused_for_history", active: false, report: null }).label).toBe("Paused");
+  });
+});
+
+describe("the latest pass's headline", () => {
+  it("tells a pass that stopped before any step from one that found nothing to do", () => {
+    expect(reportHeadline(report([]))).toBe("Pass 3: no steps run");
+    expect(reportHeadline(report([reused, reused]))).toBe("Pass 3: nothing needed doing");
+    expect(reportHeadline(report([reused, ran]))).toBe("Pass 3: 1 step made");
+    expect(reportHeadline(report([ran, ran]))).toBe("Pass 3: 2 steps made");
+  });
+
+  it("never says nothing needed doing when a step failed", () => {
+    expect(reportHeadline(report([reused, failed]))).toBe("Pass 3: 1 step failed");
+    expect(reportHeadline(report([ran, failed, failed]))).toBe("Pass 3: 1 step made, 2 steps failed");
+  });
+
+  it("names the steps a finding held back instead of saying nothing needed doing", () => {
+    const render = { kind: "render", unit: "p", outcome: "skipped", why: "cannot be exported" } as const;
+    const cannotExport = { code: "cannot_export", severity: "material", message: "this revision cannot be exported: invalid_timeline" } as const;
+    expect(reportHeadline(report([reused, render], [cannotExport]))).toBe("Pass 3: Render skipped");
+    const scene2 = { kind: "realize", unit: "scene-2", outcome: "skipped", why: "title_too_long" } as const;
+    const tooLong = { code: "title_too_long", severity: "material", sceneId: "scene-2", message: "the title must be 1 to 80 characters" } as const;
+    expect(reportHeadline(report([reused, scene2], [tooLong]))).toBe("Pass 3: Scene 2 skipped");
+    expect(reportHeadline(report([ran, scene2, render], [tooLong, cannotExport]))).toBe("Pass 3: 1 step made, Scene 2 and Render skipped");
+    const many = [1, 2, 3, 4].map((n) => ({ kind: "realize", unit: `scene-${n}`, outcome: "skipped", why: "unusable_text" }) as const);
+    expect(reportHeadline(report(many, many.map((s) => ({ ...tooLong, sceneId: s.unit }))))).toBe("Pass 3: Scene 1, Scene 2 and 2 more skipped");
+  });
+
+  it("does not name a step skipped because it is the person's, or one another scene's finding does not concern", () => {
+    const held = { kind: "realize", unit: "scene-1", outcome: "skipped", why: "edited by hand; never regenerated" } as const;
+    expect(reportHeadline(report([reused, held]))).toBe("Pass 3: nothing needed doing");
+    const otherScene = { code: "title_too_long", severity: "material", sceneId: "scene-2", message: "the title must be 1 to 80 characters" } as const;
+    expect(reportHeadline(report([held], [otherScene]))).toBe("Pass 3: nothing needed doing");
+    const info = { code: "note", severity: "info", message: "a note" } as const;
+    const background = { kind: "background", unit: "p", outcome: "skipped", why: "the background was chosen by a person; it is kept" } as const;
+    expect(reportHeadline(report([background], [info]))).toBe("Pass 3: nothing needed doing");
+  });
+
+  it("names a person's scene the pass left a finding about, since the finding asks for a decision", () => {
+    const kept = { kind: "realize", unit: "scene-2", outcome: "skipped", why: "edited by hand; never regenerated" } as const;
+    const handEditKept = { code: "hand_edit_kept", severity: "material", sceneId: "scene-2", message: "this scene's clips were edited by hand, and its title changed since" } as const;
+    expect(reportHeadline(report([reused, kept], [handEditKept]))).toBe("Pass 3: Scene 2 skipped");
+    const madeByHand = { kind: "realize", unit: "scene-1", outcome: "skipped", why: "made by hand; left as it is" } as const;
+    const handMadeKept = { code: "hand_made_kept", severity: "material", sceneId: "scene-1", message: "this scene was made by hand; it gets no title card from automatic production" } as const;
+    expect(reportHeadline(report([reused, madeByHand], [handMadeKept]))).toBe("Pass 3: Scene 1 skipped");
+  });
+
+  it("does not name the person's background beside a finding about the whole production", () => {
+    const background = { kind: "background", unit: "p", outcome: "skipped", why: "the background was chosen by a person; it is kept" } as const;
+    const render = { kind: "render", unit: "p", outcome: "skipped", why: "cannot be exported" } as const;
+    const cannotExport = { code: "cannot_export", severity: "material", message: "this revision cannot be exported: invalid_timeline" } as const;
+    expect(reportHeadline(report([background, render], [cannotExport]))).toBe("Pass 3: Render skipped");
+    const renderFailed = { code: "render_failed", severity: "material", message: "the render failed" } as const;
+    expect(reportHeadline(report([background, failed], [renderFailed]))).toBe("Pass 3: 1 step failed");
+    const wrongCanvas = { code: "wrong_canvas", severity: "material", message: "the video is not 1920x1080" } as const;
+    expect(reportHeadline(report([background, ran], [wrongCanvas]))).toBe("Pass 3: 1 step made");
+  });
+});
+
+describe("reasons", () => {
+  it("are shown as sentences", () => {
+    expect(reasonSentence("an agent run is open; automatic production waits until it ends")).toBe("An agent run is open; automatic production waits until it ends.");
+    expect(reasonSentence("raise it to continue.")).toBe("Raise it to continue.");
+  });
+});
+
+describe("the panel's stage words", () => {
+  const status = (s: Parameters<typeof autopilotStatus>[0]) => autopilotStatus(s);
+  it("says ready for review only while the run is up to date", () => {
+    expect(stageLabel("review", status({ state: "idle", active: false, report: report([reused]) }))).toBe("Ready for your review");
+    // A stage only moves forward, so after an edit, a stop, a failure or a reached budget the current revision has no checked video.
+    for (const run of [
+      { state: "idle", active: true, report: report([reused]) },
+      { state: "stopped", active: false, report: report([ran]) },
+      { state: "failed", active: false, report: report([ran]) },
+      { state: "budget_exhausted", active: false, report: null },
+      { state: "waiting", active: false, report: report([]) },
+      { state: "idle", active: false, report: report([reused], [{ code: "hand_edit_kept", severity: "material", message: "kept", sceneId: "scene-2" }]) },
+    ] as const) {
+      expect(stageLabel("review", status(run))).toBeNull();
+    }
+  });
+
+  it("names earlier stages whatever the run is doing", () => {
+    expect(stageLabel("storyboard", status({ state: "running", active: true, report: null }))).toBe("Outline ready");
+    expect(stageLabel("brief", status({ state: "stopped", active: false, report: null }))).toBe("Planning");
+  });
+});
+
+describe("the panel as a whole", () => {
+  const run = (over: Partial<Pick<AutopilotRunView, "state" | "active" | "report" | "reason">>) =>
+    ({ state: "idle", active: false, report: report([reused]), reason: null, ...over }) as Pick<AutopilotRunView, "state" | "active" | "report" | "reason">;
+
+  it("offers the one control that fits the run", () => {
+    expect(panelView(run({ state: "running", active: true }), "storyboard", null, null).control).toBe("stop");
+    expect(panelView(run({ active: true }), "review", null, null).control).toBe("stop");
+    expect(panelView(run({ state: "paused_for_history" }), "review", null, null).control).toBe("continue");
+    for (const state of ["stopped", "failed", "budget_exhausted", "interrupted", "waiting"] as const) expect(panelView(run({ state }), "review", null, null).control).toBe("resume");
+    expect(panelView(run({}), "review", null, null)).toMatchObject({ control: null, controlsEnabled: true, stage: "Ready for your review" });
+  });
+
+  it("shows a control's answer, else the run's reason", () => {
+    expect(panelView(run({ state: "stopped", reason: "stopped by the person" }), "review", null, null).line).toBe("Stopped by the person.");
+    expect(panelView(run({ state: "stopped", reason: "stopped by the person" }), "review", null, "Budget raised.").line).toBe("Budget raised.");
+  });
+
+  it("when the run cannot be read, says so, shows nothing as current and offers no control", () => {
+    // A stage that is named whatever the run is doing, so leaving it out is the problem branch's decision.
+    const view = panelView(run({ state: "running", active: true }), "storyboard", "this browser is not paired", "Budget raised.");
+    expect(view).toEqual({
+      status: { label: "Not reachable", tone: "attention" },
+      working: false,
+      stage: null,
+      control: null,
+      controlsEnabled: false,
+      line: "This browser is not paired. Showing what the run last reported (working).",
+    });
+  });
+});
+
+describe("reloading the editor after a pass", () => {
+  const withPass = (pass: number, committedChangeSets: number) => ({ report: { ...report([ran]), pass, committedChangeSets } });
+
+  it("reloads on the first read when the latest pass committed changes", () => {
+    expect(passToReload(undefined, withPass(1, 3))).toEqual({ mark: "1:3", reload: true });
+  });
+
+  it("does not reload for a pass already seen, one that committed nothing, or no pass", () => {
+    expect(passToReload("1:3", withPass(1, 3))).toEqual({ mark: "1:3", reload: false });
+    expect(passToReload("1:3", withPass(2, 0))).toEqual({ mark: "2:0", reload: false });
+    expect(passToReload(undefined, { report: null })).toEqual({ mark: null, reload: false });
+  });
+
+  it("reloads for a new pass that committed changes", () => {
+    expect(passToReload("1:3", withPass(2, 1))).toEqual({ mark: "2:1", reload: true });
+  });
+
+  it("reloads when passes were skipped over since the last read, since an unseen one may have committed", () => {
+    expect(passToReload("1:3", withPass(3, 0))).toEqual({ mark: "3:0", reload: true });
+    // The first read: passes before the latest went by unseen since the editor loaded.
+    expect(passToReload(undefined, withPass(2, 0))).toEqual({ mark: "2:0", reload: true });
+    expect(passToReload(undefined, withPass(1, 0))).toEqual({ mark: "1:0", reload: false });
+    // No pass at the last read, and the latest is not the first: an earlier one went unseen.
+    expect(passToReload(null, withPass(2, 0))).toEqual({ mark: "2:0", reload: true });
+    expect(passToReload(null, withPass(1, 0))).toEqual({ mark: "1:0", reload: false });
+  });
+});

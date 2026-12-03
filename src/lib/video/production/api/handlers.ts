@@ -28,6 +28,7 @@ import { randomBytes } from "node:crypto";
 import path from "node:path";
 
 import { checkApiRequest } from "@/lib/request-guard";
+import { isServiceRunId } from "../../autopilot/run-ids";
 import { DEFAULT_CATALOG } from "../../capabilities/catalog";
 import { MediaJobs } from "../../media/jobs";
 import { MediaRegistry } from "../../media/registry";
@@ -50,6 +51,8 @@ export interface ApiContext {
   authority: AuthorityRegistry;
   now: () => string;
   newId: (prefix: string) => string;
+  /** The data directory this context serves. */
+  dataDir: string;
 }
 
 const contexts: Map<string, ApiContext> = ((globalThis as { __creatorbrioProductionApi?: Map<string, ApiContext> }).__creatorbrioProductionApi ??= new Map<string, ApiContext>());
@@ -78,6 +81,7 @@ export function apiContext(dataDir = path.resolve(/*turbopackIgnore: true*/ proc
       authority: new AuthorityRegistry(path.join(/*turbopackIgnore: true*/ dataDir, "video-studio.key"), path.join(/*turbopackIgnore: true*/ dataDir, "video-auth")),
       now: () => new Date().toISOString(),
       newId: (prefix) => `${prefix}-${randomBytes(8).toString("hex")}`,
+      dataDir,
     };
     contexts.set(dataDir, context);
   }
@@ -170,6 +174,20 @@ export function getProduction(request: Request, productionId: string): Promise<R
   });
 }
 
+/**
+ * Tells automatic production that the production changed, if it has a run
+ * (#283): a forward edit lets it reconcile, and a history command or a run's
+ * end lets it see that command at once and hold its pause on it. Loaded on
+ * demand so the controller stays out of every other route's module graph.
+ */
+function notifyAfter(ctx: ApiContext, productionId: string, result: MutationResult, cause: "edit" | "history" = "edit"): void {
+  if (result.status !== "applied") return;
+  void import("./autopilot-handlers")
+    .then((m) => m.notifyAutopilot(ctx, productionId, cause))
+    // Never fails the request, but a run that stops hearing about edits must be diagnosable.
+    .catch((error) => console.error("[video autopilot] notify failed", { productionId, cause, name: (error as Error)?.name }));
+}
+
 /** A typed change set. The server sets its id, time, actor and run; the engine checks `baseRevision` at commit. */
 export function submitChanges(request: Request, productionId: string): Promise<Response> {
   return run(async () => {
@@ -177,7 +195,9 @@ export function submitChanges(request: Request, productionId: string): Promise<R
     const fields = selectFields(await readJsonObject(request), ["baseRevision", "summary", "ops"], ["scope"]);
     const actor = authority.kind === "agent" ? { by: "agent", runId: authority.runId } : { by: "user" };
     const changeSet = { ...fields, ...actor, id: ctx.newId("cs"), at: ctx.now() };
-    return mutationResponse(await ctx.store.apply(productionId, changeSet));
+    const result = await ctx.store.apply(productionId, changeSet);
+    notifyAfter(ctx, productionId, result);
+    return mutationResponse(result);
   });
 }
 
@@ -187,6 +207,7 @@ export function undoOrRedo(request: Request, productionId: string, direction: "u
     const expectedGeneration = confirmedGeneration(selectFields(await readJsonObject(request), [], ["expectedGeneration"]));
     const store = ctx.store;
     const result = direction === "undo" ? await store.undo(productionId, restoreArgs(ctx), { expectedGeneration }) : await store.redo(productionId, restoreArgs(ctx), { expectedGeneration });
+    notifyAfter(ctx, productionId, result, "history");
     return mutationResponse(result);
   });
 }
@@ -208,7 +229,9 @@ export function restoreLabel(request: Request, productionId: string, name: strin
   return run(async () => {
     const { ctx } = await authorize(request, productionId, { human: true });
     const expectedGeneration = confirmedGeneration(selectFields(await readJsonObject(request), [], ["expectedGeneration"]));
-    return mutationResponse(await ctx.store.restoreLabel(productionId, name, restoreArgs(ctx), { expectedGeneration }));
+    const result = await ctx.store.restoreLabel(productionId, name, restoreArgs(ctx), { expectedGeneration });
+    notifyAfter(ctx, productionId, result, "history");
+    return mutationResponse(result);
   });
 }
 
@@ -253,6 +276,11 @@ export function decideRun(request: Request, productionId: string, runId: string)
     if (loaded.status !== "ok") return failureResponse(loaded);
     const open = loaded.state.run;
     if (!open || open.runId !== runId) return errorResponse(404, { code: "run_not_found", message: "no open run with this id" });
+    // Resuming mints an agent token into the run. Automatic production's own runs are the service's
+    // alone: a person keeps or discards one, and continues the work with the run's Resume instead.
+    if (decision === "resume" && isServiceRunId(runId)) {
+      return errorResponse(409, { code: "service_run", message: "automatic production's own run cannot be resumed as an agent run; keep or discard it, or press Resume on the automatic run" });
+    }
 
     const args = { runId, changeSetId: ctx.newId("cs"), at: ctx.now() };
     let result: MutationResult;
@@ -263,6 +291,7 @@ export function decideRun(request: Request, productionId: string, runId: string)
       result = await ctx.store.resolveInterruptedRun(productionId, { ...args, decision }, { expectedGeneration });
     }
     if (result.status !== "applied") return failureResponse(result);
+    notifyAfter(ctx, productionId, result, "history");
     ctx.authority.revokeRun(productionId, runId);
     const token = decision === "resume" ? ctx.authority.mintRunToken(productionId, runId) : undefined;
     return mutationResponse(result, 200, { decision, ...(token ? { token } : {}) });
@@ -279,6 +308,8 @@ export function recoverProduction(request: Request, productionId: string): Promi
     if (typeof from !== "number" || !Number.isSafeInteger(from) || from < 1) {
       throw new HttpFailure(errorResponse(400, { code: "invalid_field", message: "fromGeneration must be a positive whole number" }));
     }
-    return mutationResponse(await ctx.store.recover(productionId, { fromGeneration: from }, { expectedGeneration }));
+    const result = await ctx.store.recover(productionId, { fromGeneration: from }, { expectedGeneration });
+    notifyAfter(ctx, productionId, result, "history");
+    return mutationResponse(result);
   });
 }

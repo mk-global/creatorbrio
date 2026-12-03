@@ -653,6 +653,61 @@ describe("requests", () => {
     expect(ids).toEqual([...ids].sort().reverse());
   });
 
+  it("does not return a render whose cancel is still winding down, so a request straight after a cancel gets a render that will finish", async () => {
+    const started = deferred();
+    const letGo = deferred();
+    let calls = 0;
+    const runner = jobs(
+      fakePipeline(async ({ signal }) => {
+        calls += 1;
+        if (calls > 1) return;
+        started.resolve();
+        // A real render takes a while to stop its browsers and FFmpeg once asked.
+        await untilAborted(signal).catch(() => undefined);
+        await letGo.promise;
+        throw new Error("aborted");
+      })
+    );
+    await runner.start();
+    const production = footageProduction();
+    const first = await runner.request(production, "instagram");
+    await started.promise;
+    expect(await runner.cancel(first.job.productionId, first.job.renderId)).toMatchObject({ ok: true, pending: true });
+    const next = await runner.request(production, "instagram");
+    expect(next.created).toBe(true);
+    expect(next.job.renderId).not.toBe(first.job.renderId);
+    letGo.resolve();
+    expect(await finished(runner, first.job)).toMatchObject({ state: "cancelled" });
+    expect(await finished(runner, next.job)).toMatchObject({ state: "succeeded" });
+  });
+
+  it("joins the render a stopping server aborted, which the next start queues again, rather than adding a second one", async () => {
+    const started = deferred();
+    const letGo = deferred();
+    const runner = jobs(
+      fakePipeline(async ({ signal }) => {
+        started.resolve();
+        await untilAborted(signal).catch(() => undefined);
+        await letGo.promise;
+        throw new Error("aborted");
+      })
+    );
+    await runner.start();
+    const production = footageProduction();
+    const first = await runner.request(production, "instagram");
+    await started.promise;
+    runner.stop();
+    try {
+      const again = await runner.request(production, "instagram");
+      expect(again.created).toBe(false);
+      expect(again.job.renderId).toBe(first.job.renderId);
+      expect((await runner.list(production.id)).length).toBe(1);
+    } finally {
+      letGo.resolve();
+      await runner.idle();
+    }
+  });
+
   it("does not return a render of different content that carries the same revision number", async () => {
     // Store recovery can give new content a revision number an earlier render already used.
     const gate = deferred();

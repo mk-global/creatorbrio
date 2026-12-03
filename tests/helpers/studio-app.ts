@@ -69,9 +69,11 @@ async function waitForReady(url: string, child: ChildProcess, log: () => string)
  *
  * `claudeStub` gives the server a Claude CLI (`CLAUDE_CLI_PATH`) that refuses
  * every call, so screens look as they do on a set-up computer while no design
- * run can ever start or cost anything.
+ * run can ever start or cost anything. `claudeScript` instead gives it a
+ * Node script standing in for the CLI, which answers as the test decides and
+ * also costs nothing.
  */
-export async function startBuiltApp(port: number, options: { chromium?: string; claudeStub?: boolean } = {}): Promise<BuiltApp> {
+export async function startBuiltApp(port: number, options: { chromium?: string; claudeStub?: boolean; claudeScript?: string } = {}): Promise<BuiltApp> {
   const workdir = await realpath(await mkdtemp(path.join(tmpdir(), "creatorbrio-studio-e2e-")));
   const appDir = path.join(workdir, "app");
   const scratch = path.join(workdir, "media");
@@ -98,6 +100,12 @@ export async function startBuiltApp(port: number, options: { chromium?: string; 
     await writeFile(stub, '#!/bin/sh\necho "test stub: no design runs in tests" >&2\nexit 97\n');
     await chmod(stub, 0o755);
     env.CLAUDE_CLI_PATH = stub;
+  }
+  if (options.claudeScript) {
+    const standIn = path.join(workdir, "claude-stand-in.cjs");
+    await writeFile(standIn, options.claudeScript);
+    await chmod(standIn, 0o755);
+    env.CLAUDE_CLI_PATH = standIn;
   }
 
   const url = `http://127.0.0.1:${port}`;

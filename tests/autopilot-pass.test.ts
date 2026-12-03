@@ -4,7 +4,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 
-// One reconcile pass (#297, #298, #299, under #283 and #278), driven directly
+// One reconcile pass (#297, #298, #299, #300, under #283 and #278), driven directly
 // against the real store, media registry and render jobs, with the render
 // pipeline faked and the model a subprocess standing in for the Claude CLI, so
 // no network and no model are needed. Where FFmpeg is missing (CI, #142),
@@ -31,14 +31,18 @@ import { WORKFLOW_STAGES } from "@/lib/video/production";
 import { ProductionService } from "@/lib/video/autopilot/service";
 import { DEFAULT_ROUTES, ModelRuntime } from "@/lib/video/autopilot/runtime";
 import { Ledger } from "@/lib/video/autopilot/ledger";
-import { BACKGROUND_LABEL, backgroundMediaId } from "@/lib/video/autopilot/materialize";
+import { BACKGROUND_LABEL, backgroundMediaId, ownedClips } from "@/lib/video/autopilot/materialize";
+import type { RenderEvidence } from "@/lib/video/autopilot/checks";
 import type { StepRecord } from "@/lib/video/autopilot/types";
 import { ProductionStore, generationFile } from "@/lib/video/production/store";
 import { MediaRegistry } from "@/lib/video/media/registry";
 import { RenderJobs } from "@/lib/video/render/jobs";
 import { DEFAULT_CATALOG } from "@/lib/video/capabilities/catalog";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
-import { fakePipeline } from "./helpers/render-fixtures";
+import { PASSING, fakeManifest, untilAborted, writeOutputs } from "./helpers/render-fixtures";
+import { RenderFailure } from "@/lib/video/render/execute-types";
+import type { RenderPipelineInput } from "@/lib/video/render/render-record";
+import type { Finding } from "@/lib/video/autopilot/types";
 
 const ID = "auto-1";
 const AT = "2026-01-01T10:00:00.000Z";
@@ -71,6 +75,11 @@ process.stdin.on("end", () => {
 
 let workdir: string;
 let fakeDir: string;
+/** What each render does before the fake pipeline writes its files; counted in `renderCalls`. */
+let renderStep: ((input: RenderPipelineInput) => Promise<void>) | undefined;
+let renderCalls = 0;
+/** The bytes each render writes as its video. */
+let videoBytes = "0123456789abcdefghij";
 let store: ProductionStore;
 let media: MediaRegistry;
 let renders: RenderJobs;
@@ -88,7 +97,18 @@ beforeEach(async () => {
   process.env.FAKE_CLAUDE_DIR = fakeDir;
   media = new MediaRegistry({ dataDir: workdir });
   store = new ProductionStore({ root: path.join(workdir, "video"), ledger: () => media.ledger(), capabilities: DEFAULT_CATALOG });
-  renders = new RenderJobs({ root: path.join(workdir, "video-renders"), pipeline: fakePipeline(), backoff: () => 0 });
+  renderStep = undefined;
+  renderCalls = 0;
+  videoBytes = "0123456789abcdefghij";
+  const pipeline = {
+    async run(input: RenderPipelineInput) {
+      renderCalls += 1;
+      await renderStep?.(input);
+      await writeOutputs(input.workDir, videoBytes);
+      return { manifest: fakeManifest(input, PASSING), verification: PASSING };
+    },
+  };
+  renders = new RenderJobs({ root: path.join(workdir, "video-renders"), pipeline, backoff: () => 0 });
   await renders.start();
   service = new ProductionService(store, media, renders);
   expect((await store.create(newAutopilotProduction({ id: ID, name: "Sleep", at: AT, format: "youtube", instruction: "Explain three habits for better sleep" }))).status).toBe("applied");
@@ -114,10 +134,10 @@ async function modelCalls(): Promise<number> {
 }
 
 /** Runs one pass on the run record the ledger holds (a new one, with a $2 budget, the first time). */
-async function pass({ signal = new AbortController().signal, brand = BRAND, log = () => undefined }: { signal?: AbortSignal; brand?: typeof BRAND; log?: (event: string, fields: Record<string, unknown>) => void } = {}) {
+async function pass({ signal = new AbortController().signal, brand = BRAND, log = () => undefined, checkRender = async (): Promise<Finding[]> => [] }: { signal?: AbortSignal; brand?: typeof BRAND; log?: (event: string, fields: Record<string, unknown>) => void; checkRender?: (evidence: RenderEvidence) => Promise<Finding[]> } = {}) {
   const l = ledger();
   const run = (await l.readRun()) ?? l.newRun(2, AT);
-  const deps = { service, ledger: l, runtime: new ModelRuntime(DEFAULT_ROUTES), brand, signal, now: () => new Date().toISOString(), log, pollMs: 10, checkRender: async () => [] };
+  const deps = { service, ledger: l, runtime: new ModelRuntime(DEFAULT_ROUTES), brand, signal, now: () => new Date().toISOString(), log, pollMs: 10, checkRender };
   return new Pass(deps, run, ID, "test").execute();
 }
 
@@ -698,6 +718,204 @@ describe("realizing the scenes", { timeout: 30_000 }, () => {
     await personChange([{ op: "editScriptLine", lineId: line, text: "A different caption." }]);
     const recaptioned = await pass();
     expect(recaptioned.report.steps.find((s) => s.kind === "realize" && s.unit === "scene-1")).toMatchObject({ outcome: "ran", why: "changed: caption" });
+  });
+});
+
+// Render tests run two or three passes each: generous limits for a loaded machine.
+describe("the render", { timeout: 30_000 }, () => {
+  // A stage label carries the number of the pass that reached the stage.
+  const reviewed = async () => Object.keys((await current()).history.labels).some((name) => name.startsWith("auto-review-"));
+  const videoOf = async () => service.renderFile(ID, (await renders.list(ID))[0].renderId, "video.mp4");
+  /** The middle frame of each scene's clips as the production holds them. */
+  const middles = async () => {
+    const doc = (await current()).history.current;
+    return doc.storyboard!.scenes.map((s) => {
+      const owned = ownedClips(doc, s.id);
+      const start = Math.min(...owned.map((o) => o.clip.start));
+      const end = Math.max(...owned.map((o) => o.clip.start + o.clip.duration));
+      return { sceneId: s.id, frame: start + Math.floor((end - start) / 2) };
+    });
+  };
+  const environmental = (code: string) => async (): Promise<Finding[]> => [{ code, severity: "material", message: "the check could not run here" }];
+
+  it("renders the plan, checks the actual file and labels the review stage", async () => {
+    const { report } = await pass();
+    expect(ranUnits(report, "render")).toEqual([ID]);
+    expect(ranUnits(report, "check-render")).toEqual([ID]);
+    expect(renderCalls).toBe(1);
+    expect((await current()).history.labels["auto-review-1"].production.stage).toBe("review");
+  });
+
+  it("keeps the video and its check while the plan is unchanged", async () => {
+    await pass();
+    const { report } = await pass();
+    expect(report.steps.filter((s) => s.kind === "render" || s.kind === "check-render").map((s) => `${s.kind}:${s.outcome}`)).toEqual(["render:reused", "check-render:reused"]);
+    expect(renderCalls).toBe(1);
+  });
+
+  it("renders and checks again after the picture changes", async () => {
+    await pass();
+    await personChange([{ op: "editScene", sceneId: "scene-2", patch: { title: "Sunlight first" } }]);
+    const { report } = await pass();
+    expect(ranUnits(report, "render")).toEqual([ID]);
+    expect(ranUnits(report, "check-render")).toEqual([ID]);
+    expect(renderCalls).toBe(2);
+  });
+
+  for (const code of ["tools_missing", "unreadable_video"]) {
+    it(`checks the same video again when the environment kept the check from running (${code})`, async () => {
+      const missing = await pass({ checkRender: environmental(code) });
+      expect(missing.report.steps.find((s) => s.kind === "check-render")!.outcome).toBe("failed");
+      expect(await reviewed()).toBe(false);
+      const { report } = await pass();
+      expect(report.steps.filter((s) => s.kind === "render" || s.kind === "check-render").map((s) => `${s.kind}:${s.outcome}`)).toEqual(["render:reused", "check-render:ran"]);
+      expect(renderCalls).toBe(1);
+      expect(await reviewed()).toBe(true);
+    });
+  }
+
+  it("renders again when the recorded video's bytes changed or it is gone", async () => {
+    await pass();
+    await writeFile(await videoOf(), "tampered");
+    expect(ranUnits((await pass()).report, "render")).toEqual([ID]);
+    expect(renderCalls).toBe(2);
+    for (const job of await renders.list(ID)) await rm(service.renderFile(ID, job.renderId, "video.mp4"), { force: true });
+    expect(ranUnits((await pass()).report, "render")).toEqual([ID]);
+    expect(renderCalls).toBe(3);
+  });
+
+  it("checks the actual file, at the middle frame of each scene", async () => {
+    const seen: RenderEvidence[] = [];
+    await pass({ checkRender: async (evidence) => (seen.push(evidence), []) });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ state: "succeeded", verificationOk: true, videoPath: await videoOf() });
+    expect(seen[0].sceneFrames).toEqual(await middles());
+  });
+
+  it("samples no frame for a scene the person holds with no clips, and every other scene's middle", async () => {
+    await pass();
+    const doc = (await current()).history.current;
+    const owned = ownedClips(doc, "scene-2").map((o) => o.clip.id);
+    expect(owned.length).toBeGreaterThan(0);
+    // The person marks the scene final, then empties it: its realization lists no clips, and they are removed.
+    await personChange([{ op: "setSceneStatus", sceneId: "scene-2", status: "final" }], "Mark final");
+    await personChange([{ op: "setSceneRealization", sceneId: "scene-2", realization: { clipIds: [] } }, ...owned.map((clipId) => ({ op: "removeClip", clipId, ripple: false }))], "Empty scene 2");
+    const seen: RenderEvidence[] = [];
+    const { report } = await pass({ checkRender: async (evidence) => (seen.push(evidence), []) });
+    // A scene the person holds is left as they made it, with no clips.
+    expect(report.steps.find((x) => x.kind === "realize" && x.unit === "scene-2")!.outcome).toBe("skipped");
+    expect(seen).toHaveLength(1);
+    expect(seen[0].sceneFrames.map((f) => f.sceneId)).toEqual(["scene-1", "scene-3"]);
+    for (const { frame } of seen[0].sceneFrames) expect(Number.isInteger(frame) && frame >= 0 && frame < seen[0].durationFrames).toBe(true);
+    expect(seen[0].sceneFrames).toEqual((await middles()).filter((f) => f.sceneId !== "scene-2"));
+  });
+
+  it("samples each scene where its clips are, when a scene the person kept is not its target length", async () => {
+    await pass({ checkRender: environmental("tools_missing") });
+    await personChange([{ op: "setGraphicParams", clipId: "scene-1-title", params: { ...(await titleParams("scene-1-title")), align: "top" } }]);
+    const first = (await current()).history.current.storyboard!.scenes[0];
+    await personChange([{ op: "editScene", sceneId: "scene-1", patch: { durationTargetMs: { min: first.durationTargetMs.min, max: first.durationTargetMs.max * 3 } } }]);
+    const seen: RenderEvidence[] = [];
+    await pass({ checkRender: async (evidence) => (seen.push(evidence), []) });
+    expect(seen).toHaveLength(1);
+    expect(seen[0].sceneFrames).toEqual(await middles());
+    for (const { frame } of seen[0].sceneFrames) expect(frame).toBeLessThan(seen[0].durationFrames);
+  });
+
+  it("checks a new video with other bytes again, even when the plan is unchanged", async () => {
+    const black: Finding = { code: "black_frame", severity: "material", message: "the frame in the middle of this scene is black", sceneId: "scene-1" };
+    await pass({ checkRender: async () => [black] });
+    await rm(await videoOf());
+    videoBytes = "other bytes";
+    const { report } = await pass();
+    expect(ranUnits(report, "check-render")).toEqual([ID]);
+    expect(report.findings).not.toContainEqual(black);
+  });
+
+  it("does not render a revision that cannot be exported, and says why", async () => {
+    vi.spyOn(service, "preview").mockResolvedValueOnce({ ok: false, issues: [{ code: "media_missing", message: "a clip's media is missing" }] } as never);
+    const { run, report } = await pass();
+    expect(report.findings).toContainEqual(expect.objectContaining({ code: "cannot_export", severity: "material" }));
+    expect(report.steps.find((s) => s.kind === "render")).toMatchObject({ outcome: "skipped" });
+    expect(renderCalls).toBe(0);
+    expect(await reviewed()).toBe(false);
+    expect(run.state).toBe("idle");
+  });
+
+  it("reaches review while reporting a scene the person keeps against changed inputs", async () => {
+    await pass({ checkRender: environmental("tools_missing") });
+    await personChange([{ op: "setGraphicParams", clipId: "scene-1-title", params: { ...(await titleParams("scene-1-title")), align: "top" } }]);
+    await personChange([{ op: "editScene", sceneId: "scene-1", patch: { title: "A new opening" } }]);
+    const { report } = await pass();
+    expect(report.findings).toContainEqual(expect.objectContaining({ code: "hand_edit_kept", severity: "material", sceneId: "scene-1" }));
+    expect(ranUnits(report, "check-render")).toEqual([ID]);
+    // Only the person can settle a scene they keep; review is not held hostage to it.
+    expect(await reviewed()).toBe(true);
+    expect((await pass()).report.findings).toContainEqual(expect.objectContaining({ code: "hand_edit_kept", sceneId: "scene-1" }));
+  });
+
+  it("holds the review stage while the video has a material finding, and keeps reporting it", async () => {
+    const black: Finding = { code: "black_frame", severity: "material", message: "the frame in the middle of this scene is black", sceneId: "scene-1" };
+    const first = await pass({ checkRender: async () => [black] });
+    expect(first.report.findings).toContainEqual(black);
+    expect(await reviewed()).toBe(false);
+    const second = await pass({ checkRender: async () => [] });
+    expect(second.report.steps.find((s) => s.kind === "check-render")!.outcome).toBe("reused");
+    expect(second.report.findings).toContainEqual(black);
+    expect(await reviewed()).toBe(false);
+  });
+
+  it("stops the pass as failed, with a finding, when the render fails", async () => {
+    renderStep = async () => {
+      throw new RenderFailure("permanent", "tool_failed", "FFmpeg could not encode the video");
+    };
+    const { run, report } = await pass();
+    expect(run).toMatchObject({ state: "failed", reason: "the render did not succeed; Resume tries again" });
+    expect(report.findings).toContainEqual(expect.objectContaining({ code: "render_failed", severity: "material" }));
+  });
+
+  it("stops as failed when the render it waits for disappears", async () => {
+    vi.spyOn(service, "readRender").mockResolvedValue(null);
+    const { run, report } = await pass();
+    expect(run).toMatchObject({ state: "failed", reason: "the render did not succeed; Resume tries again" });
+    expect(report.findings).toContainEqual(expect.objectContaining({ code: "render_failed" }));
+  });
+
+  it("requests no render when asked to stop before it would", async () => {
+    const controller = new AbortController();
+    const preview = service.preview.bind(service);
+    vi.spyOn(service, "preview").mockImplementation(async (doc) => {
+      controller.abort();
+      return preview(doc);
+    });
+    expect((await pass({ signal: controller.signal })).run.state).toBe("stopped");
+    expect(await renders.list(ID)).toEqual([]);
+  });
+
+  it("cancels the render it waits for when stopped, even one requested before a restart", async () => {
+    const controller = new AbortController();
+    const request = service.requestRender.bind(service);
+    // The render service answers with a job already in progress for this revision, as after a restart.
+    vi.spyOn(service, "requestRender").mockImplementation(async (doc) => ({ ...(await request(doc)), created: false }));
+    renderStep = async (input) => {
+      controller.abort();
+      await untilAborted(input.signal);
+    };
+    expect((await pass({ signal: controller.signal })).run.state).toBe("stopped");
+    await renders.idle();
+    expect((await renders.list(ID)).map((j) => j.state)).toEqual(["cancelled"]);
+  });
+
+  it("cancels the render it is waiting for when asked to stop", async () => {
+    const controller = new AbortController();
+    renderStep = async (input) => {
+      controller.abort();
+      await untilAborted(input.signal);
+    };
+    const { run } = await pass({ signal: controller.signal });
+    expect(run.state).toBe("stopped");
+    await renders.idle();
+    expect((await renders.list(ID)).map((j) => j.state)).toEqual(["cancelled"]);
   });
 });
 

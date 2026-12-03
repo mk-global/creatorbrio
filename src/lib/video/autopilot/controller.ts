@@ -1,0 +1,443 @@
+/**
+ * The autopilot controller (#283, under #278): one per data directory, kept
+ * on `globalThis` so development reloads share it. It owns each production's
+ * run lifecycle and schedules reconcile passes:
+ *
+ * - `start` creates the run record and runs the first pass;
+ * - `notify` is called after a change set, history command or run end someone
+ *   else applied. Edits are debounced up to a maximum wait; a history command
+ *   asks for a pass at once. Passes are single-flight: notices arriving during
+ *   a pass mark it dirty and cause exactly one more pass. The service's own
+ *   commits never call it, so the controller cannot trigger itself;
+ * - `stop` aborts the pass in flight (model call and render included) and
+ *   leaves the ledger consistent;
+ * - `resume` continues a stopped, failed, interrupted, budget-stopped or
+ *   history-paused run. After a history command it is the person's Continue;
+ * - `setBudget` changes the cap.
+ *
+ * Nothing resumes after a restart: a run whose record says `running` but has
+ * no pass in this process reads as `interrupted` until the person resumes it,
+ * so a restart never starts unattended spend.
+ */
+import { randomUUID } from "node:crypto";
+import path from "node:path";
+
+import { getBrandById } from "@/lib/brand";
+import type { ProductionStore } from "@/lib/video/production/store/store";
+import type { MediaRegistry } from "@/lib/video/media/registry";
+import type { RenderJobs } from "@/lib/video/render/jobs";
+import { Ledger } from "./ledger";
+import { Pass, type PassDeps } from "./pass";
+import { loadRoutes, ModelRuntime, type ModelRole, type RoleRoute } from "./runtime";
+import { ProductionService } from "./service";
+import type { ReconcileReport, RunRecord } from "./types";
+import { DEFAULT_BUDGET_USD, MAX_BUDGET_USD } from "./budget-limits";
+
+export { DEFAULT_BUDGET_USD, MAX_BUDGET_USD };
+export const NOTIFY_DEBOUNCE_MS = 4_000;
+/**
+ * The longest notices can keep postponing a pass: a stream of edits closer
+ * together than the debounce delays it, never starves it.
+ */
+export const NOTIFY_MAX_WAIT_MS = 12_000;
+/** Passes that restart because someone else changed the production in between. */
+const MAX_RETRIES = 3;
+
+/** States in which a forward edit schedules a pass. */
+const LISTENING = new Set<RunRecord["state"]>(["idle", "waiting", "paused_for_history", "running"]);
+
+export interface BrandFacts {
+  name: string;
+  colors: { primary?: string; secondary?: string } | null;
+}
+
+export interface ControllerOptions {
+  dataDir: string;
+  store: ProductionStore;
+  media: MediaRegistry;
+  renders: RenderJobs;
+  now?: () => string;
+  /** The brand's name and colours; defaults to the app's brand storage. */
+  brand?: (brandId: string) => Promise<BrandFacts | null>;
+  /** Model routes; defaults to `data/video-models.json` or the shipped defaults. */
+  routes?: () => Promise<{ ok: true; routes: Record<ModelRole, RoleRoute> } | { ok: false; message: string }>;
+  debounceMs?: number;
+  maxWaitMs?: number;
+  pollMs?: number;
+  /** Replaces the FFmpeg probe of rendered files (tests without FFmpeg). */
+  checkRender?: PassDeps["checkRender"];
+}
+
+export interface RunStatus {
+  run: RunRecord;
+  /** Whether a pass is running in this process now. */
+  active: boolean;
+  report: ReconcileReport | null;
+}
+
+/**
+ * When a waiting pass should run after another notice (pure, for tests). An
+ * edit notice postpones a pass only edits asked for, which is the debounce,
+ * up to the deadline; a pass asked for at once (delay 0: a history command,
+ * Resume, a follow-up pass) is never postponed, and any notice can bring a
+ * pass forward.
+ */
+export function planTimer(pending: { fireAt: number; urgent: boolean } | null, now: number, delayMs: number, deadline: number): "keep" | { fireAt: number; urgent: boolean } {
+  const fireAt = Math.min(now + delayMs, deadline);
+  const urgent = delayMs === 0;
+  if (pending && pending.urgent && pending.fireAt <= fireAt) return "keep";
+  return { fireAt, urgent: urgent || (pending !== null && pending.urgent) };
+}
+
+interface Entry {
+  running: Promise<void> | null;
+  dirty: boolean;
+  timer: ReturnType<typeof setTimeout> | null;
+  /** When the pending timer must fire at the latest (epoch ms), however many notices arrive. */
+  deadline: number | null;
+  /** When the pending timer fires (epoch ms). */
+  fireAt: number | null;
+  /** Whether the pending timer was asked for at once (history, Resume, a follow-up pass): never postponed. */
+  urgent: boolean;
+  abort: AbortController | null;
+  /** What asked for the pending timer; the pass is labelled with it. */
+  trigger: string;
+  /** What asked for the pass that follows the running one; anything but an edit outranks an edit. */
+  followUp: string | null;
+  /** Stops in progress: until each has written `stopped`, nothing schedules a pass. */
+  stopping: number;
+  /** The tail of this production's Stops and Resumes, which run one at a time in the order they were pressed. */
+  control: Promise<void>;
+  /** Stops and Resumes queued or running on `control`. */
+  queued: number;
+}
+
+export type ControlResult = { ok: true; status: RunStatus } | { ok: false; code: "not_found" | "no_run" | "already_started" | "invalid_budget"; message: string };
+
+function log(event: string, fields: Record<string, unknown>): void {
+  console.info(JSON.stringify({ component: "video-autopilot", event, ...fields }));
+}
+
+export class AutopilotController {
+  readonly instance = randomUUID();
+  readonly service: ProductionService;
+  private readonly entries = new Map<string, Entry>();
+  /** Notices still reading the run record, per production; `idle()` waits for them. */
+  private readonly reading = new Map<string, number>();
+  /** Set by `shutdown()`: from then on nothing schedules a pass. */
+  private closed = false;
+  private readonly now: () => string;
+  private readonly brand: (brandId: string) => Promise<BrandFacts | null>;
+  private readonly routes: NonNullable<ControllerOptions["routes"]>;
+
+  // Only what the controller needs, in true private fields: it never keeps the
+  // store itself, so the store's history commands are not reachable through it.
+  readonly #tuning: Pick<ControllerOptions, "debounceMs" | "maxWaitMs" | "pollMs" | "checkRender">;
+
+  constructor(options: ControllerOptions) {
+    this.#tuning = { debounceMs: options.debounceMs, maxWaitMs: options.maxWaitMs, pollMs: options.pollMs, checkRender: options.checkRender };
+    this.now = options.now ?? (() => new Date().toISOString());
+    this.service = new ProductionService(options.store, options.media, options.renders, this.now);
+    this.brand =
+      options.brand ??
+      (async (brandId) => {
+        const brand = await getBrandById(brandId);
+        return brand ? { name: brand.name, colors: brand.colors } : null;
+      });
+    this.routes = options.routes ?? (() => loadRoutes(options.dataDir));
+  }
+
+  private ledger(productionId: string): Ledger {
+    return new Ledger(this.service.storeRoot, productionId, this.instance);
+  }
+
+  private entry(productionId: string): Entry {
+    let e = this.entries.get(productionId);
+    if (!e) {
+      e = { running: null, dirty: false, timer: null, deadline: null, fireAt: null, urgent: false, abort: null, trigger: "start", followUp: null, stopping: 0, control: Promise.resolve(), queued: 0 };
+      this.entries.set(productionId, e);
+    }
+    return e;
+  }
+
+  /** The run as a person should see it; a `running` record with no pass here reads as interrupted. */
+  async status(productionId: string): Promise<RunStatus | null> {
+    const ledger = this.ledger(productionId);
+    const run = await ledger.readRun();
+    if (!run) return null;
+    const e = this.entries.get(productionId);
+    // A pass is active while it runs or is about to: a scheduled timer counts.
+    const active = e?.running != null || e?.timer != null;
+    const shown = run.state === "running" && !active ? { ...run, state: "interrupted" as const, reason: "the server stopped while this run was working; press Resume to go on" } : run;
+    return { run: shown, active, report: await ledger.latestReport() };
+  }
+
+  /** Creates the run for a production that has none and starts its first pass. */
+  async start(productionId: string, capUsd = DEFAULT_BUDGET_USD): Promise<ControlResult> {
+    if (!validBudget(capUsd)) return { ok: false, code: "invalid_budget", message: `the budget must be more than $0 and at most $${MAX_BUDGET_USD}` };
+    const loaded = await this.service.load(productionId);
+    if (loaded.status !== "ok") return { ok: false, code: "not_found", message: "no such production" };
+    const ledger = this.ledger(productionId);
+    if (await ledger.readRun()) return { ok: false, code: "already_started", message: "this production already has an automatic run" };
+    const run = ledger.newRun(capUsd, this.now());
+    run.continuedAtGeneration = loaded.state.generation;
+    run.state = "running";
+    await ledger.writeRun(run);
+    log("run_started", { productionId, capUsd });
+    this.schedule(productionId, "start", 0);
+    return { ok: true, status: (await this.status(productionId))! };
+  }
+
+  /**
+   * After a change set, history command or run end someone else applied: one
+   * coalesced pass. Edits are debounced; a history command asks for a pass at
+   * once, because its pause depends on a pass seeing it.
+   */
+  notify(productionId: string, cause: "edit" | "history" = "edit"): void {
+    if (this.closed) return;
+    this.reading.set(productionId, (this.reading.get(productionId) ?? 0) + 1);
+    void (async () => {
+      const run = await this.ledger(productionId).readRun();
+      if (!run || !LISTENING.has(run.state)) return;
+      if (run.state === "running" && this.entries.get(productionId)?.running == null) return; // interrupted: waits for Resume
+      this.schedule(productionId, cause, cause === "history" ? 0 : this.#tuning.debounceMs ?? NOTIFY_DEBOUNCE_MS);
+    })()
+      .catch((error) => log("notify_failed", { productionId, name: (error as Error)?.name }))
+      .finally(() => {
+        const left = (this.reading.get(productionId) ?? 1) - 1;
+        if (left > 0) this.reading.set(productionId, left);
+        else this.reading.delete(productionId);
+      });
+  }
+
+  /**
+   * Stops the run: no pass is scheduled from the moment Stop is pressed until
+   * it has written `stopped`, so a notice during its wait cannot start one, and
+   * a pass that was about to start finds the run stopped (see `drive`).
+   */
+  async stop(productionId: string): Promise<ControlResult> {
+    const e = this.entry(productionId);
+    // Counted at once, before Stop waits its turn, so no pass is scheduled from the moment it is pressed.
+    e.stopping++;
+    let found: boolean;
+    try {
+      found = await this.inTurn(e, () => this.halt(productionId, e));
+    } finally {
+      e.stopping--;
+      this.release(productionId, e);
+    }
+    if (!found) return { ok: false, code: "no_run", message: "this production has no automatic run" };
+    log("run_stopped", { productionId });
+    return { ok: true, status: (await this.status(productionId))! };
+  }
+
+  /** Runs a Stop's or a Resume's work after every one pressed before it on this production, so the later press wins. */
+  private inTurn<T>(e: Entry, work: () => Promise<T>): Promise<T> {
+    e.queued++;
+    const result = e.control.then(work);
+    e.control = result.then(
+      () => undefined,
+      () => undefined
+    );
+    return result.finally(() => {
+      e.queued--;
+    });
+  }
+
+  /** Forgets a production's entry once nothing is pending, queued or running for it, so a Stop or Resume of a production without a run leaves nothing behind. */
+  private release(productionId: string, e: Entry): void {
+    if (e.stopping === 0 && e.queued === 0 && !e.running && !e.timer && this.entries.get(productionId) === e) this.entries.delete(productionId);
+  }
+
+  /** Stop's work: false when the production has no run. */
+  private async halt(productionId: string, e: Entry): Promise<boolean> {
+    const ledger = this.ledger(productionId);
+    if (!(await ledger.readRun())) return false;
+    this.cancelPending(e);
+    e.abort?.abort();
+    if (e.running) await e.running;
+    await ledger.updateRun((latest) => (latest!.state === "stopped" ? latest! : { ...latest!, state: "stopped", reason: null, updatedAt: this.now() }));
+    return true;
+  }
+
+  /** Drops a pending timer and any follow-up pass. */
+  private cancelPending(e: Entry): void {
+    if (e.timer) clearTimeout(e.timer);
+    e.timer = null;
+    e.deadline = null;
+    e.fireAt = null;
+    e.urgent = false;
+    e.followUp = null;
+    e.dirty = false;
+  }
+
+  /**
+   * Resume, or Continue after a history command: go on from the production as
+   * it is now, whose generation becomes the run's starting point. Pressed while
+   * a pass is pending or running, it is recorded all the same; the running pass
+   * adopts it when it next saves, and one more pass follows. Stops and Resumes
+   * of one production take turns in the order they were pressed, so the later
+   * press wins.
+   */
+  async resume(productionId: string): Promise<ControlResult> {
+    const e = this.entry(productionId);
+    try {
+      return await this.inTurn(e, () => this.resumeNow(productionId));
+    } finally {
+      this.release(productionId, e);
+    }
+  }
+
+  private async resumeNow(productionId: string): Promise<ControlResult> {
+    const ledger = this.ledger(productionId);
+    const status = await this.status(productionId);
+    // Every state can be resumed: a `running` record with no pass here reads as interrupted.
+    if (!status) return { ok: false, code: "no_run", message: "this production has no automatic run" };
+    const loaded = await this.service.load(productionId);
+    if (loaded.status !== "ok") return { ok: false, code: "not_found", message: "no such production" };
+    const active = status.active;
+    await ledger.updateRun((run) => ({ ...run!, ...(active ? {} : { state: "running" as const, reason: null }), continuedAtGeneration: Math.max(run!.continuedAtGeneration, loaded.state.generation), historyHold: null, updatedAt: this.now() }));
+    log("run_resumed", { productionId, from: status.run.state });
+    this.schedule(productionId, "resume", 0);
+    return { ok: true, status: (await this.status(productionId))! };
+  }
+
+  async setBudget(productionId: string, capUsd: number): Promise<ControlResult> {
+    if (!validBudget(capUsd)) return { ok: false, code: "invalid_budget", message: `the budget must be more than $0 and at most $${MAX_BUDGET_USD}` };
+    const ledger = this.ledger(productionId);
+    const run = await ledger.readRun();
+    if (!run) return { ok: false, code: "no_run", message: "this production has no automatic run" };
+    await ledger.updateRun((onDisk) => {
+      const latest = onDisk ?? run;
+      return { ...latest, budget: { ...latest.budget, capUsd }, updatedAt: this.now() };
+    });
+    log("budget_changed", { productionId, capUsd });
+    return { ok: true, status: (await this.status(productionId))! };
+  }
+
+  /**
+   * Aborts every pass in this process and waits for them (test restarts); a
+   * pass aborted this way records its run as stopped. The controller is closed
+   * for good: a notice still reading the run, or arriving later, starts nothing.
+   */
+  async shutdown(): Promise<void> {
+    this.closed = true;
+    for (const e of this.entries.values()) {
+      this.cancelPending(e);
+      e.abort?.abort();
+    }
+    await Promise.all([...this.entries.values()].map((e) => e.running));
+    this.entries.clear();
+  }
+
+  /** Resolves once no notice is being read and no pass is scheduled or running for the production (tests and shutdown). */
+  async idle(productionId: string): Promise<void> {
+    for (;;) {
+      const e = this.entries.get(productionId);
+      const reading = (this.reading.get(productionId) ?? 0) > 0;
+      if (!reading && (!e || (!e.running && !e.timer))) return;
+      if (e?.running) await e.running;
+      else await new Promise((r) => setTimeout(r, 20));
+    }
+  }
+
+  private schedule(productionId: string, trigger: string, delayMs: number): void {
+    if (this.closed) return;
+    const e = this.entry(productionId);
+    if (e.stopping > 0) return;
+    if (e.running) {
+      if (e.followUp === null || e.followUp === "edit") e.followUp = trigger;
+      e.dirty = true;
+      return;
+    }
+    const now = Date.now();
+    e.deadline ??= now + (this.#tuning.maxWaitMs ?? NOTIFY_MAX_WAIT_MS);
+    const plan = planTimer(e.timer && e.fireAt !== null ? { fireAt: e.fireAt, urgent: e.urgent } : null, now, delayMs, e.deadline);
+    if (plan === "keep") return;
+    if (e.timer) clearTimeout(e.timer);
+    e.trigger = trigger;
+    e.fireAt = plan.fireAt;
+    e.urgent = plan.urgent;
+    e.timer = setTimeout(() => {
+      e.timer = null;
+      e.deadline = null;
+      e.fireAt = null;
+      e.urgent = false;
+      if (this.closed || e.stopping > 0) return;
+      // The label is fixed when the timer fires, so a later notice cannot relabel this pass.
+      const firedBy = e.trigger;
+      // The abort handle exists before any await, so a Stop at any moment reaches the pass.
+      e.abort = new AbortController();
+      // A pass that fails even to record its failure (its run record cannot be
+      // written) is logged here, never left as an unhandled rejection; the run
+      // then reads as interrupted and resumes when the person asks.
+      e.running = this.drive(productionId, firedBy, e.abort.signal)
+        .catch((error: unknown) => log("pass_crashed", { productionId, name: error instanceof Error ? error.name : "unknown" }))
+        .finally(() => {
+        e.running = null;
+        e.abort = null;
+        if (e.dirty) {
+          e.dirty = false;
+          const followUp = e.followUp ?? "edit";
+          e.followUp = null;
+          this.schedule(productionId, followUp, 0);
+        }
+      });
+    }, Math.max(0, plan.fireAt - now));
+  }
+
+  /** Runs passes until one ends without a concurrent change, holding the production's lease. */
+  private async drive(productionId: string, trigger: string, signal: AbortSignal): Promise<void> {
+    const ledger = this.ledger(productionId);
+    if (!(await ledger.acquire())) {
+      log("lease_held", { productionId });
+      return;
+    }
+    try {
+      for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+        const onDisk = await ledger.readRun();
+        if (!onDisk || signal.aborted) return;
+        // Stop is checked inside the record's own update, so a Stop written in between is never overwritten.
+        const run = await ledger.updateRun((r) => (r!.state === "stopped" ? r! : { ...r!, state: "running", reason: null }));
+        if (run.state === "stopped") return;
+        const routes = await this.routes();
+        if (!routes.ok) {
+          await ledger.updateRun((r) => ({ ...r!, state: "failed", reason: `the model configuration is not valid: ${routes.message}`, updatedAt: this.now() }));
+          return;
+        }
+        const loaded = await this.service.load(productionId);
+        const brandId = loaded.status === "ok" ? loaded.state.history.current.brandId : "default";
+        const brand = (await this.brand(brandId)) ?? { name: "Brand", colors: null };
+        const pass = new Pass(
+          { service: this.service, ledger, runtime: new ModelRuntime(routes.routes), brand, signal, now: this.now, log, pollMs: this.#tuning.pollMs, checkRender: this.#tuning.checkRender },
+          run,
+          productionId,
+          attempt === 0 ? trigger : "retry"
+        );
+        const outcome = await pass.execute();
+        log("pass_finished", { productionId, pass: outcome.report.pass, state: outcome.run.state, ran: outcome.report.steps.filter((s) => s.outcome === "ran").length, costUsd: outcome.report.costUsd });
+        if (!outcome.retry) return;
+      }
+      await ledger.updateRun((r) => ({ ...r!, state: "waiting", reason: "the production kept changing; the next edit tries again", updatedAt: this.now() }));
+    } finally {
+      await ledger.release();
+    }
+  }
+}
+
+function validBudget(capUsd: number): boolean {
+  return typeof capUsd === "number" && Number.isFinite(capUsd) && capUsd > 0 && capUsd <= MAX_BUDGET_USD;
+}
+
+const controllers: Map<string, AutopilotController> = ((globalThis as { __creatorbrioAutopilot?: Map<string, AutopilotController> }).__creatorbrioAutopilot ??= new Map());
+
+/** The one controller for a data directory. */
+export function autopilotController(options: ControllerOptions): AutopilotController {
+  const key = path.resolve(/*turbopackIgnore: true*/ options.dataDir);
+  let controller = controllers.get(key);
+  if (!controller) {
+    controller = new AutopilotController(options);
+    controllers.set(key, controller);
+  }
+  return controller;
+}

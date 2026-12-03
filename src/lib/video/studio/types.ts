@@ -13,6 +13,7 @@ import type { CompileIssue, RenderPlan } from "@/lib/video/render/plan";
 import type { RenderProgress } from "@/lib/video/render/execute-types";
 import type { RenderState } from "@/lib/video/render/render-record";
 import type { MediaKind, Production } from "@/types/production";
+import type { Finding, ReportStep, RunState } from "@/lib/video/autopilot/types";
 
 export type { ProductionOp, ProductionSummary };
 
@@ -96,3 +97,23 @@ export interface PreviewView {
 
 /** Why the engine or admission refused a change; `path` points into the production. */
 export type RefusalIssue = ChangeIssue | AdmissionIssue;
+
+/** A production's automatic run, as `GET .../autopilot` returns it (#284). */
+export interface AutopilotRunView {
+  state: RunState;
+  reason: string | null;
+  active: boolean;
+  passes: number;
+  budget: { capUsd: number; spentUsd: number; uncertainUsd: number; narrationCharacters: number; otherPaidUsd: number; estimate: true };
+  report: {
+    pass: number;
+    startedAt: string;
+    endedAt: string;
+    trigger: string;
+    state: RunState;
+    committedChangeSets: number;
+    costUsd: number;
+    steps: ReportStep[];
+    findings: Finding[];
+  } | null;
+}
