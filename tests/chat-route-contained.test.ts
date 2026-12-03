@@ -569,35 +569,36 @@ describe("a contained design run", () => {
     expect(await callListener(port, token, `/api/carousels/${own.id}`)).toBe(401);
   });
 
-  it("never logs any part of a secret that the agent's error output splits across the log's size limit, or across its writes (#246)", async () => {
-    // A sign-in token as long as a real one, 108 characters, in the token file the run reads.
-    const secret = `sk-ant-oat01-${"Qz7_-".repeat(19)}`.slice(0, 108);
-    expect(secret).toHaveLength(108);
-    await writeFile(tokenFile, `${secret}\n`, { mode: 0o600 });
-    const LIMIT = 8192;
-    // Every 20-character piece of it: none may reach a log.
-    const pieces = Array.from({ length: secret.length - 19 }, (_, i) => secret.slice(i, i + 20));
-    const logged = () => String(vi.mocked(console.error).mock.calls.find((call) => call[0] === "[chat] Claude subprocess exited non-zero")?.[1]?.stderr);
-    for (const early of [false, true]) {
-      for (const head of [1, 54, 107]) {
-        const label = `${early ? "a whole secret first, then " : ""}${head} characters at the limit`;
-        vi.mocked(console.error).mockClear();
-        await play("stderr-cap");
-        // The first write ends with the first `head` characters of the secret, at the limit; the rest of it comes in the next write, and more after that.
-        // With a whole secret first, redaction shortens the text, so the limit falls inside the same characters either way.
-        const chunks = [...(early ? [`early ${secret} early-end\n`] : []), `${"x".repeat(LIMIT - head)}${secret.slice(0, head)}`, `${secret.slice(head)} done\n`, `${"z".repeat(50)}\n`];
-        await writeFile(path.join(fakeDir, "stderr-chunks.json"), JSON.stringify(chunks));
-        const { own } = await newCarousels();
-        const { events } = await postChat({ carouselId: own.id });
-        expect(events, label).toContainEqual(expect.objectContaining({ type: "error", code: "agent_failed" }));
-        const text = logged();
-        // Something was logged, so the check is not met by logging nothing, and the secret that was whole is redacted.
-        expect(text, label).toContain("x".repeat(100));
-        if (early) expect(text, label).toContain("early [redacted] early-end");
-        for (const piece of pieces) expect(text.includes(piece), `${label}: ${piece}`).toBe(false);
-      }
+  // One test per case (#310): each is a whole design run with its own agent process, and six of them in one test
+  // took longer than the 5 s test limit on a busy machine. Every case and every assertion is the same as before.
+  it.each([false, true].flatMap((early) => [1, 54, 107].map((head) => ({ early, head }))))(
+    "never logs any part of a secret that the agent's error output splits across the log's size limit, or across its writes (#246): early $early, $head at the limit",
+    async ({ early, head }) => {
+      // A sign-in token as long as a real one, 108 characters, in the token file the run reads.
+      const secret = `sk-ant-oat01-${"Qz7_-".repeat(19)}`.slice(0, 108);
+      expect(secret).toHaveLength(108);
+      await writeFile(tokenFile, `${secret}\n`, { mode: 0o600 });
+      const LIMIT = 8192;
+      // Every 20-character piece of it: none may reach a log.
+      const pieces = Array.from({ length: secret.length - 19 }, (_, i) => secret.slice(i, i + 20));
+      const logged = () => String(vi.mocked(console.error).mock.calls.find((call) => call[0] === "[chat] Claude subprocess exited non-zero")?.[1]?.stderr);
+      const label = `${early ? "a whole secret first, then " : ""}${head} characters at the limit`;
+      vi.mocked(console.error).mockClear();
+      await play("stderr-cap");
+      // The first write ends with the first `head` characters of the secret, at the limit; the rest of it comes in the next write, and more after that.
+      // With a whole secret first, redaction shortens the text, so the limit falls inside the same characters either way.
+      const chunks = [...(early ? [`early ${secret} early-end\n`] : []), `${"x".repeat(LIMIT - head)}${secret.slice(0, head)}`, `${secret.slice(head)} done\n`, `${"z".repeat(50)}\n`];
+      await writeFile(path.join(fakeDir, "stderr-chunks.json"), JSON.stringify(chunks));
+      const { own } = await newCarousels();
+      const { events } = await postChat({ carouselId: own.id });
+      expect(events, label).toContainEqual(expect.objectContaining({ type: "error", code: "agent_failed" }));
+      const text = logged();
+      // Something was logged, so the check is not met by logging nothing, and the secret that was whole is redacted.
+      expect(text, label).toContain("x".repeat(100));
+      if (early) expect(text, label).toContain("early [redacted] early-end");
+      for (const piece of pieces) expect(text.includes(piece), `${label}: ${piece}`).toBe(false);
     }
-  });
+  );
 
   it("revokes the token when the person stops the run, and stores it in no run record (#226)", async () => {
     await play("hang");
