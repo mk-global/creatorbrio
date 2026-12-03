@@ -106,8 +106,10 @@ interface Entry {
   followUp: string | null;
   /** Stops in progress: until each has written `stopped`, nothing schedules a pass. */
   stopping: number;
-  /** Settles when the latest Stop has finished, whatever its outcome; Resume waits for it. */
-  stopped: Promise<void>;
+  /** The tail of this production's Stops and Resumes, which run one at a time in the order they were pressed. */
+  control: Promise<void>;
+  /** Stops and Resumes queued or running on `control`. */
+  queued: number;
 }
 
 export type ControlResult = { ok: true; status: RunStatus } | { ok: false; code: "not_found" | "no_run" | "already_started" | "invalid_budget"; message: string };
@@ -152,7 +154,7 @@ export class AutopilotController {
   private entry(productionId: string): Entry {
     let e = this.entries.get(productionId);
     if (!e) {
-      e = { running: null, dirty: false, timer: null, deadline: null, fireAt: null, urgent: false, abort: null, trigger: "start", followUp: null, stopping: 0, stopped: Promise.resolve() };
+      e = { running: null, dirty: false, timer: null, deadline: null, fireAt: null, urgent: false, abort: null, trigger: "start", followUp: null, stopping: 0, control: Promise.resolve(), queued: 0 };
       this.entries.set(productionId, e);
     }
     return e;
@@ -215,25 +217,36 @@ export class AutopilotController {
    */
   async stop(productionId: string): Promise<ControlResult> {
     const e = this.entry(productionId);
+    // Counted at once, before Stop waits its turn, so no pass is scheduled from the moment it is pressed.
     e.stopping++;
-    const halting = this.halt(productionId, e);
-    e.stopped = halting.then(
+    let found: boolean;
+    try {
+      found = await this.inTurn(e, () => this.halt(productionId, e));
+    } finally {
+      e.stopping--;
+      this.release(productionId, e);
+    }
+    if (!found) return { ok: false, code: "no_run", message: "this production has no automatic run" };
+    log("run_stopped", { productionId });
+    return { ok: true, status: (await this.status(productionId))! };
+  }
+
+  /** Runs a Stop's or a Resume's work after every one pressed before it on this production, so the later press wins. */
+  private inTurn<T>(e: Entry, work: () => Promise<T>): Promise<T> {
+    e.queued++;
+    const result = e.control.then(work);
+    e.control = result.then(
       () => undefined,
       () => undefined
     );
-    let found: boolean;
-    try {
-      found = await halting;
-    } finally {
-      e.stopping--;
-    }
-    if (!found) {
-      // A Stop on a production without a run leaves nothing behind.
-      if (e.stopping === 0 && !e.running && !e.timer && this.entries.get(productionId) === e) this.entries.delete(productionId);
-      return { ok: false, code: "no_run", message: "this production has no automatic run" };
-    }
-    log("run_stopped", { productionId });
-    return { ok: true, status: (await this.status(productionId))! };
+    return result.finally(() => {
+      e.queued--;
+    });
+  }
+
+  /** Forgets a production's entry once nothing is pending, queued or running for it, so a Stop or Resume of a production without a run leaves nothing behind. */
+  private release(productionId: string, e: Entry): void {
+    if (e.stopping === 0 && e.queued === 0 && !e.running && !e.timer && this.entries.get(productionId) === e) this.entries.delete(productionId);
   }
 
   /** Stop's work: false when the production has no run. */
@@ -262,13 +275,21 @@ export class AutopilotController {
    * Resume, or Continue after a history command: go on from the production as
    * it is now, whose generation becomes the run's starting point. Pressed while
    * a pass is pending or running, it is recorded all the same; the running pass
-   * adopts it when it next saves, and one more pass follows. Pressed while a
-   * Stop is still finishing, it waits for the Stop and then resumes.
+   * adopts it when it next saves, and one more pass follows. Stops and Resumes
+   * of one production take turns in the order they were pressed, so the later
+   * press wins.
    */
   async resume(productionId: string): Promise<ControlResult> {
+    const e = this.entry(productionId);
+    try {
+      return await this.inTurn(e, () => this.resumeNow(productionId));
+    } finally {
+      this.release(productionId, e);
+    }
+  }
+
+  private async resumeNow(productionId: string): Promise<ControlResult> {
     const ledger = this.ledger(productionId);
-    // A Stop still in progress finishes first, so Resume, pressed after it, goes on from `stopped` instead of being overwritten by it.
-    for (let e = this.entries.get(productionId); e && e.stopping > 0; e = this.entries.get(productionId)) await e.stopped;
     const status = await this.status(productionId);
     // Every state can be resumed: a `running` record with no pass here reads as interrupted.
     if (!status) return { ok: false, code: "no_run", message: "this production has no automatic run" };
