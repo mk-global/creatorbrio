@@ -4,13 +4,15 @@
 
 ## Current status
 
-Status as of 2026-11-30, from merged pull requests and open issues.
-No Video Studio capability has merged since 2026-11-08; the Studio page moved into the Design C app shell ([#175](https://github.com/mk-global/creatorbrio/issues/175)).
+Status as of 2026-12-02, from merged pull requests and open issues.
+The Studio page moved into the Design C app shell ([#175](https://github.com/mk-global/creatorbrio/issues/175)), and automatic production from one instruction followed (#278).
 A workstream is delivered only when its issue's acceptance criteria are met; every workstream and gate issue below is still open.
 
 **What a person can do today:** edit an Instagram Reel by hand on the Studio page (`/studio`): pair a browser, import media by path, preview with sound, move, trim, split and delete clips, add titles, lower thirds and typed captions, undo and redo, and export an MP4 checked against the Instagram Reel profile.
+A 16:9 YouTube video made from one instruction is edited the same way and exported against the YouTube profile.
 It has been verified with synthetic media only; creative acceptance on real footage is pending.
-No AI-assisted video editing exists yet: the Production API has an authority for agent runs, but nothing uses it.
+A person can also make a first video from one instruction: automatic production (#278) writes a title-card outline with the person's Claude Code, renders and checks it within a model budget, and afterwards redoes only the work an edit affects ([video-autopilot.md](../../architecture/video-autopilot.md)).
+Narration, footage, music and research are not built yet.
 
 **Autonomous production.** The [autonomous video production architecture](../../research/video-studio/autonomous-video-production.md) ([#272](https://github.com/mk-global/creatorbrio/issues/272)) plans a one-instruction topic-to-video slice of Create Studio in six founder prompts, tracked by [#278](https://github.com/mk-global/creatorbrio/issues/278), [#274](https://github.com/mk-global/creatorbrio/issues/274), [#275](https://github.com/mk-global/creatorbrio/issues/275), [#276](https://github.com/mk-global/creatorbrio/issues/276) and [#277](https://github.com/mk-global/creatorbrio/issues/277).
 By founder decision FD-N it runs ahead of the sequence below; its deviations from this roadmap and the specification are listed in that document's section 13.

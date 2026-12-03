@@ -24,6 +24,9 @@ import { AutopilotController, planTimer } from "@/lib/video/autopilot/controller
 import { DEFAULT_ROUTES } from "@/lib/video/autopilot/runtime";
 import { Ledger } from "@/lib/video/autopilot/ledger";
 import { productionSlice } from "@/lib/video/autopilot/fingerprint";
+import { RenderJobs } from "@/lib/video/render/jobs";
+import { FFMPEG_MISSING } from "./helpers/media-fixtures";
+import { chromiumPath } from "./helpers/native-pdf";
 import type { Production } from "@/types/production";
 import { AT, BRAND, OUTLINE, PRODUCTION_ID as ID, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
 
@@ -31,16 +34,23 @@ let ws: AutopilotWorkspace;
 const controllers: AutopilotController[] = [];
 // The workspace's parts under short names.
 let store: AutopilotWorkspace["store"];
+let media: AutopilotWorkspace["media"];
+/** The render jobs the controllers use; the real render test replaces the workspace's. */
+let renders: RenderJobs;
 let fakeDir: string;
+let workdir: string;
+
+const E2E_MISSING = FFMPEG_MISSING ?? (chromiumPath() ? null : "Chromium is not installed for Puppeteer");
 
 beforeEach(async () => {
   ws = await autopilotWorkspace();
   cli.path = ws.claudePath;
-  ({ store, fakeDir } = ws);
+  ({ store, media, renders, fakeDir, workdir } = ws);
 });
 
 const create = (instruction?: string) => ws.create(instruction);
 const modelCalls = () => ws.modelCalls();
+const scenario = (name: Parameters<AutopilotWorkspace["scenario"]>[0]) => ws.scenario(name);
 
 /** A person's change to the production, as the Studio would commit it. */
 async function personEdit(ops: unknown[], summary = "Edit") {
@@ -54,15 +64,19 @@ afterEach(async () => {
     await c.stop(ID).catch(() => undefined);
     await c.idle(ID);
   }
+  if (renders !== ws.renders) {
+    renders.stop();
+    await renders.idle();
+  }
   await ws.dispose();
 });
 
 function controller(overrides: Partial<ConstructorParameters<typeof AutopilotController>[0]> = {}): AutopilotController {
   const c = new AutopilotController({
     dataDir: ws.workdir,
-    store: ws.store,
-    media: ws.media,
-    renders: ws.renders,
+    store,
+    media,
+    renders,
     now: () => new Date().toISOString(),
     brand: async () => BRAND,
     routes: async () => ({ ok: true, routes: DEFAULT_ROUTES }),
@@ -201,6 +215,255 @@ describe("the run's lifecycle", () => {
     expect(outcome).not.toBe("hung");
     expect((await c.status(ID))!.run.state).toBe("stopped");
     expect(await ws.modelCalls()).toBe(0);
+  });
+
+  it("starts no pass from a notice still being read when the controller shuts down", { timeout: 60_000 }, async () => {
+    await ws.create();
+    const c = controller();
+    await c.start(ID);
+    await c.idle(ID);
+    const ledger = new Ledger(path.join(ws.workdir, "video"), ID, "test");
+    const before = (await ledger.readRun())!.passes;
+    // The notice reads the run record asynchronously; shutdown happens while it does.
+    c.notify(ID, "history");
+    await c.shutdown();
+    await new Promise((r) => setTimeout(r, 300));
+    await c.idle(ID);
+    expect((await ledger.readRun())!.passes).toBe(before);
+    c.notify(ID, "history");
+    await new Promise((r) => setTimeout(r, 100));
+    await c.idle(ID);
+    expect((await ledger.readRun())!.passes).toBe(before);
+  });
+
+  it("stays stopped when a notice arrives while Stop waits for the pass, even when Stop's write is slow", { timeout: 60_000 }, async () => {
+    await ws.create();
+    let entered!: () => void;
+    const taking = new Promise<void>((r) => (entered = r));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const acquire = Ledger.prototype.acquire;
+    const writeRun = Ledger.prototype.writeRun;
+    let first = true;
+    let leases = 0;
+    // The first pass waits while taking its lease, so Stop's abort lands before the pass could record it.
+    Ledger.prototype.acquire = async function (this: InstanceType<typeof Ledger>) {
+      leases += 1;
+      if (first) {
+        first = false;
+        entered();
+        await gate;
+      }
+      return acquire.call(this);
+    };
+    // Stop's own write takes a while, as on a busy disk.
+    Ledger.prototype.writeRun = async function (this: InstanceType<typeof Ledger>, run: Parameters<typeof writeRun>[0]) {
+      if (run.state === "stopped") await new Promise((r) => setTimeout(r, 300));
+      return writeRun.call(this, run);
+    };
+    try {
+      const c = controller();
+      await c.start(ID);
+      await taking;
+      const stopping = c.stop(ID);
+      // Stop is now waiting for the pass; a person's undo is heard meanwhile.
+      await new Promise((r) => setTimeout(r, 30));
+      c.notify(ID, "history");
+      await new Promise((r) => setTimeout(r, 30));
+      release();
+      expect((await stopping).ok).toBe(true);
+      const generation = (await current()).generation;
+      await new Promise((r) => setTimeout(r, 500));
+      await c.idle(ID);
+      expect((await c.status(ID))!.run.state).toBe("stopped");
+      expect(await ws.modelCalls()).toBe(0);
+      expect((await current()).generation).toBe(generation);
+      // No follow-up pass even began: the notice heard during Stop scheduled nothing.
+      expect(leases).toBe(1);
+    } finally {
+      Ledger.prototype.acquire = acquire;
+      Ledger.prototype.writeRun = writeRun;
+    }
+  });
+
+  it("stays stopped when another server's pass read the run just before this server's Stop wrote it", { timeout: 60_000 }, async () => {
+    await ws.create();
+    let entered!: () => void;
+    const reading = new Promise<void>((r) => (entered = r));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const acquire = Ledger.prototype.acquire;
+    const readRun = Ledger.prototype.readRun;
+    let armed = false;
+    let first = true;
+    // The pass's first read of the run, right after it takes its lease, is held once it has read.
+    Ledger.prototype.acquire = async function (this: InstanceType<typeof Ledger>) {
+      const taken = await acquire.call(this);
+      if (first) {
+        first = false;
+        armed = true;
+      }
+      return taken;
+    };
+    Ledger.prototype.readRun = async function (this: InstanceType<typeof Ledger>) {
+      const run = await readRun.call(this);
+      if (armed) {
+        armed = false;
+        entered();
+        await gate;
+      }
+      return run;
+    };
+    try {
+      const working = controller();
+      const other = controller();
+      await working.start(ID);
+      await reading;
+      // Stop reaches a server that is not running the pass, so it cannot abort it.
+      expect((await other.stop(ID)).ok).toBe(true);
+      release();
+      await working.idle(ID);
+      expect((await other.status(ID))!.run.state).toBe("stopped");
+      expect(await ws.modelCalls()).toBe(0);
+    } finally {
+      Ledger.prototype.acquire = acquire;
+      Ledger.prototype.readRun = readRun;
+    }
+  });
+
+  it("resumes after a Stop still finishing when Resume is pressed, instead of being overwritten by it", { timeout: 60_000 }, async () => {
+    await ws.create();
+    let entered!: () => void;
+    const taking = new Promise<void>((r) => (entered = r));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const acquire = Ledger.prototype.acquire;
+    let first = true;
+    Ledger.prototype.acquire = async function (this: InstanceType<typeof Ledger>) {
+      if (first) {
+        first = false;
+        entered();
+        await gate;
+      }
+      return acquire.call(this);
+    };
+    try {
+      const c = controller();
+      await c.start(ID);
+      await taking;
+      const stopping = c.stop(ID);
+      await new Promise((r) => setTimeout(r, 30));
+      // A second tab, or a second click, resumes while Stop waits for the pass.
+      const resuming = c.resume(ID);
+      await new Promise((r) => setTimeout(r, 30));
+      release();
+      expect(await stopping).toMatchObject({ ok: true, status: { run: { state: "stopped" } } });
+      const resumed = await resuming;
+      expect(resumed.ok).toBe(true);
+      await c.idle(ID);
+      expect((await c.status(ID))!.run.state).toBe("idle");
+    } finally {
+      Ledger.prototype.acquire = acquire;
+    }
+  });
+
+  it("takes overlapping Stops in turn, so a Resume pressed after them both resumes the run", { timeout: 60_000 }, async () => {
+    await ws.create();
+    const c = controller();
+    await c.start(ID);
+    await c.idle(ID);
+    let entered!: () => void;
+    const reading = new Promise<void>((r) => (entered = r));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const readRun = Ledger.prototype.readRun;
+    let armed = true;
+    // The first Stop's read of the run is slow, as on a busy disk.
+    Ledger.prototype.readRun = async function (this: InstanceType<typeof Ledger>) {
+      if (armed) {
+        armed = false;
+        entered();
+        await gate;
+      }
+      return readRun.call(this);
+    };
+    try {
+      const first = c.stop(ID);
+      await reading;
+      let secondAnswered = false;
+      const second = c.stop(ID).then((r) => ((secondAnswered = true), r));
+      await new Promise((r) => setTimeout(r, 100));
+      // The second Stop waits for the first rather than finishing beside it.
+      expect(secondAnswered).toBe(false);
+      release();
+      expect((await first).ok).toBe(true);
+      expect((await second).ok).toBe(true);
+      expect((await c.resume(ID)).ok).toBe(true);
+      await c.idle(ID);
+      expect((await c.status(ID))!.run.state).toBe("idle");
+    } finally {
+      Ledger.prototype.readRun = readRun;
+    }
+  });
+
+  it("stays stopped when Stop is pressed while a Resume is still working", { timeout: 60_000 }, async () => {
+    await ws.create();
+    const c = controller();
+    await c.start(ID);
+    await c.idle(ID);
+    expect((await c.stop(ID)).ok).toBe(true);
+    let entered!: () => void;
+    const reading = new Promise<void>((r) => (entered = r));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const readRun = Ledger.prototype.readRun;
+    let armed = true;
+    // Resume's read of the run is slow, so Stop is pressed while Resume works.
+    Ledger.prototype.readRun = async function (this: InstanceType<typeof Ledger>) {
+      if (armed) {
+        armed = false;
+        entered();
+        await gate;
+      }
+      return readRun.call(this);
+    };
+    try {
+      const resuming = c.resume(ID);
+      await reading;
+      const stopping = c.stop(ID);
+      await new Promise((r) => setTimeout(r, 50));
+      release();
+      expect((await resuming).ok).toBe(true);
+      expect((await stopping).ok).toBe(true);
+      await c.idle(ID);
+      expect((await c.status(ID))!.run.state).toBe("stopped");
+    } finally {
+      Ledger.prototype.readRun = readRun;
+    }
+  });
+
+  it("keeps nothing for a production without a run that someone tried to stop", async () => {
+    await ws.create();
+    const c = controller();
+    expect(await c.stop(ID)).toMatchObject({ ok: false, code: "no_run" });
+    expect((c as unknown as { entries: Map<string, unknown> }).entries.has(ID)).toBe(false);
+  });
+
+  it("resumes a run from every state, and answers only no_run or not_found otherwise", { timeout: 60_000 }, async () => {
+    const c = controller({ routes: async () => ({ ok: false, message: "test: no model" }) });
+    // A production with neither a run nor a document, then a run whose production cannot be loaded.
+    expect(await c.resume(ID)).toMatchObject({ ok: false, code: "no_run" });
+    const ledger = new Ledger(path.join(ws.workdir, "video"), ID, "test");
+    await ledger.writeRun({ ...ledger.newRun(2, AT), state: "idle" });
+    expect(await c.resume(ID)).toMatchObject({ ok: false, code: "not_found" });
+    await ws.create();
+    for (const state of ["running", "idle", "waiting", "stopped", "paused_for_history", "budget_exhausted", "interrupted", "failed"] as const) {
+      await c.idle(ID);
+      await ledger.writeRun({ ...ledger.newRun(2, AT), state });
+      const resumed = await c.resume(ID);
+      expect(resumed.ok, state).toBe(true);
+    }
+    await c.idle(ID);
   });
 
   it("debounces edits up to the deadline, and never postpones a pass asked for at once", () => {
@@ -519,4 +782,267 @@ describe("decisions after a restore", () => {
     expect(status.report!.committedChangeSets).toBe(0);
   });
 
+});
+
+describe("decisions, history and evidence a pass must respect", () => {
+  it("does not pause for a redo left from before Continue", { timeout: 60_000 }, async () => {
+    await create();
+    const c = controller();
+    await c.start(ID);
+    await c.idle(ID);
+    // An edit automatic production does not depend on, so Continue has nothing to commit and the redo stays.
+    await personEdit([{ op: "renameProduction", name: "Sleep, renamed" }], "Rename");
+    expect((await reconcile(c)).report!.committedChangeSets).toBe(0);
+    const d = await current();
+    expect((await store.undo(ID, { changeSetId: "u1", at: AT }, { expectedGeneration: d.generation })).status).toBe("applied");
+    expect((await reconcile(c)).run.state).toBe("paused_for_history");
+    expect((await c.resume(ID)).ok).toBe(true);
+    await c.idle(ID);
+    expect((await c.status(ID))!.report!.committedChangeSets).toBe(0);
+    expect((await current()).history.redo.length).toBeGreaterThan(0);
+    expect((await store.label(ID, "named-later")).status).toBe("applied");
+    expect((await reconcile(c)).run.state).toBe("idle");
+  });
+
+  it("honours Continue pressed while a pass is waiting to run", { timeout: 60_000 }, async () => {
+    await create();
+    expect((await store.label(ID, "Start")).status).toBe("applied");
+    const c = controller({ debounceMs: 400 });
+    await c.start(ID);
+    await c.idle(ID);
+    const d = await current();
+    expect((await store.restoreLabel(ID, "Start", { changeSetId: "cs-restore", at: AT }, { expectedGeneration: d.generation })).status).toBe("applied");
+    c.notify(ID, "history");
+    await new Promise((r) => setTimeout(r, 30));
+    await c.idle(ID);
+    expect((await c.status(ID))!.run.state).toBe("paused_for_history");
+    // A notice puts a pass in waiting; Continue lands before it runs.
+    c.notify(ID);
+    await new Promise((r) => setTimeout(r, 50));
+    expect((await c.status(ID))!.active).toBe(true);
+    expect((await c.resume(ID)).ok).toBe(true);
+    await new Promise((r) => setTimeout(r, 30));
+    await c.idle(ID);
+    expect((await c.status(ID))!.run.state).toBe("idle");
+    expect((await doc()).storyboard).not.toBeNull();
+  });
+
+  it("runs a pass during a stream of edits closer together than the debounce", { timeout: 60_000 }, async () => {
+    await create();
+    const c = controller({ debounceMs: 300, maxWaitMs: 900 });
+    await c.start(ID);
+    await c.idle(ID);
+    const before = (await c.status(ID))!.run.passes;
+    const started = Date.now();
+    let passedDuringStream = false;
+    while (Date.now() - started < 3_000) {
+      c.notify(ID);
+      await new Promise((r) => setTimeout(r, 60));
+      if ((await c.status(ID))!.run.passes > before) passedDuringStream = true;
+    }
+    expect(passedDuringStream).toBe(true);
+    await c.idle(ID);
+  });
+
+  it("looks at once after a history command, without waiting out the debounce", { timeout: 60_000 }, async () => {
+    await create();
+    const c = controller({ debounceMs: 60_000, maxWaitMs: 120_000 });
+    await c.start(ID);
+    await c.idle(ID);
+    const d = await current();
+    expect((await store.undo(ID, { changeSetId: "u1", at: AT }, { expectedGeneration: d.generation })).status).toBe("applied");
+    c.notify(ID, "history");
+    await new Promise((r) => setTimeout(r, 30));
+    await c.idle(ID);
+    expect((await c.status(ID))!.run.state).toBe("paused_for_history");
+  });
+
+  it("pauses for an undo hidden by a journal gap even when the content changed since", { timeout: 180_000 }, async () => {
+    await create();
+    const c = controller();
+    await c.start(ID);
+    await c.idle(ID);
+    const checked = (await c.status(ID))!.run.historyCheckedThrough!;
+    // The person undoes the last automatic step; then a long agent run changes content and is kept, all before any pass looks.
+    let d = await current();
+    expect((await store.undo(ID, { changeSetId: "u-gap", at: AT }, { expectedGeneration: d.generation })).status).toBe("applied");
+    expect((await store.beginRun(ID, { runId: "agent-gap" })).status).toBe("applied");
+    for (let i = 0; i < 70; i++) {
+      const p = await doc();
+      expect((await store.apply(ID, { id: `cs-gap-${i}`, baseRevision: p.revision, at: AT, by: "agent", runId: "agent-gap", summary: "Agent edit", ops: [{ op: "renameProduction", name: `Agent ${i}` }] })).status).toBe("applied");
+    }
+    expect((await store.endRun(ID, { runId: "agent-gap", decision: "discard", changeSetId: "discard-gap", at: AT })).status).toBe("applied");
+    d = await current();
+    expect(d.history.redo.length).toBeGreaterThan(0);
+    expect(await store.historySince(ID, checked)).toMatchObject({ status: "ok", complete: false, latest: null });
+    const status = await reconcile(c);
+    expect(status.run.state).toBe("paused_for_history");
+    expect(status.report!.committedChangeSets).toBe(0);
+  });
+
+  it("lets a stream of edits postpone the pass, so it runs after the person pauses", { timeout: 60_000 }, async () => {
+    await create();
+    const c = controller({ debounceMs: 1_500, maxWaitMs: 60_000 });
+    await c.start(ID);
+    await c.idle(ID);
+    const before = (await c.status(ID))!.run.passes;
+    const first = Date.now();
+    // Edits every 200 ms for a second: without the debounce a pass would start 1.5 s after the first one.
+    let last = first;
+    c.notify(ID);
+    while (Date.now() - first < 1_000) {
+      await new Promise((r) => setTimeout(r, 200));
+      last = Date.now();
+      c.notify(ID);
+    }
+    // Timers never fire early, so before the last edit's debounce ends no pass can have run;
+    // a machine too loaded to look in time skips the check rather than failing it.
+    await new Promise((r) => setTimeout(r, Math.max(0, first + 1_900 - Date.now())));
+    const lookedAt = Date.now();
+    const passes = (await c.status(ID))!.run.passes;
+    if (lookedAt < last + 1_500) expect(passes).toBe(before);
+    await new Promise((r) => setTimeout(r, 1_500));
+    await c.idle(ID);
+    expect((await c.status(ID))!.run.passes).toBe(before + 1);
+  });
+
+  it("labels a follow-up pass by what asked for it: a history command outranks an edit", { timeout: 60_000 }, async () => {
+    await scenario("slow");
+    await create();
+    const c = controller();
+    await c.start(ID);
+    // The first pass is inside its model call.
+    for (let i = 0; i < 200 && (await modelCalls()) === 0; i++) await new Promise((r) => setTimeout(r, 20));
+    expect(await modelCalls()).toBe(1);
+    c.notify(ID, "history");
+    await new Promise((r) => setTimeout(r, 100));
+    c.notify(ID);
+    await new Promise((r) => setTimeout(r, 100));
+    await c.idle(ID);
+    const status = (await c.status(ID))!;
+    expect(status.run.passes).toBe(2);
+    expect(status.report!.trigger).toBe("history");
+  });
+
+  it("pauses when the journal it keeps cannot show whether a version was restored", { timeout: 180_000 }, async () => {
+    await create();
+    const c = controller();
+    await c.start(ID);
+    await c.idle(ID);
+    // Nothing but named versions, more than the journal keeps: no content changed across the whole kept window.
+    const checked = (await c.status(ID))!.run.historyCheckedThrough!;
+    for (let i = 0; i < 90; i++) expect((await store.label(ID, `named-${i}`)).status).toBe("applied");
+    expect(await store.historySince(ID, checked)).toMatchObject({ status: "ok", complete: false, latest: null });
+    const status = await reconcile(c);
+    expect(status.run.state).toBe("paused_for_history");
+    expect(status.run.reason).toMatch(/could not tell/);
+  });
+
+  it("pauses, and says why, when the production's history cannot be read", { timeout: 60_000 }, async () => {
+    await create();
+    const c = controller();
+    await c.start(ID);
+    await c.idle(ID);
+    c.service.historySince = (async () => ({ status: "io_error", productionId: ID, message: "unreadable" })) as unknown as typeof c.service.historySince;
+    await personEdit([{ op: "renameProduction", name: "Renamed" }], "Rename");
+    const status = await reconcile(c);
+    expect(status.run.state).toBe("paused_for_history");
+    expect(status.run.reason).toMatch(/could not be read/);
+  });
+
+  it("counts an unknown outcome even when the server stops again while recovering it", { timeout: 60_000 }, async () => {
+    await create();
+    const first = controller();
+    await first.start(ID);
+    await first.idle(ID);
+    const ledger = new Ledger(path.join(workdir, "video"), ID, "test");
+    const attemptId = "att-00000000-0000-4000-8000-00000000beef";
+    await ledger.writeAttempt({ attemptId, fingerprint: "e".repeat(64), role: "director.outline", model: "opus", effort: "medium", capUsd: 0.5, status: "reserved", costUsd: null, startedAt: AT, endedAt: null });
+    // The server stops right after recovery marks the attempt uncertain: nothing is written after that.
+    const write = Ledger.prototype.writeAttempt;
+    const writeRun = Ledger.prototype.writeRun;
+    let stopped = false;
+    Ledger.prototype.writeAttempt = async function (this: InstanceType<typeof Ledger>, attempt: Parameters<typeof write>[0]) {
+      if (stopped) throw new Error("the server stopped");
+      await write.call(this, attempt);
+      if (attempt.attemptId === attemptId && attempt.status === "uncertain") {
+        stopped = true;
+        throw new Error("the server stopped");
+      }
+    };
+    Ledger.prototype.writeRun = async function (this: InstanceType<typeof Ledger>, run: Parameters<typeof writeRun>[0]) {
+      if (stopped) throw new Error("the server stopped");
+      return writeRun.call(this, run);
+    };
+    try {
+      const crashed = controller();
+      // A stopped server writes nothing more, so its own failure handling throws too.
+      await crashed.resume(ID).catch(() => undefined);
+      await crashed.idle(ID).catch(() => undefined);
+    } finally {
+      Ledger.prototype.writeAttempt = write;
+      Ledger.prototype.writeRun = writeRun;
+    }
+    const restarted = controller();
+    await restarted.resume(ID);
+    await restarted.idle(ID);
+    expect((await restarted.status(ID))!.run.budget.uncertainUsd).toBeGreaterThanOrEqual(0.5);
+  });
+
+  it("realizes a later scene the person changed in the same edit that lengthened an earlier one", { timeout: 60_000 }, async () => {
+    await create();
+    const c = controller();
+    await c.start(ID);
+    await c.idle(ID);
+    const first = (await doc()).storyboard!.scenes[0];
+    await personEdit([
+      { op: "editScene", sceneId: "scene-1", patch: { durationTargetMs: { min: first.durationTargetMs.max + 2000, max: first.durationTargetMs.max + 2000 } } },
+      { op: "editScene", sceneId: "scene-2", patch: { title: "Sunlight first" } },
+    ], "Longer opening, new second title");
+    const status = await reconcile(c);
+    expect(status.run.state).toBe("idle");
+    expect(ran(status)).toEqual(expect.arrayContaining(["realize:scene-1", "realize:scene-2", `render:${ID}`]));
+    expect(ran(status)).not.toContain("realize:scene-3");
+    expect((await doc()).storyboard!.scenes.map((s) => s.status)).toEqual(["realized", "realized", "realized"]);
+  });
+});
+
+describe.skipIf(FFMPEG_MISSING)(`the ffprobe stand-in${FFMPEG_MISSING ? ` (skipped: ${FFMPEG_MISSING})` : ""}`, () => {
+  it("reports exactly what ffprobe reports for the backgrounds this suite generates", async () => {
+    const { probeFile } = await vi.importActual<typeof import("@/lib/video/media/facts")>("@/lib/video/media/facts");
+    const { probePngStill } = await import("./helpers/probe-stand-in");
+    const { writeBackground, backgroundInput } = await import("@/lib/video/autopilot/materialize");
+    await create();
+    const { file } = await writeBackground(path.join(workdir, "generated"), backgroundInput(await doc(), { primary: "#224466", secondary: "#113355" }));
+    expect(await probePngStill(file)).toEqual(await probeFile(file));
+  });
+});
+
+
+describe.skipIf(E2E_MISSING)(`a real 16:9 render${E2E_MISSING ? ` (skipped: ${E2E_MISSING})` : ""}`, () => {
+  it("renders, probes the actual file and reaches review", { timeout: 300_000 }, async () => {
+    const { symlink } = await import("node:fs/promises");
+    const { createRenderPipeline } = await import("@/lib/video/render/pipeline");
+    // The bundled fonts are read from the app's node_modules, relative to the working folder.
+    const cwd = process.cwd();
+    await symlink(path.join(cwd, "node_modules"), path.join(workdir, "node_modules"));
+    process.chdir(workdir);
+    try {
+      renders.stop();
+      await renders.idle();
+      renders = new RenderJobs({ root: path.join(workdir, "video-renders"), pipeline: createRenderPipeline({ media }), backoff: () => 0 });
+      await renders.start();
+      await create();
+      const c = controller({ checkRender: undefined });
+      await c.start(ID);
+      await c.idle(ID);
+      const status = (await c.status(ID))!;
+      expect(status.report!.findings.filter((f) => f.severity === "material")).toEqual([]);
+      expect(status.run.state).toBe("idle");
+      expect((await doc()).stage).toBe("review");
+      expect(ran(status)).toEqual(expect.arrayContaining(["render:auto-1", "check-render:auto-1"]));
+    } finally {
+      process.chdir(cwd);
+    }
+  });
 });

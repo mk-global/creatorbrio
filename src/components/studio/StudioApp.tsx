@@ -87,7 +87,7 @@ export function StudioApp() {
       <div className="mx-auto max-w-[1240px] px-4 pt-6 pb-10 sm:px-6 md:px-10 md:pt-10 xl:px-12">
         {header}
         <p className="mt-2 max-w-[62ch] text-[17px] text-ink/85">
-          Edit a short Instagram Reel by hand: bring in your clips and music, cut them on a timeline, add titles and captions, and export an MP4.
+          Make a video from one instruction, or edit one by hand: bring in your clips and music, cut them on a timeline, add titles and captions, and export an MP4.
         </p>
         {pairing.status === "checking" && <p className="mt-10 text-graphite">Checking this browser&apos;s Studio session…</p>}
         {pairing.status === "unreachable" && (

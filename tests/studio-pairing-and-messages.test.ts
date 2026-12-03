@@ -135,6 +135,15 @@ describe("Undo and Redo", () => {
     });
   });
 
+  it("names a kept run by whose work it was, never by its run id", () => {
+    const run = (runId: string) => ({ label: `Agent run ${runId}`, changeSetIds: ["cs-1", "cs-2"], runId, fromRevision: 3, toRevision: 5 });
+    const of = (undo: ReturnType<typeof run>) => ({ history: { undo: [undo], redo: [], labels: [] } }) as unknown as ProductionView;
+    expect(historyActions(of(run("svc-7943e335-281e-4b4b-b3b9-76638d2e2ea0")), false).undo).toMatchObject({ label: "Automatic production", title: "Undo Automatic production" });
+    expect(historyActions(of(run("run-14fa6417b3c122d1")), false).undo).toMatchObject({ label: "Agent run", title: "Undo Agent run" });
+    // Only the exact service id shape counts as automatic production.
+    expect(historyActions(of(run("svc-not-a-uuid")), false).undo.label).toBe("Agent run");
+  });
+
   it("is off while a command is in flight", () => {
     const { undo, redo } = historyActions(view(["Add title"], ["Trim clip"]), true);
     expect(undo).toMatchObject({ enabled: false, title: expect.stringMatching(/^Undo Add title \(wait/) });

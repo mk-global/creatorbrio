@@ -127,17 +127,21 @@ The step ledger is a cache and audit record that tells the controller what is al
   - A step whose commit is refused as stale is re-evaluated by the next reconcile against the new revision.
   - Every stage boundary adds an automatic label named `auto-<stage>-<n>`, numbered because a revision can pass through a stage again and labelling an existing name replaces it.
   - Label names allow only letters, digits, `-` and `_` (at most 64 characters), so the prefix uses a hyphen.
-  - A person can restore any stage by restoring its label.
+  - A person can restore any stage whose label is kept by restoring it (amended by #278).
+    production-service prunes only `auto-` labels its own run record shows it created, keeping the newest ten; a person's labels, `auto-` labels a person made, and any `auto-before-<n>` label of an undoable correction (#276) are never pruned ([autopilot document](../../architecture/video-autopilot.md)).
   - "Discard a stage" therefore means restoring that label, which only a person can do.
 - **Undo and redo (requirements; mechanism is an ASSUMPTION owned by #278):** each step commit is its own kept run, so the store's step-by-step undo alone would remove only the latest automated step, and the next reconcile could put it back.
   - PRD-03 and AT-X2 stay binding: a person can undo, redo and restore revisions, and undo and redo across mixed operations restore identical documents.
-  - An undone edit, whether a hand edit or a correction, is never re-applied by reconcile; a person can redo it.
+  - A person's undo is never reversed by reconcile: an undone edit, whether a hand edit or a correction, is never re-applied by it, and a person can redo it (amended by #278).
+  - A correction undone by restoring its `auto-before-<n>` label is re-applied by undoing that restore, since a label restore clears the redo stack.
+  - Mechanism (#278): after a person's undo, redo, label restore or recovery, production-service commits nothing until the person edits forward or presses Continue, and it checks this at every reload of a pass ([autopilot document](../../architecture/video-autopilot.md)).
   - Automatic labels stay bounded well below the store's label limit, are pruned only by the controller, and person labels are never pruned or replaced.
-  - #278 designs the mechanism and proves it with a test: a hand edit, its reconcile, two undos and one redo, each returning the expected document and staying there.
+  - #278 designs the mechanism and proves it with a test: a hand edit, its reconcile, two undos and one redo, each step returning the expected document and staying there through a further reconcile.
 - **Cancel:** stops new steps, lets a running model call end at its own time limit, cancels jobs, and leaves the ledger consistent.
 - **Resume:** after a restart, steps recorded as running are re-evaluated; their outputs are reused only when present and digest-verified.
   - Today the store refuses every change with `recovery_required` until a person calls `resolveInterruptedRun` with `keep`, `discard` or `resume` ([store document](../../architecture/video-production-store.md#agent-runs-across-a-restart)).
-  - production-service may resolve an interrupted run that it started with `resume`, and with `keep` when the run's change sets already form a complete step, and only when the store reports the owning process is no longer alive; when that is unknown, the person decides (ENGINEERING DECISION).
+  - production-service may resolve an interrupted run that it started with `resume`, and with `keep` when the run's change sets already form a complete step; for both, only when the store reports the owning process is no longer alive, and when that is unknown, the person decides (ENGINEERING DECISION, liveness condition amended by #278).
+    As shipped, it uses only `keep`, because each of its change sets is a complete step ([store document](../../architecture/video-production-store.md#agent-runs-across-a-restart)).
   - `discard` stays person-only, and so does any run that production-service did not start.
   - #278 amends the store document in the same change.
 
@@ -292,7 +296,8 @@ It is enforced at two layers, and #278 tests both.
   - the canonical JSON of the document slices it reads;
   - the output digests of the upstream steps it consumes;
   - the output-affecting parameters: format profile, style bible, voice and engine for narration, capability versions for renders, rubric and validator versions for reviews.
-- Server-stamped fields (revision, `updatedAt`, provenance stamps) are excluded from the canonical slices, as the change-set engine's scope footprint already does, so a label restore or a timing ripple does not by itself change a fingerprint.
+- Every server-stamped field is excluded from the canonical slices, not only what the change-set engine's scope footprint drops, so a label restore or a timing ripple does not by itself change a fingerprint (amended by #278): `revision`, `createdAt`, `updatedAt`, `brief.updatedAt`, clip `provenance`, `scene.provenance`, approval `at` and `revision`, `realization.materializedAtRevision` and `diverged`, and the automatic-advance records.
+  Stamps are removed by path, never by key name, and substantive content, rights, usage intent and claims always stay in (`src/lib/video/autopilot/fingerprint.ts`).
 - Prompt and model versions are recorded on every step but are not part of the fingerprint (ENGINEERING DECISION).
   Otherwise any instruction tweak or model change would discard all completed work.
   A person can force a stage to re-run when they want new model output.
