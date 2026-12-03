@@ -217,6 +217,180 @@ describe("the run's lifecycle", () => {
     expect(await ws.modelCalls()).toBe(0);
   });
 
+  it("starts no pass from a notice still being read when the controller shuts down", { timeout: 60_000 }, async () => {
+    await ws.create();
+    const c = controller();
+    await c.start(ID);
+    await c.idle(ID);
+    const ledger = new Ledger(path.join(ws.workdir, "video"), ID, "test");
+    const before = (await ledger.readRun())!.passes;
+    // The notice reads the run record asynchronously; shutdown happens while it does.
+    c.notify(ID, "history");
+    await c.shutdown();
+    await new Promise((r) => setTimeout(r, 300));
+    await c.idle(ID);
+    expect((await ledger.readRun())!.passes).toBe(before);
+    c.notify(ID, "history");
+    await new Promise((r) => setTimeout(r, 100));
+    await c.idle(ID);
+    expect((await ledger.readRun())!.passes).toBe(before);
+  });
+
+  it("stays stopped when a notice arrives while Stop waits for the pass, even when Stop's write is slow", { timeout: 60_000 }, async () => {
+    await ws.create();
+    let entered!: () => void;
+    const taking = new Promise<void>((r) => (entered = r));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const acquire = Ledger.prototype.acquire;
+    const writeRun = Ledger.prototype.writeRun;
+    let first = true;
+    let leases = 0;
+    // The first pass waits while taking its lease, so Stop's abort lands before the pass could record it.
+    Ledger.prototype.acquire = async function (this: InstanceType<typeof Ledger>) {
+      leases += 1;
+      if (first) {
+        first = false;
+        entered();
+        await gate;
+      }
+      return acquire.call(this);
+    };
+    // Stop's own write takes a while, as on a busy disk.
+    Ledger.prototype.writeRun = async function (this: InstanceType<typeof Ledger>, run: Parameters<typeof writeRun>[0]) {
+      if (run.state === "stopped") await new Promise((r) => setTimeout(r, 300));
+      return writeRun.call(this, run);
+    };
+    try {
+      const c = controller();
+      await c.start(ID);
+      await taking;
+      const stopping = c.stop(ID);
+      // Stop is now waiting for the pass; a person's undo is heard meanwhile.
+      await new Promise((r) => setTimeout(r, 30));
+      c.notify(ID, "history");
+      await new Promise((r) => setTimeout(r, 30));
+      release();
+      expect((await stopping).ok).toBe(true);
+      const generation = (await current()).generation;
+      await new Promise((r) => setTimeout(r, 500));
+      await c.idle(ID);
+      expect((await c.status(ID))!.run.state).toBe("stopped");
+      expect(await ws.modelCalls()).toBe(0);
+      expect((await current()).generation).toBe(generation);
+      // No follow-up pass even began: the notice heard during Stop scheduled nothing.
+      expect(leases).toBe(1);
+    } finally {
+      Ledger.prototype.acquire = acquire;
+      Ledger.prototype.writeRun = writeRun;
+    }
+  });
+
+  it("stays stopped when another server's pass read the run just before this server's Stop wrote it", { timeout: 60_000 }, async () => {
+    await ws.create();
+    let entered!: () => void;
+    const reading = new Promise<void>((r) => (entered = r));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const acquire = Ledger.prototype.acquire;
+    const readRun = Ledger.prototype.readRun;
+    let armed = false;
+    let first = true;
+    // The pass's first read of the run, right after it takes its lease, is held once it has read.
+    Ledger.prototype.acquire = async function (this: InstanceType<typeof Ledger>) {
+      const taken = await acquire.call(this);
+      if (first) {
+        first = false;
+        armed = true;
+      }
+      return taken;
+    };
+    Ledger.prototype.readRun = async function (this: InstanceType<typeof Ledger>) {
+      const run = await readRun.call(this);
+      if (armed) {
+        armed = false;
+        entered();
+        await gate;
+      }
+      return run;
+    };
+    try {
+      const working = controller();
+      const other = controller();
+      await working.start(ID);
+      await reading;
+      // Stop reaches a server that is not running the pass, so it cannot abort it.
+      expect((await other.stop(ID)).ok).toBe(true);
+      release();
+      await working.idle(ID);
+      expect((await other.status(ID))!.run.state).toBe("stopped");
+      expect(await ws.modelCalls()).toBe(0);
+    } finally {
+      Ledger.prototype.acquire = acquire;
+      Ledger.prototype.readRun = readRun;
+    }
+  });
+
+  it("resumes after a Stop still finishing when Resume is pressed, instead of being overwritten by it", { timeout: 60_000 }, async () => {
+    await ws.create();
+    let entered!: () => void;
+    const taking = new Promise<void>((r) => (entered = r));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const acquire = Ledger.prototype.acquire;
+    let first = true;
+    Ledger.prototype.acquire = async function (this: InstanceType<typeof Ledger>) {
+      if (first) {
+        first = false;
+        entered();
+        await gate;
+      }
+      return acquire.call(this);
+    };
+    try {
+      const c = controller();
+      await c.start(ID);
+      await taking;
+      const stopping = c.stop(ID);
+      await new Promise((r) => setTimeout(r, 30));
+      // A second tab, or a second click, resumes while Stop waits for the pass.
+      const resuming = c.resume(ID);
+      await new Promise((r) => setTimeout(r, 30));
+      release();
+      expect(await stopping).toMatchObject({ ok: true, status: { run: { state: "stopped" } } });
+      const resumed = await resuming;
+      expect(resumed.ok).toBe(true);
+      await c.idle(ID);
+      expect((await c.status(ID))!.run.state).toBe("idle");
+    } finally {
+      Ledger.prototype.acquire = acquire;
+    }
+  });
+
+  it("keeps nothing for a production without a run that someone tried to stop", async () => {
+    await ws.create();
+    const c = controller();
+    expect(await c.stop(ID)).toMatchObject({ ok: false, code: "no_run" });
+    expect((c as unknown as { entries: Map<string, unknown> }).entries.has(ID)).toBe(false);
+  });
+
+  it("resumes a run from every state, and answers only no_run or not_found otherwise", { timeout: 60_000 }, async () => {
+    const c = controller({ routes: async () => ({ ok: false, message: "test: no model" }) });
+    // A production with neither a run nor a document, then a run whose production cannot be loaded.
+    expect(await c.resume(ID)).toMatchObject({ ok: false, code: "no_run" });
+    const ledger = new Ledger(path.join(ws.workdir, "video"), ID, "test");
+    await ledger.writeRun({ ...ledger.newRun(2, AT), state: "idle" });
+    expect(await c.resume(ID)).toMatchObject({ ok: false, code: "not_found" });
+    await ws.create();
+    for (const state of ["running", "idle", "waiting", "stopped", "paused_for_history", "budget_exhausted", "interrupted", "failed"] as const) {
+      await c.idle(ID);
+      await ledger.writeRun({ ...ledger.newRun(2, AT), state });
+      const resumed = await c.resume(ID);
+      expect(resumed.ok, state).toBe(true);
+    }
+    await c.idle(ID);
+  });
+
   it("debounces edits up to the deadline, and never postpones a pass asked for at once", () => {
     const deadline = 12_000;
     // A first edit waits out the debounce.
