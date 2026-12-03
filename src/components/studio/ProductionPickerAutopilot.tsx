@@ -100,7 +100,7 @@ export function ProductionPickerAutopilot({ onCreated }: { onCreated: (id: strin
           </div>
         </fieldset>
         <div>
-          <label htmlFor={`${id}-brand`} className="text-xs font-medium text-foreground">
+          <label htmlFor={`${id}-brand`} className="block text-xs font-medium text-foreground">
             Brand
           </label>
           <select id={`${id}-brand`} value={chosenBrand ?? ""} onChange={(e) => setBrandId(e.target.value)} disabled={sending || brands.length === 0} className={cn(field, "mt-1.5 h-10")}>
