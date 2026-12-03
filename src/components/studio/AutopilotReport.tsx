@@ -7,18 +7,8 @@
  */
 import { AlertTriangle, CheckCircle2, CircleDot, RefreshCw, SkipForward, XCircle } from "lucide-react";
 
-import { reportHeadline } from "@/lib/video/studio/autopilot-status";
+import { reportHeadline, stepName } from "@/lib/video/studio/autopilot-status";
 import type { AutopilotRunView } from "@/lib/video/studio/types";
-
-const STEP_LABEL: Record<string, string> = {
-  outline: "Outline",
-  background: "Brand background",
-  realize: "Scene",
-  layout: "Scene order",
-  "check-scene": "Check scene",
-  render: "Render",
-  "check-render": "Check video",
-};
 
 const OUTCOME = {
   ran: { icon: RefreshCw, label: "made" },
@@ -44,10 +34,7 @@ export function AutopilotReport({ run }: { run: AutopilotRunView }) {
             <li key={i} className="flex items-start gap-1.5 text-xs">
               <Icon className={step.outcome === "failed" ? "mt-0.5 h-3 w-3 shrink-0 text-destructive" : "mt-0.5 h-3 w-3 shrink-0 text-muted-foreground"} aria-hidden />
               <span className="min-w-0">
-                <span className="text-foreground">
-                  {STEP_LABEL[step.kind] ?? step.kind}
-                  {step.unit.startsWith("scene-") && ` ${step.unit.slice("scene-".length)}`}
-                </span>
+                <span className="text-foreground">{stepName(step)}</span>
                 <span className="text-muted-foreground"> {label}: {step.why}</span>
               </span>
             </li>

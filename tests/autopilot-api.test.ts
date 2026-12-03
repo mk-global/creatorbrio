@@ -4,11 +4,11 @@
  * input is checked strictly, the production is created as the person with
  * brand and format fixed, views carry no local details, a forward edit
  * through the changes route makes the run reconcile exactly once, history
- * commands and run decisions reach it at once, and a person cannot resume
+ * commands, recovery and run decisions reach it at once, and a person cannot resume
  * automatic production's own run as an agent run.
  */
 import { randomUUID } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -77,6 +77,7 @@ beforeAll(async () => {
     labels: await import(`${base}/productions/[id]/labels/route`),
     restore: await import(`${base}/productions/[id]/labels/[name]/restore/route`),
     decision: await import(`${base}/productions/[id]/runs/[runId]/decision/route`),
+    recover: await import(`${base}/productions/[id]/recover/route`),
   } as Routes;
   handlers = await import("@/lib/video/production/api/handlers");
   autopilot = await import("@/lib/video/production/api/autopilot-handlers");
@@ -383,6 +384,34 @@ describe("edits through the changes route", () => {
     const after = await passAfter(resumed.passes);
     expect(after.state).toBe("idle");
     expect(await calls()).toBe(1);
+  });
+
+  it("tell the run at once after a damaged production is recovered, as a history change", { timeout: 120_000 }, async () => {
+    // Edits wait a minute here, so a pass within seconds can only come from a history notice.
+    const ctx = handlers.apiContext();
+    const { autopilotController } = await import("@/lib/video/autopilot/controller");
+    autopilotController({ dataDir: ctx.dataDir, store: ctx.store, media: ctx.media, renders: ctx.renders, now: ctx.now, debounceMs: 60_000, maxWaitMs: 120_000 });
+    const id = await start();
+    await controller().idle(id);
+    const read = async () => (await human("read", of(id))).body.run as { passes: number; state: string; active: boolean };
+    const before = await read();
+    expect(before.state).toBe("idle");
+
+    // Tear the newest journal record, as a crash mid-write would.
+    const generation = (await human("production", of(id))).body.generation as number;
+    const journal = path.join(workdir, "data", "video", id, "journal");
+    await writeFile(path.join(journal, (await readdir(journal)).sort().at(-1)!), "{ torn");
+    expect((await human("production", of(id))).body.error.code).toBe("production_corrupt");
+
+    const recovered = await human("recover", { ...of(id), body: { fromGeneration: generation - 1, expectedGeneration: generation } });
+    expect(recovered.status, recovered.text).toBe(200);
+    await vi.waitFor(async () => {
+      const run = await read();
+      expect(run.passes).toBeGreaterThan(before.passes);
+      expect(run.active).toBe(false);
+    }, { timeout: 15_000, interval: 50 });
+    // A recovery is history: the run pauses for the person instead of building on it.
+    expect((await read()).state).toBe("paused_for_history");
   });
 
   it("never fail the request when the run cannot be told, and say so without content", async () => {

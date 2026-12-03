@@ -2,8 +2,10 @@
  * Automatic production end to end in the production build (#284, under
  * #278): a person pairs a browser, makes a video from one instruction, follows
  * the run to a verified 16:9 render, edits one scene's title in the Outline,
- * and sees only that scene's work run again. The model is a Node script
- * standing in for the Claude CLI, so nothing is spent; the render is real.
+ * and sees only that scene's work run again; the Outline sends an edit once,
+ * nothing for a field left as it was, and resets one the store refused. The
+ * model is a Node script standing in for the Claude CLI, so nothing is spent;
+ * the render is real.
  * What the store and the run hold is checked through the API, so a page that
  * merely looks right cannot pass.
  *
@@ -13,7 +15,7 @@
 import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import puppeteer, { type Browser, type ElementHandle, type Page } from "puppeteer";
+import puppeteer, { type Browser, type ElementHandle, type HTTPRequest, type Page } from "puppeteer";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { newEditProduction } from "@/lib/video/production/new-production";
@@ -161,6 +163,86 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     const scenes = (await api<{ production: { storyboard: { scenes: { title: string; status: string }[] } } }>(`/api/video/productions/${id}`)).production.storyboard.scenes;
     expect(scenes[2]).toMatchObject({ title: "Coffee before noon", status: "realized" });
     await page.waitForFunction(() => document.body.innerText.includes("Up to date"), { timeout: 30_000 });
+  });
+
+  it("sends an Outline edit once, nothing for a field left as it was, and resets a refused one", { timeout: 300_000 }, async () => {
+    expect(id).not.toBe("");
+    type Doc = { revision: number; production: { storyboard: { scenes: { title: string; status: string }[] } } };
+    const production = () => api<Doc>(`/api/video/productions/${id}`);
+    const change = async (summary: string, ops: unknown[]) => api(`/api/video/productions/${id}/changes`, { baseRevision: (await production()).revision, summary, ops });
+    const field = async (name: string) => (await byName(name)).evaluate((el) => ({ value: (el as HTMLInputElement).value, readOnly: (el as HTMLInputElement).readOnly }));
+
+    // Stored text with spacing the field would tidy, made over the API.
+    const quiet = await run();
+    await change("Spaced title", [{ op: "editScene", sceneId: "scene-3", patch: { title: "Coffee  before noon" } }]);
+    const spaced = await settled(quiet.passes);
+    await page.reload({ waitUntil: "networkidle0" });
+    await until("the spaced title", async () => (await field("Scene 3 title")).value === "Coffee  before noon");
+
+    // Every change set the page sends is counted, and one can be held in flight.
+    let posts = 0;
+    const held: { hold: boolean; release?: () => void } = { hold: false };
+    const onRequest = (request: HTTPRequest) => {
+      if (request.isInterceptResolutionHandled()) return;
+      if (request.method() === "POST" && new URL(request.url()).pathname === `/api/video/productions/${id}/changes`) {
+        posts += 1;
+        if (held.hold) {
+          held.release = () => void request.continue();
+          return;
+        }
+      }
+      void request.continue();
+    };
+    await page.setRequestInterception(true);
+    page.on("request", onRequest);
+    try {
+      // A field left as it was sends nothing, even when its stored text has spacing it would tidy.
+      for (const name of ["Scene 3 title", "Scene 1 title"]) {
+        await (await byName(name)).focus();
+        await page.keyboard.press("Tab");
+      }
+      await sleep(1_000);
+      expect(posts).toBe(0);
+
+      // Enter sends the edit once. While it is in flight every field is read-only, and a
+      // second Enter or leaving the field sends nothing and keeps what the person typed.
+      held.hold = true;
+      const title = await byName("Scene 1 title");
+      await title.click({ clickCount: 3 });
+      await title.type("Wind down early");
+      await page.keyboard.press("Enter");
+      await until("the held edit", async () => held.release !== undefined);
+      expect(await field("Scene 2 title")).toMatchObject({ readOnly: true });
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("Tab");
+      await sleep(500);
+      expect(await field("Scene 1 title")).toMatchObject({ value: "Wind down early" });
+      expect(posts).toBe(1);
+      held.hold = false;
+      held.release!();
+      await until("the fields to be editable again", async () => !(await field("Scene 2 title")).readOnly);
+      expect(posts).toBe(1);
+      expect((await production()).production.storyboard.scenes[0].title).toBe("Wind down early");
+      const edited = await settled(spaced.passes);
+      expect((await production()).production.storyboard.scenes[0].status).toBe("realized");
+
+      // A refused edit does not look saved: the field goes back to the stored title.
+      await change("Final", [{ op: "setSceneStatus", sceneId: "scene-1", status: "final" }]);
+      await change("Locked", [{ op: "setSceneStatus", sceneId: "scene-1", status: "locked" }]);
+      await settled(edited.passes);
+      await page.reload({ waitUntil: "networkidle0" });
+      await until("the locked scene's title", async () => (await field("Scene 1 title")).value === "Wind down early");
+      const locked = await byName("Scene 1 title");
+      await locked.click({ clickCount: 3 });
+      await locked.type("Typed here");
+      await page.keyboard.press("Enter");
+      await until("the refused edit to reset", async () => (await field("Scene 1 title")).value === "Wind down early");
+      expect(posts).toBe(2);
+      expect((await production()).production.storyboard.scenes[0]).toMatchObject({ title: "Wind down early", status: "locked" });
+    } finally {
+      page.off("request", onRequest);
+      await page.setRequestInterception(false);
+    }
   });
 
   it("shows no automatic panel on a production made by hand", { timeout: 120_000 }, async () => {
