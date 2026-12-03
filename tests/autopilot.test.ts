@@ -367,6 +367,81 @@ describe("the run's lifecycle", () => {
     }
   });
 
+  it("takes overlapping Stops in turn, so a Resume pressed after them both resumes the run", { timeout: 60_000 }, async () => {
+    await ws.create();
+    const c = controller();
+    await c.start(ID);
+    await c.idle(ID);
+    let entered!: () => void;
+    const reading = new Promise<void>((r) => (entered = r));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const readRun = Ledger.prototype.readRun;
+    let armed = true;
+    // The first Stop's read of the run is slow, as on a busy disk.
+    Ledger.prototype.readRun = async function (this: InstanceType<typeof Ledger>) {
+      if (armed) {
+        armed = false;
+        entered();
+        await gate;
+      }
+      return readRun.call(this);
+    };
+    try {
+      const first = c.stop(ID);
+      await reading;
+      let secondAnswered = false;
+      const second = c.stop(ID).then((r) => ((secondAnswered = true), r));
+      await new Promise((r) => setTimeout(r, 100));
+      // The second Stop waits for the first rather than finishing beside it.
+      expect(secondAnswered).toBe(false);
+      release();
+      expect((await first).ok).toBe(true);
+      expect((await second).ok).toBe(true);
+      expect((await c.resume(ID)).ok).toBe(true);
+      await c.idle(ID);
+      expect((await c.status(ID))!.run.state).toBe("idle");
+    } finally {
+      Ledger.prototype.readRun = readRun;
+    }
+  });
+
+  it("stays stopped when Stop is pressed while a Resume is still working", { timeout: 60_000 }, async () => {
+    await ws.create();
+    const c = controller();
+    await c.start(ID);
+    await c.idle(ID);
+    expect((await c.stop(ID)).ok).toBe(true);
+    let entered!: () => void;
+    const reading = new Promise<void>((r) => (entered = r));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const readRun = Ledger.prototype.readRun;
+    let armed = true;
+    // Resume's read of the run is slow, so Stop is pressed while Resume works.
+    Ledger.prototype.readRun = async function (this: InstanceType<typeof Ledger>) {
+      if (armed) {
+        armed = false;
+        entered();
+        await gate;
+      }
+      return readRun.call(this);
+    };
+    try {
+      const resuming = c.resume(ID);
+      await reading;
+      const stopping = c.stop(ID);
+      await new Promise((r) => setTimeout(r, 50));
+      release();
+      expect((await resuming).ok).toBe(true);
+      expect((await stopping).ok).toBe(true);
+      await c.idle(ID);
+      expect((await c.status(ID))!.run.state).toBe("stopped");
+    } finally {
+      Ledger.prototype.readRun = readRun;
+    }
+  });
+
   it("keeps nothing for a production without a run that someone tried to stop", async () => {
     await ws.create();
     const c = controller();
