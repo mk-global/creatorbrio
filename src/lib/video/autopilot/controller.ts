@@ -43,8 +43,6 @@ export const NOTIFY_MAX_WAIT_MS = 12_000;
 /** Passes that restart because someone else changed the production in between. */
 const MAX_RETRIES = 3;
 
-/** States a person can resume from. */
-const RESUMABLE = new Set<RunRecord["state"]>(["stopped", "failed", "interrupted", "budget_exhausted", "paused_for_history", "idle", "waiting"]);
 /** States in which a forward edit schedules a pass. */
 const LISTENING = new Set<RunRecord["state"]>(["idle", "waiting", "paused_for_history", "running"]);
 
@@ -106,9 +104,15 @@ interface Entry {
   trigger: string;
   /** What asked for the pass that follows the running one; anything but an edit outranks an edit. */
   followUp: string | null;
+  /** Stops in progress: until each has written `stopped`, nothing schedules a pass. */
+  stopping: number;
+  /** The tail of this production's Stops and Resumes, which run one at a time in the order they were pressed. */
+  control: Promise<void>;
+  /** Stops and Resumes queued or running on `control`. */
+  queued: number;
 }
 
-export type ControlResult = { ok: true; status: RunStatus } | { ok: false; code: "not_found" | "no_run" | "not_resumable" | "already_started" | "invalid_budget"; message: string };
+export type ControlResult = { ok: true; status: RunStatus } | { ok: false; code: "not_found" | "no_run" | "already_started" | "invalid_budget"; message: string };
 
 function log(event: string, fields: Record<string, unknown>): void {
   console.info(JSON.stringify({ component: "video-autopilot", event, ...fields }));
@@ -118,6 +122,10 @@ export class AutopilotController {
   readonly instance = randomUUID();
   readonly service: ProductionService;
   private readonly entries = new Map<string, Entry>();
+  /** Notices still reading the run record, per production; `idle()` waits for them. */
+  private readonly reading = new Map<string, number>();
+  /** Set by `shutdown()`: from then on nothing schedules a pass. */
+  private closed = false;
   private readonly now: () => string;
   private readonly brand: (brandId: string) => Promise<BrandFacts | null>;
   private readonly routes: NonNullable<ControllerOptions["routes"]>;
@@ -146,7 +154,7 @@ export class AutopilotController {
   private entry(productionId: string): Entry {
     let e = this.entries.get(productionId);
     if (!e) {
-      e = { running: null, dirty: false, timer: null, deadline: null, fireAt: null, urgent: false, abort: null, trigger: "start", followUp: null };
+      e = { running: null, dirty: false, timer: null, deadline: null, fireAt: null, urgent: false, abort: null, trigger: "start", followUp: null, stopping: 0, control: Promise.resolve(), queued: 0 };
       this.entries.set(productionId, e);
     }
     return e;
@@ -186,19 +194,74 @@ export class AutopilotController {
    * once, because its pause depends on a pass seeing it.
    */
   notify(productionId: string, cause: "edit" | "history" = "edit"): void {
+    if (this.closed) return;
+    this.reading.set(productionId, (this.reading.get(productionId) ?? 0) + 1);
     void (async () => {
       const run = await this.ledger(productionId).readRun();
       if (!run || !LISTENING.has(run.state)) return;
       if (run.state === "running" && this.entries.get(productionId)?.running == null) return; // interrupted: waits for Resume
       this.schedule(productionId, cause, cause === "history" ? 0 : this.#tuning.debounceMs ?? NOTIFY_DEBOUNCE_MS);
-    })().catch((error) => log("notify_failed", { productionId, name: (error as Error)?.name }));
+    })()
+      .catch((error) => log("notify_failed", { productionId, name: (error as Error)?.name }))
+      .finally(() => {
+        const left = (this.reading.get(productionId) ?? 1) - 1;
+        if (left > 0) this.reading.set(productionId, left);
+        else this.reading.delete(productionId);
+      });
   }
 
+  /**
+   * Stops the run: no pass is scheduled from the moment Stop is pressed until
+   * it has written `stopped`, so a notice during its wait cannot start one, and
+   * a pass that was about to start finds the run stopped (see `drive`).
+   */
   async stop(productionId: string): Promise<ControlResult> {
-    const ledger = this.ledger(productionId);
-    const run = await ledger.readRun();
-    if (!run) return { ok: false, code: "no_run", message: "this production has no automatic run" };
     const e = this.entry(productionId);
+    // Counted at once, before Stop waits its turn, so no pass is scheduled from the moment it is pressed.
+    e.stopping++;
+    let found: boolean;
+    try {
+      found = await this.inTurn(e, () => this.halt(productionId, e));
+    } finally {
+      e.stopping--;
+      this.release(productionId, e);
+    }
+    if (!found) return { ok: false, code: "no_run", message: "this production has no automatic run" };
+    log("run_stopped", { productionId });
+    return { ok: true, status: (await this.status(productionId))! };
+  }
+
+  /** Runs a Stop's or a Resume's work after every one pressed before it on this production, so the later press wins. */
+  private inTurn<T>(e: Entry, work: () => Promise<T>): Promise<T> {
+    e.queued++;
+    const result = e.control.then(work);
+    e.control = result.then(
+      () => undefined,
+      () => undefined
+    );
+    return result.finally(() => {
+      e.queued--;
+    });
+  }
+
+  /** Forgets a production's entry once nothing is pending, queued or running for it, so a Stop or Resume of a production without a run leaves nothing behind. */
+  private release(productionId: string, e: Entry): void {
+    if (e.stopping === 0 && e.queued === 0 && !e.running && !e.timer && this.entries.get(productionId) === e) this.entries.delete(productionId);
+  }
+
+  /** Stop's work: false when the production has no run. */
+  private async halt(productionId: string, e: Entry): Promise<boolean> {
+    const ledger = this.ledger(productionId);
+    if (!(await ledger.readRun())) return false;
+    this.cancelPending(e);
+    e.abort?.abort();
+    if (e.running) await e.running;
+    await ledger.updateRun((latest) => (latest!.state === "stopped" ? latest! : { ...latest!, state: "stopped", reason: null, updatedAt: this.now() }));
+    return true;
+  }
+
+  /** Drops a pending timer and any follow-up pass. */
+  private cancelPending(e: Entry): void {
     if (e.timer) clearTimeout(e.timer);
     e.timer = null;
     e.deadline = null;
@@ -206,24 +269,30 @@ export class AutopilotController {
     e.urgent = false;
     e.followUp = null;
     e.dirty = false;
-    e.abort?.abort();
-    if (e.running) await e.running;
-    await ledger.updateRun((latest) => (latest!.state === "stopped" ? latest! : { ...latest!, state: "stopped", reason: null, updatedAt: this.now() }));
-    log("run_stopped", { productionId });
-    return { ok: true, status: (await this.status(productionId))! };
   }
 
   /**
    * Resume, or Continue after a history command: go on from the production as
    * it is now, whose generation becomes the run's starting point. Pressed while
    * a pass is pending or running, it is recorded all the same; the running pass
-   * adopts it when it next saves, and one more pass follows.
+   * adopts it when it next saves, and one more pass follows. Stops and Resumes
+   * of one production take turns in the order they were pressed, so the later
+   * press wins.
    */
   async resume(productionId: string): Promise<ControlResult> {
+    const e = this.entry(productionId);
+    try {
+      return await this.inTurn(e, () => this.resumeNow(productionId));
+    } finally {
+      this.release(productionId, e);
+    }
+  }
+
+  private async resumeNow(productionId: string): Promise<ControlResult> {
     const ledger = this.ledger(productionId);
     const status = await this.status(productionId);
+    // Every state can be resumed: a `running` record with no pass here reads as interrupted.
     if (!status) return { ok: false, code: "no_run", message: "this production has no automatic run" };
-    if (!status.active && !RESUMABLE.has(status.run.state)) return { ok: false, code: "not_resumable", message: `a ${status.run.state} run cannot be resumed` };
     const loaded = await this.service.load(productionId);
     if (loaded.status !== "ok") return { ok: false, code: "not_found", message: "no such production" };
     const active = status.active;
@@ -248,31 +317,34 @@ export class AutopilotController {
 
   /**
    * Aborts every pass in this process and waits for them (test restarts); a
-   * pass aborted this way records its run as stopped.
+   * pass aborted this way records its run as stopped. The controller is closed
+   * for good: a notice still reading the run, or arriving later, starts nothing.
    */
   async shutdown(): Promise<void> {
+    this.closed = true;
     for (const e of this.entries.values()) {
-      if (e.timer) clearTimeout(e.timer);
-      e.timer = null;
-      e.dirty = false;
+      this.cancelPending(e);
       e.abort?.abort();
     }
     await Promise.all([...this.entries.values()].map((e) => e.running));
     this.entries.clear();
   }
 
-  /** Resolves once no pass is scheduled or running for the production (tests and shutdown). */
+  /** Resolves once no notice is being read and no pass is scheduled or running for the production (tests and shutdown). */
   async idle(productionId: string): Promise<void> {
     for (;;) {
       const e = this.entries.get(productionId);
-      if (!e || (!e.running && !e.timer)) return;
-      if (e.running) await e.running;
+      const reading = (this.reading.get(productionId) ?? 0) > 0;
+      if (!reading && (!e || (!e.running && !e.timer))) return;
+      if (e?.running) await e.running;
       else await new Promise((r) => setTimeout(r, 20));
     }
   }
 
   private schedule(productionId: string, trigger: string, delayMs: number): void {
+    if (this.closed) return;
     const e = this.entry(productionId);
+    if (e.stopping > 0) return;
     if (e.running) {
       if (e.followUp === null || e.followUp === "edit") e.followUp = trigger;
       e.dirty = true;
@@ -291,6 +363,7 @@ export class AutopilotController {
       e.deadline = null;
       e.fireAt = null;
       e.urgent = false;
+      if (this.closed || e.stopping > 0) return;
       // The label is fixed when the timer fires, so a later notice cannot relabel this pass.
       const firedBy = e.trigger;
       // The abort handle exists before any await, so a Stop at any moment reaches the pass.
@@ -323,8 +396,10 @@ export class AutopilotController {
     try {
       for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
         const onDisk = await ledger.readRun();
-        if (!onDisk || onDisk.state === "stopped" || signal.aborted) return;
-        const run = await ledger.updateRun((r) => ({ ...r!, state: "running", reason: null }));
+        if (!onDisk || signal.aborted) return;
+        // Stop is checked inside the record's own update, so a Stop written in between is never overwritten.
+        const run = await ledger.updateRun((r) => (r!.state === "stopped" ? r! : { ...r!, state: "running", reason: null }));
+        if (run.state === "stopped") return;
         const routes = await this.routes();
         if (!routes.ok) {
           await ledger.updateRun((r) => ({ ...r!, state: "failed", reason: `the model configuration is not valid: ${routes.message}`, updatedAt: this.now() }));

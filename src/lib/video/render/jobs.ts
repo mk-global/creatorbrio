@@ -225,7 +225,10 @@ export class RenderJobs {
   request(production: Production, profileId: ExportProfileId): Promise<{ created: boolean; job: RenderJob }> {
     return this.requests.runExclusive(async () => {
       const hash = snapshotSha256(production);
-      const existing = (await this.list(production.id)).find((j) => j.profileId === profileId && j.snapshotSha256 === hash && this.inProgress(j));
+      // A render whose cancel is still winding down will end cancelled: it is never handed to a new request.
+      // While this process stops, every render is aborted but stays running on disk and is queued again on the
+      // next start, so a request then still joins it rather than leaving a second render of the same document.
+      const existing = (await this.list(production.id)).find((j) => j.profileId === profileId && j.snapshotSha256 === hash && this.inProgress(j) && (this.stopped || !this.cancelPending(j.renderId)));
       if (existing) return { created: false, job: existing };
       const renderId = this.newRenderId();
       const at = this.iso();
