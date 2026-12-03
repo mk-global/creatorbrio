@@ -90,6 +90,12 @@ describe("the latest pass's headline", () => {
     expect(reportHeadline(report([background], [info]))).toBe("Pass 3: nothing needed doing");
   });
 
+  it("names a person's scene whose inputs changed, since its finding asks for a decision", () => {
+    const kept = { kind: "realize", unit: "scene-2", outcome: "skipped", why: "edited by hand; never regenerated" } as const;
+    const handEditKept = { code: "hand_edit_kept", severity: "material", sceneId: "scene-2", message: "this scene's clips were edited by hand, and its title changed since" } as const;
+    expect(reportHeadline(report([reused, kept], [handEditKept]))).toBe("Pass 3: Scene 2 skipped");
+  });
+
   it("does not name the person's background beside a finding about the whole production", () => {
     const background = { kind: "background", unit: "p", outcome: "skipped", why: "the background was chosen by a person; it is kept" } as const;
     const render = { kind: "render", unit: "p", outcome: "skipped", why: "cannot be exported" } as const;

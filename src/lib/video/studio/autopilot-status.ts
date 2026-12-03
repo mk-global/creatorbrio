@@ -142,8 +142,9 @@ function listed(names: string[]): string {
  * where a step was held back: skipped while a material finding of the pass
  * names its scene (a title that cannot fit), or the render while one names no
  * scene (a revision that cannot be exported). A step skipped only because it
- * is the person's, such as a scene or background they chose, was rightly left
- * alone and is not named.
+ * is the person's, such as a scene or background they chose, with nothing
+ * changed, was rightly left alone and is not named; a person's scene whose
+ * inputs changed is named, since its finding asks the person to decide.
  */
 export function reportHeadline(report: NonNullable<AutopilotRunView["report"]>): string {
   if (report.steps.length === 0) return `Pass ${report.pass}: no steps run`;
