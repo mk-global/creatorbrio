@@ -141,10 +141,11 @@ function listed(names: string[]): string {
  * find that nothing needed doing, and neither did one where a step failed or
  * where a step was held back: skipped while a material finding of the pass
  * names its scene (a title that cannot fit), or the render while one names no
- * scene (a revision that cannot be exported). A step skipped only because it
- * is the person's, such as a scene or background they chose, with nothing
- * changed, was rightly left alone and is not named; a person's scene whose
- * inputs changed is named, since its finding asks the person to decide.
+ * scene (a revision that cannot be exported). A step that is the person's is
+ * skipped on every pass and named only when the pass left a finding about it,
+ * which asks the person to decide: a scene whose inputs changed since it was
+ * realized, or one automatic production never realized. A background they
+ * chose, or a scene of theirs with no finding, was rightly left alone.
  */
 export function reportHeadline(report: NonNullable<AutopilotRunView["report"]>): string {
   if (report.steps.length === 0) return `Pass ${report.pass}: no steps run`;
