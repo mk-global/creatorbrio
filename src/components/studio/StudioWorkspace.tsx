@@ -13,6 +13,7 @@ import { ArrowLeft, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { timelineEndFrame } from "@/lib/video/studio/frames";
 import { editRefusalMessage } from "@/lib/video/studio/studio-messages";
+import { AutopilotPanel } from "./AutopilotPanel";
 import { ExportPanel } from "./ExportPanel";
 import { HistoryControls } from "./HistoryControls";
 import { Inspector } from "./Inspector";
@@ -122,6 +123,7 @@ export function StudioWorkspace({ productionId, onClose }: { productionId: strin
             </Button>
           </div>
         )}
+        <AutopilotPanel />
         <div className="grid min-h-0 flex-1 grid-cols-[260px_minmax(0,1fr)_320px]">
           <MediaBin />
           <Preview />

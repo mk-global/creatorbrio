@@ -31,9 +31,9 @@ import { Pass, type PassDeps } from "./pass";
 import { loadRoutes, ModelRuntime, type ModelRole, type RoleRoute } from "./runtime";
 import { ProductionService } from "./service";
 import type { ReconcileReport, RunRecord } from "./types";
+import { DEFAULT_BUDGET_USD, MAX_BUDGET_USD } from "./budget-limits";
 
-export const DEFAULT_BUDGET_USD = 2;
-export const MAX_BUDGET_USD = 50;
+export { DEFAULT_BUDGET_USD, MAX_BUDGET_USD };
 export const NOTIFY_DEBOUNCE_MS = 4_000;
 /**
  * The longest notices can keep postponing a pass: a stream of edits closer
