@@ -50,6 +50,7 @@ flowchart LR
 | Media library | Imports media by path into read-only content-addressed copies and prepares preview files as durable jobs | `src/lib/video/media/` |
 | App shell and screens | The persistent sidebar and the Home, Projects, Templates, Brands, Settings and New project screens; project formats over one carousel engine; brands loaded once for every screen | `src/app/(app)/`, `src/components/app/`, `src/lib/formats.ts` |
 | Video Studio page | The `/studio` editor: pairs a browser, imports media by path, previews a production against one clock, edits it one change set at a time with undo and redo, and exports a verified Reel; it owns no state and calls only the Production API | `src/app/(app)/studio/`, `src/components/studio/`, `src/lib/video/studio/` |
+| Automatic production | Turns one instruction, brand and format into a verified video; reconciles incrementally so only work whose inputs changed runs, within a per-production model budget (#283) | `src/lib/video/autopilot/` |
 | Video rendering | Compiles an admitted production revision into a render plan, captures its script-free caption and graphics overlay in hardened Chromium, cuts and mixes the originals in FFmpeg, and verifies the Instagram MP4 before publishing it, as durable render jobs | `src/lib/video/render/`, `src/lib/video/capabilities/` |
 
 ## How a request flows
@@ -90,5 +91,6 @@ The details are in [creative-workflow.md](creative-workflow.md).
 - [video-media-registry.md](video-media-registry.md): the Video Studio media registry and asset ledger: import by path, derived preview files and their jobs, HDR proxies.
 - [video-rendering.md](video-rendering.md): Video Studio rendering and export: the render plan, caption and graphics capabilities, the overlay document and its security boundary, the executor, verification, the manifest and render jobs.
 - [video-production-api.md](video-production-api.md): the Video Studio Production API: endpoints, human and agent authority, confirmation, error codes.
+- [video-autopilot.md](video-autopilot.md): automatic production: the run controller, step ledger, fingerprints, budget and recovery.
 - [video-studio-page.md](video-studio-page.md): the Video Studio page: pairing, the production session, the preview clock and its sync, the timeline, Inspector and export, and what was measured.
 - [../PROVENANCE.md](../PROVENANCE.md) and [../MAINTAINING.md](../MAINTAINING.md): origin, licence and maintenance.

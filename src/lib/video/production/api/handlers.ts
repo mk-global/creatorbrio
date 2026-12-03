@@ -50,6 +50,8 @@ export interface ApiContext {
   authority: AuthorityRegistry;
   now: () => string;
   newId: (prefix: string) => string;
+  /** The data directory this context serves. */
+  dataDir: string;
 }
 
 const contexts: Map<string, ApiContext> = ((globalThis as { __creatorbrioProductionApi?: Map<string, ApiContext> }).__creatorbrioProductionApi ??= new Map<string, ApiContext>());
@@ -78,6 +80,7 @@ export function apiContext(dataDir = path.resolve(/*turbopackIgnore: true*/ proc
       authority: new AuthorityRegistry(path.join(/*turbopackIgnore: true*/ dataDir, "video-studio.key"), path.join(/*turbopackIgnore: true*/ dataDir, "video-auth")),
       now: () => new Date().toISOString(),
       newId: (prefix) => `${prefix}-${randomBytes(8).toString("hex")}`,
+      dataDir,
     };
     contexts.set(dataDir, context);
   }
