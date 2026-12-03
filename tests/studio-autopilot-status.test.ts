@@ -89,6 +89,17 @@ describe("the latest pass's headline", () => {
     const background = { kind: "background", unit: "p", outcome: "skipped", why: "the background was chosen by a person; it is kept" } as const;
     expect(reportHeadline(report([background], [info]))).toBe("Pass 3: nothing needed doing");
   });
+
+  it("does not name the person's background beside a finding about the whole production", () => {
+    const background = { kind: "background", unit: "p", outcome: "skipped", why: "the background was chosen by a person; it is kept" } as const;
+    const render = { kind: "render", unit: "p", outcome: "skipped", why: "cannot be exported" } as const;
+    const cannotExport = { code: "cannot_export", severity: "material", message: "this revision cannot be exported: invalid_timeline" } as const;
+    expect(reportHeadline(report([background, render], [cannotExport]))).toBe("Pass 3: Render skipped");
+    const renderFailed = { code: "render_failed", severity: "material", message: "the render failed" } as const;
+    expect(reportHeadline(report([background, failed], [renderFailed]))).toBe("Pass 3: 1 step failed");
+    const wrongCanvas = { code: "wrong_canvas", severity: "material", message: "the video is not 1920x1080" } as const;
+    expect(reportHeadline(report([background, ran], [wrongCanvas]))).toBe("Pass 3: 1 step made");
+  });
 });
 
 describe("reasons", () => {

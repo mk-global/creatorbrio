@@ -118,6 +118,12 @@ const STEP_LABEL: Record<string, string> = {
 
 /** Steps whose unit is one scene; the others are the whole production's. */
 const SCENE_STEPS: ReadonlySet<string> = new Set(["realize", "check-scene"]);
+/**
+ * The steps of the whole production a blocker can hold back: the render, when
+ * the revision cannot be exported. The background is skipped only when it is
+ * the person's, so a finding never explains it.
+ */
+const HELD_PRODUCTION_STEPS: ReadonlySet<string> = new Set(["render"]);
 
 /** A step as the panel names it: "Scene 2", "Render". */
 export function stepName(step: Pick<ReportStep, "kind" | "unit">): string {
@@ -134,10 +140,10 @@ function listed(names: string[]): string {
  * The latest pass in a few words. A pass that stopped before any step did not
  * find that nothing needed doing, and neither did one where a step failed or
  * where a step was held back: skipped while a material finding of the pass
- * names its scene, or, for a step of the whole production such as the render,
- * names none (a title that cannot fit, a revision that cannot be exported).
- * A step skipped only because it is the person's, with nothing changed, was
- * rightly left alone and is not named.
+ * names its scene (a title that cannot fit), or the render while one names no
+ * scene (a revision that cannot be exported). A step skipped only because it
+ * is the person's, such as a scene or background they chose, was rightly left
+ * alone and is not named.
  */
 export function reportHeadline(report: NonNullable<AutopilotRunView["report"]>): string {
   if (report.steps.length === 0) return `Pass ${report.pass}: no steps run`;
@@ -146,7 +152,11 @@ export function reportHeadline(report: NonNullable<AutopilotRunView["report"]>):
   const failed = report.steps.filter((s) => s.outcome === "failed").length;
   const material = report.findings.filter((f) => f.severity === "material");
   const heldBack = report.steps.filter(
-    (s) => s.outcome === "skipped" && material.some((f) => (SCENE_STEPS.has(s.kind) ? f.sceneId === s.unit : !f.sceneId))
+    (s) =>
+      s.outcome === "skipped" &&
+      material.some((f) =>
+        SCENE_STEPS.has(s.kind) ? f.sceneId === s.unit : HELD_PRODUCTION_STEPS.has(s.kind) && !f.sceneId
+      )
   );
   const parts = [
     ...(ran > 0 ? [`${count(ran)} made`] : []),

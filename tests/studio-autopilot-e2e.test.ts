@@ -165,7 +165,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     await page.waitForFunction(() => document.body.innerText.includes("Up to date"), { timeout: 30_000 });
   });
 
-  it("sends an Outline edit once, nothing for a field left as it was, and resets a refused one", { timeout: 300_000 }, async () => {
+  it("sends an Outline edit once, takes a second, sends nothing for a field left as it was, and resets a refused one", { timeout: 300_000 }, async () => {
     expect(id).not.toBe("");
     type Doc = { revision: number; production: { storyboard: { scenes: { title: string; status: string }[] } } };
     const production = () => api<Doc>(`/api/video/productions/${id}`);
@@ -223,22 +223,33 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
       await until("the fields to be editable again", async () => !(await field("Scene 2 title")).readOnly);
       expect(posts).toBe(1);
       expect((await production()).production.storyboard.scenes[0].title).toBe("Wind down early");
-      const edited = await settled(spaced.passes);
+      const first = await settled(spaced.passes);
       expect((await production()).production.storyboard.scenes[0].status).toBe("realized");
+
+      // The same field takes a second edit without the page being loaded again, once the
+      // editor shows the pass's work, so the edit is made on the revision the pass left.
+      await page.waitForSelector('::-p-aria([name="Undo Automatic production"][role="button"])', { timeout: 30_000 });
+      const again = await byName("Scene 1 title");
+      await again.click({ clickCount: 3 });
+      await again.type("Wind down by ten");
+      await page.keyboard.press("Enter");
+      await until("the second edit to be stored", async () => (await production()).production.storyboard.scenes[0].title === "Wind down by ten");
+      expect(posts).toBe(2);
+      const edited = await settled(first.passes);
 
       // A refused edit does not look saved: the field goes back to the stored title.
       await change("Final", [{ op: "setSceneStatus", sceneId: "scene-1", status: "final" }]);
       await change("Locked", [{ op: "setSceneStatus", sceneId: "scene-1", status: "locked" }]);
       await settled(edited.passes);
       await page.reload({ waitUntil: "networkidle0" });
-      await until("the locked scene's title", async () => (await field("Scene 1 title")).value === "Wind down early");
+      await until("the locked scene's title", async () => (await field("Scene 1 title")).value === "Wind down by ten");
       const locked = await byName("Scene 1 title");
       await locked.click({ clickCount: 3 });
       await locked.type("Typed here");
       await page.keyboard.press("Enter");
-      await until("the refused edit to reset", async () => (await field("Scene 1 title")).value === "Wind down early");
-      expect(posts).toBe(2);
-      expect((await production()).production.storyboard.scenes[0]).toMatchObject({ title: "Wind down early", status: "locked" });
+      await until("the refused edit to reset", async () => (await field("Scene 1 title")).value === "Wind down by ten");
+      expect(posts).toBe(3);
+      expect((await production()).production.storyboard.scenes[0]).toMatchObject({ title: "Wind down by ten", status: "locked" });
     } finally {
       page.off("request", onRequest);
       await page.setRequestInterception(false);
