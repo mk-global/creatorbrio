@@ -53,5 +53,6 @@ describe("the Studio intro before pairing (#334)", () => {
     expect(works).toContain("Make a first video from one instruction");
     expect(works).toContain("Instagram&#x27;s Reel requirements");
     expect(works).toContain("1920 × 1080 YouTube profile");
+    expect(html).toContain("and Claude Code to make a video from one instruction");
   });
 });

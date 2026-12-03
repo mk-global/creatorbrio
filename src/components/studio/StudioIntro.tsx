@@ -42,7 +42,7 @@ export function StudioIntro() {
             </li>
           ))}
         </ul>
-        <p className="mt-5 text-[13.5px] text-graphite">Verified with synthetic media only so far. Needs FFmpeg 6 or later, with ffprobe, on this computer.</p>
+        <p className="mt-5 text-[13.5px] text-graphite">Verified with synthetic media only so far. Needs FFmpeg 6 or later, with ffprobe, on this computer, and Claude Code to make a video from one instruction.</p>
       </section>
     </div>
   );
