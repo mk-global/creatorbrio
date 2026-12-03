@@ -47,6 +47,8 @@ type Listener = () => void;
 export class ProductionSession {
   private state: ProductionSessionState = { status: "loading", view: null, preview: null, busy: false, refusal: null, error: null };
   private readonly listeners = new Set<Listener>();
+  private loads = 0;
+  private shown = 0;
 
   constructor(
     private readonly api: StudioApi,
@@ -65,13 +67,24 @@ export class ProductionSession {
     for (const listener of this.listeners) listener();
   }
 
-  /** Reads the stored production and its preview. */
+  /**
+   * Reads the stored production and its preview. Loads can overlap (a command's
+   * own reload and the automatic run's). An answer is shown only when its load
+   * started after the last answer shown: a load that started later read a
+   * revision at least as new, so an older revision never replaces a newer one,
+   * and every answer that is newer is shown at once, never held for a load
+   * still pending.
+   */
   async load(): Promise<void> {
+    const load = ++this.loads;
     try {
       const [view, preview] = await Promise.all([this.api.production(this.productionId), this.api.preview(this.productionId)]);
-      this.set({ status: "ready", view, preview, error: null });
+      if (load > this.shown) {
+        this.shown = load;
+        this.set({ status: "ready", view, preview, error: null });
+      }
     } catch (error) {
-      this.set({ status: this.state.view ? "ready" : "error", error: asApiError(error) });
+      if (load > this.shown) this.set({ status: this.state.view ? "ready" : "error", error: asApiError(error) });
     }
   }
 
