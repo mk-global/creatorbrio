@@ -67,7 +67,9 @@ async function createExclusive(file: string, record: LeaseRecord): Promise<boole
     await link(tmp, file);
     return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+    // Taken by another contender, or the folder (or this temporary file) vanished under us: not created.
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "EEXIST" || code === "ENOENT") return false;
     throw error;
   } finally {
     await unlink(tmp).catch(() => undefined);
@@ -177,9 +179,10 @@ export class Ledger {
    */
   async acquire(): Promise<boolean> {
     const dir = path.join(this.dir, "lease");
-    await mkdir(dir, { recursive: true });
     const mine: LeaseOwner = { ...currentProcess(), instance: this.instance };
     for (let attempt = 0; attempt < 5; attempt++) {
+      // Each attempt makes sure the folder exists: an operator may remove it, as the runbook says.
+      await mkdir(dir, { recursive: true });
       const top = await this.currentLease(dir);
       if (top?.record === "gone") continue; // tidied away after a newer lease was taken
       const held = top && isOwner(top.record) ? top.record : null;

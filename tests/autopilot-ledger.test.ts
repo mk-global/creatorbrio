@@ -219,6 +219,21 @@ describe("the lease", () => {
     expect((await leases(ledger)).map((l) => l.n)).toEqual([2, 4]);
   });
 
+  it("retries, rather than failing, when the lease folder vanishes while it is taken", async () => {
+    const ledger = new Ledger(root, "prod-a", "instance-a");
+    let reached!: () => void;
+    const atLink = new Promise<void>((r) => (reached = r));
+    let release!: () => void;
+    linkHook.pause = { target: path.join("lease", "0000000001.json"), reached, release: new Promise<void>((r) => (release = r)) };
+    const taking = ledger.acquire();
+    await atLink;
+    // The folder goes, temporary file and all, between writing the record and linking it.
+    await rm(path.join(ledger.dir, "lease"), { recursive: true, force: true });
+    release();
+    expect(await taking).toBe(true);
+    expect((await leases(ledger)).map((l) => l.record.instance)).toEqual(["instance-a"]);
+  });
+
   it("is held by one instance at a time while its owner lives, and released only by its owner", async () => {
     const a = new Ledger(root, "prod-a", "instance-a");
     const b = new Ledger(root, "prod-a", "instance-b");
