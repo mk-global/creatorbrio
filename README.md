@@ -231,7 +231,7 @@ More detail:
 - [docs/architecture/design-agent.md](docs/architecture/design-agent.md): how the design agent runs and reaches the app.
 - [docs/architecture/carousel-export.md](docs/architecture/carousel-export.md): export formats, how slides are printed, and the effects the native PDF refuses.
 - [docs/architecture/design-decisions.md](docs/architecture/design-decisions.md): why it is built this way.
-- The Video Studio: [architecture decision](docs/architecture/adr-creatorbrio-video-studio.md), [production store](docs/architecture/video-production-store.md), [Production API](docs/architecture/video-production-api.md), [media library](docs/architecture/video-media-registry.md), [rendering](docs/architecture/video-rendering.md) and [the Studio page](docs/architecture/video-studio-page.md).
+- The Video Studio: [architecture decision](docs/architecture/adr-creatorbrio-video-studio.md), [production store](docs/architecture/video-production-store.md), [Production API](docs/architecture/video-production-api.md), [media library](docs/architecture/video-media-registry.md), [rendering](docs/architecture/video-rendering.md), [the Studio page](docs/architecture/video-studio-page.md) and [automatic production](docs/architecture/video-autopilot.md).
 
 ## What we're building now
 
@@ -268,7 +268,7 @@ Acceptance is based on evidence, not dates, so the roadmap has no release dates.
 - **Next: autonomous video production.**
   A complete, editable documentary or short from one instruction, with grounded research, narration through ElevenLabs or a local engine, archival media with recorded rights, and targeted corrections that redo only the affected work.
   The plan and its six tracked steps are in the [architecture](docs/research/video-studio/autonomous-video-production.md) ([#272](https://github.com/mk-global/creatorbrio/issues/272)).
-  Nothing of it is built yet.
+  Its foundation is built ([#278](https://github.com/mk-global/creatorbrio/issues/278)); research, narration, sourcing, music and corrections are the next steps.
 - **Then: the Edit Studio and the rest of the Create Studio.**
   The remaining Edit Studio work above, and topic or script to a voiced, illustrated, animated video with consistent characters.
   Each is released only when it meets its acceptance tests and produces publishable results.
