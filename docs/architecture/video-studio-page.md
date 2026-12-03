@@ -11,6 +11,7 @@ It is a client of the [Production API](video-production-api.md) and nothing else
    A code works once, for five minutes; the pairing lasts 12 hours, across server restarts, until **Sign out**.
 2. **Open or create a production.**
    A new production is an empty Instagram Reel, 1080 × 1920 at 30 frames per second, with footage, image, music, title and caption tracks.
+   **Make a video from one instruction** instead takes an instruction, a format (YouTube 16:9 or Instagram Reel 9:16) and a brand (the one chosen for new work unless another is picked), creates the production and starts its automatic run ([video-autopilot.md](video-autopilot.md)).
    The open production is in the address (`/studio?production=<id>`), so a reload or a restart reopens it.
 3. **Import media by path** in the media bin.
    CreatorBrio copies the file into its library and prepares a preview copy; the original is never changed.
@@ -88,6 +89,20 @@ Forms take their limits and defaults from the capability modules, so the Studio 
 The server judges every value: a refused save keeps the draft and shows each issue at its field.
 A draft is kept per clip until it is saved or reverted; the preview shows only what is saved.
 
+### Automatic production
+
+A production made from one instruction shows the **Automatic production** panel under the header.
+Its summary line says what the run is doing, the stage the production reached ("Ready for your review" only while the run is up to date, since a stage never moves back) and the estimated spend against the budget (an estimate from Claude Code, never a bill), with the one control that fits: **Stop** while a pass works, **Resume** after a stop, failure, restart or reached budget and while the run waits, and **Continue** after the person undid, redid, restored a version or recovered the production.
+It never calls the video current when it is not: **Waiting** while an agent run is open or the production kept changing, and **Needs your decision** when the latest pass left a material finding, such as a scene whose hand-edited clips it will not overwrite (`src/lib/video/studio/autopilot-status.ts`).
+Opened, it lists the latest pass (each step made, reused, skipped or failed, and why), the findings, a budget field, and the **Outline**: each scene's title and caption, edited in place with `editScene` and `editScriptLine` through the session like any other edit.
+A field keeps keyboard focus while its edit saves, and a field left as it was sends nothing.
+The panel reads the run every 1.5 seconds while a pass works or is due and every 5 seconds otherwise, and reloads the session when a pass committed changes, including one that ended before the panel's first read, and when passes went by unseen between two reads, since one of them may have committed; it owns no run state.
+A read that fails after a good one shows **Not reachable** with the reason and the run's last known state, never that state as current, and offers no control until a read succeeds again.
+When loads overlap, the session shows an answer only if its load started after the last answer shown, so a reload that answers late never puts an older revision back on screen and a newer answer is never held back.
+The panel's decisions are pure functions in `autopilot-status.ts`.
+A production made by hand answers `{ run: null }` once and is not asked again, and shows no panel.
+An Outline edit that is not applied (a pass committed first, say) returns its field to the stored text.
+
 ### Export and downloads
 
 **Export Instagram Reel** (**Export YouTube video** for a 16:9 production) queues a render job for the current revision ([video-rendering.md](video-rendering.md)); the header shows its progress while it runs.
@@ -119,11 +134,14 @@ On the development Mac (Apple Silicon, 18 cores, with other workloads running), 
 - `tests/studio-playhead.test.ts`, `tests/studio-preview-plan.test.ts`, `tests/studio-preview-layout.test.ts`, `tests/studio-preview-route.test.ts`: the clock, the sync decisions and the preview endpoint.
 - `tests/studio-edits*.test.ts`, `tests/studio-timeline-*.test.ts`: every edit builder accepted by the real store, undo restoring the timeline, and the key map.
 - `tests/studio-inspector-routes.test.ts`, `tests/studio-capability-forms.test.ts`, `tests/studio-render-*.test.ts`: forms, issue mapping, render status and downloads, including that a download without the Studio header is still refused.
+- `tests/autopilot-api.test.ts`: the automatic-production routes, their authority and validation, and that an edit through `changes` makes the run reconcile once.
+- `tests/studio-autopilot-status.test.ts`, `tests/studio-session-load-order.test.ts`: the panel's wording rules, and that overlapping loads keep the newest revision.
+- `tests/studio-autopilot-e2e.test.ts`: one instruction to a verified video in a browser against the production build with a stand-in Claude CLI, then an Outline title edit that re-runs only that scene's work; skipped like the next.
 - `tests/studio-e2e.test.ts`: the whole flow in a browser against the production build, with no Claude CLI on the server's PATH; skipped without FFmpeg, Chromium or an up-to-date build.
 
 ## Not built yet
 
 - Browser upload of media ([#141](https://github.com/mk-global/creatorbrio/issues/141)); import is by path.
 - Muting a clip's own sound ([#146](https://github.com/mk-global/creatorbrio/issues/146)) and deleting renders ([#147](https://github.com/mk-global/creatorbrio/issues/147)).
-- Transcript editing, the storyboard, a canvas inspector for transforms, ripple editing and keyframes.
+- Transcript editing, a storyboard view beyond the Outline's titles and captions, a canvas inspector for transforms, ripple editing and keyframes.
 - Running the Studio's browser test in CI, which has no FFmpeg yet ([#142](https://github.com/mk-global/creatorbrio/issues/142)).

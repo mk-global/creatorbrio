@@ -173,3 +173,4 @@ The FSF treats "pipes, sockets and command-line arguments" between separate prog
 | A fresh-context verifier separates supported from unsupported claims | Labelled claim set with planted misattributions | Prompt 3 |
 | `--bare` becoming the `-p` default does not break the person's sign-in path | Rerun the launch tests with and without `--bare` when the default changes | Ongoing |
 | Long autonomous runs on a subscription stay within "ordinary, individual usage" | No documented threshold; record usage per run and revisit at phase two | Ongoing |
+| Pausing automatic commits after a person's undo, redo, label restore or recovery, until they edit forward or press Continue, keeps every undo and redo intact without a separate undo model for automated steps | A hand edit, its reconcile, two undos and one redo, each returning the expected document and staying there through a further reconcile (`tests/autopilot.test.ts`) | Prompt 2 (#278) |
