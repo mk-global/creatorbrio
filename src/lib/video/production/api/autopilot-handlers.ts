@@ -29,6 +29,11 @@ export function autopilotFor(ctx: ApiContext) {
   return autopilotController({ dataDir: ctx.dataDir, store: ctx.store, media: ctx.media, renders: ctx.renders, now: ctx.now });
 }
 
+/** Called after a change set, history command or run end someone applied; a production without a run is left alone. */
+export function notifyAutopilot(ctx: ApiContext, productionId: string, cause: "edit" | "history" = "edit"): void {
+  autopilotFor(ctx).notify(productionId, cause);
+}
+
 /** What a client sees of a run. */
 export function runView(status: RunStatus) {
   const { run: r, report } = status;
