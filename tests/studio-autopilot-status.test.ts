@@ -67,6 +67,48 @@ describe("the latest pass's headline", () => {
     expect(reportHeadline(report([reused, failed]))).toBe("Pass 3: 1 step failed");
     expect(reportHeadline(report([ran, failed, failed]))).toBe("Pass 3: 1 step made, 2 steps failed");
   });
+
+  it("names the steps a finding held back instead of saying nothing needed doing", () => {
+    const render = { kind: "render", unit: "p", outcome: "skipped", why: "cannot be exported" } as const;
+    const cannotExport = { code: "cannot_export", severity: "material", message: "this revision cannot be exported: invalid_timeline" } as const;
+    expect(reportHeadline(report([reused, render], [cannotExport]))).toBe("Pass 3: Render skipped");
+    const scene2 = { kind: "realize", unit: "scene-2", outcome: "skipped", why: "title_too_long" } as const;
+    const tooLong = { code: "title_too_long", severity: "material", sceneId: "scene-2", message: "the title must be 1 to 80 characters" } as const;
+    expect(reportHeadline(report([reused, scene2], [tooLong]))).toBe("Pass 3: Scene 2 skipped");
+    expect(reportHeadline(report([ran, scene2, render], [tooLong, cannotExport]))).toBe("Pass 3: 1 step made, Scene 2 and Render skipped");
+    const many = [1, 2, 3, 4].map((n) => ({ kind: "realize", unit: `scene-${n}`, outcome: "skipped", why: "unusable_text" }) as const);
+    expect(reportHeadline(report(many, many.map((s) => ({ ...tooLong, sceneId: s.unit }))))).toBe("Pass 3: Scene 1, Scene 2 and 2 more skipped");
+  });
+
+  it("does not name a step skipped because it is the person's, or one another scene's finding does not concern", () => {
+    const held = { kind: "realize", unit: "scene-1", outcome: "skipped", why: "edited by hand; never regenerated" } as const;
+    expect(reportHeadline(report([reused, held]))).toBe("Pass 3: nothing needed doing");
+    const otherScene = { code: "title_too_long", severity: "material", sceneId: "scene-2", message: "the title must be 1 to 80 characters" } as const;
+    expect(reportHeadline(report([held], [otherScene]))).toBe("Pass 3: nothing needed doing");
+    const info = { code: "note", severity: "info", message: "a note" } as const;
+    const background = { kind: "background", unit: "p", outcome: "skipped", why: "the background was chosen by a person; it is kept" } as const;
+    expect(reportHeadline(report([background], [info]))).toBe("Pass 3: nothing needed doing");
+  });
+
+  it("names a person's scene the pass left a finding about, since the finding asks for a decision", () => {
+    const kept = { kind: "realize", unit: "scene-2", outcome: "skipped", why: "edited by hand; never regenerated" } as const;
+    const handEditKept = { code: "hand_edit_kept", severity: "material", sceneId: "scene-2", message: "this scene's clips were edited by hand, and its title changed since" } as const;
+    expect(reportHeadline(report([reused, kept], [handEditKept]))).toBe("Pass 3: Scene 2 skipped");
+    const madeByHand = { kind: "realize", unit: "scene-1", outcome: "skipped", why: "made by hand; left as it is" } as const;
+    const handMadeKept = { code: "hand_made_kept", severity: "material", sceneId: "scene-1", message: "this scene was made by hand; it gets no title card from automatic production" } as const;
+    expect(reportHeadline(report([reused, madeByHand], [handMadeKept]))).toBe("Pass 3: Scene 1 skipped");
+  });
+
+  it("does not name the person's background beside a finding about the whole production", () => {
+    const background = { kind: "background", unit: "p", outcome: "skipped", why: "the background was chosen by a person; it is kept" } as const;
+    const render = { kind: "render", unit: "p", outcome: "skipped", why: "cannot be exported" } as const;
+    const cannotExport = { code: "cannot_export", severity: "material", message: "this revision cannot be exported: invalid_timeline" } as const;
+    expect(reportHeadline(report([background, render], [cannotExport]))).toBe("Pass 3: Render skipped");
+    const renderFailed = { code: "render_failed", severity: "material", message: "the render failed" } as const;
+    expect(reportHeadline(report([background, failed], [renderFailed]))).toBe("Pass 3: 1 step failed");
+    const wrongCanvas = { code: "wrong_canvas", severity: "material", message: "the video is not 1920x1080" } as const;
+    expect(reportHeadline(report([background, ran], [wrongCanvas]))).toBe("Pass 3: 1 step made");
+  });
 });
 
 describe("reasons", () => {
@@ -149,6 +191,9 @@ describe("reloading the editor after a pass", () => {
 
   it("reloads when passes were skipped over since the last read, since an unseen one may have committed", () => {
     expect(passToReload("1:3", withPass(3, 0))).toEqual({ mark: "3:0", reload: true });
+    // The first read: passes before the latest went by unseen since the editor loaded.
+    expect(passToReload(undefined, withPass(2, 0))).toEqual({ mark: "2:0", reload: true });
+    expect(passToReload(undefined, withPass(1, 0))).toEqual({ mark: "1:0", reload: false });
     // No pass at the last read, and the latest is not the first: an earlier one went unseen.
     expect(passToReload(null, withPass(2, 0))).toEqual({ mark: "2:0", reload: true });
     expect(passToReload(null, withPass(1, 0))).toEqual({ mark: "1:0", reload: false });

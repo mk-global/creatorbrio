@@ -4,7 +4,7 @@
  * never calls a video current when it is not, or quiet when a person has to
  * decide, is unit-tested.
  */
-import type { RunState } from "@/lib/video/autopilot/types";
+import type { ReportStep, RunState } from "@/lib/video/autopilot/types";
 import type { AutopilotRunView } from "./types";
 
 const STATE_LABEL: Record<RunState, string> = {
@@ -92,29 +92,80 @@ export function panelView(
  * since a pass may have ended between the editor's first load and that read.
  * Only the latest pass is reported, so when passes were skipped over since the
  * last read (a pass that committed, then a retry that committed nothing), an
- * unseen pass may have committed: the editor reloads then too.
+ * unseen pass may have committed: the editor reloads then too, and on the
+ * first read whenever the latest pass is not the first.
  * `seen` is the mark of the last pass seen, undefined before the first read.
  */
 export function passToReload(seen: string | null | undefined, run: Pick<AutopilotRunView, "report">): { mark: string | null; reload: boolean } {
   if (!run.report) return { mark: null, reload: false };
   const mark = `${run.report.pass}:${run.report.committedChangeSets}`;
   if (mark === seen) return { mark, reload: false };
-  const lastSeenPass = seen === undefined ? null : seen === null ? 0 : Number(seen.split(":")[0]);
-  const skippedOver = lastSeenPass !== null && run.report.pass > lastSeenPass + 1;
+  // The first read has seen no pass: any before the latest may have committed after the editor loaded.
+  const lastSeenPass = seen === undefined || seen === null ? 0 : Number(seen.split(":")[0]);
+  const skippedOver = run.report.pass > lastSeenPass + 1;
   return { mark, reload: run.report.committedChangeSets > 0 || skippedOver };
+}
+
+const STEP_LABEL: Record<string, string> = {
+  outline: "Outline",
+  background: "Brand background",
+  realize: "Scene",
+  layout: "Scene order",
+  "check-scene": "Check scene",
+  render: "Render",
+  "check-render": "Check video",
+};
+
+/** Steps whose unit is one scene; the others are the whole production's. */
+const SCENE_STEPS: ReadonlySet<string> = new Set(["realize", "check-scene"]);
+/**
+ * The steps of the whole production a blocker can hold back: the render, when
+ * the revision cannot be exported. The background is skipped only when it is
+ * the person's, so a finding never explains it.
+ */
+const HELD_PRODUCTION_STEPS: ReadonlySet<string> = new Set(["render"]);
+
+/** A step as the panel names it: "Scene 2", "Render". */
+export function stepName(step: Pick<ReportStep, "kind" | "unit">): string {
+  const label = STEP_LABEL[step.kind] ?? step.kind;
+  return step.unit.startsWith("scene-") ? `${label} ${step.unit.slice("scene-".length)}` : label;
+}
+
+function listed(names: string[]): string {
+  if (names.length > 3) return `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
+  return names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
 /**
  * The latest pass in a few words. A pass that stopped before any step did not
- * find that nothing needed doing, and neither did one where a step failed.
+ * find that nothing needed doing, and neither did one where a step failed or
+ * where a step was held back: skipped while a material finding of the pass
+ * names its scene (a title that cannot fit), or the render while one names no
+ * scene (a revision that cannot be exported). A step that is the person's is
+ * skipped on every pass and named only when the pass left a finding about it,
+ * which asks the person to decide: a scene whose inputs changed since it was
+ * realized, or one automatic production never realized. A background they
+ * chose, or a scene of theirs with no finding, was rightly left alone.
  */
 export function reportHeadline(report: NonNullable<AutopilotRunView["report"]>): string {
   if (report.steps.length === 0) return `Pass ${report.pass}: no steps run`;
   const count = (n: number) => `${n} ${n === 1 ? "step" : "steps"}`;
   const ran = report.steps.filter((s) => s.outcome === "ran").length;
   const failed = report.steps.filter((s) => s.outcome === "failed").length;
-  if (failed > 0) return `Pass ${report.pass}: ${ran > 0 ? `${count(ran)} made, ` : ""}${count(failed)} failed`;
-  return `Pass ${report.pass}: ${ran === 0 ? "nothing needed doing" : `${count(ran)} made`}`;
+  const material = report.findings.filter((f) => f.severity === "material");
+  const heldBack = report.steps.filter(
+    (s) =>
+      s.outcome === "skipped" &&
+      material.some((f) =>
+        SCENE_STEPS.has(s.kind) ? f.sceneId === s.unit : HELD_PRODUCTION_STEPS.has(s.kind) && !f.sceneId
+      )
+  );
+  const parts = [
+    ...(ran > 0 ? [`${count(ran)} made`] : []),
+    ...(heldBack.length > 0 ? [`${listed([...new Set(heldBack.map(stepName))])} skipped`] : []),
+    ...(failed > 0 ? [`${count(failed)} failed`] : []),
+  ];
+  return `Pass ${report.pass}: ${parts.length > 0 ? parts.join(", ") : "nothing needed doing"}`;
 }
 
 /** The server words reasons as clauses; the panel shows them as sentences. */
