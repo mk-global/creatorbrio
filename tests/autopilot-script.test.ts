@@ -521,6 +521,8 @@ describe("a narrated run", () => {
         "verifier",
         "verifier",
         "director",
+        "critic",
+        "critic",
       ]);
 
       // The director saw the supported claims and never the unsupported one.
@@ -597,8 +599,8 @@ describe("a narrated run", () => {
 
       const { report, run } = await pass();
       expect(run.state).toBe("idle");
-      // One verification and one line revision: no research, no new script.
-      expect((await roles()).slice(before)).toEqual(["verifier", "reviser"]);
+      // One verification, one line revision and a review of that line's chapter only: no research, no new script.
+      expect((await roles()).slice(before)).toEqual(["verifier", "reviser", "critic"]);
       const [revisionInput] = await inputsOf("reviser");
       expect(revisionInput).toContain(`Line:\n${OPEN}\n${cited.text}\n${CLOSE}`);
       expect(outsideBlocks(revisionInput)).not.toContain(cited.text);
@@ -656,7 +658,8 @@ describe("a narrated run", () => {
       ]);
       const before = (await roles()).length;
       const { report } = await pass();
-      expect((await roles()).slice(before)).toEqual(["verifier"]);
+      // The claim is verified again, and the chapter citing it reviewed again.
+      expect((await roles()).slice(before)).toEqual(["verifier", "critic"]);
       expect(lines(await doc()).find((l) => l.id === cited.id)!.text).toBe(
         "My own words about the morning light study.",
       );
@@ -699,7 +702,8 @@ describe("a narrated run", () => {
       ]);
       const before = (await roles()).length;
       const { report } = await pass();
-      expect((await roles()).slice(before)).toEqual(["verifier"]);
+      // The claim is verified again, and the chapter citing it reviewed again.
+      expect((await roles()).slice(before)).toEqual(["verifier", "critic"]);
       expect(lines(await doc()).find((l) => l.id === cited.id)!.text).toBe(
         cited.text,
       );
@@ -1957,7 +1961,8 @@ describe("a claim whose verdict changes while its content does not", () => {
 
     const { report, run } = await pass();
     expect(run.state).toBe("idle");
-    expect((await roles()).slice(before)).toEqual(["verifier", "reviser"]);
+    // The claim is verified again, its line revised, and the chapter citing the line reviewed again.
+    expect((await roles()).slice(before)).toEqual(["verifier", "reviser", "critic"]);
     const after = await doc();
     expect(lines(after).find((l) => l.id === cited.id)).toMatchObject({ text: "Light in the morning is worth a try, whatever the research says.", claimIds: [] });
     expect(report.findings.find((f) => f.code === "lines_held_from_narration")).toBeUndefined();
@@ -2096,7 +2101,8 @@ describe("a scene the person decided", () => {
     await personChange([corrected(claimByText(await doc(), "People who saw"), "People who saw bright morning light fell asleep earlier that night.")]);
     const before = (await roles()).length;
     const { report } = await pass();
-    expect((await roles()).slice(before)).toEqual(["verifier"]);
+    // The claim is verified again, and the chapter citing it reviewed again.
+    expect((await roles()).slice(before)).toEqual(["verifier", "critic"]);
     expect(lines(await doc()).find((l) => l.id === cited.id)!.text).toBe(cited.text);
     const finding = report.findings.find((f) => f.code === "claim_changed_in_held_scene")!;
     expect(finding).toMatchObject({ severity: "material", sceneId: scene.id });
@@ -2166,7 +2172,8 @@ describe("what a run left behind while it wrote or revised lines", () => {
     await personChange([corrected(claimByText(d, "People who saw"), "In one study of 40 adults, people who saw morning light fell asleep earlier that night.")]);
     const before = (await roles()).length;
     const { report } = await pass();
-    expect((await roles()).slice(before)).toEqual(["verifier", "reviser"]);
+    // The claim is verified again, its line revised, and the chapter citing the line reviewed again.
+    expect((await roles()).slice(before)).toEqual(["verifier", "reviser", "critic"]);
     expect(lines(await doc()).find((l) => l.id === cited.id)!.text).toBe(REVISION.text);
     expect(steps(report, "revise-line").map((s) => s.outcome)).toEqual(["ran"]);
   });
@@ -2219,7 +2226,8 @@ describe("what a run left behind while it wrote or revised lines", () => {
     const before = (await roles()).length;
     await personChange([corrected(claimByText(await doc(), "People who saw"), "In one study of 40 adults, people who saw morning light fell asleep earlier that night.")]);
     const { report } = await pass();
-    expect((await roles()).slice(before)).toEqual(["verifier"]);
+    // The claim is verified again, and the chapter citing it reviewed again.
+    expect((await roles()).slice(before)).toEqual(["verifier", "critic"]);
     expect(report.findings.filter((f) => f.code === "claim_changed_under_edited_line")).toHaveLength(1);
     expect(lines(await doc()).find((l) => l.id === editedLine)!.text).toBe("My own words, written right after the script.");
   });
@@ -2280,13 +2288,20 @@ describe("a stored proposal that is not valid", () => {
     vi.restoreAllMocks();
     const record = (await ledger().listSteps()).find((r) => r.kind === "revise-line")!;
     expect(record).toMatchObject({ status: "committing" });
-    const calls = (await roles()).length;
+    let calls = (await roles()).length;
+    let reviewed = false;
     // Not valid, or a succeeded record with no proposal at all (a damaged one): the line is reported, and nothing is bought again.
     for (const damaged of [{ ...record, proposal: { text: "", claimIds: "none" } }, { ...record, status: "succeeded" as const, proposal: null }]) {
       await ledger().writeStep(damaged);
       for (let i = 0; i < 2; i++) {
         const { report, run } = await pass();
         expect(run.state).toBe("idle");
+        // The first pass reviews the chapter citing the line once; the revision is never bought again, and nothing is after that.
+        if (!reviewed) {
+          expect((await roles()).slice(calls)).toEqual(["critic"]);
+          calls += 1;
+          reviewed = true;
+        }
         expect(report.findings.find((f) => f.code === "stored_revision_invalid")).toMatchObject({ severity: "material", lineIds: [cited.id], message: expect.stringContaining("rewrite the line in the Outline") });
         expect(steps(report, "revise-line").map((s) => s.outcome)).toEqual(["failed"]);
         expect((await roles()).length).toBe(calls);

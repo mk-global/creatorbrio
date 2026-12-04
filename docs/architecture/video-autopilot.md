@@ -28,6 +28,8 @@ Research (#343) runs first in a `narrated` run, which only the controller's own 
 | `verify-claim` (per claim, narrated runs only) | model (`verifier`), or deterministic | the claim's content basis (its text, sources, evidence and their stored text), the prompt and rubric versions | the claim's verdict, reason and quote check, through the service-only verdict operation; see [Claim verification](#claim-verification) |
 | `script` (narrated runs only) | model (`director.script`) | the brief, its target length, the format, the brand name and the claims that may be narrated | the chaptered script with its hooks, and one title-card scene per section titled by its chapter, in one change set; see [Script](#script) |
 | `revise-line` (per line, narrated runs only) | model (`director.script`) | the line, its neighbours, what the claims it cites say now and the claims it may cite | that one line rewritten, in a change set scoped to the line and its scene; only after a claim it cites changed, and never for a line a person edited or in a scene they locked |
+| `review-chapter` (per chapter, narrated runs only) | model (`critic.editorial`) | the chapter's lines and the claims they cite, the rubric and prompt versions; the brief and the neighbouring chapters' boundary lines are read as context only | findings against the editorial rubric, kept in the step ledger; see [Editorial review](#editorial-review) |
+| `repair-chapter` (per chapter and round, narrated runs only) | model (`director.script`) | the chapter, its material findings, the lines it may change and the claims it may cite | those lines rewritten, in a change set scoped to them and their scenes; at most two rounds per chapter |
 | `outline` (walking-skeleton runs only) | model (`director.outline`) | the instruction, format and brand name | script lines (the captions) and storyboard scenes with titles, in one change set |
 | `background` | deterministic | brand colours, canvas | a gradient PNG registered as generated media and added to the production; colours set back to earlier ones name the earlier background the background again |
 | `realize` (per scene) | deterministic | the scene's title, its script lines, its length, the background, canvas, capability versions | the scene's background still, title card and caption clips (a caption longer than one cue's 120 characters is split into phrases of at most 84 that never cross a sentence, each shown for its share of the words, until narration gives word timings), its realization and its automatic advance to `realized`; when the scene's length changes, every later clip moves by the same amount in the same change set (the one uniform ripple a scene's scope allows) |
@@ -272,6 +274,23 @@ What was last seen of such a line (its text, which claims it links to, and what 
 That is how a change under it is reported once, and settled by the person's next edit.
 A lost ledger leaves every line looked at once, as it is, before a change to its claims is reported.
 
+## Editorial review
+
+Before narration spends anything on it, each chapter of a narrated script is reviewed by the critic in a fresh call (#346), the critic role's editorial task in the architecture's routing.
+The critic sees the chapter's lines, each line's cited claims, the brief, and the last line before the chapter and the first after it as context; it never sees the story director's reasoning or another chapter's review.
+It reports findings against a versioned rubric: factual accuracy against the cited claims, structure, clarity, pacing, repetition, audience relevance and storytelling, each finding with its line (or the whole chapter), a severity (material or minor) and a suggested fix.
+The server refuses an answer naming a line that is not in the chapter, an unknown rubric item, or unusable text.
+
+Material findings are repaired by the story director as line proposals for the lines they target (all the chapter's lines for a chapter-wide finding), committed in a change set scoped to those lines and their scenes, and the chapter is reviewed again in the same pass:
+
+- **At most two repair rounds per chapter.** A finding still open after the second is reported as `editorial_open` with its suggested fix, and the production is not advanced to review; no third round starts. The rubric is never lowered to pass.
+- **A person's line is never rewritten.** Only lines automatic production wrote, that nobody edited since and that are not in a locked scene, may be repaired; a repair naming any other line is refused whole. A material finding on a person's line is reported as `editorial_on_your_line` and, like other decisions that are theirs, never holds review.
+- **Minor findings** are reported as information.
+
+A review is kept while the chapter's lines, the claims they cite and the rubric are unchanged; the rounds are counted from the ledger, against the content each repair left, so a person's edit or a claim correction starts the count again.
+A change to one chapter, its boundary line included, re-reviews that chapter only; a new rubric version re-reviews every chapter.
+A changed brief does not re-review: an existing script is never rewritten for a new instruction, so its review is not redone for one either.
+
 ## Budget and model spend
 
 Each production has a cap on estimated model spend, $8 unless the person chooses another (at most $50): a narrated run reserves each call's whole cap before it starts.
@@ -351,5 +370,6 @@ If the run cannot be started after the production was created (its run record ca
 - Automatic labels beyond the newest ten that the run created are removed; a person's labels, and `auto-` labels a person made before #280, are never removed.
 - The outline and the script are never regenerated whole, so a changed instruction does not change an existing video; only lines whose claims changed are revised.
 - Until narration (#348), a narrated scene's length and its caption timing are estimates at 150 words a minute, not measured speech.
+- Editorial review and repair spend model budget per chapter: at most three reviews and two repairs a chapter; a long script can stop at the budget, and Resume or a higher budget continues it.
 - One render at a time per production, and one model call at a time, except that up to two claim verifications run at once.
 - The run record is written by one server process; two servers on the same data folder are not supported.

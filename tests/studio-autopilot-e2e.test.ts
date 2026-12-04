@@ -24,7 +24,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { newEditProduction } from "@/lib/video/production/new-production";
 
-import { NARRATED_PAGE, NARRATED_RESEARCH, SCRIPT, VERDICT } from "./helpers/autopilot-fixtures";
+import { NARRATED_PAGE, NARRATED_RESEARCH, NO_FINDINGS, SCRIPT, VERDICT } from "./helpers/autopilot-fixtures";
 import { FFMPEG_MISSING } from "./helpers/media-fixtures";
 import { chromiumPath } from "./helpers/native-pdf";
 import { builtAppMissing, startBuiltApp, type BuiltApp } from "./helpers/studio-app";
@@ -34,14 +34,14 @@ const PORT = 3191;
 const CHROMIUM = chromiumPath();
 const MISSING = FFMPEG_MISSING ?? (CHROMIUM ? null : "Chromium is not installed") ?? builtAppMissing();
 
-// The verifier and the story director answer as the fixtures do; anything else (research's web
+// The verifier, the editorial critic and the story director answer as the fixtures do; anything else (research's web
 // search among them) gets an answer it cannot use, as a machine with no network would.
 const STAND_IN = `#!/usr/bin/env node
 let input = "";
 process.stdin.on("data", (c) => (input += c));
 process.stdin.on("end", () => {
   const argv = process.argv.join(" ");
-  const output = argv.includes("You are the fact verifier") ? ${JSON.stringify(VERDICT)} : argv.includes("You are the story director") ? ${JSON.stringify(SCRIPT)} : {};
+  const output = argv.includes("You are the fact verifier") ? ${JSON.stringify(VERDICT)} : argv.includes("You are the editorial critic") ? ${JSON.stringify(NO_FINDINGS)} : argv.includes("You are the story director") ? ${JSON.stringify(SCRIPT)} : {};
   process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, total_cost_usd: 0.05, structured_output: output }));
 });
 `;
