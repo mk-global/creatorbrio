@@ -107,7 +107,10 @@ const ADVANCING = new Set<ProductionOp["op"]>(["setStage", "setSceneStatus"]);
 /** Service-only operations: the controller decides them; a model proposal is never translated into them. */
 const SERVICE_ONLY = new Set<ProductionOp["op"]>(["setStage", "setSceneStatus", "setSceneRealization", "setClaimVerification"]);
 
-/** Operations only automatic production may send: a claim's verdict is the verifier's, recorded by the controller (#342). */
+/**
+ * Operations only automatic production may send: a claim's verdict is the verifier's, recorded by the controller (#342).
+ * A whole document made through the person's create route is held to the same rule by `automaticRecordIssues`.
+ */
 const SYSTEM_ONLY = new Set<ProductionOp["op"]>(["setClaimVerification"]);
 
 /**
@@ -141,7 +144,7 @@ function serviceMixIssues(ops: ProductionOp[]): ChangeIssue[] {
   ops.forEach((op, i) => {
     const allowed = stage ? op.op === "setStage" : SERVICE_ONLY.has(op.op) || MATERIALIZATION.has(op.op);
     if (!allowed) {
-      const why = stage ? "a stage advance is committed on its own" : "a realization or automatic advance never travels with plan content";
+      const why = stage ? "a stage advance is committed on its own" : "automatic production's records never travel with plan content";
       issues.push({ opIndex: i, path: `ops[${i}]`, code: "forbidden", message: why });
     }
   });

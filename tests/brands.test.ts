@@ -368,6 +368,28 @@ describe("brand API", () => {
     }
     expect((await stored()).narration).toEqual(narration);
 
+    // A brand default must always be usable as a production's voice: the production's own limits apply (#342).
+    const voiceIdOf = (voiceId: string) => ({ engine: "local", voiceId });
+    const modelOf = (model: string) => ({ engine: "local", voiceId: "af_heart", model });
+    for (const bad of [voiceIdOf("kokoro.af"), voiceIdOf("a".repeat(65)), voiceIdOf(""), modelOf("m".repeat(65)), modelOf("")]) {
+      const refused = await put({ narration: bad });
+      expect(refused.status, JSON.stringify(bad)).toBe(400);
+      expect((await refused.json()).error).toMatch(/narration/);
+    }
+    for (const good of [voiceIdOf("a".repeat(64)), voiceIdOf("0"), modelOf("m".repeat(64)), modelOf("eleven_v3.5-x")]) {
+      expect((await put({ narration: good })).status).toBe(200);
+      expect((await stored()).narration).toEqual(good);
+    }
+    // Words and respellings refuse every control, format and separator character, not only line breaks.
+    const unsafe = ["\u2028", "\u2029", "\u0085", "\u0080", "\u009f", "\u200e", "\u200f", "\u061c", "\u200b", "\ufeff", "\u202e", "\u2066", "\u0000", "\t"];
+    for (const ch of unsafe) {
+      for (const pronunciations of [{ [`Lov${ch}ell`]: "LUV-ul" }, { Lovell: `LUV${ch}ul` }]) {
+        const refused = await put({ narration: { engine: "local", voiceId: "af_heart", pronunciations } });
+        expect(refused.status, `U+${ch.charCodeAt(0).toString(16)}`).toBe(400);
+      }
+    }
+    expect((await put({ narration })).status).toBe(200);
+
     expect((await put({ narration: null })).status).toBe(200);
     expect((await stored()).narration).toBeUndefined();
 

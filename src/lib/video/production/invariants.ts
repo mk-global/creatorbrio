@@ -220,7 +220,11 @@ function checkResearch(issues: Issues, doc: Production): void {
   });
 }
 
-/** Chapters name known sections, each at most once, in the script's order (#342). */
+/**
+ * Chapters name known sections (#342): each chapter holds at least one, a
+ * section belongs to at most one chapter, and the sections are listed in the
+ * script's order. A section may belong to no chapter. Contiguity is not required.
+ */
 function checkChapters(issues: Issues, doc: Production): void {
   const chapters = doc.script?.chapters;
   if (!chapters) return;
@@ -228,6 +232,7 @@ function checkChapters(issues: Issues, doc: Production): void {
   const seen = new Set<string>();
   let last = -1;
   chapters.forEach((chapter, i) => {
+    if (chapter.sectionIds.length === 0) issues.add(at(at("script.chapters", i), "sectionIds"), "invalid_value", "a chapter needs at least one section");
     chapter.sectionIds.forEach((sectionId, j) => {
       const p = at(at(at("script.chapters", i), "sectionIds"), j);
       const index = order.get(sectionId);

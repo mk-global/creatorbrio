@@ -10,7 +10,8 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { admitProduction } from "@/lib/video/production";
+import { admitProduction, LIMITS } from "@/lib/video/production";
+import { MIN_QUOTE_CHARS } from "@/lib/research/synthesis";
 import { applyChangeSet, type ChangeSetResult } from "@/lib/video/production/changes";
 import { claimBasis, currentVerification } from "@/lib/video/production/claims";
 import type { Claim, ClaimVerification, Production } from "@/types/production";
@@ -102,10 +103,40 @@ describe("admission of schema 4 fields", () => {
     refused(set([{ id: "ch-1", title: "One", sectionIds: ["sec-2"] }, { id: "ch-2", title: "Two", sectionIds: ["sec-1"] }]), "inconsistent");
     // A chapter id may not reuse another entity's id.
     refused(set([{ id: "sec-1", title: "One", sectionIds: ["sec-1"] }]), "duplicate_id");
+    // A chapter holds at least one section, even when others do.
+    expect(refused(set([{ id: "ch-1", title: "One", sectionIds: ["sec-1"] }, { id: "ch-2", title: "Empty", sectionIds: [] }]), "invalid_value")).toContain("script.chapters[1].sectionIds");
+    expect(refused(set([{ id: "ch-1", title: "Empty", sectionIds: [] }]), "invalid_value")).toContain("script.chapters[0].sectionIds");
 
     const ok = applied(set([{ id: "ch-1", title: "One", sectionIds: ["sec-1"] }, { id: "ch-2", title: "Two", sectionIds: ["sec-2"] }]));
     expect(ok.script!.chapters).toHaveLength(2);
+    // A section may belong to no chapter; contiguity is not required.
+    expect(applied(set([{ id: "ch-1", title: "Only the second", sectionIds: ["sec-2"] }])).script!.chapters).toHaveLength(1);
     expect(applied(asPerson(ok, [{ op: "setScriptChapters", chapters: [] }])).script!.chapters).toBeUndefined();
+  });
+
+  it("keeps an evidence quote between the shortest and longest the research keeps", () => {
+    expect(LIMITS.text.quoteMin).toBe(MIN_QUOTE_CHARS);
+    const doc = scriptProduction();
+    const quoted = (quote: string) => asPerson(doc, [{ op: "upsertClaim", claim: { ...doc.research!.claims[0], evidence: [{ sourceId: "src-1", quote }] } }]);
+    const short = "x".repeat(MIN_QUOTE_CHARS - 1);
+    expect(refused(quoted(short), "out_of_range")).toContain("research.claims[0].evidence[0].quote");
+    expect(admitProduction({ ...doc, research: { ...doc.research!, claims: [{ ...doc.research!.claims[0], evidence: [{ sourceId: "src-1", quote: short }] }] } }).ok).toBe(false);
+    applied(quoted("x".repeat(MIN_QUOTE_CHARS)));
+    applied(quoted("x".repeat(LIMITS.text.quote)));
+    refused(quoted("x".repeat(LIMITS.text.quote + 1)), "invalid_value");
+  });
+
+  it("refuses control, format and separator characters in a pronunciation's word or respelling", () => {
+    const doc = scriptProduction();
+    const say = (word: string, said: string) =>
+      asPerson(doc, [{ op: "setVoice", voice: { voiceId: "af_heart", defaultDirection: { rate: 1, pronunciations: { [word]: said } }, lexiconId: null } }]);
+    applied(say("Lovell", "LUV-ul"));
+    // Zero-width space and no-break mark, bidirectional marks, line and paragraph separators, NEL and C1, tab and newline.
+    for (const bad of ["\u200b", "\ufeff", "\u200e", "\u200f", "\u061c", "\u2028", "\u2029", "\u0085", "\u009f", "\t", "\n", "\u202e"]) {
+      const code = bad.charCodeAt(0).toString(16);
+      expect(refused(say(`Lov${bad}ell`, "LUV-ul"), "invalid_value"), `word U+${code}`).toContain("voice.defaultDirection.pronunciations");
+      expect(refused(say("Lovell", `LUV${bad}ul`), "invalid_value"), `respelling U+${code}`).toContain("voice.defaultDirection.pronunciations");
+    }
   });
 
   it("are script-wide: an agent scoped to one section may add to it but never retitle or regroup chapters", () => {
@@ -147,7 +178,9 @@ describe("a claim's verification", () => {
   it("never travels with plan content in the same change set", () => {
     const doc = withEvidence();
     const claim = { ...claimOf(doc), text: "Agents plan, then act" };
-    refused(asService(doc, [{ op: "upsertClaim", claim }, { op: "setClaimVerification", claimId: "claim-1", verification: verdictFor(doc, claim) }]), "forbidden");
+    const result = asService(doc, [{ op: "upsertClaim", claim }, { op: "setClaimVerification", claimId: "claim-1", verification: verdictFor(doc, claim) }]);
+    refused(result, "forbidden");
+    if (result.status === "rejected") expect(result.issues.map((i) => i.message)).toContain("automatic production's records never travel with plan content");
   });
 
   for (const [who, apply] of [["a person", asPerson], ["an agent", asAgent], ["automatic production", asService]] as const) {

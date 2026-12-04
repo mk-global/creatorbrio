@@ -48,10 +48,15 @@ Since #281 the engine holds `system` to less than a person and as much as an age
 
 A claim's `verification` (#342) is the verifier's assessment of that claim's cited passages, and belongs to automatic production and the engine:
 
-- only `system` records or clears it, with `setClaimVerification`, alone in its change set; a person's or agent's attempt is refused, and no `upsertClaim` may carry it;
+- only `system` records or clears it, with `setClaimVerification`; a person's or agent's attempt is refused, and no `upsertClaim` may carry it.
+  It never travels with plan content (brief, research, script or storyboard edits) or with a stage advance, and may share a change set only with other service-only operations and clip, track and media operations;
 - the verdict names its `basis`, the SHA-256 of the claim's text, sources, evidence and the text hashes of those sources (`claimBasis` in `src/lib/video/production/claims.ts`), and the engine refuses one whose basis is not the claim's as it is at that moment;
 - any `upsertClaim` that changes the claim's text, sources or evidence clears it, whoever sends it; one that changes neither keeps it;
-- whether a verdict is current is decided from content alone (`currentVerification`), so one that reached a document another way never counts.
+- a whole document made through `POST /api/video/productions` may not carry a verdict, a production's `stageAdvance` or a scene's `advance`, because a whole document has no actor and these are recorded only by automatic production.
+  It is refused with 422 `rejected`, stage `admission`, and one issue with code `forbidden` and the path of each such record, and nothing is written.
+  Automatic production creates its productions in process through the store, never through that route, so it is not affected;
+- whether a verdict is current is decided from content alone (`currentVerification`): one whose `basis` is not the claim's content as it is now never counts.
+  The basis is a plain content hash, so it shows what a verdict was about and not who recorded it; who may record one is held by the engine and the create route above.
 
 A verdict is model-assessed evidence, never proof: CreatorBrio calls a claim "supported by its cited sources (assessed)", never "verified".
 
@@ -132,7 +137,7 @@ Each body may carry only the fields listed for its endpoint.
 | Method and path | Who | Body | Success |
 |---|---|---|---|
 | `GET /api/video/productions` | human | — | 200 `{ productions }`: summaries; damaged productions are listed with their status |
-| `POST /api/video/productions` | human | `{ production }`: a whole document, admitted | 201 `{ productionId, revision, generation }` |
+| `POST /api/video/productions` | human | `{ production }`: a whole document, admitted, and without any record only automatic production writes (a claim's verdict, an automatic advance) | 201 `{ productionId, revision, generation }` |
 | `GET /api/video/productions/:id` | human, or the agent of this production's run | — | 200: the document, the history as revisions, labels, the run and `recoveryRequired` |
 | `POST /api/video/productions/:id/changes` | human, agent | `{ baseRevision, summary, ops, scope? }` | 200 `{ changeSetId, fromRevision, revision, generation }` |
 | `POST /api/video/productions/:id/undo`, `…/redo` | human | `{ expectedGeneration }` | 200 |
@@ -238,7 +243,7 @@ Every error is `{ "error": { "code", "message", …details } }`, sent with `Cach
 | 409 | `stale_revision` (with `expectedRevision`, `actualRevision`), `run_in_progress`, `no_open_run`, `already_exists`, `generation_mismatch` (with both generations), `run_not_interrupted`, `service_run`, `unsupported_version` | Conflicts with the current state |
 | 413 | `body_too_large` | The body exceeds 2 MiB |
 | 415 | `unsupported_media_type` | The body is not JSON |
-| 422 | `rejected` (with `stage` and `issues`) | The engine refused the change; nothing was written |
+| 422 | `rejected` (with `stage` and `issues`) | The engine refused the change, or a created document was inadmissible or carried automatic production's records; nothing was written |
 | 422 | `render_refused` (with `revision` and `issues`) | The current revision cannot be exported; nothing was queued |
 | 423 | `recovery_required` (with `runId`, `ownerAlive`) | An agent run is open and is not this server's; a person must decide |
 | 428 | `confirmation_required` | A destructive command lacks `expectedGeneration` |

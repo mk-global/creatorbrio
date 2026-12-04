@@ -1,5 +1,8 @@
 import type { AspectRatio, Carousel, Slide } from "@/types/carousel";
 import type { BrandColors, BrandConfig, BrandFonts, BrandNarration } from "@/types/brand";
+import { LIMITS } from "@/lib/video/production/limits";
+import { ID_PATTERN } from "@/lib/video/production/primitives";
+import { isSafePronunciationText, NARRATION_MODEL_PATTERN } from "@/lib/video/production/shape-narration";
 
 /**
  * Field selection for the update endpoints.
@@ -158,11 +161,7 @@ export function pickBrandUpdate(body: unknown): BrandUpdate {
   return update;
 }
 
-/** A narration voice identifier or model name: letters, digits, '.', '-' or '_'. */
-const NARRATION_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
-/** Control characters, line breaks and bidirectional overrides have no place in a word or its respelling. */
-const NARRATION_UNSAFE = /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/;
-export const BRAND_PRONUNCIATIONS_MAX = 200;
+export const BRAND_PRONUNCIATIONS_MAX = LIMITS.count.pronunciations;
 
 /**
  * The brand's narration default from a request body (#342): absent when the
@@ -181,10 +180,11 @@ export function pickBrandNarration(body: unknown): { ok: true; narration?: Brand
     return { ok: false, error: "narration must be { engine, voiceId, model?, pronunciations? }" };
   }
   if (n.engine !== "elevenlabs" && n.engine !== "local") return { ok: false, error: "narration.engine must be elevenlabs or local" };
-  if (typeof n.voiceId !== "string" || !NARRATION_NAME.test(n.voiceId)) return { ok: false, error: "narration.voiceId must be a voice identifier of letters, digits, '.', '-' or '_'" };
+  // The production's own rules, so a brand default can always become a production's voice.
+  if (typeof n.voiceId !== "string" || !ID_PATTERN.test(n.voiceId)) return { ok: false, error: "narration.voiceId must be a voice identifier of letters, digits, '-' or '_' (at most 64 characters)" };
   const narration: BrandNarration = { engine: n.engine, voiceId: n.voiceId };
   if (n.model !== undefined) {
-    if (typeof n.model !== "string" || !NARRATION_NAME.test(n.model) || n.model.length > 64) return { ok: false, error: "narration.model must be a model name of letters, digits, '.', '-' or '_'" };
+    if (typeof n.model !== "string" || !NARRATION_MODEL_PATTERN.test(n.model)) return { ok: false, error: "narration.model must be a model name of letters, digits, '.', '-' or '_' (at most 64 characters)" };
     narration.model = n.model;
   }
   if (n.pronunciations !== undefined) {
@@ -193,8 +193,9 @@ export function pickBrandNarration(body: unknown): { ok: true; narration?: Brand
     const entries = Object.entries(p as Record<string, unknown>);
     if (entries.length > BRAND_PRONUNCIATIONS_MAX) return { ok: false, error: `narration.pronunciations has at most ${BRAND_PRONUNCIATIONS_MAX} words` };
     for (const [word, said] of entries) {
-      const ok = (v: unknown, max: number) => typeof v === "string" && v.trim().length > 0 && v.length <= max && !NARRATION_UNSAFE.test(v);
-      if (!ok(word, 100) || !ok(said, 200)) return { ok: false, error: "narration.pronunciations: each needs a word of at most 100 characters and how it is said in at most 200, on one line" };
+      if (!isSafePronunciationText(word, LIMITS.text.short) || !isSafePronunciationText(said, LIMITS.text.pronunciation)) {
+        return { ok: false, error: `narration.pronunciations: each needs a word of at most ${LIMITS.text.short} characters and how it is said in at most ${LIMITS.text.pronunciation}, on one line` };
+      }
     }
     if (entries.length > 0) narration.pronunciations = Object.fromEntries(entries) as Record<string, string>;
   }

@@ -55,9 +55,12 @@ export interface Claim {
   evidence?: ClaimEvidence[];
   /**
    * The verifier's assessment of the claim against its cited passages (#342).
-   * Set only by automatic production, and cleared by the engine whenever the
-   * claim's text, sources or evidence change, so it never describes other
-   * content than the claim holds. A model verdict is evidence, not proof.
+   * Only automatic production records one: the engine refuses it from anyone
+   * else, and the route that creates a production from a whole document
+   * refuses a document that carries one. The engine clears it whenever the
+   * claim's text, sources or evidence change. Whether it still describes the
+   * claim is decided by `currentVerification`, which compares its `basis`
+   * with the claim's content now. A model verdict is evidence, not proof.
    */
   verification?: ClaimVerification;
 }
@@ -77,7 +80,8 @@ export interface ClaimVerification {
    * SHA-256 of what was assessed: the claim's text, sources and evidence, and
    * the text hashes of the sources it cites (`claimBasis` in
    * `src/lib/video/production/claims.ts`). A verdict whose basis differs from
-   * the claim's current one is not current.
+   * the claim's current one is not current. The basis is a content hash, not a
+   * signature: it says what was assessed, not who recorded it.
    */
   basis: string;
 }

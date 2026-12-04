@@ -197,9 +197,11 @@ export interface Script {
   selectedHookId: string | null;
   sections: ScriptSection[];
   /**
-   * The script's chapters, in order, each a run of consecutive sections
-   * (#342). Absent for a script that has none; every section belongs to at
-   * most one chapter.
+   * The script's chapters, in order (#342). Absent for a script that has none.
+   * Admission enforces that every chapter names at least one section, that
+   * each section is known and belongs to at most one chapter, and that the
+   * sections are listed in the script's order. A section may belong to no
+   * chapter, and a chapter's sections need not be adjacent.
    */
   chapters?: ScriptChapter[];
   status: "draft" | "approved";

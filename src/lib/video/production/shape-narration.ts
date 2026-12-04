@@ -6,10 +6,23 @@
 
 import { LIMITS } from "./limits";
 import { NARRATION_ENGINES } from "@/types/production";
-import { array, at, has, id, int, isPlainObject, num, oneOf, pattern, shape, text, type Issues } from "./primitives";
+import { array, at, has, id, int, isPlainObject, num, oneOf, pattern, shape, type Issues } from "./primitives";
 
 /** A narration model name, such as eleven_multilingual_v2 or kokoro. */
-export const NARRATION_MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+export const NARRATION_MODEL_PATTERN = new RegExp(`^[A-Za-z0-9][A-Za-z0-9._-]{0,${LIMITS.text.model - 1}}$`);
+
+/** Control, format (zero-width, bidirectional), line and paragraph separator characters: none belongs in a word or its respelling (#342). */
+const PRONUNCIATION_UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+
+/**
+ * A pronunciation's word or respelling: non-empty text of at most `max`
+ * characters on one line, with no control or invisible formatting character.
+ * One rule for the production and for a brand's narration default, which is
+ * copied into a production's voice.
+ */
+export function isSafePronunciationText(value: unknown, max: number): value is string {
+  return typeof value === "string" && value.trim().length > 0 && value.length <= max && !PRONUNCIATION_UNSAFE.test(value);
+}
 
 const T = LIMITS.text;
 const C = LIMITS.count;
@@ -44,8 +57,12 @@ export function checkNarrationDirection(issues: Issues, value: unknown, path: st
         issues.add(at(path, "pronunciations"), "limit_exceeded", `at most ${C.pronunciations} entries are allowed`);
       }
       for (const [word, said] of entries.slice(0, C.pronunciations)) {
-        text(issues, word, at(path, "pronunciations"), T.short);
-        text(issues, said, at(path, "pronunciations"), T.pronunciation);
+        if (!isSafePronunciationText(word, T.short)) {
+          issues.add(at(path, "pronunciations"), "invalid_value", `expected each word to be at most ${T.short} characters on one line, without control or invisible formatting characters`);
+        }
+        if (!isSafePronunciationText(said, T.pronunciation)) {
+          issues.add(at(path, "pronunciations"), "invalid_value", `expected each pronunciation to be at most ${T.pronunciation} characters on one line, without control or invisible formatting characters`);
+        }
       }
     }
   }

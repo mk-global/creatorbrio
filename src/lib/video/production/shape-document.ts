@@ -254,7 +254,9 @@ export function checkResearch(issues: Issues, value: unknown, path: string): voi
         const ev = shape(issues, e, ep, ["sourceId", "quote"]);
         if (!ev) return;
         id(issues, ev.sourceId, at(ep, "sourceId"));
-        text(issues, ev.quote, at(ep, "quote"), T.quote);
+        if (text(issues, ev.quote, at(ep, "quote"), T.quote) && ev.quote.length < T.quoteMin) {
+          issues.add(at(ep, "quote"), "out_of_range", `expected a quote of at least ${T.quoteMin} characters`);
+        }
       });
     }
     if (has(claim, "verification")) {
