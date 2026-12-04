@@ -67,6 +67,7 @@ export const SYSTEM_OPS: ReadonlySet<ProductionOp["op"]> = new Set<ProductionOp[
   "setVoice",
   "addSource",
   "upsertClaim",
+  "setClaimVerification",
   "initScript",
   "setHookOptions",
   "selectHook",
@@ -75,6 +76,7 @@ export const SYSTEM_OPS: ReadonlySet<ProductionOp["op"]> = new Set<ProductionOp[
   "editScriptLine",
   "removeScriptLine",
   "setScriptStatus",
+  "setScriptChapters",
   "initStoryboard",
   "addScene",
   "editScene",
@@ -103,7 +105,10 @@ export const SYSTEM_OPS: ReadonlySet<ProductionOp["op"]> = new Set<ProductionOp[
 const ADVANCING = new Set<ProductionOp["op"]>(["setStage", "setSceneStatus"]);
 
 /** Service-only operations: the controller decides them; a model proposal is never translated into them. */
-const SERVICE_ONLY = new Set<ProductionOp["op"]>(["setStage", "setSceneStatus", "setSceneRealization"]);
+const SERVICE_ONLY = new Set<ProductionOp["op"]>(["setStage", "setSceneStatus", "setSceneRealization", "setClaimVerification"]);
+
+/** Operations only automatic production may send: a claim's verdict is the verifier's, recorded by the controller (#342). */
+const SYSTEM_ONLY = new Set<ProductionOp["op"]>(["setClaimVerification"]);
 
 /**
  * Deterministic materialization that may travel with a scene's realization
@@ -223,6 +228,9 @@ function actorIssues(ops: ProductionOp[], by: Actor): ChangeIssue[] {
     const path = `ops[${i}]`;
     if (by === "agent" && NOT_FOR_AGENTS.has(op.op)) {
       issues.push({ opIndex: i, path, code: "forbidden", message: `${op.op} is reserved for the person editing or the system` });
+    }
+    if (by !== "system" && SYSTEM_ONLY.has(op.op)) {
+      issues.push({ opIndex: i, path, code: "forbidden", message: `${op.op} is recorded only by automatic production` });
     }
     if (by === "system" && !SYSTEM_OPS.has(op.op)) {
       issues.push({ opIndex: i, path, code: "forbidden", message: `automatic production may not ${op.op}` });

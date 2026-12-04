@@ -25,6 +25,7 @@ import type {
   VideoClip,
 } from "@/types/production";
 import { framesToSourceSpanUs } from "../time";
+import { claimBasis, sameClaimContent } from "../claims";
 import type { Actor, AdvanceRequest, ChangeIssueCode, ChangeSet, ProductionOp } from "./types";
 
 export class OpFailure extends Error {
@@ -212,8 +213,26 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
     case "upsertClaim": {
       const research = doc.research ?? fail("not_found", path, "this production has no research dossier yet");
       const index = research.claims.findIndex((c) => c.id === op.claim.id);
-      if (index >= 0) research.claims[index] = copy(op.claim);
-      else research.claims.push(copy(op.claim));
+      const next = copy(op.claim);
+      if (index >= 0) {
+        // A verification describes the content it judged: it stays only while that content is unchanged (#342).
+        const kept = research.claims[index].verification;
+        if (kept && sameClaimContent(research.claims[index], next)) next.verification = kept;
+        research.claims[index] = next;
+      } else research.claims.push(next);
+      return;
+    }
+    case "setClaimVerification": {
+      const claim = doc.research?.claims.find((c) => c.id === op.claimId) ?? fail("not_found", `${path}.claimId`, "no claim with this id");
+      if (op.verification === null) {
+        delete claim.verification;
+        return;
+      }
+      // Only a verdict on the claim as it is now may be recorded.
+      if (op.verification.basis !== claimBasis(doc, claim)) {
+        fail("invalid_op", `${path}.verification.basis`, "this verification was made for other content than the claim holds now");
+      }
+      claim.verification = copy(op.verification);
       return;
     }
     case "initScript":
@@ -252,6 +271,12 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
     case "removeScriptLine": {
       const { section, index } = findLine(doc, op.lineId, `${path}.lineId`);
       section.lines.splice(index, 1);
+      return;
+    }
+    case "setScriptChapters": {
+      const s = script(doc, path);
+      if (op.chapters.length === 0) delete s.chapters;
+      else s.chapters = copy(op.chapters);
       return;
     }
     case "setScriptStatus":

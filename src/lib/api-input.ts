@@ -1,5 +1,5 @@
 import type { AspectRatio, Carousel, Slide } from "@/types/carousel";
-import type { BrandColors, BrandConfig, BrandFonts } from "@/types/brand";
+import type { BrandColors, BrandConfig, BrandFonts, BrandNarration } from "@/types/brand";
 
 /**
  * Field selection for the update endpoints.
@@ -90,8 +90,11 @@ export function pickSlideUpdate(body: unknown): SlideUpdate {
 
 /** Fields `PUT /api/brand` may change. Timestamps stay server-owned. */
 export type BrandUpdate = Partial<
-  Omit<BrandConfig, "createdAt" | "updatedAt">
->;
+  Omit<BrandConfig, "createdAt" | "updatedAt" | "narration">
+> & {
+  /** Set only through `pickBrandNarration`: a new narration default, or null to remove it. */
+  narration?: BrandNarration | null;
+};
 
 const BRAND_COLOR_KEYS: (keyof BrandColors)[] = [
   "primary",
@@ -153,4 +156,47 @@ export function pickBrandUpdate(body: unknown): BrandUpdate {
   }
 
   return update;
+}
+
+/** A narration voice identifier or model name: letters, digits, '.', '-' or '_'. */
+const NARRATION_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+/** Control characters, line breaks and bidirectional overrides have no place in a word or its respelling. */
+const NARRATION_UNSAFE = /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/;
+export const BRAND_PRONUNCIATIONS_MAX = 200;
+
+/**
+ * The brand's narration default from a request body (#342): absent when the
+ * body does not mention it, null to remove it, or a validated value. Unlike
+ * the other brand fields, a malformed one is refused with a reason rather
+ * than dropped, because a voice that silently did not save would only show
+ * as a wrong voice much later.
+ */
+export function pickBrandNarration(body: unknown): { ok: true; narration?: BrandNarration | null } | { ok: false; error: string } {
+  const input = asRecord(body);
+  if (!("narration" in input) || input.narration === undefined) return { ok: true };
+  if (input.narration === null) return { ok: true, narration: null };
+  const n = asRecord(input.narration);
+  const keys = Object.keys(n);
+  if (typeof input.narration !== "object" || Array.isArray(input.narration) || keys.some((k) => !["engine", "voiceId", "model", "pronunciations"].includes(k))) {
+    return { ok: false, error: "narration must be { engine, voiceId, model?, pronunciations? }" };
+  }
+  if (n.engine !== "elevenlabs" && n.engine !== "local") return { ok: false, error: "narration.engine must be elevenlabs or local" };
+  if (typeof n.voiceId !== "string" || !NARRATION_NAME.test(n.voiceId)) return { ok: false, error: "narration.voiceId must be a voice identifier of letters, digits, '.', '-' or '_'" };
+  const narration: BrandNarration = { engine: n.engine, voiceId: n.voiceId };
+  if (n.model !== undefined) {
+    if (typeof n.model !== "string" || !NARRATION_NAME.test(n.model) || n.model.length > 64) return { ok: false, error: "narration.model must be a model name of letters, digits, '.', '-' or '_'" };
+    narration.model = n.model;
+  }
+  if (n.pronunciations !== undefined) {
+    const p = n.pronunciations;
+    if (p === null || typeof p !== "object" || Array.isArray(p)) return { ok: false, error: "narration.pronunciations must map words to how they are said" };
+    const entries = Object.entries(p as Record<string, unknown>);
+    if (entries.length > BRAND_PRONUNCIATIONS_MAX) return { ok: false, error: `narration.pronunciations has at most ${BRAND_PRONUNCIATIONS_MAX} words` };
+    for (const [word, said] of entries) {
+      const ok = (v: unknown, max: number) => typeof v === "string" && v.trim().length > 0 && v.length <= max && !NARRATION_UNSAFE.test(v);
+      if (!ok(word, 100) || !ok(said, 200)) return { ok: false, error: "narration.pronunciations: each needs a word of at most 100 characters and how it is said in at most 200, on one line" };
+    }
+    if (entries.length > 0) narration.pronunciations = Object.fromEntries(entries) as Record<string, string>;
+  }
+  return { ok: true, narration };
 }

@@ -5,7 +5,11 @@
  */
 
 import { LIMITS } from "./limits";
-import { array, at, has, id, int, isPlainObject, num, oneOf, shape, text, type Issues } from "./primitives";
+import { NARRATION_ENGINES } from "@/types/production";
+import { array, at, has, id, int, isPlainObject, num, oneOf, pattern, shape, text, type Issues } from "./primitives";
+
+/** A narration model name, such as eleven_multilingual_v2 or kokoro. */
+export const NARRATION_MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 const T = LIMITS.text;
 const C = LIMITS.count;
@@ -48,9 +52,11 @@ export function checkNarrationDirection(issues: Issues, value: unknown, path: st
 }
 
 export function checkVoice(issues: Issues, value: unknown, path: string): void {
-  const o = shape(issues, value, path, ["voiceId", "defaultDirection", "lexiconId"]);
+  const o = shape(issues, value, path, ["voiceId", "defaultDirection", "lexiconId"], ["engine", "model"]);
   if (!o) return;
   id(issues, o.voiceId, at(path, "voiceId"));
   checkNarrationDirection(issues, o.defaultDirection, at(path, "defaultDirection"));
   if (o.lexiconId !== null) id(issues, o.lexiconId, at(path, "lexiconId"));
+  if (has(o, "engine")) oneOf(issues, o.engine, at(path, "engine"), NARRATION_ENGINES);
+  if (has(o, "model")) pattern(issues, o.model, at(path, "model"), NARRATION_MODEL_PATTERN, "a model name of letters, digits, '.', '-' or '_'");
 }

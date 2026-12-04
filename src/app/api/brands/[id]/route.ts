@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getBrandById, updateBrandById } from "@/lib/brand";
 import { dataErrorResponse } from "@/lib/api-errors";
-import { pickBrandUpdate } from "@/lib/api-input";
+import { pickBrandNarration, pickBrandUpdate } from "@/lib/api-input";
 
 export async function GET(
   _request: Request,
@@ -31,6 +31,9 @@ export async function PUT(
     // The settings form posts the whole stored object back, id and timestamps
     // included. Only the configurable fields are carried across.
     const fields = pickBrandUpdate(body);
+    const narration = pickBrandNarration(body);
+    if (!narration.ok) return NextResponse.json({ error: narration.error }, { status: 400 });
+    if (narration.narration !== undefined) fields.narration = narration.narration;
     // A brand without a name is left out of the design agent's prompt entirely.
     if (fields.name !== undefined) {
       if (!fields.name.trim()) {

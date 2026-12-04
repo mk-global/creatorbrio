@@ -32,7 +32,11 @@ export interface ProductionMigration {
  * design sketch (`VideoProject`) and was never persisted, so no stored
  * document can be at version 1. Version 3 (#281) only adds optional fields.
  */
-export const PRODUCTION_MIGRATIONS: readonly ProductionMigration[] = [{ from: 2, to: 3, migrate: (doc) => ({ ...doc, schemaVersion: 3 }) }];
+export const PRODUCTION_MIGRATIONS: readonly ProductionMigration[] = [
+  { from: 2, to: 3, migrate: (doc) => ({ ...doc, schemaVersion: 3 }) },
+  // Version 4 (#342) only adds optional fields.
+  { from: 3, to: 4, migrate: (doc) => ({ ...doc, schemaVersion: 4 }) },
+];
 
 export interface AdmissionOptions extends InvariantContext {
   /** Overrides the registered migrations; for tests of the migration path. */

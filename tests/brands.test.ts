@@ -335,6 +335,47 @@ describe("brand API", () => {
     // Updates that do not mention the name leave it alone.
     expect((await put({ styleKeywords: ["bold"] })).status).toBe(200);
   });
+  it("stores, returns, validates and removes a brand's narration default (#342)", async () => {
+    const north = await createBrand({ name: "Northwind Labs" });
+    const put = (body: unknown) =>
+      putBrandRoute(json(`http://localhost:3000/api/brands/${north.id}`, "PUT", body), idParams(north.id));
+    const stored = async () => (await listBrands()).brands.find((b) => b.id === north.id)!;
+    const narration = { engine: "elevenlabs", voiceId: "21m00Tcm4TlvDq8ikWAM", model: "eleven_multilingual_v2", pronunciations: { Lovell: "LUV-ul" } };
+
+    const res = await put({ narration });
+    expect(res.status).toBe(200);
+    expect((await res.json()).narration).toEqual(narration);
+    expect((await getBrandRoute(json(`http://localhost:3000/api/brands/${north.id}`, "GET"), idParams(north.id)).then((r) => r.json())).narration).toEqual(narration);
+
+    // The settings form posts the whole brand back; the narration survives unchanged.
+    expect((await put({ ...(await stored()), styleKeywords: ["bold"] })).status).toBe(200);
+    expect((await stored()).narration).toEqual(narration);
+    // An update that does not mention it leaves it alone.
+    expect((await put({ name: "Northwind" })).status).toBe(200);
+    expect((await stored()).narration).toEqual(narration);
+
+    for (const bad of [
+      { engine: "cloud", voiceId: "v" },
+      { engine: "local", voiceId: "has space" },
+      { engine: "local", voiceId: "af_heart", model: "../x" },
+      { engine: "local", voiceId: "af_heart", pronunciations: { Lovell: "line\nbreak" } },
+      { engine: "local", voiceId: "af_heart", apiKey: "secret" },
+      "elevenlabs",
+    ]) {
+      const refused = await put({ narration: bad });
+      expect(refused.status).toBe(400);
+      expect((await refused.json()).error).toMatch(/narration/);
+    }
+    expect((await stored()).narration).toEqual(narration);
+
+    expect((await put({ narration: null })).status).toBe(200);
+    expect((await stored()).narration).toBeUndefined();
+
+    const created = await postBrandsRoute(json("http://localhost:3000/api/brands", "POST", { name: "Voice", narration: { engine: "local", voiceId: "af_heart" } }));
+    expect(created.status).toBe(201);
+    expect((await created.json()).narration).toEqual({ engine: "local", voiceId: "af_heart" });
+    expect((await postBrandsRoute(json("http://localhost:3000/api/brands", "POST", { name: "Bad", narration: { engine: "x" } }))).status).toBe(400);
+  });
 });
 
 describe("carousel ownership through the API", () => {

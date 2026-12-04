@@ -16,6 +16,7 @@ import type {
   AssetSlot,
   AudioPlan,
   Claim,
+  ClaimVerification,
   Clip,
   Keyframe,
   LayerPlan,
@@ -29,6 +30,7 @@ import type {
   Scene,
   SceneStatus,
   ScriptLine,
+  ScriptChapter,
   ScriptSection,
   StoryStructure,
   Track,
@@ -109,6 +111,8 @@ export type ProductionOp =
   // research
   | { op: "addSource"; source: ResearchSource }
   | { op: "upsertClaim"; claim: Claim }
+  /** Service-only (#342): records, or clears, the verifier's assessment of one claim's current content. */
+  | { op: "setClaimVerification"; claimId: string; verification: ClaimVerification | null }
   // script
   | { op: "initScript"; origin: "written" | "generated" | "transcribed" }
   | { op: "setHookOptions"; options: HookOption[] }
@@ -125,6 +129,8 @@ export type ProductionOp =
     }
   | { op: "removeScriptLine"; lineId: string }
   | { op: "setScriptStatus"; status: "draft" | "approved" }
+  /** Replaces the script's chapters (#342); an empty list removes them. */
+  | { op: "setScriptChapters"; chapters: ScriptChapter[] }
   // storyboard
   | { op: "initStoryboard"; storyboardId: string }
   | { op: "addScene"; scene: NewScene; afterSceneId: string | null }

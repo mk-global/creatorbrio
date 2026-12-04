@@ -118,7 +118,9 @@ const OPS: Record<OpName, { required: Record<string, Check>; optional?: Record<s
   removeMedia: { required: { mediaId: mediaIdC } },
   setVoice: { required: { voice: objectOrNull } },
   addSource: { required: { source: objectC } },
-  upsertClaim: { required: { claim: objectC } },
+  // A claim's verification is the engine's to keep or clear, and only setClaimVerification records one.
+  upsertClaim: { required: { claim: entity(["verification"]) } },
+  setClaimVerification: { required: { claimId: idC, verification: objectOrNull } },
   initScript: { required: { origin: enumC(["written", "generated", "transcribed"]) } },
   setHookOptions: { required: { options: arrayC } },
   selectHook: { required: { hookId: idOrNull } },
@@ -130,6 +132,7 @@ const OPS: Record<OpName, { required: Record<string, Check>; optional?: Record<s
   },
   removeScriptLine: { required: { lineId: idC } },
   setScriptStatus: { required: { status: enumC(["draft", "approved"]) } },
+  setScriptChapters: { required: { chapters: arrayC } },
   initStoryboard: { required: { storyboardId: idC } },
   addScene: { required: { scene: entity(SCENE_OWNED), afterSceneId: idOrNull } },
   editScene: { required: { sceneId: idC, patch: patch(SCENE_PATCH_FIELDS) } },

@@ -46,6 +46,15 @@ Since #281 the engine holds `system` to less than a person and as much as an age
 - it moves the production's stage only forward, and never to `delivered` or `archived`, which stay the person's;
 - a change set that records a realization or an advance may carry only clip, track and media operations besides them, never plan content, and a stage advance travels alone.
 
+A claim's `verification` (#342) is the verifier's assessment of that claim's cited passages, and belongs to automatic production and the engine:
+
+- only `system` records or clears it, with `setClaimVerification`, alone in its change set; a person's or agent's attempt is refused, and no `upsertClaim` may carry it;
+- the verdict names its `basis`, the SHA-256 of the claim's text, sources, evidence and the text hashes of those sources (`claimBasis` in `src/lib/video/production/claims.ts`), and the engine refuses one whose basis is not the claim's as it is at that moment;
+- any `upsertClaim` that changes the claim's text, sources or evidence clears it, whoever sends it; one that changes neither keeps it;
+- whether a verdict is current is decided from content alone (`currentVerification`), so one that reached a document another way never counts.
+
+A verdict is model-assessed evidence, never proof: CreatorBrio calls a claim "supported by its cited sources (assessed)", never "verified".
+
 A realization's `fingerprint`, `materializedAtRevision` and `diverged` belong to the engine: `setSceneRealization` states only `clipIds`.
 The fingerprint is the digest of the scene's clips taken relative to the scene's earliest clip and without provenance, so moving a whole scene changes nothing.
 `diverged` is recomputed from content at every commit, and is true while the scene's clips differ from what was realized.
