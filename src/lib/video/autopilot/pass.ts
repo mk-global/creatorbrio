@@ -616,7 +616,7 @@ export class Pass {
         missing = true;
         continue;
       }
-      passages.push({ sourceTitle: source.title, reliability: source.reliability, quote: evidence.quote, context: contextAround(text, at) });
+      passages.push({ sourceTitle: source.title, quote: evidence.quote, context: contextAround(text, at) });
     }
     let verification: ClaimVerification;
     let cost: number | null = null;

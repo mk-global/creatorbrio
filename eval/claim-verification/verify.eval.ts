@@ -40,7 +40,7 @@ describe("claim verifier, labelled set, real CLI", () => {
         const source = set.sources[e.source];
         const at = locateQuote(source.text, e.quote);
         if (!at) throw new Error(`${c.id}: quote not in ${e.source}`);
-        return { sourceTitle: source.title, reliability: source.reliability, quote: e.quote, context: contextAround(source.text, at) };
+        return { sourceTitle: source.title, quote: e.quote, context: contextAround(source.text, at) };
       });
       const started = Date.now();
       const outcome = await runtime.call({ role: "verifier", systemPrompt: VERIFIER_SYSTEM_PROMPT, schema: VERIFY_SCHEMA, input: verifyInput({ text: c.claim }, passages), capUsd: route.capUsd });
