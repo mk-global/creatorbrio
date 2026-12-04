@@ -38,7 +38,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const dir = process.env.FAKE_CLAUDE_DIR;
 fs.writeFileSync(path.join(dir, "argv.json"), JSON.stringify(process.argv.slice(2)));
-fs.writeFileSync(path.join(dir, "env.json"), JSON.stringify(Object.keys(process.env).filter((k) => /^(ANTHROPIC_|CLAUDE_CODE_EFFORT|MAX_THINKING)/.test(k)).sort()));
+fs.writeFileSync(path.join(dir, "env.json"), JSON.stringify(Object.keys(process.env).filter((k) => /^(ANTHROPIC_|CLAUDE_CODE_EFFORT|MAX_THINKING|BRAVE_SEARCH_API_KEY$)/.test(k)).sort()));
 let input = "";
 process.stdin.on("data", (c) => (input += c));
 process.stdin.on("end", () => {
@@ -148,6 +148,22 @@ describe("a model call", () => {
     expect(childEnv.filter((name) => (OVERRIDE_VARIABLES as readonly string[]).includes(name))).toEqual([]);
     expect(childEnv).toContain("ANTHROPIC_BASE_URL");
     expect(await readFile(path.join(fakeDir, "stdin"), "utf-8")).toBe("Explain sleep");
+  });
+
+  it("does not give the child the Brave Search key, for any role, and leaves the server's own environment alone", async () => {
+    const saved = process.env.BRAVE_SEARCH_API_KEY;
+    process.env.BRAVE_SEARCH_API_KEY = "synthetic-search-key";
+    try {
+      for (const role of ["director.outline", "researcher"] as const) {
+        await rm(path.join(fakeDir, "env.json"), { force: true });
+        expect(await new ModelRuntime(DEFAULT_ROUTES).call({ ...CALL, role, capUsd: 0.25 })).toMatchObject({ status: "succeeded" });
+        expect(JSON.parse(await readFile(path.join(fakeDir, "env.json"), "utf-8")) as string[], role).not.toContain("BRAVE_SEARCH_API_KEY");
+      }
+      expect(process.env.BRAVE_SEARCH_API_KEY).toBe("synthetic-search-key");
+    } finally {
+      if (saved === undefined) delete process.env.BRAVE_SEARCH_API_KEY;
+      else process.env.BRAVE_SEARCH_API_KEY = saved;
+    }
   });
 
   it("refuses a cap that is not a finite amount between a cent and the role's cap, without starting the CLI", async () => {

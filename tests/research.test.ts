@@ -301,6 +301,7 @@ const path = require("node:path");
 const dir = process.env.FAKE_CLAUDE_DIR;
 fs.writeFileSync(path.join(dir, "argv.json"), JSON.stringify(process.argv.slice(2)));
 fs.writeFileSync(path.join(dir, "cwd"), process.cwd());
+fs.writeFileSync(path.join(dir, "search-key"), process.env.BRAVE_SEARCH_API_KEY === undefined ? "absent" : "present");
 let input = "";
 process.stdin.on("data", (c) => (input += c));
 process.stdin.on("end", () => {
@@ -580,8 +581,33 @@ describe("Claude's web search", () => {
     await writeFile(path.join(fakeDir, "output.json"), JSON.stringify({ searched: true, urls: [] }));
     const result = await webSearch.claudeWebSearch(300).search(TOPIC, new AbortController().signal, { budgetUsd: 1 });
     // It was launched and then stopped, so it may have spent up to its allowance, which is not the same as nothing.
-    expect(result).toEqual({ ok: false, code: "web_search_unavailable", costUsd: null, costUnknown: true });
+    // `stopped` tells a caller that meters spend that any cost printed while the call was being stopped is not a settled account.
+    expect(result).toEqual({ ok: false, code: "web_search_unavailable", costUsd: null, costUnknown: true, stopped: "timed_out" });
     expect(claudeSearchLog("warn")).toMatchObject({ outcome: "web_search_unavailable", reason: "timed_out", costUsd: null });
+  });
+
+  it("says a search the person stopped was stopped, and leaves a search that ended on its own alone", async () => {
+    await writeFile(path.join(fakeDir, "scenario"), "ok");
+    await writeFile(path.join(fakeDir, "output.json"), JSON.stringify({ searched: true, urls: [] }));
+    const controller = new AbortController();
+    controller.abort();
+    expect(await webSearch.claudeWebSearch().search(TOPIC, controller.signal)).toMatchObject({ ok: false, stopped: "cancelled" });
+    expect(await searchWith("denied", { searched: true, urls: [] })).not.toHaveProperty("stopped");
+    expect(await searchWith("ok", { searched: true, urls: ["https://a.example/one"] })).not.toHaveProperty("stopped");
+  });
+
+  it("does not hand the Brave Search key to the Claude CLI it starts", async () => {
+    const saved = process.env.BRAVE_SEARCH_API_KEY;
+    process.env.BRAVE_SEARCH_API_KEY = "synthetic-search-key";
+    try {
+      await searchWith("ok", { searched: true, urls: [] });
+      expect(await readFile(path.join(fakeDir, "search-key"), "utf8")).toBe("absent");
+      // The server's own environment keeps it: only the child's copy is without it.
+      expect(process.env.BRAVE_SEARCH_API_KEY).toBe("synthetic-search-key");
+    } finally {
+      if (saved === undefined) delete process.env.BRAVE_SEARCH_API_KEY;
+      else process.env.BRAVE_SEARCH_API_KEY = saved;
+    }
   });
 
   it("ends as web_search_unavailable, logged as an error, when a failure of ours stops it before it launches", async () => {

@@ -5,7 +5,7 @@ This page describes the run controller, its step ledger, how it decides what to 
 The architecture it implements is `docs/research/video-studio/autonomous-video-production.md`.
 
 What ships today is the walking skeleton: a silent explainer of three to six title cards, each with one caption line, on a background generated from the brand's colours.
-Research, narration, music, sourcing and critique are later prompts of #278's six.
+Research (#343) runs first in a `narrated` run, which only the controller's own callers start yet; narration, music, sourcing and critique are later prompts of #278's six.
 
 ## Parts
 
@@ -99,14 +99,22 @@ Research runs once per production, as the outline does:
 - it has run when the dossier holds a source research read; a person's own sources and claims do not count, and are never replaced;
 - when its inputs change afterwards, the research is kept and the report says the instruction changed.
 
-The step searches with the configured providers (Brave Search when a key is set, then Claude's web search), reads the person's links first and then search results through the source-retrieval boundary, at most five pages of about 12,000 characters, two per host, as carousel research does (`candidatePages`, `selectPages` in `src/lib/research/run.ts`).
+The step searches with the configured providers (Brave Search when a key is set, then Claude's web search), reads the person's links first and then search results through the source-retrieval boundary, at most five pages of about 12,000 characters, as carousel research does (`candidatePages`, `selectPages` in `src/lib/research/run.ts`).
+At most two search results come from one host; the person's own links are never held to that.
+A page whose address the production cannot store (past its 2,048-character limit once normalized) is never read.
+The search asks about the instruction's topic only: every link `findSourceLinks` finds is removed from the query first (`withoutSourceLinks`), because a link the person gave to be read can hold a token.
+When nothing searchable is left, no search is made and only the person's links are read.
+Reading is abandoned the moment the person presses Stop, so Stop never waits for a slow page.
 The researcher receives each page only inside an untrusted-content block a page cannot close, and returns claims with one to three passages copied from the pages, and a reliability for each page it cites (primary, reputable secondary or unverified).
 
 The server looks every passage up in the text it read, with carousel research's quote check.
-A passage that is not there, shorter than 20 characters or longer than 300 never enters the document.
+A passage that is not there, or whose stored text is shorter than 20 or longer than 300 characters, never enters the document; the limits are measured on what is stored, as admission measures them.
 A claim with at least one passage found is committed as `supported` with its evidence; one with none is kept as `unsupported`, with the pages it named and no evidence, so the person sees what research could not ground and nothing narrates it.
+A claim whose evidence names only pages the researcher was never given (or a page the production cannot store) is dropped, not kept as unsupported: there is no page for the person to look at.
 `supported` here means only that its quoted passages exist; whether they support the claim is the verifier's assessment (#344).
-Source and claim ids are derived from content, so committing the same proposal again makes the same document.
+Source and claim ids are derived from content, so committing the same proposal again makes the same document, and a claim or source the dossier already holds, a person's or one they edited, is never replaced.
+Every stored field is made to satisfy the production's admission rule where it is made: text is cut to its limit in UTF-16 units, never inside a surrogate pair; a title falls back to the page's host and a publisher that cannot be made admissible is left out.
+A stored proposal that is not valid (`isResearchProposal`, which applies the same rule) stops the run as `failed` with "the stored research proposal is not valid" and buys nothing again.
 
 Before the proposal is recorded, the text of every cited page is written under `data/video/<productionId>/sources/<sha256>.txt`, the SHA-256 the source names as its `blob`.
 Only the production-service writes these files, once and atomically; a file whose text no longer matches its name is never read as evidence.
@@ -131,12 +139,16 @@ The step records the model that actually answered, from the CLI's per-model usag
 
 A Claude web search is a paid call too, recorded as an attempt of the role `research.search` with a $0.50 cap: its reported cost is spent, and a search whose cost could not be read is charged its whole cap as uncertain.
 A Brave search costs nothing here and is not recorded as an attempt.
-Research starts only when the budget covers the search's cap and the researcher's together, so a search is never bought for a synthesis the budget cannot pay for.
+Research starts only when the budget covers the search's cap and the researcher's together, which makes a search bought for a synthesis the budget then cannot pay for unlikely, not impossible: the CLI checks a cap only between turns, so a search can overrun its own and leave too little for the researcher, and the run then stops as `budget_exhausted` having paid for the search.
+Before a search is bought, the researcher's attempts for the fingerprint are checked, so a step that can no longer ask buys nothing.
+A search the person stopped, or that timed out, is charged its whole $0.50 reservation as uncertain, never the figure the CLI printed while it was stopped, as for a model call.
+A search that reaches its own cap stops the run as `budget_exhausted` and says so; it is not tried with the next search, and it is charged what it reported.
+The attempt-limit message names the part that failed: the search found no pages research could read, or the researcher's answers were not usable.
 
 The proposal and its cost are written to the ledger before anything is committed, so a crash between the call and the commit commits the stored proposal on Resume and never buys it again.
 
 Model routes come from `data/video-models.json` when it exists (validated strictly) or the shipped defaults: `director.outline` on `opus` at `medium` effort, a $0.50 cap and a five-minute deadline; `researcher` on `opus` at `medium` effort, a $1 cap and a seven-minute deadline.
-The child process gets `--model` and `--effort` explicitly, and the shell variables that would change the model, its aliases, the effort or thinking (`ANTHROPIC_MODEL`, the `ANTHROPIC_DEFAULT_*_MODEL` aliases, `ANTHROPIC_SMALL_FAST_MODEL`, `CLAUDE_CODE_EFFORT_LEVEL`, `MAX_THINKING_TOKENS`) are removed from its environment. Settings files the CLI reads itself still apply; the model that actually answered is recorded from the CLI's own usage report either way.
+The child process gets `--model` and `--effort` explicitly, and the shell variables that would change the model, its aliases, the effort or thinking (`ANTHROPIC_MODEL`, the `ANTHROPIC_DEFAULT_*_MODEL` aliases, `ANTHROPIC_SMALL_FAST_MODEL`, `CLAUDE_CODE_EFFORT_LEVEL`, `MAX_THINKING_TOKENS`) are removed from its environment, as is the Brave Search key (`BRAVE_SEARCH_API_KEY`), which no model call needs; the web search's own Claude child is not given it either. Settings files the CLI reads itself still apply; the model that actually answered is recorded from the CLI's own usage report either way.
 
 ## Files
 

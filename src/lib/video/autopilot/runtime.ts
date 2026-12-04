@@ -7,7 +7,8 @@
  * no setting sources, no MCP, no memory, no session) and adds `--model` and
  * `--effort`. The child's environment drops `ANTHROPIC_MODEL` and
  * `CLAUDE_CODE_EFFORT_LEVEL`, so a person's own shell overrides never change
- * which model a production uses.
+ * which model a production uses, and the Brave Search key, which no model call
+ * needs.
  *
  * Outcomes, and what each is charged:
  * - `succeeded`: the CLI's reported `total_cost_usd`;
@@ -26,6 +27,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { withoutSearchKey } from "@/lib/research/search";
 import { parseStructuredResult, runStructuredClaude, structuredClaudeArgs } from "@/lib/structured-claude";
 
 export const MODEL_ROLES = ["director.outline", "researcher"] as const;
@@ -144,7 +146,8 @@ export class ModelRuntime {
         "--effort",
         route.effort,
       ];
-      const env = { ...process.env };
+      // Nor does the child get the Brave Search key: no model call needs it, and a researcher reads untrusted pages.
+      const env = withoutSearchKey();
       for (const name of OVERRIDE_VARIABLES) delete env[name];
       const outcome = await runStructuredClaude(args, workDir, call.input, route.timeoutMs, call.signal, env);
       const result = outcome.stdout ? parseStructuredResult(outcome.stdout) : null;

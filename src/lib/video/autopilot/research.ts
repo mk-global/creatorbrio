@@ -18,10 +18,12 @@
 import { createHash } from "node:crypto";
 
 import { isBoundedText } from "@/lib/creative-brief";
-import { checkedTextOf, normalizeForQuote, textHash, type SynthesisPage } from "@/lib/research/synthesis";
+import { checkedTextOf, MIN_QUOTE_CHARS, normalizeForQuote, textHash, type SynthesisPage } from "@/lib/research/synthesis";
 import { untrustedPageContent } from "@/lib/source-text";
 import type { ProductionOp } from "@/lib/video/production/changes";
 import { LIMITS } from "@/lib/video/production/limits";
+import { Issues } from "@/lib/video/production/primitives";
+import { checkResearch, URL_PATTERN } from "@/lib/video/production/shape-document";
 import { SOURCE_RELIABILITY, type Claim, type Production, type ResearchSource } from "@/types/production";
 
 /** Raised when the prompt or schema changes, so research made for an older one is not mistaken for current. */
@@ -110,10 +112,31 @@ export interface ResearchProposal {
 }
 
 const CONTROL = /[\x00-\x1f\x7f‪-‮⁦-⁩]/g;
-/** Text from a page or the model as the document stores it: one line, no control or direction characters, within its limit. */
-function clean(value: string, max: number): string {
-  return Array.from(value.replace(CONTROL, " ").replace(/\s+/g, " ").trim()).slice(0, max).join("");
+/** Text from a page or the model as the document stores it before any limit: one line, no control or direction characters. */
+function tidy(value: string): string {
+  return value.replace(CONTROL, " ").replace(/\s+/g, " ").trim();
 }
+
+/**
+ * Tidy text cut to at most `max` characters as admission counts them (UTF-16
+ * units, not code points), never inside a surrogate pair. Empty when nothing
+ * the document would admit is left, so an optional field is dropped and a
+ * required one falls back.
+ */
+function fit(value: string, max: number): string {
+  let text = tidy(value);
+  if (text.length > max) {
+    let end = max;
+    const high = text.charCodeAt(end - 1);
+    const next = text.charCodeAt(end);
+    if (high >= 0xd800 && high <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) end -= 1;
+    text = text.slice(0, end).trim();
+  }
+  return isBoundedText(text, max) ? text : "";
+}
+
+/** Whether a page's address is one the document can store as it is: admission's pattern and its length limit, measured on the stored string. */
+export const storableUrl = (url: string): boolean => url.length <= LIMITS.text.url && URL_PATTERN.test(url);
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const hash = (value: string) => createHash("sha256").update(value, "utf8").digest("hex");
@@ -130,12 +153,13 @@ export const claimIdFor = (text: string) => `claim-${hash(normalizeForQuote(text
  */
 export function parseResearch(output: unknown, pages: readonly SynthesisPage[], retrievedAt: string): { ok: true; proposal: ResearchProposal } | { ok: false; message: string } {
   if (!isRecord(output) || !Array.isArray(output.pages) || !Array.isArray(output.claims)) return { ok: false, message: "the research answer is not in the requested shape" };
-  const byLabel = new Map(pages.map((p) => [p.id, p]));
+  // A page whose address the document cannot hold is never a source: it is as if the researcher was never given it.
+  const byLabel = new Map(pages.filter((p) => storableUrl(p.url)).map((p) => [p.id, p]));
   const rated = new Map<string, { reliability: ResearchSource["reliability"]; publisher?: string }>();
   for (const entry of output.pages) {
     if (!isRecord(entry) || typeof entry.page !== "string" || !byLabel.has(entry.page)) continue;
     const reliability = (SOURCE_RELIABILITY as readonly string[]).includes(entry.reliability as string) ? (entry.reliability as ResearchSource["reliability"]) : "unverified";
-    const publisher = typeof entry.publisher === "string" ? clean(entry.publisher, LIMITS.text.title) : "";
+    const publisher = typeof entry.publisher === "string" ? fit(entry.publisher, LIMITS.text.title) : "";
     rated.set(entry.page, { reliability, ...(publisher ? { publisher } : {}) });
   }
 
@@ -157,7 +181,7 @@ export function parseResearch(output: unknown, pages: readonly SynthesisPage[], 
         id,
         kind: "url",
         url: page.url,
-        title: clean(page.title, LIMITS.text.title) || page.host,
+        title: fit(page.title, LIMITS.text.title) || fit(page.host, LIMITS.text.title) || "Untitled page",
         ...(rating?.publisher ? { publisher: rating.publisher } : {}),
         retrievedAt,
         blob,
@@ -173,8 +197,8 @@ export function parseResearch(output: unknown, pages: readonly SynthesisPage[], 
   const quotes = { offered: 0, found: 0 };
   for (const entry of output.claims.slice(0, MAX_RESEARCH_CLAIMS)) {
     if (!isRecord(entry) || typeof entry.text !== "string" || !Array.isArray(entry.evidence)) continue;
-    const text = clean(entry.text, LIMITS.text.line);
-    if (!isBoundedText(text, LIMITS.text.line)) continue;
+    const text = fit(entry.text, LIMITS.text.line);
+    if (!text) continue;
     const id = claimIdFor(text);
     if (claims.has(id)) continue;
     const cited: string[] = [];
@@ -186,9 +210,10 @@ export function parseResearch(output: unknown, pages: readonly SynthesisPage[], 
       quotes.offered += 1;
       const source = sourceOf(page);
       if (!cited.includes(source.id)) cited.push(source.id);
-      const quote = clean(e.quote, LIMITS.text.quote + 1);
+      // Evidence is a quote exactly as stored: within the document's length limits as admission counts them, found in the page once normalized.
+      const quote = tidy(e.quote);
       const needle = normalizeForQuote(quote);
-      if (quote.length > LIMITS.text.quote || needle.length < 20 || !checkedText(page).includes(needle)) continue;
+      if (!isBoundedText(quote, LIMITS.text.quote) || quote.length < LIMITS.text.quoteMin || needle.length < MIN_QUOTE_CHARS || !checkedText(page).includes(needle)) continue;
       if (evidence.some((x) => x.sourceId === source.id && normalizeForQuote(x.quote) === needle)) continue;
       quotes.found += 1;
       evidence.push({ sourceId: source.id, quote });
@@ -210,9 +235,17 @@ export function parseResearch(output: unknown, pages: readonly SynthesisPage[], 
   return { ok: true, proposal: { sources: [...sources.values()].filter((s) => used.has(s.id)), claims: [...claims.values()], quotes } };
 }
 
-/** Validates a stored proposal's shape enough to commit it again. */
+/**
+ * Whether a stored proposal can be committed again: its shape, and every source
+ * and claim passes the production's own admission rule. One that does not is
+ * never committed, and never bought again.
+ */
 export function isResearchProposal(value: unknown): value is ResearchProposal {
-  return isRecord(value) && Array.isArray(value.sources) && Array.isArray(value.claims) && isRecord(value.quotes);
+  if (!isRecord(value) || !Array.isArray(value.sources) || !Array.isArray(value.claims) || !isRecord(value.quotes)) return false;
+  if (!Number.isSafeInteger(value.quotes.offered) || !Number.isSafeInteger(value.quotes.found)) return false;
+  const issues = new Issues();
+  checkResearch(issues, { questions: [], sources: value.sources, claims: value.claims, status: "draft" }, "research");
+  return issues.empty;
 }
 
 /**

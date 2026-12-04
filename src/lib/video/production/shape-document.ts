@@ -49,7 +49,7 @@ import { checkNarrationDirection, checkVoice } from "./shape-narration";
 
 const T = LIMITS.text;
 const C = LIMITS.count;
-const URL_PATTERN = /^https?:\/\/[^\s]+$/;
+export const URL_PATTERN = /^https?:\/\/[^\s]+$/;
 
 export const PRODUCTION_FIELDS = [
   "schemaVersion",

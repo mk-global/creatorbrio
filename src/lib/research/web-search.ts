@@ -8,7 +8,7 @@ import {
   type StructuredCliOutcome,
   type StructuredCliResult,
 } from "../structured-claude";
-import { SEARCH_RESULT_COUNT, pageUrls, type SearchOptions, type SearchOutcome, type SearchProvider } from "./search";
+import { SEARCH_RESULT_COUNT, pageUrls, withoutSearchKey, type SearchOptions, type SearchOutcome, type SearchProvider } from "./search";
 
 /**
  * Claude's own web search for topic research (#256): the default search,
@@ -150,7 +150,8 @@ async function runWebSearch(query: string, signal: AbortSignal, options: SearchO
       budgetUsd: options.budgetUsd ?? null,
       tools: "web-search",
     });
-    const cli = await runStructuredClaude(args, dir, webSearchInput(query), timeoutMs, signal);
+    // The child searches the web for the topic; it has no use for the Brave Search key and is not given it.
+    const cli = await runStructuredClaude(args, dir, webSearchInput(query), timeoutMs, signal, withoutSearchKey());
     // A call that started may have spent, whatever it left behind to say so.
     launched = !cli.startError;
     const result = parseStructuredResult(cli.stdout);
@@ -167,7 +168,10 @@ async function runWebSearch(query: string, signal: AbortSignal, options: SearchO
 
   // A launched call whose cost could not be read (a timeout, for one) may have spent its whole allowance. The run
   // must be able to tell that from a call that spent nothing, because under a spending cap it assumes the worst.
-  const outcome: SearchOutcome = launched && (judged.outcome.costUsd ?? null) === null ? { ...judged.outcome, costUnknown: true } : judged.outcome;
+  const unknownCost: SearchOutcome = launched && (judged.outcome.costUsd ?? null) === null ? { ...judged.outcome, costUnknown: true } : judged.outcome;
+  // A call cut short says so: whatever cost it printed while being stopped is not a settled account (the caller decides what to charge).
+  const stopped = judged.reason === "cancelled" || judged.reason === "timed_out" ? judged.reason : null;
+  const outcome: SearchOutcome = stopped && !unknownCost.ok ? { ...unknownCost, stopped } : unknownCost;
 
   // Never the topic or an address: the outcome and its reason, counts, the cost and the duration.
   const fields = {
