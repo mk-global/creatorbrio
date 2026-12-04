@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import path from "node:path";
@@ -24,8 +24,12 @@ import { Pass } from "@/lib/video/autopilot/pass";
 import { ProductionService } from "@/lib/video/autopilot/service";
 import { DEFAULT_ROUTES, ModelRuntime, type ModelCall, type ModelOutcome, type ModelRole, type RoleRoute } from "@/lib/video/autopilot/runtime";
 import { Ledger } from "@/lib/video/autopilot/ledger";
-import { contextAround, locateQuote, parseVerdict, verificationOf, verifyInput, VERIFY_CONCURRENCY, type LocatedPassage } from "@/lib/video/autopilot/verification";
-import { currentVerification } from "@/lib/video/production/claims";
+import { contextAround, isStoredVerification, locateQuote, parseVerdict, verificationOf, verifyInput, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, type LocatedPassage } from "@/lib/video/autopilot/verification";
+import { fingerprint } from "@/lib/video/autopilot/fingerprint";
+import { MAX_ATTEMPTS } from "@/lib/video/autopilot/pass";
+import { claimBasis, currentVerification } from "@/lib/video/production/claims";
+import { isBoundedText } from "@/lib/creative-brief";
+import { LIMITS } from "@/lib/video/production/limits";
 import type { SourceOutcome } from "@/lib/source-retrieval";
 import type { ReconcileReport, RunRecord } from "@/lib/video/autopilot/types";
 import { CLAIM_VERDICTS, type Claim, type Production } from "@/types/production";
@@ -96,6 +100,27 @@ describe("locating a passage", () => {
     expect(locateQuote(text, "   ")).toBeNull();
   });
 
+  it("finds a quote however the page and the quote spell an accented letter, as the research check does", () => {
+    // "é" as one character, or as "e" and a combining accent: the page and the quote may each use either.
+    const composed = "The Caf\u00e9 du Port opened in 1950 beside the harbour wall and still serves coffee.";
+    const decomposed = "The Cafe\u0301 du Port opened in 1950 beside the harbour wall and still serves coffee.";
+    for (const page of [composed, decomposed]) {
+      for (const quote of ["Caf\u00e9 du Port opened in 1950", "Cafe\u0301 du Port opened in 1950"]) {
+        const at = locateQuote(page, quote);
+        expect(at, `${page.length} ${quote.length}`).not.toBeNull();
+        // The range is the page's own text, whole characters included.
+        expect(page.slice(at!.start, at!.end)).toBe(page.slice(4, page.indexOf("1950") + 4));
+      }
+    }
+    expect(locateQuote(decomposed, "Cafe du Port opened in 1950")).toBeNull();
+  });
+
+  it("maps a match back to the right place after characters that take two UTF-16 units", () => {
+    const text = "\u{1F600} \u{20BB7} the lamp was first lit on 3 March 1871 and burned until dawn.";
+    const at = locateQuote(text, "the lamp was first lit on 3 March 1871")!;
+    expect(text.slice(at.start, at.end)).toBe("the lamp was first lit on 3 March 1871");
+  });
+
   it("shows the text around it, cut at words and marked where it was cut", () => {
     const long = `${"alpha ".repeat(200)}the cited passage sits here ${"omega ".repeat(200)}`;
     const at = locateQuote(long, "the cited passage sits here")!;
@@ -107,11 +132,48 @@ describe("locating a passage", () => {
   });
 });
 
+describe("the text around a passage", () => {
+  it("always holds the passage, also in text without spaces", () => {
+    const quote = "港の灯台は三月に初めて点灯されました";
+    const text = `${"海".repeat(700)}${quote}。その後 1987 年に自動化された。`;
+    const at = locateQuote(text, quote)!;
+    const context = contextAround(text, at);
+    expect(context).toContain(quote);
+    expect(context.startsWith("… ")).toBe(true);
+    // Still cut at a word where there is one before the passage.
+    const spaced = `${"alpha ".repeat(200)}${quote} ${"omega ".repeat(200)}`;
+    expect(contextAround(spaced, locateQuote(spaced, quote)!)).toContain(quote);
+  });
+});
+
 describe("a verdict", () => {
   it("is never supported when a cited passage is missing from its source", () => {
     expect(verificationOf({ verdict: "supported", reason: "It says so." }, "missing", "a".repeat(64))).toMatchObject({ verdict: "partial", quoteCheck: "missing", reason: "Not every cited passage is in its stored source. It says so." });
     expect(verificationOf({ verdict: "supported", reason: "It says so." }, "found", "a".repeat(64))).toMatchObject({ verdict: "supported", quoteCheck: "found" });
     expect(verificationOf({ verdict: "contradicted", reason: "No." }, "missing", "a".repeat(64)).verdict).toBe("contradicted");
+  });
+
+  it("keeps a reason within the limit as admission counts it, in UTF-16 units and never inside a surrogate pair", () => {
+    const astral = "\u{1F600}".repeat(300);
+    const judged = parseVerdict({ verdict: "partial", reason: astral })!;
+    expect(isBoundedText(judged.reason, LIMITS.text.reason)).toBe(true);
+    expect(judged.reason).toBe("\u{1F600}".repeat(250));
+    // The cap on a missing passage cuts the same way.
+    const capped = verificationOf({ verdict: "supported", reason: "\u{1F600}".repeat(300) }, "missing", "a".repeat(64));
+    expect(isBoundedText(capped.reason, LIMITS.text.reason)).toBe(true);
+    expect(capped.reason.startsWith("Not every cited passage")).toBe(true);
+    expect(parseVerdict({ verdict: "partial", reason: "x".repeat(499) + "\u{1F600}" })!.reason).toBe("x".repeat(499));
+  });
+
+  it("is accepted from storage only as admission accepts it, for this content, and never supported with a passage missing", () => {
+    const basis = "b".repeat(64);
+    const good = { verdict: "partial", reason: "Part of it.", quoteCheck: "found", basis };
+    expect(isStoredVerification(good, basis)).toBe(true);
+    expect(isStoredVerification({ ...good, verdict: "supported" }, basis)).toBe(true);
+    expect(isStoredVerification({ ...good, verdict: "supported", quoteCheck: "missing" }, basis)).toBe(false);
+    for (const damaged of [null, "supported", [], { ...good, reason: "x".repeat(501) }, { ...good, reason: "\u{1F600}".repeat(300) }, { ...good, reason: "  " }, { ...good, verdict: "verified" }, { ...good, quoteCheck: "yes" }, { ...good, basis: "c".repeat(64) }, { ...good, extra: 1 }]) {
+      expect(isStoredVerification(damaged, basis), JSON.stringify(damaged).slice(0, 60)).toBe(false);
+    }
   });
 
   it("must be one of the four verdicts with a reason, stored on one line", () => {
@@ -156,7 +218,7 @@ afterEach(async () => {
 const retrieve = async (urls: string[]): Promise<SourceOutcome[]> => urls.map((url) => ({ url, host: PAGE.host, ok: true, title: PAGE.title, text: PAGE.text, truncated: false }));
 const ledger = () => new Ledger(path.join(ws.workdir, "video"), ID, "test-instance");
 
-async function pass(runtime: ModelRuntime = new ModelRuntime(DEFAULT_ROUTES), capUsd = 5) {
+async function pass(runtime: ModelRuntime = new ModelRuntime(DEFAULT_ROUTES), capUsd = 5, signal: AbortSignal = new AbortController().signal) {
   const l = ledger();
   let run: RunRecord | null = await l.readRun();
   if (!run) {
@@ -168,7 +230,7 @@ async function pass(runtime: ModelRuntime = new ModelRuntime(DEFAULT_ROUTES), ca
     ledger: l,
     runtime,
     brand: BRAND,
-    signal: new AbortController().signal,
+    signal,
     now: () => new Date().toISOString(),
     log: () => undefined,
     pollMs: 10,
@@ -226,6 +288,7 @@ describe("verification in a narrated run", () => {
     // Research could not ground this one; it is unsupported without a model call.
     expect(claimByText(d, "The Harbour Light was painted").verification).toMatchObject({ verdict: "unsupported", quoteCheck: "missing", reason: "No passage from a source was cited for this claim." });
     expect(verifySteps(report).map((s) => s.outcome)).toEqual(["ran", "ran", "ran"]);
+    expect(verifySteps(report).map((s) => s.why)).toEqual(["not verified yet", "not verified yet", "no cited passage is in a stored source; unsupported without a model call"]);
     expect(report.findings).toContainEqual(expect.objectContaining({ code: "claims_verified", message: "3 claims assessed against their cited passages: 2 supported, 1 unsupported" }));
   });
 
@@ -241,6 +304,8 @@ describe("verification in a narrated run", () => {
     expect(inputs.length).toBe(before + 1);
     expect(inputs.at(-1)!.startsWith("Claim under review:\n<untrusted-page-content>\nThe Harbour Light was automated in 1987, ending resident keeping.\n")).toBe(true);
     expect(verifySteps(report).filter((s) => s.outcome === "ran").map((s) => s.unit)).toEqual([light.id]);
+    // An edit clears the old verdict, so the step says the claim changed, not that it was never verified.
+    expect(verifySteps(report).find((s) => s.unit === light.id)!.why).toBe("the claim changed since it was verified");
     expect(verifySteps(report).filter((s) => s.outcome === "reused")).toHaveLength(2);
     expect(currentVerification(await doc(), claimByText(await doc(), "The Harbour Light was automated"))).not.toBeNull();
   });
@@ -288,20 +353,26 @@ describe("the stand-in CLI", () => {
 });
 
 /** A runtime standing in for the model, answering by role and recording how many verifier calls ran at once. */
-function stubRuntime(options: { researcherCapUsd?: number; verifierCostUsd?: number } = {}) {
+function stubRuntime(options: { researcherCapUsd?: number; verifierCostUsd?: number; research?: unknown; verify?: (call: ModelCall, n: number) => Promise<ModelOutcome> | ModelOutcome } = {}) {
   const routes: Record<ModelRole, RoleRoute> = { ...DEFAULT_ROUTES, researcher: { ...DEFAULT_ROUTES.researcher, capUsd: options.researcherCapUsd ?? DEFAULT_ROUTES.researcher.capUsd } };
-  const seen = { running: 0, most: 0, verifier: 0 };
+  const seen = { running: 0, most: 0, verifier: 0, inputs: [] as string[] };
   const runtime = {
     route: (role: ModelRole) => routes[role],
     async call(call: ModelCall): Promise<ModelOutcome> {
-      if (call.role === "researcher") return { status: "succeeded", output: FIVE, costUsd: 0.04, model: "stub" };
+      if (call.role === "researcher") return { status: "succeeded", output: options.research ?? FIVE, costUsd: 0.04, model: "stub" };
       if (call.role !== "verifier") return { status: "succeeded", output: OUTLINE, costUsd: 0.04, model: "stub" };
       seen.verifier += 1;
+      const n = seen.verifier;
+      seen.inputs.push(call.input);
       seen.running += 1;
       seen.most = Math.max(seen.most, seen.running);
-      await new Promise((r) => setTimeout(r, 40));
-      seen.running -= 1;
-      return { status: "succeeded", output: { verdict: "supported", reason: "It says so." }, costUsd: options.verifierCostUsd ?? 0.04, model: "stub" };
+      try {
+        if (options.verify) return await options.verify(call, n);
+        await new Promise((r) => setTimeout(r, 40));
+        return { status: "succeeded", output: { verdict: "supported", reason: "It says so." }, costUsd: options.verifierCostUsd ?? 0.04, model: "stub" };
+      } finally {
+        seen.running -= 1;
+      }
     },
   };
   return { runtime: runtime as unknown as ModelRuntime, seen };
@@ -335,12 +406,293 @@ describe("how verification spends", () => {
     const { run } = await pass(runtime, 0.44);
     expect(seen.verifier).toBe(1);
     expect(run.state).toBe("budget_exhausted");
-    // The verdict bought before the stop is kept and committed on the next pass without a new call.
+    // The verdict bought before the stop is committed with it, and never bought again.
+    const stopped = await doc();
+    expect(stopped.research!.claims.filter((c) => currentVerification(stopped, c))).toHaveLength(1);
     const l = ledger();
     await l.updateRun((r) => ({ ...r!, budget: { ...r!.budget, capUsd: 5 }, state: "running" }));
     await pass(runtime);
     expect(seen.verifier).toBe(5);
     const d = await doc();
     for (const claim of d.research!.claims) expect(currentVerification(d, claim)?.verdict).toBe("supported");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// What the pass keeps, re-buys and leaves unassessed (#344 audit)
+
+const TWO = { pages: FIVE.pages, claims: FIVE.claims.slice(0, 2) };
+const OK = (reason = "It says so."): ModelOutcome => ({ status: "succeeded", output: { verdict: "supported", reason }, costUsd: 0.04, model: "stub" });
+const FAILED: ModelOutcome = { status: "failed", costUsd: 0.01, model: "stub", message: "the model failed" };
+/** Answers when the person stops the run, as the CLI wrapper does. */
+const hangUntilStopped = (call: ModelCall) =>
+  new Promise<ModelOutcome>((resolve) => {
+    const stopped = (): ModelOutcome => ({ status: "cancelled", costUsd: null, model: "stub", message: "stopped" });
+    if (call.signal?.aborted) resolve(stopped());
+    else call.signal?.addEventListener("abort", () => resolve(stopped()));
+  });
+const until = async (condition: () => boolean) => {
+  for (let i = 0; i < 500 && !condition(); i++) await new Promise((r) => setTimeout(r, 10));
+  expect(condition()).toBe(true);
+};
+const verifierAttempts = async () => (await ledger().listAttempts()).filter((a) => a.role === "verifier");
+const verifyRecords = async () => (await ledger().listSteps()).filter((r) => r.kind === "verify-claim");
+const claimFingerprint = (d: Production, claim: Claim, versions = { prompt: VERIFY_PROMPT_VERSION, rubric: VERIFY_RUBRIC_VERSION }) =>
+  fingerprint({ kind: "verify-claim", unit: claim.id, inputs: { basis: claimBasis(d, claim), ...versions } });
+/** The ledger as it stands after the verifier's prompt or rubric was raised: every record was made under the previous version. */
+async function asMadeUnderPrevious(which: "prompt" | "rubric") {
+  const d = await doc();
+  const versions = { prompt: VERIFY_PROMPT_VERSION - (which === "prompt" ? 1 : 0), rubric: VERIFY_RUBRIC_VERSION - (which === "rubric" ? 1 : 0) };
+  for (const record of await verifyRecords()) {
+    const old = claimFingerprint(d, d.research!.claims.find((c) => c.id === record.unit)!, versions);
+    await rm(path.join(ledger().dir, "steps", `${record.fingerprint}.json`));
+    await ledger().writeStep({ ...record, fingerprint: old.fingerprint, inputs: old.inputs });
+  }
+}
+async function continueRun() {
+  const loaded = await ws.store.load(ID);
+  if (loaded.status !== "ok") throw new Error(loaded.status);
+  await ledger().updateRun((r) => ({ ...r!, continuedAtGeneration: loaded.state.generation, historyHold: null }));
+}
+const notVerified = (report: ReconcileReport) => report.findings.filter((f) => f.code === "claim_not_verified");
+
+describe("a verdict's currency against the step ledger", () => {
+  it.each(["prompt", "rubric"] as const)("re-verifies each claim once when the verifier's %s version is raised, then reuses the new verdicts", { timeout: 60_000 }, async (which) => {
+    await ws.create();
+    const { runtime, seen } = stubRuntime();
+    await pass(runtime);
+    expect(seen.verifier).toBe(5);
+    await asMadeUnderPrevious(which);
+
+    const { report } = await pass(runtime);
+    expect(seen.verifier).toBe(10);
+    expect(verifySteps(report).map((s) => s.outcome)).toEqual(["ran", "ran", "ran", "ran", "ran"]);
+    expect(new Set(verifySteps(report).map((s) => s.why))).toEqual(new Set(["the verifier's prompt or rubric changed since it was verified"]));
+    const d = await doc();
+    for (const claim of d.research!.claims) expect(currentVerification(d, claim)).not.toBeNull();
+
+    const again = await pass(runtime);
+    expect(seen.verifier).toBe(10);
+    expect(verifySteps(again.report).map((s) => s.outcome)).toEqual(["reused", "reused", "reused", "reused", "reused"]);
+  });
+
+  it("keeps a verdict the step ledger knows nothing about, as research is kept", { timeout: 60_000 }, async () => {
+    await ws.create();
+    const { runtime, seen } = stubRuntime();
+    await pass(runtime);
+    await rm(path.join(ledger().dir, "steps"), { recursive: true, force: true });
+    const { report, run } = await pass(runtime);
+    expect(run.state).toBe("idle");
+    expect(seen.verifier).toBe(5);
+    expect(verifySteps(report).map((s) => s.outcome)).toEqual(["reused", "reused", "reused", "reused", "reused"]);
+  });
+
+  it("brings back the verdict of earlier content with an undo, with no new call", { timeout: 90_000 }, async () => {
+    await ws.create();
+    const { runtime, seen } = stubRuntime();
+    await pass(runtime);
+    const first = claimByText(await doc(), "The light was automated");
+    await personChange([{ op: "upsertClaim", claim: sent(first, { text: "The light was automated in 1987, ending resident keeping." }) }]);
+    await pass(runtime);
+    expect(seen.verifier).toBe(6);
+    // The verification of the edit, then the edit itself.
+    expect((await ws.store.undo(ID, { changeSetId: "u1", at: AT })).status).toBe("applied");
+    expect((await ws.store.undo(ID, { changeSetId: "u2", at: AT })).status).toBe("applied");
+    expect((await pass(runtime)).run.state).toBe("paused_for_history");
+    await continueRun();
+
+    const { report, run } = await pass(runtime);
+    expect(run.state).toBe("idle");
+    expect(seen.verifier).toBe(6);
+    const back = claimByText(await doc(), "The light was automated");
+    expect(back.text).toBe(first.text);
+    expect(currentVerification(await doc(), back)).toEqual(first.verification);
+    expect(verifySteps(report).every((s) => s.outcome === "reused")).toBe(true);
+  });
+});
+
+describe("a claim that cannot be verified", () => {
+  it("is left unassessed and named, while the other verdicts are committed and the run goes on", { timeout: 120_000 }, async () => {
+    await ws.create();
+    const { runtime, seen } = stubRuntime({ verify: (call) => (call.input.startsWith("Claim under review:\n<untrusted-page-content>\nThe light was automated in 1987.\n") ? FAILED : OK()) });
+    const first = await pass(runtime);
+    // A failure stops the pass, but the verdicts already bought were committed first.
+    expect(first.run.state).toBe("failed");
+    const partial = await doc();
+    expect(partial.research!.claims.filter((c) => currentVerification(partial, c)).length).toBe(4);
+    expect(partial.storyboard).toBeNull();
+    expect(first.report.committedChangeSets).toBeGreaterThan(1);
+    // Resume tries again until the claim's attempts are used up.
+    expect((await pass(runtime)).run.state).toBe("failed");
+    expect((await pass(runtime)).run.state).toBe("failed");
+    expect(seen.verifier).toBe(7);
+
+    const { report, run } = await pass(runtime);
+    expect(run.state).toBe("idle");
+    const d = await doc();
+    expect(d.storyboard).not.toBeNull();
+    const left = claimByText(d, "The light was automated");
+    expect(left.verification).toBeUndefined();
+    expect(notVerified(report)).toEqual([expect.objectContaining({ severity: "material", message: `the claim "The light was automated in 1987." could not be verified (${MAX_ATTEMPTS} attempts did not give a usable verdict) and will not be narrated; edit the claim to try again` })]);
+    expect(verifySteps(report).find((s) => s.unit === left.id)).toMatchObject({ outcome: "failed" });
+    expect(seen.verifier).toBe(7);
+    expect(await verifierAttempts()).toHaveLength(7);
+
+    // It is never bought again, and every pass still says so.
+    const later = await pass(runtime);
+    expect(seen.verifier).toBe(7);
+    expect(notVerified(later.report)).toHaveLength(1);
+  });
+
+  it("loses the verdict made under earlier versions when its new verification cannot be made, so nothing narrates it", { timeout: 90_000 }, async () => {
+    await ws.create();
+    const { runtime, seen } = stubRuntime();
+    await pass(runtime);
+    await asMadeUnderPrevious("prompt");
+    const d = await doc();
+    const left = claimByText(d, "The light was automated");
+    expect(left.verification).toBeDefined();
+    for (let i = 0; i < MAX_ATTEMPTS; i++) {
+      await ledger().writeAttempt({ attemptId: ledger().newAttemptId(), fingerprint: claimFingerprint(d, left).fingerprint, role: "verifier", model: "stub", effort: "low", capUsd: 0.25, status: "failed", costUsd: 0.01, startedAt: AT, endedAt: AT });
+    }
+    const { report, run } = await pass(runtime);
+    expect(run.state).toBe("idle");
+    const after = await doc();
+    expect(claimByText(after, "The light was automated").verification).toBeUndefined();
+    expect(after.research!.claims.filter((c) => currentVerification(after, c))).toHaveLength(4);
+    expect(seen.verifier).toBe(9);
+    expect(notVerified(report)).toHaveLength(1);
+  });
+
+  it.each([
+    ["not an object", () => "supported"],
+    ["a reason of 300 astral characters, which the engine refuses", (basis: string) => ({ verdict: "partial", reason: "\u{1F600}".repeat(300), quoteCheck: "found", basis })],
+    ["a reason past the limit", (basis: string) => ({ verdict: "partial", reason: "x".repeat(501), quoteCheck: "found", basis })],
+    ["supported with a passage missing", (basis: string) => ({ verdict: "supported", reason: "It says so.", quoteCheck: "missing", basis })],
+    ["made for other content", () => ({ verdict: "partial", reason: "It says so.", quoteCheck: "found", basis: "d".repeat(64) })],
+  ])("does not wedge the run on a damaged stored verdict (%s), and never buys it again", { timeout: 90_000 }, async (_name, damaged) => {
+    await ws.create();
+    const { runtime, seen } = stubRuntime();
+    await pass(runtime);
+    const first = claimByText(await doc(), "The light was automated");
+    await personChange([{ op: "upsertClaim", claim: sent(first, { text: "The light was automated in 1987, ending resident keeping." }) }]);
+    const d = await doc();
+    const edited = claimByText(d, "The light was automated");
+    const fp = claimFingerprint(d, edited);
+    await ledger().writeStep({ kind: "verify-claim", unit: edited.id, fingerprint: fp.fingerprint, status: "committing", inputs: fp.inputs, outputs: {}, changeSetId: "cs-verify-damaged", findings: [], proposal: damaged(claimBasis(d, edited)), costUsd: 0.04, model: "stub", failure: null, at: AT });
+    const calls = seen.verifier;
+
+    for (let i = 0; i < 2; i++) {
+      const { report, run } = await pass(runtime);
+      expect(run.state).toBe("idle");
+      expect(seen.verifier).toBe(calls);
+      expect(claimByText(await doc(), "The light was automated").verification).toBeUndefined();
+      expect(notVerified(report)).toEqual([expect.objectContaining({ severity: "material", message: expect.stringContaining("the verdict stored for it is not valid") })]);
+    }
+  });
+
+  it("commits a verdict whose reason is 300 astral characters, cut to what the engine admits", { timeout: 60_000 }, async () => {
+    await ws.create();
+    const { runtime } = stubRuntime({ verify: () => OK("\u{1F600}".repeat(300)) });
+    const { run } = await pass(runtime);
+    expect(run.state).toBe("idle");
+    const d = await doc();
+    for (const claim of d.research!.claims) {
+      expect(currentVerification(d, claim)).not.toBeNull();
+      expect(isBoundedText(claim.verification!.reason, LIMITS.text.reason)).toBe(true);
+    }
+    expect(d.research!.claims[0].verification!.reason).toBe("\u{1F600}".repeat(250));
+  });
+});
+
+describe("when work stops", () => {
+  it("starts no call for a claim a worker had already picked once a sibling failed", { timeout: 60_000 }, async () => {
+    await ws.create();
+    const read = service.readSourceText.bind(service);
+    let reads = 0;
+    // The second worker is held up before it reserves its call; the first one's call fails meanwhile.
+    service.readSourceText = async (...args: Parameters<typeof read>) => {
+      reads += 1;
+      if (reads === 2) await new Promise((r) => setTimeout(r, 250));
+      return read(...args);
+    };
+    const { runtime, seen } = stubRuntime({ verify: () => FAILED });
+    const { run } = await pass(runtime);
+    expect(run.state).toBe("failed");
+    expect(seen.verifier).toBe(1);
+    expect(await verifierAttempts()).toHaveLength(1);
+  });
+
+  it("charges both calls in flight their cap when the person stops, commits nothing, and buys both again on Resume", { timeout: 60_000 }, async () => {
+    await ws.create();
+    const { runtime, seen } = stubRuntime({ research: TWO, verify: (call, n) => (n <= 2 ? hangUntilStopped(call) : OK()) });
+    const abort = new AbortController();
+    const stopping = pass(runtime, 5, abort.signal);
+    await until(() => seen.running === 2);
+    abort.abort();
+    const { run } = await stopping;
+    expect(run.state).toBe("stopped");
+    const attempts = await verifierAttempts();
+    expect(attempts.map((a) => a.status)).toEqual(["cancelled", "cancelled"]);
+    expect(run.budget.uncertainUsd).toBeCloseTo(2 * DEFAULT_ROUTES.verifier.capUsd);
+    const stopped = await doc();
+    expect(stopped.research!.claims.filter((c) => c.verification)).toHaveLength(0);
+    expect(await verifyRecords()).toHaveLength(0);
+
+    // A call the person stopped does not count towards the attempts: both claims are verified again.
+    const resumed = await pass(runtime);
+    expect(resumed.run.state).toBe("idle");
+    expect(seen.verifier).toBe(4);
+    const d = await doc();
+    for (const claim of d.research!.claims) expect(currentVerification(d, claim)).not.toBeNull();
+  });
+
+  it("keeps the verdict bought before the stop and commits it on Resume with no new call", { timeout: 60_000 }, async () => {
+    await ws.create();
+    const { runtime, seen } = stubRuntime({ research: TWO, verify: (call, n) => (n === 2 ? hangUntilStopped(call) : OK()) });
+    const abort = new AbortController();
+    const stopping = pass(runtime, 5, abort.signal);
+    await until(() => seen.verifier === 2 && seen.running === 1);
+    abort.abort();
+    const { run } = await stopping;
+    expect(run.state).toBe("stopped");
+    expect((await doc()).research!.claims.filter((c) => c.verification)).toHaveLength(0);
+    expect((await verifyRecords()).map((r) => r.status)).toEqual(["committing"]);
+
+    const { report, run: resumed } = await pass(runtime);
+    expect(resumed.state).toBe("idle");
+    expect(seen.verifier).toBe(3);
+    expect(verifySteps(report).map((s) => s.outcome).sort()).toEqual(["ran", "reused"]);
+    expect(verifySteps(report).find((s) => s.outcome === "reused")).toMatchObject({ why: "the verdict made earlier for this content; no new model call", costUsd: null });
+    const d = await doc();
+    for (const claim of d.research!.claims) expect(currentVerification(d, claim)).not.toBeNull();
+    expect((await verifyRecords()).map((r) => r.status)).toEqual(["succeeded", "succeeded"]);
+  });
+
+  it("commits a verdict recorded before a crash on the next pass, with no new call", { timeout: 60_000 }, async () => {
+    await ws.create();
+    const real = service.beginRun.bind(service);
+    let begun = 0;
+    // The process stops after the verifier answered and before the verdicts are committed (the second commit of the pass).
+    service.beginRun = async (...args: Parameters<typeof real>) => {
+      begun += 1;
+      if (begun === 2) throw new Error("the process stopped");
+      return real(...args);
+    };
+    const { runtime, seen } = stubRuntime({ research: TWO });
+    const crashed = await pass(runtime);
+    expect(crashed.run.state).toBe("failed");
+    expect(seen.verifier).toBe(2);
+    expect((await doc()).research!.claims.filter((c) => c.verification)).toHaveLength(0);
+    expect((await verifyRecords()).map((r) => r.status)).toEqual(["committing", "committing"]);
+
+    service.beginRun = real;
+    const { report, run } = await pass(runtime);
+    expect(run.state).toBe("idle");
+    expect(seen.verifier).toBe(2);
+    expect(verifySteps(report).map((s) => s.outcome)).toEqual(["reused", "reused"]);
+    const d = await doc();
+    for (const claim of d.research!.claims) expect(currentVerification(d, claim)).not.toBeNull();
+    expect((await verifyRecords()).map((r) => r.status)).toEqual(["succeeded", "succeeded"]);
   });
 });

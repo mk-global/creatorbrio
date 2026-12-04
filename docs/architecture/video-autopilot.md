@@ -125,12 +125,36 @@ Page text, titles and quotes are never logged; the step logs counts only.
 
 Every claim of a narrated run is assessed once per content, except a person's own assertion (`user-asserted`, with no cited passage), which is theirs and never judged.
 
-- The verifier is a fresh call per claim that holds only the claim and its cited passages, each shown inside about 600 characters of the stored source text around it. It never sees the instruction, the script or another claim, and is told to judge from the passages alone, not from what it knows.
-- The claim, each source's title, each cited passage and its surrounding text are all inside untrusted-content blocks a page cannot close, because the researcher wrote the claim, title and quote from web pages a hostile author can write. The researcher's reliability rating of a source is not shown: the verdict rests on what the passages establish, never on a label a page could steer.
-- The quote check is the server's: each passage is located in its source's side file with the folding research's check uses. A passage that is not there is not shown; a claim with no passage found is `unsupported` without a model call; a claim with any passage missing has quote check `missing` and is never recorded as `supported` (the verifier's `supported` becomes `partial`).
+- The verifier is a fresh call per claim that holds only the claim and its cited passages, each shown inside about 600 characters on each side of the stored source text around it.
+  It never sees the instruction, the script or another claim.
+  It is told to judge from the passages alone, not from what it knows.
+- The claim, each source's title, each cited passage and its surrounding text are all inside untrusted-content blocks a page cannot close.
+  The researcher wrote the claim, title and quote from web pages a hostile author can write.
+  The researcher's reliability rating of a source is not shown: the verdict rests on what the passages establish, never on a label a page could steer.
+- The quote check is the server's: each passage is located in its source's side file with the folding research's check uses, each character taken with its combining marks, so a page and a quote that spell an accented letter differently still match.
+  A passage that is not there is not shown.
+  A claim with no passage found is `unsupported` without a model call.
+  A claim with any passage missing has quote check `missing` and is never recorded as `supported` (the verifier's `supported` becomes `partial`).
 - Verdicts are `supported`, `partial`, `unsupported` or `contradicted`, with a reason, committed through `setClaimVerification` with the claim's content basis ([video-production-api.md](video-production-api.md), Automatic production).
-- A verdict is current while the claim's content matches its basis. A change to one claim re-verifies only that claim; an undo or restore to content judged before brings its verdict back with the document; a verdict bought but not yet committed is committed on the next pass without a new call.
-- At most two verifications run at once. The budget check counts the caps of calls still running, so parallel calls never start past the budget.
+  The reason is cut to the production's limit as admission counts it, in UTF-16 units and never inside a surrogate pair.
+- A verdict is current while it describes the claim's content and was made under the current verifier prompt and rubric versions.
+  The content is the claim's basis, which the document holds with the verdict.
+  The versions are in the step fingerprint, so the step ledger says which versions made a verdict.
+  A verdict is reused when its basis holds and either the ledger holds a succeeded record of it for this claim with the current fingerprint, or the ledger holds no verification record for this claim at all (a lost ledger, or a verdict made elsewhere, is kept, as research is).
+  A change to one claim re-verifies only that claim.
+  Raising the prompt or rubric version re-verifies each claim once.
+  An undo or restore to content judged before brings its verdict back with the document, and it is reused with no new call when it was made under the current versions.
+  A verdict bought but not yet committed is committed on the next pass without a new call.
+- At most two verifications run at once.
+  The budget check counts the caps of calls still running, so parallel calls never start past the budget.
+  Once a verification has failed or the person has stopped the run, no worker that had already picked a claim starts a call for it.
+- The verdicts bought in a pass are committed even when another claim's verification then fails or stops the pass, so a failure never throws away a paid verdict.
+  Nothing is committed after the person presses Stop.
+- A claim whose verifications used up their attempts, or whose stored verdict is not valid (a damaged ledger record), is given no verdict.
+  It stays unassessed, which nothing narrates, and the pass records a material finding that names the claim by its text, in at most 80 characters, and says it could not be verified and will not be narrated.
+  The pass goes on: the other verdicts are committed and the later steps run.
+  A verdict the claim held from earlier verifier versions is cleared, so nothing narrates what could not be verified now.
+  It is never bought again for the same fingerprint, and every pass repeats the finding until the person edits the claim.
 
 A verdict is the model's assessment of the cited passages, never proof: the product says "supported by its cited sources (assessed)", never "verified".
 How well the verifier separates supported claims from planted misattributions is measured on a labelled synthetic set (`tests/fixtures/claim-verification-set.json`) by an opt-in evaluation against the real CLI (`eval/claim-verification/verify.eval.ts`); the recorded results are on #274.
@@ -185,7 +209,12 @@ Files are written atomically; a succeeded step record is replaced only by newer 
 
 - **Server stopped during a pass.** The run reads as `interrupted`. Resume runs a pass that first charges any attempt still `reserved`, keeps a service run the stopped process left open (refused while that process still lives), and settles step records that were committing against the change sets the store actually holds.
 - **Another process holds the lease.** A pass that cannot take the lease does nothing. A lease is taken by creating the next number, which only one contender can do, and only when the current one is released or its owner is gone; nothing is deleted to take it, so a lease never disappears from under its owner. The owner is recorded as a process id with its start time, so a process id the operating system reuses for another process does not keep the lease. A lease owned on another host is never taken: if this machine's host name changed, stop the server, delete `autopilot/lease/`, start it and press Resume.
-- **A step keeps failing.** A model step (the outline, research, a claim's verification) gets three attempts per role; after them the run is `failed` with the reason. Change the instruction or report the issue; Resume tries again only for a step that has attempts left. A failed render costs no model spend and is tried again on every Resume.
+- **A step keeps failing.**
+  A model step (the outline, research, a claim's verification) gets three attempts per role; after them the run is `failed` with the reason.
+  Change the instruction or report the issue; Resume tries again only for a step that has attempts left.
+  A claim's verification is the exception: after its three attempts the run does not fail, the claim is left unassessed with a material finding naming it, and the pass goes on ([Claim verification](#claim-verification)).
+  Edit the claim to verify it again.
+  A failed render costs no model spend and is tried again on every Resume.
 - **The ledger is lost.** Delete nothing else: the next pass verifies and records what the production already holds, and makes only what is missing.
 - **Stop.** Stop aborts the model call or render in flight, records the attempt as cancelled and leaves the ledger consistent. Once Stop answers, no pass of that production starts or commits until the person presses Resume: a change notice heard while Stop waits for the pass schedules nothing, and a pass about to start finds the run stopped in the same write that would mark it running. Stops and Resumes of one production take turns in the order they were pressed, so a Resume pressed while Stop is still finishing resumes after it, a Stop pressed while Resume is working stops after it, and the later press wins. After the controller shuts down (a test restart), no notice starts a pass. A render of the same revision already in progress is joined rather than duplicated (after a restart it is usually the run's own, queued again), and render records carry no requester, so Stop also cancels a render a person asked for of exactly that revision; rendering again is local. A Resume pressed while that render is still winding down gets a new render, never the one being cancelled.
 

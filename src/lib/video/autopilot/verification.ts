@@ -16,6 +16,9 @@
 import { normalizeForQuote } from "@/lib/research/synthesis";
 import { neutralizePageDelimiters, UNTRUSTED_PAGE_CLOSE, UNTRUSTED_PAGE_OPEN } from "@/lib/source-text";
 import { LIMITS } from "@/lib/video/production/limits";
+import { Issues } from "@/lib/video/production/primitives";
+import { checkClaimVerification } from "@/lib/video/production/shape-document";
+import { fit } from "./research";
 import { CLAIM_VERDICTS, type Claim, type ClaimVerdict, type ClaimVerification } from "@/types/production";
 
 /** Raised when the prompt changes. */
@@ -60,48 +63,63 @@ export interface LocatedPassage {
   context: string;
 }
 
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 /**
  * Where a quote is in a text, by the same folding the quote check uses
  * (`normalizeForQuote`), as a range of the original text; null when it is
- * not there. Folding is applied character by character so positions map back.
+ * not there. Folding is applied one character with its combining marks at a
+ * time, so a page that spells "é" as "e" and a combining accent is found as
+ * the check finds it, and every folded unit maps back to its character.
  */
 export function locateQuote(text: string, quote: string): { start: number; end: number } | null {
   const needle = normalizeForQuote(quote);
   if (needle.length === 0) return null;
   let folded = "";
+  /** For each folded unit, where its character starts and ends in `text`. */
   const origin: number[] = [];
+  const ends: number[] = [];
   let space = true;
-  for (let i = 0; i < text.length; ) {
-    const code = text.codePointAt(i)!;
-    const ch = String.fromCodePoint(code);
-    const next = i + ch.length;
-    if (/\s/.test(ch)) {
-      if (!space) {
-        folded += " ";
-        origin.push(i);
+  for (const { segment, index } of GRAPHEMES.segment(text)) {
+    const end = index + segment.length;
+    const whitespace = /^\s+$/.test(segment);
+    for (const unit of whitespace ? " " : normalizeForQuote(segment) || segment) {
+      if (unit === " ") {
+        if (!space) {
+          folded += " ";
+          origin.push(index);
+          ends.push(end);
+        }
+        space = true;
+        continue;
       }
-      space = true;
-    } else {
-      for (const unit of normalizeForQuote(ch) || ch) {
-        folded += unit;
-        origin.push(i);
+      // One entry per UTF-16 unit, as `indexOf` counts them.
+      for (let k = 0; k < unit.length; k++) {
+        folded += unit[k];
+        origin.push(index);
+        ends.push(end);
       }
       space = false;
     }
-    i = next;
   }
   const at = folded.indexOf(needle);
   if (at < 0) return null;
-  const last = origin[at + needle.length - 1];
-  return { start: origin[at], end: last + String.fromCodePoint(text.codePointAt(last)!).length };
+  return { start: origin[at], end: ends[at + needle.length - 1] };
 }
 
 /** The stored text around a located passage, cut at word boundaries where it can be. */
 export function contextAround(text: string, at: { start: number; end: number }, chars = CONTEXT_CHARS): string {
   let from = Math.max(0, at.start - chars);
   let to = Math.min(text.length, at.end + chars);
-  if (from > 0) from = text.indexOf(" ", from) + 1 || from;
-  if (to < text.length) to = text.lastIndexOf(" ", to) > at.end ? text.lastIndexOf(" ", to) : to;
+  // Cut at a space only where it keeps the passage inside: text without spaces (Chinese, Japanese, Thai) is cut where it falls.
+  if (from > 0) {
+    const space = text.indexOf(" ", from);
+    if (space >= 0 && space < at.start) from = space + 1;
+  }
+  if (to < text.length) {
+    const space = text.lastIndexOf(" ", to);
+    if (space > at.end) to = space;
+  }
   return `${from > 0 ? "… " : ""}${text.slice(from, to).trim()}${to < text.length ? " …" : ""}`;
 }
 
@@ -131,10 +149,14 @@ export function verifyInput(claim: Pick<Claim, "text">, passages: readonly Locat
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** The verifier's answer, validated; null when it is not the requested shape. */
+/**
+ * The verifier's answer, validated; null when it is not the requested shape.
+ * The reason is cut as admission counts it (UTF-16 units, never inside a
+ * surrogate pair), so what is recorded is always what the engine admits.
+ */
 export function parseVerdict(output: unknown): { verdict: ClaimVerdict; reason: string } | null {
   if (!isRecord(output) || !(CLAIM_VERDICTS as readonly string[]).includes(output.verdict as string) || typeof output.reason !== "string") return null;
-  const reason = Array.from(output.reason.replace(/[\x00-\x1f\x7f‪-‮⁦-⁩]/g, " ").replace(/\s+/g, " ").trim()).slice(0, LIMITS.text.reason).join("");
+  const reason = fit(output.reason, LIMITS.text.reason);
   return reason ? { verdict: output.verdict as ClaimVerdict, reason } : null;
 }
 
@@ -147,9 +169,23 @@ const MISSING_PREFIX = "Not every cited passage is in its stored source. ";
  */
 export function verificationOf(judged: { verdict: ClaimVerdict; reason: string }, quoteCheck: "found" | "missing", basis: string): ClaimVerification {
   if (quoteCheck === "missing" && judged.verdict === "supported") {
-    return { verdict: "partial", reason: Array.from(MISSING_PREFIX + judged.reason).slice(0, LIMITS.text.reason).join(""), quoteCheck, basis };
+    return { verdict: "partial", reason: fit(MISSING_PREFIX + judged.reason, LIMITS.text.reason), quoteCheck, basis };
   }
   return { verdict: judged.verdict, reason: judged.reason, quoteCheck, basis };
+}
+
+/**
+ * Whether a stored verdict proposal can be committed again for a claim with
+ * this basis: the verification admission accepts, made for exactly this
+ * content, and never `supported` with a passage missing. One that is not is
+ * never committed and never bought again.
+ */
+export function isStoredVerification(value: unknown, basis: string): value is ClaimVerification {
+  const issues = new Issues();
+  checkClaimVerification(issues, value, "verification");
+  if (!issues.empty) return false;
+  const v = value as ClaimVerification;
+  return v.basis === basis && !(v.verdict === "supported" && v.quoteCheck !== "found");
 }
 
 /** The verification of a claim no stored passage supports: decided without a model call. */
