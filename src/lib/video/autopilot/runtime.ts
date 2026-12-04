@@ -28,7 +28,7 @@ import path from "node:path";
 
 import { parseStructuredResult, runStructuredClaude, structuredClaudeArgs } from "@/lib/structured-claude";
 
-export const MODEL_ROLES = ["director.outline"] as const;
+export const MODEL_ROLES = ["director.outline", "researcher"] as const;
 export type ModelRole = (typeof MODEL_ROLES)[number];
 
 export interface RoleRoute {
@@ -42,6 +42,8 @@ export interface RoleRoute {
 /** Shipped routing; an installation may override it in `data/video-models.json`. */
 export const DEFAULT_ROUTES: Record<ModelRole, RoleRoute> = {
   "director.outline": { model: "opus", effort: "medium", capUsd: 0.5, timeoutMs: 300_000 },
+  // Reads up to five pages of about 12,000 characters each (#343).
+  researcher: { model: "opus", effort: "medium", capUsd: 1, timeoutMs: 420_000 },
 };
 
 const MODEL_NAME = /^[a-z0-9][a-z0-9.\-[\]]{0,63}$/;
