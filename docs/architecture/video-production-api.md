@@ -245,6 +245,26 @@ The store checks it inside its commit loop, against the state the command would 
 If anything was committed in between, including by another process, the command is refused with `generation_mismatch` and nothing changes.
 A change set's `baseRevision` is checked the same way by the engine at commit.
 
+## Script chapters, claims and voices
+
+What schema 4 (#342) adds to the document, and the rules a change set meets.
+
+**Chapters.**
+`setScriptChapters` replaces the script's chapters; an empty list removes them.
+A chapter is `{ id, title, sectionIds }`, and its id shares the document's id space.
+Every section a chapter names must exist (`dangling_reference`), belongs to at most one chapter (`duplicate_id`), and chapters follow the script's section order (`inconsistent`).
+A section no chapter names is allowed, and so is a chapter that names no section.
+Chapters are script-wide: no scope target's footprint holds them, so a change set with a scope, such as one naming a script section or line, never changes them, and only a change set without a scope can.
+
+**Claim evidence.**
+A claim holds at most 3 pieces of evidence, each `{ sourceId, quote }`: a quote of at most 300 characters from one of the claim's own sources (`dangling_reference` otherwise).
+Automatic research keeps only quotes of at least 20 characters that it finds in the text it read from that source.
+The verdict on a claim is described under [Automatic production](#automatic-production).
+
+**Voices.**
+A voice may name its `engine` (`elevenlabs` or `local`) and a `model` (letters, digits, `.`, `-` and `_`, at most 64 characters).
+Both are absent on a voice set before narration existed, which the installation's narration engine then speaks (#347).
+
 ## Errors
 
 Every error is `{ "error": { "code", "message", …details } }`, sent with `Cache-Control: no-store`.
