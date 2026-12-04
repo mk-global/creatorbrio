@@ -33,6 +33,7 @@ import { prepareContainedLaunch, type ContainedLaunch } from "@/lib/contained-la
 import { containedServerStatus } from "@/lib/contained-server";
 import { AgentSignInError } from "@/lib/agent-sign-in";
 import { continuationOffer } from "@/lib/assets";
+import { serverRestartRequired } from "@/lib/server-runtime";
 import {
   beginGeneration,
   CAROUSEL_BEING_DELETED_ERROR,
@@ -258,6 +259,16 @@ export async function POST(request: NextRequest) {
       };
 
       void (async () => {
+        // A server whose Node.js binary was removed may never answer the routes
+        // the run needs (#309): refused before anything is planned or spent.
+        if (serverRestartRequired()) {
+          console.warn("[chat] design run refused before it started", { carouselId: carouselId ?? null, stage: "design", failureCategory: "restart_required" });
+          fail("restart_required");
+          await endGeneration("not-started");
+          send({ type: "done", sessionId: null });
+          close();
+          return;
+        }
         if (!settings.ok) {
           console.warn("[chat] design agent setting invalid", { carouselId: carouselId ?? null, stage: "design", failureCategory: settings.code });
           fail(settings.code);

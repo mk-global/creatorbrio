@@ -598,6 +598,44 @@ describe.skipIf(SKIP)("the Design C app in a browser", () => {
     }
   }, 60_000);
 
+  it("asks for a restart on Home and Settings only when Node.js was replaced under the server (#309)", async () => {
+    // The built app runs on an installed Node.js, so it needs no restart and shows no notice.
+    const real = await api<Record<string, unknown>>("/api/status");
+    expect(real.body.server).toEqual({ restartRequired: false });
+    const notices = (page: Page) =>
+      page.$$eval('[role="alert"]', (els) => els.map((e) => e.textContent ?? "").filter((t) => t.includes("Restart CreatorBrio")));
+    const page = await openPage();
+    /** Opens a page once its status has arrived and been drawn, so an absent notice is really absent. */
+    const settledWithStatus = async (path: string) => {
+      const status = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/status");
+      await settled(page, path);
+      await status;
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    };
+    for (const path of ["/", "/settings"]) {
+      await settledWithStatus(path);
+      expect(await notices(page)).toEqual([]);
+    }
+
+    // What the app says after a Node.js upgrade removed the server's binary is staged here: the status such a server answers.
+    await page.setRequestInterception(true);
+    page.on("request", (r) => {
+      if (r.isInterceptResolutionHandled()) return;
+      if (r.method() === "GET" && new URL(r.url()).pathname === "/api/status") {
+        void r.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ ...real.body, server: { restartRequired: true } }) });
+      } else void r.continue().catch(() => undefined);
+    });
+    for (const path of ["/", "/settings"]) {
+      await settled(page, path);
+      await page.waitForFunction(() => [...document.querySelectorAll('[role="alert"]')].some((e) => e.textContent?.includes("Restart CreatorBrio")), { timeout: 10_000 });
+      const shown = await notices(page);
+      expect(shown).toHaveLength(1);
+      expect(shown[0]).toMatch(/Restart CreatorBrio to keep working.*Node\.js was updated on this computer while CreatorBrio was running.*Designing is paused.*Your projects are kept\./);
+    }
+    await page.setRequestInterception(false);
+    await page.close();
+  }, 60_000);
+
   it("logged no errors in the browser console and never started a design", () => {
     expect(consoleErrors).toEqual([]);
     expect(chatRequests).toEqual([]);

@@ -12,6 +12,7 @@
 import type { Production } from "@/types/production";
 import type {
   AppliedView,
+  AutopilotRunView,
   DerivedFileName,
   MediaView,
   PreviewView,
@@ -46,7 +47,7 @@ export class StudioApi {
   constructor(private readonly fetchImpl: Fetch = (input, init) => fetch(input, init)) {}
 
   /** Sends one request with the Studio header and the session cookie; a refusal becomes a `StudioApiError`. */
-  private async send(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<Response> {
+  private async send(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<Response> {
     const headers: Record<string, string> = { [STUDIO_HEADER.name]: STUDIO_HEADER.value };
     if (body !== undefined) headers["content-type"] = "application/json";
     let res: Response;
@@ -59,7 +60,7 @@ export class StudioApi {
     return res;
   }
 
-  private async call<T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<T> {
+  private async call<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
     return parseJson(await (await this.send(method, path, body)).text()) as T;
   }
 
@@ -146,6 +147,30 @@ export class StudioApi {
 
   retryRender(productionId: string, renderId: string): Promise<{ status: "queued"; render: RenderView }> {
     return this.call("POST", `/api/video/productions/${enc(productionId)}/renders/${enc(renderId)}/retry`, {});
+  }
+
+  // -- automatic production (#284) -----------------------------------------------
+
+  startAutopilot(input: { instruction: string; format: "youtube" | "instagram-reel"; brandId?: string; budgetUsd?: number }): Promise<{ status: "started"; productionId: string; run: AutopilotRunView }> {
+    return this.call("POST", "/api/video/autopilot", input);
+  }
+
+  /** The production's automatic run, or null for a production made by hand. */
+  async autopilot(productionId: string): Promise<AutopilotRunView | null> {
+    return (await this.call<{ run: AutopilotRunView | null }>("GET", `/api/video/productions/${enc(productionId)}/autopilot`)).run;
+  }
+
+  async stopAutopilot(productionId: string): Promise<AutopilotRunView> {
+    return (await this.call<{ run: AutopilotRunView }>("POST", `/api/video/productions/${enc(productionId)}/autopilot/stop`, {})).run;
+  }
+
+  /** Resume, or Continue after an undo, redo or restored version. */
+  async resumeAutopilot(productionId: string): Promise<AutopilotRunView> {
+    return (await this.call<{ run: AutopilotRunView }>("POST", `/api/video/productions/${enc(productionId)}/autopilot/resume`, {})).run;
+  }
+
+  async setAutopilotBudget(productionId: string, capUsd: number): Promise<AutopilotRunView> {
+    return (await this.call<{ run: AutopilotRunView }>("PUT", `/api/video/productions/${enc(productionId)}/autopilot/budget`, { capUsd })).run;
   }
 
   /**

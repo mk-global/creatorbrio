@@ -194,24 +194,54 @@ if (missingData.length === 0) {
   add(WARN, "Data files", `${missingData.length} missing: ${missingData.join(", ")} — run /start`);
 }
 
-// 5. Port 3000
+// 5. The app's port: 3000, or PORT as `npm run dev` and `/start [port]` use it.
+const PORT_SETTING = process.env.PORT;
+const PORT_VALID = /^[1-9][0-9]{0,4}$/.test(PORT_SETTING ?? "") && Number(PORT_SETTING) <= 65535;
+const PORT = PORT_VALID ? PORT_SETTING : "3000";
+if (PORT_SETTING !== undefined && PORT_SETTING !== "" && !PORT_VALID) {
+  add(WARN, "PORT", "is not a port number from 1 to 65535, so port 3000 is checked instead");
+}
 let portStatus = "free";
 let portFree = true;
 if (platform() !== "win32") {
-  const pid = tryExec("lsof -ti :3000");
+  const pid = tryExec(`lsof -ti :${PORT}`);
   if (pid) {
-    portStatus = `in use by PID ${pid.split("\n")[0]} — \`/stop 3000\` stops it if it is this checkout's server`;
+    portStatus = `in use by PID ${pid.split("\n")[0]} — \`/stop ${PORT}\` stops it if it is this checkout's server`;
     portFree = false;
   }
 } else {
   // Best-effort on Windows; non-fatal
   const out = tryExec("netstat -ano -p tcp");
-  if (out && /:3000\s+.+LISTENING/i.test(out)) {
-    portStatus = "in use (run `netstat -ano | findstr :3000` for details)";
+  if (out && new RegExp(`:${PORT}\\s+.+LISTENING`, "i").test(out)) {
+    portStatus = `in use (run \`netstat -ano | findstr :${PORT}\` for details)`;
     portFree = false;
   }
 }
-add(portFree ? CHECK : INFO, "Port 3000", portStatus);
+add(portFree ? CHECK : INFO, `Port ${PORT}`, portStatus);
+
+// 6. Whether the server on that port must be restarted because the Node.js
+// binary it runs from was removed, for example by a Homebrew upgrade (#309).
+// Only that server knows, so it is asked; no server answering is not an error.
+async function runningServerCheck(port) {
+  const label = "Running server";
+  let body;
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/api/status`, { signal: AbortSignal.timeout(5000) });
+    if (!res.ok) return [INFO, label, `port ${port} answered ${res.status}, so its Node.js runtime could not be checked`];
+    body = await res.json();
+  } catch (error) {
+    return error?.name === "TimeoutError"
+      ? [INFO, label, `the server on port ${port} did not answer within 5 seconds, so its Node.js runtime could not be checked`]
+      : [INFO, label, `no CreatorBrio server answered on port ${port}, so its Node.js runtime could not be checked`];
+  }
+  if (body?.server?.restartRequired === true) {
+    const start = port === "3000" ? "/start" : `/start ${port}`;
+    return [WARN, label, `Node.js was updated while CreatorBrio was running: restart it (\`/stop ${port}\`, then \`${start}\`); designs are refused until then`];
+  }
+  if (body?.server?.restartRequired === false) return [CHECK, label, "no restart needed"];
+  return [INFO, label, "this server does not report its Node.js runtime"];
+}
+add(...(await runningServerCheck(PORT)));
 
 // Output
 const labelWidth = Math.max(...checks.map((c) => c.label.length));

@@ -130,7 +130,7 @@ Each body may carry only the fields listed for its endpoint.
 | `POST /api/video/productions/:id/labels` | human | `{ name, expectedGeneration? }` | 200; names starting with `auto-` are kept for automatic production and refused with `reserved_label` |
 | `POST /api/video/productions/:id/labels/:name/restore` | human | `{ expectedGeneration }` | 200 |
 | `POST /api/video/productions/:id/runs` | human | `{ scope? }`: scene ids, or typed targets (see below) | 201 `{ runId, token, generation }`; the run id is issued by the server |
-| `POST /api/video/productions/:id/runs/:runId/decision` | human | `{ decision: "keep" \| "discard" \| "resume", expectedGeneration }` | 200; `resume` (interrupted runs only) returns a new `token` |
+| `POST /api/video/productions/:id/runs/:runId/decision` | human | `{ decision: "keep" \| "discard" \| "resume", expectedGeneration }` | 200; `resume` (interrupted runs only) returns a new `token`; automatic production's own runs (`svc-…`) are kept or discarded but never resumed as an agent run (409 `service_run`) |
 | `POST /api/video/productions/:id/recover` | human | `{ fromGeneration, expectedGeneration }` | 200 |
 | `GET /api/video/productions/:id/preview` | human | none | 200 `{ productionId, revision, generation, preview }`: `preview` is `{ ok: true, plan, overlay: { html, activeRanges } }`, or `{ ok: false, issues }` when the revision cannot be exported |
 
@@ -184,6 +184,23 @@ Render files are sent as downloads (`Content-Disposition: attachment; filename="
 A download link cannot send the Studio header, so the Studio page reads a render file with the header and saves it from memory; a navigation without the header is refused like any other cookie request.
 A render's lifecycle, failure codes and recovery are in [video-rendering.md](video-rendering.md#render-jobs).
 
+### Automatic production runs
+
+| Method and path | Who | Body | Success |
+|---|---|---|---|
+| `POST /api/video/autopilot` | human | `{ instruction, format, brandId?, budgetUsd? }`: the instruction (line breaks and runs of spaces become single spaces; 1 to 300 characters), `youtube` or `instagram-reel`, one of the person's brands (the default brand when absent) and the cap on estimated model spend (more than 0, at most 50; 2 when absent) | 201 `{ status: "started", productionId, run }` |
+| `GET /api/video/productions/:id/autopilot` | human | none | 200 `{ run }`: state, reason, passes, whether a pass is running, the budget with `estimate: true`, and the latest report's steps and findings; `{ run: null }` for a production made by hand, which has none; 404 `not_found` for a production that does not exist |
+| `POST /api/video/productions/:id/autopilot/stop` | human | `{}` | 200 `{ run }`; the pass in flight, its model call and its render are stopped; 404 `no_run` for a production without a run, or one that does not exist |
+| `POST /api/video/productions/:id/autopilot/resume` | human | `{}` | 200 `{ run }`: starts a pass from the production as it is now, from any state: it resumes a stopped, failed, interrupted or budget-stopped run, continues one paused after an undo, redo or restored version, and runs a pass on an idle or waiting run; 404 `no_run` as for stop |
+| `PUT /api/video/productions/:id/autopilot/budget` | human | `{ capUsd }` | 200 `{ run }`; 400 `invalid_budget` outside more than 0 to 50; 404 `no_run` as for stop |
+
+Starting a run spends the person's model budget through their Claude CLI, so these routes are a person's only; agents get 403 on every one.
+The production is created as the person: the instruction is the brief's objective, and brand and format are fixed for its life like any production's.
+After a change set through `changes`, an undo, redo, label restore or recovery, or a run's keep, discard or resume is applied, the route notifies the production's automatic run, if it has one: a forward edit lets it reconcile, and a history command lets it see that command at once and pause on it until the person edits forward or presses Continue.
+A notification runs after the change is applied and outside the answer: it never changes the route's answer, and one that fails is logged with the production id and cause only.
+A run view carries no paths, owners, model output or provider messages.
+How a run decides what to do is in [video-autopilot.md](video-autopilot.md).
+
 ### Confirmation
 
 Commands that replace content or end a run need `expectedGeneration`: the `generation` from the caller's latest read, or from the `production_corrupt` error for recovery.
@@ -198,18 +215,18 @@ Every error is `{ "error": { "code", "message", …details } }`, sent with `Cach
 
 | Status | Code | When |
 |---|---|---|
-| 400 | `invalid_json`, `invalid_body`, `invalid_id`, `invalid_field`, `missing_field`, `unknown_field`, `server_owned_field`, `invalid_request`, `reserved_label` | The request is malformed, or names a field the server owns |
+| 400 | `invalid_json`, `invalid_body`, `invalid_id`, `invalid_field`, `missing_field`, `unknown_field`, `server_owned_field`, `invalid_request`, `reserved_label`, `invalid_budget` | The request is malformed, or names a field the server owns |
 | 401 | `authority_required`, `invalid_credential`, `ambiguous_credential`, `invalid_pairing_code`, `not_paired` | No valid credential |
 | 403 | `request_refused` | Non-loopback Host, or a cross-site Origin on a write; for pairing, any check in [Pairing a browser](#pairing-a-browser) |
 | 403 | `session_request_refused` | A session cookie on a request without the Studio header (outside the media-element exception), with cross-site fetch metadata, or without this app's Origin on a write |
 | 403 | `forbidden` | The authority may not do this, or the token is for another production |
 | 400 | `invalid_path`, `not_a_file`, `inside_data_directory` | An import path that is not absolute, names a folder, link or device, or lies inside CreatorBrio's data folder |
-| 404 | `not_found`, `run_not_found`, `media_not_found`, `render_not_found`, `file_not_found` | No such production, open run, media, render, file to import, or derived or render file name |
+| 404 | `not_found`, `run_not_found`, `no_run`, `media_not_found`, `render_not_found`, `file_not_found` | No such production, open run, automatic run, media, render, file to import, or derived or render file name |
 | 409 | `job_not_failed`, `not_ready` (with `derived` or `render`), `not_cancellable`, `not_retryable` (with `render`) | Only a failed job can be retried; a derived or render file is not available yet; only a queued or running render can be cancelled, and one that another running server is working on only from that server; only a failed or cancelled render can be retried |
 | 413 | `too_large` | The file to import is over the import limit (32 GiB) |
 | 415 | `unsupported_media` | The file to import is not video, audio or a still image that ffprobe can read |
 | 503 | `tool_missing` | ffprobe is not installed |
-| 409 | `stale_revision` (with `expectedRevision`, `actualRevision`), `run_in_progress`, `no_open_run`, `already_exists`, `generation_mismatch` (with both generations), `run_not_interrupted`, `unsupported_version` | Conflicts with the current state |
+| 409 | `stale_revision` (with `expectedRevision`, `actualRevision`), `run_in_progress`, `no_open_run`, `already_exists`, `generation_mismatch` (with both generations), `run_not_interrupted`, `service_run`, `unsupported_version` | Conflicts with the current state |
 | 413 | `body_too_large` | The body exceeds 2 MiB |
 | 415 | `unsupported_media_type` | The body is not JSON |
 | 422 | `rejected` (with `stage` and `issues`) | The engine refused the change; nothing was written |
