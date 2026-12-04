@@ -185,7 +185,7 @@ What changes afterwards is handled line by line:
 
 - **A claim is corrected.** The claim is verified again (#344). Each line automatic production wrote that cites it, and that nobody edited since, is revised in one model call and committed in a change set scoped to that line and the scene showing it; the scene is then realized and checked again, and nothing else is.
 - **A person edited the line, or locked its scene.** It is never rewritten: a material finding names the line and asks the person to check it.
-- **A line cites a claim that may not be narrated now** (its verdict changed, or it lost its verdict). The line is held from narration with a material finding, so the run does not reach review until a person settles it.
+- **A line cites a claim that may not be narrated now** (its verdict changed, or it lost its verdict). The line is held from narration with a material finding, so the run shows it as needing the person's decision until the claim is assessed as supported again or the line no longer cites it.
 
 What automatic production wrote is recorded per line in the step ledger (the line's text and claims, and the content basis of the claims it cited), which is how a person's edit is told from the generated line and a changed claim from an unchanged one.
 
