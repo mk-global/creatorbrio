@@ -6,6 +6,7 @@ import { useMemo, useState } from "react";
 import { useApp } from "@/components/app/AppContext";
 import { Swatches } from "@/components/app/BrandSwitcher";
 import { BrandsUnavailable, PageNotice } from "@/components/app/PageNotice";
+import { RestartNotice } from "@/components/app/RestartNotice";
 import { useAppStatus } from "@/components/app/useAppStatus";
 import { BrandPanel } from "@/components/home/BrandPanel";
 import { FormatStage } from "@/components/home/FormatStage";
@@ -51,6 +52,7 @@ export default function Home() {
 
   return (
     <div className="space-y-14 lg:space-y-20">
+      <RestartNotice status={status} />
       {status?.claude.available && status.designAgent?.profile === "contained" && !status.designAgent.available && (
         <PageNotice
           tone="alert"

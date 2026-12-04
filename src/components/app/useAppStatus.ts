@@ -8,6 +8,8 @@ export type DesignAgentStatus =
   | { profile: "contained"; available: false; reason: string; guidance: string };
 
 export interface AppStatus {
+  /** True when Node.js was replaced under the running server, which must be restarted (#309). */
+  server?: { restartRequired: boolean };
   claude: { available: boolean };
   imageGeneration: { configured: boolean };
   designAgent?: DesignAgentStatus;
