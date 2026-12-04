@@ -11,7 +11,7 @@ It is a client of the [Production API](video-production-api.md) and nothing else
    A code works once, for five minutes; the pairing lasts 12 hours, across server restarts, until **Sign out**.
 2. **Open or create a production.**
    A new production is an empty Instagram Reel, 1080 × 1920 at 30 frames per second, with footage, image, music, title and caption tracks.
-   **Make a video from one instruction** instead takes an instruction, a format (YouTube 16:9 or Instagram Reel 9:16) and a brand (the one chosen for new work unless another is picked), creates the production and starts its automatic run ([video-autopilot.md](video-autopilot.md)).
+   **Make a video from one instruction** instead takes an instruction, a format (YouTube 16:9 or Instagram Reel 9:16) and a brand (the one chosen for new work unless another is picked, named as everywhere else, so one not yet named reads "Your brand"), creates the production and starts its automatic run ([video-autopilot.md](video-autopilot.md)).
    The open production is in the address (`/studio?production=<id>`), so a reload or a restart reopens it.
 3. **Import media by path** in the media bin.
    CreatorBrio copies the file into its library and prepares a preview copy; the original is never changed.
@@ -138,6 +138,7 @@ On the development Mac (Apple Silicon, 18 cores, with other workloads running), 
 - `tests/studio-inspector-routes.test.ts`, `tests/studio-capability-forms.test.ts`, `tests/studio-render-*.test.ts`: forms, issue mapping, render status and downloads, including that a download without the Studio header is still refused.
 - `tests/autopilot-api.test.ts`: the automatic-production routes, their authority and validation, and that an edit through `changes` makes the run reconcile once, while recovering a damaged production tells the run as a history change.
 - `tests/studio-autopilot-status.test.ts`, `tests/studio-session-load-order.test.ts`: the panel's wording rules, and that overlapping loads keep the newest revision.
+- `tests/studio-picker-render.test.ts`: the one-instruction picker names brands as the rest of the app does, and the intro before pairing lists what works today.
 - `tests/studio-autopilot-e2e.test.ts`: one instruction to a verified video in a browser against the production build with a stand-in Claude CLI, then an Outline title edit that re-runs only that scene's work, and the Outline field itself: a field left as it was sends nothing, Enter sends once while every field is read-only, the same field takes a second edit, and a refused edit resets; skipped like the next.
 - `tests/studio-e2e.test.ts`: the whole flow in a browser against the production build, with no Claude CLI on the server's PATH; skipped without FFmpeg, Chromium or an up-to-date build.
 

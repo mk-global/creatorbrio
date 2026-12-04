@@ -11,6 +11,7 @@ import { useId, useState, type FormEvent } from "react";
 import { Loader2, Sparkles } from "lucide-react";
 
 import { useApp } from "@/components/app/AppContext";
+import { brandDisplayName } from "@/lib/brand-display";
 import { Button } from "@/components/ui/button";
 import { BRIEF_LIMITS } from "@/lib/creative-brief";
 import { DEFAULT_BUDGET_USD } from "@/lib/video/autopilot/budget-limits";
@@ -99,14 +100,14 @@ export function ProductionPickerAutopilot({ onCreated }: { onCreated: (id: strin
           </div>
         </fieldset>
         <div>
-          <label htmlFor={`${id}-brand`} className="text-xs font-medium text-foreground">
+          <label htmlFor={`${id}-brand`} className="block text-xs font-medium text-foreground">
             Brand
           </label>
           <select id={`${id}-brand`} value={chosenBrand ?? ""} onChange={(e) => setBrandId(e.target.value)} disabled={sending || brands.length === 0} className={cn(field, "mt-1.5 h-10")}>
             {brands.length === 0 && <option value="">Default brand</option>}
             {brands.map((b) => (
               <option key={b.id} value={b.id}>
-                {b.name}
+                {brandDisplayName(b)}
               </option>
             ))}
           </select>

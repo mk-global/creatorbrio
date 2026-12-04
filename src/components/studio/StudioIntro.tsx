@@ -7,7 +7,8 @@ const WORKS = [
   "Move, trim, split and delete clips on a timeline",
   "Titles, lower thirds and typed captions",
   "Undo and redo",
-  "Export an MP4 checked against Instagram's Reel requirements",
+  "Export an MP4 checked against Instagram's Reel requirements or, for 16:9, a 1920 × 1080 YouTube profile",
+  "Make a first video from one instruction: title cards with captions on your brand's colours, ready to edit",
 ];
 
 const NOT_YET = ["AI-assisted video editing", "Editing on a phone"];
@@ -41,7 +42,7 @@ export function StudioIntro() {
             </li>
           ))}
         </ul>
-        <p className="mt-5 text-[13.5px] text-graphite">Verified with synthetic media only so far. Needs FFmpeg 6 or later, with ffprobe, on this computer.</p>
+        <p className="mt-5 text-[13.5px] text-graphite">Verified with synthetic media only so far. Needs FFmpeg 6 or later, with ffprobe, on this computer, and Claude Code to make a video from one instruction.</p>
       </section>
     </div>
   );
