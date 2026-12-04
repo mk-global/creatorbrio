@@ -533,8 +533,11 @@ describe("a claim that cannot be verified", () => {
     expect(d.storyboard).not.toBeNull();
     const left = claimByText(d, "The light was automated");
     expect(left.verification).toBeUndefined();
-    expect(notVerified(report)).toEqual([expect.objectContaining({ severity: "material", message: `the claim "The light was automated in 1987." could not be verified (${MAX_ATTEMPTS} attempts did not give a usable verdict) and will not be narrated; edit the claim to try again` })]);
+    expect(notVerified(report)).toEqual([expect.objectContaining({ severity: "info", message: `the claim "The light was automated in 1987." could not be verified (${MAX_ATTEMPTS} attempts did not give a usable verdict) and will not be narrated; edit the claim to try again` })]);
     expect(verifySteps(report).find((s) => s.unit === left.id)).toMatchObject({ outcome: "failed" });
+    // An unverifiable claim alone does not hold the run: nothing is narrated from it, and the production reaches review.
+    expect(report.findings.filter((f) => f.severity === "material")).toEqual([]);
+    expect(d.stage).toBe("review");
     expect(seen.verifier).toBe(7);
     expect(await verifierAttempts()).toHaveLength(7);
 
@@ -587,7 +590,7 @@ describe("a claim that cannot be verified", () => {
       expect(run.state).toBe("idle");
       expect(seen.verifier).toBe(calls);
       expect(claimByText(await doc(), "The light was automated").verification).toBeUndefined();
-      expect(notVerified(report)).toEqual([expect.objectContaining({ severity: "material", message: expect.stringContaining("the verdict stored for it is not valid") })]);
+      expect(notVerified(report)).toEqual([expect.objectContaining({ severity: "info", message: expect.stringContaining("the verdict stored for it is not valid") })]);
     }
   });
 

@@ -151,7 +151,8 @@ Every claim of a narrated run is assessed once per content, except a person's ow
 - The verdicts bought in a pass are committed even when another claim's verification then fails or stops the pass, so a failure never throws away a paid verdict.
   Nothing is committed after the person presses Stop.
 - A claim whose verifications used up their attempts, or whose stored verdict is not valid (a damaged ledger record), is given no verdict.
-  It stays unassessed, which nothing narrates, and the pass records a material finding that names the claim by its text, in at most 80 characters, and says it could not be verified and will not be narrated.
+  It stays unassessed, which nothing narrates, and the pass records an information finding that names the claim by its text, in at most 80 characters, and says it could not be verified and will not be narrated.
+  The finding is not a decision the person must make, so it does not hold the run before review, and the Studio does not ask for one: the claim is simply never narrated.
   The pass goes on: the other verdicts are committed and the later steps run.
   A verdict the claim held from earlier verifier versions is cleared, so nothing narrates what could not be verified now.
   It is never bought again for the same fingerprint, and every pass repeats the finding until the person edits the claim.
@@ -212,7 +213,7 @@ Files are written atomically; a succeeded step record is replaced only by newer 
 - **A step keeps failing.**
   A model step (the outline, research, a claim's verification) gets three attempts per role; after them the run is `failed` with the reason.
   Change the instruction or report the issue; Resume tries again only for a step that has attempts left.
-  A claim's verification is the exception: after its three attempts the run does not fail, the claim is left unassessed with a material finding naming it, and the pass goes on ([Claim verification](#claim-verification)).
+  A claim's verification is the exception: after its three attempts the run does not fail, the claim is left unassessed with an information finding naming it, and the pass goes on ([Claim verification](#claim-verification)).
   Edit the claim to verify it again.
   A failed render costs no model spend and is tried again on every Resume.
 - **The ledger is lost.** Delete nothing else: the next pass verifies and records what the production already holds, and makes only what is missing.

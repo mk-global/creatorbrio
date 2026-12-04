@@ -642,7 +642,8 @@ export class Pass {
     const done = outcome.results.filter((r): r is Verified => r.kind === "verdict");
     const unassessed = outcome.results.filter((r): r is Unassessed => r.kind === "unassessed");
     for (const u of unassessed) {
-      this.findings.push({ code: "claim_not_verified", severity: "material", message: `the claim "${excerpt(u.claim.text)}" could not be verified (${u.why}) and will not be narrated; edit the claim to try again` });
+      // Information, not a decision for the person: nothing narrates the claim, so the run is not held before review for it.
+      this.findings.push({ code: "claim_not_verified", severity: "info", message: `the claim "${excerpt(u.claim.text)}" could not be verified (${u.why}) and will not be narrated; edit the claim to try again` });
       this.report("verify-claim", u.claim.id, "failed", u.why, u.started);
       this.deps.log("claim_not_verified", { productionId: this.productionId, claimId: u.claim.id });
     }
