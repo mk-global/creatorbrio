@@ -1,0 +1,24 @@
+{
+  "kind": "realize",
+  "unit": "scene-1",
+  "fingerprint": "3bf919ac7750d3b8326bb4c7246fbade0349a23a738ba5fdc3ce8cd53d322ecf",
+  "status": "succeeded",
+  "inputs": {
+    "title": "02cf5f8df72d173556408ec1ab8dbe7446dd1ba6393732202c28f3bd8ac9ed9e",
+    "caption": "bd9f33e77a0540f0e3970c7733eb52ae4cede40aabcefc5577d461744c29106c",
+    "durationMs": "8ca3a07a1bd9c2c44c917fc34a3189a7f5548d8cd8e3845cec562f758113c2cf",
+    "background": "eb9082fd21ad79506040fed8c08cb48bec7c3d2128f1111a379c874e28da17b8",
+    "canvas": "adcebb7f1ad60fc309d7acd7e577758814e969e7849c16d1c09f01cce14ee69b",
+    "capabilities": "b08a85e123e19be1fddcbeb4ed8b7456fcbf77f116e45d3bebc802b901a19f9d"
+  },
+  "outputs": {
+    "realization": "174957cc2c10e351917022e5eb4ed00407fea7668be7c238b03726862a48952e"
+  },
+  "changeSetId": "cs-realize-scene-1-3bf919ac7750",
+  "findings": [],
+  "proposal": null,
+  "costUsd": null,
+  "model": null,
+  "failure": null,
+  "at": "2026-12-04T08:06:08.592Z"
+}

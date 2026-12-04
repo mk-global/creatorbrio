@@ -1,7 +1,7 @@
 import { readDataSafe, mutateData } from "./data";
 import { generateId, now } from "./utils";
 import { brandIdOf } from "./brand-ownership";
-import type { Brand, BrandConfig, BrandsData } from "@/types/brand";
+import type { Brand, BrandConfig, BrandNarration, BrandsData } from "@/types/brand";
 import { DEFAULT_BRAND } from "@/types/brand";
 import type { Carousel } from "@/types/carousel";
 
@@ -22,7 +22,10 @@ const LEGACY_FILE = "brand.json";
 export const DEFAULT_BRAND_ID = "default";
 
 /** Fields a caller may set on a brand. `id` and the timestamps are server-owned. */
-export type BrandUpdate = Partial<Omit<BrandConfig, "createdAt" | "updatedAt">>;
+export type BrandUpdate = Partial<Omit<BrandConfig, "createdAt" | "updatedAt" | "narration">> & {
+  /** A new narration default, or null to remove it. */
+  narration?: BrandNarration | null;
+};
 
 const defaultBrand = (): BrandConfig => ({
   ...DEFAULT_BRAND,
@@ -81,8 +84,11 @@ async function mutate<R>(fn: (data: BrandsData) => R): Promise<R> {
 }
 
 function applyUpdate(brand: Brand, updates: BrandUpdate): void {
+  const { narration, ...rest } = updates;
+  if (narration === null) delete brand.narration;
+  else if (narration) brand.narration = narration;
   // Mutated in place so the object the lock persists is the object returned.
-  Object.assign(brand, updates, {
+  Object.assign(brand, rest, {
     colors: { ...brand.colors, ...updates.colors },
     fonts: { ...brand.fonts, ...updates.fonts },
     createdAt: brand.createdAt || now(),

@@ -1,0 +1,22 @@
+{
+  "kind": "check-scene",
+  "unit": "scene-2",
+  "fingerprint": "a3e7016d6a92df761f47362e25f46fc027622ebe9e76d139cbe904d7bc485692",
+  "status": "succeeded",
+  "inputs": {
+    "validator": "dec07e1881776d3e0644bbc263a129810a768c5dfcf188c6ddb2c01a1626f84f",
+    "policy": "72b0d2aa21492767d9e668d5eecc2c4141238234c7fa639c9a66d7d656d3569a",
+    "profile": "59d2299b09728daeb9dda81d9ecbb6c9f4aaa14f4396ce1752bf2078290114c5",
+    "usageIntent": "e71cd6c6e8b7023d7522643911c658cee14737f9e7c4a60ebe4256feb321fa40",
+    "scene": "10457f3b2d923687aad0d5ff2ca6a0ee3c52a805b3b02017edb06fb691b13dde",
+    "clips": "cd9ea06647b1df01a45bf269c37752675d16ed18984deca7d839a41c1b07b432"
+  },
+  "outputs": {},
+  "changeSetId": null,
+  "findings": [],
+  "proposal": null,
+  "costUsd": null,
+  "model": null,
+  "failure": null,
+  "at": "2026-12-04T08:06:08.768Z"
+}

@@ -252,7 +252,7 @@ export class Pass {
     if (s.run && !ProductionService.isServiceRun(s.run.runId)) throw new Stop("waiting", "an agent run is open; automatic production waits until it ends");
     const hold = this.run.historyHold;
     if (hold) {
-      if (hold.content === content) throw pause();
+      if (hold.content === content || hold.content === legacyHoldDigest(s.history.current)) throw pause();
       // Someone changed the production since: a forward change releases the hold.
       this.run.historyHold = null;
     }
@@ -674,6 +674,16 @@ function provisional(doc: Production, ops: ProductionOp[]): Production {
 
 /** Render-check findings that say the check could not run, not that the video is wrong. */
 const ENVIRONMENT_FINDINGS: ReadonlySet<string> = new Set(["tools_missing", "unreadable_video"]);
+
+/**
+ * A hold saved before schema 4 (#342) digested the document with its schema
+ * version in it, and that code read every older document as schema 3. The
+ * same content read as schema 4 still matches such a hold, so a run paused
+ * before the upgrade stays paused after it until the person goes on.
+ */
+function legacyHoldDigest(doc: Production): string {
+  return digest({ ...(productionSlice(doc) as Record<string, unknown>), schemaVersion: 3 });
+}
 
 /** A scene's clips with their starts relative to the scene's first frame. */
 function relativeClips(doc: Production, sceneId: string): Array<{ track: string; clip: Record<string, unknown> }> {

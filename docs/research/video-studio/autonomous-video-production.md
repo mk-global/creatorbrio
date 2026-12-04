@@ -216,9 +216,9 @@ Each owning ticket carries its own schema change, validation and tests.
 
 | Addition | Today | Owning ticket |
 |---|---|---|
-| Claim verification verdict (supported, partial, unsupported, contradicted) plus a reason | `Claim.status` is supported, unsupported, disputed or user-asserted, with no reason (`src/types/research.ts`) | #274 |
-| Narration engine and voice fields on `VoiceSettings`, and a brand narration voice | `VoiceSettings` holds `voiceId`, `defaultDirection` and `lexiconId` (`src/types/production.ts`); brands have no voice (`src/types/brand.ts`) | #274 |
-| Script chapters | A script has sections only | #274 |
+| Claim verification verdict (supported, partial, unsupported, contradicted) plus a reason | Shipped in schema 4 by #342: `Claim.verification` with its reason, quote check and content basis, and `Claim.evidence`, the quoted passages verification reads (`src/types/research.ts`) | #274 |
+| Narration engine and voice fields on `VoiceSettings`, and a brand narration voice | Shipped in schema 4 by #342: `VoiceSettings.engine` and `model`, and `BrandConfig.narration` | #274 |
+| Script chapters | Shipped in schema 4 by #342: `Script.chapters` | #274 |
 | Storyboard chapter grouping | A storyboard has scenes only | #275 |
 | Typed asset provenance | The media registry records the single value `user-supplied` | #278 |
 | The automatic-advance record | None | #278 |
@@ -256,6 +256,7 @@ It is enforced at two layers, and #278 tests both.
 | Advance scenes through production states | Person for `approved`, `final`, `locked`, `rejected` and `changes_requested` (`changes/engine.ts`) | production-service moves scenes from `proposed` to `producing`, and on to `realized` or `blocked`, from `blocked` back to `producing`, and from `realized` to `producing` to re-realize a scene whose inputs changed, under the autopilot policy with an automatic-advance record (ENGINEERING DECISION); a held scene (marked by the person with a person-only status, edited by hand after realization, or filled with the person's own clips) is never moved to another status, realized, edited, replaced or changed by the service, apart from moving whole in time as a ripple does, and after a person's plan edit returns a scene to `proposed` the service re-realizes it only if it is not held; today's lifecycle reaches `producing` only through the person-only `approved` status, and editing a scene returns it to `proposed`, so #278 adds this autopilot transition, available only to production-service; `approved`, `final`, `rejected`, `locked` and `changes_requested` stay person-only |
 | Approve the script | Person only | Person only; under autopilot the script advances by an automatic advance and keeps its `draft` status |
 | `setSceneRealization` | Person only | production-service, after deterministic materialization; never for a held scene: one the person marked, edited by hand or filled themselves (#281) |
+| `setClaimVerification` | None before #342: a claim holds a status and no verdict | production-service only, as `system`, to record or clear the verifier's assessment of one claim; the verdict's `basis` must be the claim's content at that moment, the engine refuses it from a person or an agent and never lets it travel with plan content, and a whole document a person creates may not carry one. Any change to the claim's text, sources or evidence, by anyone, clears the verdict (#342) |
 | Register generated or sourced media | Not possible for CreatorBrio-produced files (a person can import a file from outside the data folder) | production-service, into a managed area of the data folder separate from person imports, with typed provenance |
 | Request preview and render | Person | production-service, for its runs; downloads stay person-only |
 | Undo, redo, restore, recover, discard a run, discard a stage (restore its label) | Person | Person only |

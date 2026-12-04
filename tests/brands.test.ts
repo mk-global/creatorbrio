@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, expectTypeOf, beforeEach, afterEach } from "vitest";
 import { mkdtemp, mkdir, rm, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,7 +22,8 @@ import { GET as listCarouselsRoute, POST as postCarouselRoute } from "@/app/api/
 import { PUT as putCarouselRoute } from "@/app/api/carousels/[id]/route";
 import { GET as listTemplatesRoute, POST as saveTemplateRoute } from "@/app/api/templates/route";
 import { POST as useTemplateRoute } from "@/app/api/templates/[id]/use/route";
-import type { BrandConfig } from "@/types/brand";
+import type { BrandConfig, BrandNarration } from "@/types/brand";
+import { NARRATION_ENGINES, type NarrationEngineName } from "@/types/production";
 import type { Carousel, CarouselsData } from "@/types/carousel";
 import type { TemplatesData } from "@/types/template";
 
@@ -334,6 +335,87 @@ describe("brand API", () => {
     expect((await listBrands()).brands.find((b) => b.id === north.id)?.name).toBe("Northwind");
     // Updates that do not mention the name leave it alone.
     expect((await put({ styleKeywords: ["bold"] })).status).toBe(200);
+  });
+  it("stores, returns, validates and removes a brand's narration default (#342)", async () => {
+    const north = await createBrand({ name: "Northwind Labs" });
+    const put = (body: unknown) =>
+      putBrandRoute(json(`http://localhost:3000/api/brands/${north.id}`, "PUT", body), idParams(north.id));
+    const stored = async () => (await listBrands()).brands.find((b) => b.id === north.id)!;
+    const narration = { engine: "elevenlabs", voiceId: "21m00Tcm4TlvDq8ikWAM", model: "eleven_multilingual_v2", pronunciations: { Lovell: "LUV-ul" } };
+
+    const res = await put({ narration });
+    expect(res.status).toBe(200);
+    expect((await res.json()).narration).toEqual(narration);
+    expect((await getBrandRoute(json(`http://localhost:3000/api/brands/${north.id}`, "GET"), idParams(north.id)).then((r) => r.json())).narration).toEqual(narration);
+
+    // The settings form posts the whole brand back; the narration survives unchanged.
+    expect((await put({ ...(await stored()), styleKeywords: ["bold"] })).status).toBe(200);
+    expect((await stored()).narration).toEqual(narration);
+    // An update that does not mention it leaves it alone.
+    expect((await put({ name: "Northwind" })).status).toBe(200);
+    expect((await stored()).narration).toEqual(narration);
+
+    for (const bad of [
+      { engine: "cloud", voiceId: "v" },
+      { engine: "local", voiceId: "has space" },
+      { engine: "local", voiceId: "af_heart", model: "../x" },
+      { engine: "local", voiceId: "af_heart", pronunciations: { Lovell: "line\nbreak" } },
+      { engine: "local", voiceId: "af_heart", apiKey: "secret" },
+      "elevenlabs",
+    ]) {
+      const refused = await put({ narration: bad });
+      expect(refused.status).toBe(400);
+      expect((await refused.json()).error).toMatch(/narration/);
+    }
+    expect((await stored()).narration).toEqual(narration);
+
+    // The engines are the production's own list, in the type and in what the route accepts, so the two cannot drift (#342).
+    expectTypeOf<BrandNarration["engine"]>().toEqualTypeOf<NarrationEngineName>();
+    for (const engine of NARRATION_ENGINES) {
+      expect((await put({ narration: { engine, voiceId: "af_heart" } })).status, engine).toBe(200);
+      expect((await stored()).narration?.engine).toBe(engine);
+    }
+    const unknownEngine = await put({ narration: { engine: "cloud", voiceId: "af_heart" } });
+    expect(unknownEngine.status).toBe(400);
+    expect((await unknownEngine.json()).error).toBe(`narration.engine must be ${NARRATION_ENGINES.join(" or ")}`);
+    expect((await put({ narration })).status).toBe(200);
+
+    // A brand default must always be usable as a production's voice: the production's own limits apply (#342).
+    const voiceIdOf = (voiceId: string) => ({ engine: "local", voiceId });
+    const modelOf = (model: string) => ({ engine: "local", voiceId: "af_heart", model });
+    for (const bad of [voiceIdOf("kokoro.af"), voiceIdOf("a".repeat(65)), voiceIdOf(""), modelOf("m".repeat(65)), modelOf("")]) {
+      const refused = await put({ narration: bad });
+      expect(refused.status, JSON.stringify(bad)).toBe(400);
+      expect((await refused.json()).error).toMatch(/narration/);
+    }
+    for (const good of [voiceIdOf("a".repeat(64)), voiceIdOf("0"), modelOf("m".repeat(64)), modelOf("eleven_v3.5-x")]) {
+      expect((await put({ narration: good })).status).toBe(200);
+      expect((await stored()).narration).toEqual(good);
+    }
+    // Words and respellings refuse every control character, the zero-width space and no-break mark, the bidirectional marks and the line and paragraph separators, not only line breaks.
+    const unsafe = ["\u2028", "\u2029", "\u0085", "\u0080", "\u009f", "\u007f", "\u200e", "\u200f", "\u061c", "\u200b", "\ufeff", "\u202a", "\u202e", "\u2066", "\u2069", "\u0000", "\t", "\n"];
+    for (const ch of unsafe) {
+      for (const pronunciations of [{ [`Lov${ch}ell`]: "LUV-ul" }, { Lovell: `LUV${ch}ul` }]) {
+        const refused = await put({ narration: { engine: "local", voiceId: "af_heart", pronunciations } });
+        expect(refused.status, `U+${ch.charCodeAt(0).toString(16)}`).toBe(400);
+        expect((await refused.json()).error).toMatch(/control, zero-width or text-direction/);
+      }
+    }
+    // The zero-width joiners and the soft hyphen are how Persian, Indic scripts and emoji sequences are spelled, so they are kept.
+    for (const ch of ["\u200c", "\u200d", "\u00ad"]) {
+      const pronunciations = { [`Lov${ch}ell`]: `LUV${ch}ul` };
+      expect((await put({ narration: { engine: "local", voiceId: "af_heart", pronunciations } })).status, `U+${ch.charCodeAt(0).toString(16)}`).toBe(200);
+      expect((await stored()).narration?.pronunciations).toEqual(pronunciations);
+    }
+    expect((await put({ narration })).status).toBe(200);
+
+    expect((await put({ narration: null })).status).toBe(200);
+    expect((await stored()).narration).toBeUndefined();
+
+    const created = await postBrandsRoute(json("http://localhost:3000/api/brands", "POST", { name: "Voice", narration: { engine: "local", voiceId: "af_heart" } }));
+    expect(created.status).toBe(201);
+    expect((await created.json()).narration).toEqual({ engine: "local", voiceId: "af_heart" });
+    expect((await postBrandsRoute(json("http://localhost:3000/api/brands", "POST", { name: "Bad", narration: { engine: "x" } }))).status).toBe(400);
   });
 });
 
