@@ -16,7 +16,7 @@ export const NARRATION_MODEL_PATTERN = new RegExp(`^[A-Za-z0-9][A-Za-z0-9._-]{0,
  * every control character (C0 including tab and newline, DEL and C1 including
  * NEL), the zero-width and invisible format characters (U+180E, U+200B,
  * U+2060-U+2064, U+206A-U+206F, U+FEFF, and the interlinear annotation marks
- * U+FFF9-U+FFFB, #347), the
+ * U+FFF9-U+FFFB, #347), lone surrogates, which are not text at all (#347), the
  * bidirectional marks and overrides (U+061C, U+200E, U+200F, U+202A-U+202E,
  * U+2066-U+2069) and the line and paragraph separators (U+2028, U+2029).
  * Each hides or reorders what a person reads in a lexicon or changes where a
@@ -24,7 +24,7 @@ export const NARRATION_MODEL_PATTERN = new RegExp(`^[A-Za-z0-9][A-Za-z0-9._-]{0,
  * hyphen (U+00AD) are not here: Persian and the Indic scripts spell words with
  * them, and emoji sequences are joined by them.
  */
-const PRONUNCIATION_REFUSED = /[\p{Cc}\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/u;
+const PRONUNCIATION_REFUSED = /[\p{Cc}\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb\p{Cs}]/u;
 
 /**
  * A pronunciation's word or respelling as it enters: non-empty text of at
@@ -98,15 +98,22 @@ export function checkVoice(issues: Issues, value: unknown, path: string): void {
 // nothing about anything else wrong with it, which admission reports.
 
 /** One narration direction's pronunciations as they enter: each word and respelling must pass `isSafePronunciationText`. */
+/** A word as an issue names it: as written, with every character the rule refuses escaped, and short. */
+function named(word: string): string {
+  const refused = new RegExp(PRONUNCIATION_REFUSED.source, "gu");
+  const shown = JSON.stringify(word).replace(refused, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  return shown.length > 40 ? `${shown.slice(0, 39)}…"` : shown;
+}
+
 export function checkNarrationDirectionEntry(issues: Issues, direction: unknown, path: string): void {
   if (!isPlainObject(direction) || !isPlainObject(direction.pronunciations)) return;
   const where = at(path, "pronunciations");
   for (const [word, said] of Object.entries(direction.pronunciations).slice(0, C.pronunciations)) {
     if (!isSafePronunciationText(word, T.short)) {
-      issues.add(where, "invalid_value", `expected each word to be at most ${T.short} characters on one line, without control, zero-width or text-direction characters`);
+      issues.add(where, "invalid_value", `the word ${named(word)} must be at most ${T.short} characters on one line, without control, zero-width or text-direction characters`);
     }
     if (!isSafePronunciationText(said, T.pronunciation)) {
-      issues.add(where, "invalid_value", `expected each pronunciation to be at most ${T.pronunciation} characters on one line, without control, zero-width or text-direction characters`);
+      issues.add(where, "invalid_value", `the pronunciation of ${named(word)} must be at most ${T.pronunciation} characters on one line, without control, zero-width or text-direction characters`);
     }
   }
 }

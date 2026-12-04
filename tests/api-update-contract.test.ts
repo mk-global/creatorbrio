@@ -279,6 +279,20 @@ describe("PUT /api/brand", () => {
     expect(brand.name).toBe("Studio");
   });
 
+  it("holds a narration default to the same rule as /api/brands, never dropping it silently (#347)", async () => {
+    const refused = await putBrand(jsonRequest("http://localhost:3000/api/brand", { narration: { engine: "cloud", voiceId: "v" } }));
+    expect(refused.status).toBe(400);
+    expect(((await refused.json()) as { error: string }).error).toMatch(/narration\.engine/);
+    expect((await getBrand()).narration).toBeUndefined();
+    const narration = { engine: "elevenlabs", voiceId: "voice-1", direction: { rate: 1.1 } };
+    const saved = await putBrand(jsonRequest("http://localhost:3000/api/brand", { narration }));
+    expect(saved.status).toBe(200);
+    expect((await getBrand()).narration).toEqual(narration);
+    // The setup form posts the whole brand back without narration; the default stays.
+    await putBrand(jsonRequest("http://localhost:3000/api/brand", { name: "Studio" }));
+    expect((await getBrand()).narration).toEqual(narration);
+  });
+
   it("drops unknown fields instead of writing them into brand.json", async () => {
     await putBrand(
       jsonRequest("http://localhost:3000/api/brand", {
