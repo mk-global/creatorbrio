@@ -1,0 +1,21 @@
+{
+  "kind": "check-render",
+  "unit": "auto-1",
+  "fingerprint": "9b75832b1c6945dfdbbb92b053ba0f3708dcbc6a86c6c33fda47f1062f112aa1",
+  "status": "succeeded",
+  "inputs": {
+    "validator": "90b1f66db4f737d6660ab4dd9291c03ab64ceff4dd408f432ab6c33c34b1a6fb",
+    "policy": "72b0d2aa21492767d9e668d5eecc2c4141238234c7fa639c9a66d7d656d3569a",
+    "video": "7ede085b76e0e920bea0186e675f6d723bfbd97b69851fbf2543bf61957357ab",
+    "plan": "d61b923c83978e84d222c8853e0f81601b7674ed96afbe04fe75b434485f8704",
+    "profile": "59d2299b09728daeb9dda81d9ecbb6c9f4aaa14f4396ce1752bf2078290114c5"
+  },
+  "outputs": {},
+  "changeSetId": null,
+  "findings": [],
+  "proposal": null,
+  "costUsd": null,
+  "model": null,
+  "failure": null,
+  "at": "2026-12-04T08:06:08.835Z"
+}

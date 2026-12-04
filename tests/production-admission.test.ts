@@ -148,12 +148,20 @@ describe("schema versions and migrations", () => {
     expectRejected(admitFrozen(doc), "schema_version_too_new", "schemaVersion");
   });
 
-  it("migrates a version 2 document to version 3 unchanged (#281)", () => {
+  it("migrates a version 2 document through version 3 to version 4 unchanged (#281, #342)", () => {
     const v2 = { ...footageProduction(), schemaVersion: 2 };
     const result = admitFrozen(v2);
     if (!result.ok) throw new Error(JSON.stringify(result.issues));
     expect(result.migratedFrom).toBe(2);
-    expect(result.production).toEqual({ ...v2, schemaVersion: 3 });
+    expect(result.production).toEqual({ ...v2, schemaVersion: 4 });
+  });
+
+  it("migrates a version 3 document to version 4 unchanged (#342)", () => {
+    const v3 = { ...scriptProduction(), schemaVersion: 3 };
+    const result = admitFrozen(v3);
+    if (!result.ok) throw new Error(JSON.stringify(result.issues));
+    expect(result.migratedFrom).toBe(3);
+    expect(result.production).toEqual({ ...v3, schemaVersion: 4 });
   });
 
   it("migrates an older document step by step, on a copy, then admits it", () => {

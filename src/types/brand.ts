@@ -1,3 +1,5 @@
+import type { NarrationEngineName } from "./production";
+
 export interface BrandColors {
   primary: string;
   secondary: string;
@@ -16,6 +18,22 @@ export interface CustomFont {
   path: string;
 }
 
+/**
+ * The brand's default narration voice (#342, under #274): a new video's voice
+ * is a snapshot of it, taken when the production starts, so changing it never
+ * changes an existing video. Secrets never live here; the engine's key stays
+ * in the server's environment.
+ */
+export interface BrandNarration {
+  /** One of the production's narration engines, so the default can become a production's voice. */
+  engine: NarrationEngineName;
+  /** The engine's own voice identifier. */
+  voiceId: string;
+  model?: string;
+  /** Word to respelling or phonemes, applied wherever the word is narrated. */
+  pronunciations?: Record<string, string>;
+}
+
 export interface BrandConfig {
   name: string;
   colors: BrandColors;
@@ -23,6 +41,7 @@ export interface BrandConfig {
   customFonts: CustomFont[];
   logoPath: string | null;
   styleKeywords: string[];
+  narration?: BrandNarration;
   createdAt: string;
   updatedAt: string;
 }

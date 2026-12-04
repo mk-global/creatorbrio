@@ -20,9 +20,11 @@ import type { ResearchDossier } from "./research";
 
 /**
  * Version 3 (#281) adds the optional automatic-advance records (`stageAdvance`,
- * `Scene.advance`); version 2 documents migrate unchanged.
+ * `Scene.advance`); version 4 (#342) adds claim evidence and verification,
+ * script chapters and the narration engine of the voice. Older documents
+ * migrate unchanged.
  */
-export const PRODUCTION_SCHEMA_VERSION = 3 as const;
+export const PRODUCTION_SCHEMA_VERSION = 4 as const;
 
 export const WORKFLOWS = ["footage", "script", "hybrid"] as const;
 export type Workflow = (typeof WORKFLOWS)[number];
@@ -177,8 +179,8 @@ export interface ProductionBrief {
 
 // The research dossier's types are shared with carousel research (#252) and
 // live in ./research; they are re-exported here unchanged.
-export { CLAIM_STATUSES, SOURCE_KINDS, SOURCE_RELIABILITY } from "./research";
-export type { Claim, ResearchDossier, ResearchSource } from "./research";
+export { CLAIM_STATUSES, CLAIM_VERDICTS, SOURCE_KINDS, SOURCE_RELIABILITY } from "./research";
+export type { Claim, ClaimEvidence, ClaimVerdict, ClaimVerification, ResearchDossier, ResearchSource } from "./research";
 
 // ---------------------------------------------------------------------------
 // Script
@@ -194,7 +196,21 @@ export interface Script {
   hookOptions: HookOption[];
   selectedHookId: string | null;
   sections: ScriptSection[];
+  /**
+   * The script's chapters, in order (#342). Absent for a script that has none.
+   * Admission enforces that every chapter names at least one section, that
+   * each section is known and belongs to at most one chapter, and that the
+   * sections are listed in the script's order. A section may belong to no
+   * chapter, and a chapter's sections need not be adjacent.
+   */
+  chapters?: ScriptChapter[];
   status: "draft" | "approved";
+}
+
+export interface ScriptChapter {
+  id: string;
+  title: string;
+  sectionIds: string[];
 }
 
 export interface HookOption {
@@ -243,10 +259,19 @@ export interface NarrationDirection {
   pronunciations?: Record<string, string>;
 }
 
+/** The narration engines a voice can name (#342): the hosted ElevenLabs API, or a local engine the person runs. */
+export const NARRATION_ENGINES = ["elevenlabs", "local"] as const;
+export type NarrationEngineName = (typeof NARRATION_ENGINES)[number];
+
 export interface VoiceSettings {
+  /** The engine's own voice identifier. */
   voiceId: string;
   defaultDirection: NarrationDirection;
   lexiconId: string | null;
+  /** Which engine speaks with this voice (#342); absent on voices set before narration existed. */
+  engine?: NarrationEngineName;
+  /** The engine's model, when it has several. */
+  model?: string;
 }
 
 /**

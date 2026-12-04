@@ -419,4 +419,11 @@ describe("fingerprints", () => {
     expect(digest(productionSlice(restamped))).toBe(digest(productionSlice(production)));
     expect(digest(productionSlice({ ...production, name: "Rest" }))).not.toBe(digest(productionSlice(production)));
   });
+
+  it("do not tell a document from the same content under another schema version (#342)", () => {
+    // A history hold recorded against a schema 3 document is compared with the same content once it is read as schema 4.
+    const production = { schemaVersion: 3, revision: 3, createdAt: AT, updatedAt: AT, name: "Sleep", brief: { updatedAt: AT }, storyboard: null, timeline: { tracks: [] } } as unknown as Production;
+    expect(digest(productionSlice({ ...production, schemaVersion: 4 }))).toBe(digest(productionSlice(production)));
+    expect(digest(productionSlice({ ...production, schemaVersion: 4, name: "Rest" }))).not.toBe(digest(productionSlice(production)));
+  });
 });

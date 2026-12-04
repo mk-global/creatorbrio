@@ -1,0 +1,21 @@
+{
+  "kind": "render",
+  "unit": "auto-1",
+  "fingerprint": "dbd7704b71b62a3c81710e65c65c21ca88d492e64d505d86d57e4163874c0e5a",
+  "status": "succeeded",
+  "inputs": {
+    "plan": "60282bb09a914846d9376c2ad1621d43d76eb3ea94b4c988fe7c50cda090af7f",
+    "profile": "59d2299b09728daeb9dda81d9ecbb6c9f4aaa14f4396ce1752bf2078290114c5"
+  },
+  "outputs": {
+    "renderId": "render-0mx8p91ft-ed3253e8",
+    "video": "6bc14bdc4517a7a682c6910de2e2946eb8e1ecd04090728fef6d092a7ceb62c5"
+  },
+  "changeSetId": null,
+  "findings": [],
+  "proposal": null,
+  "costUsd": null,
+  "model": null,
+  "failure": null,
+  "at": "2026-12-04T08:06:08.830Z"
+}

@@ -1,5 +1,9 @@
 import type { AspectRatio, Carousel, Slide } from "@/types/carousel";
-import type { BrandColors, BrandConfig, BrandFonts } from "@/types/brand";
+import type { BrandColors, BrandConfig, BrandFonts, BrandNarration } from "@/types/brand";
+import { LIMITS } from "@/lib/video/production/limits";
+import { ID_PATTERN } from "@/lib/video/production/primitives";
+import { isSafePronunciationText, NARRATION_MODEL_PATTERN } from "@/lib/video/production/shape-narration";
+import { NARRATION_ENGINES } from "@/types/production";
 
 /**
  * Field selection for the update endpoints.
@@ -90,8 +94,11 @@ export function pickSlideUpdate(body: unknown): SlideUpdate {
 
 /** Fields `PUT /api/brand` may change. Timestamps stay server-owned. */
 export type BrandUpdate = Partial<
-  Omit<BrandConfig, "createdAt" | "updatedAt">
->;
+  Omit<BrandConfig, "createdAt" | "updatedAt" | "narration">
+> & {
+  /** Set only through `pickBrandNarration`: a new narration default, or null to remove it. */
+  narration?: BrandNarration | null;
+};
 
 const BRAND_COLOR_KEYS: (keyof BrandColors)[] = [
   "primary",
@@ -153,4 +160,47 @@ export function pickBrandUpdate(body: unknown): BrandUpdate {
   }
 
   return update;
+}
+
+export const BRAND_PRONUNCIATIONS_MAX = LIMITS.count.pronunciations;
+
+/**
+ * The brand's narration default from a request body (#342): absent when the
+ * body does not mention it, null to remove it, or a validated value. Unlike
+ * the other brand fields, a malformed one is refused with a reason rather
+ * than dropped, because a voice that silently did not save would only show
+ * as a wrong voice much later.
+ */
+export function pickBrandNarration(body: unknown): { ok: true; narration?: BrandNarration | null } | { ok: false; error: string } {
+  const input = asRecord(body);
+  if (!("narration" in input) || input.narration === undefined) return { ok: true };
+  if (input.narration === null) return { ok: true, narration: null };
+  const n = asRecord(input.narration);
+  const keys = Object.keys(n);
+  if (typeof input.narration !== "object" || Array.isArray(input.narration) || keys.some((k) => !["engine", "voiceId", "model", "pronunciations"].includes(k))) {
+    return { ok: false, error: "narration must be { engine, voiceId, model?, pronunciations? }" };
+  }
+  // One of the production's own engines.
+  const engine = NARRATION_ENGINES.find((e) => e === n.engine);
+  if (!engine) return { ok: false, error: `narration.engine must be ${NARRATION_ENGINES.join(" or ")}` };
+  // The production's own rules, so a brand default can always become a production's voice.
+  if (typeof n.voiceId !== "string" || !ID_PATTERN.test(n.voiceId)) return { ok: false, error: "narration.voiceId must be a voice identifier of letters, digits, '-' or '_' (at most 64 characters)" };
+  const narration: BrandNarration = { engine, voiceId: n.voiceId };
+  if (n.model !== undefined) {
+    if (typeof n.model !== "string" || !NARRATION_MODEL_PATTERN.test(n.model)) return { ok: false, error: "narration.model must be a model name of letters, digits, '.', '-' or '_' (at most 64 characters)" };
+    narration.model = n.model;
+  }
+  if (n.pronunciations !== undefined) {
+    const p = n.pronunciations;
+    if (p === null || typeof p !== "object" || Array.isArray(p)) return { ok: false, error: "narration.pronunciations must map words to how they are said" };
+    const entries = Object.entries(p as Record<string, unknown>);
+    if (entries.length > BRAND_PRONUNCIATIONS_MAX) return { ok: false, error: `narration.pronunciations has at most ${BRAND_PRONUNCIATIONS_MAX} words` };
+    for (const [word, said] of entries) {
+      if (!isSafePronunciationText(word, LIMITS.text.short) || !isSafePronunciationText(said, LIMITS.text.pronunciation)) {
+        return { ok: false, error: `narration.pronunciations: each needs a word of at most ${LIMITS.text.short} characters and how it is said in at most ${LIMITS.text.pronunciation}, on one line, without control, zero-width or text-direction characters` };
+      }
+    }
+    if (entries.length > 0) narration.pronunciations = Object.fromEntries(entries) as Record<string, string>;
+  }
+  return { ok: true, narration };
 }
