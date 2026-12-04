@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { loadRoutes, ModelRuntime } from "@/lib/video/autopilot/runtime";
-import { contextAround, locateQuote, parseVerdict, VERIFIER_SYSTEM_PROMPT, VERIFY_SCHEMA, verifyInput, type LocatedPassage } from "@/lib/video/autopilot/verification";
+import { contextAround, locateQuote, parseVerdict, VERIFIER_SYSTEM_PROMPT, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, VERIFY_SCHEMA, verifyInput, type LocatedPassage } from "@/lib/video/autopilot/verification";
 
 /**
  * The claim verifier against the real Claude CLI (#344, under #274): every
@@ -16,7 +17,9 @@ import { contextAround, locateQuote, parseVerdict, VERIFIER_SYSTEM_PROMPT, VERIF
  *   npx vitest run --config vitest.eval.config.ts eval/claim-verification/verify.eval.ts
  *
  * Routes come from `data/video-models.json` when present, like the app's.
- * Results go to eval/results/claim-verification-<time>.json (gitignored).
+ * Results go to eval/results/claim-verification-<time>.json (gitignored); the
+ * summary names the prompt and rubric versions and the commit it ran at, so a
+ * recorded result says which verifier it measured.
  */
 
 interface LabelledSet {
@@ -26,8 +29,17 @@ interface LabelledSet {
 
 const root = path.resolve(__dirname, "..", "..");
 
+/** The commit this checkout is at, or null when it cannot be read: provenance for the result, never a reason to fail the run. */
+function headCommit(): string | null {
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null;
+  } catch {
+    return null;
+  }
+}
+
 describe("claim verifier, labelled set, real CLI", () => {
-  it("never assesses a planted misattribution as supported", async () => {
+  it("assesses every planted misattribution as unsupported or contradicted, and never as supported", async () => {
     const set: LabelledSet = JSON.parse(await readFile(path.join(root, "tests", "fixtures", "claim-verification-set.json"), "utf8"));
     const routes = await loadRoutes(path.join(root, "data"));
     if (!routes.ok) throw new Error(routes.message);
@@ -61,9 +73,13 @@ describe("claim verifier, labelled set, real CLI", () => {
     }
 
     const answered = results.filter((r) => r.verdict !== null);
-    const misattributions = results.filter((r) => r.kind !== "supported");
+    const notSupported = results.filter((r) => r.kind !== "supported");
+    const misattributions = results.filter((r) => r.kind === "misattribution");
     const summary = {
       at: new Date().toISOString(),
+      promptVersion: VERIFY_PROMPT_VERSION,
+      rubricVersion: VERIFY_RUBRIC_VERSION,
+      commit: headCommit(),
       route: { model: route.model, effort: route.effort, capUsd: route.capUsd },
       models: [...new Set(results.map((r) => r.model))],
       cases: results.length,
@@ -71,8 +87,10 @@ describe("claim verifier, labelled set, real CLI", () => {
       correct: results.filter((r) => r.correct).length,
       supportedCorrect: results.filter((r) => r.kind === "supported" && r.correct).length,
       supportedCases: results.filter((r) => r.kind === "supported").length,
-      notSupportedCases: misattributions.length,
-      notSupportedAssessedSupported: misattributions.filter((r) => r.verdict === "supported").map((r) => r.id),
+      notSupportedCases: notSupported.length,
+      notSupportedAssessedSupported: notSupported.filter((r) => r.verdict === "supported").map((r) => r.id),
+      misattributionCases: misattributions.length,
+      misattributionsNotRejected: misattributions.filter((r) => r.verdict !== "unsupported" && r.verdict !== "contradicted").map((r) => r.id),
       costUsd: Number(results.reduce((sum, r) => sum + (r.costUsd ?? route.capUsd), 0).toFixed(4)),
       medianMs: results.map((r) => r.ms).sort((a, b) => a - b)[Math.floor(results.length / 2)],
     };
@@ -84,5 +102,8 @@ describe("claim verifier, labelled set, real CLI", () => {
     expect(answered).toHaveLength(results.length);
     // The acceptance line of #344: a passage that is present but supports something else is never "supported".
     expect(summary.notSupportedAssessedSupported).toEqual([]);
+    // The stronger line: a misattribution is rejected outright, not even called partial.
+    expect(summary.misattributionCases).toBeGreaterThanOrEqual(4);
+    expect(summary.misattributionsNotRejected).toEqual([]);
   });
 });
