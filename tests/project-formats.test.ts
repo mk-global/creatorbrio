@@ -260,7 +260,9 @@ describe("planning a Reel cover", () => {
 describe("the app status", () => {
   it("reports Claude Code, image generation and the Design Agent profile without paths, URLs or secrets", async () => {
     const body = await (await statusRoute()).json();
-    expect(Object.keys(body).sort()).toEqual(["claude", "designAgent", "imageGeneration", "research"]);
+    expect(Object.keys(body).sort()).toEqual(["claude", "designAgent", "imageGeneration", "research", "server"]);
+    // Whether the server must be restarted after a Node.js upgrade (#309): one boolean, never a path or a version.
+    expect(body.server).toEqual({ restartRequired: false });
     // Topic research reports whether a Brave key is set (#252) and which web search it tries first (#256):
     // Claude's own whenever Claude Code is found, so a missing Brave key is not missing setup.
     expect(body.research).toEqual({ search: { configured: false, provider: body.claude.available ? "claude" : null } });

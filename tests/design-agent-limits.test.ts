@@ -38,6 +38,9 @@ vi.mock("@/lib/claude-path", () => ({
   isClaudeAvailable: () => true,
   getClaudePath: () => claudePath,
 }));
+// Whether the server's Node.js binary was removed (#309); false unless a test says otherwise.
+let restartRequired = false;
+vi.mock("@/lib/server-runtime", () => ({ serverRestartRequired: () => restartRequired }));
 vi.mock("@/lib/export-slides", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/export-slides")>()),
   exportAllSlides: vi.fn(),
@@ -181,6 +184,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  restartRequired = false;
   director.restore();
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -822,6 +826,49 @@ describe("an unfinished design and its continuation (#127)", () => {
     const events = await readEvents(res);
     return { carousel, events };
   }
+
+  it("refuses Continue while the server must be restarted, starting nothing and keeping the offer (#309)", async () => {
+    process.env[DESIGN_AGENT_BUDGET_ENV] = "1";
+    const { carousel } = await interruptedRun(4, { after: [BUDGET_RESULT], exit: 1 });
+    const before = await statusOf(carousel.id);
+    const savedBefore = await slidesOf(carousel.id);
+    expect(before.continuation).toMatchObject({ saved: 4, expected: 8 });
+    const runsBefore = (await invocations()).length;
+    const plansBefore = director.requests.length;
+
+    restartRequired = true;
+    const events = await readEvents(
+      await postChat({ message: "Continue the unfinished design", carouselId: carousel.id, continueRunId: before.continuation!.runId })
+    );
+    expect(events).toEqual([
+      { type: "error", code: "restart_required", message: CHAT_ERROR_MESSAGES.restart_required },
+      { type: "done", sessionId: null },
+    ]);
+    expect(CHAT_ERROR_MESSAGES.restart_required).toMatch(/Node\.js was updated.*must be restarted.*Nothing was changed/);
+    // Nothing planned, nothing started, nothing changed, and Continue is still offered for after the restart.
+    expect((await invocations()).length).toBe(runsBefore);
+    expect(director.requests.length).toBe(plansBefore);
+    expect(await slidesOf(carousel.id)).toEqual(savedBefore);
+    expect(await statusOf(carousel.id)).toEqual(before);
+    expect(isGenerating(carousel.id)).toBe(false);
+    expect(console.warn).toHaveBeenCalledWith(
+      "[chat] design run refused before it started",
+      expect.objectContaining({ carouselId: carousel.id, failureCategory: "restart_required" })
+    );
+  });
+
+  it("refuses a new design while the server must be restarted, before anything is planned (#309)", async () => {
+    await play({ before: [text("Designing")], after: [success(0.5)] });
+    const carousel = await createCarousel("Restart first", "4:5");
+    restartRequired = true;
+    const events = await readEvents(await postChat({ message: "Make 3 slides", carouselId: carousel.id }));
+    expect(events.map((e) => e.type)).toEqual(["error", "done"]);
+    expect(events[0]).toMatchObject({ code: "restart_required" });
+    expect(await invocations()).toEqual([]);
+    expect(director.requests).toHaveLength(0);
+    expect(await slidesOf(carousel.id)).toEqual([]);
+    expect(await statusOf(carousel.id)).toEqual({ generating: false, interrupted: null, continuation: null });
+  });
 
   it("keeps 4 of 8 saved slides exactly as saved, marks the run incomplete and offers Continue", async () => {
     process.env[DESIGN_AGENT_BUDGET_ENV] = "1";

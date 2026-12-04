@@ -25,6 +25,8 @@ export type ChatErrorCode =
   | "inactivity_setting_invalid"
   | "profile_setting_invalid"
   | "agent_unavailable"
+  /** The Node.js binary the server runs from was removed, so the server must be restarted first (#309). */
+  | "restart_required"
   | "session_not_found"
   | "run_failed";
 
@@ -105,6 +107,8 @@ export const CHAT_ERROR_MESSAGES: Record<ChatErrorCode, string> = {
     "The design agent's profile, CREATORBRIO_DESIGN_AGENT_PROFILE, is neither legacy nor contained. Nothing was changed; correct or remove it in .env.local, restart CreatorBrio and send your message again.",
   agent_unavailable:
     "The contained design agent cannot run on this computer. Nothing was changed; see Settings for what it needs.",
+  restart_required:
+    "Node.js was updated on this computer while CreatorBrio was running, so CreatorBrio must be restarted before it can design again. Nothing was changed; stop CreatorBrio, start it again, then send your message again or select Continue.",
   session_not_found:
     "The previous conversation could not be resumed, so it has been reset. Send your message again, or select Continue, to carry on in a new conversation.",
   run_failed: "Something went wrong before the design started. Nothing was changed; send your message again.",

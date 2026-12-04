@@ -1,5 +1,5 @@
 ---
-description: Diagnose CreatorBrio setup problems (Node, Claude CLI, deps, data, port).
+description: Diagnose CreatorBrio setup problems (Node, Claude CLI, deps, data, port, and whether the running server must be restarted).
 allowed-tools: Bash(node *)
 ---
 
@@ -11,5 +11,6 @@ If any check above shows ✗ or a warning, suggest the most likely fix in one li
 - Dependencies missing → run `/start` (or `npm install`)
 - Data files missing → run `/start` (or `npm run setup`)
 - Port 3000 in use → run `/stop` if it's a leftover dev server, or use `/start 3001` to pick another port
+- Running server needs a restart (Node.js was updated while it ran) → run the `/stop` and `/start` commands the warning names; projects are kept
 
 If everything is ✓, just say "All checks passed."
