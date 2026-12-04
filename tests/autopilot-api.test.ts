@@ -14,7 +14,7 @@ import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { restartApi } from "./helpers/api-contexts";
-import { FAKE_CLAUDE, OUTLINE } from "./helpers/autopilot-fixtures";
+import { FAKE_CLAUDE, OUTLINE, resetCalls } from "./helpers/autopilot-fixtures";
 import { registerFixtureMedia } from "./helpers/media-fixtures";
 import { fakePipeline } from "./helpers/render-fixtures";
 
@@ -94,7 +94,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await restartApi();
   await rm(path.join(workdir, "data", "video"), { recursive: true, force: true });
-  await rm(path.join(fakeDir, "calls"), { force: true });
+  await resetCalls(fakeDir);
   await writeFile(path.join(fakeDir, "scenario"), "ok");
   await registerFixtureMedia(path.join(workdir, "data"));
   // The render runner is the test fake, so no FFmpeg or Chromium is needed.

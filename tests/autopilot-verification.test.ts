@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
 import path from "node:path";
 
 // Claim verification (#344, under #274): each claim is assessed in its own
@@ -268,6 +269,21 @@ describe("verification in a narrated run", () => {
     const { report } = await pass();
     expect(claimByText(await doc(), "My grandfather").verification).toBeUndefined();
     expect(verifySteps(report).map((s) => s.unit)).not.toContain("claim-mine");
+  });
+});
+
+describe("the stand-in CLI", () => {
+  it("numbers calls made at once without sharing a number, and counts them all", { timeout: 60_000 }, async () => {
+    const launched = Array.from({ length: 12 }, (_, i) => {
+      const child = spawn(process.execPath, [ws.claudePath, "--system-prompt", "You are the fact verifier"], { env: { ...process.env, FAKE_CLAUDE_DIR: ws.fakeDir }, stdio: ["pipe", "ignore", "ignore"] });
+      child.stdin.end(`input ${i}`);
+      return new Promise<void>((resolve, reject) => child.on("error", reject).on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`exit ${code}`)))));
+    });
+    await Promise.all(launched);
+    const inputs = await Promise.all((await readdir(ws.fakeDir)).filter((n) => /^stdin-verifier-\d+$/.test(n)).map((n) => readFile(path.join(ws.fakeDir, n), "utf8")));
+    // Every call kept its own input, and the count says how many there were.
+    expect(inputs.sort()).toEqual(Array.from({ length: 12 }, (_, i) => `input ${i}`).sort());
+    expect(await ws.modelCalls()).toBe(12);
   });
 });
 

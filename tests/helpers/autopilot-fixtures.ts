@@ -43,8 +43,26 @@ export const FAKE_CLAUDE = `#!/usr/bin/env node
 const fs = require("node:fs");
 const path = require("node:path");
 const dir = process.env.FAKE_CLAUDE_DIR;
-const n = (fs.existsSync(path.join(dir, "calls")) ? Number(fs.readFileSync(path.join(dir, "calls"), "utf8")) : 0) + 1;
-fs.writeFileSync(path.join(dir, "calls"), String(n));
+// Calls run at once (the verifier's do), so a call's number is claimed atomically: creating its marker with the
+// exclusive flag either gives this process the number or fails because another holds it. "calls" is then the count
+// of markers, rewritten until a re-count agrees, so whichever writer finishes last still leaves the right count.
+const marks = path.join(dir, "calls.d");
+fs.mkdirSync(marks, { recursive: true });
+let n = 1;
+for (;; n++) {
+  try {
+    fs.closeSync(fs.openSync(path.join(marks, String(n)), "wx"));
+    break;
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+  }
+}
+for (let written = -1, now = fs.readdirSync(marks).length; now !== written; now = fs.readdirSync(marks).length) {
+  const temporary = path.join(dir, "calls." + process.pid);
+  fs.writeFileSync(temporary, String(now));
+  fs.renameSync(temporary, path.join(dir, "calls"));
+  written = now;
+}
 fs.writeFileSync(path.join(dir, "argv.json"), JSON.stringify(process.argv.slice(2)));
 fs.writeFileSync(path.join(dir, "env.json"), JSON.stringify(Object.keys(process.env).filter((k) => /^(ANTHROPIC_|CLAUDE_CODE_EFFORT|MAX_THINKING)/.test(k))));
 let input = "";
@@ -67,6 +85,9 @@ process.stdin.on("end", () => {
   else if (scenario === "garbage") process.stdout.write("not json");
 });
 `;
+
+/** Forgets the stand-in's calls, as a fresh folder would: the count and the numbers already claimed. */
+export const resetCalls = (fakeDir: string) => Promise.all([rm(path.join(fakeDir, "calls"), { force: true }), rm(path.join(fakeDir, "calls.d"), { recursive: true, force: true })]);
 
 export type Scenario = "ok" | "slow" | "hang" | "garbage";
 
