@@ -319,6 +319,47 @@ describe("a created document carries nothing only automatic production records (
   });
 });
 
+describe("a created document's pronunciations are held to the entry rule (#342)", () => {
+  /** The script fixture with these pronunciations in its voice, a line's delivery and a scene's voice direction. */
+  function withPronunciations(pronunciations: Record<string, string>): Production {
+    const doc: Production = JSON.parse(JSON.stringify(scriptProduction()));
+    doc.voice = { ...doc.voice!, defaultDirection: { ...doc.voice!.defaultDirection, pronunciations } };
+    doc.script!.sections[0].lines[0].delivery = { rate: 0.9, pronunciations };
+    doc.storyboard!.scenes[0].audio.voiceDirection = { rate: 0.85, pronunciations };
+    return doc;
+  }
+
+  const notStored = async () => expect((await read("prod-script")).body.error.code).toBe("not_found");
+  const PATHS = ["voice.defaultDirection.pronunciations", "script.sections[0].lines[0].delivery.pronunciations", "storyboard.scenes[0].audio.voiceDirection.pronunciations"];
+
+  it("refuses a control, invisible or text-direction character, by path, and writes nothing", async () => {
+    // Admission alone accepts these, as it does for every stored document: only the route's entry rule refuses them.
+    for (const ch of ["\t", "\n", "\u202e", "\u200b", "\u2028", "\ufeff"]) {
+      const doc = withPronunciations({ [`Lov${ch}ell`]: "LUV-ul" });
+      expect(admitProduction(doc).ok, `U+${ch.charCodeAt(0).toString(16)}`).toBe(true);
+      const res = await human("collection", { body: { production: doc } });
+      expect([res.status, res.body.error.code, res.body.error.stage], `U+${ch.charCodeAt(0).toString(16)}`).toEqual([422, "rejected", "admission"]);
+      expect(res.body.error.issues.map((i: { path: string; code: string }) => [i.path, i.code])).toEqual(PATHS.map((path) => [path, "invalid_value"]));
+      await notStored();
+    }
+    // A respelling is held to it too.
+    const respelling = await human("collection", { body: { production: withPronunciations({ Lovell: "LUV\nul" }) } });
+    expect([respelling.status, respelling.body.error.code]).toEqual([422, "rejected"]);
+    await notStored();
+  });
+
+  it("reports an automatic record and a pronunciation together, and creates a document with the joiners and a soft hyphen", async () => {
+    const both = { ...withPronunciations({ "Lov\tell": "LUV-ul" }), stageAdvance: { policy: "autopilot.realize@1", runId: "svc-1", at: "2026-12-04T10:00:00.000Z", evidence: [] } };
+    const res = await human("collection", { body: { production: both } });
+    expect(res.body.error.issues.map((i: { path: string; code: string }) => [i.path, i.code])).toEqual([["stageAdvance", "forbidden"], ...PATHS.map((path) => [path, "invalid_value"])]);
+    await notStored();
+
+    const joiners = { "Lov\u200cell": "LUV\u200dul", "soft\u00adhyphen": "SOFT-hy-fen" };
+    expect((await human("collection", { body: { production: withPronunciations(joiners) } })).status).toBe(201);
+    expect((await read("prod-script")).body.production.voice.defaultDirection.pronunciations).toEqual(joiners);
+  });
+});
+
 describe("undo, redo and named versions need a confirmed generation", () => {
   beforeEach(async () => void (await create(hybridProduction())));
   const hx = id("prod-hybrid");

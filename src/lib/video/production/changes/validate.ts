@@ -26,6 +26,7 @@ import {
   type Rec,
 } from "../primitives";
 import { LIMITS } from "../limits";
+import { checkAudioEntry, checkLineEntry, checkNarrationDirectionEntry, checkSectionEntry, checkVoiceEntry } from "../shape-narration";
 import { ADVANCE_POLICY_PATTERN, MAX_ADVANCE_EVIDENCE } from "../shape-storyboard";
 import { pattern } from "../primitives";
 import { checkTarget, MAX_SCOPE_TARGETS } from "./targets";
@@ -108,6 +109,38 @@ export const SCENE_PATCH_FIELDS = [
 
 const SCENE_OWNED = ["provenance", "status", "approvals", "comments", "realization", "advance"];
 
+/**
+ * The operations that bring a narration direction in (a voice, a script line's
+ * delivery, a scene's voice direction) hold its pronunciations to the entry
+ * rule (#342). Admission of the result keeps the looser stored rule, so a
+ * document written before it, and any edit that leaves its pronunciations
+ * alone, still goes through.
+ */
+const voiceC: Check = (i, v, p) => {
+  objectOrNull(i, v, p);
+  checkVoiceEntry(i, v, p);
+};
+const deliveryC: Check = (i, v, p) => {
+  objectOrNull(i, v, p);
+  checkNarrationDirectionEntry(i, v, p);
+};
+const sectionC: Check = (i, v, p) => {
+  objectC(i, v, p);
+  checkSectionEntry(i, v, p);
+};
+const lineC: Check = (i, v, p) => {
+  objectC(i, v, p);
+  checkLineEntry(i, v, p);
+};
+const newSceneC: Check = (i, v, p) => {
+  entity(SCENE_OWNED)(i, v, p);
+  if (isPlainObject(v)) checkAudioEntry(i, v.audio, at(p, "audio"));
+};
+const scenePatchC: Check = (i, v, p) => {
+  patch(SCENE_PATCH_FIELDS)(i, v, p);
+  if (isPlainObject(v)) checkAudioEntry(i, v.audio, at(p, "audio"));
+};
+
 /** Parameters of every operation: required and optional fields with their checks. */
 const OPS: Record<OpName, { required: Record<string, Check>; optional?: Record<string, Check> }> = {
   renameProduction: { required: { name: textC(LIMITS.text.name) } },
@@ -116,7 +149,7 @@ const OPS: Record<OpName, { required: Record<string, Check>; optional?: Record<s
   addMedia: { required: { media: objectC } },
   relabelMedia: { required: { mediaId: mediaIdC, label: textC(LIMITS.text.label) } },
   removeMedia: { required: { mediaId: mediaIdC } },
-  setVoice: { required: { voice: objectOrNull } },
+  setVoice: { required: { voice: voiceC } },
   addSource: { required: { source: objectC } },
   // A claim's verification is the engine's to keep or clear, and only setClaimVerification records one.
   upsertClaim: { required: { claim: entity(["verification"]) } },
@@ -124,18 +157,18 @@ const OPS: Record<OpName, { required: Record<string, Check>; optional?: Record<s
   initScript: { required: { origin: enumC(["written", "generated", "transcribed"]) } },
   setHookOptions: { required: { options: arrayC } },
   selectHook: { required: { hookId: idOrNull } },
-  addScriptSection: { required: { section: objectC, afterSectionId: idOrNull } },
-  insertScriptLine: { required: { sectionId: idC, afterLineId: idOrNull, line: objectC } },
+  addScriptSection: { required: { section: sectionC, afterSectionId: idOrNull } },
+  insertScriptLine: { required: { sectionId: idC, afterLineId: idOrNull, line: lineC } },
   editScriptLine: {
     required: { lineId: idC },
-    optional: { text: textC(LIMITS.text.line), claimIds: idList, delivery: objectOrNull, estimatedMs: (i, v, p) => void (v === null || int(i, v, p, 1, MAX)) },
+    optional: { text: textC(LIMITS.text.line), claimIds: idList, delivery: deliveryC, estimatedMs: (i, v, p) => void (v === null || int(i, v, p, 1, MAX)) },
   },
   removeScriptLine: { required: { lineId: idC } },
   setScriptStatus: { required: { status: enumC(["draft", "approved"]) } },
   setScriptChapters: { required: { chapters: arrayC } },
   initStoryboard: { required: { storyboardId: idC } },
-  addScene: { required: { scene: entity(SCENE_OWNED), afterSceneId: idOrNull } },
-  editScene: { required: { sceneId: idC, patch: patch(SCENE_PATCH_FIELDS) } },
+  addScene: { required: { scene: newSceneC, afterSceneId: idOrNull } },
+  editScene: { required: { sceneId: idC, patch: scenePatchC } },
   removeScene: { required: { sceneId: idC } },
   reorderScenes: { required: { sceneIds: idList } },
   setSceneStatus: { required: { sceneId: idC, status: enumC(SCENE_STATUSES) }, optional: { advance: advanceC } },

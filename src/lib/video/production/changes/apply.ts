@@ -11,6 +11,7 @@
 import type {
   AudioClip,
   AutomaticAdvance,
+  Claim,
   Clip,
   Keyframe,
   Production,
@@ -213,7 +214,7 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
     case "upsertClaim": {
       const research = doc.research ?? fail("not_found", path, "this production has no research dossier yet");
       const index = research.claims.findIndex((c) => c.id === op.claim.id);
-      const next = copy(op.claim);
+      const next: Claim = copy(op.claim);
       if (index >= 0) {
         // A verification describes the content it judged: it stays only while that content is unchanged (#342).
         const kept = research.claims[index].verification;

@@ -3,6 +3,7 @@ import type { BrandColors, BrandConfig, BrandFonts, BrandNarration } from "@/typ
 import { LIMITS } from "@/lib/video/production/limits";
 import { ID_PATTERN } from "@/lib/video/production/primitives";
 import { isSafePronunciationText, NARRATION_MODEL_PATTERN } from "@/lib/video/production/shape-narration";
+import { NARRATION_ENGINES } from "@/types/production";
 
 /**
  * Field selection for the update endpoints.
@@ -179,10 +180,12 @@ export function pickBrandNarration(body: unknown): { ok: true; narration?: Brand
   if (typeof input.narration !== "object" || Array.isArray(input.narration) || keys.some((k) => !["engine", "voiceId", "model", "pronunciations"].includes(k))) {
     return { ok: false, error: "narration must be { engine, voiceId, model?, pronunciations? }" };
   }
-  if (n.engine !== "elevenlabs" && n.engine !== "local") return { ok: false, error: "narration.engine must be elevenlabs or local" };
+  // One of the production's own engines.
+  const engine = NARRATION_ENGINES.find((e) => e === n.engine);
+  if (!engine) return { ok: false, error: `narration.engine must be ${NARRATION_ENGINES.join(" or ")}` };
   // The production's own rules, so a brand default can always become a production's voice.
   if (typeof n.voiceId !== "string" || !ID_PATTERN.test(n.voiceId)) return { ok: false, error: "narration.voiceId must be a voice identifier of letters, digits, '-' or '_' (at most 64 characters)" };
-  const narration: BrandNarration = { engine: n.engine, voiceId: n.voiceId };
+  const narration: BrandNarration = { engine, voiceId: n.voiceId };
   if (n.model !== undefined) {
     if (typeof n.model !== "string" || !NARRATION_MODEL_PATTERN.test(n.model)) return { ok: false, error: "narration.model must be a model name of letters, digits, '.', '-' or '_' (at most 64 characters)" };
     narration.model = n.model;
@@ -194,7 +197,7 @@ export function pickBrandNarration(body: unknown): { ok: true; narration?: Brand
     if (entries.length > BRAND_PRONUNCIATIONS_MAX) return { ok: false, error: `narration.pronunciations has at most ${BRAND_PRONUNCIATIONS_MAX} words` };
     for (const [word, said] of entries) {
       if (!isSafePronunciationText(word, LIMITS.text.short) || !isSafePronunciationText(said, LIMITS.text.pronunciation)) {
-        return { ok: false, error: `narration.pronunciations: each needs a word of at most ${LIMITS.text.short} characters and how it is said in at most ${LIMITS.text.pronunciation}, on one line` };
+        return { ok: false, error: `narration.pronunciations: each needs a word of at most ${LIMITS.text.short} characters and how it is said in at most ${LIMITS.text.pronunciation}, on one line, without control, zero-width or text-direction characters` };
       }
     }
     if (entries.length > 0) narration.pronunciations = Object.fromEntries(entries) as Record<string, string>;

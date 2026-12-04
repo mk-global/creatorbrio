@@ -6,22 +6,33 @@
 
 import { LIMITS } from "./limits";
 import { NARRATION_ENGINES } from "@/types/production";
-import { array, at, has, id, int, isPlainObject, num, oneOf, pattern, shape, type Issues } from "./primitives";
+import { array, at, has, id, int, isPlainObject, Issues, num, oneOf, pattern, shape, text, type AdmissionIssue } from "./primitives";
 
 /** A narration model name, such as eleven_multilingual_v2 or kokoro. */
 export const NARRATION_MODEL_PATTERN = new RegExp(`^[A-Za-z0-9][A-Za-z0-9._-]{0,${LIMITS.text.model - 1}}$`);
 
-/** Control, format (zero-width, bidirectional), line and paragraph separator characters: none belongs in a word or its respelling (#342). */
-const PRONUNCIATION_UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+/**
+ * The characters a new pronunciation word or respelling may not hold (#342):
+ * every control character (C0 including tab and newline, DEL and C1 including
+ * NEL), the zero-width space and no-break mark (U+200B, U+FEFF), the
+ * bidirectional marks and overrides (U+061C, U+200E, U+200F, U+202A-U+202E,
+ * U+2066-U+2069) and the line and paragraph separators (U+2028, U+2029).
+ * Each hides or reorders what a person reads in a lexicon or changes where a
+ * line ends. Zero-width non-joiner and joiner (U+200C, U+200D) and the soft
+ * hyphen (U+00AD) are not here: Persian and the Indic scripts spell words with
+ * them, and emoji sequences are joined by them.
+ */
+const PRONUNCIATION_REFUSED = /[\p{Cc}\u061c\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/u;
 
 /**
- * A pronunciation's word or respelling: non-empty text of at most `max`
- * characters on one line, with no control or invisible formatting character.
- * One rule for the production and for a brand's narration default, which is
- * copied into a production's voice.
+ * A pronunciation's word or respelling as it enters: non-empty text of at
+ * most `max` characters, none of them in `PRONUNCIATION_REFUSED`. Used where a
+ * value comes in (a brand's narration default, an operation, a created
+ * document), never when a stored document is read: admission keeps the
+ * looser rule below, so a document written before this rule stays readable.
  */
 export function isSafePronunciationText(value: unknown, max: number): value is string {
-  return typeof value === "string" && value.trim().length > 0 && value.length <= max && !PRONUNCIATION_UNSAFE.test(value);
+  return typeof value === "string" && value.trim().length > 0 && value.length <= max && !PRONUNCIATION_REFUSED.test(value);
 }
 
 const T = LIMITS.text;
@@ -57,12 +68,8 @@ export function checkNarrationDirection(issues: Issues, value: unknown, path: st
         issues.add(at(path, "pronunciations"), "limit_exceeded", `at most ${C.pronunciations} entries are allowed`);
       }
       for (const [word, said] of entries.slice(0, C.pronunciations)) {
-        if (!isSafePronunciationText(word, T.short)) {
-          issues.add(at(path, "pronunciations"), "invalid_value", `expected each word to be at most ${T.short} characters on one line, without control or invisible formatting characters`);
-        }
-        if (!isSafePronunciationText(said, T.pronunciation)) {
-          issues.add(at(path, "pronunciations"), "invalid_value", `expected each pronunciation to be at most ${T.pronunciation} characters on one line, without control or invisible formatting characters`);
-        }
+        text(issues, word, at(path, "pronunciations"), T.short);
+        text(issues, said, at(path, "pronunciations"), T.pronunciation);
       }
     }
   }
@@ -76,4 +83,63 @@ export function checkVoice(issues: Issues, value: unknown, path: string): void {
   if (o.lexiconId !== null) id(issues, o.lexiconId, at(path, "lexiconId"));
   if (has(o, "engine")) oneOf(issues, o.engine, at(path, "engine"), NARRATION_ENGINES);
   if (has(o, "model")) pattern(issues, o.model, at(path, "model"), NARRATION_MODEL_PATTERN, "a model name of letters, digits, '.', '-' or '_'");
+}
+
+// ---------------------------------------------------------------------------
+// Entry checks (#342)
+//
+// Admission above is the rule for every document, including one stored before
+// the stricter pronunciation rule existed, so a stored production always
+// loads. The checks below hold what comes IN to `isSafePronunciationText`'s
+// rule: an operation that sets a narration direction, and a whole document a
+// person creates. They read untrusted, unvalidated input defensively and say
+// nothing about anything else wrong with it, which admission reports.
+
+/** One narration direction's pronunciations as they enter: each word and respelling must pass `isSafePronunciationText`. */
+export function checkNarrationDirectionEntry(issues: Issues, direction: unknown, path: string): void {
+  if (!isPlainObject(direction) || !isPlainObject(direction.pronunciations)) return;
+  const where = at(path, "pronunciations");
+  for (const [word, said] of Object.entries(direction.pronunciations).slice(0, C.pronunciations)) {
+    if (!isSafePronunciationText(word, T.short)) {
+      issues.add(where, "invalid_value", `expected each word to be at most ${T.short} characters on one line, without control, zero-width or text-direction characters`);
+    }
+    if (!isSafePronunciationText(said, T.pronunciation)) {
+      issues.add(where, "invalid_value", `expected each pronunciation to be at most ${T.pronunciation} characters on one line, without control, zero-width or text-direction characters`);
+    }
+  }
+}
+
+/** A voice entering: its default direction. */
+export function checkVoiceEntry(issues: Issues, voice: unknown, path: string): void {
+  if (isPlainObject(voice)) checkNarrationDirectionEntry(issues, voice.defaultDirection, at(path, "defaultDirection"));
+}
+
+/** A script line entering: its delivery. */
+export function checkLineEntry(issues: Issues, line: unknown, path: string): void {
+  if (isPlainObject(line)) checkNarrationDirectionEntry(issues, line.delivery, at(path, "delivery"));
+}
+
+/** A script section entering: every line's delivery. */
+export function checkSectionEntry(issues: Issues, section: unknown, path: string): void {
+  if (!isPlainObject(section) || !Array.isArray(section.lines)) return;
+  section.lines.slice(0, C.linesPerSection).forEach((line, i) => checkLineEntry(issues, line, at(at(path, "lines"), i)));
+}
+
+/** A scene's audio plan entering, or a patch to it: its voice direction. */
+export function checkAudioEntry(issues: Issues, audio: unknown, path: string): void {
+  if (isPlainObject(audio)) checkNarrationDirectionEntry(issues, audio.voiceDirection, at(path, "voiceDirection"));
+}
+
+/** Every narration direction in a whole document a person sends, as the refusals of the entry rule. */
+export function narrationEntryIssues(input: unknown): AdmissionIssue[] {
+  const issues = new Issues();
+  if (!isPlainObject(input)) return [];
+  checkVoiceEntry(issues, input.voice, "voice");
+  const sections = isPlainObject(input.script) && Array.isArray(input.script.sections) ? input.script.sections : [];
+  sections.slice(0, C.sections).forEach((section, i) => checkSectionEntry(issues, section, at("script.sections", i)));
+  const scenes = isPlainObject(input.storyboard) && Array.isArray(input.storyboard.scenes) ? input.storyboard.scenes : [];
+  scenes.slice(0, C.scenes).forEach((scene, i) => {
+    if (isPlainObject(scene)) checkAudioEntry(issues, scene.audio, at(at("storyboard.scenes", i), "audio"));
+  });
+  return issues.list;
 }

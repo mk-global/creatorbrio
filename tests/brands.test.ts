@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, expectTypeOf, beforeEach, afterEach } from "vitest";
 import { mkdtemp, mkdir, rm, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,7 +22,8 @@ import { GET as listCarouselsRoute, POST as postCarouselRoute } from "@/app/api/
 import { PUT as putCarouselRoute } from "@/app/api/carousels/[id]/route";
 import { GET as listTemplatesRoute, POST as saveTemplateRoute } from "@/app/api/templates/route";
 import { POST as useTemplateRoute } from "@/app/api/templates/[id]/use/route";
-import type { BrandConfig } from "@/types/brand";
+import type { BrandConfig, BrandNarration } from "@/types/brand";
+import { NARRATION_ENGINES, type NarrationEngineName } from "@/types/production";
 import type { Carousel, CarouselsData } from "@/types/carousel";
 import type { TemplatesData } from "@/types/template";
 
@@ -368,6 +369,17 @@ describe("brand API", () => {
     }
     expect((await stored()).narration).toEqual(narration);
 
+    // The engines are the production's own list, in the type and in what the route accepts, so the two cannot drift (#342).
+    expectTypeOf<BrandNarration["engine"]>().toEqualTypeOf<NarrationEngineName>();
+    for (const engine of NARRATION_ENGINES) {
+      expect((await put({ narration: { engine, voiceId: "af_heart" } })).status, engine).toBe(200);
+      expect((await stored()).narration?.engine).toBe(engine);
+    }
+    const unknownEngine = await put({ narration: { engine: "cloud", voiceId: "af_heart" } });
+    expect(unknownEngine.status).toBe(400);
+    expect((await unknownEngine.json()).error).toBe(`narration.engine must be ${NARRATION_ENGINES.join(" or ")}`);
+    expect((await put({ narration })).status).toBe(200);
+
     // A brand default must always be usable as a production's voice: the production's own limits apply (#342).
     const voiceIdOf = (voiceId: string) => ({ engine: "local", voiceId });
     const modelOf = (model: string) => ({ engine: "local", voiceId: "af_heart", model });
@@ -380,13 +392,20 @@ describe("brand API", () => {
       expect((await put({ narration: good })).status).toBe(200);
       expect((await stored()).narration).toEqual(good);
     }
-    // Words and respellings refuse every control, format and separator character, not only line breaks.
-    const unsafe = ["\u2028", "\u2029", "\u0085", "\u0080", "\u009f", "\u200e", "\u200f", "\u061c", "\u200b", "\ufeff", "\u202e", "\u2066", "\u0000", "\t"];
+    // Words and respellings refuse every control character, the zero-width space and no-break mark, the bidirectional marks and the line and paragraph separators, not only line breaks.
+    const unsafe = ["\u2028", "\u2029", "\u0085", "\u0080", "\u009f", "\u007f", "\u200e", "\u200f", "\u061c", "\u200b", "\ufeff", "\u202a", "\u202e", "\u2066", "\u2069", "\u0000", "\t", "\n"];
     for (const ch of unsafe) {
       for (const pronunciations of [{ [`Lov${ch}ell`]: "LUV-ul" }, { Lovell: `LUV${ch}ul` }]) {
         const refused = await put({ narration: { engine: "local", voiceId: "af_heart", pronunciations } });
         expect(refused.status, `U+${ch.charCodeAt(0).toString(16)}`).toBe(400);
+        expect((await refused.json()).error).toMatch(/control, zero-width or text-direction/);
       }
+    }
+    // The zero-width joiners and the soft hyphen are how Persian, Indic scripts and emoji sequences are spelled, so they are kept.
+    for (const ch of ["\u200c", "\u200d", "\u00ad"]) {
+      const pronunciations = { [`Lov${ch}ell`]: `LUV${ch}ul` };
+      expect((await put({ narration: { engine: "local", voiceId: "af_heart", pronunciations } })).status, `U+${ch.charCodeAt(0).toString(16)}`).toBe(200);
+      expect((await stored()).narration?.pronunciations).toEqual(pronunciations);
     }
     expect((await put({ narration })).status).toBe(200);
 

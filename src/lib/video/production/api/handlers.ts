@@ -36,6 +36,7 @@ import { RenderJobs } from "../../render/jobs";
 import type { RenderPipeline } from "../../render/render-record";
 import { AUTO_LABEL_PREFIX, automaticRecordIssues, checkTargetList, type ScopeTarget } from "../changes";
 import { ID_PATTERN, Issues } from "../primitives";
+import { narrationEntryIssues } from "../shape-narration";
 import { ProductionStore, type MutationResult } from "../store";
 import { AuthorityRegistry, type Authority, type ResolveOptions } from "./authority";
 import { confirmedGeneration, errorResponse, failureResponse, HttpFailure, okResponse, productionView, readJsonObject, selectFields } from "./http";
@@ -157,10 +158,11 @@ export function createProduction(request: Request): Promise<Response> {
     const { ctx } = await authorize(request, null, { human: true });
     const body = selectFields(await readJsonObject(request), ["production"]);
     // A document made here is a person's, so it may not carry what only automatic
-    // production records (#342). Automatic production creates its own productions
+    // production records, and its pronunciations are held to the entry rule that a
+    // stored document is not (#342). Automatic production creates its own productions
     // in process through the store, never through this route, so it is unaffected.
-    const automatic = automaticRecordIssues(body.production);
-    if (automatic.length > 0) return failureResponse({ status: "rejected", stage: "admission", issues: automatic, generation: 0 });
+    const refused = [...automaticRecordIssues(body.production), ...narrationEntryIssues(body.production)];
+    if (refused.length > 0) return failureResponse({ status: "rejected", stage: "admission", issues: refused, generation: 0 });
     const result = await ctx.store.create(body.production);
     if (result.status !== "applied") return failureResponse(result);
     return okResponse({ status: "created", productionId: result.production.id, revision: result.revision, generation: result.generation }, 201);

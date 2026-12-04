@@ -1,3 +1,5 @@
+import type { NarrationEngineName } from "./production";
+
 export interface BrandColors {
   primary: string;
   secondary: string;
@@ -23,7 +25,8 @@ export interface CustomFont {
  * in the server's environment.
  */
 export interface BrandNarration {
-  engine: "elevenlabs" | "local";
+  /** One of the production's narration engines, so the default can become a production's voice. */
+  engine: NarrationEngineName;
   /** The engine's own voice identifier. */
   voiceId: string;
   model?: string;

@@ -96,6 +96,9 @@ export interface AdvanceRequest {
 /** A new scene: provenance, status, approvals, comments and realisation are set by the engine. */
 export type NewScene = Omit<Scene, "provenance" | "status" | "approvals" | "comments" | "realization">;
 
+/** A claim as an operation states it: its verification is the engine's to keep or clear, and only `setClaimVerification` records one (#342). */
+export type NewClaim = Omit<Claim, "verification">;
+
 /** A new clip: provenance is set by the engine. */
 export type NewClip = Clip extends infer C ? (C extends Clip ? Omit<C, "provenance"> : never) : never;
 
@@ -110,7 +113,7 @@ export type ProductionOp =
   | { op: "setVoice"; voice: VoiceSettings | null }
   // research
   | { op: "addSource"; source: ResearchSource }
-  | { op: "upsertClaim"; claim: Claim }
+  | { op: "upsertClaim"; claim: NewClaim }
   /** Service-only (#342): records, or clears, the verifier's assessment of one claim's current content. */
   | { op: "setClaimVerification"; claimId: string; verification: ClaimVerification | null }
   // script
