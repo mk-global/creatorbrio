@@ -23,6 +23,8 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 
 import { getBrandById } from "@/lib/brand";
+import { isClaudeAvailable } from "@/lib/claude-path";
+import { configuredSearchProviders } from "@/lib/research/providers";
 import type { ProductionStore } from "@/lib/video/production/store/store";
 import type { MediaRegistry } from "@/lib/video/media/registry";
 import type { RenderJobs } from "@/lib/video/render/jobs";
@@ -66,6 +68,10 @@ export interface ControllerOptions {
   pollMs?: number;
   /** Replaces the FFmpeg probe of rendered files (tests without FFmpeg). */
   checkRender?: PassDeps["checkRender"];
+  /** The web searches research tries; defaults to the configured providers (Brave with a key, then Claude's). */
+  search?: PassDeps["search"];
+  /** Reads research pages; defaults to the source-retrieval boundary. */
+  retrieve?: PassDeps["retrieve"];
 }
 
 export interface RunStatus {
@@ -132,10 +138,10 @@ export class AutopilotController {
 
   // Only what the controller needs, in true private fields: it never keeps the
   // store itself, so the store's history commands are not reachable through it.
-  readonly #tuning: Pick<ControllerOptions, "debounceMs" | "maxWaitMs" | "pollMs" | "checkRender">;
+  readonly #tuning: Pick<ControllerOptions, "debounceMs" | "maxWaitMs" | "pollMs" | "checkRender" | "search" | "retrieve">;
 
   constructor(options: ControllerOptions) {
-    this.#tuning = { debounceMs: options.debounceMs, maxWaitMs: options.maxWaitMs, pollMs: options.pollMs, checkRender: options.checkRender };
+    this.#tuning = { debounceMs: options.debounceMs, maxWaitMs: options.maxWaitMs, pollMs: options.pollMs, checkRender: options.checkRender, search: options.search, retrieve: options.retrieve };
     this.now = options.now ?? (() => new Date().toISOString());
     this.service = new ProductionService(options.store, options.media, options.renders, this.now);
     this.brand =
@@ -173,7 +179,7 @@ export class AutopilotController {
   }
 
   /** Creates the run for a production that has none and starts its first pass. */
-  async start(productionId: string, capUsd = DEFAULT_BUDGET_USD): Promise<ControlResult> {
+  async start(productionId: string, capUsd = DEFAULT_BUDGET_USD, options: { pipeline?: "narrated" } = {}): Promise<ControlResult> {
     if (!validBudget(capUsd)) return { ok: false, code: "invalid_budget", message: `the budget must be more than $0 and at most $${MAX_BUDGET_USD}` };
     const loaded = await this.service.load(productionId);
     if (loaded.status !== "ok") return { ok: false, code: "not_found", message: "no such production" };
@@ -182,8 +188,9 @@ export class AutopilotController {
     const run = ledger.newRun(capUsd, this.now());
     run.continuedAtGeneration = loaded.state.generation;
     run.state = "running";
+    if (options.pipeline === "narrated") run.pipeline = "narrated";
     await ledger.writeRun(run);
-    log("run_started", { productionId, capUsd });
+    log("run_started", { productionId, capUsd, pipeline: run.pipeline ?? "outline" });
     this.schedule(productionId, "start", 0);
     return { ok: true, status: (await this.status(productionId))! };
   }
@@ -409,7 +416,19 @@ export class AutopilotController {
         const brandId = loaded.status === "ok" ? loaded.state.history.current.brandId : "default";
         const brand = (await this.brand(brandId)) ?? { name: "Brand", colors: null };
         const pass = new Pass(
-          { service: this.service, ledger, runtime: new ModelRuntime(routes.routes), brand, signal, now: this.now, log, pollMs: this.#tuning.pollMs, checkRender: this.#tuning.checkRender },
+          {
+            service: this.service,
+            ledger,
+            runtime: new ModelRuntime(routes.routes),
+            brand,
+            signal,
+            now: this.now,
+            log,
+            pollMs: this.#tuning.pollMs,
+            checkRender: this.#tuning.checkRender,
+            search: this.#tuning.search ?? (() => configuredSearchProviders({ claudeAvailable: isClaudeAvailable() })),
+            retrieve: this.#tuning.retrieve,
+          },
           run,
           productionId,
           attempt === 0 ? trigger : "retry"

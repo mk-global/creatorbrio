@@ -28,10 +28,15 @@ import { CHECK_POLICY, checkRender, checkScene, RENDER_VALIDATOR, SCENE_VALIDATO
 import { changedInputs, clipSlice, digest, fingerprint, productionSlice, sceneSlice } from "./fingerprint";
 import { remainingUsd, type Ledger } from "./ledger";
 import { OUTLINE_SCHEMA, OUTLINE_SYSTEM_PROMPT, outlineInput, outlineOps, parseOutline } from "./outline";
-import type { ModelRuntime } from "./runtime";
+import type { ModelRole, ModelRuntime } from "./runtime";
 import { ProductionService } from "./service";
-import type { Finding, ReconcileReport, ReportStep, RunRecord, StepKind, StepRecord } from "./types";
+import type { AttemptRecord, Finding, ReconcileReport, ReportStep, RunRecord, StepKind, StepRecord } from "./types";
 import { profileFor } from "@/lib/video/render/profile";
+import { candidatePages, MAX_RESEARCH_LINKS, selectPages, untilAborted } from "@/lib/research/run";
+import { searchQuery, type SearchOutcome, type SearchProvider } from "@/lib/research/search";
+import { textHash } from "@/lib/research/synthesis";
+import { findSourceLinks, retrieveLinks, withoutSourceLinks, type SourceOutcome } from "@/lib/source-retrieval";
+import { hasResearch, isResearchProposal, parseResearch, RESEARCH_PROMPT_VERSION, RESEARCH_SCHEMA, RESEARCHER_SYSTEM_PROMPT, researchInput, researchOps, SEARCH_CAP_USD, storableUrl, type ResearchProposal } from "./research";
 import { PRODUCTION_STAGES, type Production, type ProductionStage } from "@/types/production";
 import type { LoadedProduction } from "@/lib/video/production/store/store";
 
@@ -45,6 +50,9 @@ const EARLIER_BACKGROUND_LABEL = "Brand background (earlier)";
 export const AUTO_LABELS_RETAINED = 10;
 const OUTLINE_PROMPT_VERSION = 1;
 const RENDER_POLL_MS = 500;
+/** What the run says when a research attempt limit is reached, naming the part that failed. */
+const RESEARCHER_EXHAUSTED = `the researcher's answers were not usable after ${MAX_ATTEMPTS} tries; change the instruction to try again`;
+const SEARCH_EXHAUSTED = `web search found no pages research could read after ${MAX_ATTEMPTS} tries; add a link to a source in the instruction`;
 
 export interface PassDeps {
   service: ProductionService;
@@ -58,6 +66,10 @@ export interface PassDeps {
   pollMs?: number;
   /** Probes the rendered file; the FFmpeg-based check unless a test replaces it. */
   checkRender?: (evidence: RenderEvidence) => Promise<Finding[]>;
+  /** The web searches research tries, in order (#343); none means research reads only the person's links. */
+  search?: () => SearchProvider[];
+  /** Reads pages through the source-retrieval boundary; replaced by tests. */
+  retrieve?: (urls: string[]) => Promise<SourceOutcome[]>;
 }
 
 class Stop extends Error {
@@ -106,6 +118,7 @@ export class Pass {
     try {
       await this.recover();
       await this.reload();
+      await this.research();
       await this.outline();
       await this.background();
       await this.realize();
@@ -316,11 +329,230 @@ export class Pass {
     await this.reload();
   }
 
+  // -- paid calls ----------------------------------------------------------------
+
+  /** Paid calls of a role already made for a step fingerprint, those counting towards MAX_ATTEMPTS: every one but a call the person stopped. */
+  private async attemptsMade(fingerprint: string, role: string): Promise<number> {
+    return (await this.deps.ledger.listAttempts()).filter((a) => a.fingerprint === fingerprint && a.role === role && a.status !== "cancelled").length;
+  }
+
+  /**
+   * Reserves one paid call for a step: at most MAX_ATTEMPTS per step
+   * fingerprint and role, succeeded and uncertain ones included, except one
+   * the person stopped (still charged in full), the budget bounding the rest.
+   * A call starts only when the budget covers its whole cap: the CLI checks
+   * its cap between turns, and a step's call is one turn.
+   */
+  private async reserve(args: { fingerprint: string; role: string; model: string; effort: string; capUsd: number; exhausted: string }): Promise<AttemptRecord> {
+    if ((await this.attemptsMade(args.fingerprint, args.role)) >= MAX_ATTEMPTS) throw new Stop("failed", args.exhausted);
+    if (remainingUsd(this.run.budget) < Math.max(args.capUsd, MIN_CALL_USD)) {
+      throw new Stop("budget_exhausted", `the next model call may cost up to $${args.capUsd.toFixed(2)}, more than this production's remaining budget; raise it to continue`);
+    }
+    this.checkAbort();
+    const attempt: AttemptRecord = { attemptId: this.deps.ledger.newAttemptId(), fingerprint: args.fingerprint, role: args.role, model: args.model, effort: args.effort, capUsd: args.capUsd, status: "reserved", costUsd: null, startedAt: this.deps.now(), endedAt: null };
+    await this.deps.ledger.writeAttempt(attempt);
+    return attempt;
+  }
+
+  /**
+   * Charges a reserved call and records how it ended. A call whose cost is
+   * unknown is charged its whole reservation as uncertain. The charge is saved
+   * before the attempt is marked finished: a crash in between leaves a
+   * reserved attempt, which recovery charges again in full. Counting twice is
+   * the safe side; never counting is not.
+   */
+  private async settle(attempt: AttemptRecord, outcome: { status: Exclude<AttemptRecord["status"], "reserved">; costUsd: number | null; model: string }): Promise<number> {
+    const known = outcome.costUsd !== null;
+    const charged = known ? outcome.costUsd! : attempt.capUsd;
+    if (known || outcome.status === "failed") this.run.budget.spentUsd += charged;
+    else this.run.budget.uncertainUsd += charged;
+    this.cost += charged;
+    await this.save();
+    await this.deps.ledger.writeAttempt({ ...attempt, model: outcome.model, status: outcome.status, costUsd: known ? charged : null, endedAt: this.deps.now() });
+    return charged;
+  }
+
+  /** One model call for a step through the runtime; every outcome but success stops the pass, reported against the step. */
+  private async callModel(args: {
+    role: ModelRole;
+    fingerprint: string;
+    step: { kind: StepKind; unit: string; started: number };
+    what: string;
+    exhausted: string;
+    systemPrompt: string;
+    schema: unknown;
+    input: string;
+  }): Promise<{ output: unknown; costUsd: number; model: string }> {
+    const route = this.deps.runtime.route(args.role);
+    const attempt = await this.reserve({ fingerprint: args.fingerprint, role: args.role, model: route.model, effort: route.effort, capUsd: route.capUsd, exhausted: args.exhausted });
+    const outcome = await this.deps.runtime.call({ role: args.role, systemPrompt: args.systemPrompt, schema: args.schema, input: args.input, capUsd: route.capUsd, signal: this.deps.signal });
+    const charged = await this.settle(attempt, { status: outcome.status, costUsd: outcome.costUsd, model: outcome.model });
+    if (outcome.status === "cancelled") throw new Stop("stopped", null);
+    if (outcome.status !== "succeeded") {
+      this.report(args.step.kind, args.step.unit, "failed", outcome.message, args.step.started, charged, outcome.model);
+      throw new Stop("failed", `${args.what} could not be made: ${outcome.message}; Resume tries again`);
+    }
+    return { output: outcome.output, costUsd: charged, model: outcome.model };
+  }
+
+  // -- research ------------------------------------------------------------------
+
+  /**
+   * Researches the instruction once, for a narrated run (#343): searches,
+   * reads pages, asks the researcher for claims with quoted passages, keeps
+   * each cited page's text as a side file and commits sources and claims.
+   * Research present is kept; a changed instruction is reported, as for the
+   * outline. Its fingerprint is what the person controls (the instruction,
+   * its links and the brief's questions), never what a search returned.
+   */
+  private async research(): Promise<void> {
+    if (this.run.pipeline !== "narrated") return;
+    const started = Date.now();
+    const unit = this.productionId;
+    const instruction = this.doc.brief.objective?.value ?? "";
+    const links = findSourceLinks(instruction).slice(0, MAX_RESEARCH_LINKS);
+    const fp = fingerprint({ kind: "research", unit, inputs: { instruction, links, questions: this.doc.research?.questions ?? [], prompt: RESEARCH_PROMPT_VERSION } });
+    if (hasResearch(this.doc)) {
+      const last = await this.lastRecord("research", unit);
+      if (last && last.fingerprint !== fp.fingerprint) {
+        this.findings.push({ code: "instruction_changed", severity: "info", message: "the instruction changed after research was done; the research is kept as it is" });
+      }
+      this.report("research", unit, "reused", last?.fingerprint === fp.fingerprint ? "unchanged" : "research is present; it is never redone", started);
+      return;
+    }
+    if (!instruction) throw new Stop("failed", "the production has no instruction to start from");
+    let record = await this.deps.ledger.readStep(fp.fingerprint);
+    let cost: number | null = null;
+    let model: string | null = null;
+    let why = "no research yet";
+    // A record of these exact inputs that was kept or is being committed is used again, valid or not: a damaged one stops the run below, it never buys research again.
+    const reusable = record?.status === "committing" || record?.status === "succeeded";
+    if (!reusable) {
+      const bought = await this.buyResearch(fp.fingerprint, instruction, links, started);
+      cost = bought.costUsd;
+      model = bought.model;
+      record = this.record("research", unit, fp, { status: "committing", proposal: bought.proposal, changeSetId: `cs-research-${fp.fingerprint.slice(0, 16)}`, costUsd: cost, model });
+      await this.deps.ledger.writeStep(record);
+    } else {
+      why = record!.status === "succeeded" ? "the research made earlier for this instruction; no new search or model call" : "committing the research found before the server stopped; no new search or model call";
+    }
+    if (!isResearchProposal(record!.proposal)) throw new Stop("failed", "the stored research proposal is not valid");
+    const proposal = record!.proposal;
+    const ops = researchOps(this.doc, proposal);
+    if (ops.length > 0) await this.commit("Research from the instruction", [{ id: record!.changeSetId!, ops }]);
+    await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs: { sources: digest(proposal.sources.map((s) => s.id)) }, at: this.deps.now() });
+    const unsupported = proposal.claims.filter((c) => c.status === "unsupported").length;
+    if (proposal.quotes.found < proposal.quotes.offered) {
+      this.findings.push({
+        code: "research_quotes_not_found",
+        severity: "info",
+        message: `${proposal.quotes.offered - proposal.quotes.found} of the ${proposal.quotes.offered} passages the researcher quoted are not in its pages and were left out${unsupported > 0 ? `; ${unsupported} claim${unsupported === 1 ? " is" : "s are"} kept as unsupported and will not be narrated` : ""}`,
+      });
+    }
+    this.deps.log("research_committed", { productionId: unit, sources: proposal.sources.length, claims: proposal.claims.length, unsupported, quotesOffered: proposal.quotes.offered, quotesFound: proposal.quotes.found });
+    this.report("research", unit, "ran", why, started, cost, model);
+  }
+
+  /** Searches, reads and asks the researcher; the cited pages' text is stored before the proposal is returned. */
+  private async buyResearch(fingerprint: string, instruction: string, links: string[], started: number): Promise<{ proposal: ResearchProposal; costUsd: number; model: string }> {
+    // The researcher's attempts are checked before anything is bought: a search is no use to a step that can no longer ask.
+    if ((await this.attemptsMade(fingerprint, "researcher")) >= MAX_ATTEMPTS) throw new Stop("failed", RESEARCHER_EXHAUSTED);
+    const route = this.deps.runtime.route("researcher");
+    // The search asks about the instruction's topic only: a link the person gave to be read can hold a token, and is never sent to a search.
+    // With nothing searchable left, only the person's links are read.
+    const query = searchQuery(withoutSourceLinks(instruction));
+    const providers = /[\p{L}\p{N}]/u.test(query) ? (this.deps.search?.() ?? []) : [];
+    // Both calls must fit before either starts. The CLI checks a cap only between turns, so a search that overruns
+    // its own can still leave too little for the researcher: this check makes that unlikely, not impossible.
+    const needed = route.capUsd + (providers.some((p) => p.name === "claude") ? SEARCH_CAP_USD : 0);
+    if (remainingUsd(this.run.budget) < needed) {
+      throw new Stop("budget_exhausted", `research may cost up to $${needed.toFixed(2)}, more than this production's remaining budget; raise it to continue`);
+    }
+    let urls: string[] = [];
+    let searchCost = 0;
+    for (const provider of providers) {
+      const found = await this.search(provider, query, fingerprint);
+      searchCost += found.charged;
+      if (found.outcome.ok) {
+        urls = found.outcome.urls;
+        break;
+      }
+      // A search stopped at its spending cap ends the run, as in carousel research: the next one would meet the same cap.
+      if (found.outcome.code === "budget_exceeded") {
+        this.report("research", this.productionId, "failed", "web search reached its spending cap", started, searchCost || null, null);
+        throw new Stop("budget_exhausted", `the web search reached its $${SEARCH_CAP_USD.toFixed(2)} spending cap before it found pages, and was charged what it cost; Resume tries again, or add a link to a source in the instruction`);
+      }
+    }
+    // A page whose address the production cannot store is never read: the researcher could not cite it.
+    const candidates = candidatePages(links, urls).filter((c) => storableUrl(c.url));
+    if (candidates.length === 0) {
+      this.report("research", this.productionId, "failed", "web search found nothing", started, searchCost || null, null);
+      throw new Stop("failed", "research found no pages to read; add a link to a source in the instruction, or Resume to search again");
+    }
+    this.checkAbort();
+    // Stop never waits for a slow page: reading is abandoned the moment the run is stopped.
+    const outcomes = await this.untilStopped(untilAborted((this.deps.retrieve ?? retrieveLinks)(candidates.map((c) => c.url)), this.deps.signal));
+    this.checkAbort();
+    const { pages } = selectPages(candidates, outcomes);
+    if (pages.length === 0) {
+      this.report("research", this.productionId, "failed", "no page could be read", started, searchCost || null, null);
+      throw new Stop("failed", "none of the pages research found could be read; add a link to a source in the instruction, or Resume to search again");
+    }
+    const bought = await this.callModel({
+      role: "researcher",
+      fingerprint,
+      step: { kind: "research", unit: this.productionId, started },
+      what: "research",
+      exhausted: RESEARCHER_EXHAUSTED,
+      systemPrompt: RESEARCHER_SYSTEM_PROMPT,
+      schema: RESEARCH_SCHEMA,
+      input: researchInput(this.doc, pages),
+    });
+    const costUsd = searchCost + bought.costUsd;
+    const parsed = parseResearch(bought.output, pages, this.deps.now());
+    if (!parsed.ok) {
+      this.report("research", this.productionId, "failed", parsed.message, started, costUsd, bought.model);
+      throw new Stop("failed", `research was not usable: ${parsed.message}; Resume tries again`);
+    }
+    // The text each source names is stored before the proposal is: verification reads exactly what research quoted from.
+    const texts = new Map(pages.map((p) => [textHash(p.text), p.text]));
+    for (const source of parsed.proposal.sources) await this.deps.service.writeSourceText(this.productionId, texts.get(source.blob)!);
+    return { proposal: parsed.proposal, costUsd, model: bought.model };
+  }
+
+  /** Settles with `work`, or ends the pass as stopped the moment the person stops the run; anything else `work` throws is left to throw. */
+  private async untilStopped<T>(work: Promise<T>): Promise<T> {
+    try {
+      return await work;
+    } catch (error) {
+      if (this.deps.signal.aborted) throw new Stop("stopped", null);
+      throw error;
+    }
+  }
+
+  /**
+   * One web search; a Claude web search is a paid call, reserved and charged like a model call. One the
+   * person stopped, or that its time limit stopped, is charged its whole reservation, never the figure the
+   * CLI printed while it was being stopped; so is one whose cost could not be read.
+   */
+  private async search(provider: SearchProvider, query: string, fingerprint: string): Promise<{ outcome: SearchOutcome; charged: number }> {
+    if (provider.name !== "claude") return { outcome: await provider.search(query, this.deps.signal), charged: 0 };
+    const attempt = await this.reserve({ fingerprint, role: "research.search", model: "claude-web-search", effort: "default", capUsd: SEARCH_CAP_USD, exhausted: SEARCH_EXHAUSTED });
+    const outcome = await provider.search(query, this.deps.signal, { budgetUsd: SEARCH_CAP_USD });
+    const stopped = outcome.ok ? undefined : outcome.stopped;
+    const cancelled = this.deps.signal.aborted || stopped === "cancelled";
+    const unsettled = cancelled || stopped === "timed_out" || outcome.costUnknown === true;
+    const status = cancelled ? "cancelled" : unsettled ? "uncertain" : outcome.ok ? "succeeded" : "failed";
+    // A search that never launched spent nothing; one with no settled account is charged its whole cap.
+    const charged = await this.settle(attempt, { status, costUsd: unsettled ? null : (outcome.costUsd ?? 0), model: attempt.model });
+    if (cancelled) throw new Stop("stopped", null);
+    return { outcome, charged };
+  }
+
   // -- outline -------------------------------------------------------------------
 
   private async outline(): Promise<void> {
     const started = Date.now();
-    const route = this.deps.runtime.route("director.outline");
     const fp = fingerprint({
       kind: "outline",
       unit: this.productionId,
@@ -345,45 +577,26 @@ export class Pass {
     // crash before its commit, or after an undo or restore to before the outline.
     const reusable = (record?.status === "committing" || record?.status === "succeeded") && record.proposal !== undefined;
     if (!reusable) {
-      // Every attempt counts, succeeded and uncertain ones too, except one the person stopped (still
-      // charged in full): at most MAX_ATTEMPTS paid calls per input, the budget bounding the rest.
-      const attempts = (await this.deps.ledger.listAttempts()).filter((a) => a.fingerprint === fp.fingerprint && a.status !== "cancelled");
-      if (attempts.length >= MAX_ATTEMPTS) throw new Stop("failed", `the outline was attempted ${MAX_ATTEMPTS} times without being kept; change the instruction to try again`);
-      // The CLI checks its cap between turns and an outline is one turn, so a
-      // call is started only when the budget covers its whole per-call cap.
-      const capUsd = route.capUsd;
-      if (remainingUsd(this.run.budget) < Math.max(capUsd, MIN_CALL_USD)) {
-        throw new Stop("budget_exhausted", `the next model call may cost up to $${capUsd.toFixed(2)}, more than this production's remaining budget; raise it to continue`);
-      }
-      this.checkAbort();
-      const attemptId = this.deps.ledger.newAttemptId();
-      const attempt = { attemptId, fingerprint: fp.fingerprint, role: "director.outline", model: route.model, effort: route.effort, capUsd, status: "reserved" as const, costUsd: null, startedAt: this.deps.now(), endedAt: null };
-      await this.deps.ledger.writeAttempt(attempt);
-      const outcome = await this.deps.runtime.call({ role: "director.outline", systemPrompt: OUTLINE_SYSTEM_PROMPT, schema: OUTLINE_SCHEMA, input: outlineInput(this.doc, this.deps.brand.name), capUsd, signal: this.deps.signal });
-      const charged = outcome.status === "succeeded" ? outcome.costUsd : (outcome.costUsd ?? capUsd);
-      if (outcome.status === "succeeded" || outcome.costUsd !== null || outcome.status === "failed") this.run.budget.spentUsd += charged;
-      else this.run.budget.uncertainUsd += charged;
-      this.cost += charged;
-      cost = charged;
-      model = outcome.model;
-      // The charge is saved before the attempt is marked finished: a crash in
-      // between leaves a reserved attempt, which recovery charges again in
-      // full. Counting twice is the safe side; never counting is not.
-      await this.save();
-      await this.deps.ledger.writeAttempt({ ...attempt, model: outcome.model, status: outcome.status, costUsd: outcome.status === "succeeded" || outcome.costUsd !== null ? charged : null, endedAt: this.deps.now() });
-      if (outcome.status === "cancelled") throw new Stop("stopped", null);
-      if (outcome.status !== "succeeded") {
-        this.report("outline", this.productionId, "failed", outcome.message, started, cost, model);
-        throw new Stop("failed", `the outline could not be made: ${outcome.message}; Resume tries again`);
-      }
-      const parsed = parseOutline(outcome.output);
+      const bought = await this.callModel({
+        role: "director.outline",
+        fingerprint: fp.fingerprint,
+        step: { kind: "outline", unit: this.productionId, started },
+        what: "the outline",
+        exhausted: `the outline was attempted ${MAX_ATTEMPTS} times without being kept; change the instruction to try again`,
+        systemPrompt: OUTLINE_SYSTEM_PROMPT,
+        schema: OUTLINE_SCHEMA,
+        input: outlineInput(this.doc, this.deps.brand.name),
+      });
+      cost = bought.costUsd;
+      model = bought.model;
+      const parsed = parseOutline(bought.output);
       if (!parsed.ok) {
         this.report("outline", this.productionId, "failed", parsed.message, started, cost, model);
         throw new Stop("failed", `the outline was not usable: ${parsed.message}; Resume tries again`);
       }
       // The proposal and its cost are durable before anything is committed, so a crash after this point
       // never buys it twice; one before it buys again, within MAX_ATTEMPTS.
-      record = this.record("outline", this.productionId, fp, { status: "committing", proposal: parsed.proposal, changeSetId: `cs-outline-${fp.fingerprint.slice(0, 16)}`, costUsd: charged, model });
+      record = this.record("outline", this.productionId, fp, { status: "committing", proposal: parsed.proposal, changeSetId: `cs-outline-${fp.fingerprint.slice(0, 16)}`, costUsd: cost, model });
       await this.deps.ledger.writeStep(record);
     } else {
       why = record!.status === "succeeded" ? "the outline made earlier for this instruction; no new model call" : "committing the outline proposed before the server stopped; no new model call";

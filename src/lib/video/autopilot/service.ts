@@ -10,6 +10,7 @@
  *   it; or keep one of its own runs a stopped process left open;
  * - add `auto-…` labels and remove only those its run record shows it created;
  * - register media a declared generator wrote;
+ * - store and read the text of research sources (#343), content-addressed;
  * - compile a preview, request a render of a production document it loaded,
  *   and read or cancel a render by id. Render records do not say who asked
  *   for them, so callers pass only the ids of renders they requested.
@@ -33,6 +34,7 @@ import type { LoadResult, MutationResult, ProductionStore } from "@/lib/video/pr
 import type { Production } from "@/types/production";
 
 import { SERVICE_RUN_PREFIX, isServiceRunId } from "./run-ids";
+import { readSourceText, writeSourceText } from "./source-files";
 
 export { SERVICE_RUN_PREFIX };
 
@@ -126,6 +128,16 @@ export class ProductionService {
     const refused = names.filter((n) => !own.has(n) || !n.startsWith(AUTO_LABEL_PREFIX));
     if (refused.length > 0) throw new Error("the service only removes labels it created");
     return this.#store.removeLabels(productionId, names, { expectedGeneration });
+  }
+
+  /** Stores a research source's text beside the production and returns its hash, the source's `blob`. */
+  writeSourceText(productionId: string, text: string): Promise<string> {
+    return writeSourceText(this.#store.root, productionId, text);
+  }
+
+  /** A research source's stored text, or null when it is missing or does not match its hash. */
+  readSourceText(productionId: string, blob: string): Promise<string | null> {
+    return readSourceText(this.#store.root, productionId, blob);
   }
 
   registerGenerated(file: string, origin: GeneratedOrigin): Promise<ImportResult> {

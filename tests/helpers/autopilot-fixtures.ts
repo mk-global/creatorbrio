@@ -31,7 +31,8 @@ export const BRAND = { name: "Synthetic Brand", colors: { primary: "#224466", se
  * The stand-in Claude CLI. It counts its calls and records its arguments, the
  * model-override variables it was given and its input, then acts out the
  * scenario in its folder: `ok`, `slow` (answers after 1.5 s), `hang` or
- * `garbage` (output the CLI wrapper cannot read).
+ * `garbage` (output the CLI wrapper cannot read). The researcher (#343) is
+ * answered from `output-researcher.json` when that file exists.
  */
 export const FAKE_CLAUDE = `#!/usr/bin/env node
 const fs = require("node:fs");
@@ -46,7 +47,12 @@ process.stdin.on("data", (c) => (input += c));
 process.stdin.on("end", () => {
   fs.writeFileSync(path.join(dir, "stdin"), input);
   const scenario = fs.readFileSync(path.join(dir, "scenario"), "utf8");
-  const output = JSON.parse(fs.readFileSync(path.join(dir, "output.json"), "utf8"));
+  // A role with its own answer file gets it (output-researcher.json); every call's role is appended to "roles".
+  const role = process.argv.join(" ").includes("You are the researcher") ? "researcher" : "other";
+  fs.appendFileSync(path.join(dir, "roles"), role + "\\n");
+  fs.writeFileSync(path.join(dir, "stdin-" + role), input);
+  const own = path.join(dir, "output-" + role + ".json");
+  const output = JSON.parse(fs.readFileSync(fs.existsSync(own) ? own : path.join(dir, "output.json"), "utf8"));
   const result = (extra) => process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, total_cost_usd: 0.04, num_turns: 1, ...extra }));
   if (scenario === "ok") result({ structured_output: output });
   else if (scenario === "hang") setInterval(() => {}, 1000);

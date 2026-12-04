@@ -15,6 +15,7 @@ data/video/<productionId>/
   tmp/                        files being written; never read
   quarantine/                 copies of damaged files, kept by explicit recovery
   autopilot/                  automatic production's run record and step ledger (#283); never collected
+  sources/<sha256>.txt        research source text, named by the hash its source records (#343); never collected
 ```
 
 Automatic production's folder holds its run record, step records, model attempts and reports, and its lease under `autopilot/lease/`.
