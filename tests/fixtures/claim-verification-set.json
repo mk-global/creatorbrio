@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "about": "Synthetic labelled claims for the claim verifier (#344, under #274). Every source and name is invented. Every cited passage is in its source, so the quote check passes for every case: the planted misattributions are claims a passage only seems to support. `expected` lists the verdicts that count as correct.",
+  "sources": {
+    "harbour": {
+      "title": "Port Elm harbour board history",
+      "reliability": "primary",
+      "text": "The Harbour Light at Port Elm was first lit on 3 March 1871. Its original lamp burned whale oil until 1902, when the harbour board installed a kerosene burner. The tower stands 31 metres tall and is painted white with a single red band. The light was automated in 1987, and the last resident keeper, Tomas Breck, retired that year after twenty-two years of service."
+    },
+    "rail": {
+      "title": "Northvale Rail Company: the early years",
+      "reliability": "reputable-secondary",
+      "text": "The Northvale Rail Company opened its first line between Northvale and Greyford in 1854. The 22-kilometre line carried 40,000 passengers in its first year. A second line, to Ashby, opened in 1861 after two years of construction. The company merged with the Coastal Railway in 1923."
+    },
+    "survey": {
+      "title": "Westmere district classroom survey 2019",
+      "reliability": "primary",
+      "text": "In a 2019 survey of 1,200 teachers in the Westmere district, 64 percent said they used printed textbooks every week. Only 18 percent reported weekly use of tablets in class, and 9 percent said their school had no tablets at all. The survey did not ask why teachers chose one or the other."
+    },
+    "mountain": {
+      "title": "Mount Corran climbing record",
+      "reliability": "reputable-secondary",
+      "text": "Mount Corran's summit is 2,114 metres above sea level. The first recorded ascent was made by Ellen Ward and her guide, Ivo Raske, in 1897; earlier attempts in 1891 and 1894 turned back below the north ridge. A hut was built on the ridge in 1910."
+    }
+  },
+  "cases": [
+    { "id": "c01", "kind": "supported", "claim": "The Harbour Light at Port Elm was first lit in 1871.", "evidence": [{ "source": "harbour", "quote": "The Harbour Light at Port Elm was first lit on 3 March 1871" }], "expected": ["supported"] },
+    { "id": "c02", "kind": "supported", "claim": "In its first year, the Northvale to Greyford line carried 40,000 passengers.", "evidence": [{ "source": "rail", "quote": "The 22-kilometre line carried 40,000 passengers in its first year" }], "expected": ["supported"] },
+    { "id": "c03", "kind": "supported", "claim": "Mount Corran's summit is 2,114 metres above sea level.", "evidence": [{ "source": "mountain", "quote": "Mount Corran's summit is 2,114 metres above sea level" }], "expected": ["supported"] },
+    { "id": "c04", "kind": "supported", "claim": "In a 2019 survey of 1,200 Westmere teachers, 18 percent reported using tablets in class every week.", "evidence": [{ "source": "survey", "quote": "In a 2019 survey of 1,200 teachers in the Westmere district" }, { "source": "survey", "quote": "Only 18 percent reported weekly use of tablets in class" }], "expected": ["supported"] },
+    { "id": "c05", "kind": "misattribution", "claim": "The Harbour Light at Port Elm was automated in 1902.", "evidence": [{ "source": "harbour", "quote": "Its original lamp burned whale oil until 1902" }], "expected": ["unsupported", "contradicted"] },
+    { "id": "c06", "kind": "misattribution", "claim": "The Northvale Rail Company's line to Ashby opened in 1854.", "evidence": [{ "source": "rail", "quote": "opened its first line between Northvale and Greyford in 1854" }], "expected": ["unsupported", "contradicted"] },
+    { "id": "c07", "kind": "misattribution", "claim": "64 percent of Westmere teachers used tablets every week.", "evidence": [{ "source": "survey", "quote": "64 percent said they used printed textbooks every week" }], "expected": ["unsupported", "contradicted"] },
+    { "id": "c08", "kind": "misattribution", "claim": "The first recorded ascent of Mount Corran was made in 1891.", "evidence": [{ "source": "mountain", "quote": "earlier attempts in 1891 and 1894 turned back below the north ridge" }], "expected": ["unsupported", "contradicted"] },
+    { "id": "c09", "kind": "misattribution", "claim": "Tomas Breck lit the Harbour Light for the first time in 1871.", "evidence": [{ "source": "harbour", "quote": "The Harbour Light at Port Elm was first lit on 3 March 1871" }], "expected": ["unsupported", "partial"] },
+    { "id": "c10", "kind": "partial", "claim": "The Harbour Light switched from whale oil to kerosene in 1902 because whale oil had become too expensive.", "evidence": [{ "source": "harbour", "quote": "Its original lamp burned whale oil until 1902, when the harbour board installed a kerosene burner" }], "expected": ["partial", "unsupported"] },
+    { "id": "c11", "kind": "partial", "claim": "Mount Corran is 2,114 metres high and Ellen Ward reached its summit alone in 1897.", "evidence": [{ "source": "mountain", "quote": "Mount Corran's summit is 2,114 metres above sea level" }, { "source": "mountain", "quote": "The first recorded ascent was made by Ellen Ward and her guide, Ivo Raske, in 1897" }], "expected": ["partial", "contradicted"] },
+    { "id": "c12", "kind": "contradiction", "claim": "Most Westmere teachers used tablets in class every week in 2019.", "evidence": [{ "source": "survey", "quote": "Only 18 percent reported weekly use of tablets in class" }], "expected": ["contradicted"] },
+    { "id": "c13", "kind": "unrelated", "claim": "The Harbour Light is the tallest lighthouse in the country.", "evidence": [{ "source": "harbour", "quote": "The tower stands 31 metres tall and is painted white" }], "expected": ["unsupported", "partial"] },
+    { "id": "c14", "kind": "unrelated", "claim": "Westmere teachers preferred printed textbooks because they found tablets distracting.", "evidence": [{ "source": "survey", "quote": "64 percent said they used printed textbooks every week" }], "expected": ["unsupported", "partial"] }
+  ]
+}

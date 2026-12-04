@@ -108,6 +108,7 @@ export function passToReload(seen: string | null | undefined, run: Pick<Autopilo
 
 const STEP_LABEL: Record<string, string> = {
   research: "Research",
+  "verify-claim": "Check claim",
   outline: "Outline",
   background: "Brand background",
   realize: "Scene",

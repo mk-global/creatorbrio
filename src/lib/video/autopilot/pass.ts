@@ -36,8 +36,10 @@ import { candidatePages, MAX_RESEARCH_LINKS, selectPages, untilAborted } from "@
 import { searchQuery, type SearchOutcome, type SearchProvider } from "@/lib/research/search";
 import { textHash } from "@/lib/research/synthesis";
 import { findSourceLinks, retrieveLinks, withoutSourceLinks, type SourceOutcome } from "@/lib/source-retrieval";
+import { claimBasis, currentVerification } from "@/lib/video/production/claims";
+import { contextAround, locateQuote, needsVerification, parseVerdict, unsupportedWithoutPassages, verificationOf, VERIFIER_SYSTEM_PROMPT, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, VERIFY_SCHEMA, verifyInput, type LocatedPassage } from "./verification";
 import { hasResearch, isResearchProposal, parseResearch, RESEARCH_PROMPT_VERSION, RESEARCH_SCHEMA, RESEARCHER_SYSTEM_PROMPT, researchInput, researchOps, SEARCH_CAP_USD, storableUrl, type ResearchProposal } from "./research";
-import { PRODUCTION_STAGES, type Production, type ProductionStage } from "@/types/production";
+import { CLAIM_VERDICTS, PRODUCTION_STAGES, type Claim, type ClaimVerification, type Production, type ProductionStage } from "@/types/production";
 import type { LoadedProduction } from "@/lib/video/production/store/store";
 
 /** Model attempts allowed per step fingerprint, uncertain ones included. */
@@ -91,6 +93,8 @@ export class Pass {
   private readonly findings: Finding[] = [];
   private committed = 0;
   private cost = 0;
+  /** Caps reserved by calls still running; the budget check counts them as spent. */
+  private inFlightUsd = 0;
   private readonly startedAt: string;
   private state!: LoadedProduction;
 
@@ -119,6 +123,7 @@ export class Pass {
       await this.recover();
       await this.reload();
       await this.research();
+      await this.verifyClaims();
       await this.outline();
       await this.background();
       await this.realize();
@@ -345,12 +350,18 @@ export class Pass {
    */
   private async reserve(args: { fingerprint: string; role: string; model: string; effort: string; capUsd: number; exhausted: string }): Promise<AttemptRecord> {
     if ((await this.attemptsMade(args.fingerprint, args.role)) >= MAX_ATTEMPTS) throw new Stop("failed", args.exhausted);
-    if (remainingUsd(this.run.budget) < Math.max(args.capUsd, MIN_CALL_USD)) {
+    if (remainingUsd(this.run.budget) - this.inFlightUsd < Math.max(args.capUsd, MIN_CALL_USD)) {
       throw new Stop("budget_exhausted", `the next model call may cost up to $${args.capUsd.toFixed(2)}, more than this production's remaining budget; raise it to continue`);
     }
     this.checkAbort();
     const attempt: AttemptRecord = { attemptId: this.deps.ledger.newAttemptId(), fingerprint: args.fingerprint, role: args.role, model: args.model, effort: args.effort, capUsd: args.capUsd, status: "reserved", costUsd: null, startedAt: this.deps.now(), endedAt: null };
-    await this.deps.ledger.writeAttempt(attempt);
+    this.inFlightUsd += args.capUsd;
+    try {
+      await this.deps.ledger.writeAttempt(attempt);
+    } catch (error) {
+      this.inFlightUsd -= args.capUsd;
+      throw error;
+    }
     return attempt;
   }
 
@@ -364,6 +375,7 @@ export class Pass {
   private async settle(attempt: AttemptRecord, outcome: { status: Exclude<AttemptRecord["status"], "reserved">; costUsd: number | null; model: string }): Promise<number> {
     const known = outcome.costUsd !== null;
     const charged = known ? outcome.costUsd! : attempt.capUsd;
+    this.inFlightUsd -= attempt.capUsd;
     if (known || outcome.status === "failed") this.run.budget.spentUsd += charged;
     else this.run.budget.uncertainUsd += charged;
     this.cost += charged;
@@ -547,6 +559,96 @@ export class Pass {
     const charged = await this.settle(attempt, { status, costUsd: unsettled ? null : (outcome.costUsd ?? 0), model: attempt.model });
     if (cancelled) throw new Stop("stopped", null);
     return { outcome, charged };
+  }
+
+  // -- claim verification ----------------------------------------------------------
+
+  /**
+   * Verifies every claim whose verdict is not current (#344): each in its own
+   * call that holds only the claim and its cited passages, at most
+   * VERIFY_CONCURRENCY at once, then all new verdicts committed in one service
+   * run. A verdict is current while it describes the claim's content, so a
+   * change to one claim re-verifies only that claim, and an undo or restore
+   * to content judged before reuses the recorded verdict with no new call.
+   */
+  private async verifyClaims(): Promise<void> {
+    if (this.run.pipeline !== "narrated") return;
+    const pending: Array<{ claim: Claim; fp: { fingerprint: string; inputs: Record<string, string> }; started: number }> = [];
+    for (const claim of this.doc.research?.claims ?? []) {
+      if (!needsVerification(claim)) continue;
+      const started = Date.now();
+      const fp = fingerprint({ kind: "verify-claim", unit: claim.id, inputs: { basis: claimBasis(this.doc, claim), prompt: VERIFY_PROMPT_VERSION, rubric: VERIFY_RUBRIC_VERSION } });
+      if (currentVerification(this.doc, claim)) this.report("verify-claim", claim.id, "reused", "unchanged", started);
+      else pending.push({ claim, fp, started });
+    }
+    if (pending.length === 0) return;
+    const done = await eachLimited(pending, VERIFY_CONCURRENCY, (p) => this.verifyClaim(p.claim, p.fp, p.started));
+    await this.commit(
+      "Claim verification",
+      done.map((d) => ({ id: d.record.changeSetId!, ops: [{ op: "setClaimVerification", claimId: d.claim.id, verification: d.record.proposal as ClaimVerification }] }))
+    );
+    const counts = new Map<string, number>();
+    for (const d of done) {
+      const verification = d.record.proposal as ClaimVerification;
+      counts.set(verification.verdict, (counts.get(verification.verdict) ?? 0) + 1);
+      await this.deps.ledger.writeStep({ ...d.record, status: "succeeded", outputs: { verdict: verification.verdict }, at: this.deps.now() });
+      this.report("verify-claim", d.claim.id, "ran", d.why, d.started, d.cost, d.model);
+    }
+    const summary = CLAIM_VERDICTS.filter((v) => counts.has(v)).map((v) => `${counts.get(v)} ${v}`).join(", ");
+    this.findings.push({ code: "claims_verified", severity: "info", message: `${done.length} claim${done.length === 1 ? "" : "s"} assessed against ${done.length === 1 ? "its" : "their"} cited passages: ${summary}` });
+    this.deps.log("claims_verified", { productionId: this.productionId, claims: done.length, ...Object.fromEntries(counts) });
+  }
+
+  /** One claim's verdict: recorded earlier for this content, decided without a call when no passage is stored, or the verifier's. */
+  private async verifyClaim(claim: Claim, fp: { fingerprint: string; inputs: Record<string, string> }, started: number): Promise<{ claim: Claim; record: StepRecord; why: string; cost: number | null; model: string | null; started: number }> {
+    const earlier = await this.deps.ledger.readStep(fp.fingerprint);
+    if ((earlier?.status === "committing" || earlier?.status === "succeeded") && earlier.proposal) {
+      return { claim, record: earlier, why: "the verdict made earlier for this content; no new model call", cost: null, model: null, started };
+    }
+    const basis = claimBasis(this.doc, claim);
+    const passages: LocatedPassage[] = [];
+    let missing = false;
+    for (const evidence of claim.evidence ?? []) {
+      const source = this.doc.research!.sources.find((s) => s.id === evidence.sourceId);
+      const text = source ? await this.deps.service.readSourceText(this.productionId, source.blob) : null;
+      const at = text ? locateQuote(text, evidence.quote) : null;
+      if (!source || !text || !at) {
+        missing = true;
+        continue;
+      }
+      passages.push({ sourceTitle: source.title, reliability: source.reliability, quote: evidence.quote, context: contextAround(text, at) });
+    }
+    let verification: ClaimVerification;
+    let cost: number | null = null;
+    let model: string | null = null;
+    let why: string;
+    if (passages.length === 0) {
+      verification = unsupportedWithoutPassages(basis, (claim.evidence?.length ?? 0) > 0);
+      why = "no cited passage is in a stored source; unsupported without a model call";
+    } else {
+      const bought = await this.callModel({
+        role: "verifier",
+        fingerprint: fp.fingerprint,
+        step: { kind: "verify-claim", unit: claim.id, started },
+        what: "a claim's verification",
+        exhausted: `a claim's verification was attempted ${MAX_ATTEMPTS} times without a usable verdict; edit the claim to try again`,
+        systemPrompt: VERIFIER_SYSTEM_PROMPT,
+        schema: VERIFY_SCHEMA,
+        input: verifyInput(claim, passages),
+      });
+      cost = bought.costUsd;
+      model = bought.model;
+      const judged = parseVerdict(bought.output);
+      if (!judged) {
+        this.report("verify-claim", claim.id, "failed", "the verdict was not in the requested shape", started, cost, model);
+        throw new Stop("failed", "a claim's verification was not usable; Resume tries again");
+      }
+      verification = verificationOf(judged, missing ? "missing" : "found", basis);
+      why = earlier ? "the claim changed since it was verified" : "not verified yet";
+    }
+    const record = this.record("verify-claim", claim.id, fp, { status: "committing", proposal: verification, changeSetId: `cs-verify-${fp.fingerprint.slice(0, 16)}`, costUsd: cost, model });
+    await this.deps.ledger.writeStep(record);
+    return { claim, record, why, cost, model, started };
   }
 
   // -- outline -------------------------------------------------------------------
@@ -903,4 +1005,30 @@ function relativeClips(doc: Production, sceneId: string): Array<{ track: string;
   const owned = ownedClips(doc, sceneId);
   const first = owned.length > 0 ? Math.min(...owned.map((o) => o.clip.start)) : 0;
   return owned.map((o) => ({ track: o.trackId, clip: { ...(clipSlice(o.clip) as Record<string, unknown>), start: o.clip.start - first } }));
+}
+
+/**
+ * Runs `work` on every item, at most `limit` at once, and returns the results
+ * in order. The first failure stops new work and is thrown once everything
+ * started has settled, so no call is left running unaccounted.
+ */
+async function eachLimited<T, R>(items: readonly T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  let failed = false;
+  let failure: unknown;
+  const worker = async () => {
+    while (!failed && next < items.length) {
+      const i = next++;
+      try {
+        results[i] = await work(items[i]);
+      } catch (error) {
+        if (!failed) failure = error;
+        failed = true;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  if (failed) throw failure;
+  return results;
 }

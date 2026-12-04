@@ -25,14 +25,19 @@ export const OUTLINE = {
   ],
 };
 
+/** The verdict the stand-in verifier gives unless a test sets another (#344). */
+export const VERDICT = { verdict: "supported", reason: "The cited passage states the claim directly." };
+
 export const BRAND = { name: "Synthetic Brand", colors: { primary: "#224466", secondary: "#113355" } };
 
 /**
  * The stand-in Claude CLI. It counts its calls and records its arguments, the
  * model-override variables it was given and its input, then acts out the
  * scenario in its folder: `ok`, `slow` (answers after 1.5 s), `hang` or
- * `garbage` (output the CLI wrapper cannot read). The researcher (#343) is
- * answered from `output-researcher.json` when that file exists.
+ * `garbage` (output the CLI wrapper cannot read). The researcher (#343) and
+ * the verifier (#344) are answered from `output-researcher.json` and
+ * `output-verifier.json` when those files exist; each call's input is kept
+ * as `stdin-<role>-<call number>`.
  */
 export const FAKE_CLAUDE = `#!/usr/bin/env node
 const fs = require("node:fs");
@@ -48,9 +53,11 @@ process.stdin.on("end", () => {
   fs.writeFileSync(path.join(dir, "stdin"), input);
   const scenario = fs.readFileSync(path.join(dir, "scenario"), "utf8");
   // A role with its own answer file gets it (output-researcher.json); every call's role is appended to "roles".
-  const role = process.argv.join(" ").includes("You are the researcher") ? "researcher" : "other";
+  const argv = process.argv.join(" ");
+  const role = argv.includes("You are the researcher") ? "researcher" : argv.includes("You are the fact verifier") ? "verifier" : "other";
   fs.appendFileSync(path.join(dir, "roles"), role + "\\n");
   fs.writeFileSync(path.join(dir, "stdin-" + role), input);
+  fs.writeFileSync(path.join(dir, "stdin-" + role + "-" + n), input);
   const own = path.join(dir, "output-" + role + ".json");
   const output = JSON.parse(fs.readFileSync(fs.existsSync(own) ? own : path.join(dir, "output.json"), "utf8"));
   const result = (extra) => process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, total_cost_usd: 0.04, num_turns: 1, ...extra }));
@@ -95,6 +102,7 @@ export async function autopilotWorkspace(): Promise<AutopilotWorkspace> {
     await writeFile(claudePath, FAKE_CLAUDE);
     await chmod(claudePath, 0o755);
     await writeFile(path.join(fakeDir, "output.json"), JSON.stringify(OUTLINE));
+    await writeFile(path.join(fakeDir, "output-verifier.json"), JSON.stringify(VERDICT));
     await scenario("ok");
     await renders.start();
   } catch (error) {
