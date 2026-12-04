@@ -22,8 +22,12 @@ vi.mock("@/components/studio/workspace", () => ({ useStudioApi: () => ({}) }));
 const { ProductionPickerAutopilot } = await import("@/components/studio/ProductionPickerAutopilot");
 const { StudioIntro } = await import("@/components/studio/StudioIntro");
 
-const options = (html: string) =>
-  [...html.matchAll(/<option value="([^"]*)"[^>]*>([^<]*)<\/option>/g)].map(([, value, label]) => ({ value, label }));
+/** The brand field's options only: the picker has other fields with options of their own, such as the length. */
+const options = (html: string) => {
+  const brand = /<select id="[^"]*-brand"[^>]*>([\s\S]*?)<\/select>/.exec(html);
+  expect(brand, "the brand field").not.toBeNull();
+  return [...brand![1].matchAll(/<option value="([^"]*)"[^>]*>([^<]*)<\/option>/g)].map(([, value, label]) => ({ value, label }));
+};
 
 describe("the one-instruction picker's brand field (#334)", () => {
   it("names a brand that has no name yet as \"Your brand\", and a named one by its name", () => {
