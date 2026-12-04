@@ -107,6 +107,17 @@ describe("admission of schema 4 fields", () => {
     expect(ok.script!.chapters).toHaveLength(2);
     expect(applied(asPerson(ok, [{ op: "setScriptChapters", chapters: [] }])).script!.chapters).toBeUndefined();
   });
+
+  it("are script-wide: an agent scoped to one section may add to it but never retitle or regroup chapters", () => {
+    const base = applied(asPerson(scriptProduction(), [{ op: "setScriptChapters", chapters: [{ id: "ch-1", title: "Breathing", sectionIds: ["sec-1"] }] }]));
+    const scoped = { run: { runId: "svc-1", scope: [{ kind: "script-section" as const, sectionId: "sec-1" }] } };
+    // An approved scene's lines need the scene named too, so the allowed change is a new line no scene shows yet.
+    const added = { id: "nl-new", speaker: "narrator", text: "Breathe in for four counts.", claimIds: [] };
+    expect(applyChangeSet(base, cs(base, [{ op: "insertScriptLine", sectionId: "sec-1", afterLineId: null, line: added }], "agent"), scoped).status).toBe("applied");
+    const retitled = applyChangeSet(base, cs(base, [{ op: "setScriptChapters", chapters: [{ id: "ch-1", title: "Something else", sectionIds: ["sec-1"] }] }], "agent"), scoped);
+    expect(retitled.status).toBe("rejected");
+    if (retitled.status === "rejected") expect(retitled.issues.map((i) => i.code)).toContain("out_of_scope");
+  });
 });
 
 describe("a claim's verification", () => {
@@ -149,6 +160,10 @@ describe("a claim's verification", () => {
         const after = applied(apply(doc, [{ op: "upsertClaim", claim: sent(claimOf(doc), change) }]));
         expect(claimOf(after).verification).toBeUndefined();
       }
+      // Citing one more source, with the same text and evidence, is a different claim to judge too.
+      const second = { id: "src-2", kind: "user-note", title: "Notes", retrievedAt: AT, blob: "c".repeat(64), reliability: "unverified", retrievedBy: "user" };
+      const sources = applied(apply(doc, [{ op: "addSource", source: second }, { op: "upsertClaim", claim: sent(claimOf(doc), { sourceIds: ["src-1", "src-2"] }) }]));
+      expect(claimOf(sources).verification).toBeUndefined();
     });
   }
 
