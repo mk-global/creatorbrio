@@ -16,6 +16,7 @@
 import { normalizeForQuote } from "@/lib/research/synthesis";
 import { neutralizePageDelimiters, UNTRUSTED_PAGE_CLOSE, UNTRUSTED_PAGE_OPEN } from "@/lib/source-text";
 import { LIMITS } from "@/lib/video/production/limits";
+import { canonicalJson } from "@/lib/video/production/changes/realization";
 import { Issues } from "@/lib/video/production/primitives";
 import { checkClaimVerification } from "@/lib/video/production/shape-document";
 import { fit } from "./research";
@@ -66,14 +67,25 @@ export interface LocatedPassage {
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 /**
+ * The quote check's folding, with the one thing it does by context made the
+ * same everywhere: lowercasing writes a capital sigma as "ς" at the end of a
+ * word and "σ" elsewhere, so a text folded a piece at a time and a quote folded
+ * whole would disagree. Both are folded to "σ".
+ */
+const fold = (text: string): string => normalizeForQuote(text).replace(/ς/g, "σ");
+
+/**
  * Where a quote is in a text, by the same folding the quote check uses
  * (`normalizeForQuote`), as a range of the original text; null when it is
  * not there. Folding is applied one character with its combining marks at a
  * time, so a page that spells "é" as "e" and a combining accent is found as
  * the check finds it, and every folded unit maps back to its character.
+ * A character whose folded form starts with white space (a space with a
+ * combining mark, or a spacing accent such as "´") keeps that space: folded
+ * alone, it would be trimmed away.
  */
 export function locateQuote(text: string, quote: string): { start: number; end: number } | null {
-  const needle = normalizeForQuote(quote);
+  const needle = fold(quote);
   if (needle.length === 0) return null;
   let folded = "";
   /** For each folded unit, where its character starts and ends in `text`. */
@@ -82,8 +94,10 @@ export function locateQuote(text: string, quote: string): { start: number; end: 
   let space = true;
   for (const { segment, index } of GRAPHEMES.segment(text)) {
     const end = index + segment.length;
-    const whitespace = /^\s+$/.test(segment);
-    for (const unit of whitespace ? " " : normalizeForQuote(segment) || segment) {
+    const composed = segment.normalize("NFKC");
+    const lead = /^\s+/.exec(composed)?.[0] ?? "";
+    const rest = composed.slice(lead.length);
+    for (const unit of `${lead ? " " : ""}${rest ? fold(rest) || rest : ""}`) {
       if (unit === " ") {
         if (!space) {
           folded += " ";
@@ -186,6 +200,15 @@ export function isStoredVerification(value: unknown, basis: string): value is Cl
   if (!issues.empty) return false;
   const v = value as ClaimVerification;
   return v.basis === basis && !(v.verdict === "supported" && v.quoteCheck !== "found");
+}
+
+/**
+ * Whether a stored verdict proposal is exactly the verdict a claim holds, in
+ * the form it is committed: its four fields, compared as canonical JSON.
+ */
+export function sameVerification(proposal: unknown, held: ClaimVerification): boolean {
+  const fields = (v: Pick<ClaimVerification, "verdict" | "reason" | "quoteCheck" | "basis">) => canonicalJson({ verdict: v.verdict, reason: v.reason, quoteCheck: v.quoteCheck, basis: v.basis });
+  return isRecord(proposal) && fields(proposal as unknown as ClaimVerification) === fields(held);
 }
 
 /** The verification of a claim no stored passage supports: decided without a model call. */

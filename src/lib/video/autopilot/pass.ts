@@ -37,7 +37,7 @@ import { searchQuery, type SearchOutcome, type SearchProvider } from "@/lib/rese
 import { textHash } from "@/lib/research/synthesis";
 import { findSourceLinks, retrieveLinks, withoutSourceLinks, type SourceOutcome } from "@/lib/source-retrieval";
 import { claimBasis, currentVerification } from "@/lib/video/production/claims";
-import { contextAround, isStoredVerification, locateQuote, needsVerification, parseVerdict, unsupportedWithoutPassages, verificationOf, VERIFIER_SYSTEM_PROMPT, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, VERIFY_SCHEMA, verifyInput, type LocatedPassage } from "./verification";
+import { contextAround, isStoredVerification, locateQuote, needsVerification, parseVerdict, sameVerification, unsupportedWithoutPassages, verificationOf, VERIFIER_SYSTEM_PROMPT, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, VERIFY_SCHEMA, verifyInput, type LocatedPassage } from "./verification";
 import { fit, hasResearch, isResearchProposal, parseResearch, RESEARCH_PROMPT_VERSION, RESEARCH_SCHEMA, RESEARCHER_SYSTEM_PROMPT, researchInput, researchOps, SEARCH_CAP_USD, storableUrl, type ResearchProposal } from "./research";
 import { LIMITS } from "@/lib/video/production/limits";
 import { CLAIM_VERDICTS, PRODUCTION_STAGES, type Claim, type ClaimVerification, type Production, type ProductionStage } from "@/types/production";
@@ -633,8 +633,10 @@ export class Pass {
       const started = Date.now();
       const fp = fingerprint({ kind: "verify-claim", unit: claim.id, inputs: { basis: claimBasis(this.doc, claim), prompt: VERIFY_PROMPT_VERSION, rubric: VERIFY_RUBRIC_VERSION } });
       const records = earlier.get(claim.id) ?? [];
-      const madeNow = records.some((r) => r.status === "succeeded" && r.fingerprint === fp.fingerprint);
-      if (currentVerification(this.doc, claim) && (madeNow || records.length === 0)) this.report("verify-claim", claim.id, "reused", madeNow ? "unchanged" : "assessed before this ledger; kept as it is", started);
+      const made = records.find((r) => r.status === "succeeded" && r.fingerprint === fp.fingerprint);
+      const held = currentVerification(this.doc, claim);
+      // The document's verdict is current only if it is the one made under these versions: an undo or a restore can bring back an older version's verdict for the same content.
+      if (held && (made ? sameVerification(made.proposal, held) : records.length === 0)) this.report("verify-claim", claim.id, "reused", made ? "unchanged" : "assessed before this ledger; kept as it is", started);
       else pending.push({ claim, fp, started, records });
     }
     if (pending.length === 0) return;

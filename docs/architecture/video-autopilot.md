@@ -132,6 +132,7 @@ Every claim of a narrated run is assessed once per content, except a person's ow
   The researcher wrote the claim, title and quote from web pages a hostile author can write.
   The researcher's reliability rating of a source is not shown: the verdict rests on what the passages establish, never on a label a page could steer.
 - The quote check is the server's: each passage is located in its source's side file with the folding research's check uses, each character taken with its combining marks, so a page and a quote that spell an accented letter differently still match.
+  A capital sigma folds the same wherever it stands in a word, because folding a character at a time cannot see where a word ends.
   A passage that is not there is not shown.
   A claim with no passage found is `unsupported` without a model call.
   A claim with any passage missing has quote check `missing` and is never recorded as `supported` (the verifier's `supported` becomes `partial`).
@@ -140,7 +141,10 @@ Every claim of a narrated run is assessed once per content, except a person's ow
 - A verdict is current while it describes the claim's content and was made under the current verifier prompt and rubric versions.
   The content is the claim's basis, which the document holds with the verdict.
   The versions are in the step fingerprint, so the step ledger says which versions made a verdict.
-  A verdict is reused when its basis holds and either the ledger holds a succeeded record of it for this claim with the current fingerprint, or the ledger holds no verification record for this claim at all (a lost ledger, or a verdict made elsewhere, is kept, as research is).
+  A verdict is reused when its basis holds and either the ledger holds a succeeded record for this claim with the current fingerprint whose verdict is the very verdict the document holds, or the ledger holds no verification record for this claim at all (a lost ledger, or a verdict made elsewhere, is kept, as research is).
+  The comparison is of the four stored fields (verdict, reason, quote check and basis) as they are committed.
+  An undo or a label restore can bring back, for the same content, a verdict an earlier version made: the pass then commits again the verdict recorded for the current versions, with no call.
+  When that record is damaged, the claim is treated as an exhausted one: it is left unassessed with an information finding, the stale verdict is cleared, and nothing is bought again for the same fingerprint.
   A change to one claim re-verifies only that claim.
   Raising the prompt or rubric version re-verifies each claim once.
   An undo or restore to content judged before brings its verdict back with the document, and it is reused with no new call when it was made under the current versions.
@@ -151,7 +155,7 @@ Every claim of a narrated run is assessed once per content, except a person's ow
 - The verdicts bought in a pass are committed even when another claim's verification then fails or stops the pass, so a failure never throws away a paid verdict.
   Nothing is committed after the person presses Stop.
 - A claim whose verifications used up their attempts, or whose stored verdict is not valid (a damaged ledger record), is given no verdict.
-  It stays unassessed, which nothing narrates, and the pass records an information finding that names the claim by its text, in at most 80 characters, and says it could not be verified and will not be narrated.
+  It stays unassessed, which nothing narrates, and the pass records an information finding that names the claim by its text, in about 80 characters, and says it could not be verified and will not be narrated.
   The finding is not a decision the person must make, so it does not hold the run before review, and the Studio does not ask for one: the claim is simply never narrated.
   The pass goes on: the other verdicts are committed and the later steps run.
   A verdict the claim held from earlier verifier versions is cleared, so nothing narrates what could not be verified now.
@@ -174,6 +178,7 @@ After the call the attempt records its outcome: a reported cost counts as spent;
 No call is claimed to happen exactly once.
 The charge is saved before the attempt is marked finished, so a crash in between leaves a reserved attempt that recovery charges again in full: counted twice rather than never. Recovery follows the same order: it saves the whole reservation as uncertain spend before marking the attempt uncertain.
 A step fingerprint gets at most three attempts per role, succeeded and uncertain ones included; then the run fails and says so, rather than retrying without limit.
+A claim's verification is the one exception: its claim is left unassessed with an information finding and the run goes on ([Claim verification](#claim-verification)).
 A call the person stopped is charged its whole reservation but does not count towards the three; the budget bounds those.
 The step records the model that actually answered, from the CLI's per-model usage, not only the route's alias.
 
@@ -230,5 +235,5 @@ If the run cannot be started after the production was created (its run record ca
 - Each commit section is one undo step, under the store's 100-step history limit.
 - Automatic labels beyond the newest ten that the run created are removed; a person's labels, and `auto-` labels a person made before #280, are never removed.
 - The outline is never regenerated, so a changed instruction does not change an existing video.
-- One model call and one render at a time per production.
+- One render at a time per production, and one model call at a time, except that up to two claim verifications run at once.
 - The run record is written by one server process; two servers on the same data folder are not supported.

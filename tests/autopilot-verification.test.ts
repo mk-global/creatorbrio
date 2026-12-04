@@ -26,6 +26,7 @@ import { DEFAULT_ROUTES, ModelRuntime, type ModelCall, type ModelOutcome, type M
 import { Ledger } from "@/lib/video/autopilot/ledger";
 import { contextAround, isStoredVerification, locateQuote, parseVerdict, verificationOf, verifyInput, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, type LocatedPassage } from "@/lib/video/autopilot/verification";
 import { fingerprint } from "@/lib/video/autopilot/fingerprint";
+import { normalizeForQuote } from "@/lib/research/synthesis";
 import { MAX_ATTEMPTS } from "@/lib/video/autopilot/pass";
 import { claimBasis, currentVerification } from "@/lib/video/production/claims";
 import { isBoundedText } from "@/lib/creative-brief";
@@ -113,6 +114,33 @@ describe("locating a passage", () => {
       }
     }
     expect(locateQuote(decomposed, "Cafe du Port opened in 1950")).toBeNull();
+  });
+
+  it("finds an all-capitals Greek quote that the research check finds, whatever the case of a sigma at the end of a word", () => {
+    const page = "Η ΚΥΒΕΡΝΗΣΗ ΑΝΑΚΟΙΝΩΣΕ ΝΕΟΥΣ ΦΟΡΟΥΣ ΣΤΗΝ ΕΛΛΑΔΑ.";
+    const cases: Array<[quote: string, span: string]> = [
+      ["Η ΚΥΒΕΡΝΗΣΗ ΑΝΑΚΟΙΝΩΣΕ ΝΕΟΥΣ ΦΟΡΟΥΣ", "Η ΚΥΒΕΡΝΗΣΗ ΑΝΑΚΟΙΝΩΣΕ ΝΕΟΥΣ ΦΟΡΟΥΣ"],
+      ["ΝΕΟΥΣ ΦΟΡΟΥΣ ΣΤΗΝ", "ΝΕΟΥΣ ΦΟΡΟΥΣ ΣΤΗΝ"],
+      ["ΟΥΣ ΣΤΗΝ ΕΛΛΑΔΑ", "ΟΥΣ ΣΤΗΝ ΕΛΛΑΔΑ"],
+      ["νεους φορους", "ΝΕΟΥΣ ΦΟΡΟΥΣ"],
+    ];
+    for (const [quote, span] of cases) {
+      // The precondition: research's check finds the quote in the page.
+      expect(normalizeForQuote(page).includes(normalizeForQuote(quote)), quote).toBe(true);
+      const at = locateQuote(page, quote);
+      expect(at, quote).not.toBeNull();
+      expect(page.slice(at!.start, at!.end)).toBe(span);
+    }
+  });
+
+  it("keeps the space of a character that begins with white space, as the research check keeps it", () => {
+    // A space followed by a combining accent is one character; so are a no-break space and an accent, and a spacing accent that folds to a space and a combining one.
+    for (const text of ["He said a \u0301b and left.", "He said a\u00a0\u0301b and left.", "He said a \u00b4b and left.", "He said don\u00b4t go."]) {
+      const quote = text.slice(8, text.length - 4);
+      const at = locateQuote(text, quote);
+      expect(at, JSON.stringify(quote)).not.toBeNull();
+      expect(text.slice(at!.start, at!.end)).toBe(quote);
+    }
   });
 
   it("maps a match back to the right place after characters that take two UTF-16 units", () => {
@@ -218,7 +246,7 @@ afterEach(async () => {
 const retrieve = async (urls: string[]): Promise<SourceOutcome[]> => urls.map((url) => ({ url, host: PAGE.host, ok: true, title: PAGE.title, text: PAGE.text, truncated: false }));
 const ledger = () => new Ledger(path.join(ws.workdir, "video"), ID, "test-instance");
 
-async function pass(runtime: ModelRuntime = new ModelRuntime(DEFAULT_ROUTES), capUsd = 5, signal: AbortSignal = new AbortController().signal) {
+async function pass(runtime: ModelRuntime = new ModelRuntime(DEFAULT_ROUTES), capUsd = 5, signal: AbortSignal = new AbortController().signal, log: (event: string, fields: Record<string, unknown>) => void = () => undefined) {
   const l = ledger();
   let run: RunRecord | null = await l.readRun();
   if (!run) {
@@ -232,7 +260,7 @@ async function pass(runtime: ModelRuntime = new ModelRuntime(DEFAULT_ROUTES), ca
     brand: BRAND,
     signal,
     now: () => new Date().toISOString(),
-    log: () => undefined,
+    log,
     pollMs: 10,
     checkRender: async () => [],
     search: () => [{ name: "brave" as const, search: async () => ({ ok: true as const, urls: [PAGE.url] }) }],
@@ -290,6 +318,13 @@ describe("verification in a narrated run", () => {
     expect(verifySteps(report).map((s) => s.outcome)).toEqual(["ran", "ran", "ran"]);
     expect(verifySteps(report).map((s) => s.why)).toEqual(["not verified yet", "not verified yet", "no cited passage is in a stored source; unsupported without a model call"]);
     expect(report.findings).toContainEqual(expect.objectContaining({ code: "claims_verified", message: "3 claims assessed against their cited passages: 2 supported, 1 unsupported" }));
+
+    // The next pass finds every verdict as it recorded it: no call and no commit.
+    const calls = (await verifierInputs()).length;
+    const next = await pass();
+    expect(next.report.committedChangeSets).toBe(0);
+    expect((await verifierInputs()).length).toBe(calls);
+    expect(verifySteps(next.report).map((s) => s.outcome)).toEqual(["reused", "reused", "reused"]);
   });
 
   it("re-verifies only a claim whose content changed, and reuses every other verdict", { timeout: 60_000 }, async () => {
@@ -473,6 +508,7 @@ describe("a verdict's currency against the step ledger", () => {
 
     const again = await pass(runtime);
     expect(seen.verifier).toBe(10);
+    expect(again.report.committedChangeSets).toBe(0);
     expect(verifySteps(again.report).map((s) => s.outcome)).toEqual(["reused", "reused", "reused", "reused", "reused"]);
   });
 
@@ -511,6 +547,80 @@ describe("a verdict's currency against the step ledger", () => {
   });
 });
 
+/** Pass 1 verifies every claim as supported; the rubric is then raised and pass 2 verifies them as unsupported; the person then goes back to before pass 2, by an undo or a label restore, and continues. */
+async function backPastTheBump(how: "undo" | "label") {
+  await ws.create();
+  const first = stubRuntime();
+  await pass(first.runtime);
+  expect(first.seen.verifier).toBe(5);
+  if (how === "label") {
+    const loaded = await ws.store.load(ID);
+    if (loaded.status !== "ok") throw new Error(loaded.status);
+    expect((await ws.store.label(ID, "before-bump", { expectedGeneration: loaded.state.generation })).status).toBe("applied");
+  }
+  await asMadeUnderPrevious("rubric");
+  const second = stubRuntime({ verify: () => ({ status: "succeeded", output: { verdict: "unsupported", reason: "The passage is about something else." }, costUsd: 0.04, model: "stub" }) });
+  await pass(second.runtime);
+  expect(second.seen.verifier).toBe(5);
+  const bumped = await doc();
+  for (const claim of bumped.research!.claims) expect(currentVerification(bumped, claim)?.verdict).toBe("unsupported");
+
+  const loaded = await ws.store.load(ID);
+  if (loaded.status !== "ok") throw new Error(loaded.status);
+  const undone = how === "undo" ? await ws.store.undo(ID, { changeSetId: "u1", at: AT }) : await ws.store.restoreLabel(ID, "before-bump", { changeSetId: "r1", at: AT }, { expectedGeneration: loaded.state.generation });
+  expect(undone.status).toBe("applied");
+  // The old version's verdicts are back, for the same content.
+  const back = await doc();
+  for (const claim of back.research!.claims) expect(currentVerification(back, claim)?.verdict).toBe("supported");
+  const third = stubRuntime();
+  expect((await pass(third.runtime)).run.state).toBe("paused_for_history");
+  await continueRun();
+  return third;
+}
+
+describe("going back past a version bump", () => {
+  it.each(["undo", "label"] as const)("commits the current version's verdict again with no call after an %s to before the re-verification", { timeout: 120_000 }, async (how) => {
+    const { runtime, seen } = await backPastTheBump(how);
+    const { report, run } = await pass(runtime);
+    expect(run.state).toBe("idle");
+    expect(seen.verifier).toBe(0);
+    expect(report.committedChangeSets).toBeGreaterThan(0);
+    const d = await doc();
+    for (const claim of d.research!.claims) expect(currentVerification(d, claim)).toMatchObject({ verdict: "unsupported", reason: "The passage is about something else." });
+    expect(verifySteps(report).map((s) => s.outcome)).toEqual(["reused", "reused", "reused", "reused", "reused"]);
+    expect(new Set(verifySteps(report).map((s) => s.why))).toEqual(new Set(["the verdict made earlier for this content; no new model call"]));
+
+    // Once recommitted, the verdicts stand: nothing to call and nothing to commit.
+    const next = await pass(runtime);
+    expect(seen.verifier).toBe(0);
+    expect(next.report.committedChangeSets).toBe(0);
+  });
+
+  it("leaves a claim unassessed, with its stale verdict cleared, when the verdict recorded for it is damaged, and never buys it again", { timeout: 120_000 }, async () => {
+    const { runtime, seen } = await backPastTheBump("undo");
+    const d = await doc();
+    const damaged = claimByText(d, "The light was automated");
+    const fp = claimFingerprint(d, damaged);
+    const record = (await ledger().readStep(fp.fingerprint))!;
+    expect(record.status).toBe("succeeded");
+    await ledger().writeStep({ ...record, proposal: { ...(record.proposal as object), reason: "x".repeat(501) } });
+
+    const { report, run } = await pass(runtime);
+    expect(run.state).toBe("idle");
+    expect(seen.verifier).toBe(0);
+    const after = await doc();
+    expect(claimByText(after, "The light was automated").verification).toBeUndefined();
+    expect(after.research!.claims.filter((c) => currentVerification(after, c)?.verdict === "unsupported")).toHaveLength(4);
+    expect(notVerified(report)).toEqual([expect.objectContaining({ severity: "info", message: expect.stringContaining("the verdict stored for it is not valid") })]);
+
+    const next = await pass(runtime);
+    expect(seen.verifier).toBe(0);
+    expect(next.report.committedChangeSets).toBe(0);
+    expect(claimByText(await doc(), "The light was automated").verification).toBeUndefined();
+    expect(notVerified(next.report)).toHaveLength(1);
+  });
+});
+
 describe("a claim that cannot be verified", () => {
   it("is left unassessed and named, while the other verdicts are committed and the run goes on", { timeout: 120_000 }, async () => {
     await ws.create();
@@ -544,6 +654,7 @@ describe("a claim that cannot be verified", () => {
     // It is never bought again, and every pass still says so.
     const later = await pass(runtime);
     expect(seen.verifier).toBe(7);
+    expect(later.report.committedChangeSets).toBe(0);
     expect(notVerified(later.report)).toHaveLength(1);
   });
 
@@ -591,6 +702,7 @@ describe("a claim that cannot be verified", () => {
       expect(seen.verifier).toBe(calls);
       expect(claimByText(await doc(), "The light was automated").verification).toBeUndefined();
       expect(notVerified(report)).toEqual([expect.objectContaining({ severity: "info", message: expect.stringContaining("the verdict stored for it is not valid") })]);
+      expect(report.committedChangeSets).toBe(0);
     }
   });
 
@@ -613,14 +725,19 @@ describe("when work stops", () => {
     await ws.create();
     const read = service.readSourceText.bind(service);
     let reads = 0;
-    // The second worker is held up before it reserves its call; the first one's call fails meanwhile.
+    // The second worker is held up before it reserves its call until the first one's call has failed: the pass reports
+    // that failure just before it throws it, and nothing waits on a clock.
+    let released!: () => void;
+    const firstFailed = new Promise<void>((resolve) => (released = resolve));
     service.readSourceText = async (...args: Parameters<typeof read>) => {
       reads += 1;
-      if (reads === 2) await new Promise((r) => setTimeout(r, 250));
+      if (reads === 2) await firstFailed;
       return read(...args);
     };
     const { runtime, seen } = stubRuntime({ verify: () => FAILED });
-    const { run } = await pass(runtime);
+    const { run } = await pass(runtime, 5, new AbortController().signal, (event, fields) => {
+      if (event === "step" && fields.outcome === "failed") released();
+    });
     expect(run.state).toBe("failed");
     expect(seen.verifier).toBe(1);
     expect(await verifierAttempts()).toHaveLength(1);
