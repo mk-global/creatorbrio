@@ -82,6 +82,44 @@ export function sceneCaption(doc: Production, scene: Scene): string {
   return scene.scriptLineIds.map((id) => lines.get(id) ?? "").filter(Boolean).join(" ");
 }
 
+/** The longest phrase a caption cue shows when a scene's lines are split, in characters. */
+export const PHRASE_CHARS = 84;
+
+/**
+ * A scene's caption as cues across `duration` frames. Text that fits one cue
+ * is one cue for the whole scene, exactly as before narrated scripts (#345);
+ * longer text is split into phrases of at most PHRASE_CHARS characters that
+ * never cross a sentence, each shown for its share of the words, until
+ * narration gives word timings (#348).
+ */
+export function captionCues(text: string, duration: number): Array<{ start: number; end: number; text: string }> {
+  if (textLength(text) <= CAPTION_LIMITS.text) return [{ start: 0, end: duration, text }];
+  const phrases: string[] = [];
+  for (const sentence of text.split(/(?<=[.!?…])\s+/)) {
+    let current = "";
+    for (const word of sentence.split(/\s+/).filter(Boolean)) {
+      const next = current ? `${current} ${word}` : word;
+      if (current && textLength(next) > PHRASE_CHARS) {
+        phrases.push(current);
+        current = word;
+      } else current = next;
+    }
+    if (current) phrases.push(Array.from(current).slice(0, CAPTION_LIMITS.text).join(""));
+  }
+  const words = phrases.map((p) => p.split(/\s+/).length);
+  const total = words.reduce((a, b) => a + b, 0);
+  if (phrases.length > duration) return [{ start: 0, end: duration, text: phrases.join(" ").slice(0, CAPTION_LIMITS.text) }];
+  const cues: Array<{ start: number; end: number; text: string }> = [];
+  let seen = 0;
+  phrases.forEach((phrase, i) => {
+    const start = i === 0 ? 0 : cues[i - 1].end;
+    seen += words[i];
+    const end = i === phrases.length - 1 ? duration : Math.max(start + 1, Math.min(duration - (phrases.length - 1 - i), Math.round((seen / total) * duration)));
+    cues.push({ start, end, text: phrase });
+  });
+  return cues;
+}
+
 export function ownedClips(doc: Production, sceneId: string): Array<{ trackId: string; clip: Clip }> {
   return doc.timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter((c) => c.sceneId === sceneId).map((clip) => ({ trackId: t.id, clip })));
 }
@@ -97,8 +135,9 @@ export function realizeBlockers(doc: Production, scene: Scene): Finding[] {
   if (scene.title.trim().length === 0 || textLength(scene.title) > TITLE_CARD_LIMITS.title) {
     findings.push({ code: "title_too_long", severity: "material", sceneId: scene.id, message: `the title must be 1 to ${TITLE_CARD_LIMITS.title} characters to fit a title card` });
   }
-  if (caption.length === 0 || textLength(caption) > CAPTION_LIMITS.text) {
-    findings.push({ code: "caption_too_long", severity: "material", sceneId: scene.id, message: `the caption must be 1 to ${CAPTION_LIMITS.text} characters` });
+  const words = caption.split(/\s+/).filter(Boolean).length;
+  if (caption.length === 0 || words > CAPTION_LIMITS.words) {
+    findings.push({ code: "caption_too_long", severity: "material", sceneId: scene.id, message: `the scene's lines must have 1 to ${CAPTION_LIMITS.words} words of captions` });
   }
   if (FORBIDDEN_TEXT.test(scene.title) || FORBIDDEN_TEXT.test(caption)) {
     findings.push({ code: "unusable_text", severity: "material", sceneId: scene.id, message: "the title or caption contains a line break, tab or control character, which title cards and captions cannot show" });
@@ -122,7 +161,7 @@ export function desiredClips(doc: Production, scene: Scene, backgroundId: string
         id: `${scene.id}-cap`,
         start,
         duration,
-        capability: { ...CAPTIONS, params: { preset: "sentence", position: "lower", cues: [{ start: 0, end: duration, text: sceneCaption(doc, scene) }] } },
+        capability: { ...CAPTIONS, params: { preset: "sentence", position: "lower", cues: captionCues(sceneCaption(doc, scene), duration) } },
         layer: "front",
         sceneId: scene.id,
       },

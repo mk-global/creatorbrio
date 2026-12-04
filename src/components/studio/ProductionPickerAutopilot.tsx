@@ -25,6 +25,21 @@ const FORMATS = [
   { id: "instagram-reel", label: "Instagram Reel", detail: "9:16, 1080 × 1920" },
 ] as const;
 
+/** The lengths offered per format, in seconds, inside the range the server accepts (#345); the first is the default. */
+const LENGTHS: Record<(typeof FORMATS)[number]["id"], ReadonlyArray<{ seconds: number; label: string }>> = {
+  youtube: [
+    { seconds: 180, label: "About 3 minutes" },
+    { seconds: 60, label: "About 1 minute" },
+    { seconds: 300, label: "About 5 minutes" },
+    { seconds: 600, label: "About 10 minutes" },
+  ],
+  "instagram-reel": [
+    { seconds: 60, label: "About 60 seconds" },
+    { seconds: 30, label: "About 30 seconds" },
+    { seconds: 90, label: "About 90 seconds" },
+  ],
+};
+
 const field =
   "w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50";
 
@@ -34,11 +49,14 @@ export function ProductionPickerAutopilot({ onCreated }: { onCreated: (id: strin
   const [instruction, setInstruction] = useState("");
   const [format, setFormat] = useState<(typeof FORMATS)[number]["id"]>("youtube");
   const [brandId, setBrandId] = useState<string | null>(null);
+  const [seconds, setSeconds] = useState<number | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const id = useId();
   const chosenBrand = brandId ?? selectedBrandId ?? defaultBrandId ?? brands[0]?.id ?? null;
   const length = instruction.replace(/\s+/g, " ").trim().length;
+  // A length chosen for one format is not carried to the other: each format offers its own.
+  const durationSeconds = LENGTHS[format].find((l) => l.seconds === seconds)?.seconds ?? LENGTHS[format][0].seconds;
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -48,7 +66,7 @@ export function ProductionPickerAutopilot({ onCreated }: { onCreated: (id: strin
     setSending(true);
     setError(null);
     try {
-      const started = await api.startAutopilot({ instruction, format, ...(chosenBrand ? { brandId: chosenBrand } : {}), budgetUsd: DEFAULT_BUDGET_USD });
+      const started = await api.startAutopilot({ instruction, format, durationSeconds, ...(chosenBrand ? { brandId: chosenBrand } : {}), budgetUsd: DEFAULT_BUDGET_USD });
       onCreated(started.productionId);
     } catch (e) {
       setError(createErrorMessage(e instanceof StudioApiError ? e : new StudioApiError(0, "unexpected_error", "something went wrong in the page")));
@@ -63,7 +81,7 @@ export function ProductionPickerAutopilot({ onCreated }: { onCreated: (id: strin
         Make a video from one instruction
       </h3>
       <p id={`${id}-help`} className="mt-0.5 text-xs text-muted-foreground">
-        CreatorBrio writes a short outline of title cards with captions on your brand&apos;s colours, renders it and checks the result. You can edit every part after.
+        CreatorBrio researches the topic, checks each fact against its sources, writes a script in chapters, renders it with captions on your brand&apos;s colours and checks the result. You can edit every part after.
       </p>
       <label htmlFor={`${id}-instruction`} className="sr-only">
         Instruction
@@ -99,18 +117,32 @@ export function ProductionPickerAutopilot({ onCreated }: { onCreated: (id: strin
             ))}
           </div>
         </fieldset>
-        <div>
-          <label htmlFor={`${id}-brand`} className="block text-xs font-medium text-foreground">
-            Brand
-          </label>
-          <select id={`${id}-brand`} value={chosenBrand ?? ""} onChange={(e) => setBrandId(e.target.value)} disabled={sending || brands.length === 0} className={cn(field, "mt-1.5 h-10")}>
-            {brands.length === 0 && <option value="">Default brand</option>}
-            {brands.map((b) => (
-              <option key={b.id} value={b.id}>
-                {brandDisplayName(b)}
-              </option>
-            ))}
-          </select>
+        <div className="flex flex-col gap-3">
+          <div>
+            <label htmlFor={`${id}-length`} className="block text-xs font-medium text-foreground">
+              Length
+            </label>
+            <select id={`${id}-length`} value={durationSeconds} onChange={(e) => setSeconds(Number(e.target.value))} disabled={sending} className={cn(field, "mt-1.5 h-10")}>
+              {LENGTHS[format].map((l) => (
+                <option key={l.seconds} value={l.seconds}>
+                  {l.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label htmlFor={`${id}-brand`} className="block text-xs font-medium text-foreground">
+              Brand
+            </label>
+            <select id={`${id}-brand`} value={chosenBrand ?? ""} onChange={(e) => setBrandId(e.target.value)} disabled={sending || brands.length === 0} className={cn(field, "mt-1.5 h-10")}>
+              {brands.length === 0 && <option value="">Default brand</option>}
+              {brands.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {brandDisplayName(b)}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
       </div>
 

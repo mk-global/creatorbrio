@@ -18,7 +18,7 @@ You describe a post in the chat panel; a planning step decides what the post sho
 The slides render live in the editor, and you export them as Instagram PNGs or as a LinkedIn PDF whose text stays real, selectable text.
 
 An early **Video Studio** edits short Instagram Reels by hand: import footage and music, trim and arrange clips, add titles and captions, and export a verified MP4.
-It can also make a first video from one instruction, as a Reel or a 16:9 YouTube video: a short outline of title cards with captions on your brand's colours, rendered and checked, that you then edit the same way.
+It can also make a first video from one instruction, as a Reel or a 16:9 YouTube video of the length you choose: it researches the topic, checks each fact against its sources, writes a script in chapters from the facts that hold up, and renders it as title cards with captions on your brand's colours, checked, that you then edit the same way.
 It is the foundation for AI-assisted video editing, which is the main work in progress and is not built yet.
 
 CreatorBrio runs on your computer and keeps your work in plain files, with no accounts and no cloud storage.
@@ -65,7 +65,7 @@ The same idea is being extended to video: one production that you can edit by ha
 | Captions and hashtags | **Works.** The agent writes them on request; the editor shows them with copy buttons but does not edit them. |
 | Export | **Works.** **Instagram · PNG ZIP** at exact pixel sizes (or one PNG for a one-slide carousel) and **LinkedIn · PDF**, printed natively so its text can be selected and searched. A slide the PDF cannot print faithfully is refused with the reason, not flattened into a picture. |
 | Edit a video by hand (Video Studio) | **Early.** Import by file path, preview with sound, move, trim, split and delete clips, add titles, lower thirds and typed captions, undo and redo, and export an MP4 checked against Instagram's Reel requirements or, for 16:9, a 1920x1080 YouTube profile. Verified with synthetic media only. |
-| Make a video from one instruction | **Early.** Your Claude Code writes a short outline; CreatorBrio turns it into title cards with captions on your brand's colours, renders a 1920x1080 or 9:16 MP4 and checks it, within a model budget you set (an estimate, $2 by default). After you edit, it redoes only the work your edit affects, never overwrites a clip you edited by hand, and pauses after an undo until you continue. No narration, footage or music yet. See [What we're building now](#what-were-building-now). |
+| Make a video from one instruction | **Early.** Your Claude Code researches the topic, has each fact checked against its sources in a separate call, and writes a script in chapters that states only the facts assessed as supported; CreatorBrio turns it into title cards with captions on your brand's colours, renders a 1920x1080 or 9:16 MP4 of about the length you choose and checks it, within a model budget you set (an estimate, $8 by default). When a fact is corrected, it rewrites only the lines that cite it, never a line you edited. After you edit, it redoes only the work your edit affects, never overwrites a clip you edited by hand, and pauses after an undo until you continue. No narration, footage or music yet. See [What we're building now](#what-were-building-now). |
 
 <table>
 <tr>
@@ -169,7 +169,7 @@ Your Claude account's own usage limits always apply; the costs CreatorBrio logs 
 3. Create a production, import a video and a sound file by their full paths, and add them to the timeline.
 4. Add a title card or captions from the Inspector, then **Export** an Instagram Reel and download the MP4 once it passes the checks.
 
-To make a video from one instruction instead, type the instruction under **Make a video from one instruction**, choose a format and brand, and press **Make video**.
+To make a video from one instruction instead, type the instruction under **Make a video from one instruction**, choose a format, a length and a brand, and press **Make video**.
 The **Automatic production** panel shows each step and its result, and the run's estimated spend; edit a scene's title or caption in its **Outline** and only that scene's work and the render run again.
 
 How the page works is described in [docs/architecture/video-studio-page.md](docs/architecture/video-studio-page.md).
@@ -238,6 +238,7 @@ More detail:
 The next work is **autonomous video production**: a complete, editable documentary or short from one instruction.
 It is planned in the [architecture](docs/research/video-studio/autonomous-video-production.md) ([#272](https://github.com/mk-global/creatorbrio/issues/272)).
 Its foundation is built ([#278](https://github.com/mk-global/creatorbrio/issues/278)): a durable run that makes a captioned title-card video from one instruction and redoes only the work an edit affects.
+Research, fact checking and the chaptered script are in place ([#274](https://github.com/mk-global/creatorbrio/issues/274)); narration is next.
 Research, narration, sourcing and music come next.
 The **Edit Studio** follows it: taking a creator's raw footage to a finished, editable short video, with AI doing the tedious parts and every AI change reversible.
 It is tracked by [Campaign A, #135](https://github.com/mk-global/creatorbrio/issues/135), within the [Video Studio roadmap](docs/roadmap/video-studio/README.md).
@@ -268,7 +269,7 @@ Acceptance is based on evidence, not dates, so the roadmap has no release dates.
 - **Next: autonomous video production.**
   A complete, editable documentary or short from one instruction, with grounded research, narration through ElevenLabs or a local engine, archival media with recorded rights, and targeted corrections that redo only the affected work.
   The plan and its six tracked steps are in the [architecture](docs/research/video-studio/autonomous-video-production.md) ([#272](https://github.com/mk-global/creatorbrio/issues/272)).
-  Its foundation is built ([#278](https://github.com/mk-global/creatorbrio/issues/278)); research, narration, sourcing, music and corrections are the next steps.
+  Its foundation is built ([#278](https://github.com/mk-global/creatorbrio/issues/278)), and research, fact checking and the chaptered script are in place ([#274](https://github.com/mk-global/creatorbrio/issues/274)); narration, sourcing, music and corrections are the next steps.
 - **Then: the Edit Studio and the rest of the Create Studio.**
   The remaining Edit Studio work above, and topic or script to a voiced, illustrated, animated video with consistent characters.
   Each is released only when it meets its acceptance tests and produces publishable results.

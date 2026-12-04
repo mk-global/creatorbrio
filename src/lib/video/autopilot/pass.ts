@@ -22,7 +22,7 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 
-import { AUTO_LABEL_PREFIX, heldBy, type ProductionOp } from "@/lib/video/production/changes";
+import { AUTO_LABEL_PREFIX, heldBy, type ProductionOp, type ScopeTarget } from "@/lib/video/production/changes";
 import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, sceneCaption, writeBackground } from "./materialize";
 import { CHECK_POLICY, checkRender, checkScene, RENDER_VALIDATOR, SCENE_VALIDATOR, type RenderEvidence } from "./checks";
 import { changedInputs, clipSlice, digest, fingerprint, productionSlice, sceneSlice } from "./fingerprint";
@@ -37,6 +37,8 @@ import { searchQuery, type SearchOutcome, type SearchProvider } from "@/lib/rese
 import { textHash } from "@/lib/research/synthesis";
 import { findSourceLinks, retrieveLinks, withoutSourceLinks, type SourceOutcome } from "@/lib/source-retrieval";
 import { claimBasis, currentVerification } from "@/lib/video/production/claims";
+import { estimateMs, lineDigest, lineNarratable, narratableClaims, NARRATION_WPM, parseScript, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, scriptInput, scriptOps, wordRange, type ScriptProposal } from "./script";
+import { parseRevision, REVISE_PROMPT_VERSION, REVISE_SCHEMA, REVISE_SYSTEM_PROMPT, reviseInput } from "./revise";
 import { contextAround, isStoredVerification, locateQuote, needsVerification, parseVerdict, sameVerification, unsupportedWithoutPassages, verificationOf, VERIFIER_SYSTEM_PROMPT, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, VERIFY_SCHEMA, verifyInput, type LocatedPassage } from "./verification";
 import { fit, hasResearch, isResearchProposal, parseResearch, RESEARCH_PROMPT_VERSION, RESEARCH_SCHEMA, RESEARCHER_SYSTEM_PROMPT, researchInput, researchOps, SEARCH_CAP_USD, storableUrl, type ResearchProposal } from "./research";
 import { LIMITS } from "@/lib/video/production/limits";
@@ -151,6 +153,11 @@ export class Pass {
     return this.state.history.current;
   }
 
+  /** Every script line in order; read through a method for the same reason as `sceneIds`. */
+  private scriptLines() {
+    return (this.doc.script?.sections ?? []).flatMap((x) => x.lines);
+  }
+
   /** Read through a method so a narrowing made before a commit never outlives it. */
   private sceneIds(): string[] {
     return this.doc.storyboard?.scenes.map((s) => s.id) ?? [];
@@ -164,7 +171,11 @@ export class Pass {
       await this.reload();
       await this.research();
       await this.verifyClaims();
-      await this.outline();
+      if (this.run.pipeline === "narrated") {
+        await this.script();
+        await this.reviseLines();
+        this.holdUnnarratableLines();
+      } else await this.outline();
       await this.background();
       await this.realize();
       await this.verifyScenes();
@@ -323,13 +334,13 @@ export class Pass {
    * A change by someone else in between makes the pass start again from the
    * new state, so a newer edit is never overwritten.
    */
-  private async commit(summary: string, batches: Array<{ id: string; ops: ProductionOp[]; scope?: { sceneIds: string[] } }>): Promise<void> {
+  private async commit(summary: string, batches: Array<{ id: string; ops: ProductionOp[]; scope?: { sceneIds: string[] } }>, runScope: ScopeTarget[] | null = null): Promise<void> {
     if (batches.length === 0) return;
     this.checkAbort();
     const runId = this.deps.service.newRunId();
     this.run.openRunId = runId;
     await this.save();
-    const begun = await this.deps.service.beginRun(this.productionId, runId, null, this.state.generation);
+    const begun = await this.deps.service.beginRun(this.productionId, runId, runScope, this.state.generation);
     if (begun.status === "generation_mismatch" || begun.status === "conflict") throw new Retry();
     if (begun.status !== "applied") throw new Stop("failed", `automatic production could not begin its changes (${begun.status})`);
     let revision = begun.production.revision;
@@ -741,6 +752,197 @@ export class Pass {
     const record = this.record("verify-claim", claim.id, fp, { status: "committing", proposal: verification, changeSetId: `cs-verify-${fp.fingerprint.slice(0, 16)}`, costUsd: cost, model });
     await this.deps.ledger.writeStep(record);
     return { kind: "verdict", claim, record, why, cost, model, started, reused: false };
+  }
+
+  // -- narrated script ---------------------------------------------------------------
+
+  /** The content basis of each claim a line cites, as one digest: what changes when any of them is corrected. */
+  private citesDigest(claimIds: readonly string[]): string {
+    const claims = new Map((this.doc.research?.claims ?? []).map((c) => [c.id, c]));
+    return digest(claimIds.map((id) => {
+      const claim = claims.get(id);
+      return claim ? claimBasis(this.doc, claim) : null;
+    }));
+  }
+
+  /** Per line, what automatic production wrote: the line's digest and the basis of the claims it cited. */
+  private writtenOutputs(lines: ReadonlyArray<{ id: string; text: string; claimIds: string[] }>): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const line of lines) {
+      out[`line:${line.id}`] = lineDigest(line);
+      out[`cites:${line.id}`] = this.citesDigest(line.claimIds);
+    }
+    return out;
+  }
+
+  /**
+   * Writes the chaptered script once (#345), from the brief, the target
+   * duration and the claims that may be narrated, with the storyboard bridge.
+   * A script present is kept; a later change of its inputs is reported, and
+   * the lines whose claims changed are revised one by one instead.
+   */
+  private async script(): Promise<void> {
+    const started = Date.now();
+    const unit = this.productionId;
+    const claims = narratableClaims(this.doc);
+    const brief = this.doc.brief;
+    const fp = fingerprint({
+      kind: "script",
+      unit,
+      inputs: {
+        brief: [brief.objective?.value ?? "", brief.audience?.value ?? "", brief.centralMessage?.value ?? "", brief.callToAction?.value ?? "", brief.tone, brief.mustInclude.map((i) => i.text), brief.mustAvoid.map((i) => i.text)],
+        target: brief.targetDurationMs,
+        platform: this.doc.format.platform,
+        brand: this.deps.brand.name,
+        claims: claims.map((c) => [c.id, c.text, c.basis]),
+        prompt: SCRIPT_PROMPT_VERSION,
+        rate: NARRATION_WPM,
+      },
+    });
+    if (this.doc.script || this.doc.storyboard) {
+      const last = await this.lastRecord("script", unit);
+      if (last && last.fingerprint !== fp.fingerprint && last.inputs.brief !== fp.inputs.brief) {
+        this.findings.push({ code: "instruction_changed", severity: "info", message: "the brief changed after the script was written; the script is kept as it is" });
+      }
+      this.report("script", unit, "reused", last?.fingerprint === fp.fingerprint ? "unchanged" : "a script is present; it is never rewritten whole", started);
+      return;
+    }
+    if (!brief.objective?.value) throw new Stop("failed", "the production has no instruction to start from");
+    let record = await this.deps.ledger.readStep(fp.fingerprint);
+    let cost: number | null = null;
+    let model: string | null = null;
+    let why = claims.length === 0 ? "no script yet; no claim may be narrated, so it states no facts" : "no script yet";
+    const reusable = (record?.status === "committing" || record?.status === "succeeded") && record.proposal !== undefined && record.proposal !== null;
+    if (!reusable) {
+      const bought = await this.callModel({
+        role: "director.script",
+        fingerprint: fp.fingerprint,
+        step: { kind: "script", unit, started },
+        what: "the script",
+        exhausted: `the script was attempted ${MAX_ATTEMPTS} times without being kept; change the instruction or the target length to try again`,
+        systemPrompt: SCRIPT_SYSTEM_PROMPT,
+        schema: SCRIPT_SCHEMA,
+        input: scriptInput(this.doc, this.deps.brand.name, claims),
+      });
+      cost = bought.costUsd;
+      model = bought.model;
+      const parsed = parseScript(bought.output, claims, wordRange(this.doc));
+      if (!parsed.ok) {
+        this.report("script", unit, "failed", parsed.message, started, cost, model);
+        throw new Stop("failed", `the script was not usable: ${parsed.message}; Resume tries again`);
+      }
+      record = this.record("script", unit, fp, { status: "committing", proposal: parsed.proposal, changeSetId: `cs-script-${fp.fingerprint.slice(0, 16)}`, costUsd: cost, model });
+      await this.deps.ledger.writeStep(record);
+    } else {
+      why = "committing the script written earlier for these inputs; no new model call";
+    }
+    if (claims.length === 0) this.findings.push({ code: "no_narratable_claims", severity: "info", message: "no claim was assessed as supported by its sources, so the script states no facts" });
+    await this.commit("Narrated script", [{ id: record!.changeSetId!, ops: scriptOps(record!.proposal as ScriptProposal) }]);
+    await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs: { scenes: digest(this.sceneIds()), ...this.writtenOutputs(this.scriptLines()) }, at: this.deps.now() });
+    this.report("script", unit, "ran", why, started, cost, model);
+    await this.advanceStage("storyboard", [fp.fingerprint]);
+  }
+
+  /** What automatic production last wrote for a line, from its latest revision or else the script; null for a person's own line. */
+  private async lastWritten(lineId: string, script: StepRecord | null): Promise<{ line: string; cites: string } | null> {
+    const revision = await this.lastRecord("revise-line", lineId);
+    const source = revision ?? script;
+    const line = source?.outputs[`line:${lineId}`];
+    const cites = source?.outputs[`cites:${lineId}`];
+    return line && cites ? { line, cites } : null;
+  }
+
+  /**
+   * Revises each line automatic production wrote whose cited claims changed
+   * since (#345), one model call and one change set scoped to that line each.
+   * A line a person edited, or one in a scene they locked, is never rewritten:
+   * a material finding names it.
+   */
+  private async reviseLines(): Promise<void> {
+    const script = await this.lastRecord("script", this.productionId);
+    const sections = this.doc.script?.sections ?? [];
+    for (const section of sections) {
+      for (let i = 0; i < section.lines.length; i++) {
+        const line = section.lines[i];
+        const written = await this.lastWritten(line.id, script);
+        if (!written || this.citesDigest(line.claimIds) === written.cites) continue;
+        const started = Date.now();
+        const quoted = `"${line.text.slice(0, 60)}${line.text.length > 60 ? "…" : ""}"`;
+        if (lineDigest(line) !== written.line) {
+          this.findings.push({ code: "claim_changed_under_edited_line", severity: "material", message: `a claim cited by a line you edited changed: ${quoted}; check that line` });
+          this.report("revise-line", line.id, "skipped", "you edited this line; it is never rewritten", started);
+          continue;
+        }
+        const scene = this.doc.storyboard?.scenes.find((x) => x.scriptLineIds.includes(line.id)) ?? null;
+        if (scene?.status === "locked") {
+          this.findings.push({ code: "claim_changed_in_locked_scene", severity: "material", sceneId: scene.id, message: `a claim cited by a line in a scene you locked changed: ${quoted}; unlock the scene or edit the line yourself` });
+          this.report("revise-line", line.id, "skipped", "its scene is locked", started);
+          continue;
+        }
+        await this.reviseLine(section.id, i, scene?.id ?? null, started);
+      }
+    }
+  }
+
+  private async reviseLine(sectionId: string, index: number, sceneId: string | null, started: number): Promise<void> {
+    const section = this.doc.script!.sections.find((x) => x.id === sectionId)!;
+    const line = section.lines[index];
+    const claims = narratableClaims(this.doc);
+    const narratable = new Set(claims.map((c) => c.id));
+    const byId = new Map((this.doc.research?.claims ?? []).map((c) => [c.id, c]));
+    const cited = line.claimIds.filter((id) => byId.has(id)).map((id) => ({ text: byId.get(id)!.text, narratable: narratable.has(id) }));
+    const fp = fingerprint({ kind: "revise-line", unit: line.id, inputs: { line: lineDigest(line), cites: this.citesDigest(line.claimIds), claims: claims.map((c) => [c.id, c.text]), prompt: REVISE_PROMPT_VERSION } });
+    let record = await this.deps.ledger.readStep(fp.fingerprint);
+    let cost: number | null = null;
+    let model: string | null = null;
+    let why = "a claim this line cites changed";
+    if (!((record?.status === "committing" || record?.status === "succeeded") && record.proposal)) {
+      const bought = await this.callModel({
+        role: "director.script",
+        fingerprint: fp.fingerprint,
+        step: { kind: "revise-line", unit: line.id, started },
+        what: "a line's revision",
+        exhausted: `a line's revision was attempted ${MAX_ATTEMPTS} times without being kept; edit the line yourself to settle it`,
+        systemPrompt: REVISE_SYSTEM_PROMPT,
+        schema: REVISE_SCHEMA,
+        input: reviseInput({ line: line.text, before: section.lines[index - 1]?.text ?? null, after: section.lines[index + 1]?.text ?? null, cited, claims }),
+      });
+      cost = bought.costUsd;
+      model = bought.model;
+      const parsed = parseRevision(bought.output, claims);
+      if (!parsed.ok) {
+        this.report("revise-line", line.id, "failed", parsed.message, started, cost, model);
+        throw new Stop("failed", `a line's revision was not usable: ${parsed.message}; Resume tries again`);
+      }
+      record = this.record("revise-line", line.id, fp, { status: "committing", proposal: parsed.line, changeSetId: `cs-revise-${fp.fingerprint.slice(0, 16)}`, costUsd: cost, model });
+      await this.deps.ledger.writeStep(record);
+    } else {
+      why = "the revision made earlier for this line and these claims; no new model call";
+    }
+    const next = record!.proposal as { text: string; claimIds: string[] };
+    await this.commit(
+      "Line revised after a claim it cites changed",
+      [{ id: record!.changeSetId!, ops: [{ op: "editScriptLine", lineId: line.id, text: next.text, claimIds: next.claimIds, estimatedMs: estimateMs(next.text) }] }],
+      // The scene showing the line is named too: a realized scene changes only when its change names it.
+      [{ kind: "script-line", lineId: line.id }, ...(sceneId ? [{ kind: "scene" as const, sceneId }] : [])]
+    );
+    await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs: this.writtenOutputs([{ id: line.id, ...next }]), at: this.deps.now() });
+    this.report("revise-line", line.id, "ran", why, started, cost, model);
+  }
+
+  /**
+   * The narration gate (#345): a line citing a claim that may not be narrated
+   * now (no current verdict, or one other than supported, unless it is the
+   * person's own assertion) is held from narration, with a material finding.
+   */
+  private holdUnnarratableLines(): void {
+    const held = this.scriptLines().filter((l) => !lineNarratable(this.doc, l.claimIds));
+    if (held.length === 0) return;
+    this.findings.push({
+      code: "lines_held_from_narration",
+      severity: "material",
+      message: `${held.length} line${held.length === 1 ? " cites" : "s cite"} a claim not assessed as supported, so ${held.length === 1 ? "it is" : "they are"} held from narration: "${held[0].text.slice(0, 60)}${held[0].text.length > 60 ? "…" : ""}"${held.length > 1 ? " and others" : ""}`,
+    });
   }
 
   // -- outline -------------------------------------------------------------------

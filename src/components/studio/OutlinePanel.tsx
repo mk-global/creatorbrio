@@ -2,7 +2,8 @@
 
 /**
  * The Outline (#284): each scene's title and caption, edited in place. A
- * title is changed with `editScene` and a caption with `editScriptLine`,
+ * narrated scene (#345) has several script lines, each edited on its own. A
+ * title is changed with `editScene` and a caption or line with `editScriptLine`,
  * through the production session like every other edit, so an automatic run
  * sees exactly the change a person would make anywhere else. An edit is sent
  * when the field loses focus or Enter is pressed, and only when it changed.
@@ -11,14 +12,15 @@ import { useRef, useState } from "react";
 
 import { CAPTION_LIMITS } from "@/lib/video/capabilities/captions";
 import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
+import { SCRIPT_LIMITS } from "@/lib/video/autopilot/script-limits";
 
 import type { CommandOutcome } from "@/lib/video/studio/production-session";
 import type { Production, Scene } from "@/types/production";
 import { useWorkspace } from "./workspace";
 
-function captionLine(production: Production, scene: Scene) {
-  const lines = (production.script?.sections ?? []).flatMap((s) => s.lines);
-  return lines.find((l) => l.id === scene.scriptLineIds[0]) ?? null;
+function sceneLines(production: Production, scene: Scene) {
+  const lines = new Map((production.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
+  return scene.scriptLineIds.flatMap((id) => lines.get(id) ?? []);
 }
 
 function Field({ label, value, max, disabled, onCommit }: { label: string; value: string; max: number; disabled: boolean; onCommit: (next: string) => Promise<CommandOutcome> }) {
@@ -75,7 +77,9 @@ export function OutlinePanel() {
       <h3 className="text-xs font-medium text-foreground">Outline</h3>
       <ol className="mt-1.5 space-y-2">
         {scenes.map((scene, i) => {
-          const line = captionLine(production, scene);
+          const lines = sceneLines(production, scene);
+          // A narrated script (it has chapters) has spoken lines of up to 300 characters; a one-cue caption is shorter.
+          const narrated = production.script?.chapters !== undefined;
           return (
             <li key={scene.id} className="grid grid-cols-[1.25rem_minmax(0,1fr)] gap-x-1.5 gap-y-1">
               <span className="pt-1.5 text-right text-xs text-muted-foreground tabular-nums">{i + 1}</span>
@@ -87,19 +91,18 @@ export function OutlinePanel() {
                 disabled={state.busy}
                 onCommit={(title) => session.apply(`Title of scene ${i + 1}`, [{ op: "editScene", sceneId: scene.id, patch: { title } }])}
               />
-              {line && (
-                <>
+              {lines.map((line, k) => (
+                <div key={`line-${line.id}`} className="contents">
                   <span />
                   <Field
-                    key={`caption-${line.id}`}
-                    label={`Scene ${i + 1} caption`}
+                    label={narrated ? `Scene ${i + 1} line ${k + 1}` : `Scene ${i + 1} caption`}
                     value={line.text}
-                    max={CAPTION_LIMITS.text}
+                    max={narrated ? SCRIPT_LIMITS.line : CAPTION_LIMITS.text}
                     disabled={state.busy}
-                    onCommit={(text) => session.apply(`Caption of scene ${i + 1}`, [{ op: "editScriptLine", lineId: line.id, text }])}
+                    onCommit={(text) => session.apply(narrated ? `Line ${k + 1} of scene ${i + 1}` : `Caption of scene ${i + 1}`, [{ op: "editScriptLine", lineId: line.id, text }])}
                   />
-                </>
-              )}
+                </div>
+              ))}
             </li>
           );
         })}

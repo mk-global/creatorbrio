@@ -34,7 +34,7 @@ import { LIMITS } from "@/lib/video/production/limits";
 import type { SourceOutcome } from "@/lib/source-retrieval";
 import type { ReconcileReport, RunRecord } from "@/lib/video/autopilot/types";
 import { CLAIM_VERDICTS, type Claim, type Production } from "@/types/production";
-import { AT, BRAND, OUTLINE, PRODUCTION_ID as ID, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
+import { AT, BRAND, OUTLINE, SCRIPT, PRODUCTION_ID as ID, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
 
 interface LabelledSet {
   sources: Record<string, { title: string; reliability: "primary" | "reputable-secondary" | "unverified"; text: string }>;
@@ -395,6 +395,7 @@ function stubRuntime(options: { researcherCapUsd?: number; verifierCostUsd?: num
     route: (role: ModelRole) => routes[role],
     async call(call: ModelCall): Promise<ModelOutcome> {
       if (call.role === "researcher") return { status: "succeeded", output: options.research ?? FIVE, costUsd: 0.04, model: "stub" };
+      if (call.role === "director.script") return { status: "succeeded", output: SCRIPT, costUsd: 0.04, model: "stub" };
       if (call.role !== "verifier") return { status: "succeeded", output: OUTLINE, costUsd: 0.04, model: "stub" };
       seen.verifier += 1;
       const n = seen.verifier;

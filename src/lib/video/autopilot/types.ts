@@ -67,7 +67,7 @@ export interface RunRecord {
   updatedAt: string;
 }
 
-export type StepKind = "research" | "verify-claim" | "outline" | "background" | "realize" | "layout" | "check-scene" | "render" | "check-render";
+export type StepKind = "research" | "verify-claim" | "script" | "revise-line" | "outline" | "background" | "realize" | "layout" | "check-scene" | "render" | "check-render";
 
 /** Regeneration steps produce content; verification steps produce findings and never change the production. */
 export const VERIFICATION_STEPS: ReadonlySet<StepKind> = new Set(["check-scene", "check-render"]);

@@ -193,7 +193,8 @@ describe("research in a narrated run", () => {
     expect(run.state).toBe("idle");
     expect(stepOf(report, "research")).toMatchObject({ outcome: "ran" });
     // The verifier (#344) assesses the one claim with a found passage; the other is unsupported without a call.
-    expect(await roles()).toEqual(["researcher", "verifier", "other"]);
+    // A narrated run then writes its script (#345) where a walking-skeleton run makes its outline.
+    expect(await roles()).toEqual(["researcher", "verifier", "director"]);
 
     const research = (await doc()).research!;
     expect(research.sources).toHaveLength(2);
@@ -303,7 +304,7 @@ describe("what research spends", () => {
     const attempts = await ledger().listAttempts();
     const search = attempts.find((a) => a.role === "research.search")!;
     expect(search).toMatchObject({ status: "succeeded", costUsd: 0.12, capUsd: SEARCH_CAP_USD });
-    expect(attempts.map((a) => a.role).sort()).toEqual(["director.outline", "research.search", "researcher", "verifier"]);
+    expect(attempts.map((a) => a.role).sort()).toEqual(["director.script", "research.search", "researcher", "verifier"]);
     expect(run.budget.spentUsd).toBeCloseTo(0.12 + 0.04 + 0.04 + 0.04, 6);
   });
 

@@ -26,9 +26,11 @@ Research (#343) runs first in a `narrated` run, which only the controller's own 
 |---|---|---|---|
 | `research` (narrated runs only) | web search, page reading and model (`researcher`) | the instruction, the links in it and the brief's questions | sources and claims with quoted evidence in the research dossier, in one change set, and each cited page's text as a side file; see [Research](#research) |
 | `verify-claim` (per claim, narrated runs only) | model (`verifier`), or deterministic | the claim's content basis (its text, sources, evidence and their stored text), the prompt and rubric versions | the claim's verdict, reason and quote check, through the service-only verdict operation; see [Claim verification](#claim-verification) |
-| `outline` | model (`director.outline`) | the instruction, format and brand name | script lines (the captions) and storyboard scenes with titles, in one change set |
+| `script` (narrated runs only) | model (`director.script`) | the brief, its target length, the format, the brand name and the claims that may be narrated | the chaptered script with its hooks, and one title-card scene per section titled by its chapter, in one change set; see [Script](#script) |
+| `revise-line` (per line, narrated runs only) | model (`director.script`) | the line, its neighbours, what the claims it cites say now and the claims it may cite | that one line rewritten, in a change set scoped to the line and its scene; only after a claim it cites changed, and never for a line a person edited or in a scene they locked |
+| `outline` (walking-skeleton runs only) | model (`director.outline`) | the instruction, format and brand name | script lines (the captions) and storyboard scenes with titles, in one change set |
 | `background` | deterministic | brand colours, canvas | a gradient PNG registered as generated media and added to the production; colours set back to earlier ones name the earlier background the background again |
-| `realize` (per scene) | deterministic | the scene's title, its script lines, its length, the background, canvas, capability versions | the scene's background still, title card and caption clips, its realization and its automatic advance to `realized`; when the scene's length changes, every later clip moves by the same amount in the same change set (the one uniform ripple a scene's scope allows) |
+| `realize` (per scene) | deterministic | the scene's title, its script lines, its length, the background, canvas, capability versions | the scene's background still, title card and caption clips (a caption longer than one cue's 120 characters is split into phrases of at most 84 that never cross a sentence, each shown for its share of the words, until narration gives word timings), its realization and its automatic advance to `realized`; when the scene's length changes, every later clip moves by the same amount in the same change set (the one uniform ripple a scene's scope allows) |
 | `layout` | deterministic | scene order and lengths | whole scenes moved so they follow one another from frame 0 |
 | `check-scene` (per scene) | verification | the scene, its clips relative to the scene's first frame, the validator, policy, profile and usage intent | findings; a ripple that only moves the scene keeps this evidence |
 | `render` | render job | the compiled plan without its revision, the profile | the MP4, through the render jobs of [video-rendering.md](video-rendering.md) |
@@ -91,8 +93,8 @@ A run that was just started or resumed reads as `running` while its pass is sche
 ## Research
 
 A run is started with a pipeline, recorded on its run record and kept for the run's life.
-Runs started without one make the walking skeleton's outline (#278); a `narrated` run (#274) researches first.
-Until the script step of #274 uses research, the app starts walking-skeleton runs, and only the controller's own callers choose `narrated`.
+Every run the app starts is `narrated` (#345): it researches, verifies the claims and writes a chaptered script.
+A run started before #345, with no pipeline, keeps making the walking skeleton's outline (#278).
 
 Research runs once per production, as the outline does:
 
@@ -164,6 +166,29 @@ Every claim of a narrated run is assessed once per content, except a person's ow
 A verdict is the model's assessment of the cited passages, never proof: the product says "supported by its cited sources (assessed)", never "verified".
 How well the verifier separates supported claims from planted misattributions is measured on a labelled synthetic set (`tests/fixtures/claim-verification-set.json`) by an opt-in evaluation against the real CLI (`eval/claim-verification/verify.eval.ts`); the recorded results are on #274.
 
+## Script
+
+The story director writes the narration once per production, as research is made once (#345).
+It sees the brief (the instruction, audience, message, call to action, tone, must-include and must-avoid), the target length as words at 150 a minute, the format, the brand name, and the claims that may be narrated, each under a label (C1, C2, ...):
+
+- a claim whose verdict is current and `supported`;
+- a person's own assertion, marked as theirs.
+
+A claim that is unsupported, partial, contradicted or not yet assessed is never shown, so the script cannot state it.
+The director returns one to three hooks and two to eight chapters of sections and lines, each line citing by label the claims it states a fact from.
+The server refuses the whole answer, as a failed step that Resume retries, when a line cites a label it was not given, when text is empty, too long or carries control characters, or when the script's words at 150 a minute fall more than 20% outside the target.
+The script is committed with its hooks (the first selected), sections, lines (each with its claims and estimated length), chapters, and the storyboard bridge: one title-card scene per section, titled by its chapter and as long as its lines are estimated to take.
+That bridge keeps realization, layout, the checks and the render working until the scene author of #275 replaces it.
+
+A script present is never rewritten whole; a changed brief is reported.
+What changes afterwards is handled line by line:
+
+- **A claim is corrected.** The claim is verified again (#344). Each line automatic production wrote that cites it, and that nobody edited since, is revised in one model call and committed in a change set scoped to that line and the scene showing it; the scene is then realized and checked again, and nothing else is.
+- **A person edited the line, or locked its scene.** It is never rewritten: a material finding names the line and asks the person to check it.
+- **A line cites a claim that may not be narrated now** (its verdict changed, or it lost its verdict). The line is held from narration with a material finding, so the run does not reach review until a person settles it.
+
+What automatic production wrote is recorded per line in the step ledger (the line's text and claims, and the content basis of the claims it cited), which is how a person's edit is told from the generated line and a changed claim from an unchanged one.
+
 ## Budget and model spend
 
 Each production has a cap on estimated model spend, $2 unless the person chooses another (at most $50).
@@ -226,14 +251,17 @@ Files are written atomically; a succeeded step record is replaced only by newer 
 
 ## In the app
 
-A person starts a run from the Studio's **Make a video from one instruction**, or with `POST /api/video/autopilot` ([video-production-api.md](video-production-api.md#automatic-production-runs)); agents are refused.
-The Studio's **Automatic production** panel follows the run, stops, resumes, continues and re-budgets it, and its **Outline** edits titles and captions ([video-studio-page.md](video-studio-page.md#automatic-production)).
+A person starts a run from the Studio's **Make a video from one instruction**, choosing a format, a length and a brand, or with `POST /api/video/autopilot` ([video-production-api.md](video-production-api.md#automatic-production-runs)); agents are refused.
+An intended length (`durationSeconds`, whole seconds inside the format's range: 15 to 90 for a Reel, 30 to 600 for YouTube) sets the brief's target to that length give or take 15%; without one the target is the format's whole range.
+The default budget is $8, because a narrated run reserves each call's whole cap before it starts (research and its search, a verification per claim, the script); what it spends is usually far less.
+The Studio's **Automatic production** panel follows the run, stops, resumes, continues and re-budgets it, and its **Outline** edits titles and captions, or every spoken line of a narrated scene ([video-studio-page.md](video-studio-page.md#automatic-production)).
 If the run cannot be started after the production was created (its run record cannot be written), the production stays as one made by hand, with no run; no route attaches a run to an existing production, so start again from the instruction.
 
 ## Limits
 
 - Each commit section is one undo step, under the store's 100-step history limit.
 - Automatic labels beyond the newest ten that the run created are removed; a person's labels, and `auto-` labels a person made before #280, are never removed.
-- The outline is never regenerated, so a changed instruction does not change an existing video.
+- The outline and the script are never regenerated whole, so a changed instruction does not change an existing video; only lines whose claims changed are revised.
+- Until narration (#348), a narrated scene's length and its caption timing are estimates at 150 words a minute, not measured speech.
 - One render at a time per production, and one model call at a time, except that up to two claim verifications run at once.
 - The run record is written by one server process; two servers on the same data folder are not supported.
