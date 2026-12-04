@@ -9,6 +9,15 @@ import path from "node:path";
 const cli = vi.hoisted(() => ({ path: "" }));
 vi.mock("@/lib/claude-path", () => ({ isClaudeAvailable: () => true, getClaudePath: () => cli.path }));
 
+// Where FFmpeg is missing (CI, #142), ffprobe is stood in for on the generated PNG stills only.
+vi.mock("@/lib/video/media/facts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/video/media/facts")>();
+  const { toolPath } = await vi.importActual<typeof import("@/lib/video/media/tools")>("@/lib/video/media/tools");
+  if (toolPath("ffprobe")) return actual;
+  const { probePngStill } = await import("./helpers/probe-stand-in");
+  return { ...actual, probeFile: (file: string) => probePngStill(file, actual.UnsupportedMedia) };
+});
+
 import { Pass } from "@/lib/video/autopilot/pass";
 import { ProductionService } from "@/lib/video/autopilot/service";
 import { DEFAULT_ROUTES, ModelRuntime } from "@/lib/video/autopilot/runtime";
