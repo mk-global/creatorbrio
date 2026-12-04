@@ -1,8 +1,9 @@
 import type { AspectRatio, Carousel, Slide } from "@/types/carousel";
-import type { BrandColors, BrandConfig, BrandFonts, BrandNarration } from "@/types/brand";
+import type { BrandColors, BrandConfig, BrandFonts, BrandNarration, BrandNarrationDirection } from "@/types/brand";
 import { LIMITS } from "@/lib/video/production/limits";
 import { ID_PATTERN } from "@/lib/video/production/primitives";
-import { isSafePronunciationText, NARRATION_MODEL_PATTERN } from "@/lib/video/production/shape-narration";
+import { checkNarrationDirection, isSafePronunciationText, NARRATION_MODEL_PATTERN } from "@/lib/video/production/shape-narration";
+import { Issues } from "@/lib/video/production/primitives";
 import { NARRATION_ENGINES } from "@/types/production";
 
 /**
@@ -177,8 +178,8 @@ export function pickBrandNarration(body: unknown): { ok: true; narration?: Brand
   if (input.narration === null) return { ok: true, narration: null };
   const n = asRecord(input.narration);
   const keys = Object.keys(n);
-  if (typeof input.narration !== "object" || Array.isArray(input.narration) || keys.some((k) => !["engine", "voiceId", "model", "pronunciations"].includes(k))) {
-    return { ok: false, error: "narration must be { engine, voiceId, model?, pronunciations? }" };
+  if (typeof input.narration !== "object" || Array.isArray(input.narration) || keys.some((k) => !["engine", "voiceId", "model", "pronunciations", "direction"].includes(k))) {
+    return { ok: false, error: "narration must be { engine, voiceId, model?, pronunciations?, direction? }" };
   }
   // One of the production's own engines.
   const engine = NARRATION_ENGINES.find((e) => e === n.engine);
@@ -202,5 +203,33 @@ export function pickBrandNarration(body: unknown): { ok: true; narration?: Brand
     }
     if (entries.length > 0) narration.pronunciations = Object.fromEntries(entries) as Record<string, string>;
   }
+  if (n.direction !== undefined) {
+    const direction = pickBrandDirection(n.direction);
+    if (!direction.ok) return direction;
+    if (Object.keys(direction.direction).length > 0) narration.direction = direction.direction;
+  }
   return { ok: true, narration };
+}
+
+/**
+ * A brand's default delivery (#347): rate, energy and pitch shift only, held
+ * to the production's own direction rule, so a brand default always becomes a
+ * valid voice and the two rules cannot drift apart.
+ */
+function pickBrandDirection(value: unknown): { ok: true; direction: BrandNarrationDirection } | { ok: false; error: string } {
+  const allowed = ["rate", "energy", "pitchShift"];
+  if (value === null || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some((k) => !allowed.includes(k))) {
+    return { ok: false, error: "narration.direction must be { rate?, energy?, pitchShift? }" };
+  }
+  const d = value as Record<string, unknown>;
+  const issues = new Issues();
+  checkNarrationDirection(issues, { rate: 1, ...d }, "narration.direction");
+  if (issues.list.length > 0) {
+    return { ok: false, error: "narration.direction needs a rate from 0.8 to 1.25, an energy of calm, neutral or energetic, and a pitch shift from -12 to 12 semitones" };
+  }
+  const direction: BrandNarrationDirection = {};
+  if (d.rate !== undefined) direction.rate = d.rate as number;
+  if (d.energy !== undefined) direction.energy = d.energy as BrandNarrationDirection["energy"];
+  if (d.pitchShift !== undefined) direction.pitchShift = d.pitchShift as number;
+  return { ok: true, direction };
 }

@@ -1,0 +1,94 @@
+/**
+ * Where a production's narration comes from (#347, architecture section 9):
+ *
+ * - the installation: which engines are set up, from the server environment
+ *   (the ElevenLabs key; the local engine's loopback address, #349);
+ * - the brand: its default voice, engine, model and pronunciations;
+ * - the production: a snapshot of the brand's default taken when it is
+ *   created, then fixed, so narrating it again is reproducible.
+ *
+ * A production's own voice wins, then the brand's; an engine left unnamed (a
+ * voice set before narration existed) is the one the installation has set
+ * up, ElevenLabs first. Only whether an engine is set up ever leaves the
+ * server, never the key or the address.
+ */
+import type { BrandNarration } from "@/types/brand";
+import type { NarrationEngineName, VoiceSettings } from "@/types/production";
+import { ElevenLabsEngine, ELEVENLABS_KEY_ENV, type ElevenLabsDeps } from "./elevenlabs";
+import { NarrationError, type NarrationEngine } from "./types";
+
+/** The local engine's address (#349): an http URL on this computer. */
+export const LOCAL_ENGINE_ENV = "CREATORBRIO_LOCAL_NARRATION_URL";
+
+type Env = Readonly<Record<string, string | undefined>>;
+
+function loopbackUrl(value: string | undefined): URL | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value.trim());
+    const loopback = url.hostname === "127.0.0.1" || url.hostname === "localhost" || url.hostname === "[::1]";
+    return url.protocol === "http:" && loopback && url.username === "" && url.password === "" ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface NarrationInstallation {
+  elevenlabs: { configured: boolean };
+  local: { configured: boolean };
+}
+
+export function narrationInstallation(env: Env = process.env): NarrationInstallation {
+  return {
+    elevenlabs: { configured: (env[ELEVENLABS_KEY_ENV]?.trim() ?? "") !== "" },
+    local: { configured: loopbackUrl(env[LOCAL_ENGINE_ENV]) !== null },
+  };
+}
+
+/** The installation's default engine: ElevenLabs when its key is set, else the local engine, else none. */
+export function defaultEngine(installation: NarrationInstallation): NarrationEngineName | null {
+  if (installation.elevenlabs.configured) return "elevenlabs";
+  if (installation.local.configured) return "local";
+  return null;
+}
+
+/** A brand's narration default as a production's voice: taken once, when the production is created. */
+export function voiceSnapshot(narration: BrandNarration | undefined): VoiceSettings | null {
+  if (!narration) return null;
+  return {
+    voiceId: narration.voiceId,
+    engine: narration.engine,
+    ...(narration.model ? { model: narration.model } : {}),
+    lexiconId: null,
+    defaultDirection: {
+      rate: narration.direction?.rate ?? 1,
+      ...(narration.direction?.energy ? { energy: narration.direction.energy } : {}),
+      ...(narration.direction?.pitchShift !== undefined ? { pitchShift: narration.direction.pitchShift } : {}),
+      ...(narration.pronunciations && Object.keys(narration.pronunciations).length > 0 ? { pronunciations: { ...narration.pronunciations } } : {}),
+    },
+  };
+}
+
+export interface ResolvedVoice {
+  engine: NarrationEngineName;
+  voice: VoiceSettings;
+  source: "production" | "brand";
+}
+
+/** The voice a production is narrated with: its own, else its brand's; refused in words a person can act on. */
+export function resolveVoice(production: { voice: VoiceSettings | null }, brand: BrandNarration | undefined, installation: NarrationInstallation): ResolvedVoice {
+  const voice = production.voice ?? voiceSnapshot(brand);
+  if (!voice) throw new NarrationError("user-correctable", "no_voice", "No narration voice is chosen. Choose one for the brand in Brands, then make the video again");
+  const engine = voice.engine ?? defaultEngine(installation);
+  if (!engine) throw new NarrationError("configuration", "engine_not_configured", `No narration engine is set up. Add ${ELEVENLABS_KEY_ENV} to .env.local, or set up a local engine, and restart CreatorBrio`);
+  if (!installation[engine].configured) {
+    throw new NarrationError("configuration", "engine_not_configured", engine === "elevenlabs" ? `This voice uses ElevenLabs, which is not set up: add ${ELEVENLABS_KEY_ENV} to .env.local and restart CreatorBrio` : `This voice uses a local engine, which is not set up: set ${LOCAL_ENGINE_ENV} and restart CreatorBrio`);
+  }
+  return { engine, voice, source: production.voice ? "production" : "brand" };
+}
+
+/** The engine for a resolved voice, built from the server environment. */
+export function engineFor(engine: NarrationEngineName, env: Env = process.env, deps: Omit<ElevenLabsDeps, "key"> = {}): NarrationEngine {
+  if (engine === "elevenlabs") return new ElevenLabsEngine({ ...deps, key: env[ELEVENLABS_KEY_ENV]?.trim() ?? "" });
+  throw new NarrationError("configuration", "engine_unavailable", "The local narration engine is not available in this version of CreatorBrio yet");
+}

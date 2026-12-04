@@ -46,7 +46,7 @@ An automatic advance is never an approval; delivery stays the person's decision.
 ## What runs, and what is reused
 
 A step's fingerprint is the SHA-256 of its kind, unit and named inputs, each a canonical JSON slice of the production with sorted keys.
-Server stamps are removed by path, never by key name: revisions, creation and update times, provenance, approval times, `advance`, `stageAdvance`, and a realization's `materializedAtRevision` and `diverged`.
+Server stamps are removed by path, never by key name: the schema version, revisions, creation and update times, provenance, approval times, `advance`, `stageAdvance`, and a realization's `materializedAtRevision` and `diverged`.
 Substantive content, rights, usage intent and claims always count.
 A verification fingerprint also names its validator and version, the policy version and the configuration that changes its verdict, so changing a check invalidates exactly the evidence it produced.
 

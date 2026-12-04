@@ -67,15 +67,15 @@ The fingerprint is the digest of the scene's clips taken relative to the scene's
 ### Narration pronunciations
 
 A narration direction's `pronunciations` map a word to how it is said.
-They sit on a voice's `defaultDirection`, a script line's `delivery` and a scene's `audio.voiceDirection`, and a brand's `narration.pronunciations` is copied into a voice.
+They sit on a voice's `defaultDirection`, a script line's `delivery` and a scene's `audio.voiceDirection`; a brand's `narration.pronunciations` are copied into the voice of a production automatic production creates for that brand (#347, [video-narration.md](video-narration.md#configuration)).
 Two rules apply, and they differ on purpose (#342):
 
-- **Admission** holds a word and its respelling to bounded text only: non-empty, within the limit, and without a control character other than tab and newline.
+- **Admission** holds a word and its respelling to bounded text only: non-empty, within the limit, and without an ASCII control character other than tab and newline (C1 controls such as U+0085 are admitted).
   Every read of a stored document passes through admission, so a document stored before the entry rule existed always loads, and an edit that leaves its pronunciations alone, such as a rename, still goes through.
 - **Entry** holds them to more.
   A word or respelling that enters may hold none of:
   - any control character: U+0000 to U+001F (tab and newline included), U+007F and U+0080 to U+009F (NEL included);
-  - U+061C, U+200B, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069 and U+FEFF, which are zero-width or change the direction text is shown in;
+  - U+061C, U+180E, U+200B, U+200E, U+200F, U+202A to U+202E, U+2060 to U+2064, U+2066 to U+206F, U+FEFF and U+FFF9 to U+FFFB, which are invisible or change the direction text is shown in;
   - U+2028 and U+2029, the line and paragraph separators.
 
   Zero-width non-joiner and joiner (U+200C, U+200D) and the soft hyphen (U+00AD) are allowed, because Persian, the Indic scripts and emoji sequences are spelled with them.

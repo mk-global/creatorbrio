@@ -3,6 +3,7 @@ import { AgentWorkspaceError, ConversationGoneError, conversationFolderExists } 
 import { NextRequest, NextResponse } from "next/server";
 import { spawn } from "child_process";
 import crossSpawn from "cross-spawn";
+import { withoutProviderSecrets } from "@/lib/provider-secrets";
 import { getClaudePath, isClaudeAvailable } from "@/lib/claude-path";
 import { buildSystemPrompt } from "@/lib/chat-system-prompt";
 import { resolveBrandForCarousel, BrandNotFoundError } from "@/lib/brand";
@@ -424,8 +425,8 @@ export async function POST(request: NextRequest) {
       try {
         childProcess = spawner(claudePath, containedRun ? containedRun.args : designArgs(taskMessage), {
           cwd: containedRun ? containedRun.cwd : process.cwd(),
-          // The contained profile's explicit allowlist; the legacy agent inherits everything.
-          ...(containedRun ? { env: containedRun.env as NodeJS.ProcessEnv, detached: true } : { signal: abortController.signal }),
+          // The contained profile's explicit allowlist; the legacy agent inherits everything but provider secrets (#347).
+          ...(containedRun ? { env: containedRun.env as NodeJS.ProcessEnv, detached: true } : { env: withoutProviderSecrets(process.env), signal: abortController.signal }),
           stdio: ["pipe", "pipe", "pipe"],
         });
         // Close stdin — we don't send input to the subprocess

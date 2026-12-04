@@ -392,6 +392,18 @@ describe("brand API", () => {
       expect((await put({ narration: good })).status).toBe(200);
       expect((await stored()).narration).toEqual(good);
     }
+    // A default delivery is held to the production's own direction rule (#347).
+    const withDirection = (direction: unknown) => ({ engine: "local", voiceId: "af_heart", direction });
+    for (const bad of [{ rate: 2 }, { rate: 0.5 }, { energy: "loud" }, { pitchShift: 13 }, { pausesMs: [] }, { pronunciations: {} }, [], null, "calm"]) {
+      const refused = await put({ narration: withDirection(bad) });
+      expect(refused.status, JSON.stringify(bad)).toBe(400);
+      expect((await refused.json()).error).toMatch(/narration\.direction/);
+    }
+    const delivery = withDirection({ rate: 1.1, energy: "calm", pitchShift: -2 });
+    expect((await put({ narration: delivery })).status).toBe(200);
+    expect((await stored()).narration).toEqual(delivery);
+    expect((await put({ narration: withDirection({}) })).status).toBe(200);
+    expect((await stored()).narration).toEqual({ engine: "local", voiceId: "af_heart" });
     // Words and respellings refuse every control character, the zero-width space and no-break mark, the bidirectional marks and the line and paragraph separators, not only line breaks.
     const unsafe = ["\u2028", "\u2029", "\u0085", "\u0080", "\u009f", "\u007f", "\u200e", "\u200f", "\u061c", "\u200b", "\ufeff", "\u202a", "\u202e", "\u2066", "\u2069", "\u0000", "\t", "\n"];
     for (const ch of unsafe) {

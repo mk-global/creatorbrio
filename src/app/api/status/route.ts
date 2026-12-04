@@ -8,6 +8,7 @@ import { agentTokenFile, tokenGuidance } from "@/lib/agent-sign-in";
 import { configuredSearchProviders } from "@/lib/research/providers";
 import { braveKeyConfigured } from "@/lib/research/search";
 import { serverRestartRequired } from "@/lib/server-runtime";
+import { narrationInstallation } from "@/lib/video/narration/config";
 
 /**
  * What Settings and Home tell a person about this computer (#175): whether
@@ -33,6 +34,10 @@ import { serverRestartRequired } from "@/lib/server-runtime";
  * from was removed, for example by a Homebrew upgrade (#309): the server must
  * be restarted before routes it has not built yet can answer. Only the
  * boolean is sent, never the path or the version.
+ *
+ * `narration.engines` says which narration engines are set up (#347):
+ * ElevenLabs when its key is set, the local engine when its loopback address
+ * is; never the key, the address or anything derived from them.
  */
 export async function GET() {
   const capabilities = await capabilityStatus({ referenceCount: 0, intactAssetCount: 0 });
@@ -48,6 +53,7 @@ export async function GET() {
         provider: claudeAvailable ? (configuredSearchProviders({ claudeAvailable })[0]?.name ?? null) : null,
       },
     },
+    narration: { engines: narrationInstallation() },
   });
 }
 

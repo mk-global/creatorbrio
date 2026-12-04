@@ -14,7 +14,9 @@ export const NARRATION_MODEL_PATTERN = new RegExp(`^[A-Za-z0-9][A-Za-z0-9._-]{0,
 /**
  * The characters a new pronunciation word or respelling may not hold (#342):
  * every control character (C0 including tab and newline, DEL and C1 including
- * NEL), the zero-width space and no-break mark (U+200B, U+FEFF), the
+ * NEL), the zero-width and invisible format characters (U+180E, U+200B,
+ * U+2060-U+2064, U+206A-U+206F, U+FEFF, and the interlinear annotation marks
+ * U+FFF9-U+FFFB, #347), the
  * bidirectional marks and overrides (U+061C, U+200E, U+200F, U+202A-U+202E,
  * U+2066-U+2069) and the line and paragraph separators (U+2028, U+2029).
  * Each hides or reorders what a person reads in a lexicon or changes where a
@@ -22,7 +24,7 @@ export const NARRATION_MODEL_PATTERN = new RegExp(`^[A-Za-z0-9][A-Za-z0-9._-]{0,
  * hyphen (U+00AD) are not here: Persian and the Indic scripts spell words with
  * them, and emoji sequences are joined by them.
  */
-const PRONUNCIATION_REFUSED = /[\p{Cc}\u061c\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/u;
+const PRONUNCIATION_REFUSED = /[\p{Cc}\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb]/u;
 
 /**
  * A pronunciation's word or respelling as it enters: non-empty text of at

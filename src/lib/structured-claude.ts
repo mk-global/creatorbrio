@@ -1,4 +1,5 @@
 import type { ChildProcess } from "node:child_process";
+import { withoutProviderSecrets } from "@/lib/provider-secrets";
 import crossSpawn from "cross-spawn";
 import { getClaudePath } from "./claude-path";
 
@@ -84,7 +85,8 @@ export function runStructuredClaude(
   return new Promise<StructuredCliOutcome>((resolve) => {
     let child: ChildProcess;
     try {
-      child = crossSpawn(getClaudePath(), args, { cwd, stdio: ["pipe", "pipe", "pipe"], env });
+      // Whatever environment the caller passes, no provider secret reaches the CLI (#347).
+      child = crossSpawn(getClaudePath(), args, { cwd, stdio: ["pipe", "pipe", "pipe"], env: withoutProviderSecrets(env) });
     } catch {
       resolve({ exitCode: null, stdout: "", timedOut: false, cancelled: false, startError: true });
       return;

@@ -179,6 +179,11 @@ describe("admission of schema 4 fields", () => {
     ...Array.from({ length: 5 }, (_, c) => String.fromCharCode(0x202a + c)),
     ...Array.from({ length: 4 }, (_, c) => String.fromCharCode(0x2066 + c)),
     "\ufeff",
+    // Invisible format characters (#347): the Mongolian vowel separator, the word joiner and invisible operators, the deprecated format controls, the interlinear annotation marks.
+    "\u180e",
+    ...Array.from({ length: 5 }, (_, c) => String.fromCharCode(0x2060 + c)),
+    ...Array.from({ length: 6 }, (_, c) => String.fromCharCode(0x206a + c)),
+    ...Array.from({ length: 3 }, (_, c) => String.fromCharCode(0xfff9 + c)),
   ];
   /** Characters a script needs in a word: Persian and Indic joiners, emoji sequences, a soft hyphen. */
   const ALLOWED_AT_ENTRY = ["\u200c", "\u200d", "\u00ad"];

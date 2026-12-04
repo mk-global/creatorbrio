@@ -50,4 +50,18 @@ describe("the app status without Claude Code, under the contained profile (#246)
     const body = await (await statusRoute()).json();
     expect(body.designAgent).toEqual({ profile: "legacy" });
   });
+
+  it("says which narration engines are set up, never the key or the address (#347)", async () => {
+    process.env.ELEVENLABS_API_KEY = "sk_test_status_key_0123456789";
+    process.env.CREATORBRIO_LOCAL_NARRATION_URL = "http://127.0.0.1:8880";
+    try {
+      const text = await (await statusRoute()).text();
+      expect(JSON.parse(text).narration).toEqual({ engines: { elevenlabs: { configured: true }, local: { configured: true } } });
+      expect(text).not.toContain("sk_test_status_key");
+      expect(text).not.toContain("8880");
+    } finally {
+      delete process.env.ELEVENLABS_API_KEY;
+      delete process.env.CREATORBRIO_LOCAL_NARRATION_URL;
+    }
+  });
 });

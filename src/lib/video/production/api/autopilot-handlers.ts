@@ -14,6 +14,7 @@
  * no paths, owners, attempts' raw output or provider messages.
  */
 import { getBrandById, getDefaultBrandId } from "@/lib/brand";
+import { voiceSnapshot } from "@/lib/video/narration/config";
 import { BRIEF_LIMITS } from "@/lib/creative-brief";
 import { autopilotController, MAX_BUDGET_USD, type ControlResult, type RunStatus } from "../../autopilot/controller";
 import { durationRange, NEW_PRODUCTION_FORMATS, newAutopilotProduction, type NewProductionFormat } from "../new-production";
@@ -104,10 +105,9 @@ export function startAutopilot(request: Request): Promise<Response> {
     if (typeof fields.format !== "string" || !Object.prototype.hasOwnProperty.call(NEW_PRODUCTION_FORMATS, fields.format)) {
       throw invalid(`format must be one of: ${Object.keys(NEW_PRODUCTION_FORMATS).join(", ")}`);
     }
-    let brandId: string;
-    if (fields.brandId === undefined) brandId = await getDefaultBrandId();
-    else if (typeof fields.brandId !== "string" || !(await getBrandById(fields.brandId))) throw invalid("brandId must name one of your brands");
-    else brandId = fields.brandId;
+    const brandId = fields.brandId === undefined ? await getDefaultBrandId() : fields.brandId;
+    const brand = typeof brandId === "string" ? await getBrandById(brandId) : null;
+    if (!brand) throw invalid("brandId must name one of your brands");
     const budget = fields.budgetUsd;
     if (budget !== undefined && (typeof budget !== "number" || !Number.isFinite(budget) || budget <= 0 || budget > MAX_BUDGET_USD)) {
       throw invalid(`budgetUsd must be more than 0 and at most ${MAX_BUDGET_USD}`);
@@ -122,7 +122,8 @@ export function startAutopilot(request: Request): Promise<Response> {
 
     const productionId = ctx.newId("auto");
     const created = await ctx.store.create(
-      newAutopilotProduction({ id: productionId, name: nameFrom(instruction), at: ctx.now(), format, brandId, instruction, ...(seconds === undefined ? {} : { durationSeconds: seconds as number }) })
+      // The brand's narration default becomes the production's own voice, fixed from here on (#347).
+      newAutopilotProduction({ id: productionId, name: nameFrom(instruction), at: ctx.now(), format, brandId: brand.id, instruction, voice: voiceSnapshot(brand.narration), ...(seconds === undefined ? {} : { durationSeconds: seconds as number }) })
     );
     if (created.status !== "applied") return failureResponse(created);
     // A new run researches, checks and scripts (#345); a run started before keeps its own pipeline.
