@@ -38,6 +38,7 @@ import { ownedClips } from "@/lib/video/autopilot/materialize";
 import { chapterViews, criticInput, keepsOrder, CRITIC_SYSTEM_PROMPT, EDITORIAL_PROMPT_VERSION, isChapterRepair, parseFindings, parseRepair, repairInput, REPAIR_SYSTEM_PROMPT } from "@/lib/video/autopilot/editorial";
 import { parseScript, SCRIPT_PROMPT_VERSION, SCRIPT_SYSTEM_PROMPT, wordRange } from "@/lib/video/autopilot/script";
 import { parseRevision } from "@/lib/video/autopilot/revise";
+import { reportHeadline } from "@/lib/video/studio/autopilot-status";
 import type { SourceOutcome } from "@/lib/source-retrieval";
 import type { ReconcileReport, RunRecord } from "@/lib/video/autopilot/types";
 import type { Claim, Production } from "@/types/production";
@@ -62,7 +63,7 @@ afterEach(async () => {
 const retrieve = async (urls: string[]): Promise<SourceOutcome[]> =>
   urls.map((url) => ({ url, host: NARRATED_PAGE.host, ok: true, title: NARRATED_PAGE.title, text: NARRATED_PAGE.text, truncated: false }));
 
-async function pass() {
+async function pass(options: { now?: () => string; signal?: AbortSignal } = {}) {
   const l = new Ledger(path.join(ws.workdir, "video"), ID, "test-instance");
   let run: RunRecord | null = await l.readRun();
   if (!run) {
@@ -74,8 +75,8 @@ async function pass() {
     ledger: l,
     runtime: new ModelRuntime(DEFAULT_ROUTES),
     brand: BRAND,
-    signal: new AbortController().signal,
-    now: () => new Date().toISOString(),
+    signal: options.signal ?? new AbortController().signal,
+    now: options.now ?? (() => new Date().toISOString()),
     log: () => undefined,
     pollMs: 10,
     checkRender: async () => [],
@@ -257,9 +258,9 @@ describe("what a person owns in a chapter", () => {
     const [, mine, third] = chapterLines(d, 0);
     const MINE = "My own words about the evening, written in the Outline.";
     await personChange([{ op: "editScriptLine", lineId: mine.id, text: MINE }, ...viewsOf(d)[0].titles[0].sceneIds.map((sceneId) => ({ op: "editScene", sceneId, patch: { title: "The evening before" } }))]);
-    // A new rubric reviews chapter 1 again; its finding is about the whole chapter, so every line it may change is offered to the repairer.
+    // A new rubric reviews chapter 1 again; its finding is about the whole chapter and about a fact (the one kind of whole-chapter finding the person's edit never takes on), so every line it may change is offered to the repairer.
     rubric.version = 3;
-    await answer("critic", material(null, "The chapter never says why the evening matters."), 1 + (await roles()).filter((r) => r === "critic").length);
+    await answer("critic", factual(null), 1 + (await roles()).filter((r) => r === "critic").length);
     await answer("repairer", { lines: [{ line: "L2", text: "The hours before bed set the stage, and light is the loudest signal of all.", claims: [] }] });
     const { report, run } = await pass();
     expect(run.state).toBe("idle");
@@ -848,6 +849,196 @@ describe("the repair rounds a chapter has used", () => {
   });
 });
 
+describe("the repair rounds a chapter has used, whatever the clock does", () => {
+  const repairCalls = async () => (await roles()).filter((r) => r === "repairer").length;
+  const criticCalls = async () => (await roles()).filter((r) => r === "critic").length;
+  const open = (report: ReconcileReport) => report.findings.filter((f) => f.code === "editorial_open");
+  const NOTHING = { lines: [] };
+  /** A clock an hour behind the records already in the ledger, as after a clock set back, or data from a machine whose clock ran ahead. */
+  const hourAgo = () => new Date(Date.now() - 3_600_000).toISOString();
+  /** Ends a repair loop that is never capped with a failed pass, so a missing cap is a failed assertion and not a hang. */
+  function capLoop(limit: number) {
+    const write = Ledger.prototype.writeStep;
+    let repairs = 0;
+    return vi.spyOn(Ledger.prototype, "writeStep").mockImplementation(async function (this: Ledger, record) {
+      if (record.kind === "repair-chapter" && record.status === "succeeded" && ++repairs > limit) throw new Error("the repair loop was never capped");
+      return write.call(this, record);
+    });
+  }
+  /** A finished first pass, then a new rubric that makes the critic flag chapter 1's second line once (chapter 2 is clean). */
+  async function flaggedAgain() {
+    await ws.create();
+    expect((await pass()).run.state).toBe("idle");
+    rubric.version = 2;
+    await answer("critic", material("L2"), (await criticCalls()) + 1);
+  }
+
+  it("stop at two when the clock stepped back an hour and the repairs changed no line, and the next passes spend nothing", { timeout: 120_000 }, async () => {
+    await flaggedAgain();
+    await answer("repairer", NOTHING);
+    const cap = capLoop(10);
+    const { report, run } = await pass({ now: hourAgo });
+    cap.mockRestore();
+    expect(run.state).toBe("idle");
+    expect(await repairCalls()).toBe(2);
+    expect((await repairsOf()).map((r) => r.outputs.round).sort()).toEqual(["1", "2"]);
+    expect(open(report)).toHaveLength(1);
+    expect(open(report)[0].message).toContain("still open after 2 repair rounds");
+
+    const calls = await ws.modelCalls();
+    await pass({ now: hourAgo });
+    await pass();
+    expect(await ws.modelCalls()).toBe(calls);
+    expect(await repairCalls()).toBe(2);
+  });
+
+  it("stop at two when the clock stepped back an hour and every repair changed a line", { timeout: 120_000 }, async () => {
+    await ws.create();
+    expect((await pass()).run.state).toBe("idle");
+    rubric.version = 2;
+    // Every review flags the second line of its chapter, and every repair rewrites it differently.
+    await answer("critic", material("L2"));
+    for (let n = 1; n <= 12; n++) await answer("repairer", repaired(`Version ${n} of what we say about the night itself.`), n);
+    const cap = capLoop(12);
+    const { report, run } = await pass({ now: hourAgo });
+    cap.mockRestore();
+    expect(run.state).toBe("idle");
+    // Two rounds for each of the two chapters, never a third.
+    expect(await repairCalls()).toBe(4);
+    expect((await repairsOf()).map((r) => `${r.unit}:${r.outputs.round}`).sort()).toEqual(["ch-1:1", "ch-1:2", "ch-2:1", "ch-2:2"]);
+    expect(open(report)).toHaveLength(2);
+  });
+
+  it("are still counted for a repair recorded before records named the history they followed, so such a ledger never gets a round back", { timeout: 120_000 }, async () => {
+    await flaggedAgain();
+    await answer("repairer", NOTHING);
+    expect(open((await pass()).report)).toHaveLength(1);
+    expect(await repairCalls()).toBe(2);
+    // Records made before the anchor was kept name none.
+    for (const r of await repairsOf()) {
+      const outputs = { ...r.outputs };
+      delete outputs.anchor;
+      await ledger().writeStep({ ...r, outputs });
+    }
+    const calls = await ws.modelCalls();
+    const { report } = await pass({ now: hourAgo });
+    expect(await ws.modelCalls()).toBe(calls);
+    expect(open(report)).toHaveLength(1);
+    expect(open(report)[0].message).toContain("still open after 2 repair rounds");
+  });
+
+  it("are not given back by a person deleting the line a revision wrote", { timeout: 180_000 }, async () => {
+    await ws.create();
+    expect((await pass()).run.state).toBe("idle");
+    // A corrected claim revises chapter 2's first line; then its review flags the second line, every time.
+    for (const nth of [3, 4, 5]) await answer("critic", material("L2"), nth);
+    for (let n = 1; n <= 4; n++) await answer("repairer", { lines: [{ line: "L2", text: `Round ${n} says to start tomorrow.`, claims: [] }] }, n);
+    await personChange([corrected(claimByText(await doc(), "People who saw"), "In one study of 40 adults, people who saw morning light fell asleep earlier that night.")]);
+    expect(open((await pass()).report)).toHaveLength(1);
+    expect(await repairCalls()).toBe(2);
+
+    // The person deletes the revised line and its link in the scene: the rounds made after it still count.
+    const d = await doc();
+    const revised = chapterLines(d, 1)[0];
+    const scene = sceneOf(d, revised.id);
+    await personChange([{ op: "editScene", sceneId: scene.id, patch: { scriptLineIds: scene.scriptLineIds.filter((id) => id !== revised.id) } }, { op: "removeScriptLine", lineId: revised.id }]);
+    const calls = await ws.modelCalls();
+    const { report } = await pass();
+    expect(await ws.modelCalls()).toBe(calls);
+    expect(await repairCalls()).toBe(2);
+    expect(open(report)).toHaveLength(1);
+    expect(open(report)[0].message).toContain("still open after 2 repair rounds");
+  });
+
+  it("end at once when the person stops the run, even where the ledger cannot say which rounds were made", { timeout: 120_000 }, async () => {
+    await flaggedAgain();
+    await answer("repairer", NOTHING);
+    expect(open((await pass()).report)).toHaveLength(1);
+    // Both rounds' records are damaged: none names the chapter's history, so none counts and each is made again from its stored proposal, with no model call.
+    for (const r of await repairsOf()) await ledger().writeStep({ ...r, outputs: { ...r.outputs, anchor: "damaged" } });
+    const stop = new AbortController();
+    const write = Ledger.prototype.writeStep;
+    let repairs = 0;
+    vi.spyOn(Ledger.prototype, "writeStep").mockImplementation(async function (this: Ledger, record) {
+      const written = await write.call(this, record);
+      if (record.kind === "repair-chapter" && record.status === "succeeded") {
+        repairs += 1;
+        stop.abort();
+      }
+      return written;
+    });
+    const { run } = await pass({ signal: stop.signal });
+    vi.restoreAllMocks();
+    // The person stopped during the first: the loop never starts the second.
+    expect(run.state).toBe("stopped");
+    expect(repairs).toBe(1);
+  });
+});
+
+describe("a finding about a line", () => {
+  it("names the line, so the headline asks for the person's decision and the Outline can mark it", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await answer("critic", material("L2"), 1);
+    await answer("repairer", { lines: [] });
+    const first = await pass();
+    const line = chapterLines(await doc(), 0)[1];
+    const open = first.report.findings.filter((f) => f.code === "editorial_open");
+    expect(open).toEqual([expect.objectContaining({ severity: "material", lineIds: [line.id] })]);
+    expect(reportHeadline(first.report)).toContain("1 line needs your decision");
+
+    // A pass that makes nothing says so only for what needs no decision: the open finding still names its line.
+    const again = await pass();
+    expect(steps(again.report, "review-chapter").map((s) => s.outcome)).toEqual(["reused", "reused"]);
+    expect(reportHeadline(again.report)).not.toContain("nothing needed doing");
+    expect(reportHeadline(again.report)).toContain("1 line needs your decision");
+  });
+
+  it("is named in a note too, which is not a decision, and a whole-chapter finding names none", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await answer("critic", { findings: [{ line: "L2", rubric: "clarity", severity: "minor", problem: "The line is a little long.", fix: "Cut a clause." }, ...material(null).findings] }, 1);
+    await answer("repairer", { lines: [] });
+    const { report } = await pass();
+    const line = chapterLines(await doc(), 0)[1];
+    expect(report.findings.filter((f) => f.code === "editorial_note")).toEqual([expect.objectContaining({ severity: "info", lineIds: [line.id] })]);
+    const [whole] = report.findings.filter((f) => f.code === "editorial_open");
+    expect(whole).toBeDefined();
+    expect(whole.lineIds).toBeUndefined();
+  });
+});
+
+describe("a repair committed while the person edits", () => {
+  it("never overwrites what they wrote: the commit is refused because the production moved, and the pass starts again", { timeout: 120_000 }, async () => {
+    await ws.create();
+    expect((await pass()).run.state).toBe("idle");
+    // A new rubric reviews chapter 1 again and flags its second line; the repairer answers with a rewrite.
+    rubric.version = 2;
+    await answer("critic", material("L2"), (await roles()).filter((r) => r === "critic").length + 1);
+    await answer("repairer", repaired("Most of us blame a bad night on the night, not on the evening that came before it."));
+    const MINE = "My own words about the night, written while the model answered.";
+    const target = chapterLines(await doc(), 0)[1];
+    // The person rewrites that line while the repairer is answering.
+    const call = ModelRuntime.prototype.call;
+    vi.spyOn(ModelRuntime.prototype, "call").mockImplementation(async function (this: ModelRuntime, request) {
+      const outcome = await call.call(this, request);
+      if (request.role === "director.script") await personChange([{ op: "editScriptLine", lineId: target.id, text: MINE, claimIds: [] }]);
+      return outcome;
+    });
+    const { retry } = await pass();
+    vi.restoreAllMocks();
+    expect(retry).toBe(true);
+    expect(lines(await doc()).find((l) => l.id === target.id)!.text).toBe(MINE);
+    // The repair was prepared and never committed, so no round was made.
+    expect((await repairsOf()).map((r) => r.status)).toEqual(["committing"]);
+
+    // The line is theirs now: the next pass repairs nothing and rewrites nothing, and holds nothing against the run (it reviews chapter 2, which the stopped pass never reached).
+    const { report, run } = await pass();
+    expect(run.state).toBe("idle");
+    expect((await roles()).filter((r) => r === "repairer")).toHaveLength(1);
+    expect(lines(await doc()).find((l) => l.id === target.id)!.text).toBe(MINE);
+    expect(report.findings.filter((f) => f.code.startsWith("editorial_"))).toEqual([]);
+  });
+});
+
 describe("a whole-chapter finding", () => {
   it("is dropped once the person edits any line of the chapter, and says how to settle it until then", { timeout: 120_000 }, async () => {
     await ws.create();
@@ -866,6 +1057,52 @@ describe("a whole-chapter finding", () => {
     const { report } = await pass();
     expect(await ws.modelCalls()).toBe(calls);
     expect(report.findings.filter((f) => f.code.startsWith("editorial_"))).toEqual([]);
+  });
+
+  it("buys no repair once the person has edited a line of the chapter, because the report would drop it", { timeout: 120_000 }, async () => {
+    await ws.create();
+    expect((await pass()).run.state).toBe("idle");
+    await personChange([{ op: "editScriptLine", lineId: chapterLines(await doc(), 0)[2].id, text: "But the hours before bed set the stage for everything." }]);
+    // A new rubric reviews chapter 1 again, and its finding is about the whole chapter.
+    rubric.version = 2;
+    await answer("critic", material(null, "The chapter never says why the evening matters."), (await roles()).filter((r) => r === "critic").length + 1);
+    await answer("repairer", { lines: [{ line: "L2", text: "Most of us blame the night, and nothing before it.", claims: [] }] });
+    const { report, run } = await pass();
+    expect(run.state).toBe("idle");
+    expect((await roles()).filter((r) => r === "repairer")).toEqual([]);
+    expect(steps(report, "repair-chapter")).toEqual([]);
+    expect(report.findings.filter((f) => f.code.startsWith("editorial_"))).toEqual([]);
+    expect(chapterLines(await doc(), 0)[1].text).toBe("Most of us blame a bad night on the night itself.");
+  });
+
+  it("in the factual-accuracy rubric item is never dropped by the person's edit of another line: it is repaired on the lines that may change, and stays held", { timeout: 120_000 }, async () => {
+    await ws.create();
+    expect((await pass()).run.state).toBe("idle");
+    const MINE = "But the hours before bed set the stage for everything.";
+    await personChange([{ op: "editScriptLine", lineId: chapterLines(await doc(), 0)[2].id, text: MINE }]);
+    rubric.version = 2;
+    await answer("critic", factual(null), (await roles()).filter((r) => r === "critic").length + 1);
+    await answer("repairer", { lines: [] });
+    const { report } = await pass();
+    // Both rounds were made, on the two lines that may change, and the person's line was never offered.
+    const offered = await inputsOf("repairer");
+    expect(offered).toHaveLength(2);
+    expect(offered[0]).not.toContain(MINE);
+    expect(offered[0]).toContain("The person's own lines in this chapter, left out: 1");
+    expect(offered[0].match(/Yours to change: yes/g)).toHaveLength(2);
+    const open = report.findings.filter((f) => f.code === "editorial_open");
+    expect(open).toHaveLength(1);
+    expect(open[0].lineIds).toBeUndefined();
+    expect(open[0].message).toContain("still open after 2 repair rounds");
+    expect(open[0].message).toContain("an edit of one line does not settle it");
+    expect(open[0].message).not.toContain("edit any line");
+    expect(lines(await doc()).find((l) => l.text === MINE)).toBeDefined();
+
+    // The finding stands pass after pass, at no cost.
+    const calls = await ws.modelCalls();
+    expect(report.findings.filter((f) => f.code === "editorial_open")).toHaveLength(1);
+    expect((await pass()).report.findings.filter((f) => f.code === "editorial_open")).toHaveLength(1);
+    expect(await ws.modelCalls()).toBe(calls);
   });
 });
 

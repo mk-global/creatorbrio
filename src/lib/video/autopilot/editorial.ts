@@ -200,6 +200,17 @@ export function chapterViews(doc: Production, written: ReadonlySet<string>): Cha
   });
 }
 
+/**
+ * Whether a finding is taken on by the person and dropped from the report: a whole-chapter finding (about no line and no
+ * title) once they have written or edited a line of the chapter, since what is wrong with "the chapter" is partly theirs
+ * now and nothing says which part. It buys no repair either: what is repaired is what is reported. A factual-accuracy
+ * finding is never dropped this way, so the review fails closed: a statement of fact no cited claim supports stays held
+ * (and is repaired only on the lines automatic production may change) until the chapter is settled.
+ */
+export function takenOn(view: ChapterView, finding: EditorialFinding): boolean {
+  return finding.lineId === null && finding.title === null && view.omitted.lines > 0 && finding.rubric !== "factual-accuracy";
+}
+
 const lineLabel = (i: number) => `L${i + 1}`;
 const titleLabel = (i: number) => `T${i + 1}`;
 

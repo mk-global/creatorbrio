@@ -42,7 +42,7 @@ import { sceneCaption, sceneCaptionSource } from "@/lib/video/production/narrati
 import { estimateMs, isLineRevision, isScriptProposal, lineDigest, narratableClaims, NARRATION_WPM, parseScript, proposedLines, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, scriptInput, scriptOps, wordRange } from "./script";
 import { isWrittenLine, judgeLine, LINE_WRITERS, lineMemories, linksDigest, memoryOutputs, type LineMemory } from "./line-memory";
 import { parseRevision, REVISE_PROMPT_VERSION, REVISE_SCHEMA, REVISE_SYSTEM_PROMPT, reviseInput } from "./revise";
-import { chapterViews, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORIAL_PROMPT_VERSION, EDITORIAL_RUBRIC_VERSION, isChapterRepair, isStoredFindings, keepsOrder, MAX_REPAIR_ROUNDS, parseFindings, parseRepair, REPAIR_SCHEMA, REPAIR_SYSTEM_PROMPT, repairInput, type ChapterView, type EditorialFinding, type RepairedLine } from "./editorial";
+import { chapterViews, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORIAL_PROMPT_VERSION, EDITORIAL_RUBRIC_VERSION, isChapterRepair, isStoredFindings, keepsOrder, MAX_REPAIR_ROUNDS, parseFindings, parseRepair, REPAIR_SCHEMA, REPAIR_SYSTEM_PROMPT, repairInput, takenOn, type ChapterView, type EditorialFinding, type RepairedLine } from "./editorial";
 import { contextAround, isStoredVerification, locateQuote, parseVerdict, sameVerification, unsupportedWithoutPassages, verificationOf, VERIFIER_SYSTEM_PROMPT, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, VERIFY_SCHEMA, verifyInput, type LocatedPassage } from "./verification";
 import { fit, hasResearch, isResearchProposal, parseResearch, RESEARCH_PROMPT_VERSION, RESEARCH_SCHEMA, RESEARCHER_SYSTEM_PROMPT, researchInput, researchOps, SEARCH_CAP_USD, storableUrl, type ResearchProposal } from "./research";
 import { LIMITS } from "@/lib/video/production/limits";
@@ -1146,9 +1146,15 @@ export class Pass {
     return digest([view.lines.map((l) => [l.id, l.text, l.claimIds]), view.titles.map((t) => [t.sceneIds, t.text])]);
   }
 
-  /** Review, repair and review again until nothing material is open, nothing is left a repair may change, or the rounds are spent. */
+  /**
+   * Review, repair and review again until nothing material is open, nothing is left a repair may change, or the rounds are
+   * spent. One call makes at most `MAX_REPAIR_ROUNDS` repairs, whatever the ledger says: `made` is the round of the last
+   * repair this call made, so the round rises with every repair, and a stop is honoured between one and the next.
+   */
   private async reviewChapter(chapterId: string): Promise<void> {
+    let made = 0;
     for (;;) {
+      this.checkAbort();
       const { views, unattributed } = await this.editorialState();
       const view = views.find((v) => v.chapter.id === chapterId);
       if (!view || (view.lines.length === 0 && view.titles.length === 0)) return;
@@ -1156,32 +1162,45 @@ export class Pass {
       const reviewed = await this.review(view, view.lines.length > 0);
       if (!reviewed) return;
       const findings = reviewed.findings;
-      const round = await this.repairRounds(view);
+      const history = await this.repairHistory(view);
+      const round = Math.max(history.rounds, made);
       // A title is reported, never rewritten: it cites no claim, and a change to the chapter list is outside any scene's scope.
-      const material = findings.filter((f) => f.severity === "material" && f.title === null);
+      // A finding the report drops (see `takenOn`) buys nothing: what is repaired is what is reported.
+      const material = findings.filter((f) => f.severity === "material" && f.title === null && !takenOn(view, f));
       const changeable = this.changeableLines(view, unattributed);
       const targets = new Set(material.flatMap((f) => (f.lineId ? [f.lineId] : view.lines.map((l) => l.id))).filter((id) => changeable.has(id)));
-      if (material.length === 0 || round >= MAX_REPAIR_ROUNDS || targets.size === 0 || !(await this.repairChapter(view, material, targets, round + 1))) {
+      if (material.length === 0 || round >= MAX_REPAIR_ROUNDS || targets.size === 0 || !(await this.repairChapter(view, material, targets, round + 1, history.anchor))) {
         this.reportEditorial(view, findings, round, changeable, unattributed);
         return;
       }
+      made = round + 1;
     }
   }
 
   /**
-   * The repair rounds a chapter has used: the highest round among its repairs under the rubric and prompt in force, made
-   * since automatic production last wrote its lines for a reason other than a repair (the script, or the revision of one
-   * of its lines after a corrected claim). The count follows the chapter's history, not its content, so nothing a person
-   * does, no undo or restore, no stop or crash, and no repair that changed no line gives a round back.
+   * What a chapter's repair rounds follow, and how many it has used. The anchor is the script and the revisions of the
+   * chapter's lines, by fingerprint: the writes automatic production made for a reason other than a repair. A repair
+   * records the anchor it followed, and counts as a round while it names every record of the current anchor, so a round
+   * is tied to the history it came after, never to a clock (a stepped-back clock, or a record from a machine whose clock
+   * ran ahead, gives nothing back). A revision after a corrected claim is a new record and starts the rounds again.
+   * The count follows the chapter's history, not its content, so nothing a person does (editing or deleting a line only
+   * removes records from the anchor), no undo or restore, no stop or crash, and no repair that changed no line gives a
+   * round back. A repair made before anchors were recorded names none and counts, so a ledger of that kind fails toward
+   * fewer rounds, never more.
    */
-  private async repairRounds(view: ChapterView): Promise<number> {
+  private async repairHistory(view: ChapterView): Promise<{ rounds: number; anchor: string[] }> {
     const ids = new Set((this.doc.script?.sections ?? []).filter((s) => view.chapter.sectionIds.includes(s.id)).flatMap((s) => s.lines.map((l) => l.id)));
     const records = (await this.deps.ledger.listSteps()).filter((r) => r.status === "succeeded");
-    const since = records.filter((r) => r.kind === "script" || (r.kind === "revise-line" && ids.has(r.unit))).map((r) => r.at).sort().at(-1) ?? "";
+    const anchor = records.filter((r) => r.kind === "script" || (r.kind === "revise-line" && ids.has(r.unit))).map((r) => r.fingerprint).sort();
     const rubric = digest(EDITORIAL_RUBRIC_VERSION);
     const prompt = digest(EDITORIAL_PROMPT_VERSION);
-    const rounds = records.filter((r) => r.kind === "repair-chapter" && r.unit === view.chapter.id && r.at >= since && r.inputs.rubric === rubric && r.inputs.prompt === prompt).map((r) => Number(r.outputs.round) || 0);
-    return Math.max(0, ...rounds);
+    const follows = (r: StepRecord) => {
+      if (typeof r.outputs.anchor !== "string") return true;
+      const named = new Set(r.outputs.anchor.split(","));
+      return anchor.every((fp) => named.has(fp));
+    };
+    const rounds = records.filter((r) => r.kind === "repair-chapter" && r.unit === view.chapter.id && r.inputs.rubric === rubric && r.inputs.prompt === prompt && follows(r)).map((r) => Number(r.outputs.round) || 0);
+    return { rounds: Math.max(0, ...rounds), anchor };
   }
 
   /**
@@ -1273,17 +1292,17 @@ export class Pass {
   /**
    * One repair round: the lines the story director rewrote for the material findings, committed in a change set scoped to
    * them and their scenes. What was written is recorded as the script's and the revisions' lines are, on the record that
-   * commits it (so a crash after the commit keeps it), together with the round. False
-   * when a stored repair is not valid: nothing was applied and the chapter's findings stand.
+   * commits it (so a crash after the commit keeps it), together with the round and the anchor it followed (see
+   * `repairHistory`). False when a stored repair is not valid: nothing was applied and the chapter's findings stand.
    */
-  private async repairChapter(view: ChapterView, material: readonly EditorialFinding[], targets: ReadonlySet<string>, round: number): Promise<boolean> {
+  private async repairChapter(view: ChapterView, material: readonly EditorialFinding[], targets: ReadonlySet<string>, round: number, anchor: readonly string[]): Promise<boolean> {
     const started = Date.now();
     const unit = view.chapter.id;
     const claims = narratableClaims(this.doc);
     const fp = fingerprint({
       kind: "repair-chapter",
       unit,
-      inputs: { chapter: this.chapterDigest(view), findings: material, targets: [...targets].sort(), claims: claims.map((c) => [c.id, c.text]), round, rubric: EDITORIAL_RUBRIC_VERSION, prompt: EDITORIAL_PROMPT_VERSION },
+      inputs: { chapter: this.chapterDigest(view), findings: material, targets: [...targets].sort(), claims: claims.map((c) => [c.id, c.text]), round, anchor, rubric: EDITORIAL_RUBRIC_VERSION, prompt: EDITORIAL_PROMPT_VERSION },
     });
     const byId = new Map(view.lines.map((l) => [l.id, l]));
     let record = await this.deps.ledger.readStep(fp.fingerprint);
@@ -1310,7 +1329,7 @@ export class Pass {
       }
       // Only the lines it really changes are kept and remembered: a line returned as it was stays as the claims under it left it.
       const kept = parsed.lines.filter((r) => lineDigest(byId.get(r.lineId)!) !== lineDigest(r));
-      const outputs = { round: String(round), ...this.writtenOutputs(kept.map((r) => ({ id: r.lineId, text: r.text, claimIds: r.claimIds }))) };
+      const outputs = { round: String(round), anchor: anchor.join(","), ...this.writtenOutputs(kept.map((r) => ({ id: r.lineId, text: r.text, claimIds: r.claimIds }))) };
       record = this.record("repair-chapter", unit, fp, { status: "committing", proposal: kept, changeSetId: `cs-repair-${fp.fingerprint.slice(0, 16)}`, costUsd: cost, model, outputs });
       await this.deps.ledger.writeStep(record);
     } else {
@@ -1339,8 +1358,8 @@ export class Pass {
     } else {
       why = `round ${round}: the repair changed no line`;
     }
-    // The round is recorded even when nothing changed, and stamped now: the chapter's history counts it (see `repairRounds`).
-    await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs: this.lineOutputsOf(record!, this.knownClaimIds()), at: this.deps.now() });
+    // The round is recorded even when nothing changed, with the anchor it followed: the chapter's history counts it (see `repairHistory`).
+    await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs: { ...this.lineOutputsOf(record!, this.knownClaimIds()), anchor: anchor.join(",") }, at: this.deps.now() });
     this.report("repair-chapter", unit, changed.length > 0 ? "ran" : "skipped", why, started, cost, model);
     return true;
   }
@@ -1350,7 +1369,8 @@ export class Pass {
    * so does a line nothing attributes to anyone after a lost ledger, until the person edits it (it is theirs then);
    * what is in a scene the person decided, or in a script they approved, is theirs to keep, and is reported without
    * holding it. What a person wrote or edited is not reviewed at all, so it has no finding, and once they have edited any line of a chapter its
-   * whole-chapter findings (about no line in particular) are dropped: they have taken it on.
+   * whole-chapter findings (about no line in particular) are dropped: they have taken it on (`takenOn`). A factual-accuracy one is
+   * not, and says that an edit of one line does not settle it. A finding about a line names it (`lineIds`), for the headline and the Outline.
    */
   private reportEditorial(view: ChapterView, findings: readonly EditorialFinding[], round: number, changeable: ReadonlySet<string>, unattributed: ReadonlySet<string>): void {
     const scenes = this.doc.storyboard?.scenes ?? [];
@@ -1376,11 +1396,12 @@ export class Pass {
           });
         continue;
       }
-      if (f.lineId === null && view.omitted.lines > 0) continue;
+      if (takenOn(view, f)) continue;
+      const lineIds = f.lineId !== null ? { lineIds: [f.lineId] } : {};
       const scene = f.lineId ? (holders(f.lineId).find((x) => heldBy(this.doc, x) !== null) ?? holders(f.lineId)[0]) : undefined;
       const where = f.lineId ? `"${excerpt(texts.get(f.lineId) ?? "")}"` : "the chapter as a whole";
       if (f.severity === "minor") {
-        this.findings.push({ code: "editorial_note", severity: "info", ...(scene ? { sceneId: scene.id } : {}), message: `${head} (${where}; suggested: ${f.fix})` });
+        this.findings.push({ code: "editorial_note", severity: "info", ...(scene ? { sceneId: scene.id } : {}), ...lineIds, message: `${head} (${where}; suggested: ${f.fix})` });
         continue;
       }
       const decided = f.lineId !== null ? decidedOf(f.lineId) : view.lines.length > 0 && view.lines.every((l) => decidedOf(l.id) !== null) ? "decided" : null;
@@ -1388,6 +1409,8 @@ export class Pass {
       const approved = this.doc.script?.status === "approved";
       const lost = f.lineId !== null ? unattributed.has(f.lineId) : changeable.size === 0 && !decided && !approved;
       const rounds = round >= MAX_REPAIR_ROUNDS ? `still open after ${MAX_REPAIR_ROUNDS} repair rounds` : "not repaired";
+      // A whole-chapter fact no claim supports stays held after the person's edit of another line, so an edit of any line no longer settles it.
+      const settle = f.lineId === null && view.omitted.lines > 0 ? "an edit of one line does not settle it: rewrite every line of this chapter that automatic production wrote, in the Outline" : "edit any line of this chapter in the Outline to settle this";
       const why = decided
         ? f.lineId !== null
           ? `in a scene ${decided}`
@@ -1397,11 +1420,11 @@ export class Pass {
           : lost
             ? f.lineId !== null
               ? "automatic production lost the record of who wrote this line, so it cannot repair it; edit the line in the Outline to settle this"
-              : "automatic production cannot repair any line of it; edit any line of this chapter in the Outline to settle this"
+              : `automatic production cannot repair any line of it; ${settle}`
             : f.lineId !== null
               ? rounds
-              : `${rounds}; edit any line of this chapter in the Outline to settle this`;
-      this.findings.push({ code: decided || approved ? "editorial_on_your_line" : "editorial_open", severity: "material", ...(scene ? { sceneId: scene.id } : {}), message: `${head} (${where}, ${why}; suggested: ${f.fix})` });
+              : `${rounds}; ${settle}`;
+      this.findings.push({ code: decided || approved ? "editorial_on_your_line" : "editorial_open", severity: "material", ...(scene ? { sceneId: scene.id } : {}), ...lineIds, message: `${head} (${where}, ${why}; suggested: ${f.fix})` });
     }
   }
 
