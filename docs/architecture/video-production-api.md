@@ -224,7 +224,7 @@ A render's lifecycle, failure codes and recovery are in [video-rendering.md](vid
 
 | Method and path | Who | Body | Success |
 |---|---|---|---|
-| `POST /api/video/autopilot` | human | `{ instruction, format, brandId?, budgetUsd?, durationSeconds? }`: the instruction (line breaks and runs of spaces become single spaces; 1 to 300 characters), `youtube` or `instagram-reel`, one of the person's brands (the default brand when absent), the cap on estimated model spend (more than 0, at most 50; 8 when absent) and the intended length in whole seconds inside the format's range (15 to 90 for a Reel, 30 to 600 for YouTube), which sets the brief's target to that length give or take 15%; the run is narrated (#345) | 201 `{ status: "started", productionId, run }` |
+| `POST /api/video/autopilot` | human | `{ instruction, format, brandId?, budgetUsd?, durationSeconds? }`: the instruction (line breaks and runs of spaces become single spaces; 1 to 300 characters), `youtube` or `instagram-reel`, one of the person's brands (the default brand when absent), the cap on estimated model spend (more than 0, at most 50; 8 when absent) and the intended length in whole seconds inside the format's range (15 to 90 for a Reel, 30 to 600 for YouTube), which sets the brief's target to that length give or take 15%, kept inside the format's range (a 90 second Reel targets 77 to 90 seconds); the run is narrated (#345) | 201 `{ status: "started", productionId, run }` |
 | `GET /api/video/productions/:id/autopilot` | human | none | 200 `{ run }`: state, reason, passes, whether a pass is running, the budget with `estimate: true`, and the latest report's steps and findings; `{ run: null }` for a production made by hand, which has none; 404 `not_found` for a production that does not exist |
 | `POST /api/video/productions/:id/autopilot/stop` | human | `{}` | 200 `{ run }`; the pass in flight, its model call and its render are stopped; 404 `no_run` for a production without a run, or one that does not exist |
 | `POST /api/video/productions/:id/autopilot/resume` | human | `{}` | 200 `{ run }`: starts a pass from the production as it is now, from any state: it resumes a stopped, failed, interrupted or budget-stopped run, continues one paused after an undo, redo or restored version, and runs a pass on an idle or waiting run; 404 `no_run` as for stop |
@@ -253,12 +253,13 @@ What schema 4 (#342) adds to the document, and the rules a change set meets.
 `setScriptChapters` replaces the script's chapters; an empty list removes them.
 A chapter is `{ id, title, sectionIds }`, and its id shares the document's id space.
 Every section a chapter names must exist (`dangling_reference`), belongs to at most one chapter (`duplicate_id`), and chapters follow the script's section order (`inconsistent`).
-A section no chapter names is allowed, and so is a chapter that names no section.
+A section no chapter names is allowed, but a chapter that names no section is refused (`invalid_value`, "a chapter needs at least one section").
 Chapters are script-wide: no scope target's footprint holds them, so a change set with a scope, such as one naming a script section or line, never changes them, and only a change set without a scope can.
 
 **Claim evidence.**
 A claim holds at most 3 pieces of evidence, each `{ sourceId, quote }`: a quote of at most 300 characters from one of the claim's own sources (`dangling_reference` otherwise).
-Automatic research keeps only quotes of at least 20 characters that it finds in the text it read from that source.
+Every quote must be at least 20 characters, whoever writes it (`out_of_range`), and automatic research keeps only quotes it finds in the text it read from that source.
+Only a person can mark a claim as their own assertion (`status: "user-asserted"`, narrated as theirs and never verified): an `upsertClaim` that carries that status from an agent, or from automatic production, is refused (`forbidden`, at `claim.status`), so neither can turn a claim of its own into one.
 The verdict on a claim is described under [Automatic production](#automatic-production).
 
 **Voices.**
