@@ -33,7 +33,7 @@ import { estimateMs, isClaimIds, narratableClaims, SCRIPT_LIMITS, untrustedBlock
 /** Raised when a rubric item, its meaning or a severity rule changes: every chapter is reviewed again. */
 export const EDITORIAL_RUBRIC_VERSION = 2;
 /** Raised when the critic's or the repairer's prompt or schema changes. */
-export const EDITORIAL_PROMPT_VERSION = 5;
+export const EDITORIAL_PROMPT_VERSION = 6;
 /** Repair rounds a chapter's material findings get before they block (architecture section 8.4). */
 export const MAX_REPAIR_ROUNDS = 2;
 const MAX_FINDINGS = 12;
@@ -66,7 +66,7 @@ Rules:
 - Report only real problems, at most ${MAX_FINDINGS}. A chapter with none gets an empty list; do not invent findings.
 - Each finding names what it is about by its label (L1, L2, ... a line; T1, T2, ... a title shown on screen), or nothing when it is about the whole chapter, then the rubric item, a severity, the problem and a suggested fix.
 - Severity is "material" when a listener would be misled or lose the thread, and always for a statement of fact that no cited claim supports; otherwise "minor".
-- A statement of fact is supported only by a claim its own line cites, among the claims shown. Judge facts only against those claims, never from what you know: a fact you know to be true, in a line that cites no claim shown, is still unsupported. When the claims the video may cite number 0, no statement of fact anywhere in the chapter is supported, and each one is a finding.
+- A statement of fact is supported only by a claim its own line cites, among the claims shown. A claim marked "the person's own statement" is support like any other: a line that states it and cites it is supported. Judge facts only against those claims, never from what you know: a fact you know to be true, in a line that cites no claim shown, is still unsupported. When the claims the video may cite number 0, no statement of fact anywhere in the chapter is supported, and each one is a finding.
 - A title cites nothing, so a title shown on screen may state no fact: a title that states one is a factual-accuracy finding on its label. Judge a title for nothing else.
 - The lines before and after the chapter are context only; never report a finding about them. A line held from narration is not shown.
 - Lines and titles the person wrote or edited are left out of what you read, and the brief counts them: they are the person's, never yours to judge. Where the chapter seems to jump or to run short because of them, do not report structure, pacing, repetition or storytelling on that account.
@@ -174,12 +174,14 @@ export function chapterViews(doc: Production, written: ReadonlySet<string>): Cha
   const narrated = (l: ScriptLine) => l.claimIds.every((id) => narratable.has(id));
   const reviewed = (l: ScriptLine) => narrated(l) && written.has(l.id);
   const sections = new Map(script.sections.map((s) => [s.id, s]));
-  const all = script.sections.flatMap((s) => s.lines).filter(reviewed);
+  const ordered = script.sections.flatMap((s) => s.lines);
   return script.chapters.map((chapter) => {
     const own = chapter.sectionIds.flatMap((id) => sections.get(id)?.lines ?? []);
     const lines = own.filter(reviewed);
-    const first = lines.length > 0 ? all.findIndex((l) => l.id === lines[0].id) : -1;
-    const last = lines.length > 0 ? all.findIndex((l) => l.id === lines[lines.length - 1].id) : -1;
+    // The context is the line right next to the chapter, and only when automatic production wrote it: a person's line is never shown, and none further off stands in for it.
+    const first = own.length > 0 ? ordered.findIndex((l) => l.id === own[0].id) : -1;
+    const last = own.length > 0 ? ordered.findIndex((l) => l.id === own[own.length - 1].id) : -1;
+    const next = (l: ScriptLine | undefined) => (l !== undefined && reviewed(l) ? l : null);
     const ids = new Set(own.map((l) => l.id));
     const titles: ShownTitle[] = [];
     let ownTitles = 0;
@@ -194,7 +196,7 @@ export function chapterViews(doc: Production, written: ReadonlySet<string>): Cha
       else titles.push({ text: scene.title, sceneIds: [scene.id] });
     }
     const omittedLines = own.filter((l) => narrated(l) && !written.has(l.id)).length;
-    return { chapter, lines, before: first > 0 ? all[first - 1] : null, after: last >= 0 && last < all.length - 1 ? all[last + 1] : null, titles, omitted: { lines: omittedLines, titles: ownTitles } };
+    return { chapter, lines, before: first > 0 ? next(ordered[first - 1]) : null, after: last >= 0 ? next(ordered[last + 1]) : null, titles, omitted: { lines: omittedLines, titles: ownTitles } };
   });
 }
 
@@ -277,6 +279,35 @@ export function parseFindings(output: unknown, view: ChapterView): { ok: true; f
 }
 
 /**
+ * Whether stored findings can be used again: the shape and limits `parseFindings` enforces on an answer, so a damaged
+ * record is never read as findings (it would crash the pass, or hold a run for a finding nobody made).
+ */
+export function isStoredFindings(value: unknown): value is EditorialFinding[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= MAX_FINDINGS &&
+    value.every(
+      (f) =>
+        isRecord(f) &&
+        (f.lineId === null || typeof f.lineId === "string") &&
+        (f.title === null || typeof f.title === "string") &&
+        !(f.lineId !== null && f.title !== null) &&
+        (RUBRIC_ITEMS as readonly unknown[]).includes(f.rubric) &&
+        (f.severity === "material" || f.severity === "minor") &&
+        usable(f.problem, FINDING_TEXT) &&
+        usable(f.fix, FINDING_TEXT)
+    )
+  );
+}
+
+/** Whether `items` are among `earlier`, in the same order: what a review made of `earlier` still says about them. */
+export function keepsOrder(items: readonly string[], earlier: readonly string[]): boolean {
+  let at = 0;
+  for (const item of earlier) if (at < items.length && item === items[at]) at += 1;
+  return at === items.length;
+}
+
+/**
  * What the repairer reads: the chapter's lines with the ones it may change marked, each finding, the claims it may cite
  * and how many there are. Lines, findings and claims are inside untrusted blocks; every label is ours, outside them.
  */
@@ -325,6 +356,8 @@ export function parseRepair(output: unknown, view: ChapterView, changeable: Read
       if (!id) return { ok: false, message: "a repaired line cites a claim it may not cite" };
       if (!claimIds.includes(id)) claimIds.push(id);
     }
+    // As many as a stored line may cite: more would be a proposal the pass refuses every time it reads it.
+    if (claimIds.length > 6) return { ok: false, message: "a repaired line cites more than 6 claims" };
     lines.push({ lineId: line.id, text: (entry.text as string).trim(), claimIds });
   }
   return { ok: true, lines };
