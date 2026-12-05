@@ -28,7 +28,7 @@ Research (#343) runs first in a `narrated` run, which only the controller's own 
 | `verify-claim` (per claim, narrated runs only) | model (`verifier`), or deterministic | the claim's content basis (its text, sources, evidence and their stored text), the prompt and rubric versions | the claim's verdict, reason and quote check, through the service-only verdict operation; see [Claim verification](#claim-verification) |
 | `script` (narrated runs only) | model (`director.script`) | the brief, its target length, the format, the brand name and the claims that may be narrated | the chaptered script with its hooks, and one title-card scene per section titled by its chapter, in one change set; see [Script](#script) |
 | `revise-line` (per line, narrated runs only) | model (`director.script`) | the line, its neighbours, what the claims it cites say now and the claims it may cite | that one line rewritten, in a change set scoped to the line and its scene; only after a claim it cites changed, and never for a line a person edited or in a scene they locked |
-| `review-chapter` (per chapter, narrated runs only) | model (`critic.editorial`) | the chapter's narrated lines, the titles its scenes show and the claims its lines cite, whether any claim may be cited at all, the rubric and prompt versions; the brief and the neighbouring lines are read as context only | findings against the editorial rubric, kept in the step ledger; see [Editorial review](#editorial-review) |
+| `review-chapter` (per chapter, narrated runs only) | model (`critic.editorial`) | the lines automatic production wrote in the chapter, the titles it set on its scenes and the claims those lines cite, whether any claim assessed as supported may be cited at all, the rubric and prompt versions; the brief and the neighbouring lines are read as context only | findings against the editorial rubric, kept in the step ledger; see [Editorial review](#editorial-review) |
 | `repair-chapter` (per chapter and round, narrated runs only) | model (`director.script`) | the chapter's lines with the ones it may change marked, its material findings and the claims it may cite | those lines rewritten, in a change set scoped to them and their scenes, and remembered as written like the script's lines; at most two rounds per chapter |
 | `outline` (walking-skeleton runs only) | model (`director.outline`) | the instruction, format and brand name | script lines (the captions) and storyboard scenes with titles, in one change set |
 | `background` | deterministic | brand colours, canvas | a gradient PNG registered as generated media and added to the production; colours set back to earlier ones name the earlier background the background again |
@@ -278,15 +278,18 @@ A lost ledger leaves every line looked at once, as it is, before a change to its
 ## Editorial review
 
 Before narration spends anything on it, each chapter of a narrated script is reviewed by the critic in a fresh call (#346), the critic role's editorial task in the architecture's routing.
+The review covers what automatic production wrote.
 The critic never sees the story director's reasoning or another chapter's review.
 It sees:
 
-- the chapter's narrated lines, each under a label (L1, L2, ...) with its cited claims under labels of their own (C1, ...) and the person's note where a claim is theirs;
-- the titles the chapter's scenes show on screen, under labels (T1, ...), and the chapter's own title as context;
-- the last narrated line before the chapter and the first after it, as context only, and the brief as data;
-- how many claims the video may cite at all.
+- the chapter's narrated lines that automatic production wrote (the line memory holds exactly their text), each under a label (L1, L2, ...) with its cited claims under labels of their own (C1, ...) and the person's note where a claim is theirs;
+- the titles that automatic production set on the chapter's scenes (a scene whose plan it last changed), under labels (T1, ...), and the chapter's own title as context;
+- the last such line before the chapter and the first after it, as context only, and the brief as data;
+- how many claims the video may cite at all, and how many of the person's own lines and titles are left out.
 
 A line held from narration (it cites a claim that may not be narrated now) is not shown: it is left out of the review as it is left out of the captions, and nothing repairs it.
+A person's own content is left out too: lines they wrote or edited, and titles they set (a scene whose plan they last changed).
+The critic is told how many, so it does not judge structure or pacing as if they were missing, and they get no editorial finding.
 The lines, titles and claims were written from web pages or restate them, and a finding quotes the lines, so each is printed inside an untrusted-content block a page cannot close, never beside the server's own labels and counts, and both prompts say so, as the script's and the reviser's do.
 
 The critic reports findings against a versioned rubric: factual accuracy against the cited claims, structure, clarity, pacing, repetition, audience relevance and storytelling, each finding with its line or title (or the whole chapter), a severity (material or minor) and a suggested fix.
@@ -300,7 +303,7 @@ The rubric's own rules are the server's, not the critic's choice:
   What is a defect is a fact with no claim under it, and that is a material finding per line, repaired, and held if it stays.
 - **A title states no fact.** A title cites no claim, so one that states a fact is a material factual-accuracy finding; a finding about a title's wording is only ever a note.
   Only the titles the scenes show are reviewed: the chapter list's own titles are shown nowhere yet (the scenes copy them), and changing it is outside any scene's scope.
-  A title is reported, never rewritten: the finding names its scene and says to retitle it in the Outline, which the Studio lets a person do, and the chapter is reviewed again once they have.
+  A title is reported, never rewritten: the finding names its scene and says to retitle it in the Outline, which the Studio lets a person do; the title is theirs then, so it leaves the review and the finding with it, at no cost.
   Hook options other than the selected one appear nowhere in the video, and the selected one is the first line, which is reviewed like any line.
 
 Material findings on lines are repaired by the story director as line proposals for the lines they target (all the chapter's changeable lines for a chapter-wide finding), committed in a change set scoped to those lines and their scenes, and the chapter is reviewed again in the same pass:
@@ -309,11 +312,14 @@ Material findings on lines are repaired by the story director as line proposals 
 - **Repairs follow the script's rules for lines.** They work by line id against the document as it is, and may change only a line automatic production wrote (the line memory holds exactly its text, from the script, a revision or an earlier repair) in a scene the person has not decided (`heldBy`). A repair naming any other line, or citing a label it was not given (a claim that may not be narrated), is refused whole.
   A stored repair that is not valid is never committed or bought again: the chapter stays as it is with its findings and a material `stored_repair_invalid` finding, and the person edits its lines in the Outline.
 - **A repaired line is automatic production's own line.** It is recorded like the script's and the revisions' lines, on the record that commits the change (with the round and the chapter the round leaves, so a crash after the commit keeps both), and rebuilt from the proposal when a record lost it. The pass therefore never mistakes it for the person's, and a claim it cites changing revises it like any generated line.
-- **What a person owns is reported, never held against the run.** A material finding on a line or title a person wrote or edited, or in a scene they decided, is reported as `editorial_on_your_line` and, like other decisions that are theirs, never holds review.
+- **A scene the person decided is reported, never held against the run.** A material finding on a line or title in a scene they decided (`heldBy`) is reported as `editorial_on_your_line` and, like other decisions that are theirs, never holds review.
 - **Minor findings** are reported as information.
 
-A review is kept while the chapter's narrated lines, the titles its scenes show, the claims they cite, whether any claim may be cited and the rubric are unchanged; the rounds are counted from the ledger, against the content each repair left, so a person's edit or a claim correction starts the count again.
-A change to one chapter, its boundary line included, re-reviews that chapter only; a new rubric version re-reviews every chapter, and so does the first claim that may be cited in a video that had none.
+A review is kept while nothing automatic production wrote in the chapter has changed: its lines and titles, the claims they cite, whether any claim assessed as supported may be cited, and the rubric and prompt.
+Nothing a person does to their own content costs a review or a repair, because it is not in the review: retitling a scene, or editing, replacing or deleting a line only takes items out of what the chapter holds, and a review made of at least the items left (in the same context) still holds for them, with its findings about what is gone dropped.
+A change to automatic content (a revised or repaired line, a corrected claim, a claim that may now be cited) is a new item and reviews that chapter again, and only that chapter; a new rubric version re-reviews every chapter.
+A person's own claim does not count as one that may be cited, for the same reason.
+The repair rounds are kept with the review of the content they made, and counted from the ledger against the content each repair left, so a person's edit never starts the count again.
 A changed brief does not re-review: an existing script is never rewritten for a new instruction, so its review is not redone for one either.
 
 ## Budget and model spend
@@ -396,6 +402,6 @@ If the run cannot be started after the production was created (its run record ca
 - The outline and the script are never regenerated whole, so a changed instruction does not change an existing video; only lines whose claims changed are revised.
 - Until narration (#348), a narrated scene's length and its caption timing are estimates at 150 words a minute, not measured speech.
 - Editorial review and repair spend model budget per chapter: at most three reviews and two repairs a chapter; a long script can stop at the budget, and Resume or a higher budget continues it.
-- A title that states a fact is reported by the editorial review, not rewritten: the person retitles its scene in the Outline. Titles cite no claim, and a change to the chapter list is outside any scene's scope.
+- A title that states a fact is reported by the editorial review, not rewritten: the person retitles its scene in the Outline, which makes the title theirs and takes it out of the review. Titles cite no claim, and a change to the chapter list is outside any scene's scope.
 - One render at a time per production, and one model call at a time, except that up to two claim verifications run at once.
 - The run record is written by one server process; two servers on the same data folder are not supported.

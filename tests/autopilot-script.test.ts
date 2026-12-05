@@ -658,8 +658,8 @@ describe("a narrated run", () => {
       ]);
       const before = (await roles()).length;
       const { report } = await pass();
-      // The claim is verified again, and the chapter citing it reviewed again.
-      expect((await roles()).slice(before)).toEqual(["verifier", "critic"]);
+      // The claim is verified again; the line citing it is the person's, so nothing of it is reviewed.
+      expect((await roles()).slice(before)).toEqual(["verifier"]);
       expect(lines(await doc()).find((l) => l.id === cited.id)!.text).toBe(
         "My own words about the morning light study.",
       );
@@ -2226,8 +2226,8 @@ describe("what a run left behind while it wrote or revised lines", () => {
     const before = (await roles()).length;
     await personChange([corrected(claimByText(await doc(), "People who saw"), "In one study of 40 adults, people who saw morning light fell asleep earlier that night.")]);
     const { report } = await pass();
-    // The claim is verified again, and the chapter citing it reviewed again.
-    expect((await roles()).slice(before)).toEqual(["verifier", "critic"]);
+    // The claim is verified again; the line citing it is the person's, so nothing of it is reviewed.
+    expect((await roles()).slice(before)).toEqual(["verifier"]);
     expect(report.findings.filter((f) => f.code === "claim_changed_under_edited_line")).toHaveLength(1);
     expect(lines(await doc()).find((l) => l.id === editedLine)!.text).toBe("My own words, written right after the script.");
   });

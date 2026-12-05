@@ -1084,32 +1084,58 @@ export class Pass {
    * content, cited claims and rubric are unchanged keeps its review.
    */
   private async reviewChapters(): Promise<void> {
-    for (const { chapter } of chapterViews(this.doc)) await this.reviewChapter(chapter.id);
-  }
-
-  private chapterView(chapterId: string): ChapterView | null {
-    return chapterViews(this.doc).find((v) => v.chapter.id === chapterId) ?? null;
+    for (const { chapter } of await this.chapterViews()) await this.reviewChapter(chapter.id);
   }
 
   /**
-   * What a review depends on in the chapter itself: its narrated lines and their claims, and the titles it shows, never its
-   * neighbours. With `repaired`, the digest the chapter will have once those lines are committed.
+   * The chapters as the review sees them: what automatic production wrote, which is every line whose text the line memory
+   * holds and every title of a scene whose plan it last changed. A person's own lines and titles are not in them.
+   */
+  private async chapterViews(): Promise<ChapterView[]> {
+    const memories = await this.lineMemory();
+    const written = new Set(this.scriptLines().filter((l) => isWrittenLine(memories.get(l.id) ?? [], lineDigest(l))).map((l) => l.id));
+    return chapterViews(this.doc, written);
+  }
+
+  private async chapterView(chapterId: string): Promise<ChapterView | null> {
+    return (await this.chapterViews()).find((v) => v.chapter.id === chapterId) ?? null;
+  }
+
+  /**
+   * The lines and titles a review covers, each as a digest: a line's text and claims with what those claims say, and a
+   * title's text. A review made of these is kept for any chapter whose items are among them (see `review`).
+   */
+  private reviewItems(view: ChapterView): string[] {
+    const claims = new Map((this.doc.research?.claims ?? []).map((c) => [c.id, c]));
+    const basis = (id: string) => {
+      const claim = claims.get(id);
+      return claim ? claimBasis(this.doc, claim) : null;
+    };
+    return [...view.lines.map((l) => digest(["line", l.id, l.text, l.claimIds.map((id) => [id, basis(id)])])), ...view.titles.map((t) => digest(["title", t.text]))];
+  }
+
+  /**
+   * What the repair rounds know about the chapter's content, for the round a new review was made after: its narrated
+   * lines and their claims, and the titles it shows. With `repaired`, the digest the chapter will have once those lines
+   * are committed.
    */
   private chapterDigest(view: ChapterView, repaired: ReadonlyArray<RepairedLine> = []): string {
     const by = new Map(repaired.map((r) => [r.lineId, r]));
     return digest([view.lines.map((l) => [l.id, by.get(l.id)?.text ?? l.text, by.get(l.id)?.claimIds ?? l.claimIds]), view.titles.map((t) => [t.sceneIds, t.text])]);
   }
 
-  /** Review, repair and review again until nothing material is open, only what a person owns is left, or the rounds are spent. */
+  /** Review, repair and review again until nothing material is open, nothing is left a repair may change, or the rounds are spent. */
   private async reviewChapter(chapterId: string): Promise<void> {
     for (;;) {
-      const view = this.chapterView(chapterId);
+      const view = await this.chapterView(chapterId);
       if (!view || view.lines.length === 0) return;
-      const findings = await this.review(view);
-      const round = await this.repairRound(view);
+      const reviewed = await this.review(view);
+      const findings = reviewed.findings;
+      // Rounds are those that made the reviewed content (kept on its review), or that left the chapter as it is now, even changing no line.
+      const round = Math.max(reviewed.round, await this.repairRound(view));
       // A title is reported, never rewritten: it cites no claim, and a change to the chapter list is outside any scene's scope.
       const material = findings.filter((f) => f.severity === "material" && f.title === null);
-      const changeable = await this.changeableLines(view);
+      const changeable = this.changeableLines(view);
       const targets = new Set(material.flatMap((f) => (f.lineId ? [f.lineId] : view.lines.map((l) => l.id))).filter((id) => changeable.has(id)));
       if (material.length === 0 || round >= MAX_REPAIR_ROUNDS || targets.size === 0 || !(await this.repairChapter(view, material, targets, round + 1))) {
         this.reportEditorial(view, findings, round, changeable);
@@ -1126,41 +1152,46 @@ export class Pass {
   }
 
   /**
-   * The lines of a chapter a repair may change: the ones automatic production wrote (the line memory holds exactly this
-   * text, from the script, a revision or an earlier repair), outside a scene the person decided (`heldBy`). Every other
-   * line is the person's, or one nothing recorded, and is never rewritten.
+   * The lines of a chapter a repair may change. The view holds only lines automatic production wrote (the line memory holds
+   * exactly their text, from the script, a revision or an earlier repair), so what is left to exclude is a scene the person
+   * has decided (`heldBy`), whose lines are theirs to keep.
    */
-  private async changeableLines(view: ChapterView): Promise<Set<string>> {
-    const memories = await this.lineMemory();
+  private changeableLines(view: ChapterView): Set<string> {
     const out = new Set<string>();
     for (const line of view.lines) {
-      if (!isWrittenLine(memories.get(line.id) ?? [], lineDigest(line))) continue;
       const scene = this.doc.storyboard?.scenes.find((x) => x.scriptLineIds.includes(line.id));
       if (!scene || heldBy(this.doc, scene) === null) out.add(line.id);
     }
     return out;
   }
 
-  private async review(view: ChapterView): Promise<EditorialFinding[]> {
+  /**
+   * The chapter's review: kept while nothing automatic production wrote in it changed. A person's edit of their own
+   * content never costs a call: what they own is not in the view, so an edit only takes items out of it, and a review
+   * made of at least these items (the same rubric, prompt and context) still holds for what is left, less its findings
+   * about what is gone. A change to automatic content (a revised or repaired line, a corrected claim) is a new item and
+   * is reviewed again. The round is the repair round that made the reviewed content, kept on the record.
+   */
+  private async review(view: ChapterView): Promise<{ findings: EditorialFinding[]; round: number }> {
     const started = Date.now();
     const unit = view.chapter.id;
-    const research = new Map((this.doc.research?.claims ?? []).map((c) => [c.id, c]));
-    const cited = [...new Set(view.lines.flatMap((l) => l.claimIds))].map((id) => {
-      const claim = research.get(id);
-      return [id, claim ? claimBasis(this.doc, claim) : null];
-    });
+    const items = this.reviewItems(view);
     // The brief is the critic's context, not an input: a changed instruction never rewrites an existing
     // script, so it does not re-review or repair one either (the script step reports the change).
-    // Whether any claim may be cited at all is: with none, every statement of fact is unsupported, and the critic is told so.
+    // Whether any claim assessed as supported may be cited is: with none, every statement of fact is unsupported, and the
+    // critic is told so. A person's own assertion does not count, as nothing of theirs does.
     const fp = fingerprint({
       kind: "review-chapter",
       unit,
-      inputs: { chapter: this.chapterDigest(view), title: view.chapter.title, cited, claimsToCite: narratableClaims(this.doc).length > 0, rubric: EDITORIAL_RUBRIC_VERSION, prompt: EDITORIAL_PROMPT_VERSION },
+      inputs: { chapter: digest(items), title: view.chapter.title, claimsToCite: narratableClaims(this.doc).some((c) => c.basis === "assessed"), rubric: EDITORIAL_RUBRIC_VERSION, prompt: EDITORIAL_PROMPT_VERSION },
     });
-    const kept = await this.deps.ledger.readStep(fp.fingerprint);
-    if (kept?.status === "succeeded" && Array.isArray(kept.proposal)) {
-      this.report("review-chapter", unit, "reused", "unchanged since its review", started);
-      return kept.proposal as EditorialFinding[];
+    const kept = await this.keptReview(unit, fp, items);
+    if (kept) {
+      this.report("review-chapter", unit, "reused", kept.fingerprint === fp.fingerprint ? "unchanged since its review" : "only what you own changed since its review", started);
+      const lines = new Set(view.lines.map((l) => l.id));
+      const titles = new Set(view.titles.map((t) => t.text));
+      const findings = (kept.proposal as EditorialFinding[]).filter((f) => (f.lineId === null && f.title === null) || (f.lineId !== null && lines.has(f.lineId)) || (f.title !== null && titles.has(f.title)));
+      return { findings, round: Number(kept.outputs.round) || 0 };
     }
     const last = await this.lastRecord("review-chapter", unit);
     const bought = await this.callModel({
@@ -1178,10 +1209,24 @@ export class Pass {
       this.report("review-chapter", unit, "failed", parsed.message, started, bought.costUsd, bought.model);
       throw new Stop("failed", `a chapter's editorial review was not usable: ${parsed.message}; Resume tries again`);
     }
+    const round = await this.repairRound(view);
     const open = parsed.findings.filter((f) => f.severity === "material").length;
-    await this.deps.ledger.writeStep(this.record("review-chapter", unit, fp, { proposal: parsed.findings, outputs: { material: String(open) }, costUsd: bought.costUsd, model: bought.model }));
+    await this.deps.ledger.writeStep(this.record("review-chapter", unit, fp, { proposal: parsed.findings, outputs: { material: String(open), round: String(round), items: items.join(",") }, costUsd: bought.costUsd, model: bought.model }));
     this.report("review-chapter", unit, "ran", last ? `its ${changedInputs(last.inputs, fp.inputs).join(" and ")} changed` : "not reviewed yet", started, bought.costUsd, bought.model);
-    return parsed.findings;
+    return { findings: parsed.findings, round };
+  }
+
+  /** The review that still holds for these items: one made for exactly them, or else the newest made for at least them in the same context. */
+  private async keptReview(unit: string, fp: { fingerprint: string; inputs: Record<string, string> }, items: readonly string[]): Promise<StepRecord | null> {
+    const exact = await this.deps.ledger.readStep(fp.fingerprint);
+    if (exact?.status === "succeeded" && Array.isArray(exact.proposal)) return exact;
+    const reviews = (await this.deps.ledger.listSteps()).filter((r) => r.kind === "review-chapter" && r.unit === unit && r.status === "succeeded" && Array.isArray(r.proposal));
+    for (const review of reviews.sort((a, b) => b.at.localeCompare(a.at))) {
+      if (["title", "claimsToCite", "rubric", "prompt"].some((k) => review.inputs[k] !== fp.inputs[k])) continue;
+      const held = new Set((review.outputs.items ?? "").split(","));
+      if (items.every((i) => held.has(i))) return review;
+    }
+    return null;
   }
 
   /**
@@ -1260,8 +1305,9 @@ export class Pass {
   }
 
   /**
-   * The chapter's last review as findings: what is still open on generated lines holds readiness; a line or title a
-   * person owns, or one in a scene they decided, is theirs to keep, and is reported without holding it.
+   * The chapter's last review as findings: what is still open on what automatic production wrote holds readiness; what is
+   * in a scene the person decided is theirs to keep, and is reported without holding it. (What a person wrote or edited is
+   * not reviewed at all, so it has no finding.)
    */
   private reportEditorial(view: ChapterView, findings: readonly EditorialFinding[], round: number, changeable: ReadonlySet<string>): void {
     const scenes = this.doc.storyboard?.scenes ?? [];
@@ -1269,9 +1315,9 @@ export class Pass {
     for (const f of findings) {
       const head = `${view.chapter.title}, ${f.rubric}: ${f.problem}`;
       if (f.title !== null) {
-        // A title on screen is the scene's: a person's own (they edited it, or decided the scene) is never held against the run.
+        // A title on screen is the scene's: one in a scene the person decided is never held against the run.
         const shown = (view.titles.find((t) => t.text === f.title)?.sceneIds ?? []).flatMap((id) => scenes.filter((s) => s.id === id));
-        const theirs = shown.every((s) => s.provenance?.by !== "system" || heldBy(this.doc, s) !== null);
+        const theirs = shown.every((s) => heldBy(this.doc, s) !== null);
         const where = `the title "${excerpt(f.title)}" on screen`;
         if (f.severity === "minor") this.findings.push({ code: "editorial_note", severity: "info", ...(shown[0] ? { sceneId: shown[0].id } : {}), message: `${head} (${where}; suggested: ${f.fix})` });
         else
@@ -1279,7 +1325,7 @@ export class Pass {
             code: theirs ? "editorial_on_your_line" : "editorial_open",
             severity: "material",
             ...(shown[0] ? { sceneId: shown[0].id } : {}),
-            message: `${head} (${where}, ${theirs ? "a title you wrote or a scene you decided, never rewritten" : "a title is never rewritten automatically, so retitle its scene in the Outline to settle this"}; suggested: ${f.fix})`,
+            message: `${head} (${where}, ${theirs ? "in a scene you decided, never rewritten" : "a title is never rewritten automatically, so retitle its scene in the Outline to settle this"}; suggested: ${f.fix})`,
           });
         continue;
       }
@@ -1291,7 +1337,7 @@ export class Pass {
         continue;
       }
       const decided = scene ? heldBy(this.doc, scene) : null;
-      const why = persons ? (decided ? `in a scene ${decided}` : "a line you wrote or edited, never rewritten") : round >= MAX_REPAIR_ROUNDS ? `still open after ${MAX_REPAIR_ROUNDS} repair rounds` : "not repaired";
+      const why = persons ? `in a scene ${decided ?? "you decided"}` : round >= MAX_REPAIR_ROUNDS ? `still open after ${MAX_REPAIR_ROUNDS} repair rounds` : "not repaired";
       this.findings.push({ code: persons ? "editorial_on_your_line" : "editorial_open", severity: "material", ...(scene ? { sceneId: scene.id } : {}), message: `${head} (${where}, ${why}; suggested: ${f.fix})` });
     }
   }
