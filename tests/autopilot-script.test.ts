@@ -1257,7 +1257,7 @@ describe("a held line in a preview, a render and an export", () => {
     await expectShown(d, { absent: lines(d).filter((l) => second.scriptLineIds.includes(l.id)).map((l) => l.text), present: [TYPED] });
   });
 
-  it("compiles a caption an agent made, and every scene of an outline-only production, exactly as before captions followed the script", { timeout: 120_000 }, async () => {
+  it("compiles a caption an agent made exactly as before captions followed the script", { timeout: 120_000 }, async () => {
     await ws.create();
     await pass();
     const d0 = await doc();
