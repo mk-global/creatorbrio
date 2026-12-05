@@ -179,7 +179,8 @@ async function personChange(ops: unknown[]) {
 }
 
 const RESEARCHER_EXHAUSTED = "the researcher's answers were not usable after 3 tries; change the instruction to try again";
-const SEARCH_EXHAUSTED = "web search found no pages research could read after 3 tries; add a link to a source in the instruction";
+const SEARCH_EXHAUSTED = "web search found no pages research could read after 3 tries; start a new production with a link to a source in its instruction";
+const STORED_RESEARCH_INVALID = "the stored research proposal is not valid, so Resume would stop here again; start a new production to research again, or change the instruction through the Production API and then press Resume";
 const researcherSays = (output: unknown) => writeFile(path.join(ws.fakeDir, "output-researcher.json"), JSON.stringify(output));
 const attempts = () => ledger().listAttempts();
 
@@ -193,7 +194,8 @@ describe("research in a narrated run", () => {
     expect(run.state).toBe("idle");
     expect(stepOf(report, "research")).toMatchObject({ outcome: "ran" });
     // The verifier (#344) assesses the one claim with a found passage; the other is unsupported without a call.
-    expect(await roles()).toEqual(["researcher", "verifier", "other"]);
+    // A narrated run then writes its script (#345) where a walking-skeleton run makes its outline.
+    expect(await roles()).toEqual(["researcher", "verifier", "director"]);
 
     const research = (await doc()).research!;
     expect(research.sources).toHaveLength(2);
@@ -303,7 +305,7 @@ describe("what research spends", () => {
     const attempts = await ledger().listAttempts();
     const search = attempts.find((a) => a.role === "research.search")!;
     expect(search).toMatchObject({ status: "succeeded", costUsd: 0.12, capUsd: SEARCH_CAP_USD });
-    expect(attempts.map((a) => a.role).sort()).toEqual(["director.outline", "research.search", "researcher", "verifier"]);
+    expect(attempts.map((a) => a.role).sort()).toEqual(["director.script", "research.search", "researcher", "verifier"]);
     expect(run.budget.spentUsd).toBeCloseTo(0.12 + 0.04 + 0.04 + 0.04, 6);
   });
 
@@ -328,7 +330,7 @@ describe("what research spends", () => {
     await ws.create();
     const { run } = await pass({ search: [provider("brave", { ok: true, urls: ["https://gone.example/a"] })] });
     expect(run.state).toBe("failed");
-    expect(run.reason).toBe("none of the pages research found could be read; add a link to a source in the instruction, or Resume to search again");
+    expect(run.reason).toBe("none of the pages research found could be read; start a new production with a link to a source in its instruction, or Resume to search again");
     expect(await ws.modelCalls()).toBe(0);
   });
 
@@ -627,13 +629,14 @@ describe("what research spends, on every paid path", () => {
     expect(await ws.modelCalls()).toBe(0);
   });
 
-  it("stops the run as out of budget when a search reaches its spending cap, without trying the next search", async () => {
+  it("stops the run as failed, not as out of budget, when a search reaches its fixed per-call limit, without trying the next search", async () => {
     await ws.create();
     const capped = search("claude", { ok: false, code: "budget_exceeded", costUsd: SEARCH_CAP_USD });
     const { run, report } = await pass({ search: [capped, provider("brave")] });
-    expect(run.state).toBe("budget_exhausted");
-    expect(run.reason).toBe("the web search reached its $0.50 spending cap before it found pages, and was charged what it cost; Resume tries again, or add a link to a source in the instruction");
-    expect(run.reason).not.toMatch(/no pages to read/);
+    // Raising the production's budget cannot help, so the run must not show as "Budget reached".
+    expect(run.state).toBe("failed");
+    expect(run.reason).toBe("the web search reached its fixed $0.50 per-call limit before it found pages, and was charged what it cost; Resume searches again, or start a new production with a link to a source in its instruction");
+    expect(run.reason).not.toMatch(/budget|no pages to read/i);
     expect(searches.map((s) => s.split(":")[0])).toEqual(["claude"]);
     expect(await searchAttempts()).toMatchObject([{ status: "failed", costUsd: SEARCH_CAP_USD }]);
     expect(run.budget.spentUsd).toBeCloseTo(SEARCH_CAP_USD, 6);
@@ -700,7 +703,7 @@ describe("a research step the run left behind", () => {
       const calls = await ws.modelCalls();
       const { run } = await pass();
       expect(run.state).toBe("failed");
-      expect(run.reason).toBe("the stored research proposal is not valid");
+      expect(run.reason).toBe(STORED_RESEARCH_INVALID);
       // Nothing was searched, read or asked again, and no attempt was recorded.
       expect(searches).toHaveLength(1);
       expect(reads).toHaveLength(1);
@@ -708,6 +711,179 @@ describe("a research step the run left behind", () => {
       expect((await attempts()).filter((a) => a.role === "researcher")).toHaveLength(1);
       expect((await doc()).research ?? null).toBeNull();
     }
+  });
+});
+
+describe("what gets past a stored proposal that is not valid", () => {
+  it("is a changed instruction, which the stop names, and not another Resume", { timeout: 60_000 }, async () => {
+    await ws.create("Explain how morning light affects sleep");
+    vi.spyOn(service, "apply").mockRejectedValueOnce(new Error("the server stopped"));
+    expect((await pass()).run.state).toBe("failed");
+    vi.restoreAllMocks();
+    const record = (await ledger().listSteps()).find((r) => r.kind === "research")!;
+    await ledger().writeStep({ ...record, status: "committing", proposal: { sources: "nothing", claims: [], quotes: { offered: 1, found: 1 } } });
+
+    // Resume reads the same record again, as many times as it is pressed.
+    for (let i = 0; i < 2; i++) {
+      const { run } = await pass();
+      expect(run.state).toBe("failed");
+      expect(run.reason).toBe(STORED_RESEARCH_INVALID);
+      expect((await doc()).research ?? null).toBeNull();
+    }
+    expect(STORED_RESEARCH_INVALID).toMatch(/start a new production/);
+    expect(STORED_RESEARCH_INVALID).toMatch(/change the instruction through the Production API/);
+
+    // A changed instruction is research with other inputs: it searches and commits again, and the damaged record is left alone.
+    await personChange([{ op: "updateBrief", patch: { objective: { value: "Explain how morning light and coffee affect sleep", source: "explicit", at: AT } } }]);
+    const { run, report } = await pass();
+    expect(run.state).toBe("idle");
+    expect(stepOf(report, "research")).toMatchObject({ outcome: "ran" });
+    expect((await doc()).research!.claims.length).toBeGreaterThan(0);
+    expect((await ledger().listSteps()).filter((r) => r.kind === "research")).toHaveLength(2);
+  });
+});
+
+describe("a web search whose tries are used up", () => {
+  const LINK = "https://institute.example/morning-light";
+  const search = (name: "claude" | "brave", outcome: SearchOutcome): SearchProvider => ({
+    name,
+    search: async (query) => {
+      searches.push(`${name}:${query}`);
+      return outcome;
+    },
+  });
+  /** Three Claude searches that found nothing, as a run's three Resumes would have made. */
+  async function useUpTheSearches(instruction: string) {
+    await ws.create(instruction);
+    const none = search("claude", { ok: false, code: "web_search_unavailable", costUsd: 0.01 });
+    for (let i = 0; i < 3; i++) {
+      const { run } = await pass({ search: [none], retrieve: async () => [] });
+      expect(run.state).toBe("failed");
+    }
+    expect((await attempts()).filter((a) => a.role === "research.search")).toHaveLength(3);
+  }
+
+  it("does not stop research that has the person's links: it reads them, buys no search and says the search did not run", { timeout: 60_000 }, async () => {
+    await useUpTheSearches(`Explain how morning light affects sleep, using ${LINK}`);
+    searches.length = 0;
+    const { run, report } = await pass({ search: [search("claude", { ok: true, urls: [PAGE_B.url], costUsd: 0.1 })] });
+    expect(run.state).toBe("idle");
+    expect(stepOf(report, "research")).toMatchObject({ outcome: "ran" });
+    // No fourth search was bought, and only the person's link was read.
+    expect(searches).toEqual([]);
+    expect((await attempts()).filter((a) => a.role === "research.search")).toHaveLength(3);
+    expect(reads.at(-1)).toEqual([LINK]);
+    expect(report.findings.find((f) => f.code === "web_search_not_run")).toMatchObject({ severity: "info", message: expect.stringContaining("used up") });
+    expect((await doc()).research!.claims.length).toBeGreaterThan(0);
+  });
+
+  it("still fails with the search's own message when there is no link, and still tries a free search first", { timeout: 60_000 }, async () => {
+    await useUpTheSearches("Explain how morning light affects sleep");
+    const { run } = await pass({ search: [search("claude", { ok: true, urls: [PAGE_A.url], costUsd: 0.1 })] });
+    expect(run.state).toBe("failed");
+    expect(run.reason).toBe(SEARCH_EXHAUSTED);
+    expect((await attempts()).filter((a) => a.role === "research.search")).toHaveLength(3);
+
+    // A search that costs nothing is not held to the Claude search's tries.
+    const { run: found } = await pass({ search: [search("brave", { ok: true, urls: [PAGE_A.url] }), search("claude", { ok: true, urls: [PAGE_A.url], costUsd: 0.1 })] });
+    expect(found.state).toBe("idle");
+    expect((await attempts()).filter((a) => a.role === "research.search")).toHaveLength(3);
+  });
+
+  it("does not tell the person to Resume to search again when its links cannot be read either", { timeout: 60_000 }, async () => {
+    await useUpTheSearches(`Explain how morning light affects sleep, using ${LINK}`);
+    const { run } = await pass({ search: [search("claude", { ok: true, urls: [], costUsd: 0.1 })], retrieve: async () => [] });
+    expect(run.state).toBe("failed");
+    expect(run.reason).toBe("none of the links in the instruction could be read, and web search has no tries left; start a new production with a link that can be read");
+  });
+});
+
+describe("what the person is told to do, when a search cannot help", () => {
+  const LINK = "https://institute.example/morning-light";
+  const search = (name: "claude" | "brave", outcome: SearchOutcome): SearchProvider => ({
+    name,
+    search: async (query) => {
+      searches.push(`${name}:${query}`);
+      return outcome;
+    },
+  });
+  const capped = search("claude", { ok: false, code: "budget_exceeded", costUsd: SEARCH_CAP_USD });
+  const LIMIT = "the web search reached its fixed $0.50 per-call limit before it found pages, and was charged what it cost; ";
+
+  it("says Resume searches again while the search has tries left, and not on its last try", { timeout: 60_000 }, async () => {
+    await ws.create("Explain how morning light affects sleep");
+    for (let i = 0; i < 2; i++) expect((await pass({ search: [capped] })).run.reason).toBe(`${LIMIT}Resume searches again, or start a new production with a link to a source in its instruction`);
+    // The third try was the last: Resume cannot search again, and there is no link to read.
+    const last = await pass({ search: [capped] });
+    expect(last.run.state).toBe("failed");
+    expect(last.run.reason).toBe(`${LIMIT}its tries are used up, so start a new production with a link to a source in its instruction`);
+    expect(last.run.reason).not.toMatch(/Resume searches again/);
+  });
+
+  it("says Resume reads the links on the last try when the instruction has some, and then it does", { timeout: 60_000 }, async () => {
+    await ws.create(`Explain how morning light affects sleep, using ${LINK}`);
+    for (let i = 0; i < 2; i++) await pass({ search: [capped] });
+    const last = await pass({ search: [capped] });
+    expect(last.run.reason).toBe(`${LIMIT}its tries are used up, so Resume reads only the links in the instruction`);
+    const { run } = await pass({ search: [capped] });
+    expect(run.state).toBe("idle");
+    expect((await doc()).research!.claims.length).toBeGreaterThan(0);
+  });
+
+  it("names, in the report's row for the step, what was not run when nothing could be searched or read", { timeout: 60_000 }, async () => {
+    await ws.create("Explain how morning light affects sleep");
+    // No search is configured and there is no link: nothing was tried, so the row does not say a search found nothing.
+    const none = await pass({ search: [] });
+    expect(none.run.reason).toBe("research found no pages to read; start a new production with a link to a source in its instruction, or Resume to search again");
+    expect(stepOf(none.report, "research")).toMatchObject({ outcome: "failed", why: "no web search could run and the instruction has no link" });
+    // A search that ran and found nothing is said to have.
+    const found = await pass({ search: [search("brave", { ok: true, urls: [] })] });
+    expect(stepOf(found.report, "research")).toMatchObject({ outcome: "failed", why: "web search found nothing" });
+    // One whose tries are used up was not run.
+    for (let i = 0; i < 3; i++) await pass({ search: [search("claude", { ok: false, code: "web_search_unavailable", costUsd: 0.01 })] });
+    const spent = await pass({ search: [search("claude", { ok: true, urls: [PAGE_A.url], costUsd: 0.1 })] });
+    expect(spent.run.reason).toBe(SEARCH_EXHAUSTED);
+    expect(stepOf(spent.report, "research")).toMatchObject({ outcome: "failed", why: "web search was not run again (its tries are used up) and the instruction has no link" });
+  });
+
+  it("says in the finding which search did not run, and that another ran and found nothing when it did", { timeout: 60_000 }, async () => {
+    await ws.create(`Explain how morning light affects sleep, using ${LINK}`);
+    const unavailable = search("claude", { ok: false, code: "web_search_unavailable", costUsd: 0.01 });
+    for (let i = 0; i < 3; i++) await pass({ search: [unavailable], retrieve: async () => [] });
+    const alone = await pass({ search: [unavailable] });
+    expect(alone.report.findings.find((f) => f.code === "web_search_not_run")!.message).toBe("web search was not run again, because its 3 tries for this instruction are used up; research read only the links in the instruction");
+  });
+
+  it("names the other search in the finding when it ran and found nothing", { timeout: 60_000 }, async () => {
+    await ws.create(`Explain how morning light affects sleep, using ${LINK}`);
+    const unavailable = search("claude", { ok: false, code: "web_search_unavailable", costUsd: 0.01 });
+    for (let i = 0; i < 3; i++) await pass({ search: [unavailable], retrieve: async () => [] });
+    const { report } = await pass({ search: [search("brave", { ok: true, urls: [] }), unavailable] });
+    expect(report.findings.find((f) => f.code === "web_search_not_run")!.message).toBe("Claude's web search was not run again, because its 3 tries for this instruction are used up, and the other search found no pages; research read only the links in the instruction");
+  });
+});
+
+describe("a web search's reported cost", () => {
+  it.each([-0.01, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])("charges the whole cap, never the figure, when the cost reported is %s", { timeout: 60_000 }, async (costUsd) => {
+    await ws.create();
+    const invalid: SearchProvider = { name: "claude", search: async () => ({ ok: true, urls: [PAGE_A.url], costUsd }) };
+    const { run } = await pass({ search: [invalid] });
+    expect(run.state).toBe("idle");
+    const search = (await attempts()).find((a) => a.role === "research.search")!;
+    expect(search).toMatchObject({ status: "uncertain", costUsd: null });
+    expect(run.budget.uncertainUsd).toBeCloseTo(SEARCH_CAP_USD, 6);
+    // What was spent on model calls is a finite sum: the invalid figure never reached it.
+    const modelSpend = (await attempts()).filter((a) => a.role !== "research.search").reduce((sum, a) => sum + (a.costUsd ?? 0), 0);
+    expect(Number.isFinite(run.budget.spentUsd)).toBe(true);
+    expect(run.budget.spentUsd).toBeCloseTo(modelSpend, 6);
+  });
+
+  it("charges a valid cost as reported, zero included", async () => {
+    await ws.create();
+    const free: SearchProvider = { name: "claude", search: async () => ({ ok: true, urls: [PAGE_A.url], costUsd: 0 }) };
+    const { run } = await pass({ search: [free] });
+    expect((await attempts()).find((a) => a.role === "research.search")).toMatchObject({ status: "succeeded", costUsd: 0 });
+    expect(run.budget.uncertainUsd).toBe(0);
   });
 });
 

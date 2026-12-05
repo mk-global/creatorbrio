@@ -30,7 +30,7 @@ import path from "node:path";
 import { withoutSearchKey } from "@/lib/research/search";
 import { parseStructuredResult, runStructuredClaude, structuredClaudeArgs } from "@/lib/structured-claude";
 
-export const MODEL_ROLES = ["director.outline", "researcher", "verifier"] as const;
+export const MODEL_ROLES = ["director.outline", "researcher", "verifier", "director.script"] as const;
 export type ModelRole = (typeof MODEL_ROLES)[number];
 
 export interface RoleRoute {
@@ -48,6 +48,8 @@ export const DEFAULT_ROUTES: Record<ModelRole, RoleRoute> = {
   researcher: { model: "opus", effort: "medium", capUsd: 1, timeoutMs: 420_000 },
   // One claim and its passages per call, in a fresh context (#344).
   verifier: { model: "opus", effort: "low", capUsd: 0.25, timeoutMs: 180_000 },
+  // The chaptered script and one-line revisions (#345).
+  "director.script": { model: "opus", effort: "medium", capUsd: 1, timeoutMs: 420_000 },
 };
 
 const MODEL_NAME = /^[a-z0-9][a-z0-9.\-[\]]{0,63}$/;

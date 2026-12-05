@@ -1,11 +1,14 @@
 /**
  * Automatic production end to end in the production build (#284, under
- * #278): a person pairs a browser, makes a video from one instruction, follows
- * the run to a verified 16:9 render, edits one scene's title in the Outline,
- * and sees only that scene's work run again; the Outline sends an edit once,
- * nothing for a field left as it was, and resets one the store refused. The
- * model is a Node script standing in for the Claude CLI, so nothing is spent;
- * the render is real.
+ * #278; narrated since #345): a person pairs a browser and makes a 30 second
+ * Reel from one instruction. Offline, research reads no pages and the run says
+ * so; the person adds a source and its claims through the change route (its
+ * text written where research keeps page text), resumes, and follows the run
+ * through verification and the chaptered script to a verified render. One
+ * scene's title edited in the Outline re-runs only that scene's work; the
+ * Outline sends an edit once, nothing for a field left as it was, and resets
+ * one the store refused. The model is a Node script standing in for the
+ * Claude CLI, so nothing is spent; the render is real.
  * What the store and the run hold is checked through the API, so a page that
  * merely looks right cannot pass.
  *
@@ -13,13 +16,15 @@
  * `npm run build` first).
  */
 import { execFileSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import puppeteer, { type Browser, type ElementHandle, type HTTPRequest, type Page } from "puppeteer";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { newEditProduction } from "@/lib/video/production/new-production";
 
+import { NARRATED_PAGE, NARRATED_RESEARCH, SCRIPT, VERDICT } from "./helpers/autopilot-fixtures";
 import { FFMPEG_MISSING } from "./helpers/media-fixtures";
 import { chromiumPath } from "./helpers/native-pdf";
 import { builtAppMissing, startBuiltApp, type BuiltApp } from "./helpers/studio-app";
@@ -29,16 +34,15 @@ const PORT = 3191;
 const CHROMIUM = chromiumPath();
 const MISSING = FFMPEG_MISSING ?? (CHROMIUM ? null : "Chromium is not installed") ?? builtAppMissing();
 
+// The verifier and the story director answer as the fixtures do; anything else (research's web
+// search among them) gets an answer it cannot use, as a machine with no network would.
 const STAND_IN = `#!/usr/bin/env node
 let input = "";
 process.stdin.on("data", (c) => (input += c));
 process.stdin.on("end", () => {
-  const scenes = [
-    { title: "Sleep better tonight", caption: "Three small habits that make evenings calmer." },
-    { title: "Morning light", caption: "Get outside within an hour of waking." },
-    { title: "Earlier coffee", caption: "Move the last cup before noon." },
-  ];
-  process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, total_cost_usd: 0.05, structured_output: { scenes } }));
+  const argv = process.argv.join(" ");
+  const output = argv.includes("You are the fact verifier") ? ${JSON.stringify(VERDICT)} : argv.includes("You are the story director") ? ${JSON.stringify(SCRIPT)} : {};
+  process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, total_cost_usd: 0.05, structured_output: output }));
 });
 `;
 
@@ -99,24 +103,46 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     await (await byName("Pairing code")).type(code);
     await (await byName('[name="Pair"][role="button"]')).click();
 
-    await (await byName("Instruction")).type("Explain three small habits that help busy people sleep better");
+    await (await byName("Instruction")).type("Explain why morning light helps you sleep");
+    await page.click('input[type="radio"][value="instagram-reel"]');
+    await (await byName("Length")).select("30");
     await (await byName('[name="Make video"][role="button"]')).click();
     await page.waitForFunction(() => new URL(location.href).searchParams.has("production"), { timeout: 30_000 });
     id = new URL(page.url()).searchParams.get("production")!;
-    const production = () => api<{ revision: number; production: { stage: string; format: { width: number; height: number }; storyboard: { scenes: { title: string; status: string }[] } } }>(`/api/video/productions/${id}`);
+    type Doc = { revision: number; production: { stage: string; format: { width: number; height: number }; brief: { targetDurationMs: { min: number; max: number } }; script?: { chapters?: { title: string }[] }; storyboard: { scenes: { title: string; status: string }[] } } };
+    const production = () => api<Doc>(`/api/video/productions/${id}`);
 
-    const first = await until("the first pass", async () => {
+    // Offline, research reads nothing; the run stops and says what to do.
+    const offline = await until("the research attempt", async () => {
       const r = await run();
       return !r.active && r.state !== "running" ? r : null;
     }, 180_000);
-    expect(first.state).toBe("idle");
+    expect(offline.state).toBe("failed");
+    expect((await production()).production.brief.targetDurationMs).toEqual({ min: 26_000, max: 35_000 });
+    await page.waitForFunction(() => document.body.innerText.includes("Research found no pages to read"), { timeout: 30_000 });
+
+    // The person brings the page: its text where research keeps page text, the source and its claims as their change.
+    const blob = createHash("sha256").update(NARRATED_PAGE.text, "utf8").digest("hex");
+    await mkdir(path.join(app.dataDir, "video", id, "sources"), { recursive: true });
+    await writeFile(path.join(app.dataDir, "video", id, "sources", `${blob}.txt`), NARRATED_PAGE.text);
+    const at = new Date().toISOString();
+    const source = { id: "src-page", kind: "url", url: NARRATED_PAGE.url, title: NARRATED_PAGE.title, retrievedAt: at, blob, reliability: "primary", retrievedBy: "source-retrieval" };
+    const claims = NARRATED_RESEARCH.claims.slice(0, 2).map((c, i) => ({ id: `claim-${i + 1}`, text: c.text, sourceIds: ["src-page"], status: "supported", sensitive: false, evidence: [{ sourceId: "src-page", quote: c.evidence[0].quote }] }));
+    await api(`/api/video/productions/${id}/changes`, { baseRevision: (await production()).revision, summary: "Sources", ops: [{ op: "addSource", source }, ...claims.map((claim) => ({ op: "upsertClaim", claim }))] });
+
+    await (await byName('[name="Resume"][role="button"]')).click();
+    const first = await settled(offline.passes);
+    expect(first.state, JSON.stringify(first)).toBe("idle");
     expect(first.report!.findings.filter((f) => f.severity === "material")).toEqual([]);
     const made = await production();
-    expect(made.production.format).toMatchObject({ width: 1920, height: 1080 });
+    expect(made.production.format).toMatchObject({ width: 1080, height: 1920 });
     expect(made.production.stage).toBe("review");
-    expect(made.production.storyboard.scenes.map((s) => s.status)).toEqual(["realized", "realized", "realized"]);
+    expect(made.production.script!.chapters!.map((c) => c.title)).toEqual(["Why evenings matter", "What the research found"]);
+    expect(made.production.storyboard.scenes.map((s) => s.status)).toEqual(["realized", "realized", "realized", "realized"]);
     const { renders } = await api<{ renders: { state: string; verification?: { ok: boolean }; profile: string }[] }>(`/api/video/productions/${id}/renders`);
-    expect(renders[0]).toMatchObject({ state: "succeeded", profile: "youtube", verification: { ok: true } });
+    expect(renders[0]).toMatchObject({ state: "succeeded", profile: "instagram", verification: { ok: true } });
+    // The Outline shows every spoken line of a scene.
+    await byName("Scene 3 line 2");
 
     expect(await page.$('::-p-aria([name="Automatic production"][role="region"])')).not.toBeNull();
     // The panel says so, and the Outline lists the scenes.
@@ -131,7 +157,8 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     const ran = second.report!.steps.filter((s) => s.outcome === "ran").map((s) => `${s.kind}:${s.unit}`);
     expect(ran.sort()).toEqual(["check-render:" + id, "check-scene:scene-2", "realize:scene-2", "render:" + id].sort());
     expect((await production()).production.storyboard.scenes[1]).toMatchObject({ title: "Sunlight first", status: "realized" });
-    expect(second.budget.spentUsd).toBeCloseTo(0.05);
+    // The edit cost no model call.
+    expect(second.budget.spentUsd).toBeCloseTo(first.budget.spentUsd);
     // The edited field kept keyboard focus through the save and the pass.
     expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))).toBe("Scene 2 title");
   });
@@ -162,6 +189,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     expect(resumed.passes).toBeGreaterThan(before.passes);
     const scenes = (await api<{ production: { storyboard: { scenes: { title: string; status: string }[] } } }>(`/api/video/productions/${id}`)).production.storyboard.scenes;
     expect(scenes[2]).toMatchObject({ title: "Coffee before noon", status: "realized" });
+    expect(scenes).toHaveLength(4);
     await page.waitForFunction(() => document.body.innerText.includes("Up to date"), { timeout: 30_000 });
   });
 

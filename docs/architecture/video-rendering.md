@@ -47,14 +47,15 @@ A captions clip that automatic production made (it belongs to a scene, is stampe
 The stamp survives any change that writes no words: a move, a trim, a split or a re-timing leaves it, and a change to a word does not (`keepAutomaticCaptions` in `src/lib/video/production/changes/caption-ownership.ts`).
 The compiler decides from the clip's words, one clip at a time:
 - Cues that already say the script's words, in any timing, are compiled as stored, so a person's re-timing stays and the plan, the overlay and the sidecars of a production nothing changed are exactly what they were.
-- In a scene exactly as its realization made it, any other clip is made again from the script in phrases that fit a cue (`cuesOfText`), keeping the clip's preset, position and accent and taking its timing from the clip's own length, so the picture, the overlay, `captions.srt` and `captions.vtt` agree, and a line rewritten, deleted, held or released is shown as the script says without a pass.
+- In a scene exactly as its realization made it, any other clip is made again from the script as automatic production does when it realizes a scene (`cuesOfText`), keeping the clip's preset, position and accent and taking its timing from the clip's own length, so the picture, the overlay, `captions.srt` and `captions.vtt` agree, and a line rewritten, deleted, held or released is shown as the script says without a pass.
 - In a scene edited by hand (a clip of it trimmed, split, nudged, re-timed or changed since the pass made them, or one never realized), an automatic caption keeps its words while they are still a run of consecutive words of the script's, so no held, deleted or rewritten word is shown by it.
   When a line it shows changes or is held, it is made again from the scene's current lines if it is the scene's only captions clip (which can bring back words a trim cut away), and shows nothing if the scene has several captions clips.
   Automatic production never realizes a hand-edited scene again, so a line released or added later appears there only after the person undoes the edit or edits the caption in the Inspector.
 - Cues that cannot be written again show nothing, never the stored words, and made-again cues equal to the stored ones leave the clip as stored.
 
 Any other captions clip (words a person or an agent wrote or edited) shows what it holds, except that while its scene has a held line it shows what the scene's lines that may be narrated say, as above, when it is the scene's only captions clip, and nothing when the scene has several; it shows its own words again once no line of the scene is held.
-Automatic production writes a scene's caption from all of its lines, held ones included, so in a scene as its realization made it the compiler shows only the lines that may be narrated, a released line appears at once, and a scene whose every line is held shows no caption.
+A scene realized with every line held has no captions clip, so a line released there appears once the scene is realized again, unless the person decided or edited the scene, which automatic production never realizes again; nothing leaks in the meantime, there is only no caption.
+In a decided or hand-edited scene a released line has no caption until the person reopens the scene or adds one.
 The production is not changed.
 The snapshot a render queued is compiled again when the render runs, with the same rule.
 Because this changes the plan compiled from some productions, `COMPILER_VERSION` is 2.
