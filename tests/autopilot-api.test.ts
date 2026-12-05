@@ -152,6 +152,8 @@ const controller = () => autopilot.autopilotFor(handlers.apiContext());
 /** A narrated run's model calls the first time: research, a verification for each of its two grounded claims, the script. Nothing later calls again. */
 // Research, two verifications, the script and one editorial review per chapter (two).
 const FIRST_RUN_CALLS = 6;
+/** A retitled scene changes the titles its chapter shows on screen, so that chapter is reviewed again (#346): one more call, and nothing else. */
+const AFTER_RETITLE_CALLS = FIRST_RUN_CALLS + 1;
 const calls = async () => Number(await readFile(path.join(fakeDir, "calls"), "utf-8").catch(() => "0"));
 
 async function start(body: Record<string, unknown> = { instruction: "Explain three habits\nfor better   sleep", format: "youtube" }) {
@@ -312,7 +314,7 @@ describe("edits through the changes route", () => {
     // The fake render is not a playable file: the check says so as a finding, and the run stays consistent.
     expect(after.state).toBe("idle");
     expect(after.report.findings).toEqual(expect.arrayContaining([expect.objectContaining({ code: ENVIRONMENT_FINDING })]));
-    expect(await calls()).toBe(FIRST_RUN_CALLS);
+    expect(await calls()).toBe(AFTER_RETITLE_CALLS);
   });
 
   it("make the run see a person's undo at once and pause on it, with nothing else to trigger it", { timeout: 60_000 }, async () => {
@@ -368,7 +370,7 @@ describe("edits through the changes route", () => {
     const after = await passes();
     expect(after.passes).toBeGreaterThan(waiting.passes);
     expect(after.state).toBe("idle");
-    expect(await calls()).toBe(FIRST_RUN_CALLS);
+    expect(await calls()).toBe(AFTER_RETITLE_CALLS);
   });
 
   it("tell the run at once after each history command, and nothing after a refused one", { timeout: 120_000 }, async () => {
@@ -420,7 +422,7 @@ describe("edits through the changes route", () => {
     expect(kept.status, kept.text).toBe(200);
     const after = await passAfter(resumed.passes);
     expect(after.state).toBe("idle");
-    expect(await calls()).toBe(FIRST_RUN_CALLS);
+    expect(await calls()).toBe(AFTER_RETITLE_CALLS);
   });
 
   it("tell the run at once after a damaged production is recovered, as a history change", { timeout: 120_000 }, async () => {

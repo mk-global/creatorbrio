@@ -666,8 +666,8 @@ describe("a narrated run through the controller", () => {
     status = (await c.status(ID))!;
     expect(status.run).toMatchObject({ state: "idle", pipeline: "narrated" });
     expect(providers.calls).toHaveLength(2);
-    // Research, verification and the script ran; the walking skeleton's outline did not.
-    expect(kinds(status)).toEqual(new Set(["research", "verify-claim", "script", "background", "realize", "layout", "check-scene", "render", "check-render"]));
+    // Research, verification, the script and its chapters' review ran; the walking skeleton's outline did not.
+    expect(kinds(status)).toEqual(new Set(["research", "verify-claim", "script", "review-chapter", "background", "realize", "layout", "check-scene", "render", "check-render"]));
     expect((await doc()).script?.chapters).toHaveLength(2);
 
     // Stop and Resume keep it too: the next pass reuses research and the script, and neither searches nor writes an outline.

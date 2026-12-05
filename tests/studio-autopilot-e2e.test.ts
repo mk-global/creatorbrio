@@ -34,14 +34,24 @@ const PORT = 3191;
 const CHROMIUM = chromiumPath();
 const MISSING = FFMPEG_MISSING ?? (CHROMIUM ? null : "Chromium is not installed") ?? builtAppMissing();
 
-// The verifier, the editorial critic and the story director answer as the fixtures do; anything else (research's web
+// The verifier, the editorial critic and the story director (who writes, revises a line and repairs a chapter) answer as the fixtures do; anything else (research's web
 // search among them) gets an answer it cannot use, as a machine with no network would.
 const STAND_IN = `#!/usr/bin/env node
 let input = "";
 process.stdin.on("data", (c) => (input += c));
 process.stdin.on("end", () => {
   const argv = process.argv.join(" ");
-  const output = argv.includes("You are the fact verifier") ? ${JSON.stringify(VERDICT)} : argv.includes("You are the editorial critic") ? ${JSON.stringify(NO_FINDINGS)} : argv.includes("You are the story director") ? ${JSON.stringify(SCRIPT)} : {};
+  const output = argv.includes("You are the fact verifier")
+    ? ${JSON.stringify(VERDICT)}
+    : argv.includes("You are the editorial critic")
+      ? ${JSON.stringify(NO_FINDINGS)}
+      : argv.includes("repairing lines of one chapter")
+        ? { lines: [] }
+        : argv.includes("revising one line")
+          ? { text: "A line that states no fact and can be said in one breath.", claims: [] }
+          : argv.includes("You are the story director")
+            ? ${JSON.stringify(SCRIPT)}
+            : {};
   process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, total_cost_usd: 0.05, structured_output: output }));
 });
 `;
