@@ -7,6 +7,12 @@
  * word of the section keeps the span its spoken form occupies in the text
  * sent, so timings are reported for the script's own words, never for a
  * respelling. Positions count code points, as providers count characters.
+ *
+ * A word matches a pronunciation by its letters without the punctuation
+ * around it and without a trailing possessive ('s or ’s, kept after the
+ * respelling): exactly, or ignoring case unless the key is an acronym written
+ * in capitals. A key holding whitespace can never match, so it is refused where
+ * it enters.
  */
 import { NarrationError, type WordTiming } from "./types";
 
@@ -19,12 +25,28 @@ export interface SpokenText {
   words: Array<{ word: string; start: number; end: number }>;
 }
 
-function respelling(core: string, pronunciations: Readonly<Record<string, string>>): string | null {
-  if (core === "") return null;
+/** A key written entirely in capitals ("US", "NASA") is an acronym: it matches only as written, so "US" never respells "us". */
+function isAcronym(key: string): boolean {
+  return key === key.toUpperCase() && key !== key.toLowerCase();
+}
+
+/** A word's trailing possessive, in either apostrophe, kept after its respelling. */
+const POSSESSIVE = /^([\s\S]+?)(['\u2019]s)$/iu;
+
+function lookup(core: string, pronunciations: Readonly<Record<string, string>>): string | null {
   if (Object.hasOwn(pronunciations, core)) return pronunciations[core];
   const lower = core.toLowerCase();
-  for (const [word, said] of Object.entries(pronunciations)) if (word.toLowerCase() === lower) return said;
+  for (const [word, said] of Object.entries(pronunciations)) if (!isAcronym(word) && word.toLowerCase() === lower) return said;
   return null;
+}
+
+function respelling(core: string, pronunciations: Readonly<Record<string, string>>): string | null {
+  if (core === "") return null;
+  const whole = lookup(core, pronunciations);
+  if (whole !== null) return whole;
+  const possessive = POSSESSIVE.exec(core);
+  const stem = possessive ? lookup(possessive[1], pronunciations) : null;
+  return possessive && stem !== null ? `${stem}${possessive[2]}` : null;
 }
 
 /** The text to send, with each word's pronunciation applied, and where each original word ends up. */
@@ -49,9 +71,35 @@ export function spokenText(text: string, pronunciations: Readonly<Record<string,
   return { text: out.join(""), words };
 }
 
-/** The text sent for continuity: the same respellings, so the neighbouring delivery matches. */
-export function spokenContext(text: string | null, pronunciations: Readonly<Record<string, string>> = {}): string | null {
-  return text === null || text.trim() === "" ? null : spokenText(text, pronunciations).text;
+/** The most of a neighbouring section sent for continuity, in characters: a delivery cue needs a sentence or two, not a chapter. */
+export const CONTEXT_CHARS = 1000;
+
+const isSpace = (c: string) => /\s/u.test(c);
+
+/**
+ * The text sent for continuity: the same respellings, so the neighbouring
+ * delivery matches, and at most CONTEXT_CHARS of it. The section before keeps
+ * its end and the one after keeps its start, each cut at a word boundary (a
+ * single word longer than the limit is cut where it falls).
+ */
+export function spokenContext(text: string | null, pronunciations: Readonly<Record<string, string>>, side: "previous" | "next"): string | null {
+  if (text === null || text.trim() === "") return null;
+  const chars = [...spokenText(text, pronunciations).text];
+  if (chars.length <= CONTEXT_CHARS) return chars.join("");
+  if (side === "previous") {
+    let start = chars.length - CONTEXT_CHARS;
+    if (!isSpace(chars[start - 1])) {
+      const space = chars.findIndex((c, i) => i >= start && isSpace(c));
+      if (space !== -1) start = space + 1;
+    }
+    return chars.slice(start).join("").trimStart();
+  }
+  let end = CONTEXT_CHARS;
+  if (!isSpace(chars[end])) {
+    const space = chars.slice(0, end).findLastIndex(isSpace);
+    if (space !== -1) end = space;
+  }
+  return chars.slice(0, end).join("").trimEnd();
 }
 
 export interface CharacterAlignment {
@@ -60,31 +108,44 @@ export interface CharacterAlignment {
   endsSeconds: number[];
 }
 
+/** How far a provider's timing may be out and still be rounding noise, in milliseconds. */
+export const TIMING_TOLERANCE_MS = 50;
+
 /**
  * One timing per original word from the engine's per-character timings,
- * which must cover exactly the text sent. Timings never go backwards: a word
- * starts no earlier than the one before it, and ends no earlier than it starts.
+ * which must cover exactly the text sent, and fit the audio that came with
+ * them. Timings are the provider's own, never repaired: they are refused when
+ * a word starts before the one before it, when a word ends before it starts
+ * by more than TIMING_TOLERANCE_MS, or when the last word ends after the
+ * audio by more than that. Within the tolerance a word is clamped to start no
+ * later than it ends and to end within the audio, which is rounding noise.
  */
-export function wordTimings(spoken: SpokenText, alignment: CharacterAlignment): WordTiming[] {
+export function wordTimings(spoken: SpokenText, alignment: CharacterAlignment, audioDurationMs: number): WordTiming[] {
   const sent = [...spoken.text];
   const { characters, startsSeconds, endsSeconds } = alignment;
   const covers = characters.length === sent.length && startsSeconds.length === sent.length && endsSeconds.length === sent.length && characters.every((c, i) => c === sent[i]);
   if (!covers) throw new NarrationError("permanent", "alignment_mismatch", "the narration's timings do not match the text it was given");
   const finite = (n: number) => typeof n === "number" && Number.isFinite(n) && n >= 0;
   if (!startsSeconds.every(finite) || !endsSeconds.every(finite)) throw new NarrationError("permanent", "alignment_invalid", "the narration's timings are not usable");
-  const out: WordTiming[] = [];
-  let floor = 0;
-  for (const w of spoken.words) {
+  const invalid = (why: string) => new NarrationError("permanent", "alignment_invalid", `the narration's timings are not usable: ${why}`);
+  const raw = spoken.words.map((w) => {
     let start = Infinity;
     let end = 0;
     for (let i = w.start; i < w.end; i++) {
       start = Math.min(start, startsSeconds[i]);
       end = Math.max(end, endsSeconds[i]);
     }
-    const startMs = Math.max(floor, Math.round(start * 1000));
-    const endMs = Math.max(startMs, Math.round(end * 1000));
-    out.push({ word: w.word, startMs, endMs });
-    floor = startMs;
+    return { word: w.word, startMs: Math.round(start * 1000), endMs: Math.round(end * 1000) };
+  });
+  let previousStart = 0;
+  for (const w of raw) {
+    if (w.startMs < previousStart) throw invalid("a word starts before the one before it");
+    if (w.endMs < w.startMs - TIMING_TOLERANCE_MS) throw invalid("a word ends before it starts");
+    previousStart = w.startMs;
   }
-  return out;
+  if (Math.max(0, ...raw.map((w) => w.endMs)) > audioDurationMs + TIMING_TOLERANCE_MS) throw invalid("the words run past the end of the audio");
+  return raw.map((w) => {
+    const startMs = Math.min(w.startMs, audioDurationMs);
+    return { word: w.word, startMs, endMs: Math.min(Math.max(w.endMs, startMs), audioDurationMs) };
+  });
 }

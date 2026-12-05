@@ -1,9 +1,13 @@
 /**
- * Provider secrets CreatorBrio's server holds and no model may see (#347):
- * the Brave Search key (#252) and the ElevenLabs key. Every Claude CLI the
- * server starts, the Design Agent and every structured call, gets an
- * environment without them, so neither a tool a model can run nor the CLI
- * process itself carries a provider key. Add a new provider's variable here.
+ * Provider secrets CreatorBrio's server holds and no model's environment may
+ * carry (#347): the Brave Search key (#252) and the ElevenLabs key. Every
+ * Claude CLI the server starts, the Design Agent and every structured call,
+ * gets an environment without them, so neither a tool a model can run nor the
+ * CLI process itself carries a provider key in its environment. This is not
+ * a file boundary: the legacy Design Agent runs under local trust and can
+ * still read `.env.local` (docs/architecture/design-agent.md, Profiles), so
+ * use the contained profile when provider keys are set. Add a new provider's
+ * variable here.
  */
 export const PROVIDER_SECRET_ENV = ["BRAVE_SEARCH_API_KEY", "ELEVENLABS_API_KEY"] as const;
 

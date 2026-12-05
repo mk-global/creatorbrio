@@ -37,6 +37,15 @@ export function isSafePronunciationText(value: unknown, max: number): value is s
   return typeof value === "string" && value.trim().length > 0 && value.length <= max && !PRONUNCIATION_REFUSED.test(value);
 }
 
+/**
+ * A pronunciation's word as it enters: `isSafePronunciationText`, and no
+ * whitespace at all, because narration splits a script on whitespace and a
+ * key with a space in it could never match a word.
+ */
+export function isSafePronunciationKey(value: unknown, max: number): value is string {
+  return isSafePronunciationText(value, max) && !/\s/u.test(value);
+}
+
 const T = LIMITS.text;
 const C = LIMITS.count;
 
@@ -97,7 +106,6 @@ export function checkVoice(issues: Issues, value: unknown, path: string): void {
 // person creates. They read untrusted, unvalidated input defensively and say
 // nothing about anything else wrong with it, which admission reports.
 
-/** One narration direction's pronunciations as they enter: each word and respelling must pass `isSafePronunciationText`. */
 /** A word as an issue names it: as written, with every character the rule refuses escaped, and short. */
 function named(word: string): string {
   const refused = new RegExp(PRONUNCIATION_REFUSED.source, "gu");
@@ -105,12 +113,18 @@ function named(word: string): string {
   return shown.length > 40 ? `${shown.slice(0, 39)}…"` : shown;
 }
 
+/**
+ * One narration direction's pronunciations as they enter: each word and
+ * respelling must pass `isSafePronunciationText`, and a word must be one
+ * word, since narration matches a script's words split on whitespace and a
+ * key holding whitespace could never match.
+ */
 export function checkNarrationDirectionEntry(issues: Issues, direction: unknown, path: string): void {
   if (!isPlainObject(direction) || !isPlainObject(direction.pronunciations)) return;
   const where = at(path, "pronunciations");
   for (const [word, said] of Object.entries(direction.pronunciations).slice(0, C.pronunciations)) {
-    if (!isSafePronunciationText(word, T.short)) {
-      issues.add(where, "invalid_value", `the word ${named(word)} must be at most ${T.short} characters on one line, without control, zero-width or text-direction characters`);
+    if (!isSafePronunciationKey(word, T.short)) {
+      issues.add(where, "invalid_value", `the word ${named(word)} must be one word of at most ${T.short} characters, without spaces, control, zero-width or text-direction characters`);
     }
     if (!isSafePronunciationText(said, T.pronunciation)) {
       issues.add(where, "invalid_value", `the pronunciation of ${named(word)} must be at most ${T.pronunciation} characters on one line, without control, zero-width or text-direction characters`);

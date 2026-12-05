@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createServer, type IncomingMessage, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo, Socket } from "node:net";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { inspect } from "node:util";
 import path from "node:path";
 
 // The narration engine (#347): pronunciations as respellings with timings
@@ -13,23 +14,31 @@ import path from "node:path";
 const cli = vi.hoisted(() => ({ path: "" }));
 vi.mock("@/lib/claude-path", () => ({ isClaudeAvailable: () => true, getClaudePath: () => cli.path }));
 
-import { spokenContext, spokenText, wordTimings } from "@/lib/video/narration/words";
+import { CONTEXT_CHARS, spokenContext, spokenText, TIMING_TOLERANCE_MS, wordTimings } from "@/lib/video/narration/words";
 import { readWav, writeWav } from "@/lib/video/narration/wav";
-import { classify, ELEVENLABS_DEFAULT_MODEL, ElevenLabsEngine, seedFor } from "@/lib/video/narration/elevenlabs";
+import { classify, ELEVENLABS_DEFAULT_MODEL, ELEVENLABS_SPEED, ElevenLabsEngine, seedFor } from "@/lib/video/narration/elevenlabs";
 import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
 import { defaultEngine, engineFor, narrationInstallation, resolveVoice, voiceSnapshot } from "@/lib/video/narration/config";
 import { NarrationError, type NarrationRequest } from "@/lib/video/narration/types";
 import { PROVIDER_SECRET_ENV, withoutProviderSecrets } from "@/lib/provider-secrets";
+import { checkNarrationDirectionEntry, isSafePronunciationKey } from "@/lib/video/production/shape-narration";
+import { Issues } from "@/lib/video/production/primitives";
+import { pickBrandNarration } from "@/lib/api-input";
 import { runStructuredClaude } from "@/lib/structured-claude";
 
 const KEY = "sk_test_not_a_real_key_0123456789";
 
 function request(overrides: Partial<NarrationRequest> = {}): NarrationRequest {
-  return { text: "Lovell flew Apollo 13.", voiceId: "voice-abc", direction: { rate: 1 }, previousText: null, nextText: null, ...overrides };
+  return { text: "Lovell flew Apollo 13.", voiceId: "voice-abc", direction: { rate: 1 }, usage: "commercial", previousText: null, nextText: null, ...overrides };
 }
 
-/** A provider answer whose alignment covers `text` exactly, one tenth of a second per character. */
-function answer(text: string, wav = writeWav(new Int16Array(24_000), 24_000)) {
+/** A WAV as long as `text`'s alignment in `answer`: a tenth of a second per character. */
+function audioFor(text: string, sampleRate = 24_000) {
+  return writeWav(new Int16Array([...text].length * (sampleRate / 10)), sampleRate);
+}
+
+/** A provider answer whose alignment covers `text` exactly, one tenth of a second per character, with audio exactly as long. */
+function answer(text: string, wav = audioFor(text)) {
   const chars = [...text];
   return { audio_base64: wav.toString("base64"), alignment: { characters: chars, character_start_times_seconds: chars.map((_, i) => i / 10), character_end_times_seconds: chars.map((_, i) => (i + 1) / 10) }, normalized_alignment: null };
 }
@@ -66,10 +75,28 @@ describe("pronunciations and word timings", () => {
     expect(spoken.text).toBe("LUV-ul, then LUV-ul; and Swigert.");
     expect(spoken.words.map((w) => w.word)).toEqual(["Lovell,", "then", "lovell;", "and", "Swigert."]);
     const chars = [...spoken.text];
-    const words = wordTimings(spoken, { characters: chars, startsSeconds: chars.map((_, i) => i / 10), endsSeconds: chars.map((_, i) => (i + 1) / 10) });
+    const words = wordTimings(spoken, { characters: chars, startsSeconds: chars.map((_, i) => i / 10), endsSeconds: chars.map((_, i) => (i + 1) / 10) }, chars.length * 100);
     expect(words[0]).toEqual({ word: "Lovell,", startMs: 0, endMs: 700 });
     expect(words[1]).toEqual({ word: "then", startMs: 800, endMs: 1200 });
     expect(words.map((w) => w.word)).toEqual(spoken.words.map((w) => w.word));
+  });
+
+  it("matches an acronym key only as written, so US never respells us, and other keys ignoring case", () => {
+    expect(spokenText("Tell us in the US. Us!", { US: "you ess" }).text).toBe("Tell us in the you ess. Us!");
+    expect(spokenText("NASA and Nasa", { NASA: "NAH-suh" }).text).toBe("NAH-suh and Nasa");
+    expect(spokenText("LOVELL and lovell", { Lovell: "LUV-ul" }).text).toBe("LUV-ul and LUV-ul");
+    // An exact key wins over a differently cased one.
+    expect(spokenText("US us", { US: "you ess", us: "uss" }).text).toBe("you ess uss");
+  });
+
+  it("matches a word with a trailing possessive and keeps the suffix", () => {
+    const pronunciations = { Lovell: "LUV-ul", US: "you ess" };
+    expect(spokenText("Lovell's, Lovell\u2019s. LOVELL'S", pronunciations).text).toBe("LUV-ul's, LUV-ul\u2019s. LUV-ul'S");
+    expect(spokenText("the US's and us's", pronunciations).text).toBe("the you ess's and us's");
+    // A key that holds the possessive itself is matched as written first.
+    expect(spokenText("Lovell's", { "Lovell's": "LUV-uls", Lovell: "LUV-ul" }).text).toBe("LUV-uls");
+    const spoken = spokenText("Lovell's turn", pronunciations);
+    expect(spoken.words.map((w) => w.word)).toEqual(["Lovell's", "turn"]);
   });
 
   it("counts characters as code points, as providers do, and keeps joiners inside words", () => {
@@ -80,22 +107,54 @@ describe("pronunciations and word timings", () => {
   it("refuses timings that do not cover exactly the text sent", () => {
     const spoken = spokenText("Two words", {});
     const chars = [...spoken.text];
-    expect(() => wordTimings(spoken, { characters: chars.slice(1), startsSeconds: chars.map(() => 0), endsSeconds: chars.map(() => 0) })).toThrow(expect.objectContaining({ code: "alignment_mismatch" }));
-    expect(() => wordTimings(spoken, { characters: chars, startsSeconds: chars.map(() => Number.NaN), endsSeconds: chars.map(() => 1) })).toThrow(expect.objectContaining({ code: "alignment_invalid" }));
+    expect(() => wordTimings(spoken, { characters: chars.slice(1), startsSeconds: chars.map(() => 0), endsSeconds: chars.map(() => 0) }, 1000)).toThrow(expect.objectContaining({ code: "alignment_mismatch" }));
+    expect(() => wordTimings(spoken, { characters: chars, startsSeconds: chars.map(() => Number.NaN), endsSeconds: chars.map(() => 1) }, 1000)).toThrow(expect.objectContaining({ code: "alignment_invalid" }));
   });
 
-  it("never lets a word start before the one before it", () => {
+  it("refuses timings that go backwards, instead of repairing them into timings nobody gave", () => {
     const spoken = spokenText("a b", {});
-    const words = wordTimings(spoken, { characters: ["a", " ", "b"], startsSeconds: [0.5, 0.6, 0.2], endsSeconds: [0.6, 0.7, 0.1] });
+    const timings = (starts: number[], ends: number[], durationMs: number) => () => wordTimings(spoken, { characters: ["a", " ", "b"], startsSeconds: starts, endsSeconds: ends }, durationMs);
+    // The second word starts before the first.
+    expect(timings([0.5, 0.6, 0.2], [0.6, 0.7, 0.3], 1000)).toThrow(expect.objectContaining({ failure: "permanent", code: "alignment_invalid", message: expect.stringContaining("starts before") }));
+    // A word ends before it starts, by more than the tolerance.
+    expect(timings([0.5, 0.6, 0.7], [0.3, 0.7, 0.8], 1000)).toThrow(expect.objectContaining({ code: "alignment_invalid", message: expect.stringContaining("ends before it starts") }));
+    // The last word ends after the audio, by more than the tolerance.
+    expect(timings([0, 0.1, 0.2], [0.1, 0.2, 0.2 + (TIMING_TOLERANCE_MS + 10) / 1000], 200)).toThrow(expect.objectContaining({ code: "alignment_invalid", message: expect.stringContaining("past the end of the audio") }));
+  });
+
+  it("clamps only rounding noise: within the tolerance, a word ends no earlier than it starts and no later than the audio", () => {
+    const spoken = spokenText("a b", {});
+    const noise = (TIMING_TOLERANCE_MS - 10) / 1000;
+    const words = wordTimings(spoken, { characters: ["a", " ", "b"], startsSeconds: [0.5, 0.6, 0.7], endsSeconds: [0.5 - noise, 0.65, 0.8 + noise] }, 800);
     expect(words).toEqual([
-      { word: "a", startMs: 500, endMs: 600 },
-      { word: "b", startMs: 500, endMs: 500 },
+      { word: "a", startMs: 500, endMs: 500 },
+      { word: "b", startMs: 700, endMs: 800 },
     ]);
   });
 
   it("applies the same respellings to the neighbouring text sent for continuity", () => {
-    expect(spokenContext("Ask Lovell.", { Lovell: "LUV-ul" })).toBe("Ask LUV-ul.");
-    expect(spokenContext("  ", {})).toBeNull();
+    expect(spokenContext("Ask Lovell.", { Lovell: "LUV-ul" }, "next")).toBe("Ask LUV-ul.");
+    expect(spokenContext("  ", {}, "previous")).toBeNull();
+  });
+
+  it("sends a bounded tail of the section before and head of the section after, cut at a word boundary", () => {
+    const long = Array.from({ length: 800 }, (_, i) => `word${i}`).join(" ");
+    expect([...long].length).toBeGreaterThan(CONTEXT_CHARS * 4);
+    const tail = spokenContext(long, {}, "previous")!;
+    const head = spokenContext(long, {}, "next")!;
+    expect([...tail].length).toBeLessThanOrEqual(CONTEXT_CHARS);
+    expect([...head].length).toBeLessThanOrEqual(CONTEXT_CHARS);
+    expect([...tail].length).toBeGreaterThan(CONTEXT_CHARS - 20);
+    expect([...head].length).toBeGreaterThan(CONTEXT_CHARS - 20);
+    // The tail is the end of the text and begins with a whole word; the head is the start and ends with one.
+    expect(long.endsWith(tail)).toBe(true);
+    expect(long.charAt(long.length - tail.length - 1)).toBe(" ");
+    expect(long.startsWith(head)).toBe(true);
+    expect(long.charAt(head.length)).toBe(" ");
+    // Short text is sent whole, and one word longer than the limit is cut where it falls.
+    expect(spokenContext("Short text.", {}, "previous")).toBe("Short text.");
+    expect([...spokenContext("x".repeat(3000), {}, "previous")!]).toHaveLength(CONTEXT_CHARS);
+    expect([...spokenContext("x".repeat(3000), {}, "next")!]).toHaveLength(CONTEXT_CHARS);
   });
 });
 
@@ -111,7 +170,52 @@ describe("WAV", () => {
     float.writeUInt16LE(3, 20);
     expect(() => readWav(float)).toThrow(expect.objectContaining({ code: "unexpected_audio" }));
   });
+
+  it("refuses audio cut short of the length it declares, and reads a streamed one that declares none", () => {
+    const wav = writeWav(new Int16Array(12_000), 24_000);
+    const cut = wav.subarray(0, wav.length - 2_000);
+    expect(() => readWav(cut)).toThrow(expect.objectContaining({ failure: "permanent", code: "audio_truncated" }));
+    // The streaming sentinels, 0 and 0xFFFFFFFF, mean the data runs to the end.
+    for (const sentinel of [0, 0xffffffff]) {
+      const streamed = Buffer.from(cut);
+      streamed.writeUInt32LE(sentinel, 40);
+      expect(readWav(streamed)).toMatchObject({ dataBytes: cut.length - 44, durationMs: Math.round(((cut.length - 44) / 2 / 24_000) * 1000) });
+    }
+  });
 });
+
+/** A local stand-in for the API over real HTTP, with the requests it saw, and every open socket closed with it. */
+async function localApi(handler: (req: IncomingMessage, res: ServerResponse, nth: number) => void | Promise<void>, onResponse?: () => void) {
+  const sockets = new Set<Socket>();
+  const seen: string[] = [];
+  const server: Server = createServer((req, res) => {
+    seen.push(req.url!);
+    void handler(req, res, seen.filter((u) => u === req.url).length);
+  });
+  server.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const local = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const via = (async (url: string | URL | Request, init?: RequestInit) => {
+    const response = await fetch(String(url).replace("https://api.elevenlabs.io", local), init);
+    onResponse?.();
+    return response;
+  }) as typeof fetch;
+  return {
+    fetch: via,
+    seen,
+    close: async () => {
+      for (const socket of sockets) socket.destroy();
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+
+const PLAN = JSON.stringify({ tier: "creator", status: "active" });
+const TTS = /^\/v1\/text-to-speech\//;
+const ttsRequests = (seen: string[]) => seen.filter((u) => TTS.test(u)).length;
 
 describe("the ElevenLabs engine", () => {
   it("sends one section with its respellings, direction and neighbours, and returns its words, audio and provenance", async () => {
@@ -124,6 +228,7 @@ describe("the ElevenLabs engine", () => {
 
     expect(calls[0].url).toBe("https://api.elevenlabs.io/v1/user/subscription");
     expect(calls[1].url).toBe("https://api.elevenlabs.io/v1/text-to-speech/voice-abc/with-timestamps?output_format=wav_24000");
+    expect(calls).toHaveLength(2);
     expect((calls[1].init.headers as Record<string, string>)["xi-api-key"]).toBe(KEY);
     const body = JSON.parse(calls[1].init.body as string);
     expect(body).toEqual({
@@ -139,24 +244,98 @@ describe("the ElevenLabs engine", () => {
     expect(body).not.toHaveProperty("previous_request_ids");
     expect(take.words.map((w) => w.word)).toEqual(["Lovell", "flew", "Apollo", "13."]);
     expect(take.words[0]).toEqual({ word: "Lovell", startMs: 0, endMs: 600 });
-    expect(take).toMatchObject({ sampleRate: 24_000, durationMs: 1000 });
+    expect(take).toMatchObject({ sampleRate: 24_000, durationMs: 2200 });
     expect(take.provenance).toEqual({ engine: "elevenlabs", model: ELEVENLABS_DEFAULT_MODEL, voiceId: "voice-abc", plan: "creator", requestId: "req_123", characters: 22, notApplied: ["pitch shift"] });
   });
 
-  it("refuses a commercial or client production on a free plan, and allows a personal one", async () => {
+  it("reads the plan itself on the first narration, so a free plan is refused before anything is synthesised, whoever calls", async () => {
+    const api = await localApi((req, res) => {
+      res.writeHead(200, { "content-type": "application/json" }).end(req.url === "/v1/user/subscription" ? JSON.stringify({ tier: "free", status: "free" }) : JSON.stringify(answer("Lovell flew Apollo 13.")));
+    });
+    try {
+      const engine = new ElevenLabsEngine({ key: KEY, fetch: api.fetch, sleep: noSleep });
+      const refused = await engine.narrate(request({ usage: "commercial" })).catch((e) => e);
+      expect(refused).toMatchObject({ failure: "user-correctable", code: "free_plan" });
+      expect(api.seen).toEqual(["/v1/user/subscription"]);
+      expect(ttsRequests(api.seen)).toBe(0);
+      // A refused plan is not remembered as fine: the next narration asks again, and is refused again.
+      await expect(engine.narrate(request({ usage: "client" }))).rejects.toMatchObject({ code: "free_plan" });
+      expect(ttsRequests(api.seen)).toBe(0);
+      // A personal production may use a free plan, and the take records the plan it was made under.
+      const take = await engine.narrate(request({ usage: "personal" }));
+      expect(take.provenance.plan).toBe("free");
+    } finally {
+      await api.close();
+    }
+  });
+
+  it("reads the plan once per engine: a second narration, or an explicit preflight first, never asks again", async () => {
+    const sent = "Lovell flew Apollo 13.";
+    const api = await localApi((req, res) => void res.writeHead(200, { "content-type": "application/json" }).end(req.url === "/v1/user/subscription" ? PLAN : JSON.stringify(answer(sent))));
+    try {
+      const engine = new ElevenLabsEngine({ key: KEY, fetch: api.fetch, sleep: noSleep });
+      await engine.preflight("commercial");
+      await engine.narrate(request());
+      await engine.narrate(request());
+      expect(api.seen.filter((u) => u === "/v1/user/subscription")).toHaveLength(1);
+      expect(ttsRequests(api.seen)).toBe(2);
+    } finally {
+      await api.close();
+    }
+  });
+
+  it("refuses a commercial or client production on a free plan, naming the plan and only advice a person can follow, and allows a personal one", async () => {
     for (const plan of [{ tier: "free", status: "free" }, { tier: "starter", status: "free_disabled" }]) {
       for (const usage of ["commercial", "client"] as const) {
         const { fetch } = stubFetch([json(200, plan)]);
         const refused = await new ElevenLabsEngine({ key: KEY, fetch }).preflight(usage).catch((e) => e);
         expect(refused).toBeInstanceOf(NarrationError);
         expect(refused).toMatchObject({ failure: "user-correctable", code: "free_plan" });
-        expect(refused.message).toContain(`marked ${usage}`);
+        expect(refused.message).toContain(`tier ${plan.tier}`);
+        expect(refused.message).toContain(`status ${plan.status}`);
+        expect(refused.message).toContain(`this production is ${usage}`);
+        expect(refused.message).toContain("Upgrade your ElevenLabs plan");
+        expect(refused.message).toContain("local narration engine");
+        // No route changes a production's usage intent, so the message must not tell a person to.
+        expect(refused.message).not.toMatch(/mark the production|personal/i);
       }
       const { fetch } = stubFetch([json(200, plan)]);
       await expect(new ElevenLabsEngine({ key: KEY, fetch }).preflight("personal")).resolves.toMatchObject({ plan: plan.tier });
     }
-    const { fetch } = stubFetch([json(200, { tier: "<script>", status: "active" })]);
-    await expect(new ElevenLabsEngine({ key: KEY, fetch }).preflight("personal")).rejects.toMatchObject({ code: "subscription_unreadable" });
+  });
+
+  it("allows commercial and client use only under a known paid status, and refuses what it does not recognise or cannot read", async () => {
+    for (const status of ["active", "trialing"]) {
+      for (const usage of ["commercial", "client"] as const) {
+        const { fetch } = stubFetch([json(200, { tier: "pro", status })]);
+        await expect(new ElevenLabsEngine({ key: KEY, fetch }).preflight(usage)).resolves.toEqual({ plan: "pro" });
+      }
+    }
+    // ElevenLabs may suspend these, so the message names the status.
+    for (const status of ["past_due", "incomplete"]) {
+      const { fetch } = stubFetch([json(200, { tier: "creator", status })]);
+      const refused = await new ElevenLabsEngine({ key: KEY, fetch }).preflight("commercial").catch((e) => e);
+      expect(refused).toMatchObject({ failure: "user-correctable", code: "subscription_not_active", message: expect.stringContaining(status) });
+    }
+    const unreadable: Array<[string, () => Response]> = [
+      ["an unknown status", json(200, { tier: "pro", status: "paused" })],
+      ["an unknown tier", json(200, { tier: "galactic", status: "active" })],
+      ["markup for a tier", json(200, { tier: "<script>", status: "active" })],
+      ["no status", json(200, { tier: "pro" })],
+      ["no tier", json(200, { status: "active" })],
+      ["a body that is not JSON", () => new Response("<html>", { status: 200 })],
+      ["a number for a status", json(200, { tier: "pro", status: 1 })],
+    ];
+    for (const [label, response] of unreadable) {
+      for (const usage of ["commercial", "client", "personal"] as const) {
+        const refused = await new ElevenLabsEngine({ key: KEY, fetch: stubFetch([response]).fetch }).preflight(usage).catch((e) => e);
+        expect(refused, `${label} for ${usage}`).toMatchObject({ failure: "permanent", code: "subscription_unreadable" });
+      }
+    }
+    // Nothing is synthesised after an unreadable answer.
+    const { fetch, calls } = stubFetch([json(200, { tier: "pro", status: "paused" })]);
+    await expect(new ElevenLabsEngine({ key: KEY, fetch, sleep: noSleep }).narrate(request())).rejects.toMatchObject({ code: "subscription_unreadable" });
+    expect(calls).toHaveLength(1);
   });
 
   it("classifies the documented errors in its own words, never the provider's", () => {
@@ -167,22 +346,59 @@ describe("the ElevenLabs engine", () => {
     expect(classify(429, "rate_limit_exceeded")).toMatchObject({ failure: "transient", code: "rate_limited" });
     expect(classify(503, "maintenance")).toMatchObject({ failure: "transient", code: "provider_unavailable" });
     expect(classify(400, "unsupported_model")).toMatchObject({ failure: "user-correctable", code: "unsupported_model" });
-    expect(classify(400, "text_too_long")).toMatchObject({ failure: "permanent", code: "request_refused", message: expect.stringContaining("(text_too_long)") });
+    expect(classify(400, "something_new")).toMatchObject({ failure: "permanent", code: "request_refused", message: expect.stringContaining("(something_new)") });
   });
 
-  it("retries only transient failures, at most three times, and never shows the provider's message or the key", async () => {
+  it("tells a person what to change for the errors they can fix, each in its own words", () => {
+    const fixes: Array<[number, string, string, string]> = [
+      [400, "text_too_long", "text_too_long", "Shorten"],
+      [400, "text_too_short", "text_too_short", "Add words"],
+      [400, "empty_text", "empty_text", "Write the section"],
+      [400, "invalid_voice_id", "invalid_voice_id", "Choose another voice"],
+      [403, "voice_access_denied", "voice_access_denied", "voice"],
+      [403, "model_access_denied", "model_access_denied", "model"],
+      [402, "subscription_required", "subscription_required", "paid subscription"],
+      [429, "daily_generation_limit_reached", "daily_limit_reached", "daily generation limit"],
+      [403, "daily_generation_limit_reached", "daily_limit_reached", "daily generation limit"],
+    ];
+    const messages = new Set<string>();
+    for (const [status, providerCode, code, words] of fixes) {
+      const error = classify(status, providerCode);
+      expect(error, providerCode).toMatchObject({ failure: "user-correctable", code });
+      expect(error.message).toContain(words);
+      messages.add(error.message);
+    }
+    // voice_access_denied, model_access_denied and subscription_required are not the generic permission failure.
+    expect(classify(403, null)).toMatchObject({ failure: "configuration", code: "not_permitted" });
+    expect(new Set([classify(403, "voice_access_denied").message, classify(403, "model_access_denied").message, classify(403, "subscription_required").message, classify(403, null).message]).size).toBe(4);
+    expect(messages.size).toBe(fixes.length - 1);
+  });
+
+  it("never retries a daily limit or a text the provider refused, and a person can act on both", async () => {
+    for (const [status, code] of [[429, "daily_generation_limit_reached"], [400, "text_too_long"]] as const) {
+      const { fetch, calls } = stubFetch([json(200, { tier: "pro", status: "active" }), json(status, { detail: { code, message: "provider words" } })]);
+      const failed = await new ElevenLabsEngine({ key: KEY, fetch, sleep: noSleep }).narrate(request()).catch((e) => e);
+      expect(failed.failure).toBe("user-correctable");
+      expect(calls).toHaveLength(2);
+      expect(failed.message).not.toContain("provider words");
+    }
+  });
+
+  it("retries only transient failures, at most three attempts, and never shows the provider's message or the key", async () => {
     const leaky = { detail: { type: "rate_limit_error", code: "rate_limit_exceeded", message: `secret detail about ${KEY}` } };
+    const plan = json(200, { tier: "pro", status: "active" });
     const sent = "Lovell flew Apollo 13.";
     const sleep = vi.fn(async () => undefined);
-    const ok = stubFetch([json(429, leaky), json(503, leaky), json(200, answer(sent))]);
-    await expect(new ElevenLabsEngine({ key: KEY, fetch: ok.fetch, sleep }).narrate(request())).resolves.toMatchObject({ durationMs: 1000 });
-    expect(ok.calls).toHaveLength(3);
+    const ok = stubFetch([plan, json(429, leaky), json(503, leaky), json(200, answer(sent))]);
+    await expect(new ElevenLabsEngine({ key: KEY, fetch: ok.fetch, sleep }).narrate(request())).resolves.toMatchObject({ durationMs: 2200 });
+    expect(ok.calls).toHaveLength(4);
     expect(sleep.mock.calls.map((c) => (c as unknown[])[0])).toEqual([1000, 2000]);
 
-    const down = stubFetch([json(500, leaky), json(500, leaky), json(500, leaky)]);
+    const down = stubFetch([plan, json(500, leaky), json(500, leaky), json(500, leaky)]);
     const failed = await new ElevenLabsEngine({ key: KEY, fetch: down.fetch, sleep: noSleep }).narrate(request()).catch((e) => e);
     expect(failed).toMatchObject({ failure: "transient", code: "provider_unavailable" });
-    expect(down.calls).toHaveLength(3);
+    // The plan read, then three attempts at the narration in all.
+    expect(down.calls).toHaveLength(4);
 
     const refused = stubFetch([json(401, { detail: { code: "invalid_api_key", message: `bad key ${KEY}` } })]);
     const keyFailure = await new ElevenLabsEngine({ key: KEY, fetch: refused.fetch, sleep: noSleep }).narrate(request()).catch((e) => e);
@@ -193,14 +409,106 @@ describe("the ElevenLabs engine", () => {
     }
   });
 
-  it("treats an unreachable provider as transient and a stop as a stop", async () => {
+  it("treats an unreachable provider as transient and a stop as a stop, never as a failure to retry", async () => {
     const offline = vi.fn(async () => {
       throw new TypeError("fetch failed");
     }) as unknown as typeof fetch;
-    await expect(new ElevenLabsEngine({ key: KEY, fetch: offline, sleep: noSleep }).narrate(request())).rejects.toMatchObject({ failure: "transient", code: "unreachable" });
+    await expect(new ElevenLabsEngine({ key: KEY, fetch: offline, sleep: noSleep }).preflight("commercial")).rejects.toMatchObject({ failure: "transient", code: "unreachable" });
     const controller = new AbortController();
     controller.abort();
-    await expect(new ElevenLabsEngine({ key: KEY, fetch: offline, sleep: noSleep }).narrate(request({ signal: controller.signal }))).rejects.toMatchObject({ code: "cancelled" });
+    await expect(new ElevenLabsEngine({ key: KEY, fetch: offline, sleep: noSleep }).narrate(request({ signal: controller.signal }))).rejects.toMatchObject({ failure: "cancelled", code: "cancelled" });
+    expect(offline).toHaveBeenCalledTimes(3);
+  });
+
+  it("ends a backoff wait at once when the narration is stopped", async () => {
+    const { fetch, calls } = stubFetch([json(200, { tier: "pro", status: "active" }), json(503, {}), json(200, answer("Lovell flew Apollo 13."))]);
+    const controller = new AbortController();
+    let waiting!: () => void;
+    const slept = new Promise<void>((resolve) => (waiting = resolve));
+    // A wait that would never end by itself: only the stop can end it.
+    const forever = vi.fn(() => {
+      waiting();
+      return new Promise<void>(() => undefined);
+    });
+    const narrating = new ElevenLabsEngine({ key: KEY, fetch, sleep: forever }).narrate(request({ signal: controller.signal })).catch((e) => e);
+    await slept;
+    controller.abort();
+    await expect(narrating).resolves.toMatchObject({ failure: "cancelled", code: "cancelled" });
+    // The stop ended the wait: no third request was sent.
+    expect(calls).toHaveLength(2);
+  });
+
+  it("stops at once, and sends nothing more, when the stop comes while the audio downloads", async () => {
+    const controller = new AbortController();
+    let downloading = false;
+    const api = await localApi(
+      (req, res) => {
+        if (req.url === "/v1/user/subscription") return void res.writeHead(200, { "content-type": "application/json" }).end(PLAN);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.write('{"audio_base64":"');
+      },
+      () => {
+        if (downloading) controller.abort();
+      }
+    );
+    try {
+      const engine = new ElevenLabsEngine({ key: KEY, fetch: api.fetch, sleep: noSleep, timeoutMs: 5_000 });
+      await engine.preflight("commercial");
+      downloading = true;
+      const stopped = await engine.narrate(request({ signal: controller.signal })).catch((e) => e);
+      expect(stopped).toMatchObject({ failure: "cancelled", code: "cancelled" });
+      expect(ttsRequests(api.seen)).toBe(1);
+    } finally {
+      await api.close();
+    }
+  });
+
+  it("treats a stall while the audio downloads as transient, and retries it within the bound", async () => {
+    const sent = "Lovell flew Apollo 13.";
+    // The first two narrations stall after part of their body; the third answers.
+    const api = await localApi((req, res, nth) => {
+      if (req.url === "/v1/user/subscription") return void res.writeHead(200, { "content-type": "application/json" }).end(PLAN);
+      res.writeHead(200, { "content-type": "application/json", "character-cost": "22" });
+      if (nth <= 2) return void res.write('{"audio_base64":"');
+      res.end(JSON.stringify(answer(sent)));
+    });
+    try {
+      const sleep = vi.fn(async () => undefined);
+      const take = await new ElevenLabsEngine({ key: KEY, fetch: api.fetch, sleep, timeoutMs: 800 }).narrate(request());
+      expect(take.words.map((w) => w.word).join(" ")).toBe(sent);
+      expect(ttsRequests(api.seen)).toBe(3);
+      expect(sleep.mock.calls.map((c) => (c as unknown[])[0])).toEqual([1000, 2000]);
+    } finally {
+      await api.close();
+    }
+  });
+
+  it("gives up after three attempts when the audio always stalls, as a transient failure, and the same for the plan read", async () => {
+    const api = await localApi((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.write('{"tier":"cre');
+    });
+    try {
+      const engine = new ElevenLabsEngine({ key: KEY, fetch: api.fetch, sleep: noSleep, timeoutMs: 150 });
+      const plan = await engine.preflight("commercial").catch((e) => e);
+      expect(plan).toMatchObject({ failure: "transient", code: "interrupted" });
+      expect(api.seen).toHaveLength(3);
+    } finally {
+      await api.close();
+    }
+    const tts = await localApi((req, res) => {
+      if (req.url === "/v1/user/subscription") return void res.writeHead(200, { "content-type": "application/json" }).end(PLAN);
+      res.writeHead(200, { "content-type": "application/json" });
+      res.write('{"audio_base64":"');
+    });
+    try {
+      const failed = await new ElevenLabsEngine({ key: KEY, fetch: tts.fetch, sleep: noSleep, timeoutMs: 150 }).narrate(request()).catch((e) => e);
+      expect(failed).toMatchObject({ failure: "transient", code: "interrupted" });
+      expect(failed.message).not.toContain(KEY);
+      expect(ttsRequests(tts.seen)).toBe(3);
+    } finally {
+      await tts.close();
+    }
   });
 
   it("refuses an answer without usable audio or timings", async () => {
@@ -212,9 +520,61 @@ describe("the ElevenLabs engine", () => {
       [{ alignment: answer(sent).alignment }, "unexpected_answer"],
       [answer("Some other text."), "alignment_mismatch"],
     ] as const) {
-      const { fetch } = stubFetch([json(200, body)]);
+      const { fetch } = stubFetch([json(200, { tier: "pro", status: "active" }), json(200, body)]);
       await expect(new ElevenLabsEngine({ key: KEY, fetch, sleep: noSleep }).narrate(request())).rejects.toMatchObject({ failure: "permanent", code });
     }
+  });
+
+  it("refuses timings the audio cannot hold, instead of repairing them", async () => {
+    const sent = "Lovell flew Apollo 13.";
+    // The alignment runs 2.2 seconds; the audio is one second long.
+    const short = { ...answer(sent), audio_base64: writeWav(new Int16Array(24_000), 24_000).toString("base64") };
+    const backwards = answer(sent);
+    backwards.alignment.character_start_times_seconds[12] = 0.1;
+    const cut = audioFor(sent).subarray(0, 40_000);
+    for (const [body, code] of [[short, "alignment_invalid"], [backwards, "alignment_invalid"], [{ ...answer(sent), audio_base64: cut.toString("base64") }, "audio_truncated"]] as const) {
+      const { fetch } = stubFetch([json(200, { tier: "pro", status: "active" }), json(200, body)]);
+      await expect(new ElevenLabsEngine({ key: KEY, fetch, sleep: noSleep }).narrate(request())).rejects.toMatchObject({ failure: "permanent", code });
+    }
+  });
+
+  it("counts the characters the provider reports, or else the text it was sent", async () => {
+    const sent = "LUHV-ul flew Apollo 13.";
+    const cases: Array<[Record<string, string>, number]> = [
+      [{ "character-cost": "30" }, 30],
+      [{}, 23],
+      [{ "character-cost": "" }, 23],
+      [{ "character-cost": "abc" }, 23],
+      [{ "character-cost": "-3" }, 23],
+      [{ "character-cost": "1.5" }, 23],
+    ];
+    for (const [headers, characters] of cases) {
+      const { fetch } = stubFetch([json(200, { tier: "pro", status: "active" }), json(200, answer(sent), headers)]);
+      const take = await new ElevenLabsEngine({ key: KEY, fetch, sleep: noSleep }).narrate(request({ direction: { rate: 1, pronunciations: { Lovell: "LUHV-ul" } } }));
+      expect(take.provenance.characters, JSON.stringify(headers)).toBe(characters);
+    }
+  });
+
+  it("holds the speed to what ElevenLabs documents, and says so in the take's provenance", async () => {
+    const sent = "Lovell flew Apollo 13.";
+    for (const [rate, speed, applied] of [[1.25, 1.2, false], [1.2, 1.2, true], [1, 1, true], [0.7, 0.7, true], [0.5, 0.7, false]] as const) {
+      const { fetch, calls } = stubFetch([json(200, { tier: "pro", status: "active" }), json(200, answer(sent))]);
+      const take = await new ElevenLabsEngine({ key: KEY, fetch, sleep: noSleep }).narrate(request({ direction: { rate } }));
+      expect(JSON.parse(calls[1].init.body as string).voice_settings.speed).toBe(speed);
+      expect(take.provenance.notApplied).toEqual(applied ? [] : [`rate ${rate} (ElevenLabs allows ${ELEVENLABS_SPEED.min} to ${ELEVENLABS_SPEED.max}; sent ${speed})`]);
+    }
+  });
+
+  it("sends only a bounded part of the neighbouring sections", async () => {
+    const sent = "Lovell flew Apollo 13.";
+    const around = Array.from({ length: 1500 }, (_, i) => `w${i}`).join(" ");
+    const { fetch, calls } = stubFetch([json(200, { tier: "pro", status: "active" }), json(200, answer(sent))]);
+    await new ElevenLabsEngine({ key: KEY, fetch, sleep: noSleep }).narrate(request({ previousText: around, nextText: around }));
+    const body = JSON.parse(calls[1].init.body as string);
+    expect(body.previous_text.length).toBeLessThanOrEqual(CONTEXT_CHARS);
+    expect(body.next_text.length).toBeLessThanOrEqual(CONTEXT_CHARS);
+    expect(around.endsWith(body.previous_text)).toBe(true);
+    expect(around.startsWith(body.next_text)).toBe(true);
   });
 
   it("speaks real HTTP to a local stand-in for the API, and never redirects (the key would follow)", async () => {
@@ -234,7 +594,7 @@ describe("the ElevenLabs engine", () => {
     try {
       const engine = new ElevenLabsEngine({ key: KEY, fetch: viaLocal, sleep: noSleep });
       await engine.preflight("client");
-      const take = await engine.narrate(request());
+      const take = await engine.narrate(request({ usage: "client" }));
       expect(take.words.map((w) => w.word).join(" ")).toBe(sent);
       expect(take.provenance).toMatchObject({ requestId: "req_local", characters: 22, plan: "creator" });
       expect(seen.map((s) => [s.method, s.url])).toEqual([
@@ -254,8 +614,32 @@ describe("the ElevenLabs engine", () => {
     }
   });
 
-  it("is not built without a key", () => {
+  it("is not built without a key, nor with one that cannot be sent in a header", () => {
     expect(() => new ElevenLabsEngine({ key: " " })).toThrow(expect.objectContaining({ failure: "configuration", code: "engine_not_configured" }));
+    for (const bad of ["sk_test\nkey", "sk test", "sk_tést_key", "sk_test\u0000key", "sk_test\r\nx-evil: 1"]) {
+      const refused = (() => {
+        try {
+          new ElevenLabsEngine({ key: bad });
+          return null;
+        } catch (error) {
+          return error as NarrationError;
+        }
+      })();
+      // A configuration failure with a fixed message, not "unreachable" after three retries, and never the key.
+      expect(refused, JSON.stringify(bad)).toMatchObject({ failure: "configuration", code: "key_invalid" });
+      expect(refused!.message).toContain("ELEVENLABS_API_KEY");
+      expect(refused!.message).not.toContain(bad);
+    }
+    expect(() => engineFor("elevenlabs", { ELEVENLABS_API_KEY: "sk bad key" })).toThrow(expect.objectContaining({ code: "key_invalid" }));
+  });
+
+  it("never shows its key when serialised, inspected or printed", () => {
+    const engine = new ElevenLabsEngine({ key: KEY });
+    expect(JSON.stringify(engine)).not.toContain(KEY);
+    expect(JSON.stringify(Object.getOwnPropertyNames(engine))).not.toContain("key");
+    expect(inspect(engine, { showHidden: true, depth: 8 })).not.toContain(KEY);
+    expect(`${engine}`).not.toContain(KEY);
+    expect(JSON.stringify({ engine: engineFor("elevenlabs", { ELEVENLABS_API_KEY: KEY }) })).not.toContain(KEY);
   });
 });
 
@@ -301,9 +685,43 @@ describe("narration configuration", () => {
     expect(resolveVoice({ voice: { voiceId: "v", lexiconId: null, defaultDirection: { rate: 1 } } }, undefined, installed)).toMatchObject({ engine: "elevenlabs" });
   });
 
+  it("never switches engines silently: a voice naming an engine that is not set up is a configuration failure", () => {
+    const onlyLocal = { elevenlabs: { configured: false }, local: { configured: true } };
+    const onlyEleven = { elevenlabs: { configured: true }, local: { configured: false } };
+    const voice = (engine: "elevenlabs" | "local") => ({ voiceId: "v", engine, lexiconId: null, defaultDirection: { rate: 1 } });
+    // A production's voice, and a brand's default, each naming one engine while only the other is set up.
+    expect(() => resolveVoice({ voice: voice("elevenlabs") }, undefined, onlyLocal)).toThrow(expect.objectContaining({ failure: "configuration", code: "engine_not_configured", message: expect.stringContaining("ElevenLabs") }));
+    expect(() => resolveVoice({ voice: voice("local") }, undefined, onlyEleven)).toThrow(expect.objectContaining({ failure: "configuration", code: "engine_not_configured", message: expect.stringContaining("local engine") }));
+    expect(() => resolveVoice({ voice: null }, { engine: "elevenlabs", voiceId: "v" }, onlyLocal)).toThrow(expect.objectContaining({ failure: "configuration", code: "engine_not_configured" }));
+    expect(() => resolveVoice({ voice: null }, { engine: "local", voiceId: "v" }, onlyEleven)).toThrow(expect.objectContaining({ failure: "configuration", code: "engine_not_configured" }));
+    // The same voices resolve where their own engine is set up.
+    expect(resolveVoice({ voice: voice("elevenlabs") }, undefined, onlyEleven).engine).toBe("elevenlabs");
+    expect(resolveVoice({ voice: voice("local") }, undefined, onlyLocal).engine).toBe("local");
+  });
+
+  it("refuses a pronunciation word that can never match, in a brand and in a production", () => {
+    for (const word of ["Apollo 13", "New York", "Apollo\u00a013", "Apollo\u3000 13", " Lovell"]) {
+      expect(isSafePronunciationKey(word, 100), JSON.stringify(word)).toBe(false);
+      const issues = new Issues();
+      checkNarrationDirectionEntry(issues, { rate: 1, pronunciations: { [word]: "x" } }, "voice.defaultDirection");
+      expect(issues.list, JSON.stringify(word)).toHaveLength(1);
+      expect(issues.list[0].message).toContain("one word");
+      const brand = pickBrandNarration({ narration: { engine: "elevenlabs", voiceId: "voice-abc", pronunciations: { [word]: "x" } } });
+      expect(brand, JSON.stringify(word)).toMatchObject({ ok: false, error: expect.stringContaining("without spaces") });
+    }
+    // A respelling may hold spaces (it is said, not matched), and single words, acronyms and possessive forms are fine.
+    for (const word of ["Lovell", "US", "Lovell's", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"]) {
+      expect(isSafePronunciationKey(word, 100), word).toBe(true);
+    }
+    const ok = pickBrandNarration({ narration: { engine: "elevenlabs", voiceId: "voice-abc", pronunciations: { US: "you ess", Lovell: "LUV ul" } } });
+    expect(ok).toMatchObject({ ok: true, narration: { pronunciations: { US: "you ess", Lovell: "LUV ul" } } });
+  });
+
   it("refuses in words a person can act on", () => {
     const none = { elevenlabs: { configured: false }, local: { configured: false } };
-    expect(() => resolveVoice({ voice: null }, undefined, none)).toThrow(expect.objectContaining({ failure: "user-correctable", code: "no_voice" }));
+    expect(() => resolveVoice({ voice: null }, undefined, none)).toThrow(expect.objectContaining({ failure: "user-correctable", code: "no_voice", message: expect.stringContaining("narration settings") }));
+    // The Brands screen has no narration control, so the message must not send a person there to choose a voice.
+    expect(() => resolveVoice({ voice: null }, undefined, none)).toThrow(expect.objectContaining({ message: expect.not.stringMatching(/Choose one for the brand in Brands/) }));
     expect(() => resolveVoice({ voice: null }, { engine: "elevenlabs", voiceId: "v" }, none)).toThrow(expect.objectContaining({ failure: "configuration", code: "engine_not_configured", message: expect.stringContaining("ELEVENLABS_API_KEY") }));
     expect(() => engineFor("local", {})).toThrow(expect.objectContaining({ failure: "configuration", code: "engine_unavailable" }));
     expect(engineFor("elevenlabs", { ELEVENLABS_API_KEY: KEY }).name).toBe("elevenlabs");

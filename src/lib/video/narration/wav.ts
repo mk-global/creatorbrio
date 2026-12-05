@@ -14,6 +14,7 @@ export interface WavFacts {
 }
 
 const bad = () => new NarrationError("permanent", "unexpected_audio", "the narration audio is not 16-bit PCM WAV");
+const truncated = () => new NarrationError("permanent", "audio_truncated", "the narration audio ends before the length it declares");
 
 export function readWav(buf: Buffer): WavFacts {
   if (buf.length < 12 || buf.toString("ascii", 0, 4) !== "RIFF" || buf.toString("ascii", 8, 12) !== "WAVE") throw bad();
@@ -28,8 +29,11 @@ export function readWav(buf: Buffer): WavFacts {
       fmt = { format: buf.readUInt16LE(body), channels: buf.readUInt16LE(body + 2), sampleRate: buf.readUInt32LE(body + 4), bits: buf.readUInt16LE(body + 14) };
     } else if (id === "data") {
       if (!fmt || fmt.format !== 1 || fmt.bits !== 16 || fmt.channels < 1 || fmt.channels > 2 || fmt.sampleRate < 8000 || fmt.sampleRate > 48000) throw bad();
-      // Streamed WAV may declare an unknown length: the data runs to the end of the buffer.
-      const dataBytes = size === 0 || size === 0xffffffff || body + size > buf.length ? buf.length - body : size;
+      // Streamed WAV may declare an unknown length (0 or 0xFFFFFFFF): the data runs to the end of the buffer.
+      // Any other declared length must fit, or the audio was cut short and its duration would be a guess.
+      const streaming = size === 0 || size === 0xffffffff;
+      if (!streaming && body + size > buf.length) throw truncated();
+      const dataBytes = streaming ? buf.length - body : size;
       const frame = 2 * fmt.channels;
       if (dataBytes <= 0 || dataBytes % frame !== 0) throw bad();
       return { sampleRate: fmt.sampleRate, channels: fmt.channels, durationMs: Math.round((dataBytes / frame / fmt.sampleRate) * 1000), dataOffset: body, dataBytes };

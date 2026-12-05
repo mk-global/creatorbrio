@@ -14,6 +14,8 @@ export interface NarrationRequest {
   /** The engine's model; the engine's default when absent. */
   model?: string;
   direction: NarrationDirection;
+  /** The production's usage intent: an engine whose plan limits commercial use checks it itself, before it narrates. */
+  usage: UsageIntent;
   /** The neighbouring sections' text, for continuity of delivery only. */
   previousText: string | null;
   nextText: string | null;
@@ -52,9 +54,10 @@ export interface NarrationTake {
 /**
  * The architecture's failure classes (section 11): a person can fix it, it
  * may pass on its own, the installation is set up wrongly, or retrying will
- * not help.
+ * not help; and a stop, which is none of them: the run or the person stopped
+ * the narration, so it is never retried and never reported as a failure.
  */
-export type NarrationFailure = "user-correctable" | "transient" | "configuration" | "permanent";
+export type NarrationFailure = "user-correctable" | "transient" | "configuration" | "permanent" | "cancelled";
 
 /** A failure with CreatorBrio's own words: never a provider's message, a key or narration text. */
 export class NarrationError extends Error {
@@ -71,9 +74,10 @@ export class NarrationError extends Error {
 export interface NarrationEngine {
   readonly name: NarrationEngineName | "stand-in";
   /**
-   * Checked once before a run narrates: the engine is reachable, and its plan
-   * allows the production's use. Returns the plan's name, if the engine has
-   * plans; throws a NarrationError otherwise.
+   * The engine is reachable, and its plan allows the production's use.
+   * Returns the plan's name, if the engine has plans; throws a NarrationError
+   * otherwise. `narrate` runs it itself the first time (once per engine and
+   * usage, remembered), so a caller never has to remember to.
    */
   preflight(usage: UsageIntent, signal?: AbortSignal): Promise<{ plan: string | null }>;
   narrate(request: NarrationRequest): Promise<NarrationTake>;

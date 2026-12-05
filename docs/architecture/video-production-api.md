@@ -78,6 +78,9 @@ Two rules apply, and they differ on purpose (#342):
   - U+061C, U+180E, U+200B, U+200E, U+200F, U+202A to U+202E, U+2060 to U+2064, U+2066 to U+206F, U+FEFF and U+FFF9 to U+FFFB, which are invisible or change the direction text is shown in;
   - U+2028 and U+2029, the line and paragraph separators.
 
+  A word, the key, may hold no whitespace at all (#347): narration matches a script's words split on whitespace, so a key with a space in it could never match.
+  A respelling may hold spaces.
+
   Zero-width non-joiner and joiner (U+200C, U+200D) and the soft hyphen (U+00AD) are allowed, because Persian, the Indic scripts and emoji sequences are spelled with them.
 
 Entry means three things.

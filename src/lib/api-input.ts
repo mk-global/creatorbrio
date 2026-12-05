@@ -2,7 +2,7 @@ import type { AspectRatio, Carousel, Slide } from "@/types/carousel";
 import type { BrandColors, BrandConfig, BrandFonts, BrandNarration, BrandNarrationDirection } from "@/types/brand";
 import { LIMITS } from "@/lib/video/production/limits";
 import { ID_PATTERN } from "@/lib/video/production/primitives";
-import { checkNarrationDirection, isSafePronunciationText, NARRATION_MODEL_PATTERN } from "@/lib/video/production/shape-narration";
+import { checkNarrationDirection, isSafePronunciationKey, isSafePronunciationText, NARRATION_MODEL_PATTERN } from "@/lib/video/production/shape-narration";
 import { Issues } from "@/lib/video/production/primitives";
 import { NARRATION_ENGINES } from "@/types/production";
 
@@ -197,8 +197,8 @@ export function pickBrandNarration(body: unknown): { ok: true; narration?: Brand
     const entries = Object.entries(p as Record<string, unknown>);
     if (entries.length > BRAND_PRONUNCIATIONS_MAX) return { ok: false, error: `narration.pronunciations has at most ${BRAND_PRONUNCIATIONS_MAX} words` };
     for (const [word, said] of entries) {
-      if (!isSafePronunciationText(word, LIMITS.text.short) || !isSafePronunciationText(said, LIMITS.text.pronunciation)) {
-        return { ok: false, error: `narration.pronunciations: each needs a word of at most ${LIMITS.text.short} characters and how it is said in at most ${LIMITS.text.pronunciation}, on one line, without control, zero-width or text-direction characters` };
+      if (!isSafePronunciationKey(word, LIMITS.text.short) || !isSafePronunciationText(said, LIMITS.text.pronunciation)) {
+        return { ok: false, error: `narration.pronunciations: each needs one word of at most ${LIMITS.text.short} characters, without spaces, and how it is said in at most ${LIMITS.text.pronunciation}, on one line, without control, zero-width or text-direction characters` };
       }
     }
     if (entries.length > 0) narration.pronunciations = Object.fromEntries(entries) as Record<string, string>;

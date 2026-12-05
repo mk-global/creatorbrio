@@ -41,7 +41,7 @@ const dir = process.env.FAKE_CLAUDE_DIR;
 writeFileSync(path.join(dir, "pid"), String(process.pid));
 writeFileSync(path.join(dir, "argv.json"), JSON.stringify(process.argv.slice(2)));
 // Only the variables the tests below assert are written down, never the whole environment, which may hold a person's credentials (#246).
-const RECORDED = ["HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CREATORBRIO_DESIGN_AGENT_WORKSPACES", "ANTHROPIC_BASE_URL", "CREATORBRIO_DESIGN_AGENT_API_BASE_URL"];
+const RECORDED = ["HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CREATORBRIO_DESIGN_AGENT_WORKSPACES", "ANTHROPIC_BASE_URL", "CREATORBRIO_DESIGN_AGENT_API_BASE_URL", "ELEVENLABS_API_KEY", "BRAVE_SEARCH_API_KEY"];
 writeFileSync(path.join(dir, "env.json"), JSON.stringify(Object.fromEntries(RECORDED.filter((name) => name in process.env).map((name) => [name, process.env[name]]))));
 const scenario = readFileSync(path.join(dir, "scenario"), "utf8");
 const resumeAt = process.argv.indexOf("--resume");
@@ -254,6 +254,31 @@ describe("chat errors after streaming starts (#3)", () => {
     );
   });
 
+  it("starts the legacy agent with the app's environment but neither provider key, whatever the server holds (#347)", async () => {
+    await play("success");
+    const original = { eleven: process.env.ELEVENLABS_API_KEY, brave: process.env.BRAVE_SEARCH_API_KEY };
+    process.env.ELEVENLABS_API_KEY = "sk_synthetic_elevenlabs_key_0123456789";
+    process.env.BRAVE_SEARCH_API_KEY = "synthetic-brave-key-0123456789";
+    try {
+      const carousel = await createCarousel("Secrets", "4:5");
+      await readEvents(await postChat({ carouselId: carousel.id }));
+      const raw = await readFile(path.join(fakeDir, "env.json"), "utf8");
+      const env = JSON.parse(raw) as Record<string, string>;
+      // The stand-in records a variable whenever it is present, so absence here is the scrub's doing.
+      expect(env).not.toHaveProperty("ELEVENLABS_API_KEY");
+      expect(env).not.toHaveProperty("BRAVE_SEARCH_API_KEY");
+      expect(raw).not.toContain("sk_synthetic_elevenlabs");
+      expect(raw).not.toContain("synthetic-brave");
+      // The rest of the environment still reaches it.
+      expect(env.HOME).toBe(process.env.HOME);
+    } finally {
+      for (const [name, value] of [["ELEVENLABS_API_KEY", original.eleven], ["BRAVE_SEARCH_API_KEY", original.brave]] as const) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+  });
+
   it("starts the legacy agent with the app's whole environment, the person's home included, and makes no server-owned home (#242)", async () => {
     await play("success");
     const agents = path.join(workdir, "agent-folders");
@@ -295,7 +320,7 @@ describe("chat errors after streaming starts (#3)", () => {
       // What the file holds is a subset of the named variables, and the ones the test asserts are there.
       const recorded = Object.keys(JSON.parse(raw) as Record<string, string>);
       expect(recorded.length).toBeGreaterThan(0);
-      expect(recorded.every((name) => ["HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CREATORBRIO_DESIGN_AGENT_WORKSPACES", "ANTHROPIC_BASE_URL", "CREATORBRIO_DESIGN_AGENT_API_BASE_URL"].includes(name))).toBe(true);
+      expect(recorded.every((name) => ["HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CREATORBRIO_DESIGN_AGENT_WORKSPACES", "ANTHROPIC_BASE_URL", "CREATORBRIO_DESIGN_AGENT_API_BASE_URL", "ELEVENLABS_API_KEY", "BRAVE_SEARCH_API_KEY"].includes(name))).toBe(true);
       expect(recorded).toContain("HOME");
     } finally {
       delete process.env.CBQ_PLANTED_SYNTHETIC;
