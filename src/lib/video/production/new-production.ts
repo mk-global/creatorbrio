@@ -105,6 +105,23 @@ export function newEditProduction({ id, name, at, format: formatId = "instagram-
 export interface NewAutopilotProductionInput extends NewProductionInput {
   /** The person's one instruction, at most `BRIEF_LIMITS.value` characters. */
   instruction: string;
+  /** The intended length in seconds (#345), within the format's range; absent keeps the format's whole range. */
+  durationSeconds?: number;
+}
+
+/** How far a stated length may stretch either way, as the brief's target range. */
+const LENGTH_SPREAD = 0.15;
+
+/** The seconds a person may ask for in a format: its target range, in whole seconds. */
+export function durationRange(formatId: NewProductionFormat): { min: number; max: number } {
+  const { min, max } = NEW_PRODUCTION_FORMATS[formatId].targetDurationMs;
+  return { min: Math.ceil(min / 1000), max: Math.floor(max / 1000) };
+}
+
+/** The brief's target for a stated length: the length give or take 15%, kept inside the format's range. */
+export function targetForDuration(formatId: NewProductionFormat, seconds: number): { min: number; max: number } {
+  const { min, max } = NEW_PRODUCTION_FORMATS[formatId].targetDurationMs;
+  return { min: Math.max(min, Math.round(seconds * (1 - LENGTH_SPREAD)) * 1000), max: Math.min(max, Math.round(seconds * (1 + LENGTH_SPREAD)) * 1000) };
 }
 
 /**
@@ -119,6 +136,10 @@ export function newAutopilotProduction(input: NewAutopilotProductionInput): Prod
     ...base,
     workflow: "script",
     stage: "brief",
-    brief: { ...base.brief, objective: { value: input.instruction, source: "explicit", at: input.at } },
+    brief: {
+      ...base.brief,
+      objective: { value: input.instruction, source: "explicit", at: input.at },
+      ...(input.durationSeconds === undefined ? {} : { targetDurationMs: targetForDuration(input.format ?? "instagram-reel", input.durationSeconds) }),
+    },
   };
 }

@@ -105,7 +105,7 @@ describe("routing", () => {
     for (const body of [
       "not json",
       JSON.stringify({ roles: {}, extra: 1 }),
-      JSON.stringify({ roles: { "director.script": { model: "opus", effort: "low", capUsd: 1 } } }),
+      JSON.stringify({ roles: { "director.storyboard": { model: "opus", effort: "low", capUsd: 1 } } }),
       JSON.stringify({ roles: { "director.outline": { model: "opus", effort: "extreme", capUsd: 1 } } }),
       JSON.stringify({ roles: { "director.outline": { model: "opus", effort: "low", capUsd: 0 } } }),
       // Below the smallest cap a call may carry: a route the runtime would refuse on every call.

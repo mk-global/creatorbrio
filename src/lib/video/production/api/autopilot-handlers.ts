@@ -16,7 +16,7 @@
 import { getBrandById, getDefaultBrandId } from "@/lib/brand";
 import { BRIEF_LIMITS } from "@/lib/creative-brief";
 import { autopilotController, MAX_BUDGET_USD, type ControlResult, type RunStatus } from "../../autopilot/controller";
-import { NEW_PRODUCTION_FORMATS, newAutopilotProduction, type NewProductionFormat } from "../new-production";
+import { durationRange, NEW_PRODUCTION_FORMATS, newAutopilotProduction, type NewProductionFormat } from "../new-production";
 import type { ApiContext } from "./handlers";
 import { authorize, run } from "./handlers";
 import { errorResponse, failureResponse, HttpFailure, okResponse, readJsonObject, selectFields } from "./http";
@@ -99,7 +99,7 @@ function nameFrom(instruction: string): string {
 export function startAutopilot(request: Request): Promise<Response> {
   return run(async () => {
     const { ctx } = await authorize(request, null, { human: true });
-    const fields = selectFields(await readJsonObject(request), ["instruction", "format"], ["brandId", "budgetUsd"]);
+    const fields = selectFields(await readJsonObject(request), ["instruction", "format"], ["brandId", "budgetUsd", "durationSeconds"]);
     const instruction = normalizeInstruction(fields.instruction);
     if (typeof fields.format !== "string" || !Object.prototype.hasOwnProperty.call(NEW_PRODUCTION_FORMATS, fields.format)) {
       throw invalid(`format must be one of: ${Object.keys(NEW_PRODUCTION_FORMATS).join(", ")}`);
@@ -113,12 +113,20 @@ export function startAutopilot(request: Request): Promise<Response> {
       throw invalid(`budgetUsd must be more than 0 and at most ${MAX_BUDGET_USD}`);
     }
 
+    const format = fields.format as NewProductionFormat;
+    const range = durationRange(format);
+    const seconds = fields.durationSeconds;
+    if (seconds !== undefined && (typeof seconds !== "number" || !Number.isInteger(seconds) || seconds < range.min || seconds > range.max)) {
+      throw invalid(`durationSeconds must be a whole number of seconds from ${range.min} to ${range.max} for this format`);
+    }
+
     const productionId = ctx.newId("auto");
     const created = await ctx.store.create(
-      newAutopilotProduction({ id: productionId, name: nameFrom(instruction), at: ctx.now(), format: fields.format as NewProductionFormat, brandId, instruction })
+      newAutopilotProduction({ id: productionId, name: nameFrom(instruction), at: ctx.now(), format, brandId, instruction, ...(seconds === undefined ? {} : { durationSeconds: seconds as number }) })
     );
     if (created.status !== "applied") return failureResponse(created);
-    const started = await autopilotFor(ctx).start(productionId, (budget as number | undefined) ?? undefined);
+    // A new run researches, checks and scripts (#345); a run started before keeps its own pipeline.
+    const started = await autopilotFor(ctx).start(productionId, (budget as number | undefined) ?? undefined, { pipeline: "narrated" });
     if (!started.ok) return controlResponse(started);
     return okResponse({ status: "started", productionId, run: runView(started.status) }, 201);
   });

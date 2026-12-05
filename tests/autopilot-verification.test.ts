@@ -34,7 +34,7 @@ import { LIMITS } from "@/lib/video/production/limits";
 import type { SourceOutcome } from "@/lib/source-retrieval";
 import type { ReconcileReport, RunRecord } from "@/lib/video/autopilot/types";
 import { CLAIM_VERDICTS, type Claim, type Production } from "@/types/production";
-import { AT, BRAND, OUTLINE, PRODUCTION_ID as ID, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
+import { AT, BRAND, OUTLINE, SCRIPT, PRODUCTION_ID as ID, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
 
 interface LabelledSet {
   sources: Record<string, { title: string; reliability: "primary" | "reputable-secondary" | "unverified"; text: string }>;
@@ -395,6 +395,8 @@ function stubRuntime(options: { researcherCapUsd?: number; verifierCostUsd?: num
     route: (role: ModelRole) => routes[role],
     async call(call: ModelCall): Promise<ModelOutcome> {
       if (call.role === "researcher") return { status: "succeeded", output: options.research ?? FIVE, costUsd: 0.04, model: "stub" };
+      // The story director writes the script; the same role revises a line a corrected claim touches, with a line that states no fact.
+      if (call.role === "director.script") return { status: "succeeded", output: call.systemPrompt.includes("revising one line") ? { text: "A line that states no fact and can be said in one breath.", claims: [] } : SCRIPT, costUsd: 0.04, model: "stub" };
       if (call.role !== "verifier") return { status: "succeeded", output: OUTLINE, costUsd: 0.04, model: "stub" };
       seen.verifier += 1;
       const n = seen.verifier;
@@ -567,8 +569,14 @@ async function backPastTheBump(how: "undo" | "label") {
 
   const loaded = await ws.store.load(ID);
   if (loaded.status !== "ok") throw new Error(loaded.status);
-  const undone = how === "undo" ? await ws.store.undo(ID, { changeSetId: "u1", at: AT }) : await ws.store.restoreLabel(ID, "before-bump", { changeSetId: "r1", at: AT }, { expectedGeneration: loaded.state.generation });
-  expect(undone.status).toBe("applied");
+  if (how === "undo") {
+    // The pass made several undo steps: the verdicts, then the revision of the line that cited a claim no longer supported, then the scenes it changed. Undo back to before the verdicts.
+    for (let n = 1; n <= 10; n++) {
+      const now = await doc();
+      if (now.research!.claims.every((c) => currentVerification(now, c)?.verdict === "supported")) break;
+      expect((await ws.store.undo(ID, { changeSetId: `u${n}`, at: AT })).status).toBe("applied");
+    }
+  } else expect((await ws.store.restoreLabel(ID, "before-bump", { changeSetId: "r1", at: AT }, { expectedGeneration: loaded.state.generation })).status).toBe("applied");
   // The old version's verdicts are back, for the same content.
   const back = await doc();
   for (const claim of back.research!.claims) expect(currentVerification(back, claim)?.verdict).toBe("supported");
@@ -643,7 +651,7 @@ describe("a claim that cannot be verified", () => {
     expect(d.storyboard).not.toBeNull();
     const left = claimByText(d, "The light was automated");
     expect(left.verification).toBeUndefined();
-    expect(notVerified(report)).toEqual([expect.objectContaining({ severity: "info", message: `the claim "The light was automated in 1987." could not be verified (${MAX_ATTEMPTS} attempts did not give a usable verdict) and will not be narrated; edit the claim to try again` })]);
+    expect(notVerified(report)).toEqual([expect.objectContaining({ severity: "info", message: `the claim "The light was automated in 1987." could not be verified (${MAX_ATTEMPTS} attempts did not give a usable verdict) and will not be narrated; the Studio cannot edit claims, but changing a claim's text or evidence through the Production API verifies it again, and a new production researches again` })]);
     expect(verifySteps(report).find((s) => s.unit === left.id)).toMatchObject({ outcome: "failed" });
     // An unverifiable claim alone does not hold the run: nothing is narrated from it, and the production reaches review.
     expect(report.findings.filter((f) => f.severity === "material")).toEqual([]);
@@ -656,6 +664,18 @@ describe("a claim that cannot be verified", () => {
     expect(seen.verifier).toBe(7);
     expect(later.report.committedChangeSets).toBe(0);
     expect(notVerified(later.report)).toHaveLength(1);
+
+    // The finding names what does work: the Studio cannot edit a claim, the Production API can, and the changed claim is verified again.
+    const [finding] = notVerified(later.report);
+    expect(finding.message).toContain("the Studio cannot edit claims");
+    expect(finding.message).toContain("through the Production API");
+    expect(finding.message).toContain("a new production researches again");
+    expect(finding.message).not.toMatch(/edit the claim to try again/);
+    await personChange([{ op: "upsertClaim", claim: sent(left, { text: "The light was automated in 1987, ending resident keeping." }) }]);
+    const verifiedAgain = await pass(runtime);
+    expect(seen.verifier).toBe(8);
+    expect(notVerified(verifiedAgain.report)).toEqual([]);
+    expect(currentVerification(await doc(), claimByText(await doc(), "The light was automated"))?.verdict).toBe("supported");
   });
 
   it("loses the verdict made under earlier versions when its new verification cannot be made, so nothing narrates it", { timeout: 90_000 }, async () => {

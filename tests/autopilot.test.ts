@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 // Automatic production (#283, under #278): the run controller against the real
@@ -11,6 +11,19 @@ import path from "node:path";
 
 const cli = vi.hoisted(() => ({ path: "" }));
 vi.mock("@/lib/claude-path", () => ({ isClaudeAvailable: () => true, getClaudePath: () => cli.path }));
+
+// The search providers a controller built without its own `search` option uses (#345): recorded, and answered from here, so no search runs.
+const providers = vi.hoisted(() => ({ calls: [] as unknown[], urls: [] as string[] }));
+vi.mock("@/lib/research/providers", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/research/providers")>();
+  return {
+    ...actual,
+    configuredSearchProviders: (options: unknown) => {
+      providers.calls.push(options);
+      return [{ name: "brave" as const, search: async () => ({ ok: true as const, urls: providers.urls }) }];
+    },
+  };
+});
 
 vi.mock("@/lib/video/media/facts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/video/media/facts")>();
@@ -28,7 +41,7 @@ import { RenderJobs } from "@/lib/video/render/jobs";
 import { FFMPEG_MISSING } from "./helpers/media-fixtures";
 import { chromiumPath } from "./helpers/native-pdf";
 import type { Production } from "@/types/production";
-import { AT, BRAND, OUTLINE, PRODUCTION_ID as ID, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
+import { AT, BRAND, NARRATED_PAGE, NARRATED_RESEARCH, OUTLINE, PRODUCTION_ID as ID, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
 
 let ws: AutopilotWorkspace;
 const controllers: AutopilotController[] = [];
@@ -43,6 +56,8 @@ let workdir: string;
 const E2E_MISSING = FFMPEG_MISSING ?? (chromiumPath() ? null : "Chromium is not installed for Puppeteer");
 
 beforeEach(async () => {
+  providers.calls = [];
+  providers.urls = [];
   ws = await autopilotWorkspace();
   cli.path = ws.claudePath;
   ({ store, media, renders, fakeDir, workdir } = ws);
@@ -622,6 +637,52 @@ describe("spend", () => {
     expect(await modelCalls()).toBe(1);
   });
 
+});
+
+describe("a narrated run through the controller", () => {
+  const narratedPage = async (urls: string[]) => urls.map((url) => ({ url, host: NARRATED_PAGE.host, ok: true as const, title: NARRATED_PAGE.title, text: NARRATED_PAGE.text, truncated: false }));
+  const kinds = (status: Awaited<ReturnType<AutopilotController["status"]>>) => new Set(status!.report!.steps.map((s) => s.kind));
+
+  it("keeps its pipeline through a budget change, Stop and Resume, and searches with the configured providers", { timeout: 120_000 }, async () => {
+    await writeFile(path.join(fakeDir, "output-researcher.json"), JSON.stringify(NARRATED_RESEARCH));
+    providers.urls = [NARRATED_PAGE.url];
+    await create("Explain why morning light helps you sleep");
+    // No `search` option: the controller's own wiring asks the configured providers, with whether Claude is available.
+    const c = controller({ retrieve: narratedPage });
+
+    // A budget below the research's own cost stops the run before anything is bought; the person raises it and resumes.
+    const started = await c.start(ID, 0.5, { pipeline: "narrated" });
+    expect(started.ok && started.status.run.pipeline).toBe("narrated");
+    await c.idle(ID);
+    let status = (await c.status(ID))!;
+    expect(status.run).toMatchObject({ state: "budget_exhausted", pipeline: "narrated" });
+    expect(providers.calls).toEqual([{ claudeAvailable: true }]);
+    expect(await modelCalls()).toBe(0);
+
+    const raised = await c.setBudget(ID, 5);
+    expect(raised.ok && raised.status.run).toMatchObject({ pipeline: "narrated", budget: { capUsd: 5 } });
+    expect((await c.resume(ID)).ok).toBe(true);
+    await c.idle(ID);
+    status = (await c.status(ID))!;
+    expect(status.run).toMatchObject({ state: "idle", pipeline: "narrated" });
+    expect(providers.calls).toHaveLength(2);
+    // Research, verification and the script ran; the walking skeleton's outline did not.
+    expect(kinds(status)).toEqual(new Set(["research", "verify-claim", "script", "background", "realize", "layout", "check-scene", "render", "check-render"]));
+    expect((await doc()).script?.chapters).toHaveLength(2);
+
+    // Stop and Resume keep it too: the next pass reuses research and the script, and neither searches nor writes an outline.
+    const stopped = await c.stop(ID);
+    expect(stopped.ok && stopped.status.run).toMatchObject({ state: "stopped", pipeline: "narrated" });
+    const calls = await modelCalls();
+    expect((await c.resume(ID)).ok).toBe(true);
+    await c.idle(ID);
+    status = (await c.status(ID))!;
+    expect(status.run).toMatchObject({ state: "idle", pipeline: "narrated" });
+    expect(kinds(status).has("outline")).toBe(false);
+    expect(status.report!.steps.filter((s) => s.kind === "research" || s.kind === "script").map((s) => s.outcome)).toEqual(["reused", "reused"]);
+    expect(providers.calls).toHaveLength(2);
+    expect(await modelCalls()).toBe(calls);
+  });
 });
 
 describe("decisions after a restore", () => {

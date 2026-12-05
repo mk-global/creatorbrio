@@ -151,7 +151,7 @@ export class StudioApi {
 
   // -- automatic production (#284) -----------------------------------------------
 
-  startAutopilot(input: { instruction: string; format: "youtube" | "instagram-reel"; brandId?: string; budgetUsd?: number }): Promise<{ status: "started"; productionId: string; run: AutopilotRunView }> {
+  startAutopilot(input: { instruction: string; format: "youtube" | "instagram-reel"; brandId?: string; budgetUsd?: number; durationSeconds?: number }): Promise<{ status: "started"; productionId: string; run: AutopilotRunView }> {
     return this.call("POST", "/api/video/autopilot", input);
   }
 

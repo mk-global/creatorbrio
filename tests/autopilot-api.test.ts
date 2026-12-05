@@ -14,7 +14,8 @@ import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { restartApi } from "./helpers/api-contexts";
-import { FAKE_CLAUDE, OUTLINE, resetCalls } from "./helpers/autopilot-fixtures";
+import { FAKE_CLAUDE, NARRATED_RESEARCH, OUTLINE, SCRIPT, VERDICT, resetCalls } from "./helpers/autopilot-fixtures";
+import { DEFAULT_BUDGET_USD } from "@/lib/video/autopilot/budget-limits";
 import { registerFixtureMedia } from "./helpers/media-fixtures";
 import { fakePipeline } from "./helpers/render-fixtures";
 
@@ -26,6 +27,17 @@ vi.mock("@/lib/claude-path", () => ({
 // Where FFmpeg is missing (CI, #142), ffprobe is stood in for on the
 // generated PNG stills only; tests/autopilot.test.ts pins the stand-in to
 // real ffprobe wherever FFmpeg exists.
+// A started run is narrated (#345): its research searches and reads pages. Both
+// network boundaries answer with one synthetic page, so nothing leaves the machine.
+vi.mock("@/lib/research/providers", () => ({
+  configuredSearchProviders: () => [{ name: "brave", search: async () => ({ ok: true, urls: ["https://sleep.example/study"] }) }],
+}));
+vi.mock("@/lib/source-retrieval", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/source-retrieval")>();
+  const { NARRATED_PAGE: page } = await import("./helpers/autopilot-fixtures");
+  return { ...actual, retrieveLinks: async (urls: string[]) => urls.map((url) => ({ url, host: page.host, ok: true, title: page.title, text: page.text, truncated: false })) };
+});
+
 vi.mock("@/lib/video/media/facts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/video/media/facts")>();
   const { toolPath } = await vi.importActual<typeof import("@/lib/video/media/tools")>("@/lib/video/media/tools");
@@ -60,6 +72,9 @@ beforeAll(async () => {
   await writeFile(claudePath, FAKE_CLAUDE);
   await chmod(claudePath, 0o755);
   await writeFile(path.join(fakeDir, "output.json"), JSON.stringify(OUTLINE));
+  await writeFile(path.join(fakeDir, "output-researcher.json"), JSON.stringify(NARRATED_RESEARCH));
+  await writeFile(path.join(fakeDir, "output-verifier.json"), JSON.stringify(VERDICT));
+  await writeFile(path.join(fakeDir, "output-director.json"), JSON.stringify(SCRIPT));
   process.env.FAKE_CLAUDE_DIR = fakeDir;
   const base = "@/app/api/video";
   routes = {
@@ -133,6 +148,8 @@ async function call(route: string, options: CallOptions = {}) {
 const human = (route: string, options: CallOptions = {}) => call(route, { human: true, ...options });
 const of = (id: string) => ({ params: { id } });
 const controller = () => autopilot.autopilotFor(handlers.apiContext());
+/** A narrated run's model calls the first time: research, a verification for each of its two grounded claims, the script. Nothing later calls again. */
+const FIRST_RUN_CALLS = 4;
 const calls = async () => Number(await readFile(path.join(fakeDir, "calls"), "utf-8").catch(() => "0"));
 
 async function start(body: Record<string, unknown> = { instruction: "Explain three habits\nfor better   sleep", format: "youtube" }) {
@@ -181,6 +198,24 @@ describe("starting from one instruction", () => {
     expect(await refused({ instruction: "A\u0007video", format: "youtube" })).toBe("invalid_field");
     expect(await refused({ instruction: "A video", format: "toString" })).toBe("invalid_field");
     expect(await refused({ format: "youtube" })).toBeTruthy();
+    // The intended length (#345): whole seconds inside the format's range.
+    expect(await refused({ instruction: "A video", format: "instagram-reel", durationSeconds: 91 })).toBe("invalid_field");
+    expect(await refused({ instruction: "A video", format: "instagram-reel", durationSeconds: 14 })).toBe("invalid_field");
+    expect(await refused({ instruction: "A video", format: "youtube", durationSeconds: 60.5 })).toBe("invalid_field");
+    expect(await refused({ instruction: "A video", format: "youtube", durationSeconds: "180" })).toBe("invalid_field");
+  });
+
+  it("sets the brief's target from the intended length, kept inside the format's range", { timeout: 60_000 }, async () => {
+    await writeFile(path.join(fakeDir, "scenario"), "hang");
+    const target = async (body: Record<string, unknown>) => {
+      const id = await start({ instruction: "Explain sleep", ...body });
+      const production = (await human("production", of(id))).body.production;
+      await human("stop", { ...of(id), body: {} });
+      return production.brief.targetDurationMs;
+    };
+    expect(await target({ format: "youtube", durationSeconds: 180 })).toEqual({ min: 153_000, max: 207_000 });
+    expect(await target({ format: "instagram-reel", durationSeconds: 90 })).toEqual({ min: 77_000, max: 90_000 });
+    expect(await target({ format: "instagram-reel" })).toEqual({ min: 15_000, max: 90_000 });
   });
 
   it("creates the production as the person, brand and format fixed, and starts the run", { timeout: 60_000 }, async () => {
@@ -196,7 +231,7 @@ describe("starting from one instruction", () => {
     // The view is a fixed set of fields: nothing else from the run record reaches a client.
     expect(Object.keys(read.body.run).sort()).toEqual(["active", "budget", "passes", "reason", "report", "state"]);
     expect(Object.keys(read.body.run.budget).sort()).toEqual(["capUsd", "estimate", "narrationCharacters", "otherPaidUsd", "spentUsd", "uncertainUsd"]);
-    expect(read.body.run).toMatchObject({ budget: { capUsd: 2, estimate: true } });
+    expect(read.body.run).toMatchObject({ budget: { capUsd: DEFAULT_BUDGET_USD, estimate: true } });
     expect(read.text).not.toContain(workdir);
 
     expect((await human("stop", { ...of(id), body: { extra: 1 } })).status).toBe(400);
@@ -259,7 +294,7 @@ describe("edits through the changes route", () => {
     const first = (await human("read", of(id))).body.run;
     expect(first.state).toBe("idle");
     expect(first.report.findings).toEqual(expect.arrayContaining([expect.objectContaining({ code: ENVIRONMENT_FINDING, severity: "material" })]));
-    expect(await calls()).toBe(1);
+    expect(await calls()).toBe(FIRST_RUN_CALLS);
 
     const production = (await human("production", of(id))).body;
     const edit = await human("changes", { ...of(id), body: { baseRevision: production.revision, summary: "Title", ops: [{ op: "editScene", sceneId: "scene-2", patch: { title: "Sunlight first" } }] } });
@@ -275,7 +310,7 @@ describe("edits through the changes route", () => {
     // The fake render is not a playable file: the check says so as a finding, and the run stays consistent.
     expect(after.state).toBe("idle");
     expect(after.report.findings).toEqual(expect.arrayContaining([expect.objectContaining({ code: ENVIRONMENT_FINDING })]));
-    expect(await calls()).toBe(1);
+    expect(await calls()).toBe(FIRST_RUN_CALLS);
   });
 
   it("make the run see a person's undo at once and pause on it, with nothing else to trigger it", { timeout: 60_000 }, async () => {
@@ -289,7 +324,7 @@ describe("edits through the changes route", () => {
     await controller().idle(id);
     const after = (await human("read", of(id))).body.run;
     expect(after.state).toBe("paused_for_history");
-    expect(await calls()).toBe(1);
+    expect(await calls()).toBe(FIRST_RUN_CALLS);
   });
 
   it("wake the run after a redo, a label restore and an agent run's end, with nothing else to trigger it", { timeout: 120_000 }, async () => {
@@ -331,7 +366,7 @@ describe("edits through the changes route", () => {
     const after = await passes();
     expect(after.passes).toBeGreaterThan(waiting.passes);
     expect(after.state).toBe("idle");
-    expect(await calls()).toBe(1);
+    expect(await calls()).toBe(FIRST_RUN_CALLS);
   });
 
   it("tell the run at once after each history command, and nothing after a refused one", { timeout: 120_000 }, async () => {
@@ -383,7 +418,7 @@ describe("edits through the changes route", () => {
     expect(kept.status, kept.text).toBe(200);
     const after = await passAfter(resumed.passes);
     expect(after.state).toBe("idle");
-    expect(await calls()).toBe(1);
+    expect(await calls()).toBe(FIRST_RUN_CALLS);
   });
 
   it("tell the run at once after a damaged production is recovered, as a history change", { timeout: 120_000 }, async () => {
