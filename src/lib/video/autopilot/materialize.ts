@@ -17,13 +17,13 @@ import sharp from "sharp";
 
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import type { ProductionOp } from "@/lib/video/production/changes";
-import { CAPTION_LIMITS } from "@/lib/video/capabilities/captions";
+import { CAPTION_LIMITS, cuesOfText } from "@/lib/video/capabilities/captions";
 import { FORBIDDEN_TEXT, textLength } from "@/lib/video/capabilities/params";
 import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
 import type { Clip, GraphicsClip, Production, Scene, StillClip } from "@/types/production";
 import { canonicalJson } from "@/lib/video/production/changes";
+import { sceneCaption, sceneLines } from "@/lib/video/production/narration";
 import { clipSlice, digest } from "./fingerprint";
-import { narratableClaims } from "./script";
 import type { Finding } from "./types";
 
 export const BACKGROUND_GENERATOR = { generator: "creatorbrio.brand-background", generatorVersion: "1" } as const;
@@ -77,70 +77,6 @@ export function backgroundMediaId(doc: Production): string | null {
 
 export const framesFor = (doc: Production, ms: number) => Math.max(1, Math.round((ms * doc.format.fps) / 1000));
 
-/**
- * A scene's script lines as its caption uses them: those it may show, and how
- * many are held. A held line (it cites a claim that may not be narrated now,
- * #345) stays in the script but is left out of the caption, because until
- * narration exists the caption is what is narrated; releasing it brings it
- * back.
- */
-export function sceneLines(doc: Production, scene: Scene): { shown: string[]; held: number } {
-  const narratable = new Set(narratableClaims(doc).map((c) => c.id));
-  const lines = new Map((doc.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
-  const shown: string[] = [];
-  let held = 0;
-  for (const id of scene.scriptLineIds) {
-    const line = lines.get(id);
-    if (!line?.text) continue;
-    if (line.claimIds.every((claimId) => narratable.has(claimId))) shown.push(line.text);
-    else held += 1;
-  }
-  return { shown, held };
-}
-
-/** The caption a scene shows: the text of its script lines that may be shown, in order. */
-export function sceneCaption(doc: Production, scene: Scene): string {
-  return sceneLines(doc, scene).shown.join(" ");
-}
-
-/** The longest phrase a caption cue shows when a scene's lines are split, in characters. */
-export const PHRASE_CHARS = 84;
-
-/**
- * A scene's caption as cues across `duration` frames. Text that fits one cue
- * is one cue for the whole scene, exactly as before narrated scripts (#345);
- * longer text is split into phrases of at most PHRASE_CHARS characters that
- * never cross a sentence, each shown for its share of the words, until
- * narration gives word timings (#348).
- */
-export function captionCues(text: string, duration: number): Array<{ start: number; end: number; text: string }> {
-  if (textLength(text) <= CAPTION_LIMITS.text) return [{ start: 0, end: duration, text }];
-  const phrases: string[] = [];
-  for (const sentence of text.split(/(?<=[.!?…])\s+/)) {
-    let current = "";
-    for (const word of sentence.split(/\s+/).filter(Boolean)) {
-      const next = current ? `${current} ${word}` : word;
-      if (current && textLength(next) > PHRASE_CHARS) {
-        phrases.push(current);
-        current = word;
-      } else current = next;
-    }
-    if (current) phrases.push(Array.from(current).slice(0, CAPTION_LIMITS.text).join(""));
-  }
-  const words = phrases.map((p) => p.split(/\s+/).length);
-  const total = words.reduce((a, b) => a + b, 0);
-  if (phrases.length > duration) return [{ start: 0, end: duration, text: phrases.join(" ").slice(0, CAPTION_LIMITS.text) }];
-  const cues: Array<{ start: number; end: number; text: string }> = [];
-  let seen = 0;
-  phrases.forEach((phrase, i) => {
-    const start = i === 0 ? 0 : cues[i - 1].end;
-    seen += words[i];
-    const end = i === phrases.length - 1 ? duration : Math.max(start + 1, Math.min(duration - (phrases.length - 1 - i), Math.round((seen / total) * duration)));
-    cues.push({ start, end, text: phrase });
-  });
-  return cues;
-}
-
 export function ownedClips(doc: Production, sceneId: string): Array<{ trackId: string; clip: Clip }> {
   return doc.timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter((c) => c.sceneId === sceneId).map((clip) => ({ trackId: t.id, clip })));
 }
@@ -188,7 +124,7 @@ export function desiredClips(doc: Production, scene: Scene, backgroundId: string
         id: `${scene.id}-cap`,
         start,
         duration,
-        capability: { ...CAPTIONS, params: { preset: "sentence", position: "lower", cues: captionCues(caption, duration) } },
+        capability: { ...CAPTIONS, params: { preset: "sentence", position: "lower", cues: cuesOfText(caption, duration) } },
         layer: "front",
         sceneId: scene.id,
       },

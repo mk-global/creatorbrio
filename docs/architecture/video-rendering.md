@@ -39,7 +39,14 @@ Timeline positions are integer frames at the canvas frame rate, source positions
 
 **Not drawn yet, and refused rather than ignored:** transitions, clips on overlay tracks, non-empty `framing`, `speed` other than 1, `behind-subject` graphics, non-empty `effects` and audio `processing`.
 An empty `framing` or `effects`, `speed: 1` and `processing: {}` are accepted.
-`sceneId`, `provenance`, `renderCacheKey`, `markers` and `Timeline.captions.presetId` do not affect the output.
+`provenance`, `renderCacheKey`, `markers` and `Timeline.captions.presetId` do not affect the output, and `sceneId` does only as the next paragraph says.
+
+**Narration (#345).**
+A scene with a script line that may not be narrated (it cites a claim without a current verdict of `supported`, unless the claim is the person's own assertion; `lineNarratable` in `src/lib/video/production/claims.ts`) shows, in each captions clip it owns, what its other lines say, and no captions clip when no line may be shown.
+The compiler makes the cues from the script as automatic production does when it realizes a scene (`cuesOfText`), keeping the clip's preset, position and accent, so the picture, the overlay, `captions.srt` and `captions.vtt` agree, and a held line is in no preview, render or export even when nothing has realized the scene again since its claim changed.
+The production is not changed, and a scene with no held line is compiled as its clips say.
+The snapshot a render queued is compiled again when the render runs, with the same rule.
+Because this changes the plan compiled from some productions, `COMPILER_VERSION` is 2.
 
 **Visibility.**
 - The output lasts until the end of the last clip on any track, hidden and muted tracks included.

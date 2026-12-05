@@ -31,7 +31,7 @@ export const REVISE_SCHEMA = {
   required: ["text", "claims"],
   properties: {
     text: { type: "string", maxLength: SCRIPT_LIMITS.line },
-    claims: { type: "array", maxItems: 6, items: { type: "string" } },
+    claims: { type: "array", maxItems: SCRIPT_LIMITS.claimsPerLine, items: { type: "string" } },
   },
 } as const;
 
@@ -106,6 +106,11 @@ export function parseRevision(
       ok: false,
       message:
         "the revised line is empty, too long or contains control characters",
+    };
+  if (output.claims.length > SCRIPT_LIMITS.claimsPerLine)
+    return {
+      ok: false,
+      message: `the revised line cites ${output.claims.length} claims, more than the ${SCRIPT_LIMITS.claimsPerLine} a line may cite`,
     };
   const byRef = new Map(claims.map((c) => [c.ref, c.id]));
   const claimIds: string[] = [];

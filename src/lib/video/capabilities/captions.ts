@@ -34,6 +34,8 @@ import { CAPTION_LAYOUT, captionBand } from "./safe-zone";
 import type { CapabilityDefinition, ClipCaptionCue, ClipFrame, EmitContext, Emitted, ParseResult } from "./types";
 
 export const CAPTION_LIMITS = { cues: 500, text: 120, words: 1_500 } as const;
+/** The longest phrase a caption cue shows when a scene's lines are split, in characters. */
+export const PHRASE_CHARS = 84;
 /** Frames over which a sentence cue fades in. */
 const SENTENCE_FADE_FRAMES = 4;
 /** Seconds a kinetic word takes to pop in, rounded to whole frames (at least one). */
@@ -74,6 +76,41 @@ function parse(params: JsonValue, clip: ClipFrame): ParseResult<TimedCaptions> {
   if (words > CAPTION_LIMITS.words) r.add("/cues", `at most ${CAPTION_LIMITS.words} words in all are allowed`);
   if (!r.ok || preset === null || position === null || accent === null) return { ok: false, issues: r.issues };
   return { ok: true, value: { preset, position, accent, cues } };
+}
+
+/**
+ * Text as cues across `duration` frames, `start` and `end` as the parameters
+ * state them. Text that fits one cue is one cue for the whole clip, exactly as
+ * before narrated scripts (#345); longer text is split into phrases of at most
+ * PHRASE_CHARS characters that never cross a sentence, each shown for its
+ * share of the words, until narration gives word timings (#348).
+ */
+export function cuesOfText(text: string, duration: number): Array<{ start: number; end: number; text: string }> {
+  if (textLength(text) <= CAPTION_LIMITS.text) return [{ start: 0, end: duration, text }];
+  const phrases: string[] = [];
+  for (const sentence of text.split(/(?<=[.!?…])\s+/)) {
+    let current = "";
+    for (const word of sentence.split(/\s+/).filter(Boolean)) {
+      const next = current ? `${current} ${word}` : word;
+      if (current && textLength(next) > PHRASE_CHARS) {
+        phrases.push(current);
+        current = word;
+      } else current = next;
+    }
+    if (current) phrases.push(Array.from(current).slice(0, CAPTION_LIMITS.text).join(""));
+  }
+  const words = phrases.map((p) => p.split(/\s+/).length);
+  const total = words.reduce((a, b) => a + b, 0);
+  if (phrases.length > duration) return [{ start: 0, end: duration, text: phrases.join(" ").slice(0, CAPTION_LIMITS.text) }];
+  const cues: Array<{ start: number; end: number; text: string }> = [];
+  let seen = 0;
+  phrases.forEach((phrase, i) => {
+    const start = i === 0 ? 0 : cues[i - 1].end;
+    seen += words[i];
+    const end = i === phrases.length - 1 ? duration : Math.max(start + 1, Math.min(duration - (phrases.length - 1 - i), Math.round((seen / total) * duration)));
+    cues.push({ start, end, text: phrase });
+  });
+  return cues;
 }
 
 function wordsOf(text: string): string[] {
@@ -151,5 +188,6 @@ export const TIMED_CAPTIONS: CapabilityDefinition<TimedCaptions> = {
   describe: "Captions from timed cues of text, word by word (kinetic) or a sentence at a time, inside the safe zone.",
   parse,
   captionCues: (params) => params.cues.map((cue) => ({ ...cue })),
+  recaption: (params, text, durationFrames) => ({ preset: params.preset, position: params.position, accent: params.accent, cues: cuesOfText(text, durationFrames) }),
   emit,
 };

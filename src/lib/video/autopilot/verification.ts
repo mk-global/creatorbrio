@@ -220,12 +220,3 @@ export function unsupportedWithoutPassages(basis: string, cited: boolean): Claim
     basis,
   };
 }
-
-/**
- * Whether automatic production verifies this claim. A person's own
- * assertion (`user-asserted`, with no cited passage) is their call and is
- * never judged; every other claim is.
- */
-export function needsVerification(claim: Claim): boolean {
-  return !(claim.status === "user-asserted" && (claim.evidence?.length ?? 0) === 0);
-}

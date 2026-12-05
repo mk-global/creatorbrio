@@ -190,23 +190,62 @@ That bridge keeps realization, layout, the checks and the render working until t
 A script present is never rewritten whole; a changed brief is reported.
 What changes afterwards is handled line by line:
 
-- **A claim is corrected, or its verdict changes.** The claim is verified again (#344). Each line automatic production wrote that cites it, and that nobody edited since, is revised in one model call and committed in a change set scoped to that line and the scene showing it; the scene is then realized and checked again, and nothing else is. A claim whose verdict changes without its content changing (a new verifier version, a cleared verdict) revises the lines that cite it as well, so a claim that can no longer be narrated is dropped from the line.
-- **A person wrote or edited the line.** It is never rewritten. When a claim it cites changes, a material finding names the line and says to check it and to rewrite it in the Outline to settle it; the finding stands on every pass until the person edits the line, and is not raised again for the same claim content. A line a person inserted, which nothing recorded, is looked at once as it is, and a later change to its claims is reported the same way.
-- **The scene is one the person decided** (approved, locked, final, rejected, sent back, or edited by hand). A line in it is never rewritten, and a material finding says to rewrite the line in the Outline.
-- **A line cites a claim that may not be narrated now** (its verdict changed, or it lost its verdict). If automatic production wrote the line it is revised as above; one it may not revise stays held from narration, with a material finding, so the run shows it as needing the person's decision until the claim is assessed as supported again or the line no longer cites it. A held line stays in the script, and is left out of its scene's captions, the `.srt` and the `.vtt` (until narration exists the captions are what is narrated); a scene whose every line is held keeps its title card and has no caption clip. A scene the person decided is never realized again, so captions it already has stay as they are, and the finding says so.
-- **Releasing a line from the Studio.** The Studio cannot edit claims. When a person rewrites a line in the Outline the edit also clears the line's claim links, so it is their own words: it is no longer held, revised or reported, and its caption comes back. The Outline says so beside the lines, and a rewrite made only to fix a typo drops the links too. Through the Production API an edit keeps the links unless it sends `claimIds`.
+- **A claim is corrected, or its verdict changes.**
+  The claim is verified again (#344).
+  Each line automatic production wrote that cites it, and that nobody edited since, is revised in one model call and committed in a change set scoped to that line and the scene showing it.
+  The scene is then realized and checked again, and nothing else is.
+  A claim whose verdict changes without its content changing (a new verifier version, a cleared verdict) revises the lines that cite it as well, so a claim that can no longer be narrated is dropped from the line.
+  A revision that fails (an unusable answer, the same words, attempts used up) or runs into the budget ends the pass, but not before the held lines are out of the captions: the pass still makes the finding below and realizes the scenes, and the run stops as it would have.
+- **A person wrote or edited the line.**
+  It is never rewritten.
+  When a claim it cites changes, a material finding names the line and says to check it and to rewrite it in the Outline to settle it.
+  The finding stands on every pass until the person edits the line, and is not raised again for the same claim content.
+  A person who changes only which claims the line links to has edited it: that is settled for the claims as they are, and never reported as a claim that changed.
+  A line a person inserted, which nothing recorded, is looked at once as it is, and a later change to its claims is reported the same way.
+- **The scene is one the person decided** (approved, locked, final, rejected, sent back, or edited by hand).
+  A line in it is never rewritten, and a material finding says to rewrite the line in the Outline.
+- **The script is one the person approved** (`setScriptStatus` `approved`).
+  It is treated like a decided scene: no line of it is rewritten, and a material finding names the line and says to rewrite it in the Outline to settle it.
+- **A line cites a claim that may not be narrated now** (its verdict changed, or it lost its verdict).
+  If automatic production wrote the line it is revised as above.
+  One it may not revise stays held from narration, with a material finding, so the run shows it as needing the person's decision until the claim is assessed as supported again or the line no longer cites it.
+  The finding quotes the first five held lines, in about 80 characters each, says how many more there are, and names every held line by id, which is how the Outline marks them.
+  A held line stays in the script, and is left out of its scene's captions, previews, renders and exports (until narration exists the captions are what is narrated); a scene whose every line is held keeps its title card and has no caption clip.
+  The compiler enforces that, as the next paragraph says, so it holds whatever state the run is in.
+  A scene the person decided is never realized again, so its caption keeps the words it was made with.
+  The finding says so for those lines: rewriting a held line in the Outline releases it but does not change that caption, whose words come back once the line is released, so the person edits the caption in the Inspector, or reopens the scene through the Production API so automatic production makes it again (a locked, rejected or hand-edited scene cannot be reopened).
+- **Releasing a line from the Studio.**
+  The Studio cannot edit claims.
+  When a person rewrites a line in the Outline the edit also clears the line's claim links, so it is their own words: it is no longer held, revised or reported, and its caption comes back.
+  The Outline says so beside the lines, and a rewrite made only to fix a typo drops the links too.
+  The Outline also marks each line the latest pass held, in words and in its field's border, and the field is described by the mark; a line the person has already rewritten is not marked.
+  Through the Production API an edit keeps the links unless it sends `claimIds`.
+
+**The compiler is where a held line is kept out of a preview, render or export.**
+A pass realizes the captions without a held line, but a pass may not run, or may stop, between a claim's correction and the next realization, and a render can be requested at any time.
+So `compile()` (`src/lib/video/render/compile.ts`, [video-rendering.md](video-rendering.md)) reads the production's own rule, `lineNarratable` in `src/lib/video/production/claims.ts`, which the pass, the captions and the compiler all ask.
+For every scene with at least one held line it shows, in each captions clip the scene owns, what the scene's other lines say (made from the script exactly as realization makes it, with the clip's own preset, position and accent), and no captions clip when no line may be shown.
+The picture, the overlay, the `.srt`, the `.vtt` and the render's snapshot (compiled again when the render runs) all come from that plan, so none of them carries a held line.
+The stored clips are not changed, so the compiled plan can differ from the clips of a scene the person decided or edited by hand; the finding above says what that means for them.
+A line released later is shown again by the next compile, and a scene with no held line is compiled as its clips say.
 
 The reviser of a line reads the same way: the line, the lines before and after it, the claims the line cited when it was written (each marked as still citable or not) and the claims it may cite are each inside an untrusted block, because the lines restate the claims one step on; only the labels and the markers are outside.
 The script and revision prompt versions (`SCRIPT_PROMPT_VERSION`, `REVISE_PROMPT_VERSION`) are raised when the prompt or this input changes.
 
 Lines are always looked at by their id, in the document as the earlier commits of the pass left it, never by position: a person's line inserted between two revisions' commits moves the lines after it, and nothing of theirs is rewritten.
 A revision is refused as an unusable answer when its words are the line's own and a claim the line cited can no longer be narrated, since the line would still state it.
-A stored script or revision that is not valid (its shape and limits as the answer was checked, and every claim it cites in the dossier) is never committed or bought again: an invalid script stops the run as `failed`, with a next step (a new production, or a changed instruction or target length through the Production API and then Resume); an invalid revision leaves its line as it is, with a material finding that says to rewrite the line in the Outline.
+A stored script or revision that is not valid (its shape and limits as the answer was checked, and every claim it cites in the dossier, or no proposal at all because the record is damaged) is never committed or bought again.
+An invalid script stops the run as `failed`, with a next step (a new production, or a changed instruction or target length through the Production API and then Resume), and so does a script whose three attempts are used up.
+An invalid revision leaves its line as it is, with a material finding that says to rewrite the line in the Outline.
+The parsers refuse a line citing more than six claims, as the stored shape does.
 
 What automatic production wrote is recorded per line in the step ledger: the line's text and claims, the content basis of the claims it cited, and whether each could be narrated.
 The record is made from what was proposed, before it is committed, and kept on the step's record, so a crash between the commit and the record, or a person's edit made between the commit and the pass's reload, never changes what was written; a recovered record keeps it, and one that lacks it has it rebuilt from its proposal, with the claims as they are at that moment (a claim corrected before the rebuild is not seen as a change).
 A line is the one automatic production wrote when its text matches any record of it, not only the newest, so an undo or a restore that brings an earlier line back is treated as the generated line, with the claims that record holds.
-Any other line is the person's. What was last seen of such a line (its text, and what its claims said) is kept as a `line-seen` record, which is how a change under it is reported once, and settled by the person's next edit; a lost ledger leaves every line looked at once, as it is, before a change to its claims is reported.
+Any other line is the person's.
+What was last seen of such a line (its text, which claims it links to, and what those claims said) is kept as a `line-seen` record.
+That is how a change under it is reported once, and settled by the person's next edit.
+A lost ledger leaves every line looked at once, as it is, before a change to its claims is reported.
 
 ## Budget and model spend
 

@@ -81,6 +81,12 @@ export interface CapabilityDefinition<P = unknown> {
   parse(params: JsonValue, clip: ClipFrame): ParseResult<P>;
   /** Caption capabilities: the cues the sidecar files carry. */
   captionCues?(params: P): ClipCaptionCue[];
+  /**
+   * Caption capabilities: the parameters of the same captions showing `text`
+   * over `durationFrames` instead, as the compiler shows a scene's lines that
+   * may be narrated in place of a clip that still holds one that may not (#345).
+   */
+  recaption?(params: P, text: string, durationFrames: number): JsonValue;
   emit(params: P, context: EmitContext): Emitted;
 }
 

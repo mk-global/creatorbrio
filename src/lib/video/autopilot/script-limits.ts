@@ -8,6 +8,7 @@ export const SCRIPT_LIMITS = {
   sectionsPerChapter: 4,
   linesPerSection: 8,
   line: 300,
+  claimsPerLine: 6,
   chapterTitle: 60,
   hooks: 3,
 } as const;

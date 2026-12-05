@@ -22,17 +22,27 @@
  * - Graphics: front graphics in track order, then by start. A hidden graphics
  *   track is skipped entirely, and `Timeline.captions.hidden` skips every
  *   captions-kind clip, for the picture and the sidecars alike.
+ * - Narration (#345): a scene with a script line that may not be narrated
+ *   (`lineNarratable`) shows, in each captions clip it owns, what its lines
+ *   that may be narrated say, made again from the script as realization makes
+ *   it (the clip's own preset, position and accent kept), and no captions
+ *   clip at all when none may be. Picture, sidecars and overlay alike, so a
+ *   held line is in no preview, render or export, whether or not anything
+ *   realized the scene again since its claim changed. The production is not
+ *   changed; a scene with no held line is compiled as its clips say.
  * - Features with no export semantics yet are refused with
  *   `unsupported_feature` naming the clip, never ignored: `transitionIn`,
  *   clips on an `overlay` video track, non-empty `framing`, `speed` other
  *   than 1, `behind-subject` graphics, non-empty `effects`, and audio
  *   `processing` with any field set.
- * - Not rendered, by design: `sceneId`, `provenance`, `renderCacheKey`,
+ * - Not rendered, by design: `sceneId` (beyond the narration rule above),
+ *   `provenance`, `renderCacheKey`,
  *   `Timeline.markers` and `Timeline.captions.presetId` (caption styling is
  *   each captions capability's own parameters).
  */
 import type { CapabilityCatalog, CapabilityDefinition } from "@/lib/video/capabilities/types";
 import type { MediaRecord } from "@/lib/video/media/registry";
+import { heldCaptions } from "@/lib/video/production/narration";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import type { AudioClip, FrameRate, GraphicsClip, Keyframe, MediaKind, Production, StillClip, Track, VideoClip } from "@/types/production";
 import { buildEnvelope, type Interval } from "./audio-envelope";
@@ -55,7 +65,7 @@ import type { ExportProfile } from "./profile";
  * profile would change (placement, sound, envelope sampling, refusals), and
  * recorded in the render manifest. `PLAN_VERSION` is the plan's shape.
  */
-export const COMPILER_VERSION = 1;
+export const COMPILER_VERSION = 2;
 
 export interface CompileOptions {
   profile: ExportProfile;
@@ -115,6 +125,8 @@ class Compilation {
   readonly graphics: GraphicPlacement[] = [];
   readonly captions: CaptionCue[] = [];
   readonly durationFrames: number;
+  /** The caption of each scene that has a held script line, by scene id (`heldCaptions`). */
+  private readonly narrated: ReadonlyMap<string, string>;
   private readonly sounds: Sound[] = [];
   private readonly fps: FrameRate;
 
@@ -124,6 +136,7 @@ class Compilation {
     private readonly options: CompileOptions
   ) {
     this.fps = production.format.fps;
+    this.narrated = heldCaptions(production);
     let end = 0;
     for (const track of production.timeline.tracks) for (const clip of track.clips) end = Math.max(end, clip.start + clip.duration);
     this.durationFrames = end;
@@ -232,19 +245,35 @@ class Compilation {
       return;
     }
     const { width, height } = this.production.format;
-    const parsed = definition.parse(params, { durationFrames: clip.duration, fps: this.fps, canvas: { width, height } });
+    const frame = { durationFrames: clip.duration, fps: this.fps, canvas: { width, height } };
+    const parsed = definition.parse(params, frame);
     if (!parsed.ok) {
       for (const problem of parsed.issues) {
         this.issue("invalid_capability_params", `${path}/capability/params${problem.path}`, problem.message, clip.id);
       }
       return;
     }
-    if (definition.kind === "captions") this.cues(definition, parsed.value, clip, path);
+    let capability = clip.capability;
+    let value = parsed.value;
+    if (definition.kind === "captions") {
+      // A scene with a held line shows what its lines that may be narrated say, never the words a clip still holds (#345).
+      const narrated = clip.sceneId === undefined ? undefined : this.narrated.get(clip.sceneId);
+      if (narrated !== undefined) {
+        // Nothing may be shown, or these captions cannot be written again: they show nothing.
+        if (narrated === "" || !definition.recaption) return;
+        const again = { ...clip.capability, params: definition.recaption(value, narrated, clip.duration) };
+        const reparsed = definition.parse(again.params, frame);
+        if (!reparsed.ok) return;
+        capability = again;
+        value = reparsed.value;
+      }
+      this.cues(definition, value, clip, path);
+    }
     this.graphics.push({
       clipId: clip.id,
       trackId,
       trackIndex,
-      capability: structuredClone(clip.capability),
+      capability: structuredClone(capability),
       startFrame: clip.start,
       durationFrames: clip.duration,
     });

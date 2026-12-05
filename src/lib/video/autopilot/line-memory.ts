@@ -15,9 +15,15 @@
  *   person edits the line, and the pass remembers the line as it was then, so
  *   an edit made after the finding settles it and the same claim content is
  *   never reported for that line again. A line first seen with no record is
- *   remembered as it is, so a later change to its claims is reported too.
+ *   remembered as it is, so a later change to its claims is reported too. A
+ *   change of the claims the line links to is the person's edit of it, never
+ *   a claim that changed under it.
  */
+import { digest } from "./fingerprint";
 import type { StepRecord } from "./types";
+
+/** The claims a line links to, as one digest: what changes when a person adds, removes or swaps a link, whatever the claims say. */
+export const linksDigest = (claimIds: readonly string[]): string => digest([...claimIds]);
 
 /** One thing remembered about a line, from a script or revision record (`written`) or a `line-seen` record (`seen`). */
 export interface LineMemory {
@@ -26,6 +32,8 @@ export interface LineMemory {
   line: string;
   /** The digest of what the claims it cites said. */
   cites: string;
+  /** The digest of the claims it links to (`linksDigest`); null for a record made before it was kept. */
+  links: string | null;
   /** The digest of whether each of them could be narrated; null for a seen line, which is never revised. */
   ok: string | null;
   /** Whether the pass reported a change under this line when it remembered it, so an edit since settles it. */
@@ -45,7 +53,7 @@ export function lineMemories(records: readonly StepRecord[]): Map<string, LineMe
       const id = key.slice("line:".length);
       const cites = record.outputs[`cites:${id}`];
       if (!cites) continue;
-      const memory: LineMemory = { origin: record.kind === "line-seen" ? "seen" : "written", line, cites, ok: record.outputs[`ok:${id}`] ?? null, noticed: record.outputs[`noticed:${id}`] === "1", at: record.at };
+      const memory: LineMemory = { origin: record.kind === "line-seen" ? "seen" : "written", line, cites, links: record.outputs[`links:${id}`] ?? null, ok: record.outputs[`ok:${id}`] ?? null, noticed: record.outputs[`noticed:${id}`] === "1", at: record.at };
       out.set(id, [...(out.get(id) ?? []), memory]);
     }
   }
@@ -54,13 +62,15 @@ export function lineMemories(records: readonly StepRecord[]): Map<string, LineMe
 }
 
 /** The record outputs that say a line was written, or looked at (`kind: "line-seen"`), with these digests. */
-export function memoryOutputs(id: string, memory: { line: string; cites: string; ok: string | null; noticed?: boolean }): Record<string, string> {
-  return { [`line:${id}`]: memory.line, [`cites:${id}`]: memory.cites, ...(memory.ok !== null ? { [`ok:${id}`]: memory.ok } : {}), ...(memory.noticed ? { [`noticed:${id}`]: "1" } : {}) };
+export function memoryOutputs(id: string, memory: { line: string; cites: string; links: string; ok: string | null; noticed?: boolean }): Record<string, string> {
+  return { [`line:${id}`]: memory.line, [`cites:${id}`]: memory.cites, [`links:${id}`]: memory.links, ...(memory.ok !== null ? { [`ok:${id}`]: memory.ok } : {}), ...(memory.noticed ? { [`noticed:${id}`]: "1" } : {}) };
 }
 
 export interface LineNow {
   line: string;
   cites: string;
+  /** `linksDigest` of the claims the line links to. */
+  links: string;
   ok: string;
   /** Whether the line cites any claim. */
   cited: boolean;
@@ -96,6 +106,8 @@ export function judgeLine(memories: readonly LineMemory[], now: LineNow): LineJu
   if (!previous) return { act: "remember", remember: { cites: now.cites, noticed: false } };
   // The person edited the line after the pass reported a change under it: settled for the claims as they are.
   if (previous.origin === "seen" && previous.noticed) return { act: "remember", remember: { cites: now.cites, noticed: false } };
+  // The person changed which claims the line links to: that is their edit of the line, settled for the claims as they are, not a claim that changed under it.
+  if (previous.links !== null && previous.links !== now.links) return { act: "remember", remember: { cites: now.cites, noticed: false } };
   if (previous.cites !== now.cites) return { act: "notice", remember: { cites: previous.cites, noticed: true } };
   return { act: "remember", remember: { cites: now.cites, noticed: false } };
 }

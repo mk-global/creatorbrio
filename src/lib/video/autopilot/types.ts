@@ -82,6 +82,8 @@ export interface Finding {
   severity: "material" | "info";
   message: string;
   sceneId?: string;
+  /** The script lines a finding is about, so the Studio can mark them (#345). */
+  lineIds?: string[];
 }
 
 export interface StepRecord {

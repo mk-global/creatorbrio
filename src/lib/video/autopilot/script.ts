@@ -19,7 +19,7 @@ import { untrustedPageContent } from "@/lib/source-text";
 import { FORBIDDEN_TEXT, textLength } from "@/lib/video/capabilities/params";
 import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
 import type { ProductionOp } from "@/lib/video/production/changes";
-import { currentVerification } from "@/lib/video/production/claims";
+import { narratableBasis } from "@/lib/video/production/claims";
 import { LIMITS } from "@/lib/video/production/limits";
 import {
   HOOK_TECHNIQUES,
@@ -27,7 +27,6 @@ import {
   type Production,
 } from "@/types/production";
 import { SCRIPT_LIMITS } from "./script-limits";
-import { needsVerification } from "./verification";
 
 /** Raised when the prompt or schema changes. */
 export const SCRIPT_PROMPT_VERSION = 2;
@@ -49,25 +48,10 @@ export interface NarratableClaim {
 export function narratableClaims(doc: Production): NarratableClaim[] {
   const out: NarratableClaim[] = [];
   for (const claim of doc.research?.claims ?? []) {
-    const person = !needsVerification(claim);
-    if (person || currentVerification(doc, claim)?.verdict === "supported")
-      out.push({
-        ref: `C${out.length + 1}`,
-        id: claim.id,
-        text: claim.text,
-        basis: person ? "person" : "assessed",
-      });
+    const basis = narratableBasis(doc, claim);
+    if (basis) out.push({ ref: `C${out.length + 1}`, id: claim.id, text: claim.text, basis });
   }
   return out;
-}
-
-/** Whether a line may be narrated: every claim it cites is narratable now. */
-export function lineNarratable(
-  doc: Production,
-  claimIds: readonly string[],
-): boolean {
-  const ok = new Set(narratableClaims(doc).map((c) => c.id));
-  return claimIds.every((id) => ok.has(id));
 }
 
 export const estimateMs = (text: string) =>
@@ -137,7 +121,7 @@ export const SCRIPT_SCHEMA = {
                       text: { type: "string", maxLength: SCRIPT_LIMITS.line },
                       claims: {
                         type: "array",
-                        maxItems: 6,
+                        maxItems: SCRIPT_LIMITS.claimsPerLine,
                         items: { type: "string" },
                       },
                     },
@@ -347,6 +331,11 @@ export function parseScript(
             ok: false,
             message: "a line is empty, too long or contains control characters",
           };
+        if (l.claims.length > SCRIPT_LIMITS.claimsPerLine)
+          return {
+            ok: false,
+            message: `a line cites ${l.claims.length} claims, more than the ${SCRIPT_LIMITS.claimsPerLine} a line may cite`,
+          };
         const claimIds: string[] = [];
         for (const ref of l.claims) {
           const id =
@@ -454,7 +443,7 @@ export function isScriptProposal(
 export function isClaimIds(value: unknown, known: ReadonlySet<string>): value is string[] {
   return (
     Array.isArray(value) &&
-    value.length <= 6 &&
+    value.length <= SCRIPT_LIMITS.claimsPerLine &&
     new Set(value).size === value.length &&
     value.every((id) => typeof id === "string" && known.has(id))
   );
