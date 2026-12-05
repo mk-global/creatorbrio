@@ -79,31 +79,31 @@ beforeEach(() => {
 
 describe("rewriting a line in the Outline", () => {
   it("makes a line that cites claims the person's own words: the edit clears its claim links", async () => {
-    const line = field(OutlinePanel(), "Scene 1 line 1")!;
+    const line = field(OutlinePanel({}), "Scene 1 line 1")!;
     expect(await line.props.onCommit("My own words about morning light.")).toBe("applied");
     expect(workspace.applied).toEqual([{ label: "Line 1 of scene 1", ops: [{ op: "editScriptLine", lineId: "line-1", text: "My own words about morning light.", claimIds: [] }] }]);
   });
 
   it("sends only the text for a line that cites nothing, as before", async () => {
-    await field(OutlinePanel(), "Scene 1 line 2")!.props.onCommit("Start tomorrow.");
+    await field(OutlinePanel({}), "Scene 1 line 2")!.props.onCommit("Start tomorrow.");
     expect(workspace.applied).toEqual([{ label: "Line 2 of scene 1", ops: [{ op: "editScriptLine", lineId: "line-2", text: "Start tomorrow." }] }]);
   });
 
   it("changes a title with editScene alone", async () => {
-    await field(OutlinePanel(), "Scene 1 title")!.props.onCommit("A new title");
+    await field(OutlinePanel({}), "Scene 1 title")!.props.onCommit("A new title");
     expect(workspace.applied).toEqual([{ label: "Title of scene 1", ops: [{ op: "editScene", sceneId: "scene-1", patch: { title: "A new title" } }] }]);
   });
 
   it("edits the caption of a script that was not written automatically as before, with no note", async () => {
     workspace.production = { script: { sections: [{ id: "sec-1", role: "point", lines: [{ id: "line-1", speaker: "narrator", text: "Move the last cup before noon.", claimIds: [] }] }] }, storyboard: { scenes: [{ id: "scene-1", title: "Earlier coffee", scriptLineIds: ["line-1"] }] } };
-    expect(renderToStaticMarkup(createElement(OutlinePanel))).not.toContain("outline-lines-note");
-    await field(OutlinePanel(), "Scene 1 caption")!.props.onCommit("Coffee before noon.");
+    expect(renderToStaticMarkup(createElement(OutlinePanel, {}))).not.toContain("outline-lines-note");
+    await field(OutlinePanel({}), "Scene 1 caption")!.props.onCommit("Coffee before noon.");
     expect(workspace.applied).toEqual([{ label: "Caption of scene 1", ops: [{ op: "editScriptLine", lineId: "line-1", text: "Coffee before noon." }] }]);
   });
 });
 
 describe("the note about rewriting a line", () => {
-  const html = () => renderToStaticMarkup(createElement(OutlinePanel));
+  const html = () => renderToStaticMarkup(createElement(OutlinePanel, {}));
 
   it("says a rewritten line is the person's own words that stops citing claims, and is tied to the lines that cite one", () => {
     const markup = html();
@@ -127,5 +127,42 @@ describe("the note about rewriting a line", () => {
     const note = /<p id="outline-lines-note" class="([^"]*)"/.exec(html())![1];
     expect(note).toBe("mt-0.5 text-xs text-muted-foreground");
     expect(note).not.toMatch(/#[0-9a-f]{3,6}|rgb|\[/i);
+  });
+});
+
+describe("a line held from narration, in the Outline", () => {
+  const html = (held?: string[]) => renderToStaticMarkup(createElement(OutlinePanel, { held }));
+
+  it("is marked in words beside its field, which the field is described by, and in no other line", () => {
+    const markup = html(["line-1", "line-2"]);
+    // line-2 cites nothing (it is the person's own words), so whatever the last pass saw, it is not held now.
+    expect([...markup.matchAll(/id="(outline-held-[^"]*)"/g)].map((m) => m[1])).toEqual(["outline-held-line-1"]);
+    expect(markup).toContain("Held from narration.");
+    expect(markup).toContain("Rewrite it here to release it.");
+    const described = [...markup.matchAll(/<input aria-label="([^"]*)"[^>]*aria-describedby="([^"]*)"/g)].map((m) => [m[1], m[2]]);
+    expect(described).toEqual([["Scene 1 line 1", "outline-lines-note outline-held-line-1"]]);
+  });
+
+  it("marks every held line the finding names, each described by its own mark", () => {
+    const two = narrated() as unknown as { script: { sections: { lines: { id: string; text: string; claimIds: string[]; speaker: string }[] }[] } };
+    two.script.sections[0].lines[1].claimIds = ["claim-2"];
+    workspace.production = two;
+    const markup = html(["line-1", "line-2"]);
+    expect([...markup.matchAll(/id="(outline-held-[^"]*)"/g)].map((m) => m[1])).toEqual(["outline-held-line-1", "outline-held-line-2"]);
+    expect([...markup.matchAll(/aria-describedby="([^"]*)"/g)].map((m) => m[1])).toEqual(["outline-lines-note outline-held-line-1", "outline-lines-note outline-held-line-2"]);
+  });
+
+  it("is not shown when the last pass held nothing", () => {
+    expect(html()).not.toContain("Held from narration");
+    expect(html([])).not.toContain("outline-held-");
+  });
+
+  it("uses the app's colour tokens and no colour of its own", () => {
+    const markup = html(["line-1"]);
+    const note = /<p id="outline-held-line-1" class="([^"]*)"/.exec(markup)![1];
+    expect(note).toBe("col-start-2 text-[11px] text-destructive");
+    const input = /<input aria-label="Scene 1 line 1" class="([^"]*)"/.exec(markup) ?? /<input[^>]*aria-label="Scene 1 line 1"[^>]*class="([^"]*)"/.exec(markup);
+    expect(input![1]).toContain("border-destructive");
+    expect(`${note} ${input![1]}`).not.toMatch(/#[0-9a-f]{3,6}|rgb/i);
   });
 });

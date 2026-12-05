@@ -149,7 +149,9 @@ function listed(names: string[]): string {
  * skipped on every pass and named only when the pass left a finding about it,
  * which asks the person to decide: a scene whose inputs changed since it was
  * realized, or one automatic production never realized. A background they
- * chose, or a scene of theirs with no finding, was rightly left alone.
+ * chose, or a scene of theirs with no finding, was rightly left alone. A script
+ * line a material finding names (held from narration, or a claim changed under
+ * a line that is theirs) is counted, since it too waits for the person.
  */
 export function reportHeadline(report: NonNullable<AutopilotRunView["report"]>): string {
   if (report.steps.length === 0) return `Pass ${report.pass}: no steps run`;
@@ -164,12 +166,19 @@ export function reportHeadline(report: NonNullable<AutopilotRunView["report"]>):
         SCENE_STEPS.has(s.kind) ? f.sceneId === s.unit : HELD_PRODUCTION_STEPS.has(s.kind) && !f.sceneId
       )
   );
+  const lines = new Set(material.flatMap((f) => f.lineIds ?? [])).size;
   const parts = [
     ...(ran > 0 ? [`${count(ran)} made`] : []),
     ...(heldBack.length > 0 ? [`${listed([...new Set(heldBack.map(stepName))])} skipped`] : []),
     ...(failed > 0 ? [`${count(failed)} failed`] : []),
+    ...(lines > 0 ? [`${lines} ${lines === 1 ? "line needs" : "lines need"} your decision`] : []),
   ];
   return `Pass ${report.pass}: ${parts.length > 0 ? parts.join(", ") : "nothing needed doing"}`;
+}
+
+/** The script lines the latest pass held from narration, by id: what the Outline marks (#345). */
+export function heldLineIds(report: AutopilotRunView["report"]): string[] {
+  return (report?.findings ?? []).filter((f) => f.code === "lines_held_from_narration").flatMap((f) => f.lineIds ?? []);
 }
 
 /** The server words reasons as clauses; the panel shows them as sentences. */

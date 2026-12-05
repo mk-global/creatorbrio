@@ -25,20 +25,31 @@ const FORMATS = [
   { id: "instagram-reel", label: "Instagram Reel", detail: "9:16, 1080 × 1920" },
 ] as const;
 
-/** The lengths offered per format, in seconds, inside the range the server accepts (#345); the first is the default. */
+/** The lengths offered per format, in seconds, shortest first, inside the range the server accepts (#345). */
 export const LENGTHS: Record<(typeof FORMATS)[number]["id"], ReadonlyArray<{ seconds: number; label: string }>> = {
   youtube: [
-    { seconds: 180, label: "About 3 minutes" },
     { seconds: 60, label: "About 1 minute" },
+    { seconds: 180, label: "About 3 minutes" },
     { seconds: 300, label: "About 5 minutes" },
     { seconds: 600, label: "About 10 minutes" },
   ],
   "instagram-reel": [
-    { seconds: 60, label: "About 60 seconds" },
     { seconds: 30, label: "About 30 seconds" },
+    { seconds: 60, label: "About 60 seconds" },
     { seconds: 90, label: "About 90 seconds" },
   ],
 };
+
+/** The length each format starts on. */
+export const DEFAULT_LENGTH: Record<(typeof FORMATS)[number]["id"], number> = { youtube: 180, "instagram-reel": 60 };
+
+/**
+ * The length the field shows and the request sends: the person's choice for as long as the format offers it
+ * (60 seconds is offered by both), and the format's own default when it does not (a Reel has no 5 minutes).
+ */
+export function lengthFor(format: (typeof FORMATS)[number]["id"], chosen: number | null): number {
+  return LENGTHS[format].find((l) => l.seconds === chosen)?.seconds ?? DEFAULT_LENGTH[format];
+}
 
 const field =
   "w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50";
@@ -55,8 +66,7 @@ export function ProductionPickerAutopilot({ onCreated }: { onCreated: (id: strin
   const id = useId();
   const chosenBrand = brandId ?? selectedBrandId ?? defaultBrandId ?? brands[0]?.id ?? null;
   const length = instruction.replace(/\s+/g, " ").trim().length;
-  // A length chosen for one format is not carried to the other: each format offers its own.
-  const durationSeconds = LENGTHS[format].find((l) => l.seconds === seconds)?.seconds ?? LENGTHS[format][0].seconds;
+  const durationSeconds = lengthFor(format, seconds);
 
   async function submit(event: FormEvent) {
     event.preventDefault();

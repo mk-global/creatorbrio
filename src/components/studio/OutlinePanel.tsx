@@ -11,7 +11,11 @@
  * A line a person rewrites here is their own words: the edit also clears the
  * line's claim links, so it is no longer held from narration or checked
  * against research claims, and a claim that changes later does not touch it.
- * This is how a held line is released from the Studio; a note says so.
+ * This is how a held line is released from the Studio; a note says so. A line
+ * the latest pass held from narration (`held`, the ids its finding names) is
+ * marked beside its field, in words and in the field's border, and the field
+ * is described by the mark; one the person has already rewritten (it cites
+ * nothing now) is not, whatever the last pass saw.
  */
 import { useRef, useState } from "react";
 
@@ -20,6 +24,7 @@ import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
 import { SCRIPT_LIMITS } from "@/lib/video/autopilot/script-limits";
 
 import type { CommandOutcome } from "@/lib/video/studio/production-session";
+import { cn } from "@/lib/utils";
 import type { Production, Scene } from "@/types/production";
 import { useWorkspace } from "./workspace";
 
@@ -30,7 +35,7 @@ function sceneLines(production: Production, scene: Scene) {
   return scene.scriptLineIds.flatMap((id) => lines.get(id) ?? []);
 }
 
-function Field({ label, value, max, disabled, describedBy, onCommit }: { label: string; value: string; max: number; disabled: boolean; describedBy?: string; onCommit: (next: string) => Promise<CommandOutcome> }) {
+function Field({ label, value, max, disabled, describedBy, held, onCommit }: { label: string; value: string; max: number; disabled: boolean; describedBy?: string; held?: boolean; onCommit: (next: string) => Promise<CommandOutcome> }) {
   // The field stays mounted, so it keeps focus; a new stored value starts a fresh draft.
   // `base` is null after a refused edit, so the next render takes the stored text again.
   const [base, setBase] = useState<string | null>(value);
@@ -70,12 +75,12 @@ function Field({ label, value, max, disabled, describedBy, onCommit }: { label: 
           setDraft(value);
         }
       }}
-      className="h-8 w-full rounded-md border border-border bg-surface px-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring read-only:opacity-60"
+      className={cn("h-8 w-full rounded-md border bg-surface px-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring read-only:opacity-60", held ? "border-destructive" : "border-border")}
     />
   );
 }
 
-export function OutlinePanel() {
+export function OutlinePanel({ held = [] }: { held?: readonly string[] }) {
   const { session, state } = useWorkspace();
   const production = state.view.production;
   const scenes = production.storyboard?.scenes ?? [];
@@ -105,20 +110,31 @@ export function OutlinePanel() {
                 disabled={state.busy}
                 onCommit={(title) => session.apply(`Title of scene ${i + 1}`, [{ op: "editScene", sceneId: scene.id, patch: { title } }])}
               />
-              {lines.map((line, k) => (
-                <div key={`line-${line.id}`} className="contents">
-                  <span />
-                  <Field
-                    label={narrated ? `Scene ${i + 1} line ${k + 1}` : `Scene ${i + 1} caption`}
-                    value={line.text}
-                    max={narrated ? SCRIPT_LIMITS.line : CAPTION_LIMITS.text}
-                    disabled={state.busy}
-                    describedBy={cites && line.claimIds.length > 0 ? NOTE_ID : undefined}
-                    // Rewriting a line that cites claims makes it the person's own words, which cite none.
-                    onCommit={(text) => session.apply(narrated ? `Line ${k + 1} of scene ${i + 1}` : `Caption of scene ${i + 1}`, [{ op: "editScriptLine", lineId: line.id, text, ...(line.claimIds.length > 0 ? { claimIds: [] } : {}) }])}
-                  />
-                </div>
-              ))}
+              {lines.map((line, k) => {
+                const isHeld = line.claimIds.length > 0 && held.includes(line.id);
+                const heldId = `outline-held-${line.id}`;
+                const describedBy = [cites && line.claimIds.length > 0 ? NOTE_ID : null, isHeld ? heldId : null].filter(Boolean).join(" ");
+                return (
+                  <div key={`line-${line.id}`} className="contents">
+                    <span />
+                    <Field
+                      label={narrated ? `Scene ${i + 1} line ${k + 1}` : `Scene ${i + 1} caption`}
+                      value={line.text}
+                      max={narrated ? SCRIPT_LIMITS.line : CAPTION_LIMITS.text}
+                      disabled={state.busy}
+                      describedBy={describedBy || undefined}
+                      held={isHeld}
+                      // Rewriting a line that cites claims makes it the person's own words, which cite none.
+                      onCommit={(text) => session.apply(narrated ? `Line ${k + 1} of scene ${i + 1}` : `Caption of scene ${i + 1}`, [{ op: "editScriptLine", lineId: line.id, text, ...(line.claimIds.length > 0 ? { claimIds: [] } : {}) }])}
+                    />
+                    {isHeld ? (
+                      <p id={heldId} className="col-start-2 text-[11px] text-destructive">
+                        <span className="font-medium">Held from narration.</span> It cites a claim not assessed as supported, so previews and renders leave it out. Rewrite it here to release it.
+                      </p>
+                    ) : null}
+                  </div>
+                );
+              })}
             </li>
           );
         })}

@@ -14,7 +14,7 @@ import { AlertTriangle, ChevronDown, ChevronRight, Loader2, Pause, Play, Sparkle
 
 import { Button } from "@/components/ui/button";
 import { MAX_BUDGET_USD } from "@/lib/video/autopilot/budget-limits";
-import { panelView } from "@/lib/video/studio/autopilot-status";
+import { heldLineIds, panelView } from "@/lib/video/studio/autopilot-status";
 import { cn } from "@/lib/utils";
 import { AutopilotReport } from "./AutopilotReport";
 import { OutlinePanel } from "./OutlinePanel";
@@ -127,7 +127,7 @@ export function AutopilotPanel() {
               </Button>
             </form>
           </div>
-          <OutlinePanel />
+          <OutlinePanel held={heldLineIds(run.report)} />
         </div>
       )}
     </section>

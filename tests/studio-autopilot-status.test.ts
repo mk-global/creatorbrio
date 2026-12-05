@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Finding, ReportStep } from "@/lib/video/autopilot/types";
-import { autopilotStatus, panelView, passToReload, reasonSentence, reportHeadline, stageLabel } from "@/lib/video/studio/autopilot-status";
+import { autopilotStatus, heldLineIds, panelView, passToReload, reasonSentence, reportHeadline, stageLabel } from "@/lib/video/studio/autopilot-status";
 import type { AutopilotRunView } from "@/lib/video/studio/types";
 
 function report(steps: Partial<ReportStep>[], findings: Partial<Finding>[] = []): NonNullable<AutopilotRunView["report"]> {
@@ -108,6 +108,31 @@ describe("the latest pass's headline", () => {
     expect(reportHeadline(report([background, failed], [renderFailed]))).toBe("Pass 3: 1 step failed");
     const wrongCanvas = { code: "wrong_canvas", severity: "material", message: "the video is not 1920x1080" } as const;
     expect(reportHeadline(report([background, ran], [wrongCanvas]))).toBe("Pass 3: 1 step made");
+  });
+
+  it("counts the script lines a finding is about instead of saying nothing needed doing beside \"Needs your decision\" (#345)", () => {
+    const skipped = { kind: "revise-line", unit: "line-3", outcome: "skipped", why: "this line is yours; it is never rewritten" } as const;
+    const changed: Partial<Finding> = { code: "claim_changed_under_edited_line", severity: "material", lineIds: ["line-3"], message: "a claim cited by a line you wrote or edited changed" };
+    const held: Partial<Finding> = { code: "lines_held_from_narration", severity: "material", lineIds: ["line-1", "line-3", "line-5"], message: "3 lines cite a claim not assessed as supported" };
+    // The panel and the headline agree: the state asks for a decision, so the headline does not say nothing was needed.
+    expect(autopilotStatus({ state: "idle", active: false, report: report([reused, skipped], [changed]) }).label).toBe("Needs your decision");
+    expect(reportHeadline(report([reused, skipped], [changed]))).toBe("Pass 3: 1 line needs your decision");
+    // A line named by two findings counts once, and a held line has no step of its own.
+    expect(reportHeadline(report([reused], [held]))).toBe("Pass 3: 3 lines need your decision");
+    expect(reportHeadline(report([reused, skipped], [changed, held]))).toBe("Pass 3: 3 lines need your decision");
+    expect(reportHeadline(report([ran, reused], [held]))).toBe("Pass 3: 1 step made, 3 lines need your decision");
+    // A note about a line is not a decision.
+    expect(reportHeadline(report([reused], [{ ...held, severity: "info" }]))).toBe("Pass 3: nothing needed doing");
+  });
+});
+
+describe("the lines the latest pass held", () => {
+  it("are the ones the held-from-narration finding names, and none from another finding or no report (#345)", () => {
+    const held: Partial<Finding> = { code: "lines_held_from_narration", severity: "material", lineIds: ["line-1", "line-3"], message: "2 lines cite a claim not assessed as supported" };
+    const changed: Partial<Finding> = { code: "claim_changed_under_edited_line", severity: "material", lineIds: ["line-2"], message: "a claim changed" };
+    expect(heldLineIds(report([reused], [changed, held]))).toEqual(["line-1", "line-3"]);
+    expect(heldLineIds(report([reused], [changed]))).toEqual([]);
+    expect(heldLineIds(null)).toEqual([]);
   });
 });
 
