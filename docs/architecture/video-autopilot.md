@@ -28,7 +28,7 @@ Research (#343) runs first in a `narrated` run, which only the controller's own 
 | `verify-claim` (per claim, narrated runs only) | model (`verifier`), or deterministic | the claim's content basis (its text, sources, evidence and their stored text), the prompt and rubric versions | the claim's verdict, reason and quote check, through the service-only verdict operation; see [Claim verification](#claim-verification) |
 | `script` (narrated runs only) | model (`director.script`) | the brief, its target length, the format, the brand name and the claims that may be narrated | the chaptered script with its hooks, and one title-card scene per section titled by its chapter, in one change set; see [Script](#script) |
 | `revise-line` (per line, narrated runs only) | model (`director.script`) | the line, its neighbours, what the claims it cites say now and the claims it may cite | that one line rewritten, in a change set scoped to the line and its scene; only after a claim it cites changed, and never for a line a person edited or in a scene they locked |
-| `review-chapter` (per chapter, narrated runs only) | model (`critic.editorial`) | the chapter's narrated lines and the claims its lines cite, the rubric and prompt versions; the brief and the neighbouring lines are read as context only | findings against the editorial rubric, kept in the step ledger; see [Editorial review](#editorial-review) |
+| `review-chapter` (per chapter, narrated runs only) | model (`critic.editorial`) | the chapter's narrated lines and the claims its lines cite, whether any claim may be cited at all, the rubric and prompt versions; the brief and the neighbouring lines are read as context only | findings against the editorial rubric, kept in the step ledger; see [Editorial review](#editorial-review) |
 | `repair-chapter` (per chapter and round, narrated runs only) | model (`director.script`) | the chapter's lines with the ones it may change marked, its material findings and the claims it may cite | those lines rewritten, in a change set scoped to them and their scenes, and remembered as written like the script's lines; at most two rounds per chapter |
 | `outline` (walking-skeleton runs only) | model (`director.outline`) | the instruction, format and brand name | script lines (the captions) and storyboard scenes with titles, in one change set |
 | `background` | deterministic | brand colours, canvas | a gradient PNG registered as generated media and added to the production; colours set back to earlier ones name the earlier background the background again |
@@ -282,14 +282,21 @@ It sees:
 
 - the chapter's narrated lines, each under a label (L1, L2, ...) with its cited claims under labels of their own (C1, ...) and the person's note where a claim is theirs;
 - the chapter's title, as context;
-- the last narrated line before the chapter and the first after it, as context only, and the brief as data.
+- the last narrated line before the chapter and the first after it, as context only, and the brief as data;
+- how many claims the video may cite at all.
 
 A line held from narration (it cites a claim that may not be narrated now) is not shown: it is left out of the review as it is left out of the captions, and nothing repairs it.
 The lines and claims were written from web pages or restate them, and a finding quotes the lines, so each is printed inside an untrusted-content block a page cannot close, never beside the server's own labels and counts, and both prompts say so, as the script's and the reviser's do.
 
 The critic reports findings against a versioned rubric: factual accuracy against the cited claims, structure, clarity, pacing, repetition, audience relevance and storytelling, each finding with its line (or the whole chapter), a severity (material or minor) and a suggested fix.
 The server refuses an answer naming a line that is not in the chapter, an unknown rubric item, or unusable text.
+The rubric's own rules are the server's, not the critic's choice:
 
+- **Facts are supported by a cited claim or not stated.** A statement of fact in a line that cites no claim, or that its cited claims do not say, is unsupported however well known it is, and the critic judges only against the claims shown, never from what it knows.
+  A factual-accuracy finding is always material, whatever severity the critic gave it.
+- **A video with no claim it may cite states no fact.** The director still writes a script of the target length, which pushes it toward facts of its own; the critic is told the video has no claim to cite, so every statement of fact in it is a material finding, and the repair takes the fact out rather than keeping or replacing it.
+  `no_narratable_claims` stays an information finding: it describes the video (a brand message or a mood piece may have no facts), appears once, when the script is written, and is not something the person can settle, so a material one would park every such video at "Needs your decision".
+  What is a defect is a fact with no claim under it, and that is a material finding per line, repaired, and held if it stays.
 Material findings are repaired by the story director as line proposals for the lines they target (all the chapter's changeable lines for a chapter-wide finding), committed in a change set scoped to those lines and their scenes, and the chapter is reviewed again in the same pass:
 
 - **At most two repair rounds per chapter.** A finding still open after the second is reported as `editorial_open` with its suggested fix, and the production is not advanced to review; no third round starts. The rubric is never lowered to pass.
@@ -299,8 +306,8 @@ Material findings are repaired by the story director as line proposals for the l
 - **What a person owns is reported, never held against the run.** A material finding on a line a person wrote or edited, or in a scene they decided, is reported as `editorial_on_your_line` and, like other decisions that are theirs, never holds review.
 - **Minor findings** are reported as information.
 
-A review is kept while the chapter's narrated lines, the claims they cite and the rubric are unchanged; the rounds are counted from the ledger, against the content each repair left, so a person's edit or a claim correction starts the count again.
-A change to one chapter, its boundary line included, re-reviews that chapter only; a new rubric version re-reviews every chapter.
+A review is kept while the chapter's narrated lines, the claims they cite, whether any claim may be cited and the rubric are unchanged; the rounds are counted from the ledger, against the content each repair left, so a person's edit or a claim correction starts the count again.
+A change to one chapter, its boundary line included, re-reviews that chapter only; a new rubric version re-reviews every chapter, and so does the first claim that may be cited in a video that had none.
 A changed brief does not re-review: an existing script is never rewritten for a new instruction, so its review is not redone for one either.
 
 ## Budget and model spend

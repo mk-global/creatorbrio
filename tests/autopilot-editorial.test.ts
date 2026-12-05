@@ -254,6 +254,10 @@ describe("the critic's and the repairer's answers", () => {
   });
 });
 
+const factual = (line: string | null, severity: "material" | "minor" = "material", problem = "The line states a fact no cited claim supports.") => ({
+  findings: [{ line, rubric: "factual-accuracy", severity, problem, fix: "Take the fact out." }],
+});
+
 describe("a line an editorial repair wrote", () => {
   const CITED = "One study found that people who saw morning light soon after waking fell asleep earlier that night.";
 
@@ -500,3 +504,84 @@ describe("what the critic and the repairer read", () => {
     expect(repairInput(view, findings, new Set([view.lines[0].id]), [])).toContain("Claims you may cite (0), each under its label:");
   });
 });
+
+describe("a video with no claim it may cite", () => {
+  const UNSUPPORTED_FACT = "In 1879 a lamp burned for forty hours, and nobody has slept the same since.";
+  const FACTLESS = "Here is what changes when your evenings get a little quieter tonight.";
+
+  /** Every claim is judged unsupported, so none may be narrated, and the director still writes a script of the target length: with a fact of its own. */
+  async function withoutClaims() {
+    const script = structuredClone(SCRIPT) as { chapters: { sections: { lines: { text: string; claims: string[] }[] }[] }[] };
+    for (const chapter of script.chapters) for (const section of chapter.sections) for (const line of section.lines) line.claims = [];
+    script.chapters[1].sections[0].lines[0] = { text: UNSUPPORTED_FACT, claims: [] };
+    await answer("director", script);
+    await answer("verifier", { verdict: "unsupported", reason: "The passage is about something else." });
+    await ws.create();
+  }
+
+  it("reviews a fact of the director's own as unsupported, whatever severity the critic gave it, and has it taken out", { timeout: 120_000 }, async () => {
+    await withoutClaims();
+    // The critic calls the fact minor; the rubric says a fact no claim supports is material. Chapter 1 is review 1, chapter 2 is review 2.
+    await answer("critic", factual("L1", "minor", "The line states a date and a duration no claim supports."), 2);
+    await answer("repairer", { lines: [{ line: "L1", text: FACTLESS, claims: [] }] });
+    const { report, run } = await pass();
+    expect(run.state).toBe("idle");
+    expect(narratableCount(await doc())).toBe(0);
+    expect((await roles()).slice(-4)).toEqual(["critic", "critic", "repairer", "critic"]);
+    expect(chapterLines(await doc(), 1)[0].text).toBe(FACTLESS);
+    expect(report.findings.filter((f) => f.code.startsWith("editorial_"))).toEqual([]);
+    // The state itself is not a defect to decide on: the video may be a brand message. It stays information.
+    expect(report.findings.find((f) => f.code === "no_narratable_claims")).toMatchObject({ severity: "info" });
+
+    // The critic was told the video has no claim to cite, and the repairer that no line may state a fact.
+    expect(JSON.parse((await inputsOf("critic"))[1].split("\n")[1])).toMatchObject({ claimsTheVideoMayCite: 0 });
+    expect((await inputsOf("repairer"))[0]).toContain("Claims you may cite (0), each under its label:");
+  });
+
+  it("holds readiness with the finding when the fact stays after two rounds, naming it", { timeout: 120_000 }, async () => {
+    await withoutClaims();
+    for (const nth of [2, 3, 4]) await answer("critic", factual("L1", "minor"), nth);
+    await answer("repairer", { lines: [{ line: "L1", text: `${UNSUPPORTED_FACT} Really.`, claims: [] }] }, 1);
+    await answer("repairer", { lines: [{ line: "L1", text: `${UNSUPPORTED_FACT} Truly.`, claims: [] }] }, 2);
+    const { report } = await pass();
+    const open = report.findings.filter((f) => f.code === "editorial_open");
+    expect(open).toEqual([expect.objectContaining({ severity: "material" })]);
+    expect(open[0].message).toContain("still open after 2 repair rounds");
+    expect((await doc()).stage).not.toBe("review");
+  });
+
+  it("reviews every chapter again once a claim may be cited, because the critic no longer has to treat every fact as unsupported", { timeout: 120_000 }, async () => {
+    await withoutClaims();
+    await pass();
+    const before = (await roles()).length;
+    expect((await pass()).report.steps.filter((s) => s.kind === "review-chapter").map((s) => s.outcome)).toEqual(["reused", "reused"]);
+    await personChange([
+      { op: "addSource", source: { id: "note-1", kind: "user-note", title: "Notes", retrievedAt: AT, blob: "a".repeat(64), reliability: "unverified", retrievedBy: "user" } },
+      { op: "upsertClaim", claim: { id: "claim-mine", text: "My own statement about evenings.", sourceIds: ["note-1"], status: "user-asserted", sensitive: false } },
+    ]);
+    const { report } = await pass();
+    expect((await roles()).slice(before)).toEqual(["critic", "critic"]);
+    expect(report.steps.filter((s) => s.kind === "review-chapter").map((s) => s.outcome)).toEqual(["ran", "ran"]);
+  });
+
+  it("makes a factual-accuracy finding material whatever the critic labelled it, and leaves its severity on any other", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await pass();
+    const view = chapterViews(await doc())[0];
+    const one = (rubric: string, severity: string) => ({ findings: [{ line: "L2", rubric, severity, problem: "p", fix: "f" }] });
+    expect(parseFindings(one("factual-accuracy", "minor"), view)).toMatchObject({ ok: true, findings: [{ severity: "material" }] });
+    expect(parseFindings(one("clarity", "minor"), view)).toMatchObject({ findings: [{ severity: "minor" }] });
+    expect(parseFindings(one("clarity", "material"), view)).toMatchObject({ findings: [{ severity: "material" }] });
+  });
+
+  it("tells the critic that a fact it knows to be true, with no claim cited, is still unsupported, and the repairer that the fact comes out", () => {
+    expect(CRITIC_SYSTEM_PROMPT).toMatch(/never from what you know/);
+    expect(CRITIC_SYSTEM_PROMPT).toMatch(/number 0, no statement of fact anywhere in the chapter is supported/);
+    expect(CRITIC_SYSTEM_PROMPT).toMatch(/always for a statement of fact that no cited claim supports/);
+    expect(REPAIR_SYSTEM_PROMPT).toMatch(/the fact comes out/);
+    expect(REPAIR_SYSTEM_PROMPT).toMatch(/number 0, no line may state a fact/);
+  });
+});
+
+/** How many claims the document may narrate. */
+const narratableCount = (d: Production) => d.research!.claims.filter((c) => c.status === "user-asserted" || c.verification?.verdict === "supported").length;

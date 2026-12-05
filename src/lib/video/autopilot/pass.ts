@@ -1150,10 +1150,11 @@ export class Pass {
     });
     // The brief is the critic's context, not an input: a changed instruction never rewrites an existing
     // script, so it does not re-review or repair one either (the script step reports the change).
+    // Whether any claim may be cited at all is: with none, every statement of fact is unsupported, and the critic is told so.
     const fp = fingerprint({
       kind: "review-chapter",
       unit,
-      inputs: { chapter: this.chapterDigest(view), title: view.chapter.title, cited, rubric: EDITORIAL_RUBRIC_VERSION, prompt: EDITORIAL_PROMPT_VERSION },
+      inputs: { chapter: this.chapterDigest(view), title: view.chapter.title, cited, claimsToCite: narratableClaims(this.doc).length > 0, rubric: EDITORIAL_RUBRIC_VERSION, prompt: EDITORIAL_PROMPT_VERSION },
     });
     const kept = await this.deps.ledger.readStep(fp.fingerprint);
     if (kept?.status === "succeeded" && Array.isArray(kept.proposal)) {
