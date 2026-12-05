@@ -23,6 +23,7 @@ import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
 import type { Clip, GraphicsClip, Production, Scene, StillClip } from "@/types/production";
 import { canonicalJson } from "@/lib/video/production/changes";
 import { clipSlice, digest } from "./fingerprint";
+import { narratableClaims } from "./script";
 import type { Finding } from "./types";
 
 export const BACKGROUND_GENERATOR = { generator: "creatorbrio.brand-background", generatorVersion: "1" } as const;
@@ -76,10 +77,30 @@ export function backgroundMediaId(doc: Production): string | null {
 
 export const framesFor = (doc: Production, ms: number) => Math.max(1, Math.round((ms * doc.format.fps) / 1000));
 
-/** The caption a scene shows: the text of its script lines, in order. */
+/**
+ * A scene's script lines as its caption uses them: those it may show, and how
+ * many are held. A held line (it cites a claim that may not be narrated now,
+ * #345) stays in the script but is left out of the caption, because until
+ * narration exists the caption is what is narrated; releasing it brings it
+ * back.
+ */
+export function sceneLines(doc: Production, scene: Scene): { shown: string[]; held: number } {
+  const narratable = new Set(narratableClaims(doc).map((c) => c.id));
+  const lines = new Map((doc.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
+  const shown: string[] = [];
+  let held = 0;
+  for (const id of scene.scriptLineIds) {
+    const line = lines.get(id);
+    if (!line?.text) continue;
+    if (line.claimIds.every((claimId) => narratable.has(claimId))) shown.push(line.text);
+    else held += 1;
+  }
+  return { shown, held };
+}
+
+/** The caption a scene shows: the text of its script lines that may be shown, in order. */
 export function sceneCaption(doc: Production, scene: Scene): string {
-  const lines = new Map((doc.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l.text]));
-  return scene.scriptLineIds.map((id) => lines.get(id) ?? "").filter(Boolean).join(" ");
+  return sceneLines(doc, scene).shown.join(" ");
 }
 
 /** The longest phrase a caption cue shows when a scene's lines are split, in characters. */
@@ -131,12 +152,14 @@ function timelineEnd(doc: Production): number {
 /** What would stop a scene from being realized, as findings. */
 export function realizeBlockers(doc: Production, scene: Scene): Finding[] {
   const findings: Finding[] = [];
-  const caption = sceneCaption(doc, scene);
+  const { shown, held } = sceneLines(doc, scene);
+  const caption = shown.join(" ");
   if (scene.title.trim().length === 0 || textLength(scene.title) > TITLE_CARD_LIMITS.title) {
     findings.push({ code: "title_too_long", severity: "material", sceneId: scene.id, message: `the title must be 1 to ${TITLE_CARD_LIMITS.title} characters to fit a title card` });
   }
   const words = caption.split(/\s+/).filter(Boolean).length;
-  if (caption.length === 0 || words > CAPTION_LIMITS.words) {
+  // A scene whose every line is held has no caption to show, which is not a fault: it keeps its title card until a line is released.
+  if ((caption.length === 0 && held === 0) || words > CAPTION_LIMITS.words) {
     findings.push({ code: "caption_too_long", severity: "material", sceneId: scene.id, message: `the scene's lines must have 1 to ${CAPTION_LIMITS.words} words of captions` });
   }
   if (FORBIDDEN_TEXT.test(scene.title) || FORBIDDEN_TEXT.test(caption)) {
@@ -148,25 +171,30 @@ export function realizeBlockers(doc: Production, scene: Scene): Finding[] {
 /** The clips a scene's realization should have, starting at `start`. */
 export function desiredClips(doc: Production, scene: Scene, backgroundId: string, start: number): Array<{ trackId: string; clip: Omit<StillClip, "provenance"> | Omit<GraphicsClip, "provenance"> }> {
   const duration = framesFor(doc, scene.durationTargetMs.max);
-  return [
+  const caption = sceneCaption(doc, scene);
+  const clips: ReturnType<typeof desiredClips> = [
     { trackId: STUDIO_TRACKS.images, clip: { kind: "still", id: `${scene.id}-bg`, start, duration, mediaId: backgroundId, sceneId: scene.id } },
     {
       trackId: STUDIO_TRACKS.titles,
       clip: { kind: "graphics", id: `${scene.id}-title`, start, duration, capability: { ...TITLE_CARD, params: { title: scene.title, align: "center", scrim: false } }, layer: "front", sceneId: scene.id },
     },
-    {
+  ];
+  // With every line held there is nothing to caption: no caption clip, so the held text is shown nowhere.
+  if (caption.length > 0) {
+    clips.push({
       trackId: STUDIO_TRACKS.captions,
       clip: {
         kind: "graphics",
         id: `${scene.id}-cap`,
         start,
         duration,
-        capability: { ...CAPTIONS, params: { preset: "sentence", position: "lower", cues: captionCues(sceneCaption(doc, scene), duration) } },
+        capability: { ...CAPTIONS, params: { preset: "sentence", position: "lower", cues: captionCues(caption, duration) } },
         layer: "front",
         sceneId: scene.id,
       },
-    },
-  ];
+    });
+  }
+  return clips;
 }
 
 /**

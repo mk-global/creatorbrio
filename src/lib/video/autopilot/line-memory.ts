@@ -1,0 +1,101 @@
+/**
+ * What automatic production knows about each script line (#345, under #274):
+ * for a line it wrote, the line and what the claims it cites said when it was
+ * written; for a line it did not write (a person's own words, or one nothing
+ * recorded), what it last looked at. Pure; the pass reads the step ledger,
+ * asks `judgeLine` what a line needs and writes what is to be remembered.
+ *
+ * - A line whose text is one automatic production wrote (any script or
+ *   revision record of it, not only the newest, so an undo or a restore that
+ *   brings an earlier line back still counts as written) is revised when
+ *   what its claims say, or whether each may be narrated, differs from what
+ *   that record holds.
+ * - Any other line with claims is the person's. It is never rewritten. A claim
+ *   it cites changing is reported once as a finding that stays until the
+ *   person edits the line, and the pass remembers the line as it was then, so
+ *   an edit made after the finding settles it and the same claim content is
+ *   never reported for that line again. A line first seen with no record is
+ *   remembered as it is, so a later change to its claims is reported too.
+ */
+import type { StepRecord } from "./types";
+
+/** One thing remembered about a line, from a script or revision record (`written`) or a `line-seen` record (`seen`). */
+export interface LineMemory {
+  origin: "written" | "seen";
+  /** The digest of the line's text and claim links. */
+  line: string;
+  /** The digest of what the claims it cites said. */
+  cites: string;
+  /** The digest of whether each of them could be narrated; null for a seen line, which is never revised. */
+  ok: string | null;
+  /** Whether the pass reported a change under this line when it remembered it, so an edit since settles it. */
+  noticed: boolean;
+  at: string;
+}
+
+const KINDS = new Set<StepRecord["kind"]>(["script", "revise-line", "line-seen"]);
+
+/** The memories in the ledger's succeeded records, by line id, oldest first. */
+export function lineMemories(records: readonly StepRecord[]): Map<string, LineMemory[]> {
+  const out = new Map<string, LineMemory[]>();
+  for (const record of records) {
+    if (record.status !== "succeeded" || !KINDS.has(record.kind)) continue;
+    for (const [key, line] of Object.entries(record.outputs)) {
+      if (!key.startsWith("line:")) continue;
+      const id = key.slice("line:".length);
+      const cites = record.outputs[`cites:${id}`];
+      if (!cites) continue;
+      const memory: LineMemory = { origin: record.kind === "line-seen" ? "seen" : "written", line, cites, ok: record.outputs[`ok:${id}`] ?? null, noticed: record.outputs[`noticed:${id}`] === "1", at: record.at };
+      out.set(id, [...(out.get(id) ?? []), memory]);
+    }
+  }
+  for (const list of out.values()) list.sort((a, b) => a.at.localeCompare(b.at));
+  return out;
+}
+
+/** The record outputs that say a line was written, or looked at (`kind: "line-seen"`), with these digests. */
+export function memoryOutputs(id: string, memory: { line: string; cites: string; ok: string | null; noticed?: boolean }): Record<string, string> {
+  return { [`line:${id}`]: memory.line, [`cites:${id}`]: memory.cites, ...(memory.ok !== null ? { [`ok:${id}`]: memory.ok } : {}), ...(memory.noticed ? { [`noticed:${id}`]: "1" } : {}) };
+}
+
+export interface LineNow {
+  line: string;
+  cites: string;
+  ok: string;
+  /** Whether the line cites any claim. */
+  cited: boolean;
+}
+
+export type LineJudgement =
+  /** Nothing to do. */
+  | { act: "none" }
+  /** Automatic production wrote this line and the claims under it changed: revise it. */
+  | { act: "revise" }
+  /** A person's line whose claims changed since the pass last looked: report it; remember the line as it is now, unless that is already remembered. */
+  | { act: "notice"; remember: { cites: string; noticed: true } | null }
+  /** Remember the line as it is, without a finding. */
+  | { act: "remember"; remember: { cites: string; noticed: false } };
+
+const newest = (memories: readonly LineMemory[], where: (m: LineMemory) => boolean): LineMemory | undefined => {
+  for (let i = memories.length - 1; i >= 0; i--) if (where(memories[i])) return memories[i];
+  return undefined;
+};
+
+/** What a line needs, from what is remembered about it (oldest first) and what it and its claims are now. */
+export function judgeLine(memories: readonly LineMemory[], now: LineNow): LineJudgement {
+  const written = newest(memories, (m) => m.origin === "written" && m.line === now.line);
+  if (written) return written.cites === now.cites && (written.ok === null || written.ok === now.ok) ? { act: "none" } : { act: "revise" };
+  // Not a line automatic production wrote, as it stands: the person's, or one nothing recorded.
+  if (!now.cited) return { act: "none" };
+  const seen = newest(memories, (m) => m.origin === "seen" && m.line === now.line);
+  if (seen) {
+    if (seen.cites === now.cites) return { act: "none" };
+    return { act: "notice", remember: seen.noticed ? null : { cites: seen.cites, noticed: true } };
+  }
+  const previous = memories.at(-1);
+  if (!previous) return { act: "remember", remember: { cites: now.cites, noticed: false } };
+  // The person edited the line after the pass reported a change under it: settled for the claims as they are.
+  if (previous.origin === "seen" && previous.noticed) return { act: "remember", remember: { cites: now.cites, noticed: false } };
+  if (previous.cites !== now.cites) return { act: "notice", remember: { cites: previous.cites, noticed: true } };
+  return { act: "remember", remember: { cites: now.cites, noticed: false } };
+}

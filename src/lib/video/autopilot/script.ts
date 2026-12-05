@@ -243,6 +243,7 @@ export function parseScript(
   output: unknown,
   claims: readonly NarratableClaim[],
   words: { min: number; max: number },
+  format?: { maxDurationMs: number; fps: number },
 ): { ok: true; proposal: ScriptProposal } | { ok: false; message: string } {
   if (
     !isRecord(output) ||
@@ -375,7 +376,106 @@ export function parseScript(
       message: `the script has ${total} words, about ${Math.round((total / NARRATION_WPM) * 60)} seconds, outside the target of ${words.min} to ${words.max} words`,
     };
   }
+  // The tolerance above lets a script run past the target, and every section takes at least MIN_SECTION_MS, so the
+  // scenes it becomes can add up to more than the format exports (a 90 second Reel reached 105 seconds). Counted as
+  // the realizer counts them: each section's length, then whole frames.
+  if (format) {
+    const frames = chapters
+      .flatMap((c) => c.sections)
+      .reduce(
+        (sum, section) =>
+          sum +
+          Math.max(1, Math.round((sectionMs(section.lines) * format.fps) / 1000)),
+        0,
+      );
+    const scenesMs = Math.round((frames * 1000) / format.fps);
+    if (scenesMs > format.maxDurationMs) {
+      return {
+        ok: false,
+        message: `its scenes add up to about ${Math.round(scenesMs / 1000)} seconds (every section takes at least ${MIN_SECTION_MS / 1000}), longer than the ${Math.round(format.maxDurationMs / 1000)} seconds this format allows`,
+      };
+    }
+  }
   return { ok: true, proposal: { hooks, chapters } };
+}
+
+/**
+ * Whether a stored script proposal can be committed again: its shape and
+ * limits as `parseScript` enforces them, and every claim it cites is in the
+ * dossier. One that is not is never committed and never bought again.
+ */
+export function isScriptProposal(
+  value: unknown,
+  known: ReadonlySet<string>,
+): value is ScriptProposal {
+  if (!isRecord(value) || !Array.isArray(value.hooks) || !Array.isArray(value.chapters)) return false;
+  if (value.hooks.length < 1 || value.hooks.length > SCRIPT_LIMITS.hooks) return false;
+  for (const h of value.hooks) {
+    if (
+      !isRecord(h) ||
+      typeof h.text !== "string" ||
+      typeof h.rationale !== "string" ||
+      !(HOOK_TECHNIQUES as readonly string[]).includes(h.technique as string) ||
+      !usable(h.text, SCRIPT_LIMITS.line) ||
+      !usable(h.rationale, LIMITS.text.rationale)
+    )
+      return false;
+  }
+  if (value.chapters.length < SCRIPT_LIMITS.chaptersMin || value.chapters.length > SCRIPT_LIMITS.chaptersMax) return false;
+  for (const c of value.chapters) {
+    if (
+      !isRecord(c) ||
+      typeof c.title !== "string" ||
+      !usable(c.title, Math.min(SCRIPT_LIMITS.chapterTitle, TITLE_CARD_LIMITS.title)) ||
+      textLength(c.title) > SCRIPT_LIMITS.chapterTitle ||
+      !Array.isArray(c.sections) ||
+      c.sections.length < 1 ||
+      c.sections.length > SCRIPT_LIMITS.sectionsPerChapter
+    )
+      return false;
+    for (const sec of c.sections) {
+      if (
+        !isRecord(sec) ||
+        !(SECTION_ROLES as readonly string[]).includes(sec.role as string) ||
+        !Array.isArray(sec.lines) ||
+        sec.lines.length < 1 ||
+        sec.lines.length > SCRIPT_LIMITS.linesPerSection
+      )
+        return false;
+      for (const l of sec.lines) {
+        if (!isRecord(l) || typeof l.text !== "string" || !usable(l.text, SCRIPT_LIMITS.line) || !isClaimIds(l.claimIds, known)) return false;
+      }
+    }
+  }
+  return true;
+}
+
+/** Claim ids a stored line cites: strings, none repeated, each in the dossier. */
+export function isClaimIds(value: unknown, known: ReadonlySet<string>): value is string[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= 6 &&
+    new Set(value).size === value.length &&
+    value.every((id) => typeof id === "string" && known.has(id))
+  );
+}
+
+/** Whether a stored line revision can be committed again: usable text and claims in the dossier. */
+export function isLineRevision(
+  value: unknown,
+  known: ReadonlySet<string>,
+): value is { text: string; claimIds: string[] } {
+  return isRecord(value) && typeof value.text === "string" && usable(value.text, SCRIPT_LIMITS.line) && isClaimIds(value.claimIds, known);
+}
+
+/** The lines a proposal becomes, by the ids `scriptOps` gives them, in order. */
+export function proposedLines(
+  proposal: ScriptProposal,
+): Array<{ id: string; text: string; claimIds: string[] }> {
+  return proposal.chapters
+    .flatMap((c) => c.sections)
+    .flatMap((s) => s.lines)
+    .map((line, i) => ({ id: LINE_ID(i), text: line.text, claimIds: line.claimIds }));
 }
 
 export const SECTION_ID = (i: number) => `sec-${i + 1}`;
@@ -384,10 +484,13 @@ export const CHAPTER_ID = (i: number) => `ch-${i + 1}`;
 export const SCENE_ID = (i: number) => `scene-${i + 1}`;
 const HOOK_ID = (i: number) => `hook-${i + 1}`;
 
+/** The shortest scene a section becomes. */
+export const MIN_SECTION_MS = 3_000;
+
 /** The scene length a section's lines are estimated to take, at least three seconds. */
 export const sectionMs = (lines: ReadonlyArray<{ text: string }>) =>
   Math.max(
-    3_000,
+    MIN_SECTION_MS,
     lines.reduce((sum, l) => sum + estimateMs(l.text), 0),
   );
 

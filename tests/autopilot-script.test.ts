@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 // The narrated script (#345, under #274): the story director writes chapters
@@ -26,7 +26,12 @@ import { Pass } from "@/lib/video/autopilot/pass";
 import { ProductionService } from "@/lib/video/autopilot/service";
 import { DEFAULT_ROUTES, ModelRuntime } from "@/lib/video/autopilot/runtime";
 import { Ledger } from "@/lib/video/autopilot/ledger";
-import { captionCues, PHRASE_CHARS } from "@/lib/video/autopilot/materialize";
+import { fingerprint } from "@/lib/video/autopilot/fingerprint";
+import { VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION } from "@/lib/video/autopilot/verification";
+import { claimBasis } from "@/lib/video/production/claims";
+import { captionCues, ownedClips, PHRASE_CHARS } from "@/lib/video/autopilot/materialize";
+import { toSrt, toVtt } from "@/lib/video/render/sidecars";
+import { newAutopilotProduction } from "@/lib/video/production/new-production";
 import {
   estimateMs,
   lineNarratable,
@@ -55,6 +60,7 @@ import {
   BRAND,
   NARRATED_PAGE,
   NARRATED_RESEARCH,
+  REVISION,
   SCRIPT,
   PRODUCTION_ID as ID,
   autopilotWorkspace,
@@ -78,6 +84,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await ws.dispose();
 });
 
@@ -590,7 +597,7 @@ describe("a narrated run", () => {
       );
       expect(report.findings).toContainEqual(
         expect.objectContaining({
-          code: "claim_changed_in_locked_scene",
+          code: "claim_changed_in_held_scene",
           severity: "material",
           sceneId: scene.id,
         }),
@@ -647,6 +654,696 @@ describe("a narrated run", () => {
       );
     },
   );
+});
+
+// ---------------------------------------------------------------------------
+// Script lines and the claims under them (#345 audit)
+
+const writeDirector = (script: unknown) => writeFile(path.join(ws.fakeDir, "output-director.json"), JSON.stringify(script));
+const writeReviser = (revision: unknown) => writeFile(path.join(ws.fakeDir, "output-reviser.json"), JSON.stringify(revision));
+const writeVerifier = (verdict: unknown) => writeFile(path.join(ws.fakeDir, "output-verifier.json"), JSON.stringify(verdict));
+const ledger = () => new Ledger(path.join(ws.workdir, "video"), ID, "test-instance");
+
+/** The fixture script with two cited lines in one section, so a position can land on the other. */
+const TWO_CITED = (() => {
+  const script = structuredClone(SCRIPT) as { chapters: { sections: { lines: { text: string; claims: string[] }[] }[] }[] };
+  script.chapters[1].sections[0].lines = [
+    { text: "In one study, people who saw morning light soon after waking fell asleep earlier that night.", claims: ["C1"] },
+    { text: "Evening screens delay the release of melatonin in most adults, so bedtime drifts later.", claims: ["C2"] },
+    { text: "That is a habit you can start tomorrow.", claims: [] },
+  ];
+  return script;
+})();
+
+/** The text a person gives a claim, so its content changes. */
+const corrected = (claim: Claim, text: string) => ({ op: "upsertClaim", claim: sent(claim, { text }) });
+
+/** The line a scene's caption cues show, as the realized clips hold them. */
+const cuesOf = (d: Production, sceneId: string) => {
+  const clip = ownedClips(d, sceneId).find((o) => o.clip.id === `${sceneId}-cap`)?.clip as { capability: { params: { cues: { text: string }[] } } } | undefined;
+  return clip ? clip.capability.params.cues.map((c) => c.text).join(" ") : null;
+};
+const sceneOf = (d: Production, lineId: string) => d.storyboard!.scenes.find((s) => s.scriptLineIds.includes(lineId))!;
+
+/** Words in `n` sentences-free words, `perLine` to a line, spread over four sections of two chapters. */
+const scriptOfWords = (total: number, perLine: number) => {
+  const lineCount = Math.ceil(total / perLine);
+  const texts = Array.from({ length: lineCount }, (_, i) => Array.from({ length: perLine }, (_, k) => `word${i}x${k}`).join(" "));
+  const sections = [0, 1, 2, 3].map((s) => ({ role: s === 0 ? "hook" : s === 3 ? "summary" : "point", lines: texts.filter((_, i) => i % 4 === s).map((text) => ({ text, claims: [] as string[] })) }));
+  return {
+    hooks: [{ text: texts[0], technique: "question", rationale: "Opens on the viewer." }],
+    chapters: [
+      { title: "First half", sections: sections.slice(0, 2) },
+      { title: "Second half", sections: sections.slice(2) },
+    ],
+  };
+};
+
+describe("revising a line by its id, not its position", () => {
+  it("never rewrites a person's line inserted between two revision commits, and still revises the line that moved", { timeout: 60_000 }, async () => {
+    await writeDirector(TWO_CITED);
+    await ws.create("Explain why morning light helps you sleep");
+    await pass();
+    const d = await doc();
+    const [a, b] = lines(d).filter((l) => l.claimIds.length > 0);
+    const section = d.script!.sections.find((s) => s.lines.some((l) => l.id === a.id))!;
+    expect(section.lines.map((l) => l.id)).toEqual([a.id, b.id, expect.any(String)]);
+    await personChange([corrected(claimByText(d, "People who saw"), "In one study, people who saw morning light soon after waking fell asleep earlier."), corrected(claimByText(d, "Evening screens"), "Evening screens delay melatonin in most adults.")]);
+
+    // Between the two revisions' commits a person inserts a line after the first line, which moves the second.
+    const scopes = new Map<string, unknown>();
+    const begun = service.beginRun.bind(service);
+    vi.spyOn(service, "beginRun").mockImplementation(async (id, runId, scope, generation) => {
+      scopes.set(runId, scope);
+      return begun(id, runId, scope, generation);
+    });
+    const kept = service.keepRun.bind(service);
+    let inserted = false;
+    vi.spyOn(service, "keepRun").mockImplementation(async (id, runId, ...rest) => {
+      const result = await kept(id, runId, ...rest);
+      const scope = scopes.get(runId) as { kind: string }[] | null | undefined;
+      if (!inserted && scope?.some((t) => t.kind === "script-line")) {
+        inserted = true;
+        await personChange([{ op: "insertScriptLine", sectionId: section.id, afterLineId: a.id, line: { id: "line-mine", speaker: "narrator", text: "My own aside, written while the pass ran.", claimIds: [], estimatedMs: 2000 } }]);
+      }
+      return result;
+    });
+    const { run } = await pass();
+    vi.restoreAllMocks();
+    expect(inserted).toBe(true);
+    expect(run.state).toBe("idle");
+
+    const after = await doc();
+    const now = after.script!.sections.find((s) => s.id === section.id)!.lines;
+    expect(now.map((l) => l.id)).toEqual([a.id, "line-mine", b.id, expect.any(String)]);
+    // The person's line is as they wrote it; both generated lines were revised.
+    expect(now[1]).toMatchObject({ text: "My own aside, written while the pass ran.", claimIds: [] });
+    expect(now[0].text).toBe(REVISION.text);
+    expect(now[2].text).toBe(REVISION.text);
+  });
+});
+
+describe("how long a script may run", () => {
+  const REEL = { maxDurationMs: 90_000, fps: 30 };
+  const words = { min: 191, max: 225 };
+
+  it("refuses a script whose scenes, counting each section's three seconds, pass the format's limit although its words are within the tolerance", () => {
+    // 240 words are inside the 20% tolerance above 225 words, and run 96 seconds at 150 words a minute.
+    expect(parseScript(scriptOfWords(240, 15), [], words).ok).toBe(true);
+    const refused = parseScript(scriptOfWords(240, 15), [], words, REEL);
+    expect(refused).toMatchObject({ ok: false, message: expect.stringContaining("longer than the 90 seconds this format allows") });
+    // Exactly the limit is allowed: 225 words are 90 seconds.
+    expect(parseScript(scriptOfWords(225, 15), [], words, REEL).ok).toBe(true);
+    // Short sections take their three seconds each, so a script of many short ones passes the limit on far fewer words.
+    const short = {
+      hooks: [{ text: "Why does the light matter?", technique: "question", rationale: "Opens on the viewer." }],
+      chapters: Array.from({ length: 8 }, (_, c) => ({
+        title: `Part ${c + 1}`,
+        sections: Array.from({ length: 4 }, (_, k) => ({ role: "point", lines: [{ text: `Short line ${c} ${k} of five`, claims: [] as string[] }] })),
+      })),
+    };
+    expect(parseScript(short, [], { min: 100, max: 225 }).ok).toBe(true);
+    expect(parseScript(short, [], { min: 100, max: 225 }, REEL)).toMatchObject({ ok: false, message: expect.stringContaining("96 seconds") });
+    expect(parseScript(short, [], { min: 100, max: 225 }, { maxDurationMs: 3_600_000, fps: 30 }).ok).toBe(true);
+  });
+
+  it("fails the step of a 90 second Reel that runs over, commits nothing of it, and exports one that fits", { timeout: 60_000 }, async () => {
+    await ws.store.create(newAutopilotProduction({ id: ID, name: "Reel", at: AT, format: "instagram-reel", instruction: "Explain why morning light helps you sleep", durationSeconds: 90 }));
+    expect((await doc()).brief.targetDurationMs).toEqual({ min: 77_000, max: 90_000 });
+    await writeDirector(scriptOfWords(240, 15));
+    const over = await pass();
+    expect(over.run.state).toBe("failed");
+    expect(over.run.reason).toContain("the script was not usable");
+    expect(over.run.reason).toContain("longer than the 90 seconds this format allows");
+    expect(steps(over.report, "script").map((s) => s.outcome)).toEqual(["failed"]);
+    expect((await doc()).script).toBeNull();
+    expect((await doc()).storyboard).toBeNull();
+
+    await writeDirector(scriptOfWords(225, 15));
+    for (let tries = 0; tries < 2; tries++) if ((await pass()).run.state === "idle") break;
+    const d = await doc();
+    expect(d.script!.sections).toHaveLength(4);
+    const total = d.storyboard!.scenes.reduce((sum, s) => sum + s.durationTargetMs.max, 0);
+    expect(total).toBeLessThanOrEqual(90_000);
+    const compiled = await service.preview(d);
+    expect(compiled.ok).toBe(true);
+    if (compiled.ok) expect((compiled.plan.durationFrames * 1000) / d.format.fps).toBeLessThanOrEqual(90_000);
+  });
+});
+
+describe("a held line in the captions", () => {
+  /** The first pass, then the person's edit of the cited line (it keeps its claim link) and a corrected claim the verifier contradicts. */
+  async function holdTheCitedLine() {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const cited = lines(d).find((l) => l.claimIds.length > 0)!;
+    await personChange([{ op: "editScriptLine", lineId: cited.id, text: "My own words about the morning light study." }]);
+    await pass();
+    await writeVerifier({ verdict: "contradicted", reason: "The source says the opposite." });
+    await personChange([corrected(claimByText(await doc(), "People who saw"), "People who saw morning light fell asleep later that night.")]);
+    return { cited, scene: sceneOf(d, cited.id) };
+  }
+
+  it("leaves the line in the script but out of the scene's captions, the SRT and the WebVTT, keeps the scene's other lines, and brings it back when released", { timeout: 90_000 }, async () => {
+    const { cited, scene } = await holdTheCitedLine();
+    const { report } = await pass();
+    const held = await doc();
+    // Still in the script, held, and named with what to do in the Studio.
+    expect(lines(held).find((l) => l.id === cited.id)!.text).toBe("My own words about the morning light study.");
+    expect(report.findings.find((f) => f.code === "lines_held_from_narration")).toMatchObject({ severity: "material", message: expect.stringContaining("left out of the captions") });
+    expect(report.findings.find((f) => f.code === "lines_held_from_narration")!.message).toContain("rewrite it in the Outline");
+
+    const other = scene.scriptLineIds.filter((id) => id !== cited.id).map((id) => lines(held).find((l) => l.id === id)!.text);
+    expect(other.length).toBeGreaterThan(0);
+    const cues = cuesOf(held, scene.id)!;
+    expect(cues).not.toContain("My own words");
+    for (const text of other) expect(cues).toContain(text);
+
+    const compiled = await service.preview(held);
+    expect(compiled.ok).toBe(true);
+    if (!compiled.ok) return;
+    const { plan } = compiled;
+    const srt = toSrt(plan.captions, plan.canvas.fps);
+    const vtt = toVtt(plan.captions, plan.canvas.fps);
+    expect(plan.captions.map((c) => c.text).join(" ")).not.toContain("My own words");
+    for (const sidecar of [srt, vtt]) {
+      expect(sidecar).not.toContain("My own words");
+      for (const text of other) expect(sidecar).toContain(text);
+    }
+
+    // Rewriting the line in the Outline makes it the person's own words, which cite nothing: released.
+    await personChange([{ op: "editScriptLine", lineId: cited.id, text: "My own rewrite of that line.", claimIds: [] }]);
+    const released = await pass();
+    expect(released.report.findings.find((f) => f.code === "lines_held_from_narration")).toBeUndefined();
+    const after = await doc();
+    expect(cuesOf(after, scene.id)).toContain("My own rewrite of that line.");
+    const again = await service.preview(after);
+    if (again.ok) expect(toSrt(again.plan.captions, again.plan.canvas.fps)).toContain("My own rewrite of that line.");
+  });
+
+  it("gives a scene whose every line is held a title card and no caption, without blocking it", { timeout: 90_000 }, async () => {
+    // The last section's only line cites the first claim, and the person has made it their own words that still cite it.
+    const script = structuredClone(SCRIPT) as { chapters: { sections: { lines: { text: string; claims: string[] }[] }[] }[] };
+    script.chapters[1].sections[1].lines[0].claims = ["C1"];
+    await writeDirector(script);
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const last = d.script!.sections.at(-1)!.lines[0];
+    expect(last.claimIds).toHaveLength(1);
+    const scene = sceneOf(d, last.id);
+    expect(scene.scriptLineIds).toEqual([last.id]);
+    expect(cuesOf(d, scene.id)).not.toBeNull();
+    await personChange([{ op: "editScriptLine", lineId: last.id, text: "My own closing words about the study." }]);
+    await pass();
+    await writeVerifier({ verdict: "contradicted", reason: "The source says the opposite." });
+    await personChange([corrected(claimByText(await doc(), "People who saw"), "People who saw morning light fell asleep later that night.")]);
+
+    const { report, run } = await pass();
+    const held = await doc();
+    expect(run.state).toBe("idle");
+    expect(report.findings.filter((f) => f.code === "caption_too_long")).toEqual([]);
+    const realized = held.storyboard!.scenes.find((s) => s.id === scene.id)!;
+    expect(realized.status).toBe("realized");
+    // The caption clip made before is gone, so the held words are shown nowhere.
+    expect(cuesOf(held, scene.id)).toBeNull();
+    expect(ownedClips(held, scene.id).map((o) => o.clip.id).sort()).toEqual([`${scene.id}-bg`, `${scene.id}-title`]);
+    const compiled = await service.preview(held);
+    expect(compiled.ok).toBe(true);
+    if (compiled.ok) expect(toSrt(compiled.plan.captions, compiled.plan.canvas.fps)).not.toContain("My own closing words");
+  });
+
+  it("names a scene the person decided in the finding, since its captions made so far are left as they are", { timeout: 90_000 }, async () => {
+    const { cited, scene } = await holdTheCitedLine();
+    await personChange([{ op: "setSceneStatus", sceneId: scene.id, status: "final" }]);
+    const { report } = await pass();
+    const finding = report.findings.find((f) => f.code === "lines_held_from_narration")!;
+    expect(finding.message).toContain("in a scene you decided");
+    expect(cuesOf(await doc(), scene.id)).toContain("My own words");
+    expect(lines(await doc()).find((l) => l.id === cited.id)!.claimIds).toHaveLength(1);
+  });
+});
+
+describe("a claim whose verdict changes while its content does not", () => {
+  /** Makes the ledger remember the verdict as one made under an earlier verifier prompt, so the next pass judges the claim again. */
+  async function judgeAgain(claimText: string) {
+    const d = await doc();
+    const claim = claimByText(d, claimText);
+    const record = (await ledger().listSteps()).find((r) => r.kind === "verify-claim" && r.unit === claim.id)!;
+    const earlier = fingerprint({ kind: "verify-claim", unit: claim.id, inputs: { basis: claimBasis(d, claim), prompt: VERIFY_PROMPT_VERSION - 1, rubric: VERIFY_RUBRIC_VERSION } });
+    await rm(path.join(ledger().dir, "steps", `${record.fingerprint}.json`));
+    await ledger().writeStep({ ...record, fingerprint: earlier.fingerprint, inputs: earlier.inputs });
+  }
+
+  it("revises the generated line that cites it, so it drops the fact, and calls nothing more afterwards", { timeout: 90_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const cited = lines(d).find((l) => l.claimIds.length > 0)!;
+    await judgeAgain("People who saw");
+    await writeVerifier({ verdict: "unsupported", reason: "The passage is about something else." });
+    await writeReviser({ text: "Light in the morning is worth a try, whatever the research says.", claims: [] });
+    const before = (await roles()).length;
+
+    const { report, run } = await pass();
+    expect(run.state).toBe("idle");
+    expect((await roles()).slice(before)).toEqual(["verifier", "reviser"]);
+    const after = await doc();
+    expect(lines(after).find((l) => l.id === cited.id)).toMatchObject({ text: "Light in the morning is worth a try, whatever the research says.", claimIds: [] });
+    expect(report.findings.find((f) => f.code === "lines_held_from_narration")).toBeUndefined();
+    expect(steps(report, "revise-line").map((s) => [s.unit, s.outcome])).toEqual([[cited.id, "ran"]]);
+
+    const settled = (await roles()).length;
+    const next = await pass();
+    expect((await roles()).length).toBe(settled);
+    expect(next.report.committedChangeSets).toBe(0);
+  });
+
+  it("refuses a revision with the same words while a claim the line cited can no longer be narrated, as an unusable answer", { timeout: 90_000 }, async () => {
+    await ws.create();
+    await pass();
+    const cited = lines(await doc()).find((l) => l.claimIds.length > 0)!;
+    await judgeAgain("People who saw");
+    await writeVerifier({ verdict: "unsupported", reason: "The passage is about something else." });
+    await writeReviser({ text: cited.text, claims: [] });
+    const { run, report } = await pass();
+    expect(run.state).toBe("failed");
+    expect(run.reason).toContain("a line's revision was not usable");
+    expect(run.reason).toContain("the same words");
+    expect(steps(report, "revise-line").map((s) => s.outcome)).toEqual(["failed"]);
+    // Nothing was committed for it: the line still cites the claim.
+    expect(lines(await doc()).find((l) => l.id === cited.id)).toMatchObject({ text: cited.text, claimIds: [expect.any(String)] });
+  });
+
+  it("allows the same words when the claim was only corrected and can still be narrated", { timeout: 90_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const cited = lines(d).find((l) => l.claimIds.length > 0)!;
+    await writeReviser({ text: cited.text, claims: ["C1"] });
+    await personChange([corrected(claimByText(d, "People who saw"), "In a study of 40 adults, people who saw morning light fell asleep earlier that night.")]);
+    const { run } = await pass();
+    expect(run.state).toBe("idle");
+    expect(lines(await doc()).find((l) => l.id === cited.id)!.text).toBe(cited.text);
+  });
+});
+
+describe("a change under a line that is a person's own", () => {
+  const OWN = "My own words about the morning light study.";
+
+  it("is reported with what to do in the Studio, stays reported until the person edits the line, and is not reported again for the same claim content", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await pass();
+    const cited = lines(await doc()).find((l) => l.claimIds.length > 0)!;
+    // The person edits the line through the API, which keeps its claim link, and the pass looks at it.
+    await personChange([{ op: "editScriptLine", lineId: cited.id, text: OWN }]);
+    expect((await pass()).report.findings.filter((f) => f.code === "claim_changed_under_edited_line")).toEqual([]);
+
+    const noticed = (report: ReconcileReport) => report.findings.filter((f) => f.code === "claim_changed_under_edited_line");
+    await personChange([corrected(claimByText(await doc(), "People who saw"), "People who saw bright morning light fell asleep earlier that night.")]);
+    const first = await pass();
+    expect(noticed(first.report)).toEqual([expect.objectContaining({ severity: "material", message: expect.stringContaining("rewrite it in the Outline to settle this") })]);
+    // Nothing the person did settled it, so it stands on every pass.
+    expect(noticed((await pass()).report)).toHaveLength(1);
+
+    // They edit the line after the claim changed: settled for that claim content.
+    await personChange([{ op: "editScriptLine", lineId: cited.id, text: `${OWN} Now checked.` }]);
+    expect(noticed((await pass()).report)).toEqual([]);
+    expect(noticed((await pass()).report)).toEqual([]);
+    expect(lines(await doc()).find((l) => l.id === cited.id)!.text).toBe(`${OWN} Now checked.`);
+
+    // The claim changing again is a new reason to look.
+    await personChange([corrected(claimByText(await doc(), "People who saw"), "People who saw bright morning light fell asleep an hour earlier that night.")]);
+    expect(noticed((await pass()).report)).toHaveLength(1);
+  });
+
+  it("is reported for a line a person inserted, which nothing recorded, once its claim's content changes", { timeout: 90_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const claim = claimByText(d, "People who saw");
+    const section = d.script!.sections[0];
+    await personChange([{ op: "insertScriptLine", sectionId: section.id, afterLineId: null, line: { id: "line-mine", speaker: "narrator", text: "My own line about morning light.", claimIds: [claim.id], estimatedMs: 2000 } }]);
+    expect((await pass()).report.findings.filter((f) => f.code === "claim_changed_under_edited_line")).toEqual([]);
+
+    await personChange([corrected(claim, "People who saw bright morning light fell asleep earlier that night.")]);
+    const { report } = await pass();
+    expect(report.findings.filter((f) => f.code === "claim_changed_under_edited_line")).toEqual([expect.objectContaining({ message: expect.stringContaining("My own line about morning light.") })]);
+    expect(lines(await doc()).find((l) => l.id === "line-mine")!.text).toBe("My own line about morning light.");
+  });
+
+  it("is reported, rather than passed over in silence, when the ledger that said which lines were written is lost", { timeout: 90_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const cited = lines(d).find((l) => l.claimIds.length > 0)!;
+    for (const record of await ledger().listSteps()) if (record.kind === "script" || record.kind === "revise-line" || record.kind === "line-seen") await rm(path.join(ledger().dir, "steps", `${record.fingerprint}.json`));
+    // Each line is looked at once, as it is, and a claim changing after that is reported.
+    expect((await pass()).report.findings.filter((f) => f.code === "claim_changed_under_edited_line")).toEqual([]);
+    await personChange([corrected(claimByText(d, "People who saw"), "People who saw bright morning light fell asleep earlier that night.")]);
+    const { report } = await pass();
+    expect(report.findings.filter((f) => f.code === "claim_changed_under_edited_line")).toHaveLength(1);
+    expect(lines(await doc()).find((l) => l.id === cited.id)!.text).toBe(cited.text);
+  });
+
+  it("is not reported for a line the person's rewrite in the Outline made their own words, which cite no claim", { timeout: 90_000 }, async () => {
+    await ws.create();
+    await pass();
+    const cited = lines(await doc()).find((l) => l.claimIds.length > 0)!;
+    await personChange([{ op: "editScriptLine", lineId: cited.id, text: OWN, claimIds: [] }]);
+    await personChange([corrected(claimByText(await doc(), "People who saw"), "People who saw bright morning light fell asleep earlier that night.")]);
+    const { report } = await pass();
+    expect(report.findings.filter((f) => f.code.startsWith("claim_changed") || f.code === "lines_held_from_narration")).toEqual([]);
+    expect(lines(await doc()).find((l) => l.id === cited.id)).toMatchObject({ text: OWN, claimIds: [] });
+  });
+});
+
+describe("a long line in a finding", () => {
+  it("is quoted as far as 80 characters and marked where it is cut, in both findings that name a line", { timeout: 90_000 }, async () => {
+    await ws.create();
+    await pass();
+    const cited = lines(await doc()).find((l) => l.claimIds.length > 0)!;
+    const long = "abcdefghij".repeat(15);
+    await personChange([{ op: "editScriptLine", lineId: cited.id, text: long }]);
+    await pass();
+    await writeVerifier({ verdict: "contradicted", reason: "The source says the opposite." });
+    await personChange([corrected(claimByText(await doc(), "People who saw"), "People who saw morning light fell asleep later that night.")]);
+    const { report } = await pass();
+    const quoted = `"${long.slice(0, 80)}\u2026"`;
+    expect(report.findings.find((f) => f.code === "claim_changed_under_edited_line")!.message).toContain(quoted);
+    expect(report.findings.find((f) => f.code === "lines_held_from_narration")!.message).toContain(quoted);
+  });
+});
+
+describe("a scene the person decided", () => {
+  it.each(["final", "changes_requested"] as const)("is never revised when a claim under one of its lines changes, whatever its status: %s", { timeout: 90_000 }, async (status) => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const cited = lines(d).find((l) => l.claimIds.length > 0)!;
+    const scene = sceneOf(d, cited.id);
+    await personChange([{ op: "setSceneStatus", sceneId: scene.id, status }]);
+    await personChange([corrected(claimByText(await doc(), "People who saw"), "People who saw bright morning light fell asleep earlier that night.")]);
+    const before = (await roles()).length;
+    const { report } = await pass();
+    expect((await roles()).slice(before)).toEqual(["verifier"]);
+    expect(lines(await doc()).find((l) => l.id === cited.id)!.text).toBe(cited.text);
+    const finding = report.findings.find((f) => f.code === "claim_changed_in_held_scene")!;
+    expect(finding).toMatchObject({ severity: "material", sceneId: scene.id });
+    expect(finding.message).toContain("rewrite the line in the Outline");
+  });
+});
+
+describe("a restore of a line automatic production wrote", () => {
+  it("is not reported as a line the person edited: the line is the one written, so its claims are checked again", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const cited = lines(d).find((l) => l.claimIds.length > 0)!;
+    await personChange([corrected(claimByText(d, "People who saw"), "In one study of 40 adults, people who saw morning light fell asleep earlier that night.")]);
+    await pass();
+    expect(lines(await doc()).find((l) => l.id === cited.id)!.text).toBe(REVISION.text);
+
+    // The person undoes the pass's changes until the original line is back, then presses Continue.
+    for (let n = 1; n <= 12 && lines(await doc()).find((l) => l.id === cited.id)!.text !== cited.text; n++) expect((await ws.store.undo(ID, { changeSetId: `u${n}`, at: AT })).status).toBe("applied");
+    expect(lines(await doc()).find((l) => l.id === cited.id)!.text).toBe(cited.text);
+    expect((await pass()).run.state).toBe("paused_for_history");
+    const loaded = await ws.store.load(ID);
+    if (loaded.status !== "ok") throw new Error(loaded.status);
+    await ledger().updateRun((r) => ({ ...r!, continuedAtGeneration: loaded.state.generation, historyHold: null }));
+
+    const before = (await roles()).length;
+    const { report, run } = await pass();
+    expect(run.state).toBe("idle");
+    // The pass reached the line step: it revised the restored line from the revision it made before, with no new call.
+    expect(steps(report, "revise-line").map((s) => [s.unit, s.outcome])).toEqual([[cited.id, "ran"]]);
+    expect(report.findings.filter((f) => f.code === "claim_changed_under_edited_line")).toEqual([]);
+    expect((await roles()).slice(before)).not.toContain("reviser");
+    expect(lines(await doc()).find((l) => l.id === cited.id)!.text).toBe(REVISION.text);
+  });
+});
+
+describe("what a run left behind while it wrote or revised lines", () => {
+  /** Fails the first write of a `succeeded` record of this kind, as a crash between the commit and that write would. */
+  function crashOnSucceeded(kind: "script" | "revise-line") {
+    const write = Ledger.prototype.writeStep;
+    let crashed = false;
+    return vi.spyOn(Ledger.prototype, "writeStep").mockImplementation(async function (this: Ledger, record) {
+      if (!crashed && record.kind === kind && record.status === "succeeded") {
+        crashed = true;
+        throw new Error("the server stopped");
+      }
+      return write.call(this, record);
+    });
+  }
+
+  it("keeps what the script wrote for each line, so a claim corrected after a crash between its commit and its record still revises the line", { timeout: 120_000 }, async () => {
+    await ws.create();
+    const crash = crashOnSucceeded("script");
+    expect((await pass()).run.state).toBe("failed");
+    crash.mockRestore();
+    expect((await doc()).script).not.toBeNull();
+    expect((await ledger().listSteps()).find((r) => r.kind === "script")).toMatchObject({ status: "committing" });
+
+    // The next pass settles the record: with the lines it wrote, not with none.
+    expect((await pass()).run.state).toBe("idle");
+    const record = (await ledger().listSteps()).find((r) => r.kind === "script")!;
+    expect(record.status).toBe("succeeded");
+    expect(Object.keys(record.outputs).filter((k) => k.startsWith("line:"))).toHaveLength(lines(await doc()).length);
+
+    const d = await doc();
+    const cited = lines(d).find((l) => l.claimIds.length > 0)!;
+    await personChange([corrected(claimByText(d, "People who saw"), "In one study of 40 adults, people who saw morning light fell asleep earlier that night.")]);
+    const before = (await roles()).length;
+    const { report } = await pass();
+    expect((await roles()).slice(before)).toEqual(["verifier", "reviser"]);
+    expect(lines(await doc()).find((l) => l.id === cited.id)!.text).toBe(REVISION.text);
+    expect(steps(report, "revise-line").map((s) => s.outcome)).toEqual(["ran"]);
+  });
+
+  it("does the same for a revision's record, so the next corrected claim revises the line again", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const cited = lines(d).find((l) => l.claimIds.length > 0)!;
+    const claimId = cited.claimIds[0];
+    await personChange([corrected(claimByText(d, "People who saw"), "In one study of 40 adults, people who saw morning light fell asleep earlier that night.")]);
+    const crash = crashOnSucceeded("revise-line");
+    expect((await pass()).run.state).toBe("failed");
+    crash.mockRestore();
+    expect(lines(await doc()).find((l) => l.id === cited.id)!.text).toBe(REVISION.text);
+
+    expect((await pass()).run.state).toBe("idle");
+    await writeReviser({ text: "Another study found much the same, a little later in the evening.", claims: ["C1"] });
+    await personChange([corrected((await doc()).research!.claims.find((c) => c.id === claimId)!, "In a second study, people who saw morning light fell asleep earlier.")]);
+    const { report } = await pass();
+    expect(lines(await doc()).find((l) => l.id === cited.id)!.text).toBe("Another study found much the same, a little later in the evening.");
+    expect(steps(report, "revise-line").map((s) => s.outcome)).toEqual(["ran"]);
+  });
+
+  it("records what the script proposed, not what a reload shows after a person edited a line in between, so that line stays theirs", { timeout: 120_000 }, async () => {
+    await ws.create();
+    // The person edits a cited line after the script's commit and before the pass reloads.
+    let scriptRun: string | null = null;
+    const apply = service.apply.bind(service);
+    vi.spyOn(service, "apply").mockImplementation(async (id, request) => {
+      if (request.ops.some((op) => op.op === "initScript")) scriptRun = request.runId;
+      return apply(id, request);
+    });
+    const kept = service.keepRun.bind(service);
+    let editedLine: string | null = null;
+    vi.spyOn(service, "keepRun").mockImplementation(async (id, runId, ...rest) => {
+      const result = await kept(id, runId, ...rest);
+      if (runId === scriptRun && editedLine === null) {
+        const cited = lines(await doc()).find((l) => l.claimIds.length > 0)!;
+        editedLine = cited.id;
+        await personChange([{ op: "editScriptLine", lineId: cited.id, text: "My own words, written right after the script." }]);
+      }
+      return result;
+    });
+    await pass();
+    vi.restoreAllMocks();
+    expect(editedLine).not.toBeNull();
+
+    // The line is the person's: a claim changing under it is reported and never rewrites it.
+    const before = (await roles()).length;
+    await personChange([corrected(claimByText(await doc(), "People who saw"), "In one study of 40 adults, people who saw morning light fell asleep earlier that night.")]);
+    const { report } = await pass();
+    expect((await roles()).slice(before)).toEqual(["verifier"]);
+    expect(report.findings.filter((f) => f.code === "claim_changed_under_edited_line")).toHaveLength(1);
+    expect(lines(await doc()).find((l) => l.id === editedLine)!.text).toBe("My own words, written right after the script.");
+  });
+});
+
+describe("a stored proposal that is not valid", () => {
+  it("stops the script with a next step, calls nothing and writes nothing, however often it is resumed", { timeout: 120_000 }, async () => {
+    await ws.create();
+    // The script's own commit fails once, as a crash would: its record is left committing with its proposal.
+    const apply = service.apply.bind(service);
+    vi.spyOn(service, "apply").mockImplementation(async (id, request) => {
+      if (request.ops.some((op) => op.op === "initScript")) throw new Error("the server stopped");
+      return apply(id, request);
+    });
+    expect((await pass()).run.state).toBe("failed");
+    vi.restoreAllMocks();
+    const record = (await ledger().listSteps()).find((r) => r.kind === "script")!;
+    expect(record.status).toBe("committing");
+
+    const holdsUnknownClaim = structuredClone(record.proposal) as { chapters: { sections: { lines: { claimIds: string[] }[] }[] }[] };
+    holdsUnknownClaim.chapters[0].sections[0].lines[0].claimIds = ["claim-not-here"];
+    const calls = (await roles()).length;
+    for (const proposal of [{ hooks: "none", chapters: [] }, { ...(record.proposal as object), chapters: [{ title: "Only one", sections: [] }] }, holdsUnknownClaim]) {
+      await ledger().writeStep({ ...record, proposal });
+      for (let i = 0; i < 2; i++) {
+        const { run } = await pass();
+        expect(run.state).toBe("failed");
+        expect(run.reason).toContain("the stored script is not valid, so Resume would stop here again");
+        expect(run.reason).toContain("start a new production");
+        expect((await roles()).length).toBe(calls);
+        expect((await doc()).script).toBeNull();
+      }
+    }
+  });
+
+  it("leaves a line as it is, with a finding that says to rewrite it in the Outline, when its stored revision is not valid, and never buys it again", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const cited = lines(d).find((l) => l.claimIds.length > 0)!;
+    await personChange([corrected(claimByText(d, "People who saw"), "In one study of 40 adults, people who saw morning light fell asleep earlier that night.")]);
+    const apply = service.apply.bind(service);
+    vi.spyOn(service, "apply").mockImplementation(async (id, request) => {
+      if (request.ops.some((op) => op.op === "editScriptLine")) throw new Error("the server stopped");
+      return apply(id, request);
+    });
+    expect((await pass()).run.state).toBe("failed");
+    vi.restoreAllMocks();
+    const record = (await ledger().listSteps()).find((r) => r.kind === "revise-line")!;
+    expect(record).toMatchObject({ status: "committing" });
+    await ledger().writeStep({ ...record, proposal: { text: "", claimIds: "none" } });
+
+    const calls = (await roles()).length;
+    for (let i = 0; i < 2; i++) {
+      const { report, run } = await pass();
+      expect(run.state).toBe("idle");
+      expect(report.findings.find((f) => f.code === "stored_revision_invalid")).toMatchObject({ severity: "material", message: expect.stringContaining("rewrite the line in the Outline") });
+      expect(steps(report, "revise-line").map((s) => s.outcome)).toEqual(["failed"]);
+      expect((await roles()).length).toBe(calls);
+      expect(lines(await doc()).find((l) => l.id === cited.id)!.text).toBe(cited.text);
+    }
+  });
+});
+
+describe("lines and the change sets that revise them", () => {
+  it("revises a corrected claim's line alone, in one change set scoped to that line and its scene, and leaves every other line, chapter and scene as it was", { timeout: 120_000 }, async () => {
+    await writeDirector(TWO_CITED);
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const [a, b] = lines(d).filter((l) => l.claimIds.length > 0);
+    await personChange([corrected(claimByText(d, "People who saw"), "In one study of 40 adults, people who saw morning light fell asleep earlier that night.")]);
+
+    const scopes: unknown[] = [];
+    const begun = service.beginRun.bind(service);
+    vi.spyOn(service, "beginRun").mockImplementation(async (id, runId, scope, generation) => {
+      scopes.push(scope);
+      return begun(id, runId, scope, generation);
+    });
+    const applied: unknown[][] = [];
+    const apply = service.apply.bind(service);
+    vi.spyOn(service, "apply").mockImplementation(async (id, request) => {
+      applied.push(request.ops.map((op) => op.op));
+      return apply(id, request);
+    });
+    await pass();
+    vi.restoreAllMocks();
+
+    const after = await doc();
+    const scene = sceneOf(d, a.id);
+    // One change set edits a line, and it is scoped to that line and the scene showing it, nothing more.
+    expect(applied.filter((ops) => ops.includes("editScriptLine"))).toEqual([["editScriptLine"]]);
+    expect(scopes).toContainEqual([{ kind: "script-line", lineId: a.id }, { kind: "scene", sceneId: scene.id }]);
+    // Every other line, the chapters and the other scenes are untouched.
+    expect(lines(after).find((l) => l.id === a.id)!.text).toBe(REVISION.text);
+    for (const line of lines(d).filter((l) => l.id !== a.id)) expect(lines(after).find((l) => l.id === line.id)).toEqual(line);
+    expect(after.script!.chapters).toEqual(d.script!.chapters);
+    expect(lines(after).find((l) => l.id === b.id)).toEqual(b);
+    for (const other of d.storyboard!.scenes.filter((s) => s.id !== scene.id)) expect(after.storyboard!.scenes.find((s) => s.id === other.id)).toEqual(other);
+  });
+
+  it("lists the ledger's steps once for all the lines of a pass, however many it revises", { timeout: 120_000 }, async () => {
+    await writeDirector(TWO_CITED);
+    await ws.create();
+    await pass();
+    const d = await doc();
+    await personChange([corrected(claimByText(d, "People who saw"), "In one study of 40 adults, people who saw morning light fell asleep earlier."), corrected(claimByText(d, "Evening screens"), "Evening screens delay melatonin in most adults.")]);
+    // Count the ledger listings made while the lines are looked at.
+    type Lines = { reviseLines: () => Promise<void> };
+    const lookAtLines = (Pass.prototype as unknown as Lines).reviseLines;
+    const list = Ledger.prototype.listSteps;
+    let inside = false;
+    let listed = 0;
+    vi.spyOn(Pass.prototype as unknown as Lines, "reviseLines").mockImplementation(async function (this: unknown) {
+      inside = true;
+      try {
+        return await lookAtLines.call(this);
+      } finally {
+        inside = false;
+      }
+    });
+    vi.spyOn(Ledger.prototype, "listSteps").mockImplementation(async function (this: Ledger) {
+      if (inside) listed += 1;
+      return list.call(this);
+    });
+    const { report } = await pass();
+    vi.restoreAllMocks();
+    expect(steps(report, "revise-line").map((s) => s.outcome)).toEqual(["ran", "ran"]);
+    expect(listed).toBe(1);
+  });
+});
+
+describe("a script that cites what it may not", () => {
+  it("is refused as a failed step with nothing of it committed, when a line cites a claim it was not given", { timeout: 60_000 }, async () => {
+    const script = structuredClone(SCRIPT) as { chapters: { sections: { lines: { text: string; claims: string[] }[] }[] }[] };
+    // C3 is the claim research kept as unsupported: it was never shown to the director.
+    script.chapters[1].sections[0].lines[0].claims = ["C3"];
+    await writeDirector(script);
+    await ws.create();
+    const { run, report } = await pass();
+    expect(run.state).toBe("failed");
+    expect(run.reason).toContain("the script was not usable");
+    expect(run.reason).toContain("which is not a claim it may cite");
+    expect(steps(report, "script").map((s) => s.outcome)).toEqual(["failed"]);
+    const d = await doc();
+    expect(d.script).toBeNull();
+    expect(d.storyboard).toBeNull();
+    expect(d.stage).not.toBe("storyboard");
+  });
+
+  it("holds a line that cites a claim whose verdict is partial, stale or missing, and never one that cites a person's own claim", async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const cited = lines(d).find((l) => l.claimIds.length > 0)!;
+    const claimId = cited.claimIds[0];
+    const variant = (change: (claim: Claim) => void) => {
+      const copy = structuredClone(d);
+      change(copy.research!.claims.find((c) => c.id === claimId)!);
+      return copy;
+    };
+    expect(lineNarratable(d, cited.claimIds)).toBe(true);
+    // Partial: the verdict is current but not supported.
+    expect(lineNarratable(variant((c) => (c.verification = { ...c.verification!, verdict: "partial" })), cited.claimIds)).toBe(false);
+    // Stale: the verdict describes other content than the claim holds now.
+    expect(lineNarratable(variant((c) => (c.text = `${c.text} (corrected)`)), cited.claimIds)).toBe(false);
+    // Missing: the claim has no verdict.
+    expect(lineNarratable(variant((c) => delete c.verification), cited.claimIds)).toBe(false);
+    // The person's own assertion is theirs and needs none.
+    expect(lineNarratable(variant((c) => { c.status = "user-asserted"; delete c.evidence; delete c.verification; }), cited.claimIds)).toBe(true);
+    // A claim that is not in the dossier at all is not narratable either.
+    expect(lineNarratable(d, ["claim-not-here"])).toBe(false);
+  });
 });
 
 describe("the script's plan content", () => {

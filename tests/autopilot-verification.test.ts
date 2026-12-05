@@ -395,7 +395,8 @@ function stubRuntime(options: { researcherCapUsd?: number; verifierCostUsd?: num
     route: (role: ModelRole) => routes[role],
     async call(call: ModelCall): Promise<ModelOutcome> {
       if (call.role === "researcher") return { status: "succeeded", output: options.research ?? FIVE, costUsd: 0.04, model: "stub" };
-      if (call.role === "director.script") return { status: "succeeded", output: SCRIPT, costUsd: 0.04, model: "stub" };
+      // The story director writes the script; the same role revises a line a corrected claim touches, with a line that states no fact.
+      if (call.role === "director.script") return { status: "succeeded", output: call.systemPrompt.includes("revising one line") ? { text: "A line that states no fact and can be said in one breath.", claims: [] } : SCRIPT, costUsd: 0.04, model: "stub" };
       if (call.role !== "verifier") return { status: "succeeded", output: OUTLINE, costUsd: 0.04, model: "stub" };
       seen.verifier += 1;
       const n = seen.verifier;
@@ -568,8 +569,14 @@ async function backPastTheBump(how: "undo" | "label") {
 
   const loaded = await ws.store.load(ID);
   if (loaded.status !== "ok") throw new Error(loaded.status);
-  const undone = how === "undo" ? await ws.store.undo(ID, { changeSetId: "u1", at: AT }) : await ws.store.restoreLabel(ID, "before-bump", { changeSetId: "r1", at: AT }, { expectedGeneration: loaded.state.generation });
-  expect(undone.status).toBe("applied");
+  if (how === "undo") {
+    // The pass made several undo steps: the verdicts, then the revision of the line that cited a claim no longer supported, then the scenes it changed. Undo back to before the verdicts.
+    for (let n = 1; n <= 10; n++) {
+      const now = await doc();
+      if (now.research!.claims.every((c) => currentVerification(now, c)?.verdict === "supported")) break;
+      expect((await ws.store.undo(ID, { changeSetId: `u${n}`, at: AT })).status).toBe("applied");
+    }
+  } else expect((await ws.store.restoreLabel(ID, "before-bump", { changeSetId: "r1", at: AT }, { expectedGeneration: loaded.state.generation })).status).toBe("applied");
   // The old version's verdicts are back, for the same content.
   const back = await doc();
   for (const claim of back.research!.claims) expect(currentVerification(back, claim)?.verdict).toBe("supported");
