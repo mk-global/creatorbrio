@@ -15,13 +15,19 @@
  * the latest pass held from narration (`held`, the ids its finding names) is
  * marked beside its field, in words and in the field's border, and the field
  * is described by the mark; one the person has already rewritten (it cites
- * nothing now) is not, whatever the last pass saw.
+ * nothing now) is not, whatever the last pass saw. The mark says what
+ * rewriting does to the scene's caption, by the same rule the compiler uses
+ * (`sceneCaptionSource`): an automatic caption follows the script, so it shows
+ * the rewritten line; a caption a person or an agent made or changed is left
+ * as it is, and the Inspector is where it is edited.
  */
 import { useRef, useState } from "react";
 
 import { CAPTION_LIMITS } from "@/lib/video/capabilities/captions";
+import { isCaptionsClip } from "@/lib/video/capabilities/catalog";
 import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
 import { SCRIPT_LIMITS } from "@/lib/video/autopilot/script-limits";
+import { sceneCaptionSource, type CaptionSource } from "@/lib/video/production/caption-source";
 
 import type { CommandOutcome } from "@/lib/video/studio/production-session";
 import { cn } from "@/lib/utils";
@@ -29,6 +35,13 @@ import type { Production, Scene } from "@/types/production";
 import { useWorkspace } from "./workspace";
 
 const NOTE_ID = "outline-lines-note";
+
+/** What rewriting a held line does to its scene's caption, by where the caption comes from. */
+const REWRITING: Record<CaptionSource, string> = {
+  script: "Rewrite it here to release it, and the scene's caption shows your words.",
+  own: "Rewriting it here releases it but does not change this scene's caption, which you or an agent edited: it shows its own words again once the line is released, and the Inspector is where to edit it.",
+  none: "Rewrite it here to release it.",
+};
 
 function sceneLines(production: Production, scene: Scene) {
   const lines = new Map((production.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
@@ -99,6 +112,8 @@ export function OutlinePanel({ held = [] }: { held?: readonly string[] }) {
       <ol className="mt-1.5 space-y-2">
         {scenes.map((scene, i) => {
           const lines = sceneLines(production, scene);
+          const anyHeld = lines.some((line) => line.claimIds.length > 0 && held.includes(line.id));
+          const source = anyHeld ? sceneCaptionSource(production, scene, isCaptionsClip) : "none";
           return (
             <li key={scene.id} className="grid grid-cols-[1.25rem_minmax(0,1fr)] gap-x-1.5 gap-y-1">
               <span className="pt-1.5 text-right text-xs text-muted-foreground tabular-nums">{i + 1}</span>
@@ -129,7 +144,7 @@ export function OutlinePanel({ held = [] }: { held?: readonly string[] }) {
                     />
                     {isHeld ? (
                       <p id={heldId} className="col-start-2 text-[11px] text-destructive">
-                        <span className="font-medium">Held from narration.</span> It cites a claim not assessed as supported, so previews and renders leave it out. Rewrite it here to release it.
+                        <span className="font-medium">Held from narration.</span> It cites a claim not assessed as supported, so previews and renders leave it out. {REWRITING[source]}
                       </p>
                     ) : null}
                   </div>

@@ -250,6 +250,27 @@ describe("autopilot transitions and the automatic-advance record", () => {
     expect(realizationDigest(moved, "scene-h2")).toBe(realizationDigest(edited, "scene-h2"));
   });
 
+  it("keeps the author of a clip when automatic production moves it, and keeps its own stamp current on what it made", () => {
+    const doc = serviceProduction();
+    const edited = applied(applyChangeSet(doc, person(doc, [{ op: "setGraphicParams", clipId: "hx-diagram", params: { style: "bold" } }])));
+    const clip = (d: Production, id: string) => (d.timeline.tracks.flatMap((t) => t.clips as Clip[]).find((c) => c.id === id) as Clip).provenance;
+    expect(clip(edited, "hx-diagram").by).toBe("user");
+    const first = applied(applyChangeSet(edited, svc(edited, [serviceCard(edited), { op: "setSceneRealization", sceneId: "scene-h1", realization: { clipIds: ["svc-card"] } }]), scopedTo("scene-h1")));
+    expect(clip(first, "svc-card")).toEqual({ by: "system", changeSetId: "cs-system" });
+    // The service moves a later scene as a whole, and one of its own clips.
+    const ripple = first.timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter((c) => c.start >= 60).map((c) => ({ op: "moveClip", clipId: c.id, start: c.start + 30 })));
+    const moved = applied(applyChangeSet(first, cs(first, [...ripple, { op: "moveClip", clipId: "svc-card", start: 10 }], "system", { id: "cs-system-2" }), scopedTo("scene-h1")));
+    expect((moved.timeline.tracks.flatMap((t) => t.clips as Clip[]).find((c) => c.id === "hx-diagram") as Clip).start).toBeGreaterThan(60);
+    // The person's clip is still the person's, with the stamp it had.
+    expect(clip(moved, "hx-diagram")).toEqual(clip(first, "hx-diagram"));
+    expect(clip(moved, "hx-diagram").by).toBe("user");
+    // What the service made is still its own, stamped by the move.
+    expect(clip(moved, "svc-card")).toEqual({ by: "system", changeSetId: "cs-system-2" });
+    // A person's move makes the clip theirs.
+    const nudged = applied(applyChangeSet(moved, cs(moved, [{ op: "moveClip", clipId: "svc-card", start: 12 }], "user", { id: "cs-user-move" })));
+    expect(clip(nudged, "svc-card")).toEqual({ by: "user", changeSetId: "cs-user-move" });
+  });
+
   it("moves the stage only forward, and never to delivery or archive", () => {
     const doc = applied(applyChangeSet(hybridProduction(), person(hybridProduction(), [{ op: "setStage", stage: "storyboard" }])));
     const to = (stage: string) => applyChangeSet(doc, svc(doc, [{ op: "setStage", stage, advance: ADVANCE }]), RUN);

@@ -44,3 +44,8 @@ export const DEFAULT_CATALOG: CapabilityCatalog = createCatalog([
   LOWER_THIRD,
   TITLE_CARD,
 ]);
+
+/** Whether a graphics clip's capability is one of the catalog's captions capabilities, as the compiler decides it (#345). */
+export function isCaptionsClip(clip: { capability: { id: string; version: string } }, catalog: CapabilityCatalog = DEFAULT_CATALOG): boolean {
+  return catalog.get(clip.capability.id, clip.capability.version)?.kind === "captions";
+}

@@ -6,7 +6,8 @@
  * from holding or revising a line the person wrote. A note says so, tied to
  * the lines it concerns. The panel is rendered to HTML as the server renders
  * it, and its fields' commit handlers are called as a field calls them, with
- * the workspace given by a stand-in.
+ * the workspace given by a stand-in. The mark beside a held line says what
+ * rewriting it does to the scene's caption, by whose words the caption holds.
  */
 import { isValidElement, createElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -68,7 +69,18 @@ function narrated(): Production {
       ],
     },
     storyboard: { scenes: [{ id: "scene-1", title: "Why evenings matter", scriptLineIds: ["line-1", "line-2"] }] },
+    timeline: { tracks: [{ id: "t-captions", clips: [captionClip("system")] }] },
   } as unknown as Production;
+}
+
+/** The scene's captions clip, stamped by whoever last made or changed it. */
+function captionClip(by: "system" | "user" | "agent", id = "scene-1-cap") {
+  return { kind: "graphics", id, sceneId: "scene-1", start: 0, duration: 90, capability: { id: "captions.timed", version: "1.0.0", params: {} }, layer: "front", provenance: { by, changeSetId: "cs-1" } };
+}
+
+/** The production with the scene's clips as given. */
+function withClips(clips: unknown[]): Production {
+  return { ...(narrated() as unknown as object), timeline: { tracks: [{ id: "t-captions", clips }] } } as unknown as Production;
 }
 
 beforeEach(() => {
@@ -95,7 +107,7 @@ describe("rewriting a line in the Outline", () => {
   });
 
   it("edits the caption of a script that was not written automatically as before, with no note", async () => {
-    workspace.production = { script: { sections: [{ id: "sec-1", role: "point", lines: [{ id: "line-1", speaker: "narrator", text: "Move the last cup before noon.", claimIds: [] }] }] }, storyboard: { scenes: [{ id: "scene-1", title: "Earlier coffee", scriptLineIds: ["line-1"] }] } };
+    workspace.production = { script: { sections: [{ id: "sec-1", role: "point", lines: [{ id: "line-1", speaker: "narrator", text: "Move the last cup before noon.", claimIds: [] }] }] }, storyboard: { scenes: [{ id: "scene-1", title: "Earlier coffee", scriptLineIds: ["line-1"] }] }, timeline: { tracks: [] } };
     expect(renderToStaticMarkup(createElement(OutlinePanel, {}))).not.toContain("outline-lines-note");
     await field(OutlinePanel({}), "Scene 1 caption")!.props.onCommit("Coffee before noon.");
     expect(workspace.applied).toEqual([{ label: "Caption of scene 1", ops: [{ op: "editScriptLine", lineId: "line-1", text: "Coffee before noon." }] }]);
@@ -138,7 +150,7 @@ describe("a line held from narration, in the Outline", () => {
     // line-2 cites nothing (it is the person's own words), so whatever the last pass saw, it is not held now.
     expect([...markup.matchAll(/id="(outline-held-[^"]*)"/g)].map((m) => m[1])).toEqual(["outline-held-line-1"]);
     expect(markup).toContain("Held from narration.");
-    expect(markup).toContain("Rewrite it here to release it.");
+    expect(markup).toContain("Rewrite it here to release it");
     const described = [...markup.matchAll(/<input aria-label="([^"]*)"[^>]*aria-describedby="([^"]*)"/g)].map((m) => [m[1], m[2]]);
     expect(described).toEqual([["Scene 1 line 1", "outline-lines-note outline-held-line-1"]]);
   });
@@ -164,5 +176,60 @@ describe("a line held from narration, in the Outline", () => {
     const input = /<input aria-label="Scene 1 line 1" class="([^"]*)"/.exec(markup) ?? /<input[^>]*aria-label="Scene 1 line 1"[^>]*class="([^"]*)"/.exec(markup);
     expect(input![1]).toContain("border-destructive");
     expect(`${note} ${input![1]}`).not.toMatch(/#[0-9a-f]{3,6}|rgb/i);
+  });
+});
+
+describe("what the mark says rewriting a held line does to the scene's caption", () => {
+  /** The words of the mark beside a held line, as a reader gets them (tags dropped, apostrophes restored). */
+  const mark = (production: Production) => {
+    workspace.production = production;
+    const html = renderToStaticMarkup(createElement(OutlinePanel, { held: ["line-1"] }));
+    return /<p id="outline-held-line-1"[^>]*>([\s\S]*?)<\/p>/.exec(html)![1].replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'");
+  };
+  const WARNING = "does not change this scene's caption";
+
+  it("says the caption shows the rewritten words when automatic production made it, and does not send the person to the Inspector", () => {
+    const words = mark(narrated());
+    expect(words).toContain("Rewrite it here to release it, and the scene's caption shows your words.");
+    expect(words).not.toContain(WARNING);
+    expect(words).not.toContain("Inspector");
+  });
+
+  it.each(["user", "agent"] as const)("warns, before anything is rewritten, that a caption %s changed is left as it is, and points to the Inspector", (by) => {
+    const words = mark(withClips([captionClip(by)]));
+    expect(words).toContain("Held from narration.");
+    expect(words).toContain(`Rewriting it here releases it but ${WARNING}`);
+    expect(words).toContain("it shows its own words again once the line is released");
+    expect(words).toContain("the Inspector is where to edit it");
+    expect(words).not.toContain("shows your words");
+  });
+
+  it("warns when any one of the scene's captions clips is not automatic", () => {
+    const words = mark(withClips([captionClip("system", "a"), captionClip("user", "b")]));
+    expect(words).toContain(WARNING);
+  });
+
+  it("makes no promise about a caption when the scene has none, and does not send the person to the Inspector", () => {
+    const words = mark(withClips([]));
+    expect(words).toContain("Rewrite it here to release it.");
+    expect(words).not.toContain("shows your words");
+    expect(words).not.toContain(WARNING);
+    expect(words).not.toContain("Inspector");
+  });
+
+  it("ignores a clip that is not captions, whoever last changed it", () => {
+    const title = { ...captionClip("user", "scene-1-title"), capability: { id: "graphics.title-card", version: "1.0.0", params: {} } };
+    const words = mark(withClips([captionClip("system"), title]));
+    expect(words).toContain("the scene's caption shows your words");
+    expect(words).not.toContain(WARNING);
+  });
+
+  it("uses the app's colour tokens in every variant, and states the difference in words rather than colour", () => {
+    for (const production of [narrated(), withClips([captionClip("user")]), withClips([])]) {
+      workspace.production = production;
+      const markup = renderToStaticMarkup(createElement(OutlinePanel, { held: ["line-1"] }));
+      expect(/<p id="outline-held-line-1" class="([^"]*)"/.exec(markup)![1]).toBe("col-start-2 text-[11px] text-destructive");
+      expect(markup).toMatch(/aria-describedby="outline-lines-note outline-held-line-1"/);
+    }
   });
 });

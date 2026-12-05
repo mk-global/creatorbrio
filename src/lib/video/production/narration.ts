@@ -9,8 +9,11 @@
  * releasing it brings it back. Pure, and reading only the production, so it
  * holds whether or not a run is going.
  */
-import type { Production, Scene } from "@/types/production";
+import type { Clip, Production, Scene } from "@/types/production";
+import { isAutomaticCaption } from "./caption-source";
 import { lineNarratable, narratableClaimIds } from "./claims";
+
+export { isAutomaticCaption, sceneCaptionSource, type CaptionSource } from "./caption-source";
 
 /** A scene's script lines as its caption uses them: those it may show, and how many are held. */
 export function sceneLines(doc: Production, scene: Scene, ok: ReadonlySet<string> = narratableClaimIds(doc)): { shown: string[]; held: number } {
@@ -32,19 +35,26 @@ export function sceneCaption(doc: Production, scene: Scene): string {
 }
 
 /**
- * The caption of every scene that has a held line, by scene id: what its
- * lines that may be narrated say, empty when none may. A scene with no held
- * line is not in the map. The compiler shows these in place of the caption
- * clips such a scene holds, so a held line is in no preview, render or export
- * even where nothing has realized the scene again since its claim changed.
+ * What the compiler shows in a captions clip in place of the words it holds,
+ * or undefined when it shows them as stored: the one rule for it, which the
+ * Outline's mark (through `sceneCaptionSource`) follows too.
+ *
+ * - An automatic caption (`isAutomaticCaption`) always shows what its scene's
+ *   lines that may be narrated say now, empty when none may, whatever run
+ *   state the production is in: a line rewritten, deleted, held or released is
+ *   shown as the script says without any pass realizing the scene again.
+ * - Any other captions clip (a person's or an agent's words, or one a person
+ *   moved, trimmed or edited) shows as stored, except that while its scene has
+ *   a held line it shows what the scene's lines that may be narrated say too,
+ *   so a held line is never in the picture or the sidecars.
+ *
+ * An untouched automatic caption holds exactly the cues this text gives, so
+ * showing it changes nothing; the compiler leaves such a clip as stored.
  */
-export function heldCaptions(doc: Production): Map<string, string> {
-  const out = new Map<string, string>();
-  if (!doc.script) return out;
-  const ok = narratableClaimIds(doc);
-  for (const scene of doc.storyboard?.scenes ?? []) {
-    const { shown, held } = sceneLines(doc, scene, ok);
-    if (held > 0) out.set(scene.id, shown.join(" "));
-  }
-  return out;
+export function captionOverride(doc: Production, clip: Clip, ok: ReadonlySet<string> = narratableClaimIds(doc)): string | undefined {
+  if (clip.kind !== "graphics" || clip.sceneId === undefined || !doc.script) return undefined;
+  const scene = doc.storyboard?.scenes.find((s) => s.id === clip.sceneId);
+  if (!scene) return undefined;
+  const { shown, held } = sceneLines(doc, scene, ok);
+  return isAutomaticCaption(doc, clip) || held > 0 ? shown.join(" ") : undefined;
 }

@@ -37,7 +37,8 @@ import { searchQuery, type SearchOutcome, type SearchProvider } from "@/lib/rese
 import { textHash } from "@/lib/research/synthesis";
 import { findSourceLinks, retrieveLinks, withoutSourceLinks, type SourceOutcome } from "@/lib/source-retrieval";
 import { claimBasis, currentVerification, lineNarratable, narratableClaimIds, needsVerification } from "@/lib/video/production/claims";
-import { sceneCaption } from "@/lib/video/production/narration";
+import { isCaptionsClip } from "@/lib/video/capabilities/catalog";
+import { sceneCaption, sceneCaptionSource } from "@/lib/video/production/narration";
 import { estimateMs, isLineRevision, isScriptProposal, lineDigest, narratableClaims, NARRATION_WPM, parseScript, proposedLines, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, scriptInput, scriptOps, wordRange } from "./script";
 import { judgeLine, lineMemories, linksDigest, memoryOutputs, type LineMemory } from "./line-memory";
 import { parseRevision, REVISE_PROMPT_VERSION, REVISE_SCHEMA, REVISE_SYSTEM_PROMPT, reviseInput } from "./revise";
@@ -1069,18 +1070,20 @@ export class Pass {
    * Outline). A held line stays in the script and is left out of the captions,
    * which until narration exists are what is narrated. The scene captions are
    * realized without it; the compiler leaves it out of every preview, render
-   * and export besides, so the gate holds before any pass has run. A scene the
-   * person decided is never re-realized: its caption keeps the words it was
-   * made with, and the finding says what changes that.
+   * and export besides, so the gate holds before any pass has run. A scene
+   * the person decided is never re-realized, but an automatic caption in it
+   * follows the script all the same (`captionOverride`). A caption a person
+   * or an agent made or changed is theirs: it shows its own words, once its
+   * scene has no held line, whatever a line says, and the finding says so.
    */
   private holdUnnarratableLines(): void {
     const ok = this.narratableIds();
     const held = this.scriptLines().filter((l) => !lineNarratable(this.doc, l.claimIds, ok));
     if (held.length === 0) return;
     const scenes = this.doc.storyboard?.scenes ?? [];
-    const decided = held.filter((l) => {
+    const own = held.filter((l) => {
       const scene = scenes.find((s) => s.scriptLineIds.includes(l.id));
-      return scene !== undefined && heldBy(this.doc, scene) !== null;
+      return scene !== undefined && sceneCaptionSource(this.doc, scene, isCaptionsClip) === "own";
     }).length;
     const one = held.length === 1;
     const quoted = held.slice(0, HELD_LINES_NAMED).map((l) => `"${excerpt(l.text)}"`);
@@ -1090,7 +1093,7 @@ export class Pass {
       code: "lines_held_from_narration",
       severity: "material",
       lineIds: held.map((l) => l.id),
-      message: `${held.length} line${one ? " cites" : "s cite"} a claim not assessed as supported, so ${one ? "it is" : "they are"} held from narration and left out of the captions, previews and renders: ${quoted.join(", ")}${more > 0 ? ` and ${more} more` : ""}; rewrite ${one ? "it" : "each"} in the Outline to release ${them}${decided > 0 ? `. ${decided} ${decided === 1 ? "is" : "are"} in a scene you decided or edited by hand, which keeps the caption it was made with: rewriting ${decided === 1 ? "that line" : "those lines"} in the Outline does not change that caption, and its words come back once the line is released, so edit the caption in the Inspector, or reopen the scene through the Production API so automatic production makes it again (a locked, rejected or hand-edited scene cannot be reopened)` : ""}`,
+      message: `${held.length} line${one ? " cites" : "s cite"} a claim not assessed as supported, so ${one ? "it is" : "they are"} held from narration and left out of the captions, previews and renders: ${quoted.join(", ")}${more > 0 ? ` and ${more} more` : ""}; rewrite ${one ? "it" : "each"} in the Outline to release ${them}${own > 0 ? `. ${own} ${own === 1 ? "is" : "are"} in a scene whose caption you or an agent made or changed by hand: while ${own === 1 ? "it is" : "they are"} held that caption shows only what the scene's other lines say, if any, and once ${own === 1 ? "it is" : "they are"} released (rewritten, or its claim supported again) it shows its own words again, so rewriting ${own === 1 ? "that line" : "those lines"} in the Outline does not change that caption; edit the caption in the Inspector` : ""}`,
     });
   }
 

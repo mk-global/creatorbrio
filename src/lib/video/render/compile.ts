@@ -22,27 +22,35 @@
  * - Graphics: front graphics in track order, then by start. A hidden graphics
  *   track is skipped entirely, and `Timeline.captions.hidden` skips every
  *   captions-kind clip, for the picture and the sidecars alike.
- * - Narration (#345): a scene with a script line that may not be narrated
- *   (`lineNarratable`) shows, in each captions clip it owns, what its lines
- *   that may be narrated say, made again from the script as realization makes
- *   it (the clip's own preset, position and accent kept), and no captions
- *   clip at all when none may be. Picture, sidecars and overlay alike, so a
- *   held line is in no preview, render or export, whether or not anything
- *   realized the scene again since its claim changed. The production is not
- *   changed; a scene with no held line is compiled as its clips say.
+ * - Narration (#345): `captionOverride` in `production/narration.ts` is the
+ *   rule. A captions clip that automatic production made (stamped `system`,
+ *   in a scene of a production with a script) always shows what its scene's
+ *   script lines that may be narrated (`lineNarratable`) say now, made again
+ *   from the script as realization makes it (the clip's own preset, position
+ *   and accent kept, its timing from its own length), and nothing when none
+ *   may be, so a line rewritten, deleted, held or released is shown as the
+ *   script says in any run state, without a pass. Any other captions clip (a
+ *   person's or an agent's, or one a person moved, trimmed or edited) shows
+ *   as stored, except that while its scene has a held line it shows what the
+ *   lines that may be narrated say, like an automatic one. Picture, sidecars
+ *   and overlay alike. A clip whose cues already are what the script gives
+ *   (an untouched automatic caption) is compiled as stored, so the plan of a
+ *   production nothing changed is the plan it always had. The production is
+ *   not changed.
  * - Features with no export semantics yet are refused with
  *   `unsupported_feature` naming the clip, never ignored: `transitionIn`,
  *   clips on an `overlay` video track, non-empty `framing`, `speed` other
  *   than 1, `behind-subject` graphics, non-empty `effects`, and audio
  *   `processing` with any field set.
- * - Not rendered, by design: `sceneId` (beyond the narration rule above),
- *   `provenance`, `renderCacheKey`,
+ * - Not rendered, by design: `sceneId` and `provenance` (beyond the
+ *   narration rule above), `renderCacheKey`,
  *   `Timeline.markers` and `Timeline.captions.presetId` (caption styling is
  *   each captions capability's own parameters).
  */
 import type { CapabilityCatalog, CapabilityDefinition } from "@/lib/video/capabilities/types";
 import type { MediaRecord } from "@/lib/video/media/registry";
-import { heldCaptions } from "@/lib/video/production/narration";
+import { captionOverride } from "@/lib/video/production/narration";
+import { narratableClaimIds } from "@/lib/video/production/claims";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import type { AudioClip, FrameRate, GraphicsClip, Keyframe, MediaKind, Production, StillClip, Track, VideoClip } from "@/types/production";
 import { buildEnvelope, type Interval } from "./audio-envelope";
@@ -118,6 +126,12 @@ function inTimelineOrder<C extends { start: number }>(clips: readonly C[]): { cl
   return clips.map((clip, index) => ({ clip, index })).sort((a, b) => a.clip.start - b.clip.start || a.index - b.index);
 }
 
+/** Whether two parsed parameter sets of one captions capability carry the same cues, which is what a caption shows. */
+function sameCues(definition: CapabilityDefinition, a: unknown, b: unknown): boolean {
+  if (!definition.captionCues) return false;
+  return JSON.stringify(definition.captionCues(a)) === JSON.stringify(definition.captionCues(b));
+}
+
 class Compilation {
   readonly issues: CompileIssue[] = [];
   readonly inputs = new Map<string, PlanInput>();
@@ -125,8 +139,8 @@ class Compilation {
   readonly graphics: GraphicPlacement[] = [];
   readonly captions: CaptionCue[] = [];
   readonly durationFrames: number;
-  /** The caption of each scene that has a held script line, by scene id (`heldCaptions`). */
-  private readonly narrated: ReadonlyMap<string, string>;
+  /** The claims that may be narrated now, worked out the first time a captions clip needs them. */
+  private narratable: ReadonlySet<string> | undefined;
   private readonly sounds: Sound[] = [];
   private readonly fps: FrameRate;
 
@@ -136,7 +150,6 @@ class Compilation {
     private readonly options: CompileOptions
   ) {
     this.fps = production.format.fps;
-    this.narrated = heldCaptions(production);
     let end = 0;
     for (const track of production.timeline.tracks) for (const clip of track.clips) end = Math.max(end, clip.start + clip.duration);
     this.durationFrames = end;
@@ -256,16 +269,19 @@ class Compilation {
     let capability = clip.capability;
     let value = parsed.value;
     if (definition.kind === "captions") {
-      // A scene with a held line shows what its lines that may be narrated say, never the words a clip still holds (#345).
-      const narrated = clip.sceneId === undefined ? undefined : this.narrated.get(clip.sceneId);
-      if (narrated !== undefined) {
+      // The script decides what an automatic caption shows, and no clip shows a held line, whatever words it still holds (#345).
+      const text = this.shownInstead(clip);
+      if (text !== undefined) {
         // Nothing may be shown, or these captions cannot be written again: they show nothing.
-        if (narrated === "" || !definition.recaption) return;
-        const again = { ...clip.capability, params: definition.recaption(value, narrated, clip.duration) };
+        if (text === "" || !definition.recaption) return;
+        const again = { ...clip.capability, params: definition.recaption(value, text, clip.duration) };
         const reparsed = definition.parse(again.params, frame);
         if (!reparsed.ok) return;
-        capability = again;
-        value = reparsed.value;
+        // The cues it already holds are the cues the script gives: leave the clip as stored, so nothing downstream changes.
+        if (!sameCues(definition, value, reparsed.value)) {
+          capability = again;
+          value = reparsed.value;
+        }
       }
       this.cues(definition, value, clip, path);
     }
@@ -277,6 +293,13 @@ class Compilation {
       startFrame: clip.start,
       durationFrames: clip.duration,
     });
+  }
+
+  /** The words a captions clip shows in place of the ones it holds (`captionOverride`), or undefined when it shows them as stored. */
+  private shownInstead(clip: GraphicsClip): string | undefined {
+    if (!this.production.script || clip.sceneId === undefined) return undefined;
+    this.narratable ??= narratableClaimIds(this.production);
+    return captionOverride(this.production, clip, this.narratable);
   }
 
   private cues(definition: CapabilityDefinition, value: unknown, clip: GraphicsClip, path: string): void {
