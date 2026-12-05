@@ -251,6 +251,11 @@ function actorIssues(ops: ProductionOp[], by: Actor): ChangeIssue[] {
     if (by !== "user" && op.op === "setScriptStatus" && op.status === "approved") {
       issues.push({ opIndex: i, path: `${path}.status`, code: "forbidden", message: "only a person can approve the script" });
     }
+    // A claim marked as the person's own assertion (with no passage cited) is narrated as theirs and never verified (#345), so only a
+    // person can make one: an agent or automatic production cannot launder a claim of its own into one.
+    if (by !== "user" && op.op === "upsertClaim" && op.claim?.status === "user-asserted") {
+      issues.push({ opIndex: i, path: `${path}.claim.status`, code: "forbidden", message: "only a person can mark a claim as their own assertion" });
+    }
   });
   if (by === "system") issues.push(...serviceMixIssues(ops));
   return issues;
