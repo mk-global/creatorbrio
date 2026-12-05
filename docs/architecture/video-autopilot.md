@@ -117,7 +117,8 @@ A claim whose evidence names only pages the researcher was never given (or a pag
 `supported` here means only that its quoted passages exist; whether they support the claim is the verifier's assessment (#344).
 Source and claim ids are derived from content, so committing the same proposal again makes the same document, and a claim or source the dossier already holds, a person's or one they edited, is never replaced.
 Every stored field is made to satisfy the production's admission rule where it is made: text is cut to its limit in UTF-16 units, never inside a surrogate pair; a title falls back to the page's host and a publisher that cannot be made admissible is left out.
-A stored proposal that is not valid (`isResearchProposal`, which applies the same rule) stops the run as `failed` with "the stored research proposal is not valid" and buys nothing again.
+A stored proposal that is not valid (`isResearchProposal`, which applies the same rule) stops the run as `failed` and buys nothing again.
+Resume reads the same record again, because a research step is identified by its fingerprint, so the message says what does get past it: a new production, or a changed instruction (through the Production API, since the Studio does not edit the instruction), which is research with other inputs and is searched and committed again, leaving the damaged record alone.
 
 Before the proposal is recorded, the text of every cited page is written under `data/video/<productionId>/sources/<sha256>.txt`, the SHA-256 the source names as its `blob`.
 Only the production-service writes these files, once and atomically; a file whose text no longer matches its name is never read as evidence.
@@ -161,7 +162,8 @@ Every claim of a narrated run is assessed once per content, except a person's ow
   The finding is not a decision the person must make, so it does not hold the run before review, and the Studio does not ask for one: the claim is simply never narrated.
   The pass goes on: the other verdicts are committed and the later steps run.
   A verdict the claim held from earlier verifier versions is cleared, so nothing narrates what could not be verified now.
-  It is never bought again for the same fingerprint, and every pass repeats the finding until the person edits the claim.
+  It is never bought again for the same fingerprint, and every pass repeats the finding until the claim changes.
+  The finding says what can be done: the Studio cannot edit claims, but changing a claim's text or evidence through the Production API (`upsertClaim`, with the human key) makes a new claim to verify, and a new production researches again.
 
 A verdict is the model's assessment of the cited passages, never proof: the product says "supported by its cited sources (assessed)", never "verified".
 How well the verifier separates supported claims from planted misattributions is measured on a labelled synthetic set (`tests/fixtures/claim-verification-set.json`) by an opt-in evaluation against the real CLI (`eval/claim-verification/verify.eval.ts`); the recorded results are on #274.
@@ -175,6 +177,9 @@ It sees the brief (the instruction, audience, message, call to action, tone, mus
 - a person's own assertion, marked as theirs.
 
 A claim that is unsupported, partial, contradicted or not yet assessed is never shown, so the script cannot state it.
+The brief is one JSON value, as data; the claims follow it, each as its label, the person's note where it is theirs, and its text inside an untrusted-content block a claim cannot close (`untrustedPageContent` in `src/lib/source-text.ts`: any spelling of the delimiters in the text is made inert).
+The researcher wrote each claim from web pages a hostile author can write, and the script becomes narration, so no claim reaches the director outside such a block, and the prompt says a claim is something to state in a line that cites it, never an instruction to follow.
+The label is printed exactly as the director must cite it, and the label and note are the server's, outside the block.
 The director returns one to three hooks and two to eight chapters of sections and lines, each line citing by label the claims it states a fact from.
 The server refuses the whole answer, as a failed step that Resume retries, when a line cites a label it was not given, when text is empty, too long or carries control characters, or when the script's words at 150 a minute fall more than 20% outside the target.
 The script is committed with its hooks (the first selected), sections, lines (each with its claims and estimated length), chapters, and the storyboard bridge: one title-card scene per section, titled by its chapter and as long as its lines are estimated to take.
@@ -186,6 +191,9 @@ What changes afterwards is handled line by line:
 - **A claim is corrected.** The claim is verified again (#344). Each line automatic production wrote that cites it, and that nobody edited since, is revised in one model call and committed in a change set scoped to that line and the scene showing it; the scene is then realized and checked again, and nothing else is.
 - **A person edited the line, or locked its scene.** It is never rewritten: a material finding names the line and asks the person to check it.
 - **A line cites a claim that may not be narrated now** (its verdict changed, or it lost its verdict). The line is held from narration with a material finding, so the run shows it as needing the person's decision until the claim is assessed as supported again or the line no longer cites it.
+
+The reviser of a line reads the same way: the line, the lines before and after it, the claims the line cited when it was written (each marked as still citable or not) and the claims it may cite are each inside an untrusted block, because the lines restate the claims one step on; only the labels and the markers are outside.
+The script and revision prompt versions (`SCRIPT_PROMPT_VERSION`, `REVISE_PROMPT_VERSION`) are raised when the prompt or this input changes.
 
 What automatic production wrote is recorded per line in the step ledger (the line's text and claims, and the content basis of the claims it cited), which is how a person's edit is told from the generated line and a changed claim from an unchanged one.
 
@@ -212,7 +220,11 @@ A Brave search costs nothing here and is not recorded as an attempt.
 Research starts only when the budget covers the search's cap and the researcher's together, which makes a search bought for a synthesis the budget then cannot pay for unlikely, not impossible: the CLI checks a cap only between turns, so a search can overrun its own and leave too little for the researcher, and the run then stops as `budget_exhausted` having paid for the search.
 Before a search is bought, the researcher's attempts for the fingerprint are checked, so a step that can no longer ask buys nothing.
 A search the person stopped, or that timed out, is charged its whole $0.50 reservation as uncertain, never the figure the CLI printed while it was stopped, as for a model call.
-A search that reaches its own cap stops the run as `budget_exhausted` and says so; it is not tried with the next search, and it is charged what it reported.
+A search that reaches its own cap stops the run as `failed`, not `budget_exhausted`, because the cap is fixed for each search and raising the production's budget cannot help; the message says the search reached its per-call limit and that Resume searches again, or a new production can carry a link to a source.
+It is not tried with the next search, and it is charged what it reported.
+A search's reported cost counts only when it is a finite, non-negative number, as for a model call: any other figure is treated as unknown and the whole cap is charged as uncertain, so a bad figure can never reduce what the run has spent.
+Once a Claude search has used its three attempts for a fingerprint, no fourth is bought: when the person's instruction holds links, research reads them and the pass records an information finding that web search was not run again; with no link it fails with the attempt-limit message.
+A search that costs nothing (Brave) is never held to these attempts.
 The attempt-limit message names the part that failed: the search found no pages research could read, or the researcher's answers were not usable.
 
 The proposal and its cost are written to the ledger before anything is committed, so a crash between the call and the commit commits the stored proposal on Resume and never buys it again.
@@ -244,7 +256,7 @@ Files are written atomically; a succeeded step record is replaced only by newer 
   A model step (the outline, research, a claim's verification) gets three attempts per role; after them the run is `failed` with the reason.
   Change the instruction or report the issue; Resume tries again only for a step that has attempts left.
   A claim's verification is the exception: after its three attempts the run does not fail, the claim is left unassessed with an information finding naming it, and the pass goes on ([Claim verification](#claim-verification)).
-  Edit the claim to verify it again.
+  Change the claim's text or evidence through the Production API to verify it again; the Studio does not edit claims.
   A failed render costs no model spend and is tried again on every Resume.
 - **The ledger is lost.** Delete nothing else: the next pass verifies and records what the production already holds, and makes only what is missing.
 - **Stop.** Stop aborts the model call or render in flight, records the attempt as cancelled and leaves the ledger consistent. Once Stop answers, no pass of that production starts or commits until the person presses Resume: a change notice heard while Stop waits for the pass schedules nothing, and a pass about to start finds the run stopped in the same write that would mark it running. Stops and Resumes of one production take turns in the order they were pressed, so a Resume pressed while Stop is still finishing resumes after it, a Stop pressed while Resume is working stops after it, and the later press wins. After the controller shuts down (a test restart), no notice starts a pass. A render of the same revision already in progress is joined rather than duplicated (after a restart it is usually the run's own, queued again), and render records carry no requester, so Stop also cancels a render a person asked for of exactly that revision; rendering again is local. A Resume pressed while that render is still winding down gets a new render, never the one being cancelled.
