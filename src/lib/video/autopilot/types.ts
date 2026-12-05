@@ -57,11 +57,17 @@ export interface RunRecord {
   openRunId: string | null;
   /** Labels this service created, oldest first; only these are ever pruned. */
   labels: string[];
+  /**
+   * `narrated` (#274): research, then the steps that make a narrated video.
+   * Absent: the walking skeleton's outline (#278); a run keeps the pipeline it
+   * started with.
+   */
+  pipeline?: "narrated";
   createdAt: string;
   updatedAt: string;
 }
 
-export type StepKind = "outline" | "background" | "realize" | "layout" | "check-scene" | "render" | "check-render";
+export type StepKind = "research" | "verify-claim" | "outline" | "background" | "realize" | "layout" | "check-scene" | "render" | "check-render";
 
 /** Regeneration steps produce content; verification steps produce findings and never change the production. */
 export const VERIFICATION_STEPS: ReadonlySet<StepKind> = new Set(["check-scene", "check-render"]);

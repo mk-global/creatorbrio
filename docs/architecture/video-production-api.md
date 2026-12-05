@@ -46,9 +46,45 @@ Since #281 the engine holds `system` to less than a person and as much as an age
 - it moves the production's stage only forward, and never to `delivered` or `archived`, which stay the person's;
 - a change set that records a realization or an advance may carry only clip, track and media operations besides them, never plan content, and a stage advance travels alone.
 
+A claim's `verification` (#342) is the verifier's assessment of that claim's cited passages, and belongs to automatic production and the engine:
+
+- only `system` records a verdict, or clears one on purpose, with `setClaimVerification`; a person's or agent's attempt is refused, and no `upsertClaim` may carry one.
+  It never travels with plan content (brief, research, script or storyboard edits) or with a stage advance, and may share a change set only with other service-only operations and clip, track and media operations;
+- the verdict names its `basis`, the SHA-256 of the claim's text, sources, evidence and the text hashes of those sources (`claimBasis` in `src/lib/video/production/claims.ts`), and the engine refuses one whose basis is not the claim's as it is at that moment;
+- the engine also clears a verdict whenever the claim's text, sources or evidence change, so any `upsertClaim` that changes them clears it, whoever sends it (the one thing a person or an agent does to a verdict, and only as a side effect); one that changes none of them keeps it;
+- a whole document made through `POST /api/video/productions` may not carry a verdict, a production's `stageAdvance` or a scene's `advance`, because a whole document has no actor and these are recorded only by automatic production.
+  It is refused with 422 `rejected`, stage `admission`, and one issue with code `forbidden` and the path of each such record, and nothing is written.
+  Automatic production creates its productions in process through the store, never through that route, so it is not affected;
+- whether a verdict is current is decided from content alone (`currentVerification`): one whose `basis` is not the claim's content as it is now never counts.
+  The basis is a plain content hash, so it shows what a verdict was about and not who recorded it; who may record one is held by the engine and the create route above.
+
+A verdict is model-assessed evidence, never proof: CreatorBrio calls a claim "supported by its cited sources (assessed)", never "verified".
+
 A realization's `fingerprint`, `materializedAtRevision` and `diverged` belong to the engine: `setSceneRealization` states only `clipIds`.
 The fingerprint is the digest of the scene's clips taken relative to the scene's earliest clip and without provenance, so moving a whole scene changes nothing.
 `diverged` is recomputed from content at every commit, and is true while the scene's clips differ from what was realized.
+
+### Narration pronunciations
+
+A narration direction's `pronunciations` map a word to how it is said.
+They sit on a voice's `defaultDirection`, a script line's `delivery` and a scene's `audio.voiceDirection`, and a brand's `narration.pronunciations` is copied into a voice.
+Two rules apply, and they differ on purpose (#342):
+
+- **Admission** holds a word and its respelling to bounded text only: non-empty, within the limit, and without a control character other than tab and newline.
+  Every read of a stored document passes through admission, so a document stored before the entry rule existed always loads, and an edit that leaves its pronunciations alone, such as a rename, still goes through.
+- **Entry** holds them to more.
+  A word or respelling that enters may hold none of:
+  - any control character: U+0000 to U+001F (tab and newline included), U+007F and U+0080 to U+009F (NEL included);
+  - U+061C, U+200B, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069 and U+FEFF, which are zero-width or change the direction text is shown in;
+  - U+2028 and U+2029, the line and paragraph separators.
+
+  Zero-width non-joiner and joiner (U+200C, U+200D) and the soft hyphen (U+00AD) are allowed, because Persian, the Indic scripts and emoji sequences are spelled with them.
+
+Entry means three things.
+A change-set operation that sets a direction (`setVoice`, `addScriptSection`, `insertScriptLine`, `editScriptLine` with a `delivery`, `addScene`, and `editScene` with an `audio.voiceDirection`) is refused with 422 `rejected`, stage `change_set`, and an `invalid_op` issue with the operation's index and the path of the `pronunciations`.
+A whole document created through `POST /api/video/productions` is refused with 422 `rejected`, stage `admission`, and an `invalid_value` issue with that path.
+A brand's narration default is refused with 400 (`PUT /api/brands/[id]`, `POST /api/brands`).
+Undo, redo and restoring a version put back what was stored, so they are not entries.
 
 ### What this does and does not protect against
 
@@ -123,7 +159,7 @@ Each body may carry only the fields listed for its endpoint.
 | Method and path | Who | Body | Success |
 |---|---|---|---|
 | `GET /api/video/productions` | human | — | 200 `{ productions }`: summaries; damaged productions are listed with their status |
-| `POST /api/video/productions` | human | `{ production }`: a whole document, admitted | 201 `{ productionId, revision, generation }` |
+| `POST /api/video/productions` | human | `{ production }`: a whole document, admitted, and without any record only automatic production writes (a claim's verdict, an automatic advance) | 201 `{ productionId, revision, generation }` |
 | `GET /api/video/productions/:id` | human, or the agent of this production's run | — | 200: the document, the history as revisions, labels, the run and `recoveryRequired` |
 | `POST /api/video/productions/:id/changes` | human, agent | `{ baseRevision, summary, ops, scope? }` | 200 `{ changeSetId, fromRevision, revision, generation }` |
 | `POST /api/video/productions/:id/undo`, `…/redo` | human | `{ expectedGeneration }` | 200 |
@@ -229,7 +265,7 @@ Every error is `{ "error": { "code", "message", …details } }`, sent with `Cach
 | 409 | `stale_revision` (with `expectedRevision`, `actualRevision`), `run_in_progress`, `no_open_run`, `already_exists`, `generation_mismatch` (with both generations), `run_not_interrupted`, `service_run`, `unsupported_version` | Conflicts with the current state |
 | 413 | `body_too_large` | The body exceeds 2 MiB |
 | 415 | `unsupported_media_type` | The body is not JSON |
-| 422 | `rejected` (with `stage` and `issues`) | The engine refused the change; nothing was written |
+| 422 | `rejected` (with `stage` and `issues`) | The engine refused the change, or a created document was inadmissible or carried automatic production's records; nothing was written |
 | 422 | `render_refused` (with `revision` and `issues`) | The current revision cannot be exported; nothing was queued |
 | 423 | `recovery_required` (with `runId`, `ownerAlive`) | An agent run is open and is not this server's; a person must decide |
 | 428 | `confirmation_required` | A destructive command lacks `expectedGeneration` |

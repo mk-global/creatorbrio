@@ -7,7 +7,7 @@
  * are removed from slices by path, never by key name, so a field that happens
  * to share a stamp's name still counts:
  *
- * - `revision`, `createdAt`, `updatedAt`, `brief.updatedAt`, `stageAdvance`;
+ * - `revision`, `schemaVersion`, `createdAt`, `updatedAt`, `brief.updatedAt`, `stageAdvance`;
  * - scene `provenance`, `approvals[].at` and `approvals[].revision`, `advance`,
  *   `realization.materializedAtRevision` and `realization.diverged`;
  * - clip `provenance`.
@@ -61,10 +61,15 @@ export function clipSlice(clip: Clip): unknown {
   return without(clip, ["provenance"]);
 }
 
-/** The production without its stamps, for a whole-document comparison. */
+/**
+ * The production without its stamps, for a whole-document comparison. The
+ * schema version is a stamp too: a migration changes it and nothing the person
+ * made, so a hold recorded against a document of an older schema must still
+ * match the same content once it is read as the current one (#342).
+ */
 export function productionSlice(doc: Production): unknown {
   return {
-    ...without(doc, ["revision", "createdAt", "updatedAt", "stageAdvance"]),
+    ...without(doc, ["revision", "createdAt", "updatedAt", "stageAdvance", "schemaVersion"]),
     brief: without(doc.brief, ["updatedAt"]),
     storyboard: doc.storyboard && { ...doc.storyboard, scenes: doc.storyboard.scenes.map(sceneSlice) },
     timeline: { ...doc.timeline, tracks: doc.timeline.tracks.map((t) => ({ ...t, clips: (t.clips as Clip[]).map(clipSlice) })) },

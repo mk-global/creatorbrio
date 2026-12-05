@@ -38,7 +38,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const dir = process.env.FAKE_CLAUDE_DIR;
 fs.writeFileSync(path.join(dir, "argv.json"), JSON.stringify(process.argv.slice(2)));
-fs.writeFileSync(path.join(dir, "env.json"), JSON.stringify(Object.keys(process.env).filter((k) => /^(ANTHROPIC_|CLAUDE_CODE_EFFORT|MAX_THINKING)/.test(k)).sort()));
+fs.writeFileSync(path.join(dir, "env.json"), JSON.stringify(Object.keys(process.env).filter((k) => /^(ANTHROPIC_|CLAUDE_CODE_EFFORT|MAX_THINKING|BRAVE_SEARCH_API_KEY$)/.test(k)).sort()));
 let input = "";
 process.stdin.on("data", (c) => (input += c));
 process.stdin.on("end", () => {
@@ -91,7 +91,14 @@ describe("routing", () => {
 
   it("applies a valid installation route, keeping the role's timeout", async () => {
     await writeFile(path.join(workdir, "video-models.json"), JSON.stringify({ roles: { "director.outline": { model: "sonnet", effort: "high", capUsd: 1 } } }));
-    expect(await loadRoutes(workdir)).toEqual({ ok: true, routes: { "director.outline": { ...DEFAULT_ROUTES["director.outline"], model: "sonnet", effort: "high", capUsd: 1 } } });
+    expect(await loadRoutes(workdir)).toEqual({ ok: true, routes: { ...DEFAULT_ROUTES, "director.outline": { ...DEFAULT_ROUTES["director.outline"], model: "sonnet", effort: "high", capUsd: 1 } } });
+  });
+
+  it("routes the researcher like any role (#343)", async () => {
+    await writeFile(path.join(workdir, "video-models.json"), JSON.stringify({ roles: { researcher: { model: "sonnet", effort: "low", capUsd: 0.4 } } }));
+    expect(await loadRoutes(workdir)).toEqual({ ok: true, routes: { ...DEFAULT_ROUTES, researcher: { ...DEFAULT_ROUTES.researcher, model: "sonnet", effort: "low", capUsd: 0.4 } } });
+    await writeFile(path.join(workdir, "video-models.json"), JSON.stringify({ roles: { researcher: { model: "sonnet", effort: "low", capUsd: 25 } } }));
+    expect(await loadRoutes(workdir)).toMatchObject({ ok: false });
   });
 
   it("refuses a file that does not validate, whole, with a message", async () => {
@@ -143,6 +150,22 @@ describe("a model call", () => {
     expect(await readFile(path.join(fakeDir, "stdin"), "utf-8")).toBe("Explain sleep");
   });
 
+  it("does not give the child the Brave Search key, for any role, and leaves the server's own environment alone", async () => {
+    const saved = process.env.BRAVE_SEARCH_API_KEY;
+    process.env.BRAVE_SEARCH_API_KEY = "synthetic-search-key";
+    try {
+      for (const role of ["director.outline", "researcher"] as const) {
+        await rm(path.join(fakeDir, "env.json"), { force: true });
+        expect(await new ModelRuntime(DEFAULT_ROUTES).call({ ...CALL, role, capUsd: 0.25 })).toMatchObject({ status: "succeeded" });
+        expect(JSON.parse(await readFile(path.join(fakeDir, "env.json"), "utf-8")) as string[], role).not.toContain("BRAVE_SEARCH_API_KEY");
+      }
+      expect(process.env.BRAVE_SEARCH_API_KEY).toBe("synthetic-search-key");
+    } finally {
+      if (saved === undefined) delete process.env.BRAVE_SEARCH_API_KEY;
+      else process.env.BRAVE_SEARCH_API_KEY = saved;
+    }
+  });
+
   it("refuses a cap that is not a finite amount between a cent and the role's cap, without starting the CLI", async () => {
     for (const capUsd of [Number.NaN, Infinity, -1, 0, 0.00001, DEFAULT_ROUTES["director.outline"].capUsd + 0.01]) {
       await rm(path.join(fakeDir, "argv.json"), { force: true });
@@ -167,7 +190,7 @@ describe("a model call", () => {
 
   it("marks a timed-out call uncertain and a stopped one cancelled", { timeout: 30_000 }, async () => {
     await scenario("hang");
-    const quick = new ModelRuntime({ "director.outline": { ...DEFAULT_ROUTES["director.outline"], timeoutMs: 500 } });
+    const quick = new ModelRuntime({ ...DEFAULT_ROUTES, "director.outline": { ...DEFAULT_ROUTES["director.outline"], timeoutMs: 500 } });
     expect(await quick.call(CALL)).toMatchObject({ status: "uncertain", message: "the model call timed out" });
     const controller = new AbortController();
     const pending = new ModelRuntime(DEFAULT_ROUTES).call({ ...CALL, signal: controller.signal });
@@ -177,7 +200,7 @@ describe("a model call", () => {
 
   it("leaves the cost of a timed-out or stopped call unknown, even when the CLI prints one as it stops", { timeout: 30_000 }, async () => {
     await scenario("hang-then-report");
-    const quick = new ModelRuntime({ "director.outline": { ...DEFAULT_ROUTES["director.outline"], timeoutMs: 500 } });
+    const quick = new ModelRuntime({ ...DEFAULT_ROUTES, "director.outline": { ...DEFAULT_ROUTES["director.outline"], timeoutMs: 500 } });
     expect(await quick.call(CALL)).toMatchObject({ status: "uncertain", costUsd: null });
     const controller = new AbortController();
     const pending = new ModelRuntime(DEFAULT_ROUTES).call({ ...CALL, signal: controller.signal });
@@ -212,7 +235,7 @@ describe("production-service authority", () => {
 
   it("has exactly its own members, none of the store's history commands, and no reachable store", () => {
     const members = Object.getOwnPropertyNames(ProductionService.prototype).filter((m) => m !== "constructor").sort();
-    expect(members).toEqual(["apply", "beginRun", "cancelRender", "generatedDir", "historySince", "keepInterruptedRun", "keepRun", "label", "load", "newRunId", "preview", "readRender", "registerGenerated", "removeOwnLabels", "renderFile", "requestRender", "storeRoot"]);
+    expect(members).toEqual(["apply", "beginRun", "cancelRender", "generatedDir", "historySince", "keepInterruptedRun", "keepRun", "label", "load", "newRunId", "preview", "readRender", "readSourceText", "registerGenerated", "removeOwnLabels", "renderFile", "requestRender", "storeRoot", "writeSourceText"]);
     for (const forbidden of ["undo", "redo", "restoreLabel", "recover", "removeLabels", "endRun", "resolveInterruptedRun", "create"]) expect(members).not.toContain(forbidden);
     const service = new ProductionService(store, media, renders);
     expect(Object.keys(service)).toEqual([]);

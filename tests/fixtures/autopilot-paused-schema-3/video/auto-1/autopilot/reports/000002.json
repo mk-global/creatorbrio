@@ -1,0 +1,11 @@
+{
+  "pass": 2,
+  "startedAt": "2026-12-04T08:06:08.982Z",
+  "endedAt": "2026-12-04T08:06:08.987Z",
+  "trigger": "history",
+  "steps": [],
+  "findings": [],
+  "state": "paused_for_history",
+  "committedChangeSets": 0,
+  "costUsd": 0
+}

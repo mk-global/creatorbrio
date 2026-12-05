@@ -5,7 +5,7 @@ This page describes the run controller, its step ledger, how it decides what to 
 The architecture it implements is `docs/research/video-studio/autonomous-video-production.md`.
 
 What ships today is the walking skeleton: a silent explainer of three to six title cards, each with one caption line, on a background generated from the brand's colours.
-Research, narration, music, sourcing and critique are later prompts of #278's six.
+Research (#343) runs first in a `narrated` run, which only the controller's own callers start yet; narration, music, sourcing and critique are later prompts of #278's six.
 
 ## Parts
 
@@ -17,12 +17,15 @@ Research, narration, music, sourcing and critique are later prompts of #278's si
 | Step ledger | The run record, one record per step fingerprint, model attempts and reports | `src/lib/video/autopilot/ledger.ts` |
 | Fingerprints | Which inputs a step read, without server stamps | `src/lib/video/autopilot/fingerprint.ts` |
 | Model runtime | The one model call, through the person's Claude CLI with a pinned model, effort and cap | `src/lib/video/autopilot/runtime.ts` |
-| Steps | The outline, the background, realizing and laying out scenes, the checks | `outline.ts`, `materialize.ts`, `checks.ts` |
+| Steps | Research, claim verification, the outline, the background, realizing and laying out scenes, the checks | `research.ts`, `verification.ts`, `outline.ts`, `materialize.ts`, `checks.ts` |
+| Source text | The text of each research source, content-addressed beside the production | `src/lib/video/autopilot/source-files.ts` |
 
 ## Steps
 
 | Step | Kind | Reads | Produces |
 |---|---|---|---|
+| `research` (narrated runs only) | web search, page reading and model (`researcher`) | the instruction, the links in it and the brief's questions | sources and claims with quoted evidence in the research dossier, in one change set, and each cited page's text as a side file; see [Research](#research) |
+| `verify-claim` (per claim, narrated runs only) | model (`verifier`), or deterministic | the claim's content basis (its text, sources, evidence and their stored text), the prompt and rubric versions | the claim's verdict, reason and quote check, through the service-only verdict operation; see [Claim verification](#claim-verification) |
 | `outline` | model (`director.outline`) | the instruction, format and brand name | script lines (the captions) and storyboard scenes with titles, in one change set |
 | `background` | deterministic | brand colours, canvas | a gradient PNG registered as generated media and added to the production; colours set back to earlier ones name the earlier background the background again |
 | `realize` (per scene) | deterministic | the scene's title, its script lines, its length, the background, canvas, capability versions | the scene's background still, title card and caption clips, its realization and its automatic advance to `realized`; when the scene's length changes, every later clip moves by the same amount in the same change set (the one uniform ripple a scene's scope allows) |
@@ -85,6 +88,82 @@ A section begins only at the generation the pass read; if someone changed the pr
 
 A run that was just started or resumed reads as `running` while its pass is scheduled. A run never resumes on its own after a restart: a record that says `running` with no pass in this process reads as `interrupted`, so a restart never starts unattended spend.
 
+## Research
+
+A run is started with a pipeline, recorded on its run record and kept for the run's life.
+Runs started without one make the walking skeleton's outline (#278); a `narrated` run (#274) researches first.
+Until the script step of #274 uses research, the app starts walking-skeleton runs, and only the controller's own callers choose `narrated`.
+
+Research runs once per production, as the outline does:
+
+- its fingerprint is what the person controls: the instruction, the links written in it and the brief's questions, never the pages a search returned or the route;
+- it has run when the dossier holds a source research read; a person's own sources and claims do not count, and are never replaced;
+- when its inputs change afterwards, the research is kept and the report says the instruction changed.
+
+The step searches with the configured providers (Brave Search when a key is set, then Claude's web search), reads the person's links first and then search results through the source-retrieval boundary, at most five pages of about 12,000 characters, as carousel research does (`candidatePages`, `selectPages` in `src/lib/research/run.ts`).
+At most two search results come from one host; the person's own links are never held to that.
+A page whose address the production cannot store (past its 2,048-character limit once normalized) is never read.
+The search asks about the instruction's topic only: every link `findSourceLinks` finds is removed from the query first (`withoutSourceLinks`), because a link the person gave to be read can hold a token.
+When nothing searchable is left, no search is made and only the person's links are read.
+Reading is abandoned the moment the person presses Stop, so Stop never waits for a slow page.
+The researcher receives each page only inside an untrusted-content block a page cannot close, and returns claims with one to three passages copied from the pages, and a reliability for each page it cites (primary, reputable secondary or unverified).
+
+The server looks every passage up in the text it read, with carousel research's quote check.
+A passage that is not there, or whose stored text is shorter than 20 or longer than 300 characters, never enters the document; the limits are measured on what is stored, as admission measures them.
+A claim with at least one passage found is committed as `supported` with its evidence; one with none is kept as `unsupported`, with the pages it named and no evidence, so the person sees what research could not ground and nothing narrates it.
+A claim whose evidence names only pages the researcher was never given (or a page the production cannot store) is dropped, not kept as unsupported: there is no page for the person to look at.
+`supported` here means only that its quoted passages exist; whether they support the claim is the verifier's assessment (#344).
+Source and claim ids are derived from content, so committing the same proposal again makes the same document, and a claim or source the dossier already holds, a person's or one they edited, is never replaced.
+Every stored field is made to satisfy the production's admission rule where it is made: text is cut to its limit in UTF-16 units, never inside a surrogate pair; a title falls back to the page's host and a publisher that cannot be made admissible is left out.
+A stored proposal that is not valid (`isResearchProposal`, which applies the same rule) stops the run as `failed` with "the stored research proposal is not valid" and buys nothing again.
+
+Before the proposal is recorded, the text of every cited page is written under `data/video/<productionId>/sources/<sha256>.txt`, the SHA-256 the source names as its `blob`.
+Only the production-service writes these files, once and atomically; a file whose text no longer matches its name is never read as evidence.
+Page text, titles and quotes are never logged; the step logs counts only.
+
+## Claim verification
+
+Every claim of a narrated run is assessed once per content, except a person's own assertion (`user-asserted`, with no cited passage), which is theirs and never judged.
+
+- The verifier is a fresh call per claim that holds only the claim and its cited passages, each shown inside about 600 characters on each side of the stored source text around it.
+  It never sees the instruction, the script or another claim.
+  It is told to judge from the passages alone, not from what it knows.
+- The claim, each source's title, each cited passage and its surrounding text are all inside untrusted-content blocks a page cannot close.
+  The researcher wrote the claim, title and quote from web pages a hostile author can write.
+  The researcher's reliability rating of a source is not shown: the verdict rests on what the passages establish, never on a label a page could steer.
+- The quote check is the server's: each passage is located in its source's side file with the folding research's check uses, each character taken with its combining marks, so a page and a quote that spell an accented letter differently still match.
+  A capital sigma folds the same wherever it stands in a word, because folding a character at a time cannot see where a word ends.
+  A passage that is not there is not shown.
+  A claim with no passage found is `unsupported` without a model call.
+  A claim with any passage missing has quote check `missing` and is never recorded as `supported` (the verifier's `supported` becomes `partial`).
+- Verdicts are `supported`, `partial`, `unsupported` or `contradicted`, with a reason, committed through `setClaimVerification` with the claim's content basis ([video-production-api.md](video-production-api.md), Automatic production).
+  The reason is cut to the production's limit as admission counts it, in UTF-16 units and never inside a surrogate pair.
+- A verdict is current while it describes the claim's content and was made under the current verifier prompt and rubric versions.
+  The content is the claim's basis, which the document holds with the verdict.
+  The versions are in the step fingerprint, so the step ledger says which versions made a verdict.
+  A verdict is reused when its basis holds and either the ledger holds a succeeded record for this claim with the current fingerprint whose verdict is the very verdict the document holds, or the ledger holds no verification record for this claim at all (a lost ledger, or a verdict made elsewhere, is kept, as research is).
+  The comparison is of the four stored fields (verdict, reason, quote check and basis) as they are committed.
+  An undo or a label restore can bring back, for the same content, a verdict an earlier version made: the pass then commits again the verdict recorded for the current versions, with no call.
+  When that record is damaged, the claim is treated as an exhausted one: it is left unassessed with an information finding, the stale verdict is cleared, and nothing is bought again for the same fingerprint.
+  A change to one claim re-verifies only that claim.
+  Raising the prompt or rubric version re-verifies each claim once.
+  An undo or restore to content judged before brings its verdict back with the document, and it is reused with no new call when it was made under the current versions.
+  A verdict bought but not yet committed is committed on the next pass without a new call.
+- At most two verifications run at once.
+  The budget check counts the caps of calls still running, so parallel calls never start past the budget.
+  Once a verification has failed or the person has stopped the run, no worker that had already picked a claim starts a call for it.
+- The verdicts bought in a pass are committed even when another claim's verification then fails or stops the pass, so a failure never throws away a paid verdict.
+  Nothing is committed after the person presses Stop.
+- A claim whose verifications used up their attempts, or whose stored verdict is not valid (a damaged ledger record), is given no verdict.
+  It stays unassessed, which nothing narrates, and the pass records an information finding that names the claim by its text, in about 80 characters, and says it could not be verified and will not be narrated.
+  The finding is not a decision the person must make, so it does not hold the run before review, and the Studio does not ask for one: the claim is simply never narrated.
+  The pass goes on: the other verdicts are committed and the later steps run.
+  A verdict the claim held from earlier verifier versions is cleared, so nothing narrates what could not be verified now.
+  It is never bought again for the same fingerprint, and every pass repeats the finding until the person edits the claim.
+
+A verdict is the model's assessment of the cited passages, never proof: the product says "supported by its cited sources (assessed)", never "verified".
+How well the verifier separates supported claims from planted misattributions is measured on a labelled synthetic set (`tests/fixtures/claim-verification-set.json`) by an opt-in evaluation against the real CLI (`eval/claim-verification/verify.eval.ts`); the recorded results are on #274.
+
 ## Budget and model spend
 
 Each production has a cap on estimated model spend, $2 unless the person chooses another (at most $50).
@@ -98,14 +177,23 @@ The budget is therefore an estimate-based limit, not a hard one: a call can stil
 After the call the attempt records its outcome: a reported cost counts as spent; an outcome with no reported cost (a timeout, a killed process, an unreadable answer) counts its whole reservation as `uncertainUsd`, and so does an attempt still `reserved` when a pass starts after a crash.
 No call is claimed to happen exactly once.
 The charge is saved before the attempt is marked finished, so a crash in between leaves a reserved attempt that recovery charges again in full: counted twice rather than never. Recovery follows the same order: it saves the whole reservation as uncertain spend before marking the attempt uncertain.
-A step fingerprint gets at most three attempts, succeeded and uncertain ones included; then the run fails and says so, rather than retrying without limit.
+A step fingerprint gets at most three attempts per role, succeeded and uncertain ones included; then the run fails and says so, rather than retrying without limit.
+A claim's verification is the one exception: its claim is left unassessed with an information finding and the run goes on ([Claim verification](#claim-verification)).
 A call the person stopped is charged its whole reservation but does not count towards the three; the budget bounds those.
 The step records the model that actually answered, from the CLI's per-model usage, not only the route's alias.
 
+A Claude web search is a paid call too, recorded as an attempt of the role `research.search` with a $0.50 cap: its reported cost is spent, and a search whose cost could not be read is charged its whole cap as uncertain.
+A Brave search costs nothing here and is not recorded as an attempt.
+Research starts only when the budget covers the search's cap and the researcher's together, which makes a search bought for a synthesis the budget then cannot pay for unlikely, not impossible: the CLI checks a cap only between turns, so a search can overrun its own and leave too little for the researcher, and the run then stops as `budget_exhausted` having paid for the search.
+Before a search is bought, the researcher's attempts for the fingerprint are checked, so a step that can no longer ask buys nothing.
+A search the person stopped, or that timed out, is charged its whole $0.50 reservation as uncertain, never the figure the CLI printed while it was stopped, as for a model call.
+A search that reaches its own cap stops the run as `budget_exhausted` and says so; it is not tried with the next search, and it is charged what it reported.
+The attempt-limit message names the part that failed: the search found no pages research could read, or the researcher's answers were not usable.
+
 The proposal and its cost are written to the ledger before anything is committed, so a crash between the call and the commit commits the stored proposal on Resume and never buys it again.
 
-Model routes come from `data/video-models.json` when it exists (validated strictly) or the shipped defaults: `director.outline` on `opus` at `medium` effort, a $0.50 cap and a five-minute deadline.
-The child process gets `--model` and `--effort` explicitly, and the shell variables that would change the model, its aliases, the effort or thinking (`ANTHROPIC_MODEL`, the `ANTHROPIC_DEFAULT_*_MODEL` aliases, `ANTHROPIC_SMALL_FAST_MODEL`, `CLAUDE_CODE_EFFORT_LEVEL`, `MAX_THINKING_TOKENS`) are removed from its environment. Settings files the CLI reads itself still apply; the model that actually answered is recorded from the CLI's own usage report either way.
+Model routes come from `data/video-models.json` when it exists (validated strictly) or the shipped defaults: `director.outline` on `opus` at `medium` effort, a $0.50 cap and a five-minute deadline; `researcher` on `opus` at `medium` effort, a $1 cap and a seven-minute deadline; `verifier` on `opus` at `low` effort, a $0.25 cap and a three-minute deadline.
+The child process gets `--model` and `--effort` explicitly, and the shell variables that would change the model, its aliases, the effort or thinking (`ANTHROPIC_MODEL`, the `ANTHROPIC_DEFAULT_*_MODEL` aliases, `ANTHROPIC_SMALL_FAST_MODEL`, `CLAUDE_CODE_EFFORT_LEVEL`, `MAX_THINKING_TOKENS`) are removed from its environment, as is the Brave Search key (`BRAVE_SEARCH_API_KEY`), which no model call needs; the web search's own Claude child is not given it either. Settings files the CLI reads itself still apply; the model that actually answered is recorded from the CLI's own usage report either way.
 
 ## Files
 
@@ -119,14 +207,20 @@ data/video/<productionId>/autopilot/
   reports/<n>.json          the newest 50 reconcile reports
 ```
 
-The store's collection sweeps only its own folders, so this folder is never collected.
+Research source text lives beside it, in `data/video/<productionId>/sources/<sha256>.txt` ([Research](#research)).
+The store's collection sweeps only its own folders, so neither folder is ever collected.
 Files are written atomically; a succeeded step record is replaced only by newer succeeded evidence for the same inputs.
 
 ## Recovery
 
 - **Server stopped during a pass.** The run reads as `interrupted`. Resume runs a pass that first charges any attempt still `reserved`, keeps a service run the stopped process left open (refused while that process still lives), and settles step records that were committing against the change sets the store actually holds.
 - **Another process holds the lease.** A pass that cannot take the lease does nothing. A lease is taken by creating the next number, which only one contender can do, and only when the current one is released or its owner is gone; nothing is deleted to take it, so a lease never disappears from under its owner. The owner is recorded as a process id with its start time, so a process id the operating system reuses for another process does not keep the lease. A lease owned on another host is never taken: if this machine's host name changed, stop the server, delete `autopilot/lease/`, start it and press Resume.
-- **A step keeps failing.** A model step (the outline) gets three attempts; after them the run is `failed` with the reason. Change the instruction or report the issue; Resume tries again only for a step that has attempts left. A failed render costs no model spend and is tried again on every Resume.
+- **A step keeps failing.**
+  A model step (the outline, research, a claim's verification) gets three attempts per role; after them the run is `failed` with the reason.
+  Change the instruction or report the issue; Resume tries again only for a step that has attempts left.
+  A claim's verification is the exception: after its three attempts the run does not fail, the claim is left unassessed with an information finding naming it, and the pass goes on ([Claim verification](#claim-verification)).
+  Edit the claim to verify it again.
+  A failed render costs no model spend and is tried again on every Resume.
 - **The ledger is lost.** Delete nothing else: the next pass verifies and records what the production already holds, and makes only what is missing.
 - **Stop.** Stop aborts the model call or render in flight, records the attempt as cancelled and leaves the ledger consistent. Once Stop answers, no pass of that production starts or commits until the person presses Resume: a change notice heard while Stop waits for the pass schedules nothing, and a pass about to start finds the run stopped in the same write that would mark it running. Stops and Resumes of one production take turns in the order they were pressed, so a Resume pressed while Stop is still finishing resumes after it, a Stop pressed while Resume is working stops after it, and the later press wins. After the controller shuts down (a test restart), no notice starts a pass. A render of the same revision already in progress is joined rather than duplicated (after a restart it is usually the run's own, queued again), and render records carry no requester, so Stop also cancels a render a person asked for of exactly that revision; rendering again is local. A Resume pressed while that render is still winding down gets a new render, never the one being cancelled.
 
@@ -141,5 +235,5 @@ If the run cannot be started after the production was created (its run record ca
 - Each commit section is one undo step, under the store's 100-step history limit.
 - Automatic labels beyond the newest ten that the run created are removed; a person's labels, and `auto-` labels a person made before #280, are never removed.
 - The outline is never regenerated, so a changed instruction does not change an existing video.
-- One model call and one render at a time per production.
+- One render at a time per production, and one model call at a time, except that up to two claim verifications run at once.
 - The run record is written by one server process; two servers on the same data folder are not supported.
