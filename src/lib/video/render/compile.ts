@@ -29,12 +29,14 @@
  *   from the script as realization makes it (the clip's own preset, position
  *   and accent kept, its timing from its own length), and nothing when none
  *   may be, so a line rewritten, deleted, held or released is shown as the
- *   script says in any run state, without a pass. Any other captions clip (a
- *   person's or an agent's, or one a person moved, trimmed or edited) shows
- *   as stored, except that while its scene has a held line it shows what the
- *   lines that may be narrated say, like an automatic one. Picture, sidecars
- *   and overlay alike. A clip whose cues already are what the script gives
- *   (an untouched automatic caption) is compiled as stored, so the plan of a
+ *   script says in any run state, without a pass. The stamp survives a move,
+ *   a trim or a re-timing, which write no words (`keepAutomaticCaptions`).
+ *   Any other captions clip (words a person or an agent wrote, or a clip a
+ *   person split) shows as stored, except that while its scene has a held
+ *   line it shows what the lines that may be narrated say, like an automatic
+ *   one. Picture, sidecars and overlay alike. A clip whose cues already say
+ *   the script's words, in whatever timing (an untouched automatic caption,
+ *   or one a person re-timed), is compiled as stored, so the plan of a
  *   production nothing changed is the plan it always had. The production is
  *   not changed.
  * - Features with no export semantics yet are refused with
@@ -47,6 +49,7 @@
  *   `Timeline.markers` and `Timeline.captions.presetId` (caption styling is
  *   each captions capability's own parameters).
  */
+import { captionWords } from "@/lib/video/capabilities/captions";
 import type { CapabilityCatalog, CapabilityDefinition } from "@/lib/video/capabilities/types";
 import type { MediaRecord } from "@/lib/video/media/registry";
 import { captionOverride } from "@/lib/video/production/narration";
@@ -124,6 +127,12 @@ const pointer = (...parts: (string | number)[]) => parts.map((p) => `/${String(p
 /** A track's clips in timeline order, with their indexes in the document for paths. */
 function inTimelineOrder<C extends { start: number }>(clips: readonly C[]): { clip: C; index: number }[] {
   return clips.map((clip, index) => ({ clip, index })).sort((a, b) => a.clip.start - b.clip.start || a.index - b.index);
+}
+
+/** Whether the cues of a parsed captions clip already say `text`, in any timing, so whatever timing the clip has is kept. */
+function holdsWords(definition: CapabilityDefinition, value: unknown, text: string): boolean {
+  if (!definition.captionCues) return false;
+  return captionWords(definition.captionCues(value).map((cue) => cue.text).join(" ")) === captionWords(text);
 }
 
 /** Whether two parsed parameter sets of one captions capability carry the same cues, which is what a caption shows. */
@@ -274,13 +283,16 @@ class Compilation {
       if (text !== undefined) {
         // Nothing may be shown, or these captions cannot be written again: they show nothing.
         if (text === "" || !definition.recaption) return;
-        const again = { ...clip.capability, params: definition.recaption(value, text, clip.duration) };
-        const reparsed = definition.parse(again.params, frame);
-        if (!reparsed.ok) return;
-        // The cues it already holds are the cues the script gives: leave the clip as stored, so nothing downstream changes.
-        if (!sameCues(definition, value, reparsed.value)) {
-          capability = again;
-          value = reparsed.value;
+        // A clip that already says these words keeps its own timing, a person's re-timing included; only different words are made again.
+        if (!holdsWords(definition, value, text)) {
+          const again = { ...clip.capability, params: definition.recaption(value, text, clip.duration) };
+          const reparsed = definition.parse(again.params, frame);
+          if (!reparsed.ok) return;
+          // The cues it holds are the cues the script gives (a long text is cut where words are lost): leave the clip as stored.
+          if (!sameCues(definition, value, reparsed.value)) {
+            capability = again;
+            value = reparsed.value;
+          }
         }
       }
       this.cues(definition, value, clip, path);

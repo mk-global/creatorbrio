@@ -5,11 +5,15 @@
  * ask, so they agree.
  *
  * Only automatic production stamps a clip `system`, and it makes a scene's
- * captions only from the scene's script lines. So a captions clip stamped
- * `system` holds words that came from the script and that no one has changed
- * since: a person's or an agent's edit, trim or move stamps the clip with
- * them, and the move automatic production makes to keep scenes contiguous
- * leaves their stamp as it is (`moveClip` in `changes/apply.ts`). Pure, with no
+ * captions only from the scene's script lines. The engine keeps that stamp on
+ * a captions clip through any change that writes no words: a move, a trim, a
+ * re-timing or a new look leaves the stamp as it was, because the words are
+ * still the script's (`keepAutomaticCaptions` in `changes/caption-ownership.ts`).
+ * A change that writes words (a cue's text, a cue added or removed, a split,
+ * a clip made by hand) stamps the clip with whoever made it. So a captions clip
+ * stamped `system` holds words that came from the script, and the move
+ * automatic production makes to keep scenes contiguous leaves a person's or an
+ * agent's stamp as it is (`moveClip` in `changes/apply.ts`). Pure, with no
  * dependency beyond types, so the browser can import it.
  */
 import type { Clip, GraphicsClip, Production, Scene } from "@/types/production";
@@ -32,4 +36,23 @@ export function sceneCaptionSource(doc: Pick<Production, "script" | "storyboard"
   const clips = doc.timeline.tracks.flatMap((track) => (track.clips as Clip[]).filter((clip): clip is GraphicsClip => clip.kind === "graphics" && clip.sceneId === scene.id && isCaptions(clip)));
   if (clips.length === 0) return "none";
   return clips.every((clip) => isAutomaticCaption(doc, clip)) ? "script" : "own";
+}
+
+/**
+ * The texts of a captions clip's cues in order, or null when its parameters
+ * are not cues of text. Read from the stored parameters, so the engine needs
+ * no capability catalog: only the words matter here, never the timing.
+ */
+export function captionTexts(clip: Pick<GraphicsClip, "capability">): string[] | null {
+  const params: unknown = clip.capability.params;
+  if (typeof params !== "object" || params === null) return null;
+  const cues: unknown = (params as { cues?: unknown }).cues;
+  if (!Array.isArray(cues)) return null;
+  const texts: string[] = [];
+  for (const cue of cues) {
+    const text: unknown = typeof cue === "object" && cue !== null ? (cue as { text?: unknown }).text : undefined;
+    if (typeof text !== "string") return null;
+    texts.push(text);
+  }
+  return texts;
 }

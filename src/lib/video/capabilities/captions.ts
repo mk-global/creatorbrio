@@ -117,6 +117,11 @@ function wordsOf(text: string): string[] {
   return text.split(/\s+/).filter((w) => w.length > 0);
 }
 
+/** A text as a caption shows its words: every run of white space one space, as `cuesOfText` and the cues' words see it. */
+export function captionWords(text: string): string {
+  return wordsOf(text).join(" ");
+}
+
 function emit(params: TimedCaptions, ctx: EmitContext): Emitted {
   const { prefix: c, fps, startFrame } = ctx;
   const zone = zoneSize(ctx.safeZone);

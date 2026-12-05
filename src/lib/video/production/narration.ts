@@ -43,13 +43,15 @@ export function sceneCaption(doc: Production, scene: Scene): string {
  *   lines that may be narrated say now, empty when none may, whatever run
  *   state the production is in: a line rewritten, deleted, held or released is
  *   shown as the script says without any pass realizing the scene again.
- * - Any other captions clip (a person's or an agent's words, or one a person
- *   moved, trimmed or edited) shows as stored, except that while its scene has
- *   a held line it shows what the scene's lines that may be narrated say too,
- *   so a held line is never in the picture or the sidecars.
+ * - Any other captions clip (words a person or an agent wrote, or a clip a
+ *   person split) shows as stored, except that while its scene has a held line
+ *   it shows what the scene's lines that may be narrated say too, so a held
+ *   line is never in the picture or the sidecars.
  *
- * An untouched automatic caption holds exactly the cues this text gives, so
- * showing it changes nothing; the compiler leaves such a clip as stored.
+ * A move, a trim or a re-timing writes no words, so such an edit leaves a
+ * clip automatic (`keepAutomaticCaptions`). A clip whose cues already say this
+ * text, in any timing, is left as stored by the compiler: showing it changes
+ * nothing, and a person's re-timing is kept.
  */
 export function captionOverride(doc: Production, clip: Clip, ok: ReadonlySet<string> = narratableClaimIds(doc)): string | undefined {
   if (clip.kind !== "graphics" || clip.sceneId === undefined || !doc.script) return undefined;

@@ -5,7 +5,8 @@
  * when it was realized; `diverged` is true while the scene's clips digest to
  * something else, as after a hand edit. Both are scene-relative: each clip is
  * taken with its track and with its start relative to the scene's earliest
- * clip, and without its provenance (which records who last touched it), so a
+ * clip, and without its provenance (which records who last changed it, and
+ * stays `system` on a captions clip that only had its timing changed), so a
  * timing ripple that moves a whole scene leaves both unchanged and never
  * marks later scenes hand-edited.
  *

@@ -127,6 +127,17 @@ describe("an automatic caption", () => {
     expect(JSON.stringify(run(many))).toBe(JSON.stringify(run(production({ stamp: "user", stored: long, lines: [["line-1", long, []]] }))));
   });
 
+  it("keeps the timing of cues that already say the script's words, whatever the spacing, and is written again only for other words", () => {
+    const params = { preset: "sentence", position: "lower", cues: [{ start: 0, end: 30, text: "First part." }, { start: 30, end: 90, text: "Second part." }] };
+    const timing = (p: Production) => run(p).captions.map((c) => [c.startFrame, c.endFrame, c.text]);
+    // The script's words are the cues' words, so the person's boundary at frame 30 stays.
+    expect(timing(production({ params, lines: [["line-1", "First part. Second part.", []]] }))).toEqual([[0, 30, "First part."], [30, 90, "Second part."]]);
+    expect(timing(production({ params, lines: [["line-1", "First  part.   Second part.", []]] }))).toEqual([[0, 30, "First part."], [30, 90, "Second part."]]);
+    expect(JSON.stringify(run(production({ params, lines: [["line-1", "First part. Second part.", []]] })).graphics[0].capability)).toBe(JSON.stringify({ id: "captions.timed", version: "1.0.0", params }));
+    // Another word: the cues are made again from the script over the clip's length.
+    expect(timing(production({ params, lines: [["line-1", "First part. Second part, changed.", []]] }))).toEqual([[0, 90, "First part. Second part, changed."]]);
+  });
+
   it("is written again, keeping its preset, position and accent, when the script differs", () => {
     const p = production({ params: { preset: "kinetic", position: "center", accent: "#112233", cues: cuesOfText(OLD_LINE, FRAMES) } });
     const graphic = run(p).graphics[0];

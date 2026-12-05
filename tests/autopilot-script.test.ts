@@ -40,6 +40,7 @@ import { claimBasis, lineNarratable } from "@/lib/video/production/claims";
 import { ownedClips } from "@/lib/video/autopilot/materialize";
 import { DEFAULT_CATALOG, isCaptionsClip } from "@/lib/video/capabilities/catalog";
 import { isAutomaticCaption, sceneCaptionSource } from "@/lib/video/production/narration";
+import { planNudge, planSplit, planTrim, type Edit } from "@/lib/video/studio/edits";
 import { bundledFonts } from "@/lib/video/render/fonts";
 import { buildOverlay } from "@/lib/video/render/overlay";
 import { toSrt, toVtt } from "@/lib/video/render/sidecars";
@@ -945,7 +946,7 @@ describe("a held line in the captions", () => {
     await personChange([{ op: "setSceneStatus", sceneId: scene.id, status: "final" }]);
     const { report } = await pass();
     const finding = report.findings.find((f) => f.code === "lines_held_from_narration")!;
-    expect(finding.message).toContain("in a scene whose caption you or an agent made or changed by hand");
+    expect(finding.message).toContain("in a scene whose caption you or an agent wrote, edited or split");
     // While the line is held the caption shows the scene's other lines; once released it shows its own words, so the Outline does not change it.
     expect(finding.message).toContain("shows only what the scene's other lines say, if any");
     expect(finding.message).toContain("shows its own words again");
@@ -1184,30 +1185,122 @@ describe("a held line in a preview, a render and an export", () => {
     await expectShown(d, { absent: [cited.text], present: [REWRITTEN, ...others] });
   });
 
-  it("makes a caption the person trimmed theirs: the line is hidden while held, the Outline warns before any rewrite, and the caption shows its own words once released", { timeout: 90_000 }, async () => {
+  /** A Studio edit as the Studio sends it: the planned operations, which the plan must produce, applied as the person. */
+  async function studio(edit: Edit | null, expected: string[]) {
+    expect(edit).not.toBeNull();
+    expect(edit!.ops.map((op) => op.op)).toEqual(expected);
+    await personChange(edit!.ops);
+  }
+  const cuesOfClip = (clip: GraphicsClip) => (clip.capability.params as { cues: { start: number; end: number; text: string }[] }).cues;
+
+  it("keeps a caption automatic through a Studio trim and nudge, so a rewritten line is shown and its old words never return", { timeout: 90_000 }, async () => {
     const { cited, scene, others } = await correctedWithNoPassAfter();
-    const before = await doc();
-    const clip = captionClip(before, scene.id);
-    expect(clip.provenance.by).toBe("system");
-    const stored = (clip.capability.params as { cues: { text: string }[] }).cues.map((c) => c.text).join(" ");
-    // A trimmed caption keeps its words: the cues are spread over the shorter clip in the same change set.
-    await personChange([{ op: "trimClip", clipId: clip.id, edge: "out", toFrame: clip.start + clip.duration - 3 }, { op: "setGraphicParams", clipId: clip.id, params: { ...(clip.capability.params as object), cues: cuesOfText(stored, clip.duration - 3) } }]);
+    const before = captionClip(await doc(), scene.id);
+    await studio(planTrim(await doc(), before.id, "out", before.start + before.duration - 3), ["trimClip", "setGraphicParams"]);
+    await studio(planNudge(await doc(), before.id, 2), ["moveClip"]);
     const d = await doc();
-    expect(captionClip(d, scene.id).provenance.by).toBe("user");
-    expect(isAutomaticCaption(d, captionClip(d, scene.id))).toBe(false);
-    expect(sceneCaptionSource(d, scene, isCaptionsClip)).toBe("own");
-    // While the line is held the compiler hides it, and shows what the scene's other lines say.
+    const clip = captionClip(d, scene.id);
+    expect(clip.duration).toBe(before.duration - 3);
+    expect(clip.start).toBe(before.start + 2);
+    // The edits wrote no word, so the clip is still automatic production's, and the Outline says the caption follows the script.
+    expect(clip.provenance.by).toBe("system");
+    expect(isAutomaticCaption(d, clip)).toBe(true);
+    expect(sceneCaptionSource(d, scene, isCaptionsClip)).toBe("script");
     await expectShown(d, { absent: [cited.text], present: others });
-    // The Outline says so at the moment of rewriting, before anything is released.
-    const mark = await markOf(d, cited.id);
-    expect(mark).toContain("Held from narration.");
-    expect(mark).toContain("does not change this scene's caption");
-    expect(mark).toContain("Inspector");
-    expect(mark).not.toContain("the scene's caption shows your words");
-    // Released, the caption shows its own stored words: the rewrite changed the line, not the caption.
+    expect(await markOf(d, cited.id)).toContain("the scene's caption shows your words");
+    // The person rewrites the line: the clip still holds the old one, and it is never shown, in the plan, the overlay, the sidecars or a render.
     await rewrite(cited.id);
     const released = await doc();
-    await expectShown(released, { absent: [REWRITTEN], present: [stored] });
+    expect(cuesOf(released, scene.id)).toContain(cited.text);
+    await expectShown(released, { absent: [cited.text], present: [REWRITTEN, ...others] });
+  });
+
+  it("keeps it automatic when a Studio trim cuts cues away too, and shows the script in the shorter clip", { timeout: 90_000 }, async () => {
+    const { cited, scene, others } = await correctedWithNoPassAfter();
+    const before = captionClip(await doc(), scene.id);
+    const cues = cuesOfClip(before);
+    expect(cues.length).toBeGreaterThan(1);
+    await studio(planTrim(await doc(), before.id, "out", before.start + cues[0].end), ["trimClip", "setGraphicParams"]);
+    const d = await doc();
+    expect(cuesOfClip(captionClip(d, scene.id)).length).toBe(1);
+    expect(captionClip(d, scene.id).provenance.by).toBe("system");
+    await rewrite(cited.id);
+    const released = await doc();
+    expect(cuesOfClip(captionClip(released, scene.id)).map((c) => c.text).join(" ")).toContain(cues[0].text);
+    await expectShown(released, { absent: [cited.text], present: [REWRITTEN] });
+    // The script's words are made again over the clip that is left.
+    const shown = (await shownBy(released)).plan.captions.filter((c) => c.clipId === before.id);
+    expect(Math.max(...shown.map((c) => c.endFrame))).toBeLessThanOrEqual(captionClip(released, scene.id).start + captionClip(released, scene.id).duration);
+    expect(shown.map((c) => c.text).join(" ")).toContain(REWRITTEN);
+    for (const other of others) expect(shown.map((c) => c.text).join(" ")).toContain(other);
+  });
+
+  it("keeps a person's re-timed cues while their words are the script's, and makes them again only when the words differ", { timeout: 90_000 }, async () => {
+    const { cited, scene } = await correctedWithNoPassAfter();
+    await rewrite(cited.id, cited.text);
+    const d0 = await doc();
+    const clip = captionClip(d0, scene.id);
+    const cues = cuesOfClip(clip);
+    expect(cues.length).toBeGreaterThan(1);
+    // The person moves the boundary between the first two cues earlier: the words are untouched.
+    const retimed = cues.map((c, i) => (i === 0 ? { ...c, end: c.end - 5 } : i === 1 ? { ...c, start: c.start - 5 } : c));
+    await personChange([{ op: "setGraphicParams", clipId: clip.id, params: { ...(clip.capability.params as object), cues: retimed } }]);
+    const d = await doc();
+    expect(captionClip(d, scene.id).provenance.by).toBe("system");
+    const timing = (plan: Awaited<ReturnType<typeof shownBy>>["plan"]) => plan.captions.filter((c) => c.clipId === clip.id).map((c) => [c.startFrame - clip.start, c.endFrame - clip.start]);
+    expect(timing((await shownBy(d)).plan)).toEqual(retimed.map((c) => [c.start, c.end]));
+    // The script changes a word: the cues are made again from it, over the clip's length.
+    await rewrite(cited.id, REWRITTEN);
+    const changed = await doc();
+    const again = timing((await shownBy(changed)).plan);
+    expect(again.length).toBeGreaterThan(0);
+    await expectShown(changed, { absent: [cited.text], present: [REWRITTEN] });
+  });
+
+  it("makes a caption the person split theirs on both sides, and the Outline warns before any rewrite", { timeout: 90_000 }, async () => {
+    const script = structuredClone(SCRIPT) as { chapters: { sections: { lines: { text: string; claims: string[] }[] }[] }[] };
+    script.chapters[1].sections[1].lines[0].claims = ["C1"];
+    await writeDirector(script);
+    await ws.create();
+    await pass();
+    const d0 = await doc();
+    const last = d0.script!.sections.at(-1)!.lines[0];
+    const scene = sceneOf(d0, last.id);
+    await personChange([corrected(claimByText(d0, "People who saw"), "People who saw bright morning light fell asleep earlier that night.")]);
+    const clip = captionClip(await doc(), scene.id);
+    // One cue over the whole clip: each half keeps the same text, which is why a split is decided by the operation and not by the words.
+    expect(cuesOfClip(clip)).toHaveLength(1);
+    await studio(planSplit(await doc(), clip.id, clip.start + Math.floor(clip.duration / 2)), ["splitClip", "setGraphicParams", "setGraphicParams"]);
+    const d = await doc();
+    const halves = ownedClips(d, scene.id).filter((o) => o.trackId === ownedClips(d, scene.id).find((c) => c.clip.id === clip.id)!.trackId).map((o) => o.clip as GraphicsClip);
+    expect(halves).toHaveLength(2);
+    for (const half of halves) {
+      expect(half.provenance.by).toBe("user");
+      expect(isAutomaticCaption(d, half)).toBe(false);
+    }
+    expect(sceneCaptionSource(d, scene, isCaptionsClip)).toBe("own");
+    const mark = await markOf(d, last.id);
+    expect(mark).toContain("does not change this scene's caption");
+    expect(mark).toContain("Inspector");
+    // While the line is held, neither half shows it.
+    await expectShown(d, { absent: [last.text] });
+  });
+
+  it("keeps a caption automatic when an agent only times it", { timeout: 90_000 }, async () => {
+    const { cited, scene, others } = await correctedWithNoPassAfter();
+    const d0 = await doc();
+    const clip = captionClip(d0, scene.id);
+    const edit = planTrim(d0, clip.id, "out", clip.start + clip.duration - 3);
+    expect(edit!.ops.map((op) => op.op)).toEqual(["trimClip", "setGraphicParams"]);
+    expect((await ws.store.beginRun(ID, { runId: "agent-run", scope: [{ kind: "scene", sceneId: scene.id }] })).status).toBe("applied");
+    const open = await doc();
+    expect((await ws.store.apply(ID, { id: "cs-agent-trim", baseRevision: open.revision, at: AT, by: "agent", runId: "agent-run", summary: "Trim the caption", ops: edit!.ops })).status).toBe("applied");
+    expect((await ws.store.endRun(ID, { runId: "agent-run", decision: "keep", changeSetId: "keep-agent", at: AT })).status).toBe("applied");
+    const d = await doc();
+    expect(captionClip(d, scene.id).duration).toBe(clip.duration - 3);
+    expect(captionClip(d, scene.id).provenance.by).toBe("system");
+    await rewrite(cited.id);
+    await expectShown(await doc(), { absent: [cited.text], present: [REWRITTEN, ...others] });
   });
 
   it("keeps a caption the person typed in the Inspector theirs: the line is hidden while held, and script text never replaces it", { timeout: 120_000 }, async () => {
@@ -1218,7 +1311,10 @@ describe("a held line in a preview, a render and an export", () => {
     const scene = sceneOf(d0, cited.id);
     const others = scene.scriptLineIds.filter((id) => id !== cited.id).map((id) => lines(d0).find((l) => l.id === id)!.text);
     const TYPED = "The caption I typed myself.";
+    expect(captionClip(d0, scene.id).provenance.by).toBe("system");
     await typeCaption(d0, scene.id, TYPED);
+    // A change of words makes the clip theirs, for good.
+    expect(captionClip(await doc(), scene.id).provenance.by).toBe("user");
     // No line is held: their words are what is shown, and the script's are not.
     await expectShown(await doc(), { absent: [cited.text, ...others], present: [TYPED] });
     expect(sceneCaptionSource(await doc(), scene, isCaptionsClip)).toBe("own");

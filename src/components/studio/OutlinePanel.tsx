@@ -18,7 +18,7 @@
  * nothing now) is not, whatever the last pass saw. The mark says what
  * rewriting does to the scene's caption, by the same rule the compiler uses
  * (`sceneCaptionSource`): an automatic caption follows the script, so it shows
- * the rewritten line; a caption a person or an agent made or changed is left
+ * the rewritten line; a caption a person or an agent wrote, edited or split is left
  * as it is, and the Inspector is where it is edited.
  */
 import { useRef, useState } from "react";
