@@ -26,7 +26,7 @@ const FORMATS = [
 ] as const;
 
 /** The lengths offered per format, in seconds, inside the range the server accepts (#345); the first is the default. */
-const LENGTHS: Record<(typeof FORMATS)[number]["id"], ReadonlyArray<{ seconds: number; label: string }>> = {
+export const LENGTHS: Record<(typeof FORMATS)[number]["id"], ReadonlyArray<{ seconds: number; label: string }>> = {
   youtube: [
     { seconds: 180, label: "About 3 minutes" },
     { seconds: 60, label: "About 1 minute" },

@@ -7,6 +7,11 @@
  * through the production session like every other edit, so an automatic run
  * sees exactly the change a person would make anywhere else. An edit is sent
  * when the field loses focus or Enter is pressed, and only when it changed.
+ *
+ * A line a person rewrites here is their own words: the edit also clears the
+ * line's claim links, so it is no longer held from narration or checked
+ * against research claims, and a claim that changes later does not touch it.
+ * This is how a held line is released from the Studio; a note says so.
  */
 import { useRef, useState } from "react";
 
@@ -18,12 +23,14 @@ import type { CommandOutcome } from "@/lib/video/studio/production-session";
 import type { Production, Scene } from "@/types/production";
 import { useWorkspace } from "./workspace";
 
+const NOTE_ID = "outline-lines-note";
+
 function sceneLines(production: Production, scene: Scene) {
   const lines = new Map((production.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
   return scene.scriptLineIds.flatMap((id) => lines.get(id) ?? []);
 }
 
-function Field({ label, value, max, disabled, onCommit }: { label: string; value: string; max: number; disabled: boolean; onCommit: (next: string) => Promise<CommandOutcome> }) {
+function Field({ label, value, max, disabled, describedBy, onCommit }: { label: string; value: string; max: number; disabled: boolean; describedBy?: string; onCommit: (next: string) => Promise<CommandOutcome> }) {
   // The field stays mounted, so it keeps focus; a new stored value starts a fresh draft.
   // `base` is null after a refused edit, so the next render takes the stored text again.
   const [base, setBase] = useState<string | null>(value);
@@ -48,6 +55,7 @@ function Field({ label, value, max, disabled, onCommit }: { label: string; value
   return (
     <input
       aria-label={label}
+      aria-describedby={describedBy}
       value={draft}
       maxLength={max}
       // Read-only rather than disabled while a command runs, so the field keeps keyboard focus.
@@ -72,14 +80,20 @@ export function OutlinePanel() {
   const production = state.view.production;
   const scenes = production.storyboard?.scenes ?? [];
   if (scenes.length === 0) return <p className="text-xs text-muted-foreground">The outline appears here once it is written.</p>;
+  // A narrated script (it has chapters) has spoken lines of up to 300 characters; a one-cue caption is shorter.
+  const narrated = production.script?.chapters !== undefined;
+  const cites = narrated && scenes.some((scene) => sceneLines(production, scene).some((line) => line.claimIds.length > 0));
   return (
     <div className="min-w-0">
       <h3 className="text-xs font-medium text-foreground">Outline</h3>
+      {cites ? (
+        <p id={NOTE_ID} className="mt-0.5 text-xs text-muted-foreground">
+          A line you rewrite here is your own words: it stops citing research claims, so it is never held from narration or revised when a claim changes.
+        </p>
+      ) : null}
       <ol className="mt-1.5 space-y-2">
         {scenes.map((scene, i) => {
           const lines = sceneLines(production, scene);
-          // A narrated script (it has chapters) has spoken lines of up to 300 characters; a one-cue caption is shorter.
-          const narrated = production.script?.chapters !== undefined;
           return (
             <li key={scene.id} className="grid grid-cols-[1.25rem_minmax(0,1fr)] gap-x-1.5 gap-y-1">
               <span className="pt-1.5 text-right text-xs text-muted-foreground tabular-nums">{i + 1}</span>
@@ -99,7 +113,9 @@ export function OutlinePanel() {
                     value={line.text}
                     max={narrated ? SCRIPT_LIMITS.line : CAPTION_LIMITS.text}
                     disabled={state.busy}
-                    onCommit={(text) => session.apply(narrated ? `Line ${k + 1} of scene ${i + 1}` : `Caption of scene ${i + 1}`, [{ op: "editScriptLine", lineId: line.id, text }])}
+                    describedBy={cites && line.claimIds.length > 0 ? NOTE_ID : undefined}
+                    // Rewriting a line that cites claims makes it the person's own words, which cite none.
+                    onCommit={(text) => session.apply(narrated ? `Line ${k + 1} of scene ${i + 1}` : `Caption of scene ${i + 1}`, [{ op: "editScriptLine", lineId: line.id, text, ...(line.claimIds.length > 0 ? { claimIds: [] } : {}) }])}
                   />
                 </div>
               ))}
