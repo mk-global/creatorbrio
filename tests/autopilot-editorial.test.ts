@@ -1207,6 +1207,69 @@ describe("a whole-chapter finding", () => {
   });
 });
 
+describe("what settles a whole-chapter fact no claim supports", () => {
+  const open = (report: ReconcileReport) => report.findings.filter((f) => f.code === "editorial_open");
+  const REWRITE = "rewrite every line of this chapter that automatic production wrote";
+  const RETITLE = "retitle every scene of this chapter whose title automatic production set";
+  /** The finding is flagged for chapter 1 and both rounds change nothing; what it still owns there is the lines and the scenes' titles. */
+  async function flagged() {
+    await ws.create();
+    await answer("critic", factual(null), 1);
+    await answer("repairer", { lines: [] });
+    const first = await pass();
+    const d = await doc();
+    return { first, own: chapterLines(d, 0), scenes: viewsOf(d)[0].titles.flatMap((t) => t.sceneIds) };
+  }
+  const rewriteAll = (own: { id: string }[]) => personChange(own.map((l, i) => ({ op: "editScriptLine", lineId: l.id, text: `My own words, number ${i + 1}, about the evening.` })));
+  const retitleAll = (scenes: string[]) => personChange(scenes.map((sceneId) => ({ op: "editScene", sceneId, patch: { title: "The evening before" } })));
+
+  it("names the lines and the titles automatic production still owns before any edit, so one line's edit is not offered as the way", { timeout: 120_000 }, async () => {
+    const { first } = await flagged();
+    expect(open(first.report)).toHaveLength(1);
+    expect(open(first.report)[0].message).toContain(`an edit of one line does not settle it: ${REWRITE} and ${RETITLE}, in the Outline`);
+    expect(open(first.report)[0].message).not.toContain("edit any line");
+  });
+
+  it("drops its titles from the message once they are the person's, and the finding is settled by rewriting every line", { timeout: 120_000 }, async () => {
+    const { own, scenes } = await flagged();
+    await retitleAll(scenes);
+    const calls = await ws.modelCalls();
+    const { report } = await pass();
+    expect(await ws.modelCalls()).toBe(calls);
+    expect(open(report)).toHaveLength(1);
+    expect(open(report)[0].message).toContain(`an edit of one line does not settle it: ${REWRITE}, in the Outline`);
+    expect(open(report)[0].message).not.toContain("retitle");
+
+    // What it says settles it.
+    await rewriteAll(own);
+    const settled = await pass();
+    expect(await ws.modelCalls()).toBe(calls);
+    expect(settled.report.findings.filter((f) => f.code.startsWith("editorial_"))).toEqual([]);
+    expect((await doc()).stage).toBe("review");
+  });
+
+  it("drops its lines from the message once they are the person's, and the finding is settled by retitling the scenes", { timeout: 120_000 }, async () => {
+    const { own, scenes } = await flagged();
+    await rewriteAll(own);
+    const calls = await ws.modelCalls();
+    const { report } = await pass();
+    expect(await ws.modelCalls()).toBe(calls);
+    expect(open(report)).toHaveLength(1);
+    // No line of it is left for automatic production to rewrite: the message does not ask the person for what they have done.
+    expect(open(report)[0].message).toContain(`${RETITLE}, in the Outline`);
+    expect(open(report)[0].message).not.toContain("rewrite every line");
+    expect(open(report)[0].message).not.toContain("does not settle it");
+    expect((await doc()).stage).not.toBe("review");
+
+    // What it says settles it.
+    await retitleAll(scenes);
+    const settled = await pass();
+    expect(await ws.modelCalls()).toBe(calls);
+    expect(settled.report.findings.filter((f) => f.code.startsWith("editorial_"))).toEqual([]);
+    expect((await doc()).stage).toBe("review");
+  });
+});
+
 describe("a flagged title when no line of the chapter is automatic production's any more", () => {
   it("is still reported and still holds readiness, at no cost", { timeout: 120_000 }, async () => {
     await ws.create();

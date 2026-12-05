@@ -1380,7 +1380,7 @@ export class Pass {
    * what is in a scene the person decided, or in a script they approved, is theirs to keep, and is reported without
    * holding it. What a person wrote or edited is not reviewed at all, so it has no finding, and once they have edited any line of a chapter its
    * whole-chapter findings (about no line in particular) are dropped: they have taken it on (`takenOn`). A factual-accuracy one is
-   * not, and says that an edit of one line does not settle it. A finding about a line names it (`lineIds`), for the headline and the Outline.
+   * not, and says what settles it (`settling`). A finding about a line names it (`lineIds`), for the headline and the Outline.
    */
   private reportEditorial(view: ChapterView, findings: readonly EditorialFinding[], round: number, changeable: ReadonlySet<string>, unattributed: ReadonlySet<string>): void {
     const scenes = this.doc.storyboard?.scenes ?? [];
@@ -1419,8 +1419,7 @@ export class Pass {
       const approved = this.doc.script?.status === "approved";
       const lost = f.lineId !== null ? unattributed.has(f.lineId) : changeable.size === 0 && !decided && !approved;
       const rounds = round >= MAX_REPAIR_ROUNDS ? `still open after ${MAX_REPAIR_ROUNDS} repair rounds` : "not repaired";
-      // A whole-chapter fact no claim supports stays held after the person's edit of another line, so an edit of any line no longer settles it.
-      const settle = f.lineId === null && view.omitted.lines > 0 ? "an edit of one line does not settle it: rewrite every line of this chapter that automatic production wrote, in the Outline" : "edit any line of this chapter in the Outline to settle this";
+      const settle = this.settling(view, f);
       const why = decided
         ? f.lineId !== null
           ? `in a scene ${decided}`
@@ -1436,6 +1435,21 @@ export class Pass {
               : `${rounds}; ${settle}`;
       this.findings.push({ code: decided || approved ? "editorial_on_your_line" : "editorial_open", severity: "material", ...(scene ? { sceneId: scene.id } : {}), ...lineIds, message: `${head} (${where}, ${why}; suggested: ${f.fix})` });
     }
+  }
+
+  /**
+   * What settles a whole-chapter finding, by rubric item and by what automatic production still owns in the chapter. Any
+   * line the person edits is theirs, so a whole-chapter finding is dropped once they own one (`takenOn`), and editing any
+   * line settles it. A fact no cited claim supports is never dropped that way, and its review is kept for what is left of
+   * the chapter, so it is settled only once no line automatic production wrote (`view.lines`) and no title it set
+   * (`view.titles`) is left: the message names whichever of the two the chapter still holds.
+   */
+  private settling(view: ChapterView, f: EditorialFinding): string {
+    const lines = view.lines.length > 0;
+    const retitle = "retitle every scene of this chapter whose title automatic production set";
+    if (f.rubric !== "factual-accuracy") return lines ? "edit any line of this chapter in the Outline to settle this" : `${retitle}, in the Outline`;
+    const rewrite = "rewrite every line of this chapter that automatic production wrote";
+    return `${lines ? "an edit of one line does not settle it: " : ""}${[...(lines ? [rewrite] : []), ...(view.titles.length > 0 ? [retitle] : [])].join(" and ")}, in the Outline`;
   }
 
   /**

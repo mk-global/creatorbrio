@@ -354,7 +354,10 @@ They are committed in a change set scoped to those lines and their scenes, and t
   A finding about no line in particular names how to settle it: edit any line of the chapter in the Outline.
   Once the person owns a line there they have taken the chapter on, and its whole-chapter findings are dropped from the report and buy no repair, so what is repaired is what is reported.
   A factual-accuracy finding is never dropped this way: the review fails closed, so a statement of fact no cited claim supports stays held after the person's edit of another line.
-  It is repaired only on the lines automatic production may change, and its message says that an edit of one line no longer settles it.
+  It is repaired only on the lines automatic production may change.
+  Its review is kept for what is left of the chapter, so it is settled only once no line automatic production wrote and no title it set is left.
+  Its message says so, and names what the chapter still holds: that an edit of one line does not settle it, and to rewrite every line of the chapter that automatic production wrote, to retitle every scene whose title it set, or both.
+  A chapter in which the person has rewritten every line is asked only to retitle its scenes, and one whose scenes they have retitled only to rewrite its lines, so the message always names an action that settles the finding.
 - **A finding about a line names it.**
   Every finding about a line carries its id (`lineIds`, as the narration gate's findings do), so the pass headline counts a material one as a line that needs the person's decision instead of saying nothing needed doing.
 - **Minor findings** are reported as information.
