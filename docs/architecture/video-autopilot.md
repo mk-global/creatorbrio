@@ -323,11 +323,15 @@ The rubric's own rules are the server's, not the critic's choice:
 Material findings on lines are repaired by the story director as line proposals for the lines they target (all the chapter's changeable lines for a chapter-wide finding).
 They are committed in a change set scoped to those lines and their scenes, and the chapter is reviewed again in the same pass:
 
-- **At most two repair rounds per chapter, counted over its history.**
-  The rounds a chapter has used are the highest round among its repairs under the rubric and prompt versions in force, made since automatic production last wrote its lines for a reason other than a repair.
-  That is the script, or the revision of one of its lines after a corrected claim.
-  Nothing else gives a round back: not a person's edit, an undo or a restore, a stop, a crash, or a repair that changed no line.
+- **At most two repair rounds per chapter, counted over its history, never over a clock.**
+  The rounds a chapter has used are the highest round among its repairs under the rubric and prompt versions in force that followed the chapter's anchor.
+  The anchor is the script and the revisions of the chapter's lines (the writes automatic production made for a reason other than a repair), each by its step fingerprint.
+  Every repair records the anchor it followed, and counts while it names every record of the current anchor, so a clock set back, or a ledger from a machine whose clock ran ahead, gives no round back.
+  A revision after a corrected claim is a new record, so the repairs before it stop counting.
+  A repair recorded before anchors were kept names none, and counts, so such a ledger gets fewer rounds, never more.
+  Nothing else gives a round back: not a person's edit or deletion of a line (which only removes records from the anchor), an undo or a restore, a stop, a crash, or a repair that changed no line.
   A new rubric or prompt version, or a corrected claim that revises one of the chapter's lines, gives it two rounds again.
+  One pass makes at most two repairs of a chapter whatever the ledger says, the round rising with each, and a stop is honoured between one repair and the next.
   A finding still open after the second is reported as `editorial_open` with its suggested fix, and the production is not advanced to review; no third round starts.
   The rubric is never lowered to pass.
 - **Repairs follow the script's rules for lines.**
@@ -338,15 +342,19 @@ They are committed in a change set scoped to those lines and their scenes, and t
   A stored repair that is not valid is never committed or bought again: the chapter stays as it is with its findings and a material `stored_repair_invalid` finding, and the person edits its lines in the Outline.
   A stored review whose findings are not valid is passed over, and the chapter is reviewed again.
 - **A repaired line is automatic production's own line.**
-  It is recorded like the script's and the revisions' lines, on the record that commits the change (with the round, so a crash after the commit keeps both), and rebuilt from the proposal when a record lost it.
+  It is recorded like the script's and the revisions' lines, on the record that commits the change (with the round and the anchor it followed, so a crash after the commit keeps them), and rebuilt from the proposal when a record lost it.
   The pass therefore never mistakes it for the person's, and a claim it cites changing revises it like any generated line.
 - **A scene the person decided is reported, never held against the run.**
   A material finding on a line or title in a scene they decided (`heldBy`) is reported as `editorial_on_your_line`.
   So is a material finding on a line of a script they approved, which says the script is theirs.
   Like other decisions that are theirs, it never holds review.
-- **A whole-chapter finding stops once the person edits a line of the chapter.**
+- **A whole-chapter finding stops once the person edits a line of the chapter, except for a fact.**
   A finding about no line in particular names how to settle it: edit any line of the chapter in the Outline.
-  Once the person owns a line there they have taken the chapter on, and its whole-chapter findings are dropped.
+  Once the person owns a line there they have taken the chapter on, and its whole-chapter findings are dropped from the report and buy no repair, so what is repaired is what is reported.
+  A factual-accuracy finding is never dropped this way: the review fails closed, so a statement of fact no cited claim supports stays held after the person's edit of another line.
+  It is repaired only on the lines automatic production may change, and its message says that an edit of one line no longer settles it.
+- **A finding about a line names it.**
+  Every finding about a line carries its id (`lineIds`, as the narration gate's findings do), so the pass headline counts a material one as a line that needs the person's decision instead of saying nothing needed doing.
 - **Minor findings** are reported as information.
 
 A review is kept while nothing automatic production wrote in the chapter has changed: its lines and titles, the claims they cite, whether any claim assessed as supported may be cited, and the rubric and prompt.
@@ -356,6 +364,7 @@ A review made of at least the items left, in the same order and context, still h
 Its report says how many lines or titles it covered are no longer in the review, because they are the person's now or are held from narration.
 A change to automatic content (a revised or repaired line, a corrected claim, a claim that may now be cited) is a new item and reviews that chapter again, and only that chapter.
 A new rubric version re-reviews every chapter.
+A narrated production made before the editorial review existed is reviewed on its next pass (a change a person or an agent makes notifies an idle run), which may repair lines automatic production wrote and spends from its budget.
 A person's own claim does not count as one that may be cited, for the same reason.
 A changed brief does not re-review: an existing script is never rewritten for a new instruction, so its review is not redone for one either.
 
@@ -396,7 +405,7 @@ The attempt-limit message names the part that failed: the search found no pages 
 
 The proposal and its cost are written to the ledger before anything is committed, so a crash between the call and the commit commits the stored proposal on Resume and never buys it again.
 
-Model routes come from `data/video-models.json` when it exists (validated strictly) or the shipped defaults: `director.outline` on `opus` at `medium` effort, a $0.50 cap and a five-minute deadline; `researcher` on `opus` at `medium` effort, a $1 cap and a seven-minute deadline; `verifier` on `opus` at `low` effort, a $0.25 cap and a three-minute deadline; `director.script`, which writes the script and revises its lines, on `opus` at `medium` effort, a $1 cap and a seven-minute deadline.
+Model routes come from `data/video-models.json` when it exists (validated strictly) or the shipped defaults: `director.outline` on `opus` at `medium` effort, a $0.50 cap and a five-minute deadline; `researcher` on `opus` at `medium` effort, a $1 cap and a seven-minute deadline; `verifier` on `opus` at `low` effort, a $0.25 cap and a three-minute deadline; `director.script`, which writes the script, revises its lines and repairs chapters after an editorial review, on `opus` at `medium` effort, a $1 cap and a seven-minute deadline; `critic.editorial`, which reviews one chapter per call, on `opus` at `medium` effort, a $0.50 cap and a five-minute deadline.
 The child process gets `--model` and `--effort` explicitly, and the shell variables that would change the model, its aliases, the effort or thinking (`ANTHROPIC_MODEL`, the `ANTHROPIC_DEFAULT_*_MODEL` aliases, `ANTHROPIC_SMALL_FAST_MODEL`, `CLAUDE_CODE_EFFORT_LEVEL`, `MAX_THINKING_TOKENS`) are removed from its environment, as is the Brave Search key (`BRAVE_SEARCH_API_KEY`), which no model call needs; the web search's own Claude child is not given it either. Settings files the CLI reads itself still apply; the model that actually answered is recorded from the CLI's own usage report either way.
 
 ## Files
