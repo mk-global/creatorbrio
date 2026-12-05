@@ -42,7 +42,7 @@ import { sceneCaption, sceneCaptionSource } from "@/lib/video/production/narrati
 import { estimateMs, isLineRevision, isScriptProposal, lineDigest, narratableClaims, NARRATION_WPM, parseScript, proposedLines, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, scriptInput, scriptOps, wordRange } from "./script";
 import { isWrittenLine, judgeLine, LINE_WRITERS, lineMemories, linksDigest, memoryOutputs, type LineMemory } from "./line-memory";
 import { parseRevision, REVISE_PROMPT_VERSION, REVISE_SCHEMA, REVISE_SYSTEM_PROMPT, reviseInput } from "./revise";
-import { chapterViews, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORIAL_PROMPT_VERSION, EDITORIAL_RUBRIC_VERSION, isChapterRepair, isStoredFindings, keepsOrder, MAX_REPAIR_ROUNDS, parseFindings, parseRepair, REPAIR_SCHEMA, REPAIR_SYSTEM_PROMPT, repairInput, takenOn, type ChapterView, type EditorialFinding, type RepairedLine } from "./editorial";
+import { chapterViews, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORIAL_PROMPT_VERSION, EDITORIAL_RUBRIC_VERSION, isChapterRepair, isStoredFindings, keepsOrder, MAX_REPAIR_ROUNDS, parseFindings, parseRepair, REPAIR_SCHEMA, REPAIR_SYSTEM_PROMPT, repairInput, takenOn, type ChapterView, type EditorialFinding } from "./editorial";
 import { contextAround, isStoredVerification, locateQuote, parseVerdict, sameVerification, unsupportedWithoutPassages, verificationOf, VERIFIER_SYSTEM_PROMPT, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, VERIFY_SCHEMA, verifyInput, type LocatedPassage } from "./verification";
 import { fit, hasResearch, isResearchProposal, parseResearch, RESEARCH_PROMPT_VERSION, RESEARCH_SCHEMA, RESEARCHER_SYSTEM_PROMPT, researchInput, researchOps, SEARCH_CAP_USD, storableUrl, type ResearchProposal } from "./research";
 import { LIMITS } from "@/lib/video/production/limits";
@@ -1169,7 +1169,7 @@ export class Pass {
       const material = findings.filter((f) => f.severity === "material" && f.title === null && !takenOn(view, f));
       const changeable = this.changeableLines(view, unattributed);
       const targets = new Set(material.flatMap((f) => (f.lineId ? [f.lineId] : view.lines.map((l) => l.id))).filter((id) => changeable.has(id)));
-      if (material.length === 0 || round >= MAX_REPAIR_ROUNDS || targets.size === 0 || !(await this.repairChapter(view, material, targets, round + 1, history.anchor))) {
+      if (material.length === 0 || round >= MAX_REPAIR_ROUNDS || targets.size === 0 || !(await this.repairChapter(view, material, targets, round + 1, history.named))) {
         this.reportEditorial(view, findings, round, changeable, unattributed);
         return;
       }
@@ -1180,27 +1180,37 @@ export class Pass {
   /**
    * What a chapter's repair rounds follow, and how many it has used. The anchor is the script and the revisions of the
    * chapter's lines, by fingerprint: the writes automatic production made for a reason other than a repair. A repair
-   * records the anchor it followed, and counts as a round while it names every record of the current anchor, so a round
-   * is tied to the history it came after, never to a clock (a stepped-back clock, or a record from a machine whose clock
-   * ran ahead, gives nothing back). A revision after a corrected claim is a new record and starts the rounds again.
+   * records the history it followed (`named`: the current anchor and every record an earlier repair of the chapter
+   * named), and counts as a round while it names every record of the current anchor, so a round is tied to the history
+   * it came after, never to a clock (a stepped-back clock, or a record from a machine whose clock ran ahead, gives
+   * nothing back). A record some repair of the chapter has named is never new, whenever it returns to the anchor: a
+   * deleted line that an undo or a re-insertion brings back, or a section a regrouping takes out of the chapter and
+   * puts back, regains its revisions without regaining a round. Only a record no repair of the chapter named, a
+   * revision after a corrected claim, is new, and starts the rounds again.
    * The count follows the chapter's history, not its content, so nothing a person does (editing or deleting a line only
    * removes records from the anchor), no undo or restore, no stop or crash, and no repair that changed no line gives a
    * round back. A repair made before anchors were recorded names none and counts, so a ledger of that kind fails toward
    * fewer rounds, never more.
    */
-  private async repairHistory(view: ChapterView): Promise<{ rounds: number; anchor: string[] }> {
+  private async repairHistory(view: ChapterView): Promise<{ rounds: number; named: string[] }> {
     const ids = new Set((this.doc.script?.sections ?? []).filter((s) => view.chapter.sectionIds.includes(s.id)).flatMap((s) => s.lines.map((l) => l.id)));
     const records = (await this.deps.ledger.listSteps()).filter((r) => r.status === "succeeded");
-    const anchor = records.filter((r) => r.kind === "script" || (r.kind === "revise-line" && ids.has(r.unit))).map((r) => r.fingerprint).sort();
+    const written = records.filter((r) => r.kind === "script" || r.kind === "revise-line");
+    const anchor = written.filter((r) => r.kind === "script" || ids.has(r.unit)).map((r) => r.fingerprint).sort();
     const rubric = digest(EDITORIAL_RUBRIC_VERSION);
     const prompt = digest(EDITORIAL_PROMPT_VERSION);
+    const repairs = records.filter((r) => r.kind === "repair-chapter" && r.unit === view.chapter.id);
+    const namedBy = (r: StepRecord) => (typeof r.outputs.anchor === "string" ? r.outputs.anchor.split(",") : []);
     const follows = (r: StepRecord) => {
       if (typeof r.outputs.anchor !== "string") return true;
-      const named = new Set(r.outputs.anchor.split(","));
-      return anchor.every((fp) => named.has(fp));
+      const has = new Set(namedBy(r));
+      return anchor.every((fp) => has.has(fp));
     };
-    const rounds = records.filter((r) => r.kind === "repair-chapter" && r.unit === view.chapter.id && r.inputs.rubric === rubric && r.inputs.prompt === prompt && follows(r)).map((r) => Number(r.outputs.round) || 0);
-    return { rounds: Math.max(0, ...rounds), anchor };
+    // Only the ledger's own records can be named, so a damaged record cannot grow what a repair carries forward.
+    const known = new Set(written.map((r) => r.fingerprint));
+    const named = new Set([...anchor, ...repairs.flatMap(namedBy).filter((fp) => known.has(fp))]);
+    const rounds = repairs.filter((r) => r.inputs.rubric === rubric && r.inputs.prompt === prompt && follows(r)).map((r) => Number(r.outputs.round) || 0);
+    return { rounds: Math.max(0, ...rounds), named: [...named].sort() };
   }
 
   /**
@@ -1295,14 +1305,14 @@ export class Pass {
    * commits it (so a crash after the commit keeps it), together with the round and the anchor it followed (see
    * `repairHistory`). False when a stored repair is not valid: nothing was applied and the chapter's findings stand.
    */
-  private async repairChapter(view: ChapterView, material: readonly EditorialFinding[], targets: ReadonlySet<string>, round: number, anchor: readonly string[]): Promise<boolean> {
+  private async repairChapter(view: ChapterView, material: readonly EditorialFinding[], targets: ReadonlySet<string>, round: number, named: readonly string[]): Promise<boolean> {
     const started = Date.now();
     const unit = view.chapter.id;
     const claims = narratableClaims(this.doc);
     const fp = fingerprint({
       kind: "repair-chapter",
       unit,
-      inputs: { chapter: this.chapterDigest(view), findings: material, targets: [...targets].sort(), claims: claims.map((c) => [c.id, c.text]), round, anchor, rubric: EDITORIAL_RUBRIC_VERSION, prompt: EDITORIAL_PROMPT_VERSION },
+      inputs: { chapter: this.chapterDigest(view), findings: material, targets: [...targets].sort(), claims: claims.map((c) => [c.id, c.text]), round, anchor: named, rubric: EDITORIAL_RUBRIC_VERSION, prompt: EDITORIAL_PROMPT_VERSION },
     });
     const byId = new Map(view.lines.map((l) => [l.id, l]));
     let record = await this.deps.ledger.readStep(fp.fingerprint);
@@ -1329,7 +1339,7 @@ export class Pass {
       }
       // Only the lines it really changes are kept and remembered: a line returned as it was stays as the claims under it left it.
       const kept = parsed.lines.filter((r) => lineDigest(byId.get(r.lineId)!) !== lineDigest(r));
-      const outputs = { round: String(round), anchor: anchor.join(","), ...this.writtenOutputs(kept.map((r) => ({ id: r.lineId, text: r.text, claimIds: r.claimIds }))) };
+      const outputs = { round: String(round), anchor: named.join(","), ...this.writtenOutputs(kept.map((r) => ({ id: r.lineId, text: r.text, claimIds: r.claimIds }))) };
       record = this.record("repair-chapter", unit, fp, { status: "committing", proposal: kept, changeSetId: `cs-repair-${fp.fingerprint.slice(0, 16)}`, costUsd: cost, model, outputs });
       await this.deps.ledger.writeStep(record);
     } else {
@@ -1359,7 +1369,7 @@ export class Pass {
       why = `round ${round}: the repair changed no line`;
     }
     // The round is recorded even when nothing changed, with the anchor it followed: the chapter's history counts it (see `repairHistory`).
-    await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs: { ...this.lineOutputsOf(record!, this.knownClaimIds()), anchor: anchor.join(",") }, at: this.deps.now() });
+    await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs: { ...this.lineOutputsOf(record!, this.knownClaimIds()), anchor: named.join(",") }, at: this.deps.now() });
     this.report("repair-chapter", unit, changed.length > 0 ? "ran" : "skipped", why, started, cost, model);
     return true;
   }

@@ -975,6 +975,107 @@ describe("the repair rounds a chapter has used, whatever the clock does", () => 
   });
 });
 
+describe("the repair rounds a chapter has used, when what they followed comes back", () => {
+  const repairCalls = async () => (await roles()).filter((r) => r === "repairer").length;
+  const open = (report: ReconcileReport) => report.findings.filter((f) => f.code === "editorial_open");
+  const NOTHING = { lines: [] };
+
+  /**
+   * A corrected claim revises chapter 2's first line, and its review flags the line after it every time. The run stops
+   * after the first repair; the person deletes the revised line (and its link in the scene); the second repair is made
+   * without that revision in the chapter's history. Both rounds are spent, and a third repair is answered, so a third
+   * call is a round that came back.
+   */
+  async function twoRoundsAroundADeletion() {
+    await ws.create();
+    expect((await pass()).run.state).toBe("idle");
+    await answer("critic", material("L2"));
+    await answer("repairer", { lines: [{ line: "L2", text: "Round one says to start tomorrow.", claims: [] }] }, 1);
+    await answer("repairer", NOTHING, 2);
+    await answer("repairer", { lines: [{ line: "L2", text: "Round three says to start tomorrow.", claims: [] }] }, 3);
+    await personChange([corrected(claimByText(await doc(), "People who saw"), "In one study of 40 adults, people who saw morning light fell asleep earlier that night.")]);
+    const stop = new AbortController();
+    const write = Ledger.prototype.writeStep;
+    vi.spyOn(Ledger.prototype, "writeStep").mockImplementation(async function (this: Ledger, record) {
+      const written = await write.call(this, record);
+      if (record.kind === "repair-chapter" && record.status === "succeeded") stop.abort();
+      return written;
+    });
+    expect((await pass({ signal: stop.signal })).run.state).toBe("stopped");
+    vi.restoreAllMocks();
+    expect(await repairCalls()).toBe(1);
+
+    const d = await doc();
+    const revised = chapterLines(d, 1)[0];
+    const scene = sceneOf(d, revised.id);
+    const section = d.script!.sections.find((x) => x.lines.some((l) => l.id === revised.id))!;
+    await personChange([{ op: "editScene", sceneId: scene.id, patch: { scriptLineIds: scene.scriptLineIds.filter((id) => id !== revised.id) } }, { op: "removeScriptLine", lineId: revised.id }]);
+    await pass();
+    expect(await repairCalls()).toBe(2);
+    return { revised, sectionId: section.id };
+  }
+
+  it("are not given back by an undo that brings the deleted line, and the revision it holds, back", { timeout: 240_000 }, async () => {
+    const { revised } = await twoRoundsAroundADeletion();
+    // The person undoes until the line is back and presses Continue.
+    for (let n = 1; n <= 6 && !lines(await doc()).some((l) => l.id === revised.id); n++) expect((await ws.store.undo(ID, { changeSetId: `u${n}`, at: AT })).status).toBe("applied");
+    expect(lines(await doc()).some((l) => l.id === revised.id)).toBe(true);
+    const loaded = await ws.store.load(ID);
+    if (loaded.status !== "ok") throw new Error(loaded.status);
+    await ledger().updateRun((r) => ({ ...r!, continuedAtGeneration: loaded.state.generation, historyHold: null }));
+    const { report, run } = await pass();
+    expect(run.state).toBe("idle");
+    expect(await repairCalls()).toBe(2);
+    expect(open(report)).toHaveLength(1);
+    expect(open(report)[0].message).toContain("still open after 2 repair rounds");
+  });
+
+  it("are not given back by a line inserted again with the id the deleted one had", { timeout: 240_000 }, async () => {
+    const { revised, sectionId } = await twoRoundsAroundADeletion();
+    // The person writes a line of their own with the deleted line's id: its revision is in the chapter's history again.
+    await personChange([{ op: "insertScriptLine", sectionId, afterLineId: null, line: { id: revised.id, speaker: "narrator", text: "My own opening for this chapter.", claimIds: [], estimatedMs: 2000 } }]);
+    const { report, run } = await pass();
+    expect(run.state).toBe("idle");
+    expect(await repairCalls()).toBe(2);
+    expect(open(report)).toHaveLength(1);
+    expect(open(report)[0].message).toContain("still open after 2 repair rounds");
+  });
+
+  it("are not given back by a regrouping of the chapters that takes the revised section out of the chapter and puts it back", { timeout: 240_000 }, async () => {
+    await ws.create();
+    expect((await pass()).run.state).toBe("idle");
+    // Every review of a chapter finds a problem with the chapter as a whole, and no repair changes a line.
+    await answer("critic", material(null));
+    await answer("repairer", NOTHING);
+    await personChange([corrected(claimByText(await doc(), "People who saw"), "In one study of 40 adults, people who saw morning light fell asleep earlier that night.")]);
+    const stop = new AbortController();
+    const write = Ledger.prototype.writeStep;
+    vi.spyOn(Ledger.prototype, "writeStep").mockImplementation(async function (this: Ledger, record) {
+      const written = await write.call(this, record);
+      if (record.kind === "repair-chapter" && record.status === "succeeded") stop.abort();
+      return written;
+    });
+    expect((await pass({ signal: stop.signal })).run.state).toBe("stopped");
+    vi.restoreAllMocks();
+    const second = async () => (await repairsOf()).filter((r) => r.unit === "ch-2" && r.status === "succeeded").length;
+    expect(await second()).toBe(1);
+
+    // The person moves chapter 2's first section, the one holding the revised line, to the end of chapter 1: chapter 2's second round is made without it.
+    const chapters = (await doc()).script!.chapters!;
+    const [first, last] = chapters;
+    await personChange([{ op: "setScriptChapters", chapters: [{ ...first, sectionIds: [...first.sectionIds, last.sectionIds[0]] }, { ...last, sectionIds: last.sectionIds.slice(1) }] }]);
+    await pass();
+    expect(await second()).toBe(2);
+
+    // And puts it back: the revision is in chapter 2's history again, and so are the two rounds made after it.
+    await personChange([{ op: "setScriptChapters", chapters }]);
+    const { report, run } = await pass();
+    expect(run.state).toBe("idle");
+    expect(await second()).toBe(2);
+    expect(open(report).filter((f) => f.message.startsWith("What the research found"))).toHaveLength(1);
+  });
+});
+
 describe("a finding about a line", () => {
   it("names the line, so the headline asks for the person's decision and the Outline can mark it", { timeout: 120_000 }, async () => {
     await ws.create();

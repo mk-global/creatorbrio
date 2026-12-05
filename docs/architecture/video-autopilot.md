@@ -326,10 +326,12 @@ They are committed in a change set scoped to those lines and their scenes, and t
 - **At most two repair rounds per chapter, counted over its history, never over a clock.**
   The rounds a chapter has used are the highest round among its repairs under the rubric and prompt versions in force that followed the chapter's anchor.
   The anchor is the script and the revisions of the chapter's lines (the writes automatic production made for a reason other than a repair), each by its step fingerprint.
-  Every repair records the anchor it followed, and counts while it names every record of the current anchor, so a clock set back, or a ledger from a machine whose clock ran ahead, gives no round back.
-  A revision after a corrected claim is a new record, so the repairs before it stop counting.
+  Every repair records the history it followed: the current anchor and every record an earlier repair of the chapter named.
+  It counts while it names every record of the current anchor, so a clock set back, or a ledger from a machine whose clock ran ahead, gives no round back.
+  A record a repair of the chapter has named is never new again, wherever it returns: a deleted line brought back by an undo or inserted again with its id, or a section that a regrouping of the chapters takes out of the chapter and puts back, regains its revisions without regaining a round.
+  Only a record no repair of the chapter named is new, a revision after a corrected claim, and the repairs before it stop counting.
   A repair recorded before anchors were kept names none, and counts, so such a ledger gets fewer rounds, never more.
-  Nothing else gives a round back: not a person's edit or deletion of a line (which only removes records from the anchor), an undo or a restore, a stop, a crash, or a repair that changed no line.
+  Nothing else gives a round back: not a person's edit or deletion of a line (which only removes records from the anchor), an undo or a restore, a line inserted again with its id, a regrouping of the chapters, a stop, a crash, or a repair that changed no line.
   A new rubric or prompt version, or a corrected claim that revises one of the chapter's lines, gives it two rounds again.
   One pass makes at most two repairs of a chapter whatever the ledger says, the round rising with each, and a stop is honoured between one repair and the next.
   A finding still open after the second is reported as `editorial_open` with its suggested fix, and the production is not advanced to review; no third round starts.
