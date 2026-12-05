@@ -401,7 +401,8 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
       const found = findClip(doc, op.clipId, `${path}.clipId`);
       const clip = found.clip;
       clip.start = op.start;
-      clip.provenance = stamp(state);
+      // Automatic production moves whole scenes to keep them contiguous; that never makes a person's or an agent's clip its own (#345).
+      if (state.changeSet.by !== "system" || clip.provenance.by === "system") clip.provenance = stamp(state);
       if (op.trackId !== undefined && op.trackId !== found.track.id) {
         const target = findTrack(doc, op.trackId, `${path}.trackId`);
         (found.track.clips as Clip[]).splice(found.index, 1);

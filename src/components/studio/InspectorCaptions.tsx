@@ -4,6 +4,9 @@
  * The timed captions form (#150): preset, position and accent, and the cue
  * list, each cue's text and its start and end in frames from the clip's
  * start. Adding and removing cues changes only the draft; Save commits it.
+ * Captions automatic production made carry a note: the preview and the render
+ * follow the script's lines, which can differ from the stored cue text shown
+ * here, and writing or editing words here makes the caption the person's.
  */
 import { useId, type KeyboardEvent } from "react";
 import { Plus, Trash2 } from "lucide-react";
@@ -18,15 +21,21 @@ import { ChoiceField, ColorField, FieldErrors } from "./InspectorFields";
 import type { FieldsProps } from "./InspectorGraphic";
 import { useWorkspace } from "./workspace";
 
-export function InspectorCaptions({ draft, change, submit, errors, durationFrames }: FieldsProps<CaptionsDraft> & { durationFrames: number }) {
+export function InspectorCaptions({ draft, change, submit, errors, durationFrames, automatic = false }: FieldsProps<CaptionsDraft> & { durationFrames: number; automatic?: boolean }) {
   const { state } = useWorkspace();
   const fps = state.view.production.format.fps;
   const listId = useId();
+  const noteId = useId();
   const room = draft.cues.length < CAPTION_LIMITS.cues && addCue(draft.cues, durationFrames, fps) !== null;
   const setCues = (cues: CueDraft[]) => change({ ...draft, cues });
 
   return (
     <>
+      {automatic && (
+        <p id={noteId} className="text-[11px] leading-4 text-muted-foreground">
+          Automatic captions. The preview and the render follow the script&apos;s lines, which can differ from the cue text below. Writing or editing words here makes the captions yours.
+        </p>
+      )}
       <ChoiceField
         label="Style"
         value={draft.preset}
@@ -57,7 +66,7 @@ export function InspectorCaptions({ draft, change, submit, errors, durationFrame
           <span className="text-[11px] text-muted-foreground">Frames from the clip&apos;s start, 0 to {durationFrames}</span>
         </div>
         {draft.cues.length === 0 && <p className="rounded-lg border border-dashed border-border px-3 py-3 text-center text-xs text-muted-foreground">No cues. Add one to show a caption.</p>}
-        <ol aria-labelledby={listId} className="space-y-2">
+        <ol aria-labelledby={listId} aria-describedby={automatic ? noteId : undefined} className="space-y-2">
           {draft.cues.map((cue, i) => (
             <CueRow
               key={i}

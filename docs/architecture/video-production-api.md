@@ -42,7 +42,7 @@ Since #281 the engine holds `system` to less than a person and as much as an age
 - it must belong to its open run, and changes a scene that is approved, producing, realized or final only when its scope names that scene;
 - it may use only the operations in `SYSTEM_OPS` (`src/lib/video/production/changes/engine.ts`). It may never rename a production, remove media, comment, place or remove markers, approve the script or set a person-only scene status;
 - it alone records **automatic advances**. A `setStage` or `setSceneStatus` from `system` must carry `advance: { policy, evidence }`, and the engine stores it with the run and time, on the scene as `advance` or on the production as `stageAdvance`. An advance is never an approval, and a person's own status, stage or plan change removes it. A person's or agent's operation that carries `advance` is refused;
-- its scene transitions are `proposed` to `producing`, `producing` to `realized` or `blocked`, `blocked` to `producing`, and `realized` to `producing`; a scene is **held** while the person marked it with a person-only status, edited its realized clips by hand (they no longer digest to the realization's fingerprint), or put clips in it before anything realized it. `system` never records, replaces or clears a held scene's realization, never changes its status, and never edits, removes or replaces the scene or changes its clips; after every `system` change set the engine compares each held scene and its scene-relative clips with what they were, so only moving the whole scene unchanged in time, as a ripple does, passes. Clips count as the person's when no realization covers them, so automatic production fills and realizes a scene in one change set, and a service edit to realized clips without re-realizing makes the scene held too, which fails closed. The engine decides this from content (`heldBy` in `changes/engine.ts`), never from the stored `diverged` flag, so a hand edit or a person's decision is never regenerated over;
+- its scene transitions are `proposed` to `producing`, `producing` to `realized` or `blocked`, `blocked` to `producing`, and `realized` to `producing`; a scene is **held** while the person marked it with a person-only status, edited its realized clips by hand (they no longer digest to the realization's fingerprint), or put clips in it before anything realized it. `system` never records, replaces or clears a held scene's realization, never changes its status, and never edits, removes or replaces the scene or changes its clips; after every `system` change set the engine compares each held scene and its scene-relative clips with what they were, so only moving the whole scene unchanged in time, as a ripple does, passes; such a move leaves the `provenance.by` of a clip a person or an agent made or changed as it is, and refreshes only the stamp of a clip `system` already made, because a captions clip stamped `system` is the one the compiler treats as automatic; the engine also gives a captions clip stamped `system` before a change set its stamp back when that change set only moved, trimmed, split or re-timed it, which writes no words, and refuses a change set that moves such a clip out of its scene (to no scene or to another, a half of a split counting as the clip it came from) while its words are still the script's: the refusal is `rejected` at stage `operations` with code `forbidden` and path `timeline.clips.<clipId>.sceneId`, found once every operation has applied and before the protected-scene and scope checks and admission, and it does not apply to `system`; a clip removed and inserted again under the same id is a new clip and is not refused (#345, [video-rendering.md](video-rendering.md)). Clips count as the person's when no realization covers them, so automatic production fills and realizes a scene in one change set, and a service edit to realized clips without re-realizing makes the scene held too, which fails closed. The engine decides this from content (`heldBy` in `changes/engine.ts`), never from the stored `diverged` flag, so a hand edit or a person's decision is never regenerated over;
 - it moves the production's stage only forward, and never to `delivered` or `archived`, which stay the person's;
 - a change set that records a realization or an advance may carry only clip, track and media operations besides them, never plan content, and a stage advance travels alone.
 
@@ -244,6 +244,27 @@ These are undo, redo, restore, every run decision and recovery.
 The store checks it inside its commit loop, against the state the command would be committed on top of.
 If anything was committed in between, including by another process, the command is refused with `generation_mismatch` and nothing changes.
 A change set's `baseRevision` is checked the same way by the engine at commit.
+
+## Script chapters, claims and voices
+
+What schema 4 (#342) adds to the document, and the rules a change set meets.
+
+**Chapters.**
+`setScriptChapters` replaces the script's chapters; an empty list removes them.
+A chapter is `{ id, title, sectionIds }`, and its id shares the document's id space.
+Every section a chapter names must exist (`dangling_reference`), belongs to at most one chapter (`duplicate_id`), and chapters follow the script's section order (`inconsistent`).
+A section no chapter names is allowed, but a chapter that names no section is refused (`invalid_value`, "a chapter needs at least one section").
+Chapters are script-wide: no scope target's footprint holds them, so a change set with a scope, such as one naming a script section or line, never changes them, and only a change set without a scope can.
+
+**Claim evidence.**
+A claim holds at most 3 pieces of evidence, each `{ sourceId, quote }`: a quote of at most 300 characters from one of the claim's own sources (`dangling_reference` otherwise).
+Every quote must be at least 20 characters, whoever writes it (`out_of_range`), and automatic research keeps only quotes it finds in the text it read from that source.
+Only a person can mark a claim as their own assertion (`status: "user-asserted"`, narrated as theirs and never verified): an `upsertClaim` that carries that status from an agent, or from automatic production, is refused (`forbidden`, at `claim.status`), so neither can turn a claim of its own into one.
+The verdict on a claim is described under [Automatic production](#automatic-production).
+
+**Voices.**
+A voice may name its `engine` (`elevenlabs` or `local`) and a `model` (letters, digits, `.`, `-` and `_`, at most 64 characters).
+Both are absent on a voice set before narration existed, which the installation's narration engine then speaks (#347).
 
 ## Errors
 

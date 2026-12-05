@@ -35,3 +35,37 @@ export function currentVerification(doc: Pick<Production, "research">, claim: Cl
   const v = claim.verification;
   return v && v.basis === claimBasis(doc, claim) ? v : null;
 }
+
+/**
+ * Whether automatic production verifies this claim. A person's own
+ * assertion (`user-asserted`, with no cited passage) is their call and is
+ * never judged; every other claim is.
+ */
+export function needsVerification(claim: Claim): boolean {
+  return !(claim.status === "user-asserted" && (claim.evidence?.length ?? 0) === 0);
+}
+
+/**
+ * Why a claim may be narrated (#345): the person's own assertion, or a verdict
+ * that describes the claim as it is now and says `supported`. Null when it may
+ * not be: no verdict, a stale one, or any other verdict.
+ */
+export function narratableBasis(doc: Pick<Production, "research">, claim: Claim): "assessed" | "person" | null {
+  if (!needsVerification(claim)) return "person";
+  return currentVerification(doc, claim)?.verdict === "supported" ? "assessed" : null;
+}
+
+/** The claims that may be narrated now, by id. */
+export function narratableClaimIds(doc: Pick<Production, "research">): Set<string> {
+  return new Set((doc.research?.claims ?? []).filter((claim) => narratableBasis(doc, claim) !== null).map((claim) => claim.id));
+}
+
+/**
+ * Whether a line may be narrated: every claim it cites is narratable now. The
+ * one rule for it, which the pass, the captions and the compiler (so no
+ * preview, render or export, whatever state a run is in) all ask. A caller
+ * asking about many lines passes the ids it already computed.
+ */
+export function lineNarratable(doc: Pick<Production, "research">, claimIds: readonly string[], ok: ReadonlySet<string> = narratableClaimIds(doc)): boolean {
+  return claimIds.every((id) => ok.has(id));
+}
