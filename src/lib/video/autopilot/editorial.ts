@@ -122,7 +122,7 @@ export const REPAIR_SCHEMA = {
         properties: {
           line: { type: "string" },
           text: { type: "string", maxLength: SCRIPT_LIMITS.line },
-          claims: { type: "array", maxItems: 6, items: { type: "string" } },
+          claims: { type: "array", maxItems: SCRIPT_LIMITS.claimsPerLine, items: { type: "string" } },
         },
       },
     },
@@ -350,14 +350,14 @@ export function parseRepair(output: unknown, view: ChapterView, changeable: Read
     const line = index ? view.lines[Number(index[1]) - 1] : undefined;
     if (!line || !changeable.has(line.id) || lines.some((l) => l.lineId === line.id)) return { ok: false, message: "the repair changes a line it may not change, or one line twice" };
     if (!usable(entry.text, SCRIPT_LIMITS.line)) return { ok: false, message: "a repaired line is empty, too long or contains control characters" };
+    // As many as a stored line may cite: more would be a proposal the pass refuses every time it reads it.
+    if (entry.claims.length > SCRIPT_LIMITS.claimsPerLine) return { ok: false, message: `a repaired line cites ${entry.claims.length} claims, more than the ${SCRIPT_LIMITS.claimsPerLine} a line may cite` };
     const claimIds: string[] = [];
     for (const r of entry.claims) {
       const id = typeof r === "string" ? byRef.get(r.trim()) : undefined;
       if (!id) return { ok: false, message: "a repaired line cites a claim it may not cite" };
       if (!claimIds.includes(id)) claimIds.push(id);
     }
-    // As many as a stored line may cite: more would be a proposal the pass refuses every time it reads it.
-    if (claimIds.length > 6) return { ok: false, message: "a repaired line cites more than 6 claims" };
     lines.push({ lineId: line.id, text: (entry.text as string).trim(), claimIds });
   }
   return { ok: true, lines };

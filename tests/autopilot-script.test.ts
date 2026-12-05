@@ -1844,8 +1844,8 @@ describe("a script the person approved", () => {
     const before = (await roles()).length;
     const { report, run } = await pass();
     expect(run.state).toBe("idle");
-    // The claim is verified again; the reviser is not called.
-    expect((await roles()).slice(before)).toEqual(["verifier"]);
+    // The claim is verified again and the chapter citing it reviewed again (#346); the reviser is not called.
+    expect((await roles()).slice(before)).toEqual(["verifier", "critic"]);
     expect(lines(await doc()).find((l) => l.id === cited.id)!.text).toBe(cited.text);
     expect(report.findings.find((f) => f.code === "claim_changed_in_approved_script")).toMatchObject({ severity: "material", lineIds: [cited.id], message: expect.stringContaining(`"${cited.text.slice(0, 40)}`) });
     expect(report.findings.find((f) => f.code === "claim_changed_in_approved_script")!.message).toContain("rewrite the line in the Outline");

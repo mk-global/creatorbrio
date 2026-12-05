@@ -1188,10 +1188,11 @@ export class Pass {
    * The lines of a chapter a repair may change. The view holds lines automatic production wrote (the line memory holds
    * exactly their text, from the script, a revision or an earlier repair) and, after a lost ledger, lines nothing
    * attributes to anyone; the latter are never changed, and neither is a line in a scene the person has decided
-   * (`heldBy`), in any of the scenes that show it.
+   * (`heldBy`), in any of the scenes that show it. No line of a script the person approved is changed (#345).
    */
   private changeableLines(view: ChapterView, unattributed: ReadonlySet<string>): Set<string> {
     const out = new Set<string>();
+    if (this.doc.script?.status === "approved") return out;
     for (const line of view.lines) {
       if (unattributed.has(line.id)) continue;
       const holders = (this.doc.storyboard?.scenes ?? []).filter((x) => x.scriptLineIds.includes(line.id));
@@ -1347,8 +1348,8 @@ export class Pass {
   /**
    * The chapter's last review as findings: what is still open on what automatic production wrote holds readiness, and
    * so does a line nothing attributes to anyone after a lost ledger, until the person edits it (it is theirs then);
-   * what is in a scene the person decided is theirs to keep, and is reported without holding it. What a person wrote or
-   * edited is not reviewed at all, so it has no finding, and once they have edited any line of a chapter its
+   * what is in a scene the person decided, or in a script they approved, is theirs to keep, and is reported without
+   * holding it. What a person wrote or edited is not reviewed at all, so it has no finding, and once they have edited any line of a chapter its
    * whole-chapter findings (about no line in particular) are dropped: they have taken it on.
    */
   private reportEditorial(view: ChapterView, findings: readonly EditorialFinding[], round: number, changeable: ReadonlySet<string>, unattributed: ReadonlySet<string>): void {
@@ -1383,20 +1384,24 @@ export class Pass {
         continue;
       }
       const decided = f.lineId !== null ? decidedOf(f.lineId) : view.lines.length > 0 && view.lines.every((l) => decidedOf(l.id) !== null) ? "decided" : null;
-      const lost = f.lineId !== null ? unattributed.has(f.lineId) : changeable.size === 0 && !decided;
+      // A script the person approved is theirs, as a scene they decided is (#345): none of its lines is repaired.
+      const approved = this.doc.script?.status === "approved";
+      const lost = f.lineId !== null ? unattributed.has(f.lineId) : changeable.size === 0 && !decided && !approved;
       const rounds = round >= MAX_REPAIR_ROUNDS ? `still open after ${MAX_REPAIR_ROUNDS} repair rounds` : "not repaired";
       const why = decided
         ? f.lineId !== null
           ? `in a scene ${decided}`
           : "in scenes you decided"
-        : lost
-          ? f.lineId !== null
-            ? "automatic production lost the record of who wrote this line, so it cannot repair it; edit the line in the Outline to settle this"
-            : "automatic production cannot repair any line of it; edit any line of this chapter in the Outline to settle this"
-          : f.lineId !== null
-            ? rounds
-            : `${rounds}; edit any line of this chapter in the Outline to settle this`;
-      this.findings.push({ code: decided ? "editorial_on_your_line" : "editorial_open", severity: "material", ...(scene ? { sceneId: scene.id } : {}), message: `${head} (${where}, ${why}; suggested: ${f.fix})` });
+        : approved
+          ? "in the script you approved, never rewritten"
+          : lost
+            ? f.lineId !== null
+              ? "automatic production lost the record of who wrote this line, so it cannot repair it; edit the line in the Outline to settle this"
+              : "automatic production cannot repair any line of it; edit any line of this chapter in the Outline to settle this"
+            : f.lineId !== null
+              ? rounds
+              : `${rounds}; edit any line of this chapter in the Outline to settle this`;
+      this.findings.push({ code: decided || approved ? "editorial_on_your_line" : "editorial_open", severity: "material", ...(scene ? { sceneId: scene.id } : {}), message: `${head} (${where}, ${why}; suggested: ${f.fix})` });
     }
   }
 

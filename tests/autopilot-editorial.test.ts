@@ -34,6 +34,7 @@ import { Pass } from "@/lib/video/autopilot/pass";
 import { ProductionService } from "@/lib/video/autopilot/service";
 import { DEFAULT_ROUTES, ModelRuntime } from "@/lib/video/autopilot/runtime";
 import { Ledger } from "@/lib/video/autopilot/ledger";
+import { ownedClips } from "@/lib/video/autopilot/materialize";
 import { chapterViews, criticInput, keepsOrder, CRITIC_SYSTEM_PROMPT, EDITORIAL_PROMPT_VERSION, isChapterRepair, parseFindings, parseRepair, repairInput, REPAIR_SYSTEM_PROMPT } from "@/lib/video/autopilot/editorial";
 import { parseScript, SCRIPT_PROMPT_VERSION, SCRIPT_SYSTEM_PROMPT, wordRange } from "@/lib/video/autopilot/script";
 import { parseRevision } from "@/lib/video/autopilot/revise";
@@ -428,6 +429,25 @@ describe("what an editorial repair may change", () => {
     expect(report.findings.filter((f) => f.code === "editorial_open")).toEqual([]);
   });
 
+  it("never changes a line of a script the person approved, and the finding says the script is theirs", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await pass();
+    const line = chapterLines(await doc(), 0)[1];
+    await personChange([{ op: "setScriptStatus", status: "approved" }]);
+    // A new rubric reviews every chapter again; the first review finds a problem in a line of the approved script.
+    rubric.version = 3;
+    await answer("critic", material("L2", "The line is too short to carry the turn."), 1 + (await roles()).filter((r) => r === "critic").length);
+    const before = (await roles()).length;
+    const { report, run } = await pass();
+    expect(run.state).toBe("idle");
+    expect((await roles()).slice(before)).not.toContain("repairer");
+    expect(lines(await doc()).find((l) => l.id === line.id)!.text).toBe(line.text);
+    const finding = report.findings.find((f) => f.code === "editorial_on_your_line")!;
+    expect(finding).toMatchObject({ severity: "material" });
+    expect(finding.message).toContain("in the script you approved, never rewritten");
+    expect(report.findings.filter((f) => f.code === "editorial_open")).toEqual([]);
+  });
+
   it("leaves a line held from narration out of the view, as the captions leave it out", { timeout: 120_000 }, async () => {
     await ws.create();
     await pass();
@@ -481,6 +501,35 @@ describe("what an editorial repair may change", () => {
     expect(isChapterRepair([{ ...ok[0], text: "a\nb" }], new Set(["claim-1"]))).toBe(false);
     expect(isChapterRepair([ok[0], ok[0]], new Set(["claim-1"]))).toBe(false);
     expect(isChapterRepair({ lines: ok }, new Set(["claim-1"]))).toBe(false);
+  });
+});
+
+describe("an editorial review that stops the pass", () => {
+  it("takes a held line out of the captions before the pass ends, as a failed revision does", { timeout: 120_000 }, async () => {
+    const cuesOf = (d: Production, sceneId: string) => {
+      const clip = ownedClips(d, sceneId).find((o) => o.clip.id === `${sceneId}-cap`)?.clip as { capability: { params: { cues: { text: string }[] } } } | undefined;
+      return clip ? clip.capability.params.cues.map((c) => c.text).join(" ") : null;
+    };
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const cited = lines(d).find((l) => l.claimIds.length > 0)!;
+    const scene = sceneOf(d, cited.id);
+    expect(cuesOf(d, scene.id)).toContain(cited.text);
+    // The script is the person's, so the line is not revised when its claim is no longer supported: it is held.
+    await personChange([{ op: "setScriptStatus", status: "approved" }]);
+    await answer("verifier", { verdict: "unsupported", reason: "The passage is about something else." });
+    await personChange([corrected(claimByText(d, "People who saw"), "In one study of 40 adults, people who saw morning light fell asleep earlier that night.")]);
+    // A new rubric reviews every chapter again, and the critic's answer is not usable.
+    rubric.version = 3;
+    await answer("critic", { nothing: "to review with" });
+    const { report, run } = await pass();
+    expect(run.state).toBe("failed");
+    expect(run.reason).toContain("a chapter's editorial review was not usable");
+    const after = await doc();
+    expect(cuesOf(after, scene.id)).not.toContain(cited.text);
+    expect(report.findings.find((f) => f.code === "lines_held_from_narration")).toMatchObject({ severity: "material", lineIds: [cited.id] });
+    expect(steps(report, "realize").map((s) => s.unit)).toContain(scene.id);
   });
 });
 
@@ -997,12 +1046,12 @@ describe("the answers' limits", () => {
     const refs = claims.map((c) => c.ref);
     const view = viewsOf(d)[0];
     expect(parseRepair({ lines: [{ line: "L2", text: "New words.", claims: refs.slice(0, 6) }] }, view, new Set([view.lines[1].id]), claims)).toMatchObject({ ok: true });
-    expect(parseRepair({ lines: [{ line: "L2", text: "New words.", claims: refs }] }, view, new Set([view.lines[1].id]), claims)).toMatchObject({ ok: false, message: "a repaired line cites more than 6 claims" });
+    expect(parseRepair({ lines: [{ line: "L2", text: "New words.", claims: refs }] }, view, new Set([view.lines[1].id]), claims)).toMatchObject({ ok: false, message: "a repaired line cites 7 claims, more than the 6 a line may cite" });
     expect(parseRevision({ text: "A new line.", claims: refs.slice(0, 6) }, claims)).toMatchObject({ ok: true });
     expect(parseRevision({ text: "A new line.", claims: refs }, claims)).toMatchObject({ ok: false });
     const script = structuredClone(SCRIPT);
     script.chapters[1].sections[0].lines[0] = { text: SCRIPT.chapters[1].sections[0].lines[0].text, claims: refs };
-    expect(parseScript(script, claims, wordRange(d))).toMatchObject({ ok: false, message: "a line cites more than 6 claims" });
+    expect(parseScript(script, claims, wordRange(d))).toMatchObject({ ok: false, message: "a line cites 7 claims, more than the 6 a line may cite" });
   });
 
   it("have the critic count the person's own statement as support", () => {

@@ -199,6 +199,7 @@ What changes afterwards is handled line by line:
   The scene is then realized and checked again, and nothing else is.
   A claim whose verdict changes without its content changing (a new verifier version, a cleared verdict) revises the lines that cite it as well, so a claim that can no longer be narrated is dropped from the line.
   A revision that fails (an unusable answer, the same words, attempts used up) or runs into the budget ends the pass, but not before the held lines are out of the captions: the pass still makes the finding below and realizes the scenes, and the run stops as it would have.
+  The same holds when the editorial review that follows the revisions fails or runs into the budget.
 - **A person wrote or edited the line.**
   It is never rewritten.
   When a claim it cites changes, a material finding names the line and says to check it and to rewrite it in the Outline to settle it.
@@ -332,6 +333,7 @@ They are committed in a change set scoped to those lines and their scenes, and t
 - **Repairs follow the script's rules for lines.**
   They work by line id against the document as it is.
   They may change only a line automatic production wrote (the line memory holds exactly its text, from the script, a revision or an earlier repair), and only when every scene that shows it is one the person has not decided (`heldBy`).
+  No line of a script the person approved is changed, as no revision changes one.
   A repair naming any other line, citing a label it was not given (a claim that may not be narrated), or citing more than 6 claims in a line, is refused whole.
   A stored repair that is not valid is never committed or bought again: the chapter stays as it is with its findings and a material `stored_repair_invalid` finding, and the person edits its lines in the Outline.
   A stored review whose findings are not valid is passed over, and the chapter is reviewed again.
@@ -340,6 +342,7 @@ They are committed in a change set scoped to those lines and their scenes, and t
   The pass therefore never mistakes it for the person's, and a claim it cites changing revises it like any generated line.
 - **A scene the person decided is reported, never held against the run.**
   A material finding on a line or title in a scene they decided (`heldBy`) is reported as `editorial_on_your_line`.
+  So is a material finding on a line of a script they approved, which says the script is theirs.
   Like other decisions that are theirs, it never holds review.
 - **A whole-chapter finding stops once the person edits a line of the chapter.**
   A finding about no line in particular names how to settle it: edit any line of the chapter in the Outline.

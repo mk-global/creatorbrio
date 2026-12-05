@@ -123,7 +123,5 @@ export function parseRevision(
       };
     if (!claimIds.includes(id)) claimIds.push(id);
   }
-  // As many as a stored line may cite: more would be a proposal the pass refuses every time it reads it.
-  if (claimIds.length > 6) return { ok: false, message: "the revised line cites more than 6 claims" };
   return { ok: true, line: { text, claimIds } };
 }
