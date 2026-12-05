@@ -58,6 +58,13 @@ const RENDER_POLL_MS = 500;
 /** What the run says when a research attempt limit is reached, naming the part that failed. */
 const RESEARCHER_EXHAUSTED = `the researcher's answers were not usable after ${MAX_ATTEMPTS} tries; change the instruction to try again`;
 const SEARCH_EXHAUSTED = `web search found no pages research could read after ${MAX_ATTEMPTS} tries; add a link to a source in the instruction`;
+/** Resume reads the same stored proposal again, so the message names what does get past it. */
+const STORED_RESEARCH_INVALID = "the stored research proposal is not valid, so Resume would stop here again; start a new production to research again, or change the instruction through the Production API and then press Resume";
+/**
+ * What the person can do about a claim that could not be verified. The Studio does not edit claims; the Production API does, and a claim
+ * whose text or evidence changed is a new claim to verify. A new production researches from its own instruction.
+ */
+const CLAIM_RETRY = "the Studio cannot edit claims, but changing a claim's text or evidence through the Production API verifies it again, and a new production researches again";
 
 export interface PassDeps {
   service: ProductionService;
@@ -503,7 +510,8 @@ export class Pass {
     } else {
       why = record!.status === "succeeded" ? "the research made earlier for this instruction; no new search or model call" : "committing the research found before the server stopped; no new search or model call";
     }
-    if (!isResearchProposal(record!.proposal)) throw new Stop("failed", "the stored research proposal is not valid");
+    // Resume reads the same record again: only a research step with other inputs (a changed instruction, which the Studio cannot make) or a new production gets past it.
+    if (!isResearchProposal(record!.proposal)) throw new Stop("failed", STORED_RESEARCH_INVALID);
     const proposal = record!.proposal;
     const ops = researchOps(this.doc, proposal);
     if (ops.length > 0) await this.commit("Research from the instruction", [{ id: record!.changeSetId!, ops }]);
@@ -528,7 +536,11 @@ export class Pass {
     // The search asks about the instruction's topic only: a link the person gave to be read can hold a token, and is never sent to a search.
     // With nothing searchable left, only the person's links are read.
     const query = searchQuery(withoutSourceLinks(instruction));
-    const providers = /[\p{L}\p{N}]/u.test(query) ? (this.deps.search?.() ?? []) : [];
+    let providers = /[\p{L}\p{N}]/u.test(query) ? (this.deps.search?.() ?? []) : [];
+    // A Claude search whose attempts are used up is not bought again, but the person's links can still be read: research goes on
+    // with them and says the search did not run. With no link, finding no pages is reported as the search's attempts running out.
+    const searchExhausted = providers.some((p) => p.name === "claude") && (await this.attemptsMade(fingerprint, "research.search")) >= MAX_ATTEMPTS;
+    if (searchExhausted) providers = providers.filter((p) => p.name !== "claude");
     // Both calls must fit before either starts. The CLI checks a cap only between turns, so a search that overruns
     // its own can still leave too little for the researcher: this check makes that unlikely, not impossible.
     const needed = route.capUsd + (providers.some((p) => p.name === "claude") ? SEARCH_CAP_USD : 0);
@@ -544,17 +556,21 @@ export class Pass {
         urls = found.outcome.urls;
         break;
       }
-      // A search stopped at its spending cap ends the run, as in carousel research: the next one would meet the same cap.
+      // A search stopped at its own cap ends the run, as in carousel research: the next one would meet the same cap. The cap is
+      // fixed for each search, so this is not the production's budget running out and raising the budget changes nothing: the run fails.
       if (found.outcome.code === "budget_exceeded") {
-        this.report("research", this.productionId, "failed", "web search reached its spending cap", started, searchCost || null, null);
-        throw new Stop("budget_exhausted", `the web search reached its $${SEARCH_CAP_USD.toFixed(2)} spending cap before it found pages, and was charged what it cost; Resume tries again, or add a link to a source in the instruction`);
+        this.report("research", this.productionId, "failed", "web search reached its per-call limit", started, searchCost || null, null);
+        throw new Stop("failed", `the web search reached its fixed $${SEARCH_CAP_USD.toFixed(2)} per-call limit before it found pages, and was charged what it cost; Resume searches again, or start a new production with a link to a source in its instruction`);
       }
+    }
+    if (searchExhausted && urls.length === 0 && links.length > 0) {
+      this.findings.push({ code: "web_search_not_run", severity: "info", message: `web search was not run again, because its ${MAX_ATTEMPTS} tries for this instruction are used up; research read only the links in the instruction` });
     }
     // A page whose address the production cannot store is never read: the researcher could not cite it.
     const candidates = candidatePages(links, urls).filter((c) => storableUrl(c.url));
     if (candidates.length === 0) {
       this.report("research", this.productionId, "failed", "web search found nothing", started, searchCost || null, null);
-      throw new Stop("failed", "research found no pages to read; add a link to a source in the instruction, or Resume to search again");
+      throw new Stop("failed", searchExhausted ? SEARCH_EXHAUSTED : "research found no pages to read; add a link to a source in the instruction, or Resume to search again");
     }
     this.checkAbort();
     // Stop never waits for a slow page: reading is abandoned the moment the run is stopped.
@@ -563,7 +579,8 @@ export class Pass {
     const { pages } = selectPages(candidates, outcomes);
     if (pages.length === 0) {
       this.report("research", this.productionId, "failed", "no page could be read", started, searchCost || null, null);
-      throw new Stop("failed", "none of the pages research found could be read; add a link to a source in the instruction, or Resume to search again");
+      // With the search's tries used up, only the person's links were read: Resume would not search again.
+      throw new Stop("failed", searchExhausted && urls.length === 0 ? "none of the links in the instruction could be read, and web search has no tries left; start a new production with a link that can be read" : "none of the pages research found could be read; add a link to a source in the instruction, or Resume to search again");
     }
     const bought = await this.callModel({
       role: "researcher",
@@ -608,7 +625,11 @@ export class Pass {
     const outcome = await provider.search(query, this.deps.signal, { budgetUsd: SEARCH_CAP_USD });
     const stopped = outcome.ok ? undefined : outcome.stopped;
     const cancelled = this.deps.signal.aborted || stopped === "cancelled";
-    const unsettled = cancelled || stopped === "timed_out" || outcome.costUnknown === true;
+    // As for a model call (`ModelRuntime.call`), a cost that is not a finite, non-negative number is no settled account, and a
+    // negative or non-finite figure must never reduce what the run has spent: the whole cap is charged.
+    const reported = outcome.costUsd;
+    const invalidCost = reported !== null && reported !== undefined && !(typeof reported === "number" && Number.isFinite(reported) && reported >= 0);
+    const unsettled = cancelled || stopped === "timed_out" || outcome.costUnknown === true || invalidCost;
     const status = cancelled ? "cancelled" : unsettled ? "uncertain" : outcome.ok ? "succeeded" : "failed";
     // A search that never launched spent nothing; one with no settled account is charged its whole cap.
     const charged = await this.settle(attempt, { status, costUsd: unsettled ? null : (outcome.costUsd ?? 0), model: attempt.model });
@@ -656,7 +677,7 @@ export class Pass {
     const unassessed = outcome.results.filter((r): r is Unassessed => r.kind === "unassessed");
     for (const u of unassessed) {
       // Information, not a decision for the person: nothing narrates the claim, so the run is not held before review for it.
-      this.findings.push({ code: "claim_not_verified", severity: "info", message: `the claim "${excerpt(u.claim.text)}" could not be verified (${u.why}) and will not be narrated; edit the claim to try again` });
+      this.findings.push({ code: "claim_not_verified", severity: "info", message: `the claim "${excerpt(u.claim.text)}" could not be verified (${u.why}) and will not be narrated; ${CLAIM_RETRY}` });
       this.report("verify-claim", u.claim.id, "failed", u.why, u.started);
       this.deps.log("claim_not_verified", { productionId: this.productionId, claimId: u.claim.id });
     }
@@ -727,7 +748,7 @@ export class Pass {
           fingerprint: fp.fingerprint,
           step: { kind: "verify-claim", unit: claim.id, started },
           what: "a claim's verification",
-          exhausted: `a claim's verification was attempted ${MAX_ATTEMPTS} times without a usable verdict; edit the claim to try again`,
+          exhausted: `a claim's verification was attempted ${MAX_ATTEMPTS} times without a usable verdict; ${CLAIM_RETRY}`,
           systemPrompt: VERIFIER_SYSTEM_PROMPT,
           schema: VERIFY_SCHEMA,
           input: verifyInput(claim, passages),
