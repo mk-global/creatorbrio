@@ -98,8 +98,9 @@ Opened, it lists the latest pass (each step made, reused, skipped or failed, and
 A spoken line that cites research claims is released by rewriting it there: the edit also sends `claimIds: []`, so the line becomes the person's own words, no longer held from narration or revised when a claim changes (the Studio cannot edit claims), and a note beside the lines says so (`tests/studio-outline.test.ts`).
 The Outline marks each spoken line the latest pass held from narration, beside its field and in the field's border, and the field is described by the mark; a line the person has rewritten since is not marked (`tests/studio-outline.test.ts`).
 The mark says what rewriting the line does to the scene's caption, by the compiler's own rule (`sceneCaptionSource` in `src/lib/video/production/caption-source.ts`, [video-autopilot.md](video-autopilot.md#script)), in words and not by colour.
-When automatic production made every captions clip of the scene, the caption follows the script and shows the rewritten words, and it stays that way through a trim, a nudge or a re-timing, which write no words.
-When a person or an agent wrote the words of one (typed or edited cues in the Inspector, or split the clip), rewriting releases the line but does not change that caption, which shows its own words again once the line is released, and the Inspector is where to edit it.
+When automatic production made every captions clip of the scene, the caption follows the script, and it stays automatic through a trim, a nudge, a split or a re-timing, which write no words.
+The mark then says the caption shows the rewritten words while the scene is as the pass made it, and that words a trim or a split cut away stay out of it once someone has cut it.
+When a person or an agent wrote or edited the words of one in the Inspector, rewriting releases the line but does not change that caption, which shows its own words again once the line is released, and the Inspector is where to edit it.
 In a scene with one automatic and one such caption, the mark speaks of the one that is not automatic.
 A scene with no captions clip gets no promise about a caption.
 The latest pass's headline names the steps a material finding held back, a scene the finding names or the render while the revision cannot be exported, instead of saying nothing needed doing.

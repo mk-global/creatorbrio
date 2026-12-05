@@ -214,36 +214,45 @@ What changes afterwards is handled line by line:
   A held line stays in the script, and is left out of its scene's captions, previews, renders and exports (until narration exists the captions are what is narrated); a scene whose every line is held keeps its title card and has no caption clip.
   The compiler enforces that, as the next paragraph says, so it holds whatever state the run is in.
   A scene the person decided is never realized again, but an automatic caption in it follows the script all the same (the next paragraph), so a held line is out of it and a rewritten line is in it.
-  A caption a person or an agent wrote, edited or split is theirs: while a line of its scene is held the compiler shows what the scene's other lines say in its place, and once the line is released (rewritten, or its claim assessed as supported again) it shows its own words again.
+  A caption a person or an agent wrote or edited is theirs: while a line of its scene is held the compiler shows what the scene's other lines say in its place, and once the line is released (rewritten, or its claim assessed as supported again) it shows its own words again.
   The finding says so for those lines: rewriting a held line in the Outline releases it but does not change that caption, so the person edits the caption in the Inspector.
 - **Releasing a line from the Studio.**
   The Studio cannot edit claims.
   When a person rewrites a line in the Outline the edit also clears the line's claim links, so it is their own words: it is no longer held, revised or reported, and the scene's caption shows it if automatic production made that caption, as the next paragraph says.
   The Outline says so beside the lines, and a rewrite made only to fix a typo drops the links too.
   The Outline also marks each line the latest pass held, in words and in its field's border, and the field is described by the mark; a line the person has already rewritten is not marked.
-  The mark says what rewriting the line does to the scene's caption, by the same rule the compiler uses: the caption follows the script when automatic production made it, and is left as it is, to be edited in the Inspector, when a person or an agent wrote, edited or split it.
+  The mark says what rewriting the line does to the scene's caption, by the same rule the compiler uses: the caption follows the script when automatic production made it, and is left as it is, to be edited in the Inspector, when a person or an agent wrote or edited it; a trim, a split or a re-timing leaves it automatic, and what a cut took away stays out of it.
   Through the Production API an edit keeps the links unless it sends `claimIds`.
 
 **The compiler is where the script decides what an automatic caption shows.**
 A pass realizes the captions from the script, but a pass may not run, or may stop, between a change to the script or to a claim and the next realization, and a render can be requested at any time.
-So `compile()` (`src/lib/video/render/compile.ts`, [video-rendering.md](video-rendering.md)) asks `captionOverride` (`src/lib/video/production/narration.ts`) for every captions clip, which is built on `lineNarratable` in `src/lib/video/production/claims.ts`, the rule the pass, the captions and the compiler all ask.
+So `compile()` (`src/lib/video/render/compile.ts`, [video-rendering.md](video-rendering.md)) asks `captionShown` (`src/lib/video/production/narration.ts`) about every captions clip, which is built on `lineNarratable` in `src/lib/video/production/claims.ts`, the rule the pass, the captions and the compiler all ask.
 A captions clip is automatic when it belongs to a scene, is stamped `system` and the production has a script (`isAutomaticCaption` in `src/lib/video/production/caption-source.ts`, which `narration.ts` re-exports and the Outline imports, so both agree).
 Only automatic production makes a clip with the `system` stamp, and it makes a scene's captions only from the scene's script lines, so the stamp says the words came from the script.
-The engine keeps the stamp through any change that writes no words: after every operation of a change set has applied, a captions clip that was stamped `system` before it, in the same scene and capability, and whose cue texts in order are unchanged, gets its stamp back (`keepAutomaticCaptions` in `src/lib/video/production/changes/caption-ownership.ts`).
-So a person's or an agent's trim, move or re-timing (what the Studio's trim, nudge and drag send) leaves the caption automatic, and a trim that cuts cues away does too when what is left is an unchanged run of them.
-A change to any word, a cue added or removed with no trim, a clip split, inserted, removed or moved to another scene stamps the clip with whoever made it, and no clip a person or an agent made is ever turned into an automatic one, since only clips stamped `system` before the change set qualify.
+The engine keeps the stamp through any change that writes no words (`keepAutomaticCaptions` in `src/lib/video/production/changes/caption-ownership.ts`, run once after every operation of a change set has applied).
+A captions clip that was stamped `system` before the change set, in the same scene and capability, gets its stamp back when its cue texts in order are unchanged, or when the change set trimmed or split it and what is left is an unchanged run of them; a half of a split counts as the clip it was split from.
+So a person's or an agent's trim, nudge, drag, re-timing or split (what the Studio sends) leaves the caption automatic.
+A change to any word, a cue added or removed with no trim or split, or a clip inserted or removed stamps the clip with whoever made it, and no clip a person or an agent made is ever turned into an automatic one, since only clips stamped `system` before the change set qualify.
+A change set may not move such a clip out of its scene (to no scene or to another) while its words are still the script's (`detachedCaptionIssues`): the compiler would no longer show the script in it, and a line held or deleted since could stay in a render.
+The person writes words of their own first, in the same change set or before, or removes the clip.
 The move automatic production makes to keep scenes contiguous leaves a person's or an agent's stamp as it is.
-An automatic caption always shows what the scene's script lines that may be narrated say now, and nothing when none may be.
-When its cues already say those words, in whatever timing, it is shown as stored, so a person's re-timing is kept; when the words differ it is made again from the script exactly as realization makes it (`cuesOfText`, with the clip's own preset, position, accent and length).
-So a line rewritten, deleted, held or released is shown as the script says in every run state (stopped, failed or out of budget as well as running), and for a scene the person decided, without any pass.
-Any other captions clip (words a person or an agent wrote, or a clip a person split) shows what it holds, except that while its scene has a held line it shows what the scene's lines that may be narrated say, like an automatic one, and no captions at all when none may be.
+An automatic caption shows what the scene's script lines that may be narrated say now, and nothing when none may be, in every run state (stopped, failed or out of budget as well as running), and for a scene the person decided, without any pass.
+That is decided clip by clip, from the words alone, and the same way for trims and splits:
+- A clip whose cues already say those words, in whatever timing, is shown as stored, so a person's re-timing is kept and the plan of a production nothing changed is the plan it always had.
+- In a scene exactly as its realization made it (decided from content, as `heldBy` does, never from the stored `diverged` flag), any other clip is made again from the script exactly as realization makes it (`cuesOfText`, with the clip's own preset, position, accent and length), so a line rewritten, deleted, held or released since, at the edge of the scene too, is shown at once.
+- In a scene someone has trimmed, split or re-timed, or that was never realized, a clip whose words are a run of consecutive words of the script's words is shown as stored: what the person cut away stays cut, and no word of a line held, deleted or rewritten since is shown by it.
+  Any other clip of such a scene is made again from the script when it is the scene's only captions clip, and shows nothing when the scene has others (the halves of a split), until the scene is realized again.
+  So a line added or released at the edge of a caption a person cut appears only once the scene is realized again; nothing leaks in the meantime, there is only no caption.
+- A clip that cannot be written again shows nothing, never its stored words, and one whose made-again cues equal its stored cues (a long text `cuesOfText` cut short) is shown as stored.
+
+Any other captions clip (words a person or an agent wrote or edited) shows what it holds, except that while its scene has a held line it shows what the scene's lines that may be narrated say, like an automatic one, and no captions at all when none may be.
 Once the line is released that clip shows its own words again; rewriting a line never changes such a caption, so the person edits it in the Inspector.
 The picture, the overlay, the `.srt`, the `.vtt` and the render's snapshot (compiled again when the render runs) all come from that plan, so none of them carries a held line.
-A clip whose cues already say the script's words, as an untouched automatic caption's do, is compiled as stored, so the plan of a production nothing changed is the plan it always had and no render is invalidated.
-The stored clips are not changed, so the compiled plan can differ from the clips of a scene the person decided.
+The stored clips are not changed, so the compiled plan can differ from the clips of a scene the person decided or cut.
 A scene realized with every line held has no caption clip, so a line released there appears once the scene is realized again; nothing leaks in the meantime, there is only no caption.
 A scene the person decided is never realized again, so in a decided scene whose every line was held a released line has no caption until the person reopens the scene or adds a caption in the Inspector.
 A captions clip a person typed before a move by automatic production stopped taking clips over, and that a pass has moved since, may carry a `system` stamp from the earlier engine; it is treated as automatic, and the script's words replace its words.
+Removing a captions clip and inserting a new one with the same words is authoring, not a change of the clip, and the engine cannot tell it from a person writing a caption of their own.
 
 The reviser of a line reads the same way: the line, the lines before and after it, the claims the line cited when it was written (each marked as still citable or not) and the claims it may cite are each inside an untrusted block, because the lines restate the claims one step on; only the labels and the markers are outside.
 The script and revision prompt versions (`SCRIPT_PROMPT_VERSION`, `REVISE_PROMPT_VERSION`) are raised when the prompt or this input changes.

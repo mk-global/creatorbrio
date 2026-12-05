@@ -42,13 +42,17 @@ An empty `framing` or `effects`, `speed: 1` and `processing: {}` are accepted.
 `renderCacheKey`, `markers` and `Timeline.captions.presetId` do not affect the output, and `sceneId` and, for a captions clip, `provenance` do only as the next paragraph says.
 
 **Narration (#345).**
-`captionOverride` in `src/lib/video/production/narration.ts` is the rule, built on `lineNarratable` in `src/lib/video/production/claims.ts`: a line may be narrated when every claim it cites has a current verdict of `supported`, or is the person's own assertion.
-A captions clip that automatic production made (it belongs to a scene, is stamped `system`, and the production has a script; `isAutomaticCaption` in `src/lib/video/production/caption-source.ts`) always shows what its scene's script lines that may be narrated say now, and nothing when none may be.
-The stamp survives any change that writes no words: a move, a trim or a re-timing leaves it, and a change to a word, a split or a new clip does not (`keepAutomaticCaptions` in `src/lib/video/production/changes/caption-ownership.ts`).
-When the clip's cues already say those words, in any timing, they are kept, so a person's re-timing stays; when the words differ the compiler makes the cues from the script as automatic production does when it realizes a scene (`cuesOfText`), keeping the clip's preset, position and accent and taking its timing from the clip's own length, so the picture, the overlay, `captions.srt` and `captions.vtt` agree.
-A line rewritten, deleted, held or released is therefore shown as the script says in every run state, without a pass, and for a scene the person decided too.
-Any other captions clip (words a person or an agent wrote, or a clip a person split) shows what it holds, except that while its scene has a held line it shows what the scene's lines that may be narrated say, as above.
-A clip whose cues already say the script's words, as an untouched automatic caption's do, is compiled as stored, so the plan, the overlay and the sidecars of a production nothing changed are exactly what they were.
+`captionShown` in `src/lib/video/production/narration.ts` is the rule, built on `lineNarratable` in `src/lib/video/production/claims.ts`: a line may be narrated when every claim it cites has a current verdict of `supported`, or is the person's own assertion.
+A captions clip that automatic production made (it belongs to a scene, is stamped `system`, and the production has a script; `isAutomaticCaption` in `src/lib/video/production/caption-source.ts`) shows what its scene's script lines that may be narrated say now, and nothing when none may be.
+The stamp survives any change that writes no words: a move, a trim, a split or a re-timing leaves it, and a change to a word does not (`keepAutomaticCaptions` in `src/lib/video/production/changes/caption-ownership.ts`).
+The compiler decides from the clip's words, one clip at a time:
+- Cues that already say the script's words, in any timing, are compiled as stored, so a person's re-timing stays and the plan, the overlay and the sidecars of a production nothing changed are exactly what they were.
+- In a scene exactly as its realization made it, any other clip is made again from the script as automatic production does when it realizes a scene (`cuesOfText`), keeping the clip's preset, position and accent and taking its timing from the clip's own length, so the picture, the overlay, `captions.srt` and `captions.vtt` agree, and a line rewritten, deleted, held or released is shown as the script says without a pass.
+- In a scene someone trimmed, split or re-timed, a clip whose words are a run of consecutive words of the script's is compiled as stored, so what was cut away stays cut and no held or rewritten word is shown by it.
+  Any other clip there is made again from the script when it is the scene's only captions clip, and shows nothing when the scene has others, until the scene is realized again.
+- Cues that cannot be written again show nothing, never the stored words, and made-again cues equal to the stored ones leave the clip as stored.
+
+Any other captions clip (words a person or an agent wrote or edited) shows what it holds, except that while its scene has a held line it shows what the scene's lines that may be narrated say, as above.
 A scene realized with every line held has no captions clip, so a line released there appears once the scene is realized again; nothing leaks in the meantime, there is only no caption.
 A scene the person decided is never realized again, so there a released line has no caption until the person reopens the scene or adds one.
 The production is not changed.
