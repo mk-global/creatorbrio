@@ -3,16 +3,18 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_CATALOG } from "@/lib/video/capabilities/catalog";
 import { cuesOfText } from "@/lib/video/capabilities/captions";
 import type { CapabilityCatalog, CapabilityDefinition } from "@/lib/video/capabilities/types";
-import { captionOverride, isAutomaticCaption, sceneCaptionSource } from "@/lib/video/production/narration";
+import { realizationDigest } from "@/lib/video/production/changes";
+import { captionShown, isAutomaticCaption, sceneCaptionSource } from "@/lib/video/production/narration";
 import { compile } from "@/lib/video/render/compile";
 import { INSTAGRAM_PROFILE } from "@/lib/video/render/profile";
 import type { GraphicsClip, Production } from "@/types/production";
 import { footageProduction } from "./helpers/production-fixtures";
 
 // Which words a captions clip shows (#345): an automatic caption (stamped
-// `system`, in a scene of a production with a script) always shows what the
-// scene's lines that may be narrated say, any other captions clip shows what
-// it holds unless its scene has a held line. Hand-built productions, so each
+// `system`, in a scene of a production with a script) shows what the scene's
+// lines that may be narrated say, except that words a person cut away with a
+// trim or a split stay cut; any other captions clip shows what it holds unless
+// its scene has a held line. Hand-built productions, so each
 // condition of the rule is its own case; the realistic runs are in
 // `autopilot-script.test.ts`. 30 fps: a 90 frame clip is three seconds.
 
@@ -39,6 +41,10 @@ interface Options {
   capability?: { id: string; version: string };
   /** The params the clip stores; by default what realization writes for `stored`. */
   params?: Record<string, unknown>;
+  /** The scene's realization is recorded, for the clip as it is: the scene is exactly as realization made it. */
+  realized?: boolean;
+  /** A second captions clip of the scene (as a split makes), holding these words after the first, stamped like the first. */
+  second?: string;
 }
 
 function production(options: Options = {}): Production {
@@ -58,7 +64,8 @@ function production(options: Options = {}): Production {
     sceneId: "scene-1",
     provenance: { by: stamp, changeSetId: "cs-1" },
   } as unknown as GraphicsClip;
-  return {
+  const sibling = options.second === undefined ? [] : [{ ...clip, id: "scene-1-cap-2", start: FRAMES, capability: { ...clip.capability, params: { preset: "sentence", position: "lower", cues: cuesOfText(options.second, FRAMES) } } }];
+  const doc = {
     ...base,
     format: { ...base.format, width: 1080, height: 1920, fps: 30 },
     media: [],
@@ -73,12 +80,17 @@ function production(options: Options = {}): Production {
     storyboard: scene ? { id: "board", scenes: [{ id: "scene-1", title: "A scene", scriptLineIds: options.sceneLineIds ?? lines.map(([id]) => id), status: "realized", approvals: [], comments: [] }], structure: null, status: "draft" } : null,
     review: { comments: [] },
     timeline: {
-      tracks: [{ id: "t-captions", kind: "graphics", hidden: false, clips: [clip] }],
+      tracks: [{ id: "t-captions", kind: "graphics", hidden: false, clips: [clip, ...sibling] }],
       captions: { presetId: null, hidden: false },
       audio: { masterLufs: -14, ducking: { depthDb: 12, attackMs: 80, releaseMs: 300 } },
       markers: [],
     },
   } as unknown as Production;
+  if (options.realized && doc.storyboard) {
+    const [first] = doc.storyboard.scenes;
+    first.realization = { clipIds: ["scene-1-cap"], materializedAtRevision: 1, fingerprint: realizationDigest(doc, "scene-1"), diverged: false };
+  }
+  return doc;
 }
 
 const run = (p: Production, catalog: CapabilityCatalog = DEFAULT_CATALOG) => {
@@ -109,7 +121,7 @@ describe("an automatic caption", () => {
 
   it("shows nothing once the scene has no line at all, never the words of the lines it had", () => {
     const p = production({ sceneLineIds: [], lines: [["line-9", "A line no scene uses.", []]] });
-    expect(captionOverride(p, clipOf(p))).toBe("");
+    expect(captionShown(p, clipOf(p), 1)).toEqual({ kind: "derived", text: "", alone: true });
     expect(shown(p)).toBe("");
     expect(run(p).graphics).toEqual([]);
   });
@@ -166,11 +178,75 @@ describe("an automatic caption", () => {
   });
 });
 
+describe("an automatic caption in a scene someone trimmed, split or re-timed", () => {
+  const FULL = "First part. Second part. Third part.";
+  const lines: Array<[string, string, string[]]> = [["line-1", FULL, []]];
+  const asUser = (p: Production) => {
+    for (const track of p.timeline.tracks) for (const clip of track.clips) (clip.provenance as { by: Stamp }).by = "user";
+    return p;
+  };
+  const texts = (p: Production) => run(p).captions.map((c) => c.text);
+
+  it("keeps what was cut away cut: a clip whose words are a run of the script's words is compiled as stored", () => {
+    // The scene's realization is not recorded for these clips, so someone shaped them; its words are the end of the script's.
+    const p = production({ stored: "Second part. Third part.", lines });
+    expect(captionShown(p, clipOf(p), 1)).toEqual({ kind: "stored" });
+    expect(texts(p)).toEqual(["Second part. Third part."]);
+    expect(JSON.stringify(run(p))).toBe(JSON.stringify(run(asUser(production({ stored: "Second part. Third part.", lines })))));
+    // In the middle, too, and not by character: half a word is not a run.
+    expect(texts(production({ stored: "Second part.", lines }))).toEqual(["Second part."]);
+    expect(texts(production({ stored: "econd part.", lines }))).toEqual([FULL]);
+  });
+
+  it("makes the cues again, in a scene exactly as its realization made it, since nobody cut anything", () => {
+    const p = production({ stored: "Second part. Third part.", lines, realized: true });
+    expect(captionShown(p, clipOf(p), 1)).toEqual({ kind: "derived", text: FULL, alone: true });
+    expect(texts(p)).toEqual([FULL]);
+  });
+
+  it("shows a line added at the edge of an untouched caption at once, and of a cut one only when the scene is realized again", () => {
+    const added: Array<[string, string, string[]]> = [["line-1", "First part. Second part.", []], ["line-2", "A line added at the edge.", []]];
+    expect(texts(production({ stored: "First part. Second part.", lines: added, realized: true }))).toEqual(["First part. Second part. A line added at the edge."]);
+    expect(texts(production({ stored: "First part. Second part.", lines: added }))).toEqual(["First part. Second part."]);
+  });
+
+  it("makes a clip again when it is the scene's only captions clip and its words are not a run, and shows nothing when the scene has others", () => {
+    const stale = "Second part. Words nobody wrote.";
+    expect(texts(production({ stored: stale, lines }))).toEqual([FULL]);
+    // A split leaves a second captions clip: the stale half shows nothing until the scene is realized again, the other half is kept.
+    const split = production({ stored: stale, lines, second: "Third part." });
+    expect(captionShown(split, clipOf(split), 2)).toEqual({ kind: "derived", text: FULL, alone: false });
+    expect(texts(split)).toEqual(["Third part."]);
+    // Neither half shows a word of a line that is held, or gone.
+    const gone = production({ stored: "First part.", lines: [["line-1", "Second part.", []]], second: "Third part." });
+    expect(texts(gone)).toEqual([]);
+  });
+
+  it("leaves a caption cuesOfText cut short exactly as stored, alone or among others", () => {
+    const long = Array.from({ length: 30 }, (_, i) => `Word${i} of a long line.`).join(" ");
+    const params = { preset: "sentence", position: "lower", cues: cuesOfText(long, 3) };
+    expect(params.cues).toHaveLength(1);
+    expect(params.cues[0].text.length).toBeLessThan(long.length);
+    for (const variant of [{}, { second: "Another clip." }, { realized: true }]) {
+      const p = production({ params, lines: [["line-1", long, []]], ...variant });
+      (clipOf(p) as { duration: number }).duration = 3;
+      if (variant.hasOwnProperty("second")) (p.timeline.tracks[0].clips[1] as { start: number }).start = 3;
+      const stored = production({ params, lines: [["line-1", long, []]], ...variant });
+      (clipOf(stored) as { duration: number }).duration = 3;
+      if (variant.hasOwnProperty("second")) (stored.timeline.tracks[0].clips[1] as { start: number }).start = 3;
+      const mine = run(p).graphics.filter((g) => g.clipId === "scene-1-cap");
+      const theirs = run(asUser(stored)).graphics.filter((g) => g.clipId === "scene-1-cap");
+      expect(JSON.stringify(mine)).toBe(JSON.stringify(theirs));
+      expect(JSON.stringify(mine)).toContain(params.cues[0].text.slice(0, 40));
+    }
+  });
+});
+
 describe("any other captions clip", () => {
   it.each<Stamp>(["user", "agent"])("shows what a clip %s changed holds, whatever the script says", (stamp) => {
     const p = production({ stamp });
     expect(isAutomaticCaption(p, clipOf(p))).toBe(false);
-    expect(captionOverride(p, clipOf(p))).toBeUndefined();
+    expect(captionShown(p, clipOf(p), 1)).toEqual({ kind: "stored" });
     expect(shown(p)).toBe(OLD_LINE);
   });
 
@@ -198,7 +274,8 @@ describe("any other captions clip", () => {
     hidden.timeline.captions = { presetId: null, hidden: true };
     expect(run(hidden).captions).toEqual([]);
     const title = production({ capability: { id: "graphics.title-card", version: "1.0.0" }, params: { title: OLD_LINE, align: "center", scrim: false } });
-    expect(captionOverride(title, clipOf(title))).toBe(NEW_LINE);
+    // Its parameters are no cues, so it is never made again from words.
+    expect(captionShown(title, clipOf(title), 1)).toEqual({ kind: "stored" });
     expect(sceneCaptionSource(title, { id: "scene-1" }, () => false)).toBe("none");
     expect(run(title).captions).toEqual([]);
     expect(JSON.stringify(run(title).graphics[0].capability.params)).toContain(OLD_LINE);

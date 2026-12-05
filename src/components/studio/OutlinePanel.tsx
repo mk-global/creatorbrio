@@ -18,8 +18,9 @@
  * nothing now) is not, whatever the last pass saw. The mark says what
  * rewriting does to the scene's caption, by the same rule the compiler uses
  * (`sceneCaptionSource`): an automatic caption follows the script, so it shows
- * the rewritten line; a caption a person or an agent wrote, edited or split is left
- * as it is, and the Inspector is where it is edited.
+ * the rewritten line, unless a trim or a split cut those words away; a caption
+ * a person or an agent wrote or edited in the Inspector is left as it is, and
+ * the Inspector is where it is edited.
  */
 import { useRef, useState } from "react";
 
@@ -37,9 +38,11 @@ import { useWorkspace } from "./workspace";
 const NOTE_ID = "outline-lines-note";
 
 /** What rewriting a held line does to its scene's caption, by where the caption comes from. */
-const REWRITING: Record<CaptionSource, string> = {
+const REWRITING: Record<CaptionSource | "trimmed", string> = {
   script: "Rewrite it here to release it, and the scene's caption shows your words.",
-  own: "Rewriting it here releases it but does not change this scene's caption, which you or an agent edited: it shows its own words again once the line is released, and the Inspector is where to edit it.",
+  // A scene whose captions were trimmed, split or re-timed since the pass made them: what the cut took away stays out of them.
+  trimmed: "Rewrite it here to release it. The scene's caption follows the script, but words a trim or a split cut away stay out of it.",
+  own: "Rewriting it here releases it but does not change this scene's caption, which you or an agent wrote or edited: it shows its own words again once the line is released, and the Inspector is where to edit it.",
   none: "Rewrite it here to release it.",
 };
 
@@ -113,7 +116,9 @@ export function OutlinePanel({ held = [] }: { held?: readonly string[] }) {
         {scenes.map((scene, i) => {
           const lines = sceneLines(production, scene);
           const anyHeld = lines.some((line) => line.claimIds.length > 0 && held.includes(line.id));
-          const source = anyHeld ? sceneCaptionSource(production, scene, isCaptionsClip) : "none";
+          const caption = anyHeld ? sceneCaptionSource(production, scene, isCaptionsClip) : "none";
+          // The engine records whether the scene's clips are still what the pass made (`diverged`), from their content.
+          const source = caption === "script" && scene.realization?.diverged !== false ? "trimmed" : caption;
           return (
             <li key={scene.id} className="grid grid-cols-[1.25rem_minmax(0,1fr)] gap-x-1.5 gap-y-1">
               <span className="pt-1.5 text-right text-xs text-muted-foreground tabular-nums">{i + 1}</span>

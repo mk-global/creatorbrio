@@ -23,7 +23,7 @@ import { admitProduction } from "../admit";
 import type { InvariantContext } from "../invariants";
 import type { AdmissionIssue } from "../primitives";
 import { applyOp, OpFailure, type ApplyState } from "./apply";
-import { keepAutomaticCaptions } from "./caption-ownership";
+import { detachedCaptionIssues, keepAutomaticCaptions } from "./caption-ownership";
 import { canonicalJson, markDivergence, realizationDigest } from "./realization";
 import { checkProtectedScenes, checkScope } from "./scope";
 import { namedScenes, scopeTargets, targetKey, type ScopeTarget } from "./targets";
@@ -330,7 +330,9 @@ export function applyChangeSet(production: Production, input: unknown, options: 
     if (scene?.realization) scene.realization.fingerprint = realizationDigest(state.draft, sceneId);
   }
 
-  // The engine owns whose a captions clip stays: a change that writes no words does not take it from automatic production (#345).
+  // A captions clip that still holds the script's words stays in its scene, and one that writes no words stays automatic production's (#345).
+  const detached = detachedCaptionIssues(production, state.draft, cs.ops, cs.by);
+  if (detached.length > 0) return { status: "rejected", stage: "operations", issues: detached };
   keepAutomaticCaptions(production, state.draft, cs.ops, cs.by);
 
   const guard = [

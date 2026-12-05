@@ -10,7 +10,9 @@
  * holds whether or not a run is going.
  */
 import type { Clip, Production, Scene } from "@/types/production";
-import { isAutomaticCaption } from "./caption-source";
+import { captionWords } from "@/lib/video/capabilities/captions";
+import { captionTexts, isAutomaticCaption } from "./caption-source";
+import { realizationDigest } from "./changes/realization";
 import { lineNarratable, narratableClaimIds } from "./claims";
 
 export { isAutomaticCaption, sceneCaptionSource, type CaptionSource } from "./caption-source";
@@ -34,29 +36,68 @@ export function sceneCaption(doc: Production, scene: Scene): string {
   return sceneLines(doc, scene).shown.join(" ");
 }
 
+/** What the compiler does with a captions clip: shows it as stored, or makes its cues again from the scene's text. */
+export type CaptionShown = { kind: "stored" } | { kind: "derived"; text: string; alone: boolean };
+
 /**
- * What the compiler shows in a captions clip in place of the words it holds,
- * or undefined when it shows them as stored: the one rule for it, which the
- * Outline's mark (through `sceneCaptionSource`) follows too.
- *
- * - An automatic caption (`isAutomaticCaption`) always shows what its scene's
- *   lines that may be narrated say now, empty when none may, whatever run
- *   state the production is in: a line rewritten, deleted, held or released is
- *   shown as the script says without any pass realizing the scene again.
- * - Any other captions clip (words a person or an agent wrote, or a clip a
- *   person split) shows as stored, except that while its scene has a held line
- *   it shows what the scene's lines that may be narrated say too, so a held
- *   line is never in the picture or the sidecars.
- *
- * A move, a trim or a re-timing writes no words, so such an edit leaves a
- * clip automatic (`keepAutomaticCaptions`). A clip whose cues already say this
- * text, in any timing, is left as stored by the compiler: showing it changes
- * nothing, and a person's re-timing is kept.
+ * Whether `part` (words, as `captionWords` writes them) is a run of
+ * consecutive words of `whole`. Nothing is a run of anything.
  */
-export function captionOverride(doc: Production, clip: Clip, ok: ReadonlySet<string> = narratableClaimIds(doc)): string | undefined {
-  if (clip.kind !== "graphics" || clip.sceneId === undefined || !doc.script) return undefined;
+function isRun(part: string, whole: string): boolean {
+  return part === "" || ` ${whole} `.includes(` ${part} `);
+}
+
+/**
+ * Whether the scene's clips are exactly what its realization made, decided
+ * from content as `heldBy` does, never from the stored `diverged` flag: no
+ * one has trimmed, split, re-timed or edited any of them since.
+ */
+function asRealized(doc: Production, scene: Scene): boolean {
+  return scene.realization !== undefined && realizationDigest(doc, scene.id) === scene.realization.fingerprint;
+}
+
+/**
+ * What the compiler shows for a captions clip, the one rule for it, which the
+ * Outline's mark (through `sceneCaptionSource`) follows too. `siblings` is how
+ * many captions clips the clip's scene owns, itself included.
+ *
+ * An automatic caption (`isAutomaticCaption`) shows the scene's lines that may
+ * be narrated, `text` below, in every run state, without a pass:
+ * - Whose cues already say `text`, in any timing, it shows as stored.
+ * - A scene exactly as its realization made it holds the clip the pass made,
+ *   so a line rewritten, deleted, held or released since is shown by making
+ *   the cues again from `text` over the clip's own length (nothing when none
+ *   may be narrated).
+ * - A scene someone has trimmed, split or re-timed (or none was realized)
+ *   holds clips a person shaped, and what they cut away stays cut: a clip
+ *   whose words are a run of consecutive words of `text` shows as stored,
+ *   so no word of a line held or rewritten is shown by it, and a word cut
+ *   away is not made to come back. Otherwise it is made again from `text`
+ *   when it is the scene's only captions clip, and shows nothing when the
+ *   scene has others, until the scene is realized again.
+ *
+ * Any other captions clip (words a person or an agent wrote) shows as stored,
+ * except that while its scene has a held line it shows `text` too, so a held
+ * line is never in the picture or the sidecars. A move, a trim, a split or a
+ * re-timing writes no words, so such an edit leaves a clip automatic
+ * (`keepAutomaticCaptions`). The compiler leaves a clip whose made-again cues
+ * equal its stored ones as stored.
+ */
+export function captionShown(doc: Production, clip: Clip, siblings: number, ok: ReadonlySet<string> = narratableClaimIds(doc)): CaptionShown {
+  const stored: CaptionShown = { kind: "stored" };
+  if (clip.kind !== "graphics" || clip.sceneId === undefined || !doc.script) return stored;
   const scene = doc.storyboard?.scenes.find((s) => s.id === clip.sceneId);
-  if (!scene) return undefined;
+  if (!scene) return stored;
   const { shown, held } = sceneLines(doc, scene, ok);
-  return isAutomaticCaption(doc, clip) || held > 0 ? shown.join(" ") : undefined;
+  const text = shown.join(" ");
+  const wanted = captionWords(text);
+  const texts = captionTexts(clip);
+  const words = texts === null ? null : captionWords(texts.join(" "));
+  if (!isAutomaticCaption(doc, clip)) {
+    if (held === 0 || words === wanted) return stored;
+    return { kind: "derived", text, alone: true };
+  }
+  if (words === null || words === wanted) return stored;
+  if (asRealized(doc, scene)) return { kind: "derived", text, alone: true };
+  return isRun(words, wanted) ? stored : { kind: "derived", text, alone: siblings <= 1 };
 }

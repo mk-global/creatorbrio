@@ -396,12 +396,44 @@ describe("a captions clip automatic production made stays its own through change
     theirs([{ op: "setGraphicParams", clipId: "svc-cap", params: CUES([0, 30, "Three four."], [30, 60, "One two."]) }]);
     const again = (serviceCaptions().clip as Record<string, unknown>);
     theirs([{ op: "removeClip", clipId: "svc-cap", ripple: false }, { op: "insertClip", trackId: "hx-gfx", clip: again }]);
-    // Into another scene, the script it is shown from is another (a clip no realization lists, so the move is admitted).
-    const loose = serviceProduction();
-    const placed = applied(applyChangeSet(loose, svc(loose, [serviceCaptions()]), scopedTo("scene-h1")));
-    expect(stamp(placed, "svc-cap")).toEqual(SYSTEM);
-    expect(stamp(edit(placed, [{ op: "setClipScene", clipId: "svc-cap", sceneId: "scene-h2" }]), "svc-cap").by).toBe("user");
-    expect(stamp(edit(placed, [{ op: "setClipScene", clipId: "svc-cap", sceneId: null }]), "svc-cap").by).toBe("user");
+  });
+
+  it("refuses to move a captions clip that still holds the script's words out of its scene, and allows it once the person writes their own", () => {
+    const doc = captioned();
+    // A realization the person cleared lists no clip, which is what lets a clip leave: admission alone does not stop it.
+    const clear = { op: "setSceneRealization", sceneId: "scene-h1", realization: null };
+    const refuse = (ops: unknown[], by = "user") => {
+      const result = applyChangeSet(doc, cs(doc, ops, by, { id: `cs-${by}-edit` }), by === "agent" ? RUN : undefined);
+      refused(result, "operations", "forbidden");
+      expect(result.status === "rejected" && result.issues[0].message).toContain("write its words first");
+    };
+    refuse([clear, { op: "setClipScene", clipId: "svc-cap", sceneId: null }]);
+    refuse([clear, { op: "setClipScene", clipId: "svc-cap", sceneId: "scene-h2" }]);
+    // Cues cut away are still the script's words.
+    refuse([clear, { op: "trimClip", clipId: "svc-cap", edge: "out", toFrame: 30 }, { op: "setGraphicParams", clipId: "svc-cap", params: CUES([0, 30, "One two."]) }, { op: "setClipScene", clipId: "svc-cap", sceneId: null }]);
+    // Half of a split is the clip it was split from.
+    refuse([
+      clear,
+      { op: "splitClip", clipId: "svc-cap", atFrame: 30, newClipId: "svc-cap-2" },
+      { op: "setGraphicParams", clipId: "svc-cap", params: CUES([0, 30, "One two."]) },
+      { op: "setGraphicParams", clipId: "svc-cap-2", params: CUES([0, 30, "Three four."]) },
+      { op: "setClipScene", clipId: "svc-cap-2", sceneId: null },
+    ]);
+    // Removing the scene and detaching its clips is the same move.
+    refuse([{ op: "removeScene", sceneId: "scene-h1" }, { op: "setClipScene", clipId: "svc-cap", sceneId: null }]);
+    // An agent is held to it too, once a person has cleared the realization.
+    const cleared = edit(doc, [clear]);
+    refused(applyChangeSet(cleared, cs(cleared, [{ op: "setClipScene", clipId: "svc-cap", sceneId: null }], "agent"), RUN), "operations", "forbidden");
+    // Writing words in the same change set makes the clip the person's own, which they may place anywhere.
+    const own = edit(doc, [clear, { op: "setGraphicParams", clipId: "svc-cap", params: CUES([0, 60, "My own words."]) }, { op: "setClipScene", clipId: "svc-cap", sceneId: null }]);
+    expect(stamp(own, "svc-cap")).toEqual({ by: "user", changeSetId: "cs-user-edit" });
+    expect(clipOf(own, "svc-cap")!.sceneId).toBeUndefined();
+    // Removing the clip is how a person gets rid of one.
+    expect(clipOf(edit(doc, [clear, { op: "removeClip", clipId: "svc-cap", ripple: false }]), "svc-cap")).toBeUndefined();
+    // A clip no one stamped `system` may be moved as before.
+    const typed = edit(doc, [{ op: "setGraphicParams", clipId: "svc-cap", params: CUES([0, 60, "My own words."]) }]);
+    const cleared2 = edit(typed, [clear]);
+    expect(clipOf(edit(cleared2, [{ op: "setClipScene", clipId: "svc-cap", sceneId: null }]), "svc-cap")!.sceneId).toBeUndefined();
   });
 
   it("keeps it when a trim cuts cues away and what is left is an unchanged run of them, and takes it for any other cut", () => {
@@ -417,27 +449,49 @@ describe("a captions clip automatic production made stays its own through change
     expect(stamp(edit(doc, [{ op: "setGraphicParams", clipId: "svc-cap", params: CUES([0, 30, "One two."]) }]), "svc-cap").by).toBe("user");
   });
 
-  it("makes both halves of a split the person's, even when the clip has one cue and each half keeps its text", () => {
+  it("keeps both halves of a split automatic when each half's cue texts are an unchanged run of the clip's, a single cue included", () => {
     const doc = captioned();
     const split = edit(doc, [
       { op: "splitClip", clipId: "svc-cap", atFrame: 30, newClipId: "svc-cap-2" },
       { op: "setGraphicParams", clipId: "svc-cap", params: CUES([0, 30, "One two."]) },
       { op: "setGraphicParams", clipId: "svc-cap-2", params: CUES([0, 30, "Three four."]) },
     ]);
-    expect(stamp(split, "svc-cap").by).toBe("user");
-    expect(stamp(split, "svc-cap-2").by).toBe("user");
+    expect(stamp(split, "svc-cap")).toEqual(SYSTEM);
+    expect(stamp(split, "svc-cap-2")).toEqual(SYSTEM);
     // One cue over the whole clip, split in the middle: each half holds the same text as the clip did.
     const single = serviceProduction();
     const oneCue = { ...serviceCaptions(), clip: { ...(serviceCaptions().clip as object), capability: { id: "captions.timed", version: "1.0.0", params: CUES([0, 60, "One two."]) } } };
     const base = applied(applyChangeSet(single, svc(single, [oneCue, { op: "setSceneRealization", sceneId: "scene-h1", realization: { clipIds: ["svc-cap"] } }]), scopedTo("scene-h1")));
-    expect(stamp(base, "svc-cap")).toEqual(SYSTEM);
     const halves = edit(base, [
       { op: "splitClip", clipId: "svc-cap", atFrame: 30, newClipId: "svc-cap-2" },
       { op: "setGraphicParams", clipId: "svc-cap", params: CUES([0, 30, "One two."]) },
       { op: "setGraphicParams", clipId: "svc-cap-2", params: CUES([0, 30, "One two."]) },
     ]);
-    expect(stamp(halves, "svc-cap").by).toBe("user");
-    expect(stamp(halves, "svc-cap-2").by).toBe("user");
+    expect(stamp(halves, "svc-cap")).toEqual(SYSTEM);
+    expect(stamp(halves, "svc-cap-2")).toEqual(SYSTEM);
+    // An agent's split the same.
+    expect(stamp(edit(doc, [{ op: "splitClip", clipId: "svc-cap", atFrame: 30, newClipId: "svc-cap-2" }, { op: "setGraphicParams", clipId: "svc-cap", params: CUES([0, 30, "One two."]) }, { op: "setGraphicParams", clipId: "svc-cap-2", params: CUES([0, 30, "Three four."]) }], "agent"), "svc-cap-2")).toEqual(SYSTEM);
+  });
+
+  it("makes only the half whose words changed the person's, in the same change set or a later one, and no half of a clip they made automatic", () => {
+    const doc = captioned();
+    const ops = (second: string) => [
+      { op: "splitClip", clipId: "svc-cap", atFrame: 30, newClipId: "svc-cap-2" },
+      { op: "setGraphicParams", clipId: "svc-cap", params: CUES([0, 30, "One two."]) },
+      { op: "setGraphicParams", clipId: "svc-cap-2", params: CUES([0, 30, second]) },
+    ];
+    const together = edit(doc, ops("Three four, edited."));
+    expect(stamp(together, "svc-cap")).toEqual(SYSTEM);
+    expect(stamp(together, "svc-cap-2")).toEqual({ by: "user", changeSetId: "cs-user-edit" });
+    const split = edit(doc, ops("Three four."));
+    const later = edit(split, [{ op: "setGraphicParams", clipId: "svc-cap-2", params: CUES([0, 30, "Three four, edited."]) }]);
+    expect(stamp(later, "svc-cap")).toEqual(SYSTEM);
+    expect(stamp(later, "svc-cap-2").by).toBe("user");
+    // A half whose words are not a run of the clip's (it is a split of a clip that was already the person's) is not automatic.
+    const typed = edit(doc, [{ op: "setGraphicParams", clipId: "svc-cap", params: CUES([0, 60, "My own words."]) }]);
+    const theirs = edit(typed, [{ op: "splitClip", clipId: "svc-cap", atFrame: 30, newClipId: "svc-cap-2" }, { op: "setGraphicParams", clipId: "svc-cap", params: CUES([0, 30, "My own words."]) }, { op: "setGraphicParams", clipId: "svc-cap-2", params: CUES([0, 30, "My own words."]) }]);
+    expect(stamp(theirs, "svc-cap").by).toBe("user");
+    expect(stamp(theirs, "svc-cap-2").by).toBe("user");
   });
 
   it("is undone with the change: an undo brings the stamp of the content it restores", () => {

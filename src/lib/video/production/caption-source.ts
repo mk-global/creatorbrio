@@ -7,10 +7,12 @@
  * Only automatic production stamps a clip `system`, and it makes a scene's
  * captions only from the scene's script lines. The engine keeps that stamp on
  * a captions clip through any change that writes no words: a move, a trim, a
- * re-timing or a new look leaves the stamp as it was, because the words are
- * still the script's (`keepAutomaticCaptions` in `changes/caption-ownership.ts`).
- * A change that writes words (a cue's text, a cue added or removed, a split,
- * a clip made by hand) stamps the clip with whoever made it. So a captions clip
+ * split, a re-timing or a new look leaves the stamp as it was, because the
+ * words are still the script's (`keepAutomaticCaptions` in
+ * `changes/caption-ownership.ts`). A change that writes words (a cue's text, a
+ * cue added or removed with no trim or split, a clip made by hand) stamps the
+ * clip with whoever made it, and a clip that still holds the script's words
+ * cannot be moved out of its scene (`detachedCaptionIssues`). So a captions clip
  * stamped `system` holds words that came from the script, and the move
  * automatic production makes to keep scenes contiguous leaves a person's or an
  * agent's stamp as it is (`moveClip` in `changes/apply.ts`). Pure, with no

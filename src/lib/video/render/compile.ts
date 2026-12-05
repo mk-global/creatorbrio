@@ -22,23 +22,26 @@
  * - Graphics: front graphics in track order, then by start. A hidden graphics
  *   track is skipped entirely, and `Timeline.captions.hidden` skips every
  *   captions-kind clip, for the picture and the sidecars alike.
- * - Narration (#345): `captionOverride` in `production/narration.ts` is the
+ * - Narration (#345): `captionShown` in `production/narration.ts` is the
  *   rule. A captions clip that automatic production made (stamped `system`,
- *   in a scene of a production with a script) always shows what its scene's
- *   script lines that may be narrated (`lineNarratable`) say now, made again
- *   from the script as realization makes it (the clip's own preset, position
- *   and accent kept, its timing from its own length), and nothing when none
- *   may be, so a line rewritten, deleted, held or released is shown as the
- *   script says in any run state, without a pass. The stamp survives a move,
- *   a trim or a re-timing, which write no words (`keepAutomaticCaptions`).
- *   Any other captions clip (words a person or an agent wrote, or a clip a
- *   person split) shows as stored, except that while its scene has a held
- *   line it shows what the lines that may be narrated say, like an automatic
- *   one. Picture, sidecars and overlay alike. A clip whose cues already say
- *   the script's words, in whatever timing (an untouched automatic caption,
- *   or one a person re-timed), is compiled as stored, so the plan of a
- *   production nothing changed is the plan it always had. The production is
- *   not changed.
+ *   in a scene of a production with a script) shows what its scene's script
+ *   lines that may be narrated (`lineNarratable`) say now, in any run state,
+ *   without a pass. A clip whose cues already say those words, in any timing,
+ *   is compiled as stored, so a production nothing changed has the plan it
+ *   always had and a person's re-timing is kept. Otherwise, in a scene exactly
+ *   as its realization made it, the cues are made again from the script as
+ *   realization makes them (the clip's own preset, position and accent kept,
+ *   its timing from its own length), and nothing when no line may be narrated.
+ *   In a scene someone trimmed, split or re-timed, a clip whose words are a run
+ *   of the script's words is compiled as stored (what was cut stays cut and no
+ *   word of a held or rewritten line is shown); any other is made again from
+ *   the script when it is the scene's only captions clip, and shows nothing
+ *   when the scene has others. A move, a trim, a split or a re-timing writes
+ *   no words, so it leaves a clip automatic (`keepAutomaticCaptions`). Any
+ *   other captions clip (words a person or an agent wrote) shows as stored,
+ *   except that while its scene has a held line it shows what the lines that
+ *   may be narrated say, like an automatic one. Picture, sidecars and overlay
+ *   alike. The production is not changed.
  * - Features with no export semantics yet are refused with
  *   `unsupported_feature` naming the clip, never ignored: `transitionIn`,
  *   clips on an `overlay` video track, non-empty `framing`, `speed` other
@@ -49,10 +52,9 @@
  *   `Timeline.markers` and `Timeline.captions.presetId` (caption styling is
  *   each captions capability's own parameters).
  */
-import { captionWords } from "@/lib/video/capabilities/captions";
 import type { CapabilityCatalog, CapabilityDefinition } from "@/lib/video/capabilities/types";
 import type { MediaRecord } from "@/lib/video/media/registry";
-import { captionOverride } from "@/lib/video/production/narration";
+import { captionShown, type CaptionShown } from "@/lib/video/production/narration";
 import { narratableClaimIds } from "@/lib/video/production/claims";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import type { AudioClip, FrameRate, GraphicsClip, Keyframe, MediaKind, Production, StillClip, Track, VideoClip } from "@/types/production";
@@ -129,12 +131,6 @@ function inTimelineOrder<C extends { start: number }>(clips: readonly C[]): { cl
   return clips.map((clip, index) => ({ clip, index })).sort((a, b) => a.clip.start - b.clip.start || a.index - b.index);
 }
 
-/** Whether the cues of a parsed captions clip already say `text`, in any timing, so whatever timing the clip has is kept. */
-function holdsWords(definition: CapabilityDefinition, value: unknown, text: string): boolean {
-  if (!definition.captionCues) return false;
-  return captionWords(definition.captionCues(value).map((cue) => cue.text).join(" ")) === captionWords(text);
-}
-
 /** Whether two parsed parameter sets of one captions capability carry the same cues, which is what a caption shows. */
 function sameCues(definition: CapabilityDefinition, a: unknown, b: unknown): boolean {
   if (!definition.captionCues) return false;
@@ -150,6 +146,8 @@ class Compilation {
   readonly durationFrames: number;
   /** The claims that may be narrated now, worked out the first time a captions clip needs them. */
   private narratable: ReadonlySet<string> | undefined;
+  /** How many captions clips each scene owns, hidden tracks included, worked out the first time one needs it. */
+  private captionClips: ReadonlyMap<string, number> | undefined;
   private readonly sounds: Sound[] = [];
   private readonly fps: FrameRate;
 
@@ -279,20 +277,19 @@ class Compilation {
     let value = parsed.value;
     if (definition.kind === "captions") {
       // The script decides what an automatic caption shows, and no clip shows a held line, whatever words it still holds (#345).
-      const text = this.shownInstead(clip);
-      if (text !== undefined) {
+      const shown = this.shown(clip);
+      if (shown.kind === "derived") {
         // Nothing may be shown, or these captions cannot be written again: they show nothing.
-        if (text === "" || !definition.recaption) return;
-        // A clip that already says these words keeps its own timing, a person's re-timing included; only different words are made again.
-        if (!holdsWords(definition, value, text)) {
-          const again = { ...clip.capability, params: definition.recaption(value, text, clip.duration) };
-          const reparsed = definition.parse(again.params, frame);
-          if (!reparsed.ok) return;
-          // The cues it holds are the cues the script gives (a long text is cut where words are lost): leave the clip as stored.
-          if (!sameCues(definition, value, reparsed.value)) {
-            capability = again;
-            value = reparsed.value;
-          }
+        if (shown.text === "" || !definition.recaption) return;
+        const again = { ...clip.capability, params: definition.recaption(value, shown.text, clip.duration) };
+        const reparsed = definition.parse(again.params, frame);
+        if (!reparsed.ok) return;
+        // The cues it holds are the cues the script gives (a long text is cut where words are lost): leave the clip as stored.
+        if (!sameCues(definition, value, reparsed.value)) {
+          // A scene with other captions clips shows nothing here until it is realized again, rather than the whole text in each.
+          if (!shown.alone) return;
+          capability = again;
+          value = reparsed.value;
         }
       }
       this.cues(definition, value, clip, path);
@@ -307,11 +304,24 @@ class Compilation {
     });
   }
 
-  /** The words a captions clip shows in place of the ones it holds (`captionOverride`), or undefined when it shows them as stored. */
-  private shownInstead(clip: GraphicsClip): string | undefined {
-    if (!this.production.script || clip.sceneId === undefined) return undefined;
+  /** What a captions clip shows (`captionShown`): as stored, or made again from its scene's text. */
+  private shown(clip: GraphicsClip): CaptionShown {
+    if (!this.production.script || clip.sceneId === undefined) return { kind: "stored" };
     this.narratable ??= narratableClaimIds(this.production);
-    return captionOverride(this.production, clip, this.narratable);
+    this.captionClips ??= this.countCaptionClips();
+    return captionShown(this.production, clip, this.captionClips.get(clip.sceneId) ?? 1, this.narratable);
+  }
+
+  private countCaptionClips(): ReadonlyMap<string, number> {
+    const counts = new Map<string, number>();
+    for (const track of this.production.timeline.tracks) {
+      if (track.kind !== "graphics") continue;
+      for (const clip of track.clips) {
+        if (clip.sceneId === undefined || this.options.catalog.get(clip.capability.id, clip.capability.version)?.kind !== "captions") continue;
+        counts.set(clip.sceneId, (counts.get(clip.sceneId) ?? 0) + 1);
+      }
+    }
+    return counts;
   }
 
   private cues(definition: CapabilityDefinition, value: unknown, clip: GraphicsClip, path: string): void {

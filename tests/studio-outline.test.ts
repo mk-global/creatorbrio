@@ -68,7 +68,8 @@ function narrated(): Production {
         },
       ],
     },
-    storyboard: { scenes: [{ id: "scene-1", title: "Why evenings matter", scriptLineIds: ["line-1", "line-2"] }] },
+    // Its clips are what the pass made: the engine records that the realization has not diverged.
+    storyboard: { scenes: [{ id: "scene-1", title: "Why evenings matter", scriptLineIds: ["line-1", "line-2"], realization: { clipIds: ["scene-1-cap"], diverged: false } }] },
     timeline: { tracks: [{ id: "t-captions", clips: [captionClip("system")] }] },
   } as unknown as Production;
 }
@@ -195,7 +196,21 @@ describe("what the mark says rewriting a held line does to the scene's caption",
     expect(words).not.toContain("Inspector");
   });
 
-  it.each(["user", "agent"] as const)("warns, before anything is rewritten, that a caption %s changed is left as it is, and points to the Inspector", (by) => {
+  it("says a trim or a split since the pass made the captions keeps what it cut away out of them, and still does not send the person to the Inspector", () => {
+    const edited = narrated() as unknown as { storyboard: { scenes: { realization?: { diverged: boolean } }[] } };
+    edited.storyboard.scenes[0].realization!.diverged = true;
+    const unrealized = narrated() as unknown as { storyboard: { scenes: { realization?: unknown }[] } };
+    delete unrealized.storyboard.scenes[0].realization;
+    for (const production of [edited as unknown as Production, unrealized as unknown as Production]) {
+      const words = mark(production);
+      expect(words).toContain("The scene's caption follows the script, but words a trim or a split cut away stay out of it.");
+      expect(words).not.toContain("shows your words");
+      expect(words).not.toContain(WARNING);
+      expect(words).not.toContain("Inspector");
+    }
+  });
+
+  it.each(["user", "agent"] as const)("warns, before anything is rewritten, that a caption %s wrote or edited is left as it is, and points to the Inspector", (by) => {
     const words = mark(withClips([captionClip(by)]));
     expect(words).toContain("Held from narration.");
     expect(words).toContain(`Rewriting it here releases it but ${WARNING}`);
