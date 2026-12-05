@@ -1,8 +1,8 @@
 /**
  * Whose words a scene's captions clip holds (#345, under #274): the one
  * decision of whether it is automatic production's own, which the compiler
- * (through `narration.ts`, which re-exports it) and the Studio's Outline both
- * ask, so they agree.
+ * (through `narration.ts`, which re-exports it) and the Inspector ask, so
+ * they agree.
  *
  * Only automatic production stamps a clip `system`, and it makes a scene's
  * captions only from the scene's script lines. The engine keeps that stamp on

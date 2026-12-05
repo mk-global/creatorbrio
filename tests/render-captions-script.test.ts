@@ -15,8 +15,7 @@ import { footageProduction } from "./helpers/production-fixtures";
 // lines that may be narrated say, and in a scene edited by hand keeps its words
 // while they are still a run of the script's words; any other captions clip
 // shows what it holds unless its scene has a held line. Hand-built productions, so each
-// condition of the rule is its own case; the realistic runs are in
-// `autopilot-script.test.ts`. 30 fps: a 90 frame clip is three seconds.
+// condition of the rule is its own case. 30 fps: a 90 frame clip is three seconds.
 
 const FRAMES = 90;
 const OK = "claim-ok";

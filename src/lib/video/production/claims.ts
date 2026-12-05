@@ -62,8 +62,8 @@ export function narratableClaimIds(doc: Pick<Production, "research">): Set<strin
 
 /**
  * Whether a line may be narrated: every claim it cites is narratable now. The
- * one rule for it, which the pass, the captions and the compiler (so no
- * preview, render or export, whatever state a run is in) all ask. A caller
+ * one rule for it, which the captions and the compiler (so no preview,
+ * render or export, whatever state a run is in) ask. A caller
  * asking about many lines passes the ids it already computed.
  */
 export function lineNarratable(doc: Pick<Production, "research">, claimIds: readonly string[], ok: ReadonlySet<string> = narratableClaimIds(doc)): boolean {

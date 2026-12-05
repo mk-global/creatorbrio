@@ -1,7 +1,6 @@
 /**
  * What a scene's script lines show (#345, under #274): the part of a script
- * that may be narrated, the one place that decides it for automatic
- * production and for the compiler.
+ * that may be narrated, the one place that decides it for the compiler.
  *
  * A held line (it cites a claim that may not be narrated now, see
  * `lineNarratable`) stays in the script but is left out of its scene's
@@ -57,8 +56,8 @@ function asRealized(doc: Production, scene: Scene): boolean {
 }
 
 /**
- * What the compiler shows for a captions clip, the one rule for it, which the
- * Outline's mark (through `sceneCaptionSource`) follows too. `siblings` is how
+ * What the compiler shows for a captions clip, the one rule for it, for any
+ * other reader to follow (through `sceneCaptionSource`). `siblings` is how
  * many captions clips the clip's scene owns, itself included.
  *
  * An automatic caption (`isAutomaticCaption`) shows the scene's lines that may
