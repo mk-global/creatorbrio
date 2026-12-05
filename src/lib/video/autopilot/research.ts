@@ -123,7 +123,7 @@ function tidy(value: string): string {
  * the document would admit is left, so an optional field is dropped and a
  * required one falls back.
  */
-function fit(value: string, max: number): string {
+export function fit(value: string, max: number): string {
   let text = tidy(value);
   if (text.length > max) {
     let end = max;

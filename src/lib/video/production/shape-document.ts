@@ -259,18 +259,19 @@ export function checkResearch(issues: Issues, value: unknown, path: string): voi
         }
       });
     }
-    if (has(claim, "verification")) {
-      const vp = at(p, "verification");
-      const v = shape(issues, claim.verification, vp, ["verdict", "reason", "quoteCheck", "basis"]);
-      if (v) {
-        oneOf(issues, v.verdict, at(vp, "verdict"), CLAIM_VERDICTS);
-        text(issues, v.reason, at(vp, "reason"), T.reason);
-        oneOf(issues, v.quoteCheck, at(vp, "quoteCheck"), ["found", "missing"]);
-        sha256(issues, v.basis, at(vp, "basis"));
-      }
-    }
+    if (has(claim, "verification")) checkClaimVerification(issues, claim.verification, at(p, "verification"));
   });
   oneOf(issues, o.status, at(path, "status"), ["draft", "reviewed"]);
+}
+
+/** A claim's stored verification, as admission checks it; automatic production checks a stored verdict proposal with it before committing it again (#344). */
+export function checkClaimVerification(issues: Issues, value: unknown, path: string): void {
+  const v = shape(issues, value, path, ["verdict", "reason", "quoteCheck", "basis"]);
+  if (!v) return;
+  oneOf(issues, v.verdict, at(path, "verdict"), CLAIM_VERDICTS);
+  text(issues, v.reason, at(path, "reason"), T.reason);
+  oneOf(issues, v.quoteCheck, at(path, "quoteCheck"), ["found", "missing"]);
+  sha256(issues, v.basis, at(path, "basis"));
 }
 
 export function checkScript(issues: Issues, value: unknown, path: string): void {

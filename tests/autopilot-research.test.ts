@@ -192,7 +192,8 @@ describe("research in a narrated run", () => {
     const { report, run } = await pass();
     expect(run.state).toBe("idle");
     expect(stepOf(report, "research")).toMatchObject({ outcome: "ran" });
-    expect(await roles()).toEqual(["researcher", "other"]);
+    // The verifier (#344) assesses the one claim with a found passage; the other is unsupported without a call.
+    expect(await roles()).toEqual(["researcher", "verifier", "other"]);
 
     const research = (await doc()).research!;
     expect(research.sources).toHaveLength(2);
@@ -302,8 +303,8 @@ describe("what research spends", () => {
     const attempts = await ledger().listAttempts();
     const search = attempts.find((a) => a.role === "research.search")!;
     expect(search).toMatchObject({ status: "succeeded", costUsd: 0.12, capUsd: SEARCH_CAP_USD });
-    expect(attempts.map((a) => a.role).sort()).toEqual(["director.outline", "research.search", "researcher"]);
-    expect(run.budget.spentUsd).toBeCloseTo(0.12 + 0.04 + 0.04, 6);
+    expect(attempts.map((a) => a.role).sort()).toEqual(["director.outline", "research.search", "researcher", "verifier"]);
+    expect(run.budget.spentUsd).toBeCloseTo(0.12 + 0.04 + 0.04 + 0.04, 6);
   });
 
   it("charges a web search whose cost is unknown its whole cap, and tries the next search", async () => {
@@ -593,8 +594,10 @@ describe("what research spends, on every paid path", () => {
     expect(run.state).toBe("idle");
     expect(await searchAttempts()).toMatchObject([{ status: "uncertain", costUsd: null }]);
     expect(run.budget.uncertainUsd).toBeCloseTo(SEARCH_CAP_USD, 6);
-    // Only the researcher's and the outline's calls are spent; the search's printed cent is not.
-    expect(run.budget.spentUsd).toBeCloseTo(0.04 + 0.04, 6);
+    // Only the model calls are spent; the search's printed cent is not.
+    const modelSpend = (await attempts()).filter((a) => a.role !== "research.search").reduce((sum, a) => sum + (a.costUsd ?? 0), 0);
+    expect(modelSpend).toBeGreaterThan(0);
+    expect(run.budget.spentUsd).toBeCloseTo(modelSpend, 6);
     expect(searches.map((s) => s.split(":")[0])).toEqual(["claude", "brave"]);
   });
 
