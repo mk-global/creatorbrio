@@ -5,9 +5,9 @@
  * recorded), what it last looked at. Pure; the pass reads the step ledger,
  * asks `judgeLine` what a line needs and writes what is to be remembered.
  *
- * - A line whose text is one automatic production wrote (any script or
- *   revision record of it, not only the newest, so an undo or a restore that
- *   brings an earlier line back still counts as written) is revised when
+ * - A line whose text is one automatic production wrote (any script, revision
+ *   or editorial repair record of it, not only the newest, so an undo or a
+ *   restore that brings an earlier line back still counts as written) is revised when
  *   what its claims say, or whether each may be narrated, differs from what
  *   that record holds.
  * - Any other line with claims is the person's. It is never rewritten. A claim
@@ -25,7 +25,7 @@ import type { StepRecord } from "./types";
 /** The claims a line links to, as one digest: what changes when a person adds, removes or swaps a link, whatever the claims say. */
 export const linksDigest = (claimIds: readonly string[]): string => digest([...claimIds]);
 
-/** One thing remembered about a line, from a script or revision record (`written`) or a `line-seen` record (`seen`). */
+/** One thing remembered about a line, from a script, revision or editorial repair record (`written`) or a `line-seen` record (`seen`). */
 export interface LineMemory {
   origin: "written" | "seen";
   /** The digest of the line's text and claim links. */
@@ -41,7 +41,11 @@ export interface LineMemory {
   at: string;
 }
 
-const KINDS = new Set<StepRecord["kind"]>(["script", "revise-line", "line-seen"]);
+/** The records that carry a line's memory: the three writers of lines, and the pass's own note of a line it did not write. */
+const KINDS = new Set<StepRecord["kind"]>(["script", "revise-line", "repair-chapter", "line-seen"]);
+
+/** The step kinds that write script lines, whose records keep what they wrote. */
+export const LINE_WRITERS: ReadonlySet<StepRecord["kind"]> = new Set(["script", "revise-line", "repair-chapter"]);
 
 /** The memories in the ledger's succeeded records, by line id, oldest first. */
 export function lineMemories(records: readonly StepRecord[]): Map<string, LineMemory[]> {
@@ -90,6 +94,14 @@ const newest = (memories: readonly LineMemory[], where: (m: LineMemory) => boole
   for (let i = memories.length - 1; i >= 0; i--) if (where(memories[i])) return memories[i];
   return undefined;
 };
+
+/**
+ * Whether the line as it stands now (its digest) is one automatic production wrote: a script, revision or repair record
+ * holds exactly it. The only lines an editorial repair may change; every other line is a person's.
+ */
+export function isWrittenLine(memories: readonly LineMemory[], line: string): boolean {
+  return newest(memories, (m) => m.origin === "written" && m.line === line) !== undefined;
+}
 
 /** What a line needs, from what is remembered about it (oldest first) and what it and its claims are now. */
 export function judgeLine(memories: readonly LineMemory[], now: LineNow): LineJudgement {

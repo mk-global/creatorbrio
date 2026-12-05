@@ -28,8 +28,8 @@ Research (#343) runs first in a `narrated` run, which only the controller's own 
 | `verify-claim` (per claim, narrated runs only) | model (`verifier`), or deterministic | the claim's content basis (its text, sources, evidence and their stored text), the prompt and rubric versions | the claim's verdict, reason and quote check, through the service-only verdict operation; see [Claim verification](#claim-verification) |
 | `script` (narrated runs only) | model (`director.script`) | the brief, its target length, the format, the brand name and the claims that may be narrated | the chaptered script with its hooks, and one title-card scene per section titled by its chapter, in one change set; see [Script](#script) |
 | `revise-line` (per line, narrated runs only) | model (`director.script`) | the line, its neighbours, what the claims it cites say now and the claims it may cite | that one line rewritten, in a change set scoped to the line and its scene; only after a claim it cites changed, and never for a line a person edited or in a scene they locked |
-| `review-chapter` (per chapter, narrated runs only) | model (`critic.editorial`) | the chapter's lines and the claims they cite, the rubric and prompt versions; the brief and the neighbouring chapters' boundary lines are read as context only | findings against the editorial rubric, kept in the step ledger; see [Editorial review](#editorial-review) |
-| `repair-chapter` (per chapter and round, narrated runs only) | model (`director.script`) | the chapter, its material findings, the lines it may change and the claims it may cite | those lines rewritten, in a change set scoped to them and their scenes; at most two rounds per chapter |
+| `review-chapter` (per chapter, narrated runs only) | model (`critic.editorial`) | the chapter's narrated lines and the claims its lines cite, the rubric and prompt versions; the brief and the neighbouring lines are read as context only | findings against the editorial rubric, kept in the step ledger; see [Editorial review](#editorial-review) |
+| `repair-chapter` (per chapter and round, narrated runs only) | model (`director.script`) | the chapter's lines with the ones it may change marked, its material findings and the claims it may cite | those lines rewritten, in a change set scoped to them and their scenes, and remembered as written like the script's lines; at most two rounds per chapter |
 | `outline` (walking-skeleton runs only) | model (`director.outline`) | the instruction, format and brand name | script lines (the captions) and storyboard scenes with titles, in one change set |
 | `background` | deterministic | brand colours, canvas | a gradient PNG registered as generated media and added to the production; colours set back to earlier ones name the earlier background the background again |
 | `realize` (per scene) | deterministic | the scene's title, its script lines, its length, the background, canvas, capability versions | the scene's background still, title card and caption clips (a caption longer than one cue's 120 characters is split into phrases of at most 84 that never cross a sentence, each shown for its share of the words, until narration gives word timings), its realization and its automatic advance to `realized`; when the scene's length changes, every later clip moves by the same amount in the same change set (the one uniform ripple a scene's scope allows) |
@@ -257,7 +257,7 @@ A captions clip a person typed before a move by automatic production stopped tak
 Removing a captions clip and inserting a new one with the same words is authoring, not a change of the clip, and the engine cannot tell it from a person writing a caption of their own.
 
 The reviser of a line reads the same way: the line, the lines before and after it, the claims the line cited when it was written (each marked as still citable or not) and the claims it may cite are each inside an untrusted block, because the lines restate the claims one step on; only the labels and the markers are outside.
-The script and revision prompt versions (`SCRIPT_PROMPT_VERSION`, `REVISE_PROMPT_VERSION`) are raised when the prompt or this input changes.
+The script and revision prompt versions (`SCRIPT_PROMPT_VERSION`, `REVISE_PROMPT_VERSION`) are raised when the prompt or this input changes; the editorial rubric and prompt versions (`EDITORIAL_RUBRIC_VERSION`, `EDITORIAL_PROMPT_VERSION`) are raised when the rubric, its severity rules, or the critic's or repairer's prompt or input changes.
 
 Lines are always looked at by their id, in the document as the earlier commits of the pass left it, never by position: a person's line inserted between two revisions' commits moves the lines after it, and nothing of theirs is rewritten.
 A revision is refused as an unusable answer when its words are the line's own and a claim the line cited can no longer be narrated, since the line would still state it.
@@ -266,7 +266,7 @@ An invalid script stops the run as `failed`, with a next step (a new production,
 An invalid revision leaves its line as it is, with a material finding that says to rewrite the line in the Outline.
 The parsers refuse a line citing more than six claims, as the stored shape does.
 
-What automatic production wrote is recorded per line in the step ledger: the line's text and claims, the content basis of the claims it cited, and whether each could be narrated.
+What automatic production wrote is recorded per line in the step ledger, by its three writers (the script, a revision, and an editorial repair): the line's text and claims, the content basis of the claims it cited, and whether each could be narrated.
 The record is made from what was proposed, before it is committed, and kept on the step's record, so a crash between the commit and the record, or a person's edit made between the commit and the pass's reload, never changes what was written; a recovered record keeps it, and one that lacks it has it rebuilt from its proposal, with the claims as they are at that moment (a claim corrected before the rebuild is not seen as a change).
 A line is the one automatic production wrote when its text matches any record of it, not only the newest, so an undo or a restore that brings an earlier line back is treated as the generated line, with the claims that record holds.
 Any other line is the person's.
@@ -277,17 +277,29 @@ A lost ledger leaves every line looked at once, as it is, before a change to its
 ## Editorial review
 
 Before narration spends anything on it, each chapter of a narrated script is reviewed by the critic in a fresh call (#346), the critic role's editorial task in the architecture's routing.
-The critic sees the chapter's lines, each line's cited claims, the brief, and the last line before the chapter and the first after it as context; it never sees the story director's reasoning or another chapter's review.
-It reports findings against a versioned rubric: factual accuracy against the cited claims, structure, clarity, pacing, repetition, audience relevance and storytelling, each finding with its line (or the whole chapter), a severity (material or minor) and a suggested fix.
+The critic never sees the story director's reasoning or another chapter's review.
+It sees:
+
+- the chapter's narrated lines, each under a label (L1, L2, ...) with its cited claims under labels of their own (C1, ...) and the person's note where a claim is theirs;
+- the chapter's title, as context;
+- the last narrated line before the chapter and the first after it, as context only, and the brief as data.
+
+A line held from narration (it cites a claim that may not be narrated now) is not shown: it is left out of the review as it is left out of the captions, and nothing repairs it.
+The lines and claims were written from web pages or restate them, and a finding quotes the lines, so each is printed inside an untrusted-content block a page cannot close, never beside the server's own labels and counts, and both prompts say so, as the script's and the reviser's do.
+
+The critic reports findings against a versioned rubric: factual accuracy against the cited claims, structure, clarity, pacing, repetition, audience relevance and storytelling, each finding with its line (or the whole chapter), a severity (material or minor) and a suggested fix.
 The server refuses an answer naming a line that is not in the chapter, an unknown rubric item, or unusable text.
 
-Material findings are repaired by the story director as line proposals for the lines they target (all the chapter's lines for a chapter-wide finding), committed in a change set scoped to those lines and their scenes, and the chapter is reviewed again in the same pass:
+Material findings are repaired by the story director as line proposals for the lines they target (all the chapter's changeable lines for a chapter-wide finding), committed in a change set scoped to those lines and their scenes, and the chapter is reviewed again in the same pass:
 
 - **At most two repair rounds per chapter.** A finding still open after the second is reported as `editorial_open` with its suggested fix, and the production is not advanced to review; no third round starts. The rubric is never lowered to pass.
-- **A person's line is never rewritten.** Only lines automatic production wrote, that nobody edited since and that are not in a locked scene, may be repaired; a repair naming any other line is refused whole. A material finding on a person's line is reported as `editorial_on_your_line` and, like other decisions that are theirs, never holds review.
+- **Repairs follow the script's rules for lines.** They work by line id against the document as it is, and may change only a line automatic production wrote (the line memory holds exactly its text, from the script, a revision or an earlier repair) in a scene the person has not decided (`heldBy`). A repair naming any other line, or citing a label it was not given (a claim that may not be narrated), is refused whole.
+  A stored repair that is not valid is never committed or bought again: the chapter stays as it is with its findings and a material `stored_repair_invalid` finding, and the person edits its lines in the Outline.
+- **A repaired line is automatic production's own line.** It is recorded like the script's and the revisions' lines, on the record that commits the change (with the round and the chapter the round leaves, so a crash after the commit keeps both), and rebuilt from the proposal when a record lost it. The pass therefore never mistakes it for the person's, and a claim it cites changing revises it like any generated line.
+- **What a person owns is reported, never held against the run.** A material finding on a line a person wrote or edited, or in a scene they decided, is reported as `editorial_on_your_line` and, like other decisions that are theirs, never holds review.
 - **Minor findings** are reported as information.
 
-A review is kept while the chapter's lines, the claims they cite and the rubric are unchanged; the rounds are counted from the ledger, against the content each repair left, so a person's edit or a claim correction starts the count again.
+A review is kept while the chapter's narrated lines, the claims they cite and the rubric are unchanged; the rounds are counted from the ledger, against the content each repair left, so a person's edit or a claim correction starts the count again.
 A change to one chapter, its boundary line included, re-reviews that chapter only; a new rubric version re-reviews every chapter.
 A changed brief does not re-review: an existing script is never rewritten for a new instruction, so its review is not redone for one either.
 
