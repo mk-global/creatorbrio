@@ -12,9 +12,9 @@ import { footageProduction } from "./helpers/production-fixtures";
 
 // Which words a captions clip shows (#345): an automatic caption (stamped
 // `system`, in a scene of a production with a script) shows what the scene's
-// lines that may be narrated say, except that words a person cut away with a
-// trim or a split stay cut; any other captions clip shows what it holds unless
-// its scene has a held line. Hand-built productions, so each
+// lines that may be narrated say, and in a scene edited by hand keeps its words
+// while they are still a run of the script's words; any other captions clip
+// shows what it holds unless its scene has a held line. Hand-built productions, so each
 // condition of the rule is its own case; the realistic runs are in
 // `autopilot-script.test.ts`. 30 fps: a 90 frame clip is three seconds.
 
@@ -43,8 +43,9 @@ interface Options {
   params?: Record<string, unknown>;
   /** The scene's realization is recorded, for the clip as it is: the scene is exactly as realization made it. */
   realized?: boolean;
-  /** A second captions clip of the scene (as a split makes), holding these words after the first, stamped like the first. */
+  /** A second captions clip of the scene (as a split makes), holding these words after the first, stamped like the first unless `secondStamp` says otherwise. */
   second?: string;
+  secondStamp?: Stamp;
 }
 
 function production(options: Options = {}): Production {
@@ -64,7 +65,7 @@ function production(options: Options = {}): Production {
     sceneId: "scene-1",
     provenance: { by: stamp, changeSetId: "cs-1" },
   } as unknown as GraphicsClip;
-  const sibling = options.second === undefined ? [] : [{ ...clip, id: "scene-1-cap-2", start: FRAMES, capability: { ...clip.capability, params: { preset: "sentence", position: "lower", cues: cuesOfText(options.second, FRAMES) } } }];
+  const sibling = options.second === undefined ? [] : [{ ...clip, id: "scene-1-cap-2", start: FRAMES, provenance: { by: options.secondStamp ?? stamp, changeSetId: "cs-2" }, capability: { ...clip.capability, params: { preset: "sentence", position: "lower", cues: cuesOfText(options.second, FRAMES) } } }];
   const doc = {
     ...base,
     format: { ...base.format, width: 1080, height: 1920, fps: 30 },
@@ -187,7 +188,7 @@ describe("an automatic caption in a scene someone trimmed, split or re-timed", (
   };
   const texts = (p: Production) => run(p).captions.map((c) => c.text);
 
-  it("keeps what was cut away cut: a clip whose words are a run of the script's words is compiled as stored", () => {
+  it("keeps a clip whose words are a run of the script's words as stored, in a scene edited by hand, which leaves out the lines it was cut from", () => {
     // The scene's realization is not recorded for these clips, so someone shaped them; its words are the end of the script's.
     const p = production({ stored: "Second part. Third part.", lines });
     expect(captionShown(p, clipOf(p), 1)).toEqual({ kind: "stored" });
@@ -204,7 +205,7 @@ describe("an automatic caption in a scene someone trimmed, split or re-timed", (
     expect(texts(p)).toEqual([FULL]);
   });
 
-  it("shows a line added at the edge of an untouched caption at once, and of a cut one only when the scene is realized again", () => {
+  it("shows a line added at the edge of an untouched caption at once, and not in one whose words are still a run of the script's in a scene edited by hand", () => {
     const added: Array<[string, string, string[]]> = [["line-1", "First part. Second part.", []], ["line-2", "A line added at the edge.", []]];
     expect(texts(production({ stored: "First part. Second part.", lines: added, realized: true }))).toEqual(["First part. Second part. A line added at the edge."]);
     expect(texts(production({ stored: "First part. Second part.", lines: added }))).toEqual(["First part. Second part."]);
@@ -213,7 +214,7 @@ describe("an automatic caption in a scene someone trimmed, split or re-timed", (
   it("makes a clip again when it is the scene's only captions clip and its words are not a run, and shows nothing when the scene has others", () => {
     const stale = "Second part. Words nobody wrote.";
     expect(texts(production({ stored: stale, lines }))).toEqual([FULL]);
-    // A split leaves a second captions clip: the stale half shows nothing until the scene is realized again, the other half is kept.
+    // A split leaves a second captions clip: the stale half shows nothing, the other half is kept.
     const split = production({ stored: stale, lines, second: "Third part." });
     expect(captionShown(split, clipOf(split), 2)).toEqual({ kind: "derived", text: FULL, alone: false });
     expect(texts(split)).toEqual(["Third part."]);
@@ -248,6 +249,24 @@ describe("any other captions clip", () => {
     expect(isAutomaticCaption(p, clipOf(p))).toBe(false);
     expect(captionShown(p, clipOf(p), 1)).toEqual({ kind: "stored" });
     expect(shown(p)).toBe(OLD_LINE);
+  });
+
+  it("shows the text once while a line is held: in the scene's only captions clip, and in none of several", () => {
+    const held: Array<[string, string, string[]]> = [["line-1", NEW_LINE, [UNVERIFIED]], ["line-2", SECOND_LINE, []]];
+    const texts = (p: Production) => run(p).captions.map((c) => c.text);
+    // One clip a person wrote shows what the scene's other lines say.
+    expect(texts(production({ stamp: "user", lines: held }))).toEqual([SECOND_LINE]);
+    // Two clips they wrote each showing it would repeat it in the picture and the sidecars: neither shows it.
+    for (const stamp of ["user", "agent"] as const) {
+      const two = production({ stamp, lines: held, second: "Words the clip holds." });
+      expect(captionShown(two, clipOf(two), 2)).toEqual({ kind: "derived", text: SECOND_LINE, alone: false });
+      expect(texts(two)).toEqual([]);
+    }
+    // One automatic and one of their own: the automatic one that already says the text shows it, and theirs shows nothing.
+    expect(texts(production({ stamp: "user", lines: held, second: SECOND_LINE, secondStamp: "system" }))).toEqual([SECOND_LINE]);
+    expect(texts(production({ stamp: "system", lines: held, second: "Words the clip holds.", secondStamp: "user" }))).toEqual([]);
+    // Clips whose words are the text keep them, so nothing is lost by counting.
+    expect(texts(production({ stamp: "user", stored: SECOND_LINE, lines: held, second: SECOND_LINE }))).toEqual([SECOND_LINE, SECOND_LINE]);
   });
 
   it.each<Stamp>(["user", "agent"])("shows the scene's other lines while a line is held, and nothing when none may be", (stamp) => {

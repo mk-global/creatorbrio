@@ -32,16 +32,20 @@
  *   as its realization made it, the cues are made again from the script as
  *   realization makes them (the clip's own preset, position and accent kept,
  *   its timing from its own length), and nothing when no line may be narrated.
- *   In a scene someone trimmed, split or re-timed, a clip whose words are a run
- *   of the script's words is compiled as stored (what was cut stays cut and no
- *   word of a held or rewritten line is shown); any other is made again from
- *   the script when it is the scene's only captions clip, and shows nothing
- *   when the scene has others. A move, a trim, a split or a re-timing writes
- *   no words, so it leaves a clip automatic (`keepAutomaticCaptions`). Any
- *   other captions clip (words a person or an agent wrote) shows as stored,
- *   except that while its scene has a held line it shows what the lines that
- *   may be narrated say, like an automatic one. Picture, sidecars and overlay
- *   alike. The production is not changed.
+ *   In a scene edited by hand (a clip of it trimmed, split, nudged, re-timed or
+ *   changed since the pass made them), an automatic caption keeps its words
+ *   while they are still a run of the script's words (so no word of a held,
+ *   deleted or rewritten line is shown); when a line it shows changes or is
+ *   held it is made again from the scene's current lines if it is the scene's
+ *   only captions clip (which can bring back words a trim cut away), and shows
+ *   nothing if the scene has several. A line released or added later appears
+ *   there only after the person undoes the edit or edits the caption. A
+ *   move, a trim, a split or a re-timing writes no words, so it leaves a clip
+ *   automatic (`keepAutomaticCaptions`). Any other captions clip (words a
+ *   person or an agent wrote) shows as stored, except that while its scene has
+ *   a held line it shows what the lines that may be narrated say if it is the
+ *   scene's only captions clip, and nothing if there are several. Picture,
+ *   sidecars and overlay alike. The production is not changed.
  * - Features with no export semantics yet are refused with
  *   `unsupported_feature` naming the clip, never ignored: `transitionIn`,
  *   clips on an `overlay` video track, non-empty `framing`, `speed` other
@@ -286,7 +290,7 @@ class Compilation {
         if (!reparsed.ok) return;
         // The cues it holds are the cues the script gives (a long text is cut where words are lost): leave the clip as stored.
         if (!sameCues(definition, value, reparsed.value)) {
-          // A scene with other captions clips shows nothing here until it is realized again, rather than the whole text in each.
+          // A scene with several captions clips shows nothing here, rather than the whole text in each.
           if (!shown.alone) return;
           capability = again;
           value = reparsed.value;

@@ -868,8 +868,8 @@ export class Pass {
     });
     if (this.doc.script || this.doc.storyboard) {
       const last = await this.lastRecord("script", unit);
-      if (last && last.fingerprint !== fp.fingerprint && last.inputs.brief !== fp.inputs.brief) {
-        this.findings.push({ code: "instruction_changed", severity: "info", message: "the brief changed after the script was written; the script is kept as it is" });
+      if (last && last.fingerprint !== fp.fingerprint && (last.inputs.brief !== fp.inputs.brief || last.inputs.target !== fp.inputs.target)) {
+        this.findings.push({ code: "instruction_changed", severity: "info", message: "the brief or its target length changed after the script was written; the script is kept as it is" });
       }
       this.report("script", unit, "reused", last?.fingerprint === fp.fingerprint ? "unchanged" : "a script is present; it is never rewritten whole", started);
       return;
@@ -1073,8 +1073,8 @@ export class Pass {
    * and export besides, so the gate holds before any pass has run. A scene
    * the person decided is never re-realized, but an automatic caption in it
    * follows the script all the same (`captionShown`). A caption a person
-   * or an agent wrote or edited is theirs: it shows its own words, once its
-   * scene has no held line, whatever a line says, and the finding says so.
+   * or an agent wrote or edited is theirs: it shows its own words, once no
+   * line of its scene is held, whatever a line says, and the finding says so.
    */
   private holdUnnarratableLines(): void {
     const ok = this.narratableIds();
@@ -1093,7 +1093,7 @@ export class Pass {
       code: "lines_held_from_narration",
       severity: "material",
       lineIds: held.map((l) => l.id),
-      message: `${held.length} line${one ? " cites" : "s cite"} a claim not assessed as supported, so ${one ? "it is" : "they are"} held from narration and left out of the captions, previews and renders: ${quoted.join(", ")}${more > 0 ? ` and ${more} more` : ""}; rewrite ${one ? "it" : "each"} in the Outline to release ${them}${own > 0 ? `. ${own} ${own === 1 ? "is" : "are"} in a scene whose caption you or an agent wrote or edited: while ${own === 1 ? "it is" : "they are"} held that caption shows only what the scene's other lines say, if any, and once ${own === 1 ? "it is" : "they are"} released (rewritten, or its claim supported again) it shows its own words again, so rewriting ${own === 1 ? "that line" : "those lines"} in the Outline does not change that caption; edit the caption in the Inspector` : ""}`,
+      message: `${held.length} line${one ? " cites" : "s cite"} a claim not assessed as supported, so ${one ? "it is" : "they are"} held from narration and left out of the captions, previews and renders: ${quoted.join(", ")}${more > 0 ? ` and ${more} more` : ""}; rewrite ${one ? "it" : "each"} in the Outline to release ${them}${own > 0 ? `. ${own} ${own === 1 ? "is" : "are"} in a scene whose caption you or an agent wrote or edited: while a line of the scene is held that caption shows only what the scene's other lines say, if any (nothing when the scene has several captions), and once no line of the scene is held (rewritten, or its claim supported again) it shows its own words again, so rewriting ${own === 1 ? "that line" : "those lines"} in the Outline does not change that caption; edit the caption in the Inspector` : ""}`,
     });
   }
 

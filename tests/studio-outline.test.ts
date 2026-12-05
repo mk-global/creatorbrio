@@ -196,17 +196,18 @@ describe("what the mark says rewriting a held line does to the scene's caption",
     expect(words).not.toContain("Inspector");
   });
 
-  it("says a trim or a split since the pass made the captions keeps what it cut away out of them, and still does not send the person to the Inspector", () => {
+  it("says a scene edited by hand may not show the rewritten words until the person undoes the edit or edits the caption, and never says it was trimmed", () => {
     const edited = narrated() as unknown as { storyboard: { scenes: { realization?: { diverged: boolean } }[] } };
     edited.storyboard.scenes[0].realization!.diverged = true;
     const unrealized = narrated() as unknown as { storyboard: { scenes: { realization?: unknown }[] } };
     delete unrealized.storyboard.scenes[0].realization;
     for (const production of [edited as unknown as Production, unrealized as unknown as Production]) {
       const words = mark(production);
-      expect(words).toContain("The scene's caption follows the script, but words a trim or a split cut away stay out of it.");
+      expect(words).toContain("Rewrite it here to release it. You edited this scene by hand, so its caption may not show your words until you undo that edit or edit the caption in the Inspector.");
       expect(words).not.toContain("shows your words");
       expect(words).not.toContain(WARNING);
-      expect(words).not.toContain("Inspector");
+      // The scene may have been nudged or had another clip changed: the mark does not say what was done.
+      expect(words).not.toMatch(/trim|split|cut/i);
     }
   });
 
@@ -214,7 +215,7 @@ describe("what the mark says rewriting a held line does to the scene's caption",
     const words = mark(withClips([captionClip(by)]));
     expect(words).toContain("Held from narration.");
     expect(words).toContain(`Rewriting it here releases it but ${WARNING}`);
-    expect(words).toContain("it shows its own words again once the line is released");
+    expect(words).toContain("it shows its own words again once no line of the scene is held");
     expect(words).toContain("the Inspector is where to edit it");
     expect(words).not.toContain("shows your words");
   });

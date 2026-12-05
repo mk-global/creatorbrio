@@ -50,7 +50,7 @@ function isRun(part: string, whole: string): boolean {
 /**
  * Whether the scene's clips are exactly what its realization made, decided
  * from content as `heldBy` does, never from the stored `diverged` flag: no
- * one has trimmed, split, re-timed or edited any of them since.
+ * one has trimmed, split, nudged, re-timed or edited any of them since.
  */
 function asRealized(doc: Production, scene: Scene): boolean {
   return scene.realization !== undefined && realizationDigest(doc, scene.id) === scene.realization.fingerprint;
@@ -64,24 +64,28 @@ function asRealized(doc: Production, scene: Scene): boolean {
  * An automatic caption (`isAutomaticCaption`) shows the scene's lines that may
  * be narrated, `text` below, in every run state, without a pass:
  * - Whose cues already say `text`, in any timing, it shows as stored.
- * - A scene exactly as its realization made it holds the clip the pass made,
- *   so a line rewritten, deleted, held or released since is shown by making
- *   the cues again from `text` over the clip's own length (nothing when none
- *   may be narrated).
- * - A scene someone has trimmed, split or re-timed (or none was realized)
- *   holds clips a person shaped, and what they cut away stays cut: a clip
- *   whose words are a run of consecutive words of `text` shows as stored,
- *   so no word of a line held or rewritten is shown by it, and a word cut
- *   away is not made to come back. Otherwise it is made again from `text`
- *   when it is the scene's only captions clip, and shows nothing when the
- *   scene has others, until the scene is realized again.
+ * - In a scene exactly as its realization made it, the clip is the one the
+ *   pass made, so a line rewritten, deleted, held or released since is shown
+ *   by making the cues again from `text` over the clip's own length (nothing
+ *   when none may be narrated).
+ * - In a scene edited by hand (a clip of it trimmed, split, nudged, re-timed
+ *   or changed since the pass made them, or none ever realized), the caption
+ *   keeps its words while they are still a run of consecutive words of
+ *   `text`, so no word of a line held, deleted or rewritten is shown by it.
+ *   When they are not, because a line it shows changed or is held, it is made
+ *   again from `text` if it is the scene's only captions clip (which can bring
+ *   back words a trim cut away), and shows nothing if the scene has several.
+ *   Automatic production never realizes a hand-edited scene again, so a line
+ *   released or added later appears there only after the person undoes the
+ *   edit or edits the caption in the Inspector.
  *
  * Any other captions clip (words a person or an agent wrote) shows as stored,
- * except that while its scene has a held line it shows `text` too, so a held
- * line is never in the picture or the sidecars. A move, a trim, a split or a
- * re-timing writes no words, so such an edit leaves a clip automatic
- * (`keepAutomaticCaptions`). The compiler leaves a clip whose made-again cues
- * equal its stored ones as stored.
+ * except that while its scene has a held line it shows `text` too if it is the
+ * scene's only captions clip, and nothing if there are several, so a held line
+ * is never in the picture or the sidecars and the text is never repeated. A
+ * move, a trim, a split or a re-timing writes no words, so such an edit leaves
+ * a clip automatic (`keepAutomaticCaptions`). The compiler leaves a clip whose
+ * made-again cues equal its stored ones as stored.
  */
 export function captionShown(doc: Production, clip: Clip, siblings: number, ok: ReadonlySet<string> = narratableClaimIds(doc)): CaptionShown {
   const stored: CaptionShown = { kind: "stored" };
@@ -93,11 +97,12 @@ export function captionShown(doc: Production, clip: Clip, siblings: number, ok: 
   const wanted = captionWords(text);
   const texts = captionTexts(clip);
   const words = texts === null ? null : captionWords(texts.join(" "));
+  const alone = siblings <= 1;
   if (!isAutomaticCaption(doc, clip)) {
     if (held === 0 || words === wanted) return stored;
-    return { kind: "derived", text, alone: true };
+    return { kind: "derived", text, alone };
   }
   if (words === null || words === wanted) return stored;
-  if (asRealized(doc, scene)) return { kind: "derived", text, alone: true };
-  return isRun(words, wanted) ? stored : { kind: "derived", text, alone: siblings <= 1 };
+  if (asRealized(doc, scene)) return { kind: "derived", text, alone };
+  return isRun(words, wanted) ? stored : { kind: "derived", text, alone };
 }

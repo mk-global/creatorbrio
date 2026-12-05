@@ -76,7 +76,7 @@ describe("the one-instruction picker's brand field (#334)", () => {
 });
 
 describe("the one-instruction picker's length field (#345)", () => {
-  it("offers, for each format, only lengths the server accepts for it, the default first", () => {
+  it("offers, for each format, only lengths the server accepts for it, each once", () => {
     expect(Object.keys(LENGTHS).sort()).toEqual(Object.keys(NEW_PRODUCTION_FORMATS).sort());
     for (const [format, offered] of Object.entries(LENGTHS)) {
       const range = durationRange(format as keyof typeof NEW_PRODUCTION_FORMATS);

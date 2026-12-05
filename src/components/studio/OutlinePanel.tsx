@@ -18,9 +18,10 @@
  * nothing now) is not, whatever the last pass saw. The mark says what
  * rewriting does to the scene's caption, by the same rule the compiler uses
  * (`sceneCaptionSource`): an automatic caption follows the script, so it shows
- * the rewritten line, unless a trim or a split cut those words away; a caption
- * a person or an agent wrote or edited in the Inspector is left as it is, and
- * the Inspector is where it is edited.
+ * the rewritten line while the scene is as the pass made it, and may not once
+ * the scene was edited by hand, until the person undoes that edit or edits the
+ * caption in the Inspector; a caption a person or an agent wrote or edited in
+ * the Inspector is left as it is, and the Inspector is where it is edited.
  */
 import { useRef, useState } from "react";
 
@@ -38,11 +39,11 @@ import { useWorkspace } from "./workspace";
 const NOTE_ID = "outline-lines-note";
 
 /** What rewriting a held line does to its scene's caption, by where the caption comes from. */
-const REWRITING: Record<CaptionSource | "trimmed", string> = {
+const REWRITING: Record<CaptionSource | "edited", string> = {
   script: "Rewrite it here to release it, and the scene's caption shows your words.",
-  // A scene whose captions were trimmed, split or re-timed since the pass made them: what the cut took away stays out of them.
-  trimmed: "Rewrite it here to release it. The scene's caption follows the script, but words a trim or a split cut away stay out of it.",
-  own: "Rewriting it here releases it but does not change this scene's caption, which you or an agent wrote or edited: it shows its own words again once the line is released, and the Inspector is where to edit it.",
+  // A scene with a clip changed since the pass made them: the caption keeps its words while they are still the script's.
+  edited: "Rewrite it here to release it. You edited this scene by hand, so its caption may not show your words until you undo that edit or edit the caption in the Inspector.",
+  own: "Rewriting it here releases it but does not change this scene's caption, which you or an agent wrote or edited: it shows its own words again once no line of the scene is held, and the Inspector is where to edit it.",
   none: "Rewrite it here to release it.",
 };
 
@@ -118,7 +119,7 @@ export function OutlinePanel({ held = [] }: { held?: readonly string[] }) {
           const anyHeld = lines.some((line) => line.claimIds.length > 0 && held.includes(line.id));
           const caption = anyHeld ? sceneCaptionSource(production, scene, isCaptionsClip) : "none";
           // The engine records whether the scene's clips are still what the pass made (`diverged`), from their content.
-          const source = caption === "script" && scene.realization?.diverged !== false ? "trimmed" : caption;
+          const source = caption === "script" && scene.realization?.diverged !== false ? "edited" : caption;
           return (
             <li key={scene.id} className="grid grid-cols-[1.25rem_minmax(0,1fr)] gap-x-1.5 gap-y-1">
               <span className="pt-1.5 text-right text-xs text-muted-foreground tabular-nums">{i + 1}</span>

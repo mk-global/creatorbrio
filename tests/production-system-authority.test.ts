@@ -494,6 +494,39 @@ describe("a captions clip automatic production made stays its own through change
     expect(stamp(theirs, "svc-cap-2").by).toBe("user");
   });
 
+  /** Two splits in one change set: the clip into svc-cap and svc-cap-2, then svc-cap-2 into svc-cap-2 and svc-cap-3, each half holding its own cues. */
+  const chained = (third: string) => [
+    { op: "splitClip", clipId: "svc-cap", atFrame: 20, newClipId: "svc-cap-2" },
+    { op: "setGraphicParams", clipId: "svc-cap", params: CUES([0, 20, "One two."]) },
+    { op: "setGraphicParams", clipId: "svc-cap-2", params: CUES([0, 10, "One two."], [10, 40, "Three four."]) },
+    { op: "splitClip", clipId: "svc-cap-2", atFrame: 30, newClipId: "svc-cap-3" },
+    { op: "setGraphicParams", clipId: "svc-cap-2", params: CUES([0, 10, "One two."]) },
+    { op: "setGraphicParams", clipId: "svc-cap-3", params: CUES([0, 30, third]) },
+  ];
+
+  it("traces a half of a half to the clip it came from, through every split in the change set", () => {
+    const doc = captioned();
+    const split = edit(doc, chained("Three four."));
+    for (const id of ["svc-cap", "svc-cap-2", "svc-cap-3"]) expect(stamp(split, id), id).toEqual(SYSTEM);
+    // The second-generation half whose words changed is the person's, the others are not.
+    const edited = edit(doc, chained("Three four, edited."));
+    expect(stamp(edited, "svc-cap")).toEqual(SYSTEM);
+    expect(stamp(edited, "svc-cap-2")).toEqual(SYSTEM);
+    expect(stamp(edited, "svc-cap-3")).toEqual({ by: "user", changeSetId: "cs-user-edit" });
+  });
+
+  it("refuses to move a half of a half out of its scene while it holds the script's words, and a clip made again is not the one that was there", () => {
+    const doc = captioned();
+    const clear = { op: "setSceneRealization", sceneId: "scene-h1", realization: null };
+    refused(applyChangeSet(doc, cs(doc, [clear, ...chained("Three four."), { op: "setClipScene", clipId: "svc-cap-3", sceneId: null }], "user")), "operations", "forbidden");
+    refused(applyChangeSet(doc, cs(doc, [clear, ...chained("Three four."), { op: "setClipScene", clipId: "svc-cap-3", sceneId: "scene-h2" }], "user")), "operations", "forbidden");
+    // Removed and inserted again in another scene, under the same id, it is a clip the person made: authoring, and no detaching.
+    const again = serviceCaptions().clip as Record<string, unknown>;
+    const made = edit(doc, [clear, { op: "removeClip", clipId: "svc-cap", ripple: false }, { op: "insertClip", trackId: "hx-gfx", clip: { ...again, sceneId: "scene-h2" } }]);
+    expect(stamp(made, "svc-cap")).toEqual({ by: "user", changeSetId: "cs-user-edit" });
+    expect(clipOf(made, "svc-cap")!.sceneId).toBe("scene-h2");
+  });
+
   it("is undone with the change: an undo brings the stamp of the content it restores", () => {
     const created = createHistory(captioned());
     if (!created.ok) throw new Error("fixture not admitted");

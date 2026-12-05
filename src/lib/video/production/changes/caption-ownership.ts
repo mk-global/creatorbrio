@@ -14,8 +14,9 @@
  *
  * A clip keeps its `system` stamp only when all of these hold:
  * - it was stamped `system` before the change set (a clip a split made counts
- *   as the clip it was split from), so no clip a person or an agent made is
- *   ever turned into an automatic one;
+ *   as the clip it was split from, through any number of splits in the change
+ *   set), so no clip a person or an agent made is ever turned into an
+ *   automatic one;
  * - its scene and capability are the same, so the script it is shown from is;
  * - its cue texts, in order, are the same, or the change set trimmed or split
  *   it and what is left is an unchanged run of them (a trim or a split cuts
@@ -44,7 +45,12 @@ function inside(whole: readonly string[], part: readonly string[]): boolean {
   return false;
 }
 
-/** The clips a captions clip may have come from in one change set: the clip itself, or the clip a split made it from. */
+/**
+ * What a change set did to the clips it names: the clip each split half came
+ * from (`origin`, followed through any number of splits in the change set, so
+ * a half of a half is traced to the clip that was there before), the clips it
+ * inserted or removed (`remade`) and those it trimmed or split (`cut`).
+ */
 function lineage(ops: readonly ProductionOp[]) {
   const from = new Map<string, string>();
   const remade = new Set<string>();
@@ -58,7 +64,13 @@ function lineage(ops: readonly ProductionOp[]) {
     else if (op.op === "removeClip") remade.add(op.clipId);
     else if (op.op === "trimClip") cut.add(op.clipId);
   }
-  return { from, remade, cut };
+  const origin = (id: string) => {
+    let root = id;
+    // A split names a new id, never one in use, so the chain ends; the bound only guards a malformed change set.
+    for (let steps = 0; from.has(root) && steps <= ops.length; steps++) root = from.get(root)!;
+    return root;
+  };
+  return { origin, remade, cut };
 }
 
 /** The captions clips that were stamped `system` before a change set. */
@@ -75,10 +87,10 @@ export function keepAutomaticCaptions(before: Production, draft: Production, ops
   if (by === "system") return;
   const was = automatic(before);
   if (was.size === 0) return;
-  const { from, remade, cut } = lineage(ops);
+  const { origin, remade, cut } = lineage(ops);
   for (const track of draft.timeline.tracks) {
     for (const clip of track.clips as Clip[]) {
-      const source = from.get(clip.id) ?? clip.id;
+      const source = origin(clip.id);
       const earlier = was.get(source);
       if (!earlier || remade.has(clip.id) || remade.has(source) || clip.kind !== "graphics" || clip.provenance.by === "system") continue;
       if (clip.sceneId === undefined || clip.sceneId !== earlier.sceneId) continue;
@@ -96,11 +108,13 @@ export function detachedCaptionIssues(before: Production, draft: Production, ops
   if (by === "system" || !before.script) return [];
   const was = automatic(before);
   if (was.size === 0) return [];
-  const { from } = lineage(ops);
+  const { origin, remade } = lineage(ops);
   const issues: ChangeIssue[] = [];
   for (const track of draft.timeline.tracks) {
     for (const clip of track.clips as Clip[]) {
-      const earlier = was.get(from.get(clip.id) ?? clip.id);
+      const source = origin(clip.id);
+      // A clip removed and inserted again, whatever scene it is inserted in, is a new clip, not the one that was there.
+      const earlier = remade.has(clip.id) || remade.has(source) ? undefined : was.get(source);
       if (!earlier || earlier.sceneId === undefined || clip.kind !== "graphics" || clip.sceneId === earlier.sceneId) continue;
       const texts = captionTexts(clip);
       const wasTexts = captionTexts(earlier);

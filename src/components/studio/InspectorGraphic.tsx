@@ -19,6 +19,7 @@ import {
   type GraphicDraft,
   type GraphicKindInfo,
 } from "@/lib/video/studio/capability-forms";
+import { isAutomaticCaption } from "@/lib/video/production/caption-source";
 import type { Refusal } from "@/lib/video/studio/production-session";
 import type { GraphicsClip } from "@/types/production";
 import { InspectorCaptions } from "./InspectorCaptions";
@@ -124,7 +125,7 @@ export function InspectorGraphic({ clip, info, entry, update }: Props) {
       <div className="space-y-4 px-4 py-4">
         {draft.kind === "title-card" && <TitleCardFields {...(fields as FieldsProps<typeof draft>)} />}
         {draft.kind === "lower-third" && <LowerThirdFields {...(fields as FieldsProps<typeof draft>)} />}
-        {draft.kind === "captions" && <InspectorCaptions {...(fields as FieldsProps<typeof draft>)} durationFrames={clip.duration} />}
+        {draft.kind === "captions" && <InspectorCaptions {...(fields as FieldsProps<typeof draft>)} durationFrames={clip.duration} automatic={isAutomaticCaption(state.view.production, clip)} />}
       </div>
       <div className="sticky bottom-0 border-t border-border bg-surface px-4 py-3">
         {issues && issues.general.length > 0 && (
