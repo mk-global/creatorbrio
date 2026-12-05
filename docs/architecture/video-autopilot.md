@@ -212,22 +212,30 @@ What changes afterwards is handled line by line:
   The finding quotes the first five held lines, in about 80 characters each, says how many more there are, and names every held line by id, which is how the Outline marks them.
   A held line stays in the script, and is left out of its scene's captions, previews, renders and exports (until narration exists the captions are what is narrated); a scene whose every line is held keeps its title card and has no caption clip.
   The compiler enforces that, as the next paragraph says, so it holds whatever state the run is in.
-  A scene the person decided is never realized again, so its caption keeps the words it was made with.
-  The finding says so for those lines: rewriting a held line in the Outline releases it but does not change that caption, whose words come back once the line is released, so the person edits the caption in the Inspector, or reopens the scene through the Production API so automatic production makes it again (a locked, rejected or hand-edited scene cannot be reopened).
+  A scene the person decided is never realized again, but an automatic caption in it follows the script all the same (the next paragraph), so a held line is out of it and a rewritten line is in it.
+  A caption a person or an agent made or changed is theirs: while a line of its scene is held the compiler shows what the scene's other lines say in its place, and once the line is released (rewritten, or its claim assessed as supported again) it shows its own words again.
+  The finding says so for those lines: rewriting a held line in the Outline releases it but does not change that caption, so the person edits the caption in the Inspector.
 - **Releasing a line from the Studio.**
   The Studio cannot edit claims.
-  When a person rewrites a line in the Outline the edit also clears the line's claim links, so it is their own words: it is no longer held, revised or reported, and its caption comes back.
+  When a person rewrites a line in the Outline the edit also clears the line's claim links, so it is their own words: it is no longer held, revised or reported, and the scene's caption shows it if automatic production made that caption, as the next paragraph says.
   The Outline says so beside the lines, and a rewrite made only to fix a typo drops the links too.
   The Outline also marks each line the latest pass held, in words and in its field's border, and the field is described by the mark; a line the person has already rewritten is not marked.
+  The mark says what rewriting the line does to the scene's caption, by the same rule the compiler uses: the caption follows the script when automatic production made it, and is left as it is, to be edited in the Inspector, when a person or an agent made or changed it.
   Through the Production API an edit keeps the links unless it sends `claimIds`.
 
-**The compiler is where a held line is kept out of a preview, render or export.**
-A pass realizes the captions without a held line, but a pass may not run, or may stop, between a claim's correction and the next realization, and a render can be requested at any time.
-So `compile()` (`src/lib/video/render/compile.ts`, [video-rendering.md](video-rendering.md)) reads the production's own rule, `lineNarratable` in `src/lib/video/production/claims.ts`, which the pass, the captions and the compiler all ask.
-For every scene with at least one held line it shows, in each captions clip the scene owns, what the scene's other lines say (made from the script exactly as realization makes it, with the clip's own preset, position and accent), and no captions clip when no line may be shown.
+**The compiler is where the script decides what an automatic caption shows.**
+A pass realizes the captions from the script, but a pass may not run, or may stop, between a change to the script or to a claim and the next realization, and a render can be requested at any time.
+So `compile()` (`src/lib/video/render/compile.ts`, [video-rendering.md](video-rendering.md)) asks `captionOverride` (`src/lib/video/production/narration.ts`) for every captions clip, which is built on `lineNarratable` in `src/lib/video/production/claims.ts`, the rule the pass, the captions and the compiler all ask.
+A captions clip is automatic when it belongs to a scene, is stamped `system` and the production has a script (`isAutomaticCaption` in `src/lib/video/production/caption-source.ts`, which `narration.ts` re-exports and the Outline imports, so both agree).
+Only automatic production stamps a clip `system`, and it makes a scene's captions only from the scene's script lines, so the stamp says the words came from the script and no one has changed the clip since: an edit, a trim or a move by a person or an agent stamps the clip with them, and the move automatic production makes to keep scenes contiguous leaves their stamp as it is.
+An automatic caption always shows what the scene's script lines that may be narrated say now, made from the script exactly as realization makes it (`cuesOfText`, with the clip's own preset, position, accent and length), and nothing when none may be.
+So a line rewritten, deleted, held or released is shown as the script says in every run state (stopped, failed or out of budget as well as running), and for a scene the person decided, without any pass.
+Any other captions clip (a person's or an agent's words, or one a person moved, trimmed or edited) shows what it holds, except that while its scene has a held line it shows what the scene's lines that may be narrated say, like an automatic one, and no captions at all when none may be.
+Once the line is released that clip shows its own words again; rewriting a line never changes such a caption, so the person edits it in the Inspector.
 The picture, the overlay, the `.srt`, the `.vtt` and the render's snapshot (compiled again when the render runs) all come from that plan, so none of them carries a held line.
-The stored clips are not changed, so the compiled plan can differ from the clips of a scene the person decided or edited by hand; the finding above says what that means for them.
-A line released later is shown again by the next compile, and a scene with no held line is compiled as its clips say.
+A clip whose cues already are those the script gives, as an untouched automatic caption's are, is compiled as stored, so the plan of a production nothing changed is the plan it always had and no render is invalidated.
+The stored clips are not changed, so the compiled plan can differ from the clips of a scene the person decided.
+A scene realized with every line held has no caption clip, so a line released there appears once the scene is realized again; nothing leaks in the meantime, there is only no caption.
 
 The reviser of a line reads the same way: the line, the lines before and after it, the claims the line cited when it was written (each marked as still citable or not) and the claims it may cite are each inside an untrusted block, because the lines restate the claims one step on; only the labels and the markers are outside.
 The script and revision prompt versions (`SCRIPT_PROMPT_VERSION`, `REVISE_PROMPT_VERSION`) are raised when the prompt or this input changes.

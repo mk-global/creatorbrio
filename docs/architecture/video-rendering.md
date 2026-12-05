@@ -39,12 +39,17 @@ Timeline positions are integer frames at the canvas frame rate, source positions
 
 **Not drawn yet, and refused rather than ignored:** transitions, clips on overlay tracks, non-empty `framing`, `speed` other than 1, `behind-subject` graphics, non-empty `effects` and audio `processing`.
 An empty `framing` or `effects`, `speed: 1` and `processing: {}` are accepted.
-`provenance`, `renderCacheKey`, `markers` and `Timeline.captions.presetId` do not affect the output, and `sceneId` does only as the next paragraph says.
+`renderCacheKey`, `markers` and `Timeline.captions.presetId` do not affect the output, and `sceneId` and, for a captions clip, `provenance` do only as the next paragraph says.
 
 **Narration (#345).**
-A scene with a script line that may not be narrated (it cites a claim without a current verdict of `supported`, unless the claim is the person's own assertion; `lineNarratable` in `src/lib/video/production/claims.ts`) shows, in each captions clip it owns, what its other lines say, and no captions clip when no line may be shown.
-The compiler makes the cues from the script as automatic production does when it realizes a scene (`cuesOfText`), keeping the clip's preset, position and accent, so the picture, the overlay, `captions.srt` and `captions.vtt` agree, and a held line is in no preview, render or export even when nothing has realized the scene again since its claim changed.
-The production is not changed, and a scene with no held line is compiled as its clips say.
+`captionOverride` in `src/lib/video/production/narration.ts` is the rule, built on `lineNarratable` in `src/lib/video/production/claims.ts`: a line may be narrated when every claim it cites has a current verdict of `supported`, or is the person's own assertion.
+A captions clip that automatic production made (it belongs to a scene, is stamped `system`, and the production has a script; `isAutomaticCaption` in `src/lib/video/production/caption-source.ts`) always shows what its scene's script lines that may be narrated say now, and nothing when none may be.
+The compiler makes the cues from the script as automatic production does when it realizes a scene (`cuesOfText`), keeping the clip's preset, position and accent and taking its timing from the clip's own length, so the picture, the overlay, `captions.srt` and `captions.vtt` agree.
+A line rewritten, deleted, held or released is therefore shown as the script says in every run state, without a pass, and for a scene the person decided too.
+Any other captions clip (a person's or an agent's, or one a person moved, trimmed or edited) shows what it holds, except that while its scene has a held line it shows what the scene's lines that may be narrated say, as above.
+A clip whose cues already are those the script gives, as an untouched automatic caption's are, is compiled as stored, so the plan, the overlay and the sidecars of a production nothing changed are exactly what they were.
+A scene realized with every line held has no captions clip, so a line released there appears once the scene is realized again; nothing leaks in the meantime, there is only no caption.
+The production is not changed.
 The snapshot a render queued is compiled again when the render runs, with the same rule.
 Because this changes the plan compiled from some productions, `COMPILER_VERSION` is 2.
 
