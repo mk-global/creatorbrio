@@ -335,6 +335,23 @@ describe("a claim's verification", () => {
     expect(claimOf(cleared).verification).toBeUndefined();
   });
 
+  it("lets only a person mark a claim as their own assertion, so an agent or automatic production cannot launder one into narration", () => {
+    const doc = withEvidence();
+    const own = { id: "claim-own", text: "My own fact", sourceIds: [], status: "user-asserted", sensitive: false };
+    // A person may; it is theirs, narrated as theirs and never judged.
+    expect(asPerson(doc, [{ op: "upsertClaim", claim: own }]).status).toBe("applied");
+    // An agent may not, whether the claim is new or an existing claim of the research made over.
+    expect(refused(asAgent(doc, [{ op: "upsertClaim", claim: own }]), "forbidden")).toContain("ops[0].claim.status");
+    const existing = claimOf(doc);
+    expect(refused(asAgent(doc, [{ op: "upsertClaim", claim: { ...existing, status: "user-asserted", evidence: undefined } }]), "forbidden")).toContain("ops[0].claim.status");
+    // Nor may automatic production, which may otherwise record claims.
+    expect(refused(asService(doc, [{ op: "upsertClaim", claim: own }]), "forbidden")).toContain("ops[0].claim.status");
+    // An agent's and the service's ordinary claims are unaffected.
+    const ordinary = { ...own, id: "claim-ordinary", status: "unsupported" };
+    expect(asAgent(doc, [{ op: "upsertClaim", claim: ordinary }]).status).toBe("applied");
+    expect(asService(doc, [{ op: "upsertClaim", claim: ordinary }]).status).toBe("applied");
+  });
+
   it("is guarded by a claim scope like any claim content", () => {
     const doc = withEvidence();
     const scoped = (claimId: string) => ({ run: { runId: "svc-1", scope: [{ kind: "claim" as const, claimId }] } });

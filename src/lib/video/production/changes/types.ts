@@ -166,7 +166,12 @@ export type ProductionOp =
 export type OpName = ProductionOp["op"];
 
 export interface ChangeSet {
-  /** Caller-chosen id, recorded as the provenance of everything this change set creates or edits. */
+  /**
+   * Caller-chosen id, recorded as the provenance of everything this change set creates or edits,
+   * except that a `system` move never takes a clip from the person or agent who made it, and a
+   * captions clip automatic production made keeps its `system` stamp through a change that writes
+   * no words (`keepAutomaticCaptions`).
+   */
   id: string;
   /** The revision the change was made against; any other current revision is a conflict. */
   baseRevision: number;

@@ -23,6 +23,7 @@ import { admitProduction } from "../admit";
 import type { InvariantContext } from "../invariants";
 import type { AdmissionIssue } from "../primitives";
 import { applyOp, OpFailure, type ApplyState } from "./apply";
+import { detachedCaptionIssues, keepAutomaticCaptions } from "./caption-ownership";
 import { canonicalJson, markDivergence, realizationDigest } from "./realization";
 import { checkProtectedScenes, checkScope } from "./scope";
 import { namedScenes, scopeTargets, targetKey, type ScopeTarget } from "./targets";
@@ -251,6 +252,11 @@ function actorIssues(ops: ProductionOp[], by: Actor): ChangeIssue[] {
     if (by !== "user" && op.op === "setScriptStatus" && op.status === "approved") {
       issues.push({ opIndex: i, path: `${path}.status`, code: "forbidden", message: "only a person can approve the script" });
     }
+    // A claim marked as the person's own assertion (with no passage cited) is narrated as theirs and never verified (#345), so only a
+    // person can make one: an agent or automatic production cannot launder a claim of its own into one.
+    if (by !== "user" && op.op === "upsertClaim" && op.claim?.status === "user-asserted") {
+      issues.push({ opIndex: i, path: `${path}.claim.status`, code: "forbidden", message: "only a person can mark a claim as their own assertion" });
+    }
   });
   if (by === "system") issues.push(...serviceMixIssues(ops));
   return issues;
@@ -323,6 +329,11 @@ export function applyChangeSet(production: Production, input: unknown, options: 
     const scene = state.draft.storyboard?.scenes.find((s) => s.id === sceneId);
     if (scene?.realization) scene.realization.fingerprint = realizationDigest(state.draft, sceneId);
   }
+
+  // A captions clip that still holds the script's words stays in its scene, and one that writes no words stays automatic production's (#345).
+  const detached = detachedCaptionIssues(production, state.draft, cs.ops, cs.by);
+  if (detached.length > 0) return { status: "rejected", stage: "operations", issues: detached };
+  keepAutomaticCaptions(production, state.draft, cs.ops, cs.by);
 
   const guard = [
     ...(cs.by === "system" ? heldClipIssues(production, state.draft) : []),

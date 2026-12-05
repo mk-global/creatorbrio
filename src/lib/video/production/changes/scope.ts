@@ -36,8 +36,10 @@ function allLines(doc: Production): ScriptLine[] {
 /**
  * Everything that makes up one scene's content: the scene record (without its
  * review comments), the clips it owns (without their start frame, which a
- * ripple may move, or their provenance, which records who last moved them)
- * and the script lines it uses.
+ * ripple may move, or their provenance, which records who last changed them:
+ * a ripple restamps what a person or an agent moves, and leaves the stamp of
+ * what a person or an agent made when `system` moves it, and none of that is
+ * content) and the script lines it uses.
  */
 function footprint(doc: Production, sceneId: string): string | null {
   const scene = doc.storyboard?.scenes.find((s) => s.id === sceneId);

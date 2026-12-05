@@ -22,17 +22,44 @@
  * - Graphics: front graphics in track order, then by start. A hidden graphics
  *   track is skipped entirely, and `Timeline.captions.hidden` skips every
  *   captions-kind clip, for the picture and the sidecars alike.
+ * - Narration (#345): `captionShown` in `production/narration.ts` is the
+ *   rule. A captions clip that automatic production made (stamped `system`,
+ *   in a scene of a production with a script) shows what its scene's script
+ *   lines that may be narrated (`lineNarratable`) say now, in any run state,
+ *   without a pass. A clip whose cues already say those words, in any timing,
+ *   is compiled as stored, so a production nothing changed has the plan it
+ *   always had and a person's re-timing is kept. Otherwise, in a scene exactly
+ *   as its realization made it, the cues are made again from the script as
+ *   realization makes them (the clip's own preset, position and accent kept,
+ *   its timing from its own length), and nothing when no line may be narrated.
+ *   In a scene edited by hand (a clip of it trimmed, split, nudged, re-timed or
+ *   changed since the pass made them), an automatic caption keeps its words
+ *   while they are still a run of the script's words (so no word of a held,
+ *   deleted or rewritten line is shown); when a line it shows changes or is
+ *   held it is made again from the scene's current lines if it is the scene's
+ *   only captions clip (which can bring back words a trim cut away), and shows
+ *   nothing if the scene has several. A line released or added later appears
+ *   there only after the person undoes the edit or edits the caption. A
+ *   move, a trim, a split or a re-timing writes no words, so it leaves a clip
+ *   automatic (`keepAutomaticCaptions`). Any other captions clip (words a
+ *   person or an agent wrote) shows as stored, except that while its scene has
+ *   a held line it shows what the lines that may be narrated say if it is the
+ *   scene's only captions clip, and nothing if there are several. Picture,
+ *   sidecars and overlay alike. The production is not changed.
  * - Features with no export semantics yet are refused with
  *   `unsupported_feature` naming the clip, never ignored: `transitionIn`,
  *   clips on an `overlay` video track, non-empty `framing`, `speed` other
  *   than 1, `behind-subject` graphics, non-empty `effects`, and audio
  *   `processing` with any field set.
- * - Not rendered, by design: `sceneId`, `provenance`, `renderCacheKey`,
+ * - Not rendered, by design: `sceneId` and `provenance` (beyond the
+ *   narration rule above), `renderCacheKey`,
  *   `Timeline.markers` and `Timeline.captions.presetId` (caption styling is
  *   each captions capability's own parameters).
  */
 import type { CapabilityCatalog, CapabilityDefinition } from "@/lib/video/capabilities/types";
 import type { MediaRecord } from "@/lib/video/media/registry";
+import { captionShown, type CaptionShown } from "@/lib/video/production/narration";
+import { narratableClaimIds } from "@/lib/video/production/claims";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import type { AudioClip, FrameRate, GraphicsClip, Keyframe, MediaKind, Production, StillClip, Track, VideoClip } from "@/types/production";
 import { buildEnvelope, type Interval } from "./audio-envelope";
@@ -55,7 +82,7 @@ import type { ExportProfile } from "./profile";
  * profile would change (placement, sound, envelope sampling, refusals), and
  * recorded in the render manifest. `PLAN_VERSION` is the plan's shape.
  */
-export const COMPILER_VERSION = 1;
+export const COMPILER_VERSION = 2;
 
 export interface CompileOptions {
   profile: ExportProfile;
@@ -108,6 +135,12 @@ function inTimelineOrder<C extends { start: number }>(clips: readonly C[]): { cl
   return clips.map((clip, index) => ({ clip, index })).sort((a, b) => a.clip.start - b.clip.start || a.index - b.index);
 }
 
+/** Whether two parsed parameter sets of one captions capability carry the same cues, which is what a caption shows. */
+function sameCues(definition: CapabilityDefinition, a: unknown, b: unknown): boolean {
+  if (!definition.captionCues) return false;
+  return JSON.stringify(definition.captionCues(a)) === JSON.stringify(definition.captionCues(b));
+}
+
 class Compilation {
   readonly issues: CompileIssue[] = [];
   readonly inputs = new Map<string, PlanInput>();
@@ -115,6 +148,10 @@ class Compilation {
   readonly graphics: GraphicPlacement[] = [];
   readonly captions: CaptionCue[] = [];
   readonly durationFrames: number;
+  /** The claims that may be narrated now, worked out the first time a captions clip needs them. */
+  private narratable: ReadonlySet<string> | undefined;
+  /** How many captions clips each scene owns, hidden tracks included, worked out the first time one needs it. */
+  private captionClips: ReadonlyMap<string, number> | undefined;
   private readonly sounds: Sound[] = [];
   private readonly fps: FrameRate;
 
@@ -232,22 +269,63 @@ class Compilation {
       return;
     }
     const { width, height } = this.production.format;
-    const parsed = definition.parse(params, { durationFrames: clip.duration, fps: this.fps, canvas: { width, height } });
+    const frame = { durationFrames: clip.duration, fps: this.fps, canvas: { width, height } };
+    const parsed = definition.parse(params, frame);
     if (!parsed.ok) {
       for (const problem of parsed.issues) {
         this.issue("invalid_capability_params", `${path}/capability/params${problem.path}`, problem.message, clip.id);
       }
       return;
     }
-    if (definition.kind === "captions") this.cues(definition, parsed.value, clip, path);
+    let capability = clip.capability;
+    let value = parsed.value;
+    if (definition.kind === "captions") {
+      // The script decides what an automatic caption shows, and no clip shows a held line, whatever words it still holds (#345).
+      const shown = this.shown(clip);
+      if (shown.kind === "derived") {
+        // Nothing may be shown, or these captions cannot be written again: they show nothing.
+        if (shown.text === "" || !definition.recaption) return;
+        const again = { ...clip.capability, params: definition.recaption(value, shown.text, clip.duration) };
+        const reparsed = definition.parse(again.params, frame);
+        if (!reparsed.ok) return;
+        // The cues it holds are the cues the script gives (a long text is cut where words are lost): leave the clip as stored.
+        if (!sameCues(definition, value, reparsed.value)) {
+          // A scene with several captions clips shows nothing here, rather than the whole text in each.
+          if (!shown.alone) return;
+          capability = again;
+          value = reparsed.value;
+        }
+      }
+      this.cues(definition, value, clip, path);
+    }
     this.graphics.push({
       clipId: clip.id,
       trackId,
       trackIndex,
-      capability: structuredClone(clip.capability),
+      capability: structuredClone(capability),
       startFrame: clip.start,
       durationFrames: clip.duration,
     });
+  }
+
+  /** What a captions clip shows (`captionShown`): as stored, or made again from its scene's text. */
+  private shown(clip: GraphicsClip): CaptionShown {
+    if (!this.production.script || clip.sceneId === undefined) return { kind: "stored" };
+    this.narratable ??= narratableClaimIds(this.production);
+    this.captionClips ??= this.countCaptionClips();
+    return captionShown(this.production, clip, this.captionClips.get(clip.sceneId) ?? 1, this.narratable);
+  }
+
+  private countCaptionClips(): ReadonlyMap<string, number> {
+    const counts = new Map<string, number>();
+    for (const track of this.production.timeline.tracks) {
+      if (track.kind !== "graphics") continue;
+      for (const clip of track.clips) {
+        if (clip.sceneId === undefined || this.options.catalog.get(clip.capability.id, clip.capability.version)?.kind !== "captions") continue;
+        counts.set(clip.sceneId, (counts.get(clip.sceneId) ?? 0) + 1);
+      }
+    }
+    return counts;
   }
 
   private cues(definition: CapabilityDefinition, value: unknown, clip: GraphicsClip, path: string): void {
