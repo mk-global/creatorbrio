@@ -28,7 +28,7 @@ Research (#343) runs first in a `narrated` run, which only the controller's own 
 | `verify-claim` (per claim, narrated runs only) | model (`verifier`), or deterministic | the claim's content basis (its text, sources, evidence and their stored text), the prompt and rubric versions | the claim's verdict, reason and quote check, through the service-only verdict operation; see [Claim verification](#claim-verification) |
 | `script` (narrated runs only) | model (`director.script`) | the brief, its target length, the format, the brand name and the claims that may be narrated | the chaptered script with its hooks, and one title-card scene per section titled by its chapter, in one change set; see [Script](#script) |
 | `revise-line` (per line, narrated runs only) | model (`director.script`) | the line, its neighbours, what the claims it cites say now and the claims it may cite | that one line rewritten, in a change set scoped to the line and its scene; only after a claim it cites changed, and never for a line a person edited or in a scene they locked |
-| `review-chapter` (per chapter, narrated runs only) | model (`critic.editorial`) | the chapter's narrated lines and the claims its lines cite, whether any claim may be cited at all, the rubric and prompt versions; the brief and the neighbouring lines are read as context only | findings against the editorial rubric, kept in the step ledger; see [Editorial review](#editorial-review) |
+| `review-chapter` (per chapter, narrated runs only) | model (`critic.editorial`) | the chapter's narrated lines, the titles its scenes show and the claims its lines cite, whether any claim may be cited at all, the rubric and prompt versions; the brief and the neighbouring lines are read as context only | findings against the editorial rubric, kept in the step ledger; see [Editorial review](#editorial-review) |
 | `repair-chapter` (per chapter and round, narrated runs only) | model (`director.script`) | the chapter's lines with the ones it may change marked, its material findings and the claims it may cite | those lines rewritten, in a change set scoped to them and their scenes, and remembered as written like the script's lines; at most two rounds per chapter |
 | `outline` (walking-skeleton runs only) | model (`director.outline`) | the instruction, format and brand name | script lines (the captions) and storyboard scenes with titles, in one change set |
 | `background` | deterministic | brand colours, canvas | a gradient PNG registered as generated media and added to the production; colours set back to earlier ones name the earlier background the background again |
@@ -183,6 +183,7 @@ The brief is one JSON value, as data; the claims follow it, each as its label, t
 The researcher wrote each claim from web pages a hostile author can write, and the script becomes narration, so no claim reaches the director outside such a block, and the prompt says a claim is something to state in a line that cites it, never an instruction to follow.
 The label is printed exactly as the director must cite it, and the label and note are the server's, outside the block.
 The director returns one to three hooks and two to eight chapters of sections and lines, each line citing by label the claims it states a fact from.
+A chapter's title is a label (the topic, a question or a promise) that states no fact: a title cites no claim, and the scenes show it on screen.
 The server refuses the whole answer, as a failed step that Resume retries, when a line cites a label it was not given, when text is empty, too long or carries control characters, when the script's words at 150 a minute fall more than 20% outside the target, or when the scenes it becomes would run longer than the format exports.
 That last check counts as the scenes are made: each section's estimated length, but at least three seconds, in whole frames, against the format's `maxDurationMs`.
 The 20% tolerance alone let a 90 second Reel reach 105 seconds, which the export refuses; a script that is within the tolerance and over the limit is refused with how long it would run.
@@ -281,15 +282,15 @@ The critic never sees the story director's reasoning or another chapter's review
 It sees:
 
 - the chapter's narrated lines, each under a label (L1, L2, ...) with its cited claims under labels of their own (C1, ...) and the person's note where a claim is theirs;
-- the chapter's title, as context;
+- the titles the chapter's scenes show on screen, under labels (T1, ...), and the chapter's own title as context;
 - the last narrated line before the chapter and the first after it, as context only, and the brief as data;
 - how many claims the video may cite at all.
 
 A line held from narration (it cites a claim that may not be narrated now) is not shown: it is left out of the review as it is left out of the captions, and nothing repairs it.
-The lines and claims were written from web pages or restate them, and a finding quotes the lines, so each is printed inside an untrusted-content block a page cannot close, never beside the server's own labels and counts, and both prompts say so, as the script's and the reviser's do.
+The lines, titles and claims were written from web pages or restate them, and a finding quotes the lines, so each is printed inside an untrusted-content block a page cannot close, never beside the server's own labels and counts, and both prompts say so, as the script's and the reviser's do.
 
-The critic reports findings against a versioned rubric: factual accuracy against the cited claims, structure, clarity, pacing, repetition, audience relevance and storytelling, each finding with its line (or the whole chapter), a severity (material or minor) and a suggested fix.
-The server refuses an answer naming a line that is not in the chapter, an unknown rubric item, or unusable text.
+The critic reports findings against a versioned rubric: factual accuracy against the cited claims, structure, clarity, pacing, repetition, audience relevance and storytelling, each finding with its line or title (or the whole chapter), a severity (material or minor) and a suggested fix.
+The server refuses an answer naming a line or title that is not in the chapter, an unknown rubric item, or unusable text.
 The rubric's own rules are the server's, not the critic's choice:
 
 - **Facts are supported by a cited claim or not stated.** A statement of fact in a line that cites no claim, or that its cited claims do not say, is unsupported however well known it is, and the critic judges only against the claims shown, never from what it knows.
@@ -297,16 +298,21 @@ The rubric's own rules are the server's, not the critic's choice:
 - **A video with no claim it may cite states no fact.** The director still writes a script of the target length, which pushes it toward facts of its own; the critic is told the video has no claim to cite, so every statement of fact in it is a material finding, and the repair takes the fact out rather than keeping or replacing it.
   `no_narratable_claims` stays an information finding: it describes the video (a brand message or a mood piece may have no facts), appears once, when the script is written, and is not something the person can settle, so a material one would park every such video at "Needs your decision".
   What is a defect is a fact with no claim under it, and that is a material finding per line, repaired, and held if it stays.
-Material findings are repaired by the story director as line proposals for the lines they target (all the chapter's changeable lines for a chapter-wide finding), committed in a change set scoped to those lines and their scenes, and the chapter is reviewed again in the same pass:
+- **A title states no fact.** A title cites no claim, so one that states a fact is a material factual-accuracy finding; a finding about a title's wording is only ever a note.
+  Only the titles the scenes show are reviewed: the chapter list's own titles are shown nowhere yet (the scenes copy them), and changing it is outside any scene's scope.
+  A title is reported, never rewritten: the finding names its scene and says to retitle it in the Outline, which the Studio lets a person do, and the chapter is reviewed again once they have.
+  Hook options other than the selected one appear nowhere in the video, and the selected one is the first line, which is reviewed like any line.
+
+Material findings on lines are repaired by the story director as line proposals for the lines they target (all the chapter's changeable lines for a chapter-wide finding), committed in a change set scoped to those lines and their scenes, and the chapter is reviewed again in the same pass:
 
 - **At most two repair rounds per chapter.** A finding still open after the second is reported as `editorial_open` with its suggested fix, and the production is not advanced to review; no third round starts. The rubric is never lowered to pass.
 - **Repairs follow the script's rules for lines.** They work by line id against the document as it is, and may change only a line automatic production wrote (the line memory holds exactly its text, from the script, a revision or an earlier repair) in a scene the person has not decided (`heldBy`). A repair naming any other line, or citing a label it was not given (a claim that may not be narrated), is refused whole.
   A stored repair that is not valid is never committed or bought again: the chapter stays as it is with its findings and a material `stored_repair_invalid` finding, and the person edits its lines in the Outline.
 - **A repaired line is automatic production's own line.** It is recorded like the script's and the revisions' lines, on the record that commits the change (with the round and the chapter the round leaves, so a crash after the commit keeps both), and rebuilt from the proposal when a record lost it. The pass therefore never mistakes it for the person's, and a claim it cites changing revises it like any generated line.
-- **What a person owns is reported, never held against the run.** A material finding on a line a person wrote or edited, or in a scene they decided, is reported as `editorial_on_your_line` and, like other decisions that are theirs, never holds review.
+- **What a person owns is reported, never held against the run.** A material finding on a line or title a person wrote or edited, or in a scene they decided, is reported as `editorial_on_your_line` and, like other decisions that are theirs, never holds review.
 - **Minor findings** are reported as information.
 
-A review is kept while the chapter's narrated lines, the claims they cite, whether any claim may be cited and the rubric are unchanged; the rounds are counted from the ledger, against the content each repair left, so a person's edit or a claim correction starts the count again.
+A review is kept while the chapter's narrated lines, the titles its scenes show, the claims they cite, whether any claim may be cited and the rubric are unchanged; the rounds are counted from the ledger, against the content each repair left, so a person's edit or a claim correction starts the count again.
 A change to one chapter, its boundary line included, re-reviews that chapter only; a new rubric version re-reviews every chapter, and so does the first claim that may be cited in a video that had none.
 A changed brief does not re-review: an existing script is never rewritten for a new instruction, so its review is not redone for one either.
 
@@ -390,5 +396,6 @@ If the run cannot be started after the production was created (its run record ca
 - The outline and the script are never regenerated whole, so a changed instruction does not change an existing video; only lines whose claims changed are revised.
 - Until narration (#348), a narrated scene's length and its caption timing are estimates at 150 words a minute, not measured speech.
 - Editorial review and repair spend model budget per chapter: at most three reviews and two repairs a chapter; a long script can stop at the budget, and Resume or a higher budget continues it.
+- A title that states a fact is reported by the editorial review, not rewritten: the person retitles its scene in the Outline. Titles cite no claim, and a change to the chapter list is outside any scene's scope.
 - One render at a time per production, and one model call at a time, except that up to two claim verifications run at once.
 - The run record is written by one server process; two servers on the same data folder are not supported.

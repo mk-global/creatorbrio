@@ -1092,12 +1092,12 @@ export class Pass {
   }
 
   /**
-   * What a review depends on in the chapter itself: its narrated lines and their claims, never its neighbours. With
-   * `repaired`, the digest the chapter will have once those lines are committed.
+   * What a review depends on in the chapter itself: its narrated lines and their claims, and the titles it shows, never its
+   * neighbours. With `repaired`, the digest the chapter will have once those lines are committed.
    */
   private chapterDigest(view: ChapterView, repaired: ReadonlyArray<RepairedLine> = []): string {
     const by = new Map(repaired.map((r) => [r.lineId, r]));
-    return digest(view.lines.map((l) => [l.id, by.get(l.id)?.text ?? l.text, by.get(l.id)?.claimIds ?? l.claimIds]));
+    return digest([view.lines.map((l) => [l.id, by.get(l.id)?.text ?? l.text, by.get(l.id)?.claimIds ?? l.claimIds]), view.titles.map((t) => [t.sceneIds, t.text])]);
   }
 
   /** Review, repair and review again until nothing material is open, only what a person owns is left, or the rounds are spent. */
@@ -1107,7 +1107,8 @@ export class Pass {
       if (!view || view.lines.length === 0) return;
       const findings = await this.review(view);
       const round = await this.repairRound(view);
-      const material = findings.filter((f) => f.severity === "material");
+      // A title is reported, never rewritten: it cites no claim, and a change to the chapter list is outside any scene's scope.
+      const material = findings.filter((f) => f.severity === "material" && f.title === null);
       const changeable = await this.changeableLines(view);
       const targets = new Set(material.flatMap((f) => (f.lineId ? [f.lineId] : view.lines.map((l) => l.id))).filter((id) => changeable.has(id)));
       if (material.length === 0 || round >= MAX_REPAIR_ROUNDS || targets.size === 0 || !(await this.repairChapter(view, material, targets, round + 1))) {
@@ -1259,14 +1260,29 @@ export class Pass {
   }
 
   /**
-   * The chapter's last review as findings: what is still open on generated lines holds readiness; a line a person
-   * owns, or one in a scene they decided, is theirs to keep, and is reported without holding it.
+   * The chapter's last review as findings: what is still open on generated lines holds readiness; a line or title a
+   * person owns, or one in a scene they decided, is theirs to keep, and is reported without holding it.
    */
   private reportEditorial(view: ChapterView, findings: readonly EditorialFinding[], round: number, changeable: ReadonlySet<string>): void {
     const scenes = this.doc.storyboard?.scenes ?? [];
     const texts = new Map(view.lines.map((l) => [l.id, l.text]));
     for (const f of findings) {
       const head = `${view.chapter.title}, ${f.rubric}: ${f.problem}`;
+      if (f.title !== null) {
+        // A title on screen is the scene's: a person's own (they edited it, or decided the scene) is never held against the run.
+        const shown = (view.titles.find((t) => t.text === f.title)?.sceneIds ?? []).flatMap((id) => scenes.filter((s) => s.id === id));
+        const theirs = shown.every((s) => s.provenance?.by !== "system" || heldBy(this.doc, s) !== null);
+        const where = `the title "${excerpt(f.title)}" on screen`;
+        if (f.severity === "minor") this.findings.push({ code: "editorial_note", severity: "info", ...(shown[0] ? { sceneId: shown[0].id } : {}), message: `${head} (${where}; suggested: ${f.fix})` });
+        else
+          this.findings.push({
+            code: theirs ? "editorial_on_your_line" : "editorial_open",
+            severity: "material",
+            ...(shown[0] ? { sceneId: shown[0].id } : {}),
+            message: `${head} (${where}, ${theirs ? "a title you wrote or a scene you decided, never rewritten" : "a title is never rewritten automatically, so retitle its scene in the Outline to settle this"}; suggested: ${f.fix})`,
+          });
+        continue;
+      }
       const scene = f.lineId ? scenes.find((x) => x.scriptLineIds.includes(f.lineId!)) : undefined;
       const where = f.lineId ? `"${excerpt(texts.get(f.lineId) ?? "")}"` : "the chapter as a whole";
       const persons = f.lineId !== null ? !changeable.has(f.lineId) : changeable.size === 0;
