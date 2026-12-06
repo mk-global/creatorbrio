@@ -3,14 +3,18 @@
  * carry (#347): the Brave Search key (#252) and the ElevenLabs key. Every
  * Claude CLI the server starts, the Design Agent and every structured call,
  * gets an environment without them, so neither a tool a model can run nor the
- * CLI process itself carries a provider key in its environment. This is not
- * a file boundary: the legacy Design Agent runs under local trust and can
- * still read `.env.local` (docs/architecture/design-agent.md, Profiles), so
- * use the contained profile when provider keys are set. Add a new provider's
+ * CLI process itself carries a provider key in its environment. That is an
+ * environment boundary only: the legacy Design Agent runs an unscoped shell in
+ * the checkout and could read `.env.local`, so by the founder's decision of
+ * 2026-12-06 `POST /api/chat` refuses the legacy profile while any name below
+ * is configured, in the environment or in an environment file
+ * (`providerCredentialsConfigured`, src/lib/provider-credentials.ts), and the
+ * contained profile's sandbox denies reading those files
+ * (docs/architecture/design-agent.md, Profiles). Add a new provider's
  * variable here: this is a deny-list, so a name left off it reaches every
- * model, and tests/narration-engine.test.ts fails when any source file reads or
- * declares a setting named like a secret that is neither listed here nor
- * explained there as not being a provider's.
+ * model and is not seen by that check, and tests/narration-engine.test.ts
+ * fails when any source file reads or declares a setting named like a secret
+ * that is neither listed here nor explained there as not being a provider's.
  */
 export const PROVIDER_SECRET_ENV = ["BRAVE_SEARCH_API_KEY", "ELEVENLABS_API_KEY"] as const;
 

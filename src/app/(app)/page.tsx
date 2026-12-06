@@ -66,6 +66,19 @@ export default function Home() {
           You can still open, arrange and export existing work. {status.designAgent.reason}
         </PageNotice>
       )}
+      {status?.claude.available && status.designAgent?.profile === "legacy" && status.designAgent.legacyRefusedForProviderCredentials && (
+        <PageNotice
+          tone="alert"
+          title="Designing is paused while a provider key is set"
+          action={
+            <Link href="/settings#design-agent" className="btn btn-quiet btn-sm">
+              How to continue
+            </Link>
+          }
+        >
+          You can still open, arrange and export existing work. The default Design Agent could read the file the key is kept in: use the contained Design Agent, or remove the key.
+        </PageNotice>
+      )}
       {status && !status.claude.available && (
         <PageNotice
           tone="alert"

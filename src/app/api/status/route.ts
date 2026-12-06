@@ -8,6 +8,7 @@ import { agentTokenFile, tokenGuidance } from "@/lib/agent-sign-in";
 import { configuredSearchProviders } from "@/lib/research/providers";
 import { braveKeyConfigured } from "@/lib/research/search";
 import { serverRestartRequired } from "@/lib/server-runtime";
+import { providerCredentialsConfigured } from "@/lib/provider-credentials";
 import { narrationInstallation } from "@/lib/video/narration/config";
 
 /**
@@ -29,6 +30,11 @@ import { narrationInstallation } from "@/lib/video/narration/config";
  * run needs Claude Code for its synthesis and cannot start without it. Whether
  * Claude's web search works on the person's connection is only known when
  * research tries it, so it is not claimed here.
+ *
+ * `designAgent.legacyRefusedForProviderCredentials` is true when the legacy
+ * profile runs and a provider key is configured in the environment or an
+ * environment file, so designs are refused (#347). Only the boolean is sent:
+ * no setting name, no file name and never a value.
  *
  * `server.restartRequired` is true when the Node.js binary this server runs
  * from was removed, for example by a Homebrew upgrade (#309): the server must
@@ -60,7 +66,8 @@ export async function GET() {
 async function designAgentStatus() {
   const profile = designAgentProfileName();
   if (!profile.ok) return { profile: "invalid" as const };
-  if (profile.name === "legacy") return { profile: "legacy" as const };
+  // Read now, never remembered from the server's start: a key added to an environment file changes the answer.
+  if (profile.name === "legacy") return { profile: "legacy" as const, legacyRefusedForProviderCredentials: providerCredentialsConfigured().configured };
   if (!isClaudeAvailable()) {
     // Two sign-ins are needed (#246): planning (the Visual Director) uses the person's own Claude Code sign-in, so signing in once in a
     // terminal is still required, and the Design Agent uses a token of its own, made from the person's Claude account.

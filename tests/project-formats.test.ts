@@ -273,7 +273,8 @@ describe("the app status", () => {
     expect(typeof body.claude.available).toBe("boolean");
     // No image-service token exists in the run's synthetic home, so a token in the person's own home is never read (#246).
     expect(body.imageGeneration.configured).toBe(false);
-    expect(body.designAgent).toEqual({ profile: "legacy" });
+    // Only a boolean says whether the default agent is refused for a provider key (#347); none is set here.
+    expect(body.designAgent).toEqual({ profile: "legacy", legacyRefusedForProviderCredentials: false });
     expect(JSON.stringify(body)).not.toMatch(/[/\\]|http|token/i);
   });
 

@@ -636,6 +636,49 @@ describe.skipIf(SKIP)("the Design C app in a browser", () => {
     await page.close();
   }, 60_000);
 
+  it("says on Home and Settings that designing is paused only while a provider key refuses the default Design Agent (#347)", async () => {
+    // With no provider key set in the environment this app was started with, the default Design Agent is not refused and nothing is shown.
+    const real = await api<{ designAgent: { profile: string; legacyRefusedForProviderCredentials?: boolean } }>("/api/status");
+    expect(real.body.designAgent).toEqual({ profile: "legacy", legacyRefusedForProviderCredentials: false });
+    const paused = (page: Page) =>
+      page.$$eval('[role="alert"]', (els) => els.map((e) => e.textContent ?? "").filter((t) => t.includes("Designing is paused while a provider key is set")));
+    const page = await openPage();
+    const settledWithStatus = async (path: string) => {
+      const status = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/status");
+      await settled(page, path);
+      await status;
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    };
+    await settledWithStatus("/");
+    expect(await paused(page)).toEqual([]);
+    await settledWithStatus("/settings");
+    expect(await page.evaluate(() => document.body.innerText)).not.toContain("Designing paused");
+
+    // What the app says while a key is set is staged here: the status such a server answers.
+    await page.setRequestInterception(true);
+    page.on("request", (r) => {
+      if (r.isInterceptResolutionHandled()) return;
+      if (r.method() === "GET" && new URL(r.url()).pathname === "/api/status") {
+        void r.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ ...real.body, designAgent: { profile: "legacy", legacyRefusedForProviderCredentials: true } }) });
+      } else void r.continue().catch(() => undefined);
+    });
+    await settled(page, "/");
+    await page.waitForFunction(() => [...document.querySelectorAll('[role="alert"]')].some((e) => e.textContent?.includes("Designing is paused while a provider key is set")), { timeout: 10_000 });
+    const shown = await paused(page);
+    expect(shown).toHaveLength(1);
+    expect(shown[0]).toMatch(/You can still open, arrange and export existing work\..*contained Design Agent, or remove the key/);
+    await settled(page, "/settings");
+    await page.waitForFunction(() => document.body.innerText.includes("Designing paused"), { timeout: 10_000 });
+    const text = await page.evaluate(() => document.body.innerText);
+    expect(text).toMatch(/Use the contained Design Agent,[\s\S]*cannot read those files/);
+    expect(text).toContain("CREATORBRIO_DESIGN_AGENT_PROFILE=contained");
+    expect(text).toMatch(/Or remove the key[\s\S]*from your environment and from \.env\.local, then restart CreatorBrio/);
+    // A key is never named or shown.
+    expect(text).not.toMatch(/ELEVENLABS_API_KEY|BRAVE_SEARCH_API_KEY/);
+    await page.setRequestInterception(false);
+    await page.close();
+  }, 60_000);
+
   it("logged no errors in the browser console and never started a design", () => {
     expect(consoleErrors).toEqual([]);
     expect(chatRequests).toEqual([]);

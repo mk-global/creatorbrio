@@ -48,7 +48,21 @@ describe("the app status without Claude Code, under the contained profile (#246)
 
   it("is unchanged for the legacy profile", async () => {
     const body = await (await statusRoute()).json();
-    expect(body.designAgent).toEqual({ profile: "legacy" });
+    expect(body.designAgent).toEqual({ profile: "legacy", legacyRefusedForProviderCredentials: false });
+  });
+
+  it("says the legacy profile is refused while a provider key is configured, with a boolean only, and not under the contained profile (#347)", async () => {
+    process.env.ELEVENLABS_API_KEY = "sk_test_status_key_0123456789";
+    try {
+      const legacy = await (await statusRoute()).text();
+      expect(JSON.parse(legacy).designAgent).toEqual({ profile: "legacy", legacyRefusedForProviderCredentials: true });
+      expect(legacy).not.toContain("sk_test_status_key");
+      expect(legacy).not.toContain("ELEVENLABS_API_KEY");
+      process.env.CREATORBRIO_DESIGN_AGENT_PROFILE = "contained";
+      expect((await (await statusRoute()).json()).designAgent).not.toHaveProperty("legacyRefusedForProviderCredentials");
+    } finally {
+      delete process.env.ELEVENLABS_API_KEY;
+    }
   });
 
   it("says which narration engines are set up, never the key or the address (#347)", async () => {

@@ -19,6 +19,7 @@ import {
   executionLimitMessage,
   isRunId,
   isSessionId,
+  legacyWithProviderCredentialsMessage,
   MAX_CHAT_MESSAGE_LENGTH,
   type ChatErrorCode,
   type ChatStreamEvent,
@@ -35,6 +36,7 @@ import { containedServerStatus } from "@/lib/contained-server";
 import { AgentSignInError } from "@/lib/agent-sign-in";
 import { continuationOffer } from "@/lib/assets";
 import { serverRestartRequired } from "@/lib/server-runtime";
+import { providerCredentialsConfigured, watchProviderCredentials, type ProviderCredentialCheck, type ProviderCredentialWatch } from "@/lib/provider-credentials";
 import {
   beginGeneration,
   CAROUSEL_BEING_DELETED_ERROR,
@@ -259,12 +261,41 @@ export async function POST(request: NextRequest) {
         }
       };
 
+      // Which provider credentials are configured, when this run uses the legacy agent; null otherwise (#347).
+      const legacyProviderCredentials = (): ProviderCredentialCheck | null => {
+        if (!profile.ok || contained) return null;
+        const found = providerCredentialsConfigured();
+        return found.configured ? found : null;
+      };
+      // The setting names and files only, never a value.
+      const refuseForProviderCredentials = (found: ProviderCredentialCheck, stage: "before-planning" | "before-design" = "before-planning") => {
+        console.warn("[chat] design run refused before it started", {
+          carouselId: carouselId ?? null,
+          stage: "design",
+          failureCategory: "legacy_with_provider_credentials",
+          refusedAt: stage,
+          settings: found.names,
+          unreadableFiles: found.unreadable,
+        });
+        fail("legacy_with_provider_credentials", legacyWithProviderCredentialsMessage(found));
+      };
+
       void (async () => {
         // A server whose Node.js binary was removed may never answer the routes
         // the run needs (#309): refused before anything is planned or spent.
         if (serverRestartRequired()) {
           console.warn("[chat] design run refused before it started", { carouselId: carouselId ?? null, stage: "design", failureCategory: "restart_required" });
           fail("restart_required");
+          await endGeneration("not-started");
+          send({ type: "done", sessionId: null });
+          close();
+          return;
+        }
+        // The legacy agent runs an unscoped shell in the checkout and can read its environment files, so it is refused, before anything
+        // is planned, while a provider key is configured there or in the environment (#347). The files are read now, never remembered.
+        const credentials = legacyProviderCredentials();
+        if (credentials) {
+          refuseForProviderCredentials(credentials);
           await endGeneration("not-started");
           send({ type: "done", sessionId: null });
           close();
@@ -355,6 +386,16 @@ export async function POST(request: NextRequest) {
         if (cancelled) {
           if (creativeRun) await finishCreativeRun(carouselId!, creativeRun.runId, "stopped");
           await endGeneration("stopped");
+          send({ type: "done", sessionId: null });
+          close();
+          return;
+        }
+        // Planning can take minutes, and a key may have been added meanwhile: asked again, immediately before the legacy agent starts (#347).
+        const credentialsNow = legacyProviderCredentials();
+        if (credentialsNow) {
+          refuseForProviderCredentials(credentialsNow, "before-design");
+          if (creativeRun) await finishCreativeRun(carouselId!, creativeRun.runId, "failed");
+          await endGeneration("not-started");
           send({ type: "done", sessionId: null });
           close();
           return;
@@ -488,8 +529,10 @@ export async function POST(request: NextRequest) {
       // ended decides whether the slides count as finished.
       let timedOut = false;
       let resultIsError = false;
+      // Set when a provider key appeared while this legacy agent was running and the server stopped it (#347); it ends as a stop does.
+      let credentialStop: ProviderCredentialCheck | null = null;
       const outcomeFor = (code: number | null) =>
-        classifyRunExit({ cancelled, timedOut, code, resultIsError });
+        classifyRunExit({ cancelled: cancelled || credentialStop !== null, timedOut, code, resultIsError });
 
       // A resumed session the CLI cannot find fails before the CLI reports
       // the session it started, which is how it is told apart from a failure
@@ -594,10 +637,13 @@ export async function POST(request: NextRequest) {
       let stoppedAt: number | null = null;
       let limitKill: ReturnType<typeof setTimeout> | null = null;
       let inactivityTimer: ReturnType<typeof setTimeout> | null = null;
+      let credentialWatch: ProviderCredentialWatch | null = null;
       const clearLimits = () => {
         clearTimeout(deadline);
         if (inactivityTimer) clearTimeout(inactivityTimer);
         inactivityTimer = null;
+        credentialWatch?.stop();
+        credentialWatch = null;
       };
       const stopFor = (limit: ExecutionLimit) => {
         if (limitFired || exited || cancelled) return;
@@ -626,6 +672,29 @@ export async function POST(request: NextRequest) {
         inactivityTimer = setTimeout(() => stopFor("inactivity"), inactivityMs);
       };
       watchOutput();
+
+      // A legacy design can run for many minutes. The environment files are statted every few seconds (and read only when one changed),
+      // and a provider key that appears stops the agent as soon as it is seen, like any other stop: saved slides are kept, and Continue
+      // is offered (#347). The contained agent cannot read those files, so it is not watched.
+      const stopForCredentials = (found: ProviderCredentialCheck) => {
+        if (limitFired || credentialStop || exited || cancelled) return;
+        credentialStop = found;
+        clearLimits();
+        const now = Date.now();
+        stoppedAt = now;
+        // Setting names and file names only, never a value.
+        console.warn("[chat] design agent stopped: a provider key is now configured", {
+          carouselId: carouselId ?? null,
+          runId: creativeRun?.runId ?? null,
+          failureCategory: "legacy_with_provider_credentials",
+          settings: found.names,
+          unreadableFiles: found.unreadable,
+          elapsedMs: now - designStarted,
+        });
+        kill();
+        limitKill = setTimeout(() => kill("SIGKILL"), FORCE_KILL_AFTER_MS);
+      };
+      if (!containedRun) credentialWatch = watchProviderCredentials({ onConfigured: stopForCredentials });
 
       let buffer = "";
       const handleLine = (line: string) => {
@@ -738,6 +807,8 @@ export async function POST(request: NextRequest) {
               expected: creativeRun?.plan.execution.slideCount ?? null,
             })
           );
+        } else if (credentialStop) {
+          fail("legacy_with_provider_credentials", legacyWithProviderCredentialsMessage({ ...credentialStop, stopped: true }));
         } else if (code !== 0 && !cancelled) {
           // Non-zero, or killed by a signal nobody here sent.
           fail(resumeFailed() ? "session_not_found" : providerError ? "usage_limited" : "agent_failed");

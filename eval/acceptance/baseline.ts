@@ -3,6 +3,8 @@ import { resolveBrandForCarousel } from "@/lib/brand";
 import { getCarousel } from "@/lib/carousels";
 import { buildSystemPrompt } from "@/lib/chat-system-prompt";
 import { designAgentArgs, type DesignAgentSettings } from "@/lib/design-agent";
+import { legacyWithProviderCredentialsMessage } from "@/lib/chat-stream";
+import { providerCredentialsConfigured } from "@/lib/provider-credentials";
 import { resolveReferenceImages } from "@/lib/reference-images";
 import { pinnedCliOrNull } from "./cli";
 import { ROOT } from "./server";
@@ -170,6 +172,9 @@ export async function runDesignAgentOnly(options: {
   env: NodeJS.ProcessEnv;
   settings: ValidDesignAgentSettings;
 }): Promise<BaselineResult> {
+  // This arm runs the legacy agent, with an unscoped shell in the checkout, as the chat route does, so it is refused as the route refuses it (#347).
+  const credentials = providerCredentialsConfigured(ROOT, options.env);
+  if (credentials.configured) throw new Error(legacyWithProviderCredentialsMessage(credentials));
   if (process.cwd() !== ROOT) throw new Error(`Run the harness from ${ROOT} so storage reads the server's data`);
   const carousel = await getCarousel(options.carouselId);
   if (!carousel) throw new Error(`Carousel ${options.carouselId} not found`);

@@ -254,22 +254,28 @@ describe("chat errors after streaming starts (#3)", () => {
     );
   });
 
-  it("starts the legacy agent with the app's environment but neither provider key, whatever the server holds (#347)", async () => {
+  it("never starts the legacy agent with either provider key: it is refused while one is configured, before anything starts (#347)", async () => {
     await play("success");
     const original = { eleven: process.env.ELEVENLABS_API_KEY, brave: process.env.BRAVE_SEARCH_API_KEY };
     process.env.ELEVENLABS_API_KEY = "sk_synthetic_elevenlabs_key_0123456789";
     process.env.BRAVE_SEARCH_API_KEY = "synthetic-brave-key-0123456789";
     try {
       const carousel = await createCarousel("Secrets", "4:5");
-      await readEvents(await postChat({ carouselId: carousel.id }));
-      const raw = await readFile(path.join(fakeDir, "env.json"), "utf8");
-      const env = JSON.parse(raw) as Record<string, string>;
-      // The stand-in records a variable whenever it is present, so absence here is the scrub's doing.
-      expect(env).not.toHaveProperty("ELEVENLABS_API_KEY");
-      expect(env).not.toHaveProperty("BRAVE_SEARCH_API_KEY");
+      const { raw, events } = await readEvents(await postChat({ carouselId: carousel.id }));
+      // Refused, so no agent exists whose environment could hold either key (the spawn also removes them, as a second line).
+      expect(events.map((e) => e.type)).toEqual(["error", "done"]);
+      expect(events[0]).toMatchObject({ code: "legacy_with_provider_credentials", message: expect.stringContaining("BRAVE_SEARCH_API_KEY and ELEVENLABS_API_KEY are set") });
+      expect(existsSync(path.join(fakeDir, "env.json"))).toBe(false);
+      expect(existsSync(path.join(fakeDir, "argv.json"))).toBe(false);
       expect(raw).not.toContain("sk_synthetic_elevenlabs");
       expect(raw).not.toContain("synthetic-brave");
-      // The rest of the environment still reaches it.
+      // Without them, the rest of the environment reaches it as before.
+      delete process.env.ELEVENLABS_API_KEY;
+      delete process.env.BRAVE_SEARCH_API_KEY;
+      await readEvents(await postChat({ carouselId: carousel.id }));
+      const env = JSON.parse(await readFile(path.join(fakeDir, "env.json"), "utf8")) as Record<string, string>;
+      expect(env).not.toHaveProperty("ELEVENLABS_API_KEY");
+      expect(env).not.toHaveProperty("BRAVE_SEARCH_API_KEY");
       expect(env.HOME).toBe(process.env.HOME);
     } finally {
       for (const [name, value] of [["ELEVENLABS_API_KEY", original.eleven], ["BRAVE_SEARCH_API_KEY", original.brave]] as const) {
