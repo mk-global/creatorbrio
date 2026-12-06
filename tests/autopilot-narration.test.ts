@@ -215,9 +215,10 @@ describe("a narrated run", () => {
     expect(engine.requests[0].previousText).toBeNull();
     expect(engine.requests[1].previousText).toBe(said(d, scenes[0]));
     expect(ran(report, "narrate")).toEqual(scenes.map((s) => s.id));
-    // Only script lines are spoken, never the hooks.
-    expect(d.script!.hookOptions.length).toBeGreaterThan(0);
-    for (const hook of d.script!.hookOptions) expect(engine.requests.some((r) => r.text.includes(hook.text)), hook.text).toBe(false);
+    // Only script lines are spoken, never a hook option that is not one ("Your evenings decide your mornings.").
+    const unspoken = d.script!.hookOptions.filter((h) => !lines(d).some((l) => l.text === h.text));
+    expect(unspoken.length).toBeGreaterThan(0);
+    for (const hook of unspoken) expect(engine.requests.some((r) => r.text.includes(hook.text)), hook.text).toBe(false);
 
     expect(track(d, STUDIO_TRACKS.narration)).toMatchObject({ kind: "audio", role: "voice" });
     for (const scene of scenes) {
