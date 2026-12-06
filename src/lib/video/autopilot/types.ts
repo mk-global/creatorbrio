@@ -100,6 +100,11 @@ export interface Finding {
   sceneId?: string;
   /** The script lines a finding is about, so the Studio can mark them (#345). */
   lineIds?: string[];
+  /**
+   * What each line in `lineIds` said, its text and claim links, when an editorial review judged it: the Studio tells by
+   * it whether a line has changed since the finding was made (#356). Set on the editorial review's findings only.
+   */
+  lineContents?: Record<string, { text: string; claimIds: string[] }>;
 }
 
 export interface StepRecord {

@@ -38,6 +38,8 @@ export interface ProductionView {
   generation: number;
   revision: number;
   production: Production;
+  /** The script lines `production` holds from narration, by id: what the compiler leaves out of captions and what the Outline marks (#356). */
+  heldLineIds: string[];
   history: { undo: HistoryStepView[]; redo: HistoryStepView[]; labels: { name: string; revision: number }[] };
   run: { runId: string; interrupted: boolean } | null;
   recoveryRequired: boolean;

@@ -209,6 +209,8 @@ What changes afterwards is handled line by line:
   When a claim it cites changes, a material finding names the line and says to check it and to rewrite it in the Outline to settle it.
   The finding stands on every pass until the person edits the line, and is not raised again for the same claim content.
   A person who changes only which claims the line links to has edited it: that is settled for the claims as they are, and never reported as a claim that changed.
+  A claim the line cites both before and after that change is still compared by its content, so a correction to it in the same interval is reported exactly as after an edit of the line's words (#356).
+  To tell, every memory of a line keeps what each claim it cites said (`bases` in `src/lib/video/autopilot/line-memory.ts`); a memory recorded before that was kept settles such a change as before.
   A line a person inserted, which nothing recorded, is looked at once as it is, and a later change to its claims is reported the same way.
 - **The scene is one the person decided** (approved, locked, final, rejected, sent back, or edited by hand).
   A line in it is never rewritten, and a material finding says to rewrite the line in the Outline.
@@ -218,7 +220,7 @@ What changes afterwards is handled line by line:
   If automatic production wrote the line it is revised as above.
   One it may not revise stays held from narration, with a material finding, so the run shows it as needing the person's decision until the claim is assessed as supported again or the line no longer cites it.
   Only automatic production records a claim's verdict (a person's or an agent's `setClaimVerification` is refused), so in a production built by hand, or by an agent through the API, a line citing a claim stays held until automatic production verifies the claim or the person marks it their own assertion.
-  The finding quotes the first five held lines, in about 80 characters each, says how many more there are, and names every held line by id, which is how the Outline marks them.
+  The finding quotes the first five held lines, in about 80 characters each, says how many more there are, and names every held line by id.
   A held line stays in the script, is never narrated, and is left out of its scene's captions, previews, renders and exports; a scene whose every line is held keeps its title card and has no caption clip.
   The compiler enforces that, as the next paragraph says, so it holds whatever state the run is in.
   A scene the person decided is never realized again, but an automatic caption in it still follows the script when the scene is exactly as the pass made it (the next paragraph), so a held line is out of it and a rewritten line is in it.
@@ -228,7 +230,8 @@ What changes afterwards is handled line by line:
   The Studio cannot edit claims.
   When a person rewrites a line in the Outline the edit also clears the line's claim links, so it is their own words: it is no longer held, revised or reported, and the scene's caption shows it if automatic production made that caption, as the next paragraph says.
   The Outline says so beside the lines, and a rewrite made only to fix a typo drops the links too.
-  The Outline also marks each line the latest pass held, in words and in its field's border, and the field is described by the mark; a line the person has already rewritten is not marked.
+  The Outline also marks each held line, in words and in its field's border, and the field is described by the mark; a line the person has already rewritten is not marked.
+  The marks come from the document by `lineNarratable`, never from a pass's finding, so they are exactly the lines the compiler leaves out whatever state the run is in, after a stopped, failed or budget-stopped pass that never reached the narration gate too ([video-studio-page.md](video-studio-page.md#automatic-production), #356).
   The mark says what rewriting the line does to the scene's caption, by the same rule the compiler uses: the caption follows the script when automatic production made it and the scene is as the pass made it, may not show the rewritten words until the person undoes their edit or edits the caption in the Inspector when the scene was edited by hand, and is left as it is, to be edited in the Inspector, when a person or an agent wrote or edited its words; a trim, a split, a nudge or a re-timing leaves a caption automatic.
   Through the Production API an edit keeps the links unless it sends `claimIds`.
 
@@ -367,6 +370,9 @@ They are committed in a change set scoped to those lines and their scenes, and t
   A chapter in which the person has rewritten every line is asked only to retitle its scenes, and one whose scenes they have retitled only to rewrite its lines, so the message always names an action that settles the finding.
 - **A finding about a line names it.**
   Every finding about a line carries its id (`lineIds`, as the narration gate's findings do), so the pass headline counts a material one as a line that needs the person's decision instead of saying nothing needed doing.
+  The Outline marks each line a material editorial finding names (`editorial_open` or `editorial_on_your_line`) with the finding's message, from the latest pass's report ([video-studio-page.md](video-studio-page.md#automatic-production), #356).
+  Such a finding also records what the line said when it was reviewed, its text and claim links (`lineContents`), so the mark can say when the line has changed since.
+  The other findings that name a line, such as a claim changed under it (`claim_changed_*`), are counted by the headline but not marked in the Outline; a line held from narration is marked from the document itself.
   A material finding about a chapter as a whole or a title on screen names no line, and the headline counts it as a finding that needs the person's decision, so a pass that made nothing never says nothing needed doing while the production is held for one.
 - **Minor findings** are reported as information.
 

@@ -15,7 +15,7 @@ import { AlertTriangle, ChevronDown, ChevronRight, Loader2, Pause, Play, Sparkle
 
 import { Button } from "@/components/ui/button";
 import { MAX_BUDGET_USD } from "@/lib/video/autopilot/budget-limits";
-import { heldLineIds, panelView } from "@/lib/video/studio/autopilot-status";
+import { editorialLineMarks, panelView } from "@/lib/video/studio/autopilot-status";
 import { cn } from "@/lib/utils";
 import { AutopilotReport } from "./AutopilotReport";
 import { NarrationBudgetForm, narrationSummary } from "./NarrationBudgetForm";
@@ -134,7 +134,7 @@ export function AutopilotPanel() {
             </form>
             <NarrationBudgetForm budget={run.budget} busy={busy} enabled={controlsEnabled} set={setNarrationBudget} say={say} />
           </div>
-          <OutlinePanel held={heldLineIds(run.report)} />
+          <OutlinePanel editorial={editorialLineMarks(run.report, production)} />
         </div>
       )}
     </section>

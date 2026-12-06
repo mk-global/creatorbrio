@@ -7,8 +7,10 @@
  * through verification and the chaptered script to a verified render. One
  * scene's title edited in the Outline re-runs only that scene's work; the
  * Outline sends an edit once, nothing for a field left as it was, and resets
- * one the store refused. The model is a Node script standing in for the
- * Claude CLI, so nothing is spent; the render is real.
+ * one the store refused. A claim corrected while the run is stopped holds the
+ * lines citing it, and the Outline marks them though no pass reported them
+ * (#356). The model is a Node script standing in for the Claude CLI, so
+ * nothing is spent; the render is real.
  * What the store and the run hold is checked through the API, so a page that
  * merely looks right cannot pass.
  *
@@ -294,6 +296,52 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
       page.off("request", onRequest);
       await page.setRequestInterception(false);
     }
+  });
+
+  it("marks the lines held from narration in the Outline after a claim is corrected while the run is stopped, though no pass reported them (#356)", { timeout: 120_000 }, async () => {
+    expect(id).not.toBe("");
+    type Line = { id: string; claimIds: string[] };
+    type Doc = { revision: number; heldLineIds: string[]; production: { research: { claims: { id: string; text: string; verification?: unknown }[] }; script: { sections: { lines: Line[] }[] }; storyboard: { scenes: { id: string; scriptLineIds: string[] }[] } } };
+    const production = () => api<Doc>(`/api/video/productions/${id}`);
+    await api(`/api/video/productions/${id}/autopilot/stop`, {});
+    await until("the stopped run", async () => {
+      const r = await run();
+      return r.state === "stopped" && !r.active ? r : null;
+    });
+
+    // The person corrects a claim through the API, since the Studio cannot edit claims: its verdict no longer describes it, so every line citing it is held.
+    const before = await production();
+    const claim = { ...before.production.research.claims.find((c) => c.id === "claim-1")! };
+    delete claim.verification;
+    await api(`/api/video/productions/${id}/changes`, { baseRevision: before.revision, summary: "Correct a claim", ops: [{ op: "upsertClaim", claim: { ...claim, text: `${claim.text} In adults.` } }] });
+    const after = await production();
+    const byLine = new Map(after.production.script.sections.flatMap((s) => s.lines).map((l) => [l.id, l]));
+    const held = [...byLine.values()].filter((l) => l.claimIds.includes("claim-1")).map((l) => l.id);
+    expect(held.length).toBeGreaterThan(0);
+    // The Outline labels a line by its scene and its place among the scene's lines.
+    const label = (lineId: string) => {
+      const scenes = after.production.storyboard.scenes;
+      const i = scenes.findIndex((s) => s.scriptLineIds.includes(lineId));
+      return `Scene ${i + 1} line ${scenes[i].scriptLineIds.filter((l) => byLine.has(l)).indexOf(lineId) + 1}`;
+    };
+    // A mark's id names its scene and its line, so a line shown in several scenes has a mark in each.
+    const markId = (lineId: string) => `outline-held-${after.production.storyboard.scenes.find((s) => s.scriptLineIds.includes(lineId))!.id}:${lineId}`;
+    // The run stays stopped, and its latest pass reported nothing about these lines.
+    const stopped = await run();
+    expect(stopped.state).toBe("stopped");
+    expect(stopped.report!.findings.filter((f) => f.code === "lines_held_from_narration")).toEqual([]);
+
+    // The person opens the Studio: each held line is marked beside its field, and the field is described by the mark.
+    await page.reload({ waitUntil: "networkidle0" });
+    await page.waitForFunction(() => document.body.innerText.includes("Stopped"), { timeout: 30_000 });
+    for (const lineId of held) {
+      const describedBy = await (await byName(label(lineId))).evaluate((el) => el.getAttribute("aria-describedby") ?? "");
+      expect(describedBy.split(" "), label(lineId)).toContain(markId(lineId));
+      expect(await page.$eval(`[id="${markId(lineId)}"]`, (el) => el.textContent)).toContain("Held from narration.");
+    }
+    expect((await page.$$eval('[id^="outline-held-"]', (els) => els.map((el) => el.id))).sort()).toEqual(held.map(markId).sort());
+    // The production's view names exactly those lines, as the compiler holds them.
+    expect(after.heldLineIds).toEqual(held);
   });
 
   it("shows no automatic panel on a production made by hand", { timeout: 120_000 }, async () => {
