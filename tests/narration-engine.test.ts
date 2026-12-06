@@ -497,7 +497,7 @@ describe("the ElevenLabs engine", () => {
   });
 
   it("ends a backoff wait at once when the narration is stopped", async () => {
-    const { fetch, calls } = stubFetch([json(200, { tier: "pro", status: "active" }), json(503, {}), json(200, answer("Lovell flew Apollo 13."))]);
+    const { fetch, calls } = stubFetch([json(200, { tier: "pro", status: "active" }), json(503, { detail: {} }), json(200, answer("Lovell flew Apollo 13."))]);
     const controller = new AbortController();
     let waiting!: () => void;
     const slept = new Promise<void>((resolve) => (waiting = resolve));
@@ -564,6 +564,27 @@ describe("the ElevenLabs engine", () => {
     const gateway = stubFetch([json(200, { tier: "pro", status: "active" }), json(504, {}, { "request-id": "req_gw" })]);
     expect(await new ElevenLabsEngine({ key: KEY, fetch: gateway.fetch, sleep: noSleep }).narrate(request()).catch((e) => e)).toMatchObject({ code: "no_answer", possiblyCharged: true, requestId: "req_gw" });
     expect(gateway.calls).toHaveLength(2);
+  });
+
+  it("never sends again a narration answered by a 5xx without ElevenLabs' own error, whatever its body does (#348)", async () => {
+    // Before the fix a 502 whose body broke, or an edge's error page, was sent three times as charging nothing.
+    const plan = json(200, { tier: "pro", status: "active" });
+    const body = (signal?: AbortSignal) => new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new TextEncoder().encode("<html>")); if (signal) signal.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError"))); else c.error(new TypeError("terminated")); } });
+    const page = (status: number) => () => new Response("<html>cloud error</html>", { status, headers: { "content-type": "text/html" } });
+    for (const answered of [() => new Response(body(), { status: 502, headers: { "request-id": "req_gw" } }), page(500), page(503), page(520)]) {
+      const { fetch, calls } = stubFetch([plan, answered]);
+      expect(await new ElevenLabsEngine({ key: KEY, fetch, sleep: noSleep }).narrate(request()).catch((e) => e)).toMatchObject({ code: "no_answer", possiblyCharged: true, charactersCharged: 0 });
+      expect(calls).toHaveLength(2);
+    }
+    // A stop while a gateway's body is read may have been charged too.
+    const stop = new AbortController();
+    const gateway = stubFetch([plan, () => (setTimeout(() => stop.abort(), 20), new Response(body(stop.signal), { status: 504 }))]);
+    expect(await new ElevenLabsEngine({ key: KEY, fetch: gateway.fetch, sleep: noSleep }).narrate(request({ signal: stop.signal })).catch((e) => e)).toMatchObject({ code: "cancelled", possiblyCharged: true });
+    // ElevenLabs' own error names the request in its body when no header does, only as a plain id.
+    for (const [id, named] of [["req_body", "req_body"], ["not an id!", null]]) {
+      const refused = stubFetch([plan, json(400, { detail: { code: "text_too_long", request_id: id } })]);
+      expect(await new ElevenLabsEngine({ key: KEY, fetch: refused.fetch, sleep: noSleep }).narrate(request()).catch((e) => e)).toMatchObject({ code: "text_too_long", requestId: named });
+    }
   });
 
   it("retries a narration whose connection was never made, and an error answer, which charge nothing (#348)", async () => {

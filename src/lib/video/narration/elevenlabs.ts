@@ -82,12 +82,25 @@ export interface ElevenLabsDeps {
 /** A stop; `possiblyCharged` when it came while a narration request was out with no answer yet. */
 const stopped = (possiblyCharged = false) => new NarrationError("cancelled", "cancelled", "the narration was stopped", 0, { possiblyCharged });
 
-/** A narration request that may have reached ElevenLabs and has no answer: whether it was made and charged is unknown (#348). */
+/** A narration request that may have reached ElevenLabs and has no answer of its own (a timeout, a lost connection, a gateway's or an edge's error): whether it was made and charged is unknown (#348). */
 const noAnswer = (requestId: string | null) =>
-  new NarrationError("transient", "no_answer", "ElevenLabs did not answer this narration in time, so CreatorBrio cannot tell whether it was made and charged; it is not asked for again automatically", 0, { possiblyCharged: true, requestId });
+  new NarrationError("transient", "no_answer", "ElevenLabs gave no answer of its own to this narration, so CreatorBrio cannot tell whether it was made and charged; it is not asked for again automatically", 0, { possiblyCharged: true, requestId });
 
 /** A gateway's answer: the provider behind it may still have made the narration. */
 const GATEWAY_STATUSES: ReadonlySet<number> = new Set([502, 504]);
+
+/**
+ * Whether a billed request's error answer may stand for a narration made and
+ * charged (#348): a gateway's 502 or 504, or any 5xx whose body is not
+ * ElevenLabs' own `{"detail":{...}}` error (an edge's page, or a body that
+ * could not be read). Only ElevenLabs' own 5xx is taken to have charged
+ * nothing, an assumption #274's real run is to confirm.
+ */
+function unknownOutcome(status: number, body: string | null): boolean {
+  if (status < 500) return false;
+  const detail = body === null ? null : (parseJson(body) as { detail?: unknown } | null)?.detail;
+  return GATEWAY_STATUSES.has(status) || typeof detail !== "object" || detail === null || Array.isArray(detail);
+}
 
 /** The errors of a connection that was never made, so nothing was sent: refused, no such host or route, a connect timeout. */
 const NEVER_CONNECTED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "EADDRNOTAVAIL", "UND_ERR_CONNECT_TIMEOUT"]);
@@ -100,10 +113,10 @@ function neverConnected(error: unknown): boolean {
   return Array.isArray(cause.errors) && cause.errors.length > 0 && cause.errors.every((e) => NEVER_CONNECTED.has((e as { code?: string })?.code ?? ""));
 }
 
-/** The provider's id for a request, when its answer names a plain one. */
-function requestIdOf(response: Response): string | null {
-  const id = response.headers.get("request-id");
-  return id && /^[A-Za-z0-9_-]{1,100}$/.test(id) ? id : null;
+/** The provider's id for a request, when its answer names a plain one: in its header, or else in an error body's `detail.request_id`. */
+function requestIdOf(response: Response, body?: string): string | null {
+  const id = response.headers.get("request-id") ?? (body === undefined ? null : (parseJson(body) as { detail?: { request_id?: unknown } } | null)?.detail?.request_id);
+  return typeof id === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(id) ? id : null;
 }
 
 function parseJson(body: string): unknown {
@@ -286,9 +299,10 @@ export class ElevenLabsEngine implements NarrationEngine {
    * it is known that nothing was made (#348):
    *
    * - An error answer (a status other than 2xx) says the provider made
-   *   nothing, so it charged nothing; 429 and 5xx are retried. A 502 or 504
-   *   is a gateway's answer, behind which the provider may still have made
-   *   the take, so for a billed request it is an unknown outcome.
+   *   nothing, so it charged nothing; 429 and 5xx are retried. For a billed
+   *   request a 502 or 504 (a gateway's), or a 5xx without ElevenLabs' own
+   *   error body, whatever becomes of that body, is an unknown outcome
+   *   (`unknownOutcome`), and so is a stop while its body is read.
    * - No answer at all: a connection that could not be made (refused, no
    *   such host, no route, a connect timeout) sent nothing and is retried.
    *   Anything else (a timeout or a stop while the request was out, a
@@ -340,20 +354,24 @@ export class ElevenLabsEngine implements NarrationEngine {
       } catch (error) {
         if (error instanceof NarrationError) throw error;
         const paid = billed && reached?.ok === true;
-        if (signal?.aborted && !paid) throw billed && !reached ? stopped(true) : stopped();
-        failure = reached
-          ? new NarrationError("transient", "interrupted", "The connection to ElevenLabs broke or timed out while it was answering; narration is retried later", 0, { requestId: requestIdOf(reached) })
-          : billed && !neverConnected(error)
-            ? noAnswer(null)
-            : new NarrationError("transient", "unreachable", "ElevenLabs could not be reached; narration is retried later");
+        // A 5xx whose body could not be read is not ElevenLabs' own error, so a billed one may have been charged.
+        const unanswered = billed && reached !== null && unknownOutcome(reached.status, null);
+        if (signal?.aborted && !paid) throw billed && (!reached || unanswered) ? stopped(true) : stopped();
+        failure = unanswered
+          ? noAnswer(requestIdOf(reached!))
+          : reached
+            ? new NarrationError("transient", "interrupted", "The connection to ElevenLabs broke or timed out while it was answering; narration is retried later", 0, { requestId: requestIdOf(reached) })
+            : billed && !neverConnected(error)
+              ? noAnswer(null)
+              : new NarrationError("transient", "unreachable", "ElevenLabs could not be reached; narration is retried later");
       } finally {
         clearTimeout(timer);
         signal?.removeEventListener("abort", onStop);
       }
       if (answered) {
         if (answered.response.ok) return answered;
-        const requestId = requestIdOf(answered.response);
-        failure = billed && GATEWAY_STATUSES.has(answered.response.status) ? noAnswer(requestId) : classify(answered.response.status, errorCode(answered.body)).withRequestId(requestId);
+        const requestId = requestIdOf(answered.response, answered.body);
+        failure = billed && unknownOutcome(answered.response.status, answered.body) ? noAnswer(requestId) : classify(answered.response.status, errorCode(answered.body)).withRequestId(requestId);
       }
       const unknown = failure!.possiblyCharged || (billed && reached?.ok === true);
       if (failure!.failure !== "transient" || attempt === MAX_ATTEMPTS || unknown) throw failure;
