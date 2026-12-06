@@ -35,6 +35,7 @@ import type { ReconcileReport, RunRecord } from "@/lib/video/autopilot/types";
 import type { AudioClip, Claim, Clip, GraphicsClip, Production, Scene, VoiceSettings } from "@/types/production";
 import type { BrandNarration } from "@/types/brand";
 import { FFMPEG_MISSING } from "./helpers/media-fixtures";
+import { chromiumPath } from "./helpers/native-pdf";
 import { AT, BRAND, NARRATED_PAGE, NARRATED_RESEARCH, PRODUCTION_ID as ID, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
 
 const NARRATION: BrandNarration = { engine: "elevenlabs", voiceId: "voice-1" };
@@ -66,7 +67,7 @@ const ledger = () => new Ledger(path.join(ws.workdir, "video"), ID, "test-instan
 
 const retrieve = async (urls: string[]): Promise<SourceOutcome[]> => urls.map((url) => ({ url, host: NARRATED_PAGE.host, ok: true, title: NARRATED_PAGE.title, text: NARRATED_PAGE.text, truncated: false }));
 
-async function pass(options: { cap?: number | null; narration?: Partial<NonNullable<PassDeps["narration"]>> | null; brand?: BrandNarration | null; log?: PassDeps["log"]; signal?: AbortSignal } = {}) {
+async function pass(options: { cap?: number | null; narration?: Partial<NonNullable<PassDeps["narration"]>> | null; brand?: BrandNarration | null; log?: PassDeps["log"]; signal?: AbortSignal; realRenderCheck?: boolean } = {}) {
   const l = ledger();
   let run: RunRecord | null = await l.readRun();
   if (!run) {
@@ -83,7 +84,7 @@ async function pass(options: { cap?: number | null; narration?: Partial<NonNulla
     now: () => new Date().toISOString(),
     log: options.log ?? (() => undefined),
     pollMs: 10,
-    checkRender: async () => [],
+    checkRender: options.realRenderCheck ? undefined : async () => [],
     search: () => [{ name: "brave" as const, search: async () => ({ ok: true as const, urls: [NARRATED_PAGE.url] }) }],
     retrieve,
     narration,
@@ -983,6 +984,48 @@ describe("narration within the format, the money and the person's edits (#348)",
     // Against the words as written the take would count as a mismatch; against what was sent it is exact.
     expect(wordDifference(said(d, scene), text)).toBeGreaterThan(MAX_WORD_DIFFERENCE);
     expect(report.findings.filter((f) => f.code === "narration_mismatch" && f.sceneId === scene.id)).toEqual([]);
+  });
+});
+
+const E2E_MISSING = FFMPEG_MISSING ?? (chromiumPath() ? null : "Chromium is not installed for Puppeteer");
+
+describe.skipIf(E2E_MISSING)(`a real narrated render${E2E_MISSING ? ` (skipped: ${E2E_MISSING})` : ""}`, () => {
+  it("mixes every take into a video that passes its export profile and the render check, audibly, and reaches review", { timeout: 300_000 }, async () => {
+    const { execFile } = await import("node:child_process");
+    const { promisify } = await import("node:util");
+    const { symlink } = await import("node:fs/promises");
+    const { createRenderPipeline } = await import("@/lib/video/render/pipeline");
+    const { RenderJobs } = await import("@/lib/video/render/jobs");
+    const { toolPath } = await import("@/lib/video/media/tools");
+    // The bundled fonts are read from the app's node_modules, relative to the working folder.
+    const cwd = process.cwd();
+    await symlink(path.join(cwd, "node_modules"), path.join(ws.workdir, "node_modules"));
+    process.chdir(ws.workdir);
+    // As the app does, the pipeline reads the takes' transcripts from the store: without them no take is heard.
+    const renders = new RenderJobs({ root: path.join(ws.workdir, "video-renders-real"), pipeline: createRenderPipeline({ media: ws.media, storeRoot: ws.store.root }), backoff: () => 0 });
+    await renders.start();
+    try {
+      service = new ProductionService(ws.store, ws.media, renders);
+      await ws.create();
+      const { report, run } = await pass({ realRenderCheck: true });
+      expect(run.state).toBe("idle");
+      expect(report.findings.filter((f) => f.severity === "material")).toEqual([]);
+      expect(ran(report, "check-render")).toEqual([ID]);
+      const d = await doc();
+      expect(d.stage).toBe("review");
+      expect(speakingScenes(d).every((s) => voiceClip(d, s))).toBe(true);
+
+      // The takes are in the exported sound: the stand-in speaks a tone at about -29 dBFS, normalised to the profile's loudness; silence reads near -91.
+      const videos = (await readdir(path.join(ws.workdir, "video-renders-real"), { recursive: true })).filter((f) => String(f).endsWith("video.mp4"));
+      expect(videos).toHaveLength(1);
+      const { stderr } = await promisify(execFile)(toolPath("ffmpeg")!, ["-hide_banner", "-i", path.join(ws.workdir, "video-renders-real", String(videos[0])), "-af", "volumedetect", "-vn", "-f", "null", "-"]);
+      const max = Number(/max_volume: (-?[\d.]+) dB/.exec(stderr)?.[1]);
+      expect(max).toBeGreaterThan(-40);
+    } finally {
+      process.chdir(cwd);
+      renders.stop();
+      await renders.idle();
+    }
   });
 });
 
