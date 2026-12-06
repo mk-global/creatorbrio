@@ -21,8 +21,10 @@
  * - its cue texts, in order, are the same, or the change set trimmed or split
  *   it and what is left is an unchanged run of them (a trim or a split cuts
  *   cues away without writing any);
- * - no operation of the change set inserted or removed it: a clip made again
- *   is a new one.
+ * - no operation of the change set inserted it, or the clip it was split
+ *   from: a clip made again is a new one. Removing a clip alone makes nothing
+ *   new, so a change set that splits a clip and removes the original keeps the
+ *   surviving half automatic, as two change sets do (#357).
  *
  * Any other change to its words stamps it with the actor, as before. A change
  * set made by `system` stamps the clips it changes with `system` already.
@@ -49,7 +51,8 @@ function inside(whole: readonly string[], part: readonly string[]): boolean {
  * What a change set did to the clips it names: the clip each split half came
  * from (`origin`, followed through any number of splits in the change set, so
  * a half of a half is traced to the clip that was there before), the clips it
- * inserted or removed (`remade`) and those it trimmed or split (`cut`).
+ * inserted (`remade`, so an id removed and inserted again is caught, and so
+ * are its halves) and those it trimmed or split (`cut`).
  */
 function lineage(ops: readonly ProductionOp[]) {
   const from = new Map<string, string>();
@@ -61,7 +64,6 @@ function lineage(ops: readonly ProductionOp[]) {
       cut.add(op.clipId);
       cut.add(op.newClipId);
     } else if (op.op === "insertClip") remade.add(op.clip.id);
-    else if (op.op === "removeClip") remade.add(op.clipId);
     else if (op.op === "trimClip") cut.add(op.clipId);
   }
   const origin = (id: string) => {

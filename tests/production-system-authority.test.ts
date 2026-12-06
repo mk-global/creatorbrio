@@ -527,6 +527,28 @@ describe("a captions clip automatic production made stays its own through change
     expect(clipOf(made, "svc-cap")!.sceneId).toBe("scene-h2");
   });
 
+  it("keeps the surviving half automatic when one change set splits a caption and removes the original, as two change sets do (#357)", () => {
+    const doc = captioned();
+    const split = [
+      { op: "splitClip", clipId: "svc-cap", atFrame: 30, newClipId: "svc-cap-2" },
+      { op: "setGraphicParams", clipId: "svc-cap", params: CUES([0, 30, "One two."]) },
+      { op: "setGraphicParams", clipId: "svc-cap-2", params: CUES([0, 30, "Three four."]) },
+    ];
+    // The scene's realization names the clip, so the person clears it to remove the clip, as the Studio's delete would have to.
+    const clear = { op: "setSceneRealization", sceneId: "scene-h1", realization: null };
+    const remove = { op: "removeClip", clipId: "svc-cap", ripple: false };
+    const together = edit(doc, [clear, ...split, remove]);
+    expect(clipOf(together, "svc-cap")).toBeUndefined();
+    expect(stamp(together, "svc-cap-2")).toEqual(SYSTEM);
+    // The Studio's way, in two change sets, gives the same.
+    expect(stamp(edit(edit(doc, [clear, ...split]), [remove]), "svc-cap-2")).toEqual(SYSTEM);
+    // A clip removed and inserted again under its id is a new clip, and so is a half split from it after.
+    const again = serviceCaptions().clip as Record<string, unknown>;
+    const remade = edit(doc, [remove, { op: "insertClip", trackId: "hx-gfx", clip: again }, ...split]);
+    expect(stamp(remade, "svc-cap")).toEqual({ by: "user", changeSetId: "cs-user-edit" });
+    expect(stamp(remade, "svc-cap-2")).toEqual({ by: "user", changeSetId: "cs-user-edit" });
+  });
+
   it("is undone with the change: an undo brings the stamp of the content it restores", () => {
     const created = createHistory(captioned());
     if (!created.ok) throw new Error("fixture not admitted");
