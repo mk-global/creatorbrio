@@ -676,8 +676,14 @@ describe.skipIf(SKIP)("the Design C app in a browser", () => {
     // It names every environment file the check reads, as the chat refusal does, not only .env.local.
     expect(text).toMatch(/Or remove the key[\s\S]*from your environment and from the environment files in the app folder \(/);
     expect(text).toContain(`from the environment files in the app folder (${ENVIRONMENT_FILE_LIST}), then restart CreatorBrio`);
-    // A key is never named or shown.
-    expect(text).not.toMatch(/ELEVENLABS_API_KEY|BRAVE_SEARCH_API_KEY/);
+    // The notice never names a key's setting, let alone its value (the status carries one boolean, so no value can reach the page).
+    // Settings names BRAVE_SEARCH_API_KEY elsewhere, in its research setup instructions, so only the notice's own text is checked.
+    const start = text.indexOf("A provider key, such as your ElevenLabs");
+    const end = text.indexOf("then restart CreatorBrio.", text.indexOf("Or remove the key", start));
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    expect(text.slice(start, end)).not.toMatch(/ELEVENLABS_API_KEY|BRAVE_SEARCH_API_KEY/);
+    expect(shown[0]).not.toMatch(/ELEVENLABS_API_KEY|BRAVE_SEARCH_API_KEY/);
     await page.setRequestInterception(false);
     await page.close();
   }, 60_000);
