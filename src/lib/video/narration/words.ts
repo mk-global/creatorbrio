@@ -12,8 +12,9 @@
  * around it and without a trailing possessive ('s or ’s, kept after the
  * respelling): exactly, or ignoring case unless the key is an acronym written
  * in capitals. A key holding whitespace, or punctuation at either end ("Dr.",
- * "U.S."; it is written "Dr" or "US"), can never match, so it is refused where
- * it enters (isSafePronunciationKey).
+ * "U.S."; they are written "Dr" and "U.S", the word without the punctuation
+ * around it, and "US" is another word that matches only "US"), can never
+ * match, so it is refused where it enters (isSafePronunciationKey).
  */
 import { NarrationError, type WordTiming } from "./types";
 
