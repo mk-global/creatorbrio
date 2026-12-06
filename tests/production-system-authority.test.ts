@@ -582,6 +582,17 @@ describe("a captions clip automatic production made stays its own through change
     refused(applyChangeSet(doc, person(doc, [{ ...keep, words: ["Other words."] }])), "change_set", "invalid_op");
   });
 
+  it("never keeps a caption's words in a locked scene, nor outside the scope a person's change set names (#357)", () => {
+    let locked = captioned();
+    for (const status of ["approved", "producing", "realized", "final", "locked"]) locked = edit(locked, [{ op: "setSceneStatus", sceneId: "scene-h1", status }]);
+    // Whose words a caption holds decides what it shows, so a locked scene's caption stays automatic production's, as its words stay.
+    refused(applyChangeSet(locked, person(locked, [{ op: "keepCaptionWords", clipId: "svc-cap" }])), "operations", "forbidden");
+    const doc = captioned();
+    const keep = (sceneId: string) => applyChangeSet(doc, cs(doc, [{ op: "keepCaptionWords", clipId: "svc-cap" }], "user", { scope: { sceneIds: [sceneId] } }));
+    refused(keep("scene-h2"), "scope", "out_of_scope");
+    expect(stamp(applied(keep("scene-h1")), "svc-cap").by).toBe("user");
+  });
+
   it("lets a caption whose words the person kept leave its scene in the same change set, as writing words does", () => {
     const doc = captioned();
     const clear = { op: "setSceneRealization", sceneId: "scene-h1", realization: null };

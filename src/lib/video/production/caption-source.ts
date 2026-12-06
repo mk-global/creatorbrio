@@ -58,3 +58,14 @@ export function captionTexts(clip: Pick<GraphicsClip, "capability">): string[] |
   }
   return texts;
 }
+
+/**
+ * Whether a captions clip's words are a person's or an agent's: it is not
+ * stamped `system` (#357). Who last changed a clip is not part of what it
+ * shows, but whose words a caption holds is, since an automatic caption shows
+ * the script instead, so the realization digest and the locked-scene and scope
+ * guards count this, and nothing else of a clip's provenance.
+ */
+export function captionIsTheirs(clip: Clip): boolean {
+  return clip.kind === "graphics" && clip.provenance.by !== "system" && captionTexts(clip) !== null;
+}

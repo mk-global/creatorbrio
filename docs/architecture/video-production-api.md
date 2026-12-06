@@ -62,7 +62,8 @@ A verdict is model-assessed evidence, never proof: CreatorBrio calls a claim "su
 
 A realization's `fingerprint`, `materializedAtRevision` and `diverged` belong to the engine: `setSceneRealization` states only `clipIds`.
 The fingerprint is the digest of the scene's clips taken relative to the scene's earliest clip and without provenance, so moving a whole scene changes nothing.
-A captions clip whose words are a person's or an agent's (not stamped `system`) is marked as theirs in it, so a scene whose caption a person made their own, even with the words realization made, is held as edited by hand and never realized over (#357); automatic production realizes only clips stamped `system`, so the fingerprints it records are unchanged by this.
+A captions clip whose words are a person's or an agent's (not stamped `system`) is marked as theirs in it, so a scene whose caption a person made their own, even with the words realization made, is held as edited by hand and automatic production never realizes it over their caption (#357); a person's own `setSceneRealization` can still record the scene as realized again, with that caption in it.
+Automatic production realizes only clips stamped `system`, so the fingerprints it records are unchanged by this.
 `diverged` is recomputed from content at every commit, and is true while the scene's clips differ from what was realized.
 
 ### Narration pronunciations
@@ -290,6 +291,7 @@ It is a person's statement about words they typed, so only a person may send it:
 A clip that is not a captions clip, one whose parameters hold no cues of text, is refused (`invalid_op`).
 It is for a caption a person typed before automatic production stopped taking clips over (#345) and that an earlier pass's move stamped `system`, whose words the compiler would otherwise replace with the script's ([video-autopilot.md](video-autopilot.md#script)); the Studio offers it as **Use these words**.
 A clip it names, and a half split from that clip in the same change set, is the sender's: the engine gives it no `system` stamp back, and it may leave its scene in the same change set.
+Whose words a caption holds decides what it shows, so the guards count it as the clip's content: in a locked scene it is refused (`forbidden`), and a change set with a scope keeps only captions inside it (`out_of_scope`).
 
 ## Errors
 
