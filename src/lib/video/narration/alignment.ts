@@ -34,8 +34,16 @@ export function comparableWords(text: string): string[] {
     .filter(Boolean);
 }
 
-/** A word's letters and digits run together: what alignment compares. */
-const key = (text: string) => comparableWords(text).join("");
+/** A word's letters and digits run together. */
+const letters = (text: string) => comparableWords(text).join("");
+/**
+ * The most characters of a word that are compared, counted after NFKC, which
+ * can make one character eighteen: enough to tell any two words apart, and a
+ * bound on what comparing two words costs.
+ */
+const MAX_KEY = 64;
+/** What alignment compares of a word: its first MAX_KEY letters and digits. */
+const capped = (k: string) => (k.length <= MAX_KEY ? k : [...k].slice(0, MAX_KEY).join(""));
 
 /** A word whisper heard, with when, in milliseconds into the take. */
 export interface HeardWord {
@@ -73,6 +81,13 @@ const CLOSE = 0.5;
 export const MIN_ALIGNED_SHARE = 0.5;
 /** The most alignment cells (script words by heard words) one section may need: far beyond any section an engine accepts. */
 export const MAX_ALIGNMENT_CELLS = 4_000_000;
+/**
+ * The most letters one alignment may compare, script letters by the heard
+ * letters each script word is compared with: several times what a section of
+ * LOCAL_MAX_INPUT_CHARS needs, so only whisper.cpp output far longer than the
+ * section reaches it, and the alignment never holds the server for long.
+ */
+export const MAX_ALIGNMENT_WORK = 50_000_000;
 /** How long an unheard word is taken to last, per letter, when no heard word gives the pace. */
 const FALLBACK_MS_PER_CHAR = 65;
 /** The least time per word an unheard word is fitted into before its heard neighbours share theirs. */
@@ -97,24 +112,36 @@ let row = new Int32Array(64);
  * Levenshtein distance as a share of the longer word: 0 the same, 1 nothing in
  * common. Counted in UTF-16 units, which for letters and digits are code
  * points but for a few rare scripts. Past `limit` it may return any value
- * above it, so a pair that cannot be made is not measured in full.
+ * above it, so a pair that cannot be made is not measured in full: only the
+ * edits within the limit of the diagonal are counted, and the measure ends at
+ * the first row already past it.
  */
 function distance(a: string, b: string, limit = 1): number {
   if (a === b) return 0;
   const longer = Math.max(a.length, b.length);
   if (a.length === 0 || b.length === 0) return 1;
-  if (Math.abs(a.length - b.length) / longer > limit) return 1;
+  // The most edits within the limit (with a margin for rounding, so a distance exactly at it is measured).
+  const most = Math.floor(limit * longer + 1e-9);
+  if (Math.abs(a.length - b.length) > most) return 1;
   if (row.length <= b.length) row = new Int32Array(b.length + 1);
-  for (let j = 0; j <= b.length; j++) row[j] = j;
+  // A cell further than `most` from the diagonal needs more edits than that; it holds a value past the limit instead.
+  const past = most + 1;
+  for (let j = 0; j <= b.length; j++) row[j] = Math.min(j, past);
   for (let i = 1; i <= a.length; i++) {
-    let diagonal = row[0];
-    row[0] = i;
+    const from = Math.max(1, i - most);
+    const to = Math.min(b.length, i + most);
+    let diagonal = row[from - 1];
+    row[from - 1] = from === 1 ? Math.min(i, past) : past;
     const c = a.charCodeAt(i - 1);
-    for (let j = 1; j <= b.length; j++) {
-      const above = row[j];
-      row[j] = Math.min(above + 1, row[j - 1] + 1, diagonal + (c === b.charCodeAt(j - 1) ? 0 : 1));
+    let least = row[from - 1];
+    for (let j = from; j <= to; j++) {
+      const above = j <= i - 1 + most ? row[j] : past;
+      row[j] = Math.min(above + 1, row[j - 1] + 1, diagonal + (c === b.charCodeAt(j - 1) ? 0 : 1), past);
       diagonal = above;
+      if (row[j] < least) least = row[j];
     }
+    if (to < b.length) row[to + 1] = past;
+    if (least > most) return past / longer;
   }
   return row[b.length] / longer;
 }
@@ -180,7 +207,7 @@ function sanitised(heard: readonly HeardWord[], durationMs: number): Heard[] {
   for (const h of heard) {
     // An annotation ("[BLANK_AUDIO]", "(music)") is not a word that was said.
     if (/^\s*[[(*][\s\S]*[\])*]\s*$/u.test(h.text)) continue;
-    const k = key(h.text);
+    const k = capped(letters(h.text));
     if (k === "" || !Number.isFinite(h.startMs) || !Number.isFinite(h.endMs)) continue;
     const startMs = Math.min(Math.max(h.startMs, last), durationMs);
     const endMs = Math.min(Math.max(h.endMs, startMs), durationMs);
@@ -201,11 +228,11 @@ const unreliable = (why: string) => new NarrationError("permanent", "alignment_u
 export function alignWords(script: readonly ScriptWord[], heard: readonly HeardWord[], durationMs: number): Array<{ startMs: number; endMs: number }> {
   const spoken: Spoken[] = [];
   script.forEach((w, index) => {
-    const written = key(w.word);
-    const said = key(w.spoken);
+    const written = letters(w.word);
+    const said = letters(w.spoken);
     if (written === "" && said === "") return;
-    const keys: Spoken["keys"] = [written || said, said || written];
-    spoken.push({ index, keys, weight: [...keys[1]].length, numeral: hasDigit(keys[0]), numberish: keys.some(numberish) });
+    const keys: Spoken["keys"] = [capped(written || said), capped(said || written)];
+    spoken.push({ index, keys, weight: [...(said || written)].length, numeral: hasDigit(keys[0]), numberish: keys.some(numberish) });
   });
   const said = sanitised(heard, durationMs);
   const n = spoken.length;
@@ -216,6 +243,9 @@ export function alignWords(script: readonly ScriptWord[], heard: readonly HeardW
     if ((n + 1) * (m + 1) > MAX_ALIGNMENT_CELLS) throw new NarrationError("permanent", "alignment_too_long", "This section is too long to time its words; split it into shorter sections");
     const close = alignPairs(spoken, said, spans);
     if (close < n * MIN_ALIGNED_SHARE) throw unreliable(`${close} of its ${n} spoken words`);
+    // A word heard with no duration (whisper.cpp gives a run of words one moment) is timed as one not heard, between the words
+    // around it, unless no word heard has a duration.
+    if (spans.some((s) => s && s.endMs > s.startMs)) spans.forEach((s, i) => s && s.endMs <= s.startMs && (spans[i] = null));
     fillUnheard(spoken, spans, durationMs);
   }
   // Every script word, spoken or not, in order and within the take.
@@ -240,9 +270,20 @@ function alignPairs(spoken: readonly Spoken[], said: readonly Heard[], spans: Ar
   const cost = new Float64Array((n + 1) * width).fill(Infinity);
   // The move into each cell: 0 a miss, 1 an extra heard word, else 2 + (script words - 1) * MAX_GROUP + (heard words - 1).
   const move = new Uint8Array((n + 1) * width);
-  // Both sequences run in time, so the path keeps near the diagonal; the band holds several sentences missed or added,
-  // and is never narrower than one script word's share of the heard words, so a path from end to end always exists.
-  const band = Math.max(64, Math.ceil(0.15 * Math.max(n, m)), Math.ceil(m / n) + MAX_GROUP);
+  // Both sequences run in time, so the path keeps near the diagonal; the band holds several sentences missed or added
+  // anywhere, and as many words as one side has more than the other at either end, and is never narrower than one
+  // script word's share of the heard words, so a path from end to end always exists.
+  const band = Math.max(64, Math.ceil(0.15 * Math.max(n, m)) + Math.abs(n - m), Math.ceil(m / n) + MAX_GROUP);
+  // Comparing two words costs their lengths multiplied: counted before anything is compared.
+  const lettersBefore = new Float64Array(m + 1);
+  said.forEach((h, j) => (lettersBefore[j + 1] = lettersBefore[j] + h.key.length));
+  let work = 0;
+  for (let i = 1; i <= n; i++) {
+    const centre = Math.round((i * m) / n);
+    const [written, sent] = spoken[i - 1].keys;
+    work += (written.length + (sent === written ? 0 : sent.length)) * (lettersBefore[Math.min(m, centre + band)] - lettersBefore[Math.max(0, centre - band - 1)]);
+  }
+  if (work > MAX_ALIGNMENT_WORK) throw unreliable("it heard far more than the section has");
   cost[0] = 0;
   for (let i = 0; i <= n; i++) {
     const centre = Math.round((i * m) / Math.max(1, n));

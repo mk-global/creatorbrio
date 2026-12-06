@@ -174,7 +174,9 @@ describe("aligning what whisper.cpp heard to the section's words (#349)", () => 
     );
     ordered(words, 1000);
     expect(words[0]).toEqual({ startMs: 100, endMs: 500 });
-    expect(words[1]).toEqual({ startMs: 500, endMs: 500 });
+    // Held to no duration, "bbb" shares the gap with "ccc", whose time was not a number, by their length.
+    expect(words[1]).toEqual({ startMs: 500, endMs: 700 });
+    expect(words[2]).toEqual({ startMs: 700, endMs: 900 });
     expect(words[3]).toEqual({ startMs: 900, endMs: 1000 });
   });
 
@@ -187,6 +189,60 @@ describe("aligning what whisper.cpp heard to the section's words (#349)", () => 
     ordered(words, heard.length * 300);
     const huge = Array.from({ length: 2500 }, () => ({ word: "go", spoken: "go" }));
     expect(() => alignWords(huge, huge.map((_, i) => ({ text: "go", startMs: i, endMs: i + 1 })), 3000)).toThrow(expect.objectContaining({ code: "alignment_too_long" }));
+  });
+
+  it("times every word where it was heard when whisper missed a quarter of a long section's start, or heard 80 words before it", () => {
+    // Words that are not English and never repeat, so nothing pairs by chance: 300 ms a word.
+    let seed = 7;
+    const random = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    const script = Array.from({ length: 400 }, () => Array.from({ length: 2 + Math.floor(random() * 8) }, () => String.fromCharCode(97 + Math.floor(random() * 26))).join(""));
+    const words = script.map((word) => ({ word, spoken: word }));
+    const missed = alignWords(words, script.slice(100).map((text, k) => ({ text, startMs: (100 + k) * 300, endMs: (100 + k) * 300 + 280 })), 400 * 300);
+    ordered(missed, 400 * 300);
+    for (let i = 100; i < 400; i++) expect(Math.abs(missed[i].startMs - i * 300), `word ${i}`).toBeLessThanOrEqual(20);
+    const extras = Array.from({ length: 80 }, (_, k) => ({ text: "thanks", startMs: k * 100, endMs: k * 100 + 80 }));
+    const added = alignWords(words, [...extras, ...script.map((text, i) => ({ text, startMs: 8000 + i * 300, endMs: 8000 + i * 300 + 280 }))], 8000 + 400 * 300);
+    for (let i = 0; i < 400; i++) expect(Math.abs(added[i].startMs - (8000 + i * 300)), `word ${i}`).toBeLessThanOrEqual(20);
+  });
+
+  it("gives words whisper heard with no duration their share of time, as it does words it did not hear", () => {
+    const text = "When the sun rises over the hills the farmers walk out to the fields and begin the long work of the harvest";
+    const said = text.split(" ");
+    // whisper.cpp sometimes gives a run of words one moment: here two of every three words have no duration.
+    const heard: HeardWord[] = said.map((w, i) => ({ text: w, startMs: Math.floor(i / 3) * 900, endMs: i % 3 === 2 ? Math.floor(i / 3) * 900 + 880 : Math.floor(i / 3) * 900 }));
+    const words = alignedWordTimings(spokenText(text), heard, said.length * 300);
+    ordered(words, said.length * 300);
+    // Each where it was heard, within less than a word's time: words around one with no duration share its neighbours' time.
+    words.forEach((w, i) => {
+      expect(w.endMs, w.word).toBeGreaterThan(w.startMs);
+      expect(w.startMs, w.word).toBeGreaterThanOrEqual(Math.floor(i / 3) * 900 - 200);
+      expect(w.endMs, w.word).toBeLessThanOrEqual(Math.floor(i / 3) * 900 + 880 + 200);
+    });
+  });
+
+  it("stays quick on whisper.cpp output made to be slow to compare: long words, and characters that grow when normalised", () => {
+    const pattern = (length: number, shift: number) => Array.from({ length }, (_, i) => String.fromCharCode(97 + ((i * 7 + shift) % 26))).join("");
+    const cases: Array<[string[], string[]]> = [
+      [Array.from({ length: 2047 }, (_, i) => pattern(1, i)), Array.from({ length: 1950 }, (_, i) => pattern(1, i + 3))],
+      [Array.from({ length: 680 }, (_, i) => pattern(5, i)), Array.from({ length: 5870 }, (_, i) => pattern(64, i))],
+      [Array.from({ length: 25 }, (_, i) => pattern(160, i)), Array.from({ length: 19_999 }, (_, i) => pattern(64, i))],
+      // U+FDFA is one character that NFKC turns into eighteen.
+      [Array.from({ length: 198 }, (_, i) => pattern(15, i)), Array.from({ length: 2000 }, () => "\uFDFA".repeat(64))],
+    ];
+    const started = performance.now();
+    const outcomes = cases.map(([script, heard]) => {
+      try {
+        alignWords(script.map((word) => ({ word, spoken: word })), heard.map((text, i) => ({ text, startMs: i * 10, endMs: i * 10 + 9 })), heard.length * 10 + 10);
+        return "aligned";
+      } catch (error) {
+        expect(error).toBeInstanceOf(NarrationError);
+        return (error as NarrationError).code;
+      }
+    });
+    // Well under a second here; the bound only has to tell that apart from the seconds these took before.
+    expect(performance.now() - started).toBeLessThan(2500);
+    // 20,000 words heard for 25 is not the section, and is refused before it is compared.
+    expect(outcomes[2]).toBe("alignment_unreliable");
   });
 
   it("compares words as the narration check does: letters and digits, ignoring case, punctuation and apostrophes", () => {
