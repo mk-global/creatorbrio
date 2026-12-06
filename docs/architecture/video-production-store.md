@@ -91,7 +91,7 @@ The store claims crash consistency for process crashes, which the tests verify. 
 
 A schema upgrade is one-way.
 Reading changes nothing on disk: a document of an older schema is migrated in memory each time it is read.
-The first write after an upgrade (a change, a history command, a label, a run decision or a recovery) stores every document its new record names, which are the current one, every undo and redo step, every named version and an open run's base, as new snapshots in the new schema.
+The first write after an upgrade (a change, a history command, a label, a run's start or decision, or a recovery) stores every document its new record names, which are the current one, every undo and redo step, every named version and an open run's base, as new snapshots in the new schema.
 From then on an older CreatorBrio reports the production as `unsupported_version` and refuses to change or recover it.
 Automatic production's records in `autopilot/` follow the rules of the code that wrote them too: for example, a history hold saved by the schema 4 code digests the document without its schema version, which the schema 3 code does not recognise, so after a rollback of the code alone it could release a paused run over the person's undo.
 A render still queued or running from before an upgrade is joined by a request for the same revision after it ([render jobs](video-rendering.md#render-jobs)).
@@ -99,7 +99,7 @@ A render still queued or running from before an upgrade is joined by a request f
 A rollback therefore needs a copy of `data/video/` and `data/video-renders/` taken before the upgrade, with the server stopped.
 To roll back, stop the server, return to the older CreatorBrio and put both folders back whole from that copy, every production's `autopilot/` folder included.
 Work done after the upgrade is lost, so download any render you want to keep first.
-`data/video-renders/` belongs in the copy because each render's `request.json` holds its production document in the schema it was requested in, and the older code does not check that version: it would list such renders and, on a retry, compile a document of a schema it does not know.
+`data/video-renders/` belongs in the copy because each render's `request.json` holds its production document in the schema it was requested in, and the older code does not check that version: it would list such renders and, when it retries one or queues again a render left queued or running, compile a document of a schema it does not know.
 `data/video-media/` can stay as it is: its records hold no production document and carry their own version, which schema 4 did not change, and media registered after the upgrade are simply not named by the restored productions.
 
 ## Agent runs across a restart
