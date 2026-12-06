@@ -348,12 +348,10 @@ describe("a contained design run", () => {
       const root = await realpath(workdir);
       const { environmentFilePaths } = await import("@/lib/provider-credentials");
       const inside = (file: string, dir: string) => file === dir || file.startsWith(`${dir}/`);
-      for (const mode of ["development", "production", "test"] as const) {
-        for (const file of environmentFilePaths(root, mode)) {
-          expect(settings.sandbox.filesystem.denyRead.some((dir: string) => inside(file, dir)), file).toBe(true);
-          expect(settings.sandbox.filesystem.allowRead.some((dir: string) => inside(file, dir)), file).toBe(false);
-          expect(settings.permissions.deny.some((rule: string) => rule === `Read(/${root}/**)`), file).toBe(true);
-        }
+      for (const file of environmentFilePaths(root)) {
+        expect(settings.sandbox.filesystem.denyRead.some((dir: string) => inside(file, dir)), file).toBe(true);
+        expect(settings.sandbox.filesystem.allowRead.some((dir: string) => inside(file, dir)), file).toBe(false);
+        expect(settings.permissions.deny.some((rule: string) => rule === `Read(/${root}/**)`), file).toBe(true);
       }
       // Denial is the protection; the environment is the second line. Neither the key nor the file's name reaches the agent or the stream.
       const env = await recordedJson<Record<string, string>>("env.json");

@@ -1,6 +1,6 @@
 import { statSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { PROVIDER_SECRET_ENV } from "./provider-secrets";
+import { ENVIRONMENT_FILE_NAMES, PROVIDER_SECRET_ENV } from "./provider-secrets";
 
 /**
  * Whether a provider credential is configured where the server can read it
@@ -10,12 +10,14 @@ import { PROVIDER_SECRET_ENV } from "./provider-secrets";
  *
  * Server-only: it reads the application's environment files. A credential
  * counts as configured when a name on the provider secret list has a non-empty
- * value in the process environment or in any environment file Next.js loads
- * from the application's root for the running mode, in Next.js's own order:
- * `.env.<mode>.local`, `.env.local` (not for `test`), `.env.<mode>` and `.env`.
- * Every file counts whatever Next.js's precedence makes of it, because the
- * agent can read each one: a name left empty in `.env.local` still has a
- * value in `.env` that the shell can open.
+ * value in the process environment or in any of the environment files that
+ * can be in the application's root (`ENVIRONMENT_FILE_NAMES`): `.env`,
+ * `.env.local` and `.env.<mode>` with and without `.local` for every mode, not
+ * only the files Next.js loads for the running mode. Every file counts
+ * whatever Next.js's precedence or mode makes of it, because the agent's shell
+ * can open each one: a name left empty in `.env.local` still has a value in
+ * `.env`, and a key in `.env.production.local` is as readable under
+ * `next dev` as under `next start`.
  *
  * Nothing here holds, returns, logs or stores a value: a file is parsed only
  * to learn whether a listed name has a non-empty assignment, and the result
@@ -31,9 +33,6 @@ import { PROVIDER_SECRET_ENV } from "./provider-secrets";
  */
 
 export type ProviderSecretName = (typeof PROVIDER_SECRET_ENV)[number];
-
-/** The modes Next.js loads environment files for: `next dev`, `next start` and the test runner. */
-export type EnvFileMode = "development" | "production" | "test";
 
 /** The label of the process environment as a source, next to environment file names. */
 export const ENVIRONMENT_SOURCE = "the server's environment";
@@ -58,20 +57,9 @@ export interface ProviderCredentialCheck {
   unreadable: string[];
 }
 
-/** The mode whose environment files this process loads, by Next.js's rule: `test`, else `development` for `next dev`, else `production`. */
-export function environmentFileMode(env: Record<string, string | undefined> = process.env): EnvFileMode {
-  if (env.NODE_ENV === "test") return "test";
-  return env.NODE_ENV === "development" ? "development" : "production";
-}
-
-/** The environment files Next.js loads for a mode, in its order, as names. */
-export function environmentFileNames(mode: EnvFileMode): string[] {
-  return [`.env.${mode}.local`, ...(mode === "test" ? [] : [".env.local"]), `.env.${mode}`, ".env"];
-}
-
-/** The environment files Next.js loads from `root` for a mode, as absolute paths. */
-export function environmentFilePaths(root: string, mode: EnvFileMode): string[] {
-  return environmentFileNames(mode).map((name) => path.join(root, name));
+/** Every environment file that can be in `root`, as absolute paths: the files this check reads, whatever mode the server runs in. */
+export function environmentFilePaths(root: string): string[] {
+  return ENVIRONMENT_FILE_NAMES.map((name) => path.join(root, name));
 }
 
 /**
@@ -136,8 +124,8 @@ function readEnvironmentFile(file: string, names: readonly ProviderSecretName[],
 
 /**
  * Which provider credentials are configured for the application at `root`:
- * `env` (the process environment) and the environment files for `env`'s
- * mode. Read fresh on every call unless a `cache` is given.
+ * `env` (the process environment) and every environment file in `root`,
+ * whatever mode `env` is. Read fresh on every call unless a `cache` is given.
  */
 export function providerCredentialsConfigured(
   root: string = process.cwd(),
@@ -151,7 +139,7 @@ export function providerCredentialsConfigured(
   }
   const unreadable: string[] = [];
   const now = Date.now();
-  for (const fileName of environmentFileNames(environmentFileMode(env))) {
+  for (const fileName of ENVIRONMENT_FILE_NAMES) {
     const reading = readEnvironmentFile(path.join(root, fileName), PROVIDER_SECRET_ENV, cache, now);
     if (reading.kind === "unreadable") unreadable.push(fileName);
     else if (reading.kind === "read") for (const name of reading.names) note(name, fileName);

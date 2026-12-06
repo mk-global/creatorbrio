@@ -4,6 +4,7 @@ import Link from "next/link";
 import { RestartNotice } from "@/components/app/RestartNotice";
 import { useAppStatus, type DesignAgentStatus } from "@/components/app/useAppStatus";
 import { useStudioStatus } from "@/components/app/useStudioStatus";
+import { ENVIRONMENT_FILE_LIST } from "@/lib/provider-secrets";
 
 function Row({ id, title, status, children }: { id?: string; title: string; status?: React.ReactNode; children: React.ReactNode }) {
   return (
@@ -42,7 +43,7 @@ function DesignAgentDetail({ status }: { status?: DesignAgentStatus }) {
           <Command>CREATORBRIO_DESIGN_AGENT_PROFILE=contained</Command>
         </div>
         <p>
-          <strong>Or remove the key</strong> from your environment and from .env.local, then restart CreatorBrio.
+          <strong>Or remove the key</strong> from your environment and from the environment files in the app folder ({ENVIRONMENT_FILE_LIST}), then restart CreatorBrio.
         </p>
       </>
     );

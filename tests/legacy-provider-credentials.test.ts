@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { BrandConfig } from "@/types/brand";
 import { createChatStreamParser, legacyWithProviderCredentialsMessage, type ChatStreamEvent } from "@/lib/chat-stream";
-import { PROVIDER_SECRET_ENV } from "@/lib/provider-secrets";
+import { ENVIRONMENT_FILE_LIST, ENVIRONMENT_FILE_NAMES, PROVIDER_SECRET_ENV } from "@/lib/provider-secrets";
 import { stubDirector, typographyPlanFor } from "./helpers/stub-director";
 
 /**
@@ -195,7 +195,8 @@ describe("a legacy design run while a provider key is configured (#347)", () => 
     const message = (events[0] as { message: string }).message;
     expect(message).toMatch(/ELEVENLABS_API_KEY is set \(in the server's environment\)/);
     expect(message).toMatch(/CREATORBRIO_DESIGN_AGENT_PROFILE=contained.*separate sign-in.*restart CreatorBrio/);
-    expect(message).toMatch(/remove the key from your environment and from \.env\.local/);
+    // The advice to remove the key names every file the check reads, not only .env.local.
+    expect(message).toContain(`remove the key from your environment and from the environment files in the app folder (${ENVIRONMENT_FILE_LIST}), restart CreatorBrio`);
     expect(message).toMatch(/Nothing was changed/);
     // No agent, no plan, no slide, no run left behind.
     expect(await invocations()).toEqual([]);
@@ -311,19 +312,52 @@ describe("a legacy design run while a provider key is configured (#347)", () => 
     expect(raw).not.toContain(KEY);
   });
 
-  it("changes nothing for a person with no provider key: empty, commented-out and other-mode entries are not keys", async () => {
+  it("changes nothing for a person with no provider key: empty, commented-out and unlisted entries are not keys, in any environment file", async () => {
     await play("success");
-    // None of these configures a provider: an empty value, a commented line, a name that is not on the list, and a file the running mode does not load.
-    await writeEnvFile(".env", "ELEVENLABS_API_KEY=\n# BRAVE_SEARCH_API_KEY=" + KEY + "\nSOME_OTHER_API_KEY=" + KEY + "\n");
-    await writeEnvFile(".env.local", `ELEVENLABS_API_KEY=${KEY}\n`);
-    await writeEnvFile(".env.production", `ELEVENLABS_API_KEY=${KEY}\n`);
+    // None of these configures a provider: an empty value, a commented line, and a name that is not on the list.
+    const noKey = "ELEVENLABS_API_KEY=\n# BRAVE_SEARCH_API_KEY=" + KEY + "\nSOME_OTHER_API_KEY=" + KEY + "\n";
+    for (const name of ENVIRONMENT_FILE_NAMES) await writeEnvFile(name, noKey);
     const carousel = await createCarousel("No key", "4:5");
     const { events } = await readEvents(await postChat({ carouselId: carousel.id }));
 
-    // Under the test runner Next.js loads .env.test.local, .env.test and .env; .env.local and .env.production are not loaded.
     expect(events.some((e) => e.type === "error")).toBe(false);
     expect(events.at(-1)).toEqual({ type: "done", sessionId: SESSION });
     expect(await invocations()).toHaveLength(1);
+  });
+
+  // The legacy shell can open every environment file in the checkout, so a key in a file Next.js loads only for another mode refuses it as one in the running mode's does.
+  it.each([
+    [".env.production", "development"],
+    [".env.production.local", "development"],
+    [".env.development", "production"],
+    [".env.development.local", "production"],
+    [".env.test", "production"],
+    [".env.test.local", "development"],
+    [".env.local", "test"],
+    [".env", "production"],
+  ])("is refused for a key in %s although the server runs in %s mode, naming the file", async (file, mode) => {
+    await play("success");
+    vi.stubEnv("NODE_ENV", mode);
+    const carousel = await createCarousel("Other mode", "4:5");
+    await writeEnvFile(file, `ELEVENLABS_API_KEY=${KEY}\n`);
+    const { raw, events } = await readEvents(await postChat({ carouselId: carousel.id }));
+
+    expect(events).toEqual([refusalFor({ names: ["ELEVENLABS_API_KEY"], sources: [file], unreadable: [] }), { type: "done", sessionId: null }]);
+    expect(await invocations()).toEqual([]);
+    expect(director.requests).toHaveLength(0);
+    expect(raw).not.toContain(KEY);
+  });
+
+  it("fails closed for a file of another mode that cannot be checked", async () => {
+    await play("success");
+    vi.stubEnv("NODE_ENV", "development");
+    const carousel = await createCarousel("Unreadable other mode", "4:5");
+    await writeFile(path.join(workdir, ".env.production.local"), Buffer.from([0, 1, 2]));
+    const { events } = await readEvents(await postChat({ carouselId: carousel.id }));
+
+    expect(events[0]).toMatchObject({ type: "error", code: "legacy_with_provider_credentials" });
+    expect((events[0] as { message: string }).message).toMatch(/\.env\.production\.local could not be read/);
+    expect(await invocations()).toEqual([]);
   });
 
   it("fails closed for an environment file it cannot check, with its own reason and nothing of the file in it", async () => {
@@ -359,6 +393,7 @@ describe("a legacy design run while a provider key is configured (#347)", () => 
 describe("a legacy design run already going when a provider key appears (#347)", () => {
   it.each([
     ["an environment file", () => writeEnvFile(".env", `ELEVENLABS_API_KEY=${KEY}\n`), ["ELEVENLABS_API_KEY"], [".env"]],
+    ["an environment file of another mode", () => writeEnvFile(".env.production.local", `ELEVENLABS_API_KEY=${KEY}\n`), ["ELEVENLABS_API_KEY"], [".env.production.local"]],
     ["the server's environment", async () => void (process.env.BRAVE_SEARCH_API_KEY = OTHER_KEY), ["BRAVE_SEARCH_API_KEY"], ["the server's environment"]],
   ])("is stopped when a key appears in %s, keeping its saved slides and offering Continue", async (_label, addKey, names, sources) => {
     director.restore();

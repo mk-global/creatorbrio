@@ -17,7 +17,7 @@ import {
   type ContainedLayout,
 } from "@/lib/design-agent-profile";
 import { designAgentArgs } from "@/lib/design-agent";
-import { environmentFilePaths, type EnvFileMode } from "@/lib/provider-credentials";
+import { environmentFilePaths } from "@/lib/provider-credentials";
 import { DIRECTOR_PROFILE, directorArgs } from "@/lib/visual-director";
 
 const LAYOUT: ContainedLayout = {
@@ -182,11 +182,10 @@ describe("contained profile settings", () => {
 describe("the contained profile and the files that hold provider credentials (#347)", () => {
   const settings = containedSettings(LAYOUT) as { sandbox: { filesystem: { denyRead: string[]; allowRead: string[] } }; permissions: { allow: string[]; deny: string[] } };
   const within = (file: string, dir: string) => file === dir || file.startsWith(dir.endsWith("/") ? dir : `${dir}/`);
-  const modes: EnvFileMode[] = ["development", "production", "test"];
 
   it("denies the shell every environment file of every mode under the application's root, and re-allows none of them", () => {
-    const files = [...new Set(modes.flatMap((mode) => environmentFilePaths(LAYOUT.repoDir, mode)))];
-    // .env, .env.local, and the mode-specific files of all three modes.
+    const files = environmentFilePaths(LAYOUT.repoDir);
+    // .env, .env.local, and the mode-specific files of all three modes: the list the credential check reads.
     expect(files).toHaveLength(8);
     for (const file of files) {
       expect(settings.sandbox.filesystem.denyRead.some((dir) => within(file, dir)), `${file} is not denied to the shell`).toBe(true);
@@ -198,7 +197,7 @@ describe("the contained profile and the files that hold provider credentials (#3
   });
 
   it("refuses the Read tool the same files by name, and allows it nothing that holds one", () => {
-    const files = environmentFilePaths(LAYOUT.repoDir, "development");
+    const files = environmentFilePaths(LAYOUT.repoDir);
     const refusedByName = (file: string) => settings.permissions.deny.some((rule) => rule.startsWith("Read(//") && rule.endsWith("/**)") && within(file, rule.slice("Read(//".length - 1, -"/**)".length)));
     for (const file of files) {
       expect(refusedByName(file), `${file} is not refused to Read`).toBe(true);
@@ -208,7 +207,7 @@ describe("the contained profile and the files that hold provider credentials (#3
 
   it("denies them wherever the repository is, by deriving the denial from the layout's repository folder", () => {
     const moved = containedSettings({ ...LAYOUT, repoDir: "/opt/apps/another-checkout", dataDir: "/opt/apps/another-checkout/data" }) as typeof settings;
-    for (const file of environmentFilePaths("/opt/apps/another-checkout", "production")) expect(moved.sandbox.filesystem.denyRead.some((dir) => within(file, dir))).toBe(true);
+    for (const file of environmentFilePaths("/opt/apps/another-checkout")) expect(moved.sandbox.filesystem.denyRead.some((dir) => within(file, dir))).toBe(true);
   });
 
   it("gives the contained CLI no provider key in its environment either, from whatever the server holds", () => {

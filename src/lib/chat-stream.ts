@@ -9,7 +9,7 @@
  * stage progress) without breaking older clients.
  */
 
-import { PROVIDER_SECRET_ENV } from "./provider-secrets";
+import { ENVIRONMENT_FILE_LIST, PROVIDER_SECRET_ENV } from "./provider-secrets";
 
 export type ChatErrorCode =
   | "start_failed"
@@ -114,7 +114,7 @@ export const CHAT_ERROR_MESSAGES: Record<ChatErrorCode, string> = {
   restart_required:
     "Node.js was updated on this computer while CreatorBrio was running, so CreatorBrio must be restarted before it can design again. Nothing was changed; stop CreatorBrio, start it again, then send your message again or select Continue.",
   legacy_with_provider_credentials:
-    `The default design agent cannot run while a provider key, such as ${PROVIDER_SECRET_ENV.join(" or ")}, is set, because it can read the files that key is kept in. Nothing was changed. To keep the key, use the contained design agent: set CREATORBRIO_DESIGN_AGENT_PROFILE=contained in .env.local, give it its separate sign-in as the README describes, restart CreatorBrio, then send your message again or select Continue. Or remove the key from your environment and from .env.local, restart CreatorBrio and send your message again.`,
+    `The default design agent cannot run while a provider key, such as ${PROVIDER_SECRET_ENV.join(" or ")}, is set, because it can read the files that key is kept in. Nothing was changed. To keep the key, use the contained design agent: set CREATORBRIO_DESIGN_AGENT_PROFILE=contained in .env.local, give it its separate sign-in as the README describes, restart CreatorBrio, then send your message again or select Continue. Or remove the key from your environment and from the environment files in the app folder (${ENVIRONMENT_FILE_LIST}), restart CreatorBrio and send your message again.`,
   session_not_found:
     "The previous conversation could not be resumed, so it has been reset. Send your message again, or select Continue, to carry on in a new conversation.",
   run_failed: "Something went wrong before the design started. Nothing was changed; send your message again.",
@@ -153,7 +153,7 @@ export function legacyWithProviderCredentialsMessage(found: {
   return (
     `${opening} ${outcome} ` +
     "To keep a key, use the contained design agent: set CREATORBRIO_DESIGN_AGENT_PROFILE=contained in .env.local, give it its separate sign-in as the README describes, restart CreatorBrio, then send your message again or select Continue. " +
-    `Or remove the key from your environment and from .env.local, restart CreatorBrio and send your message again.${readable}`
+    `Or remove the key from your environment and from the environment files in the app folder (${ENVIRONMENT_FILE_LIST}), restart CreatorBrio and send your message again.${readable}`
   );
 }
 

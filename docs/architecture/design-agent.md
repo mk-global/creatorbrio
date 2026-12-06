@@ -55,19 +55,16 @@ A provider credential is a setting in `PROVIDER_SECRET_ENV` (`src/lib/provider-s
 While one is configured, `POST /api/chat` refuses every legacy design, whether new, continued (`continueRunId`), resumed (`sessionId`) or retried (`retryRunId`).
 The refusal is `legacy_with_provider_credentials`.
 It comes before anything is planned, like `restart_required`: no Director call, no CLI, no slide changed, and a Continue offer already on the carousel is kept.
-The message names the configured settings, never a value, and says how to go on: use the contained profile (set `CREATORBRIO_DESIGN_AGENT_PROFILE=contained` in `.env.local`, give it its separate sign-in as described under [Contained](#contained), restart CreatorBrio), or remove the key from the environment and from `.env.local` and restart.
+The message names the configured settings, never a value, and says how to go on: use the contained profile (set `CREATORBRIO_DESIGN_AGENT_PROFILE=contained` in `.env.local`, give it its separate sign-in as described under [Contained](#contained), restart CreatorBrio), or remove the key from the environment and from the environment files in the app folder (`.env`, `.env.local` and the `.env.<mode>` and `.env.<mode>.local` files, as the message lists them) and restart.
 The contained profile is opt-in; nothing here makes it the default (that is evaluated separately, #364).
 A person with no provider credential sees no change.
 
-A credential is configured when a setting on the list has a non-empty value in the server's environment, or in any environment file Next.js loads from the application's root for the running mode (`providerCredentialsConfigured()` in `src/lib/provider-credentials.ts`):
+A credential is configured when a setting on the list has a non-empty value in the server's environment, or in any environment file that can be in the application's root, whatever mode the server runs in (`providerCredentialsConfigured()` in `src/lib/provider-credentials.ts`).
+The files are the eight in `ENVIRONMENT_FILE_NAMES` (`src/lib/provider-secrets.ts`): `.env`, `.env.local`, `.env.development`, `.env.development.local`, `.env.production`, `.env.production.local`, `.env.test` and `.env.test.local`.
+The advice to remove a key names the same list, which is built from that constant, so the two cannot drift.
 
-| Mode (`NODE_ENV`) | Files, in Next.js's order |
-| --- | --- |
-| `development` (`next dev`) | `.env.development.local`, `.env.local`, `.env.development`, `.env` |
-| `production` (`next start`) | `.env.production.local`, `.env.local`, `.env.production`, `.env` |
-| `test` | `.env.test.local`, `.env.test`, `.env` |
-
-Every file counts, whatever Next.js's precedence makes of it, because the agent can read each one.
+Every file counts, whatever Next.js's precedence or mode makes of it, because the agent's shell can read each one.
+Next.js loads only the files of the running mode (`next dev` ignores `.env.production.local`, and `next start` ignores `.env.development.local`), but the shell can open all of them, so a key in a file the running mode does not load still refuses the legacy profile.
 The files are read when the check runs, never remembered from the server's start, so a key added to a file after the server or a session started is seen.
 A file is parsed only to learn whether a listed name has a non-empty assignment: no value is returned, logged or stored.
 A commented-out line, an empty value and a name that is not on the list are not credentials.

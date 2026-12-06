@@ -18,6 +18,28 @@
  */
 export const PROVIDER_SECRET_ENV = ["BRAVE_SEARCH_API_KEY", "ELEVENLABS_API_KEY"] as const;
 
+/**
+ * Every environment file Next.js can load from the application's root: the
+ * shared ones and one pair for each mode (`next dev`, `next start` and the
+ * test runner). The check for a configured provider key reads all of them
+ * whatever mode the server runs in, because the legacy agent's shell can open
+ * every one of them (`providerCredentialsConfigured`), and the advice to
+ * remove a key names all of them. The one list, so neither can drift.
+ */
+export const ENVIRONMENT_FILE_NAMES = [
+  ".env",
+  ".env.local",
+  ".env.development",
+  ".env.development.local",
+  ".env.production",
+  ".env.production.local",
+  ".env.test",
+  ".env.test.local",
+] as const;
+
+/** The environment files as a sentence part, for what a person is told to clean: `.env, .env.local, ... and .env.test.local`. */
+export const ENVIRONMENT_FILE_LIST = `${ENVIRONMENT_FILE_NAMES.slice(0, -1).join(", ")} and ${ENVIRONMENT_FILE_NAMES.at(-1)}`;
+
 /** A copy of `env` without any provider secret. */
 export function withoutProviderSecrets<T extends Record<string, string | undefined>>(env: T): T {
   const out = { ...env };

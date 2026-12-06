@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import puppeteer, { type Browser, type ElementHandle, type Page } from "puppeteer";
 import { startBuiltApp, type BuiltApp } from "./helpers/studio-app";
 import { appBrowser, appBrowserTestMissing, inCi } from "./helpers/app-browser";
+import { ENVIRONMENT_FILE_LIST } from "@/lib/provider-secrets";
 
 // The Design C app, end to end in a real browser against the production build
 // (#174, #175). The app runs on its own port over an empty data folder, seeded
@@ -672,7 +673,9 @@ describe.skipIf(SKIP)("the Design C app in a browser", () => {
     const text = await page.evaluate(() => document.body.innerText);
     expect(text).toMatch(/Use the contained Design Agent,[\s\S]*cannot read those files/);
     expect(text).toContain("CREATORBRIO_DESIGN_AGENT_PROFILE=contained");
-    expect(text).toMatch(/Or remove the key[\s\S]*from your environment and from \.env\.local, then restart CreatorBrio/);
+    // It names every environment file the check reads, as the chat refusal does, not only .env.local.
+    expect(text).toMatch(/Or remove the key[\s\S]*from your environment and from the environment files in the app folder \(/);
+    expect(text).toContain(`from the environment files in the app folder (${ENVIRONMENT_FILE_LIST}), then restart CreatorBrio`);
     // A key is never named or shown.
     expect(text).not.toMatch(/ELEVENLABS_API_KEY|BRAVE_SEARCH_API_KEY/);
     await page.setRequestInterception(false);

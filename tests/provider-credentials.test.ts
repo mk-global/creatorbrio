@@ -6,9 +6,10 @@ import path from "node:path";
 
 /**
  * Which provider credentials are configured where the server can read them
- * (#347): the process environment and the environment files Next.js loads for
- * the running mode, read fresh, parsed only to learn presence, and failing
- * closed for a file that cannot be checked. Synthetic keys and temporary roots.
+ * (#347): the process environment and every environment file that can be in the
+ * application's root, whatever mode the server runs in, read fresh, parsed only
+ * to learn presence, and failing closed for a file that cannot be checked.
+ * Synthetic keys and temporary roots.
  */
 const reads = vi.hoisted(() => ({ count: 0 }));
 vi.mock("node:fs", async (importOriginal) => {
@@ -26,12 +27,14 @@ const {
   ENVIRONMENT_SOURCE,
   MAX_CACHE_AGE_MS,
   MAX_ENV_FILE_BYTES,
-  environmentFileMode,
-  environmentFileNames,
   environmentFilePaths,
   providerCredentialsConfigured,
   watchProviderCredentials,
 } = await import("@/lib/provider-credentials");
+const { ENVIRONMENT_FILE_LIST, ENVIRONMENT_FILE_NAMES } = await import("@/lib/provider-secrets");
+
+/** Every way the server can be started, as the environment's NODE_ENV: the files read must not depend on it. */
+const EVERY_MODE: Array<Record<string, string | undefined>> = [{ NODE_ENV: "development" }, { NODE_ENV: "production" }, { NODE_ENV: "test" }, { NODE_ENV: "staging" }, {}];
 
 const KEY = "sk_synthetic_unit_0123456789abcdef";
 let root: string;
@@ -48,20 +51,15 @@ afterEach(async () => {
 const write = (name: string, text: string | Buffer) => writeFile(path.join(root, name), text);
 const configuredIn = (env: Record<string, string | undefined> = { NODE_ENV: "development" }) => providerCredentialsConfigured(root, env);
 
-describe("the environment files Next.js loads for a mode", () => {
-  it("are, in Next.js's order, the mode's local file, the shared local file (never for test), the mode's file and the shared file", () => {
-    expect(environmentFileNames("development")).toEqual([".env.development.local", ".env.local", ".env.development", ".env"]);
-    expect(environmentFileNames("production")).toEqual([".env.production.local", ".env.local", ".env.production", ".env"]);
-    expect(environmentFileNames("test")).toEqual([".env.test.local", ".env.test", ".env"]);
-    expect(environmentFilePaths("/srv/app", "production")).toEqual(["/srv/app/.env.production.local", "/srv/app/.env.local", "/srv/app/.env.production", "/srv/app/.env"]);
+describe("the environment files the check reads", () => {
+  it("are all eight that can be in the application's root: the shared two and a pair for each mode, whatever mode the server runs in", () => {
+    expect([...ENVIRONMENT_FILE_NAMES]).toEqual([".env", ".env.local", ".env.development", ".env.development.local", ".env.production", ".env.production.local", ".env.test", ".env.test.local"]);
+    expect(environmentFilePaths("/srv/app")).toEqual(ENVIRONMENT_FILE_NAMES.map((name) => `/srv/app/${name}`));
   });
 
-  it("are chosen by NODE_ENV as Next.js chooses them: test, development for the development server, production otherwise", () => {
-    expect(environmentFileMode({ NODE_ENV: "test" })).toBe("test");
-    expect(environmentFileMode({ NODE_ENV: "development" })).toBe("development");
-    expect(environmentFileMode({ NODE_ENV: "production" })).toBe("production");
-    expect(environmentFileMode({})).toBe("production");
-    expect(environmentFileMode({ NODE_ENV: "staging" })).toBe("production");
+  it("are all named in the advice to remove a key, built from the same list", () => {
+    for (const name of ENVIRONMENT_FILE_NAMES) expect(ENVIRONMENT_FILE_LIST, name).toContain(name);
+    expect(ENVIRONMENT_FILE_LIST).toBe(".env, .env.local, .env.development, .env.development.local, .env.production, .env.production.local, .env.test and .env.test.local");
   });
 });
 
@@ -84,26 +82,39 @@ describe("which provider credentials are configured", () => {
     expect(configuredIn({ NODE_ENV: "development", ELEVENLABS_API_KEY: "", BRAVE_SEARCH_API_KEY: "  " }).configured).toBe(false);
   });
 
-  it("finds a key in every file the mode loads, whatever Next.js's precedence makes of it", async () => {
+  it("finds a key in every file, whatever Next.js's precedence makes of it", async () => {
     // .env.local sets the name empty, which wins for Next.js; the value in .env is still on disk, where the agent can read it.
     await write(".env.local", "ELEVENLABS_API_KEY=\n");
     await write(".env", `ELEVENLABS_API_KEY=${KEY}\n`);
     expect(configuredIn()).toEqual({ configured: true, names: ["ELEVENLABS_API_KEY"], sources: [".env"], unreadable: [] });
-    for (const name of environmentFileNames("development")) {
-      await rm(path.join(root, ".env"), { force: true });
-      await rm(path.join(root, ".env.local"), { force: true });
+    await rm(path.join(root, ".env"));
+    await rm(path.join(root, ".env.local"));
+    for (const name of ENVIRONMENT_FILE_NAMES) {
       await write(name, `BRAVE_SEARCH_API_KEY=${KEY}\n`);
       expect(configuredIn(), name).toMatchObject({ configured: true, names: ["BRAVE_SEARCH_API_KEY"], sources: [name] });
       await rm(path.join(root, name));
     }
   });
 
-  it("reads only the files of the running mode", async () => {
+  it("reads every environment file whatever mode the server runs in, because the agent's shell can open each one", async () => {
+    // Under `next dev` Next.js ignores .env.production.local and under `next start` .env.development.local, and under the test runner .env.local; the shell reads all of them.
+    for (const env of EVERY_MODE) {
+      for (const name of ENVIRONMENT_FILE_NAMES) {
+        await write(name, `ELEVENLABS_API_KEY=${KEY}\n`);
+        expect(configuredIn(env), `${name} under ${JSON.stringify(env)}`).toEqual({ configured: true, names: ["ELEVENLABS_API_KEY"], sources: [name], unreadable: [] });
+        await rm(path.join(root, name));
+      }
+    }
     await write(".env.local", `ELEVENLABS_API_KEY=${KEY}\n`);
     await write(".env.production.local", `BRAVE_SEARCH_API_KEY=${KEY}\n`);
-    expect(configuredIn({ NODE_ENV: "test" }).configured).toBe(false);
-    expect(configuredIn({ NODE_ENV: "development" })).toMatchObject({ names: ["ELEVENLABS_API_KEY"], sources: [".env.local"] });
-    expect(configuredIn({ NODE_ENV: "production" })).toMatchObject({ names: ["BRAVE_SEARCH_API_KEY", "ELEVENLABS_API_KEY"], sources: [".env.production.local", ".env.local"] });
+    for (const env of EVERY_MODE) {
+      expect(configuredIn(env)).toMatchObject({ names: ["BRAVE_SEARCH_API_KEY", "ELEVENLABS_API_KEY"], sources: [".env.production.local", ".env.local"] });
+    }
+  });
+
+  it("fails closed for a file of another mode that cannot be checked, as for one of the running mode", async () => {
+    await write(".env.production.local", Buffer.from([0]));
+    for (const env of EVERY_MODE) expect(configuredIn(env), JSON.stringify(env)).toEqual({ configured: true, names: [], sources: [], unreadable: [".env.production.local"] });
   });
 
   it("reads the assignments the loader reads, and nothing it does not", async () => {
@@ -259,7 +270,7 @@ describe("the watch of a running agent", () => {
   it("treats a check that throws as a credential it could not rule out", async () => {
     const found: Array<{ unreadable: string[] }> = [];
     const env = {
-      get NODE_ENV(): string {
+      get ELEVENLABS_API_KEY(): string {
         throw new Error("a fault in reading the environment");
       },
     };
