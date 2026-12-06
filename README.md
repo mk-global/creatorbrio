@@ -185,7 +185,8 @@ How the page works is described in [docs/architecture/video-studio-page.md](docs
 - **Narration.** `ELEVENLABS_API_KEY` configures the ElevenLabs engine that automatic narration will use (#348); nothing calls it yet.
   Once narration runs, it sends each section's text (with your pronunciations applied), a bounded part of its neighbouring sections' text and the voice you chose to ElevenLabs, which keeps them under its own terms.
   The key is never in the environment of any Claude process CreatorBrio starts.
-  The default design agent profile runs under local trust and could read `.env.local`, where the key lives, so it is refused while any provider key (`ELEVENLABS_API_KEY` or `BRAVE_SEARCH_API_KEY`) is set in the environment or in an environment file, and a run already going is stopped when one appears.
+  The default design agent profile runs under local trust and could read `.env.local`, where the key lives, so it is refused while any provider key (`ELEVENLABS_API_KEY` or `BRAVE_SEARCH_API_KEY`) is set in the environment or in an environment file, and the CLI of a run already going is sent the stop when one appears (SIGTERM, then SIGKILL after 5 seconds).
+  The CLI ends the tool processes it runs when it exits on SIGTERM, but a process the agent detaches or starts in a new session can outlive the stop, so the contained profile is the isolation boundary.
   To keep a key, use the contained profile; otherwise remove the key ([docs/architecture/design-agent.md](docs/architecture/design-agent.md#provider-keys-and-the-legacy-profile), [docs/architecture/video-narration.md](docs/architecture/video-narration.md#no-provider-key-is-in-any-models-environment)).
 - **Fonts.** CreatorBrio's server fetches the typefaces the preview and the export use from Google Fonts; the preview loads them from the server, never from Google itself.
   The brand font picker still loads the typefaces it shows from Google Fonts, in the app's own page.

@@ -76,9 +76,19 @@ The check runs at three points, so a run cannot slip past it by starting before 
 2. Immediately before the legacy agent starts, because planning can take minutes.
 3. While the legacy agent runs, every 2 seconds.
    The watch stats each file and reads it again only when it changed (or after 30 seconds, for file systems with coarse timestamps), and checks the environment each time.
-   When a key appears, the agent is stopped as soon as it is seen, with the same code and a message that says it was stopped.
+   When a key appears, the stop is sent as soon as it is seen, with the same code and a message that says it was stopped.
    The stop ends the run as any other stop does: the slides already saved are kept, the run is recorded as stopped, and Continue is offered.
    The contained agent is not watched, because it cannot read those files.
+
+A key can appear while an agent runs without the CLI having ended at once: the watch looks about every 2 seconds (a file's change is seen at the next look), and then the CLI takes a moment to exit.
+Starting a design first does not get around the refusal: the check runs again immediately before the agent starts, and the watch begins with the agent.
+
+What the stop reaches is the Design Agent CLI.
+The credential stop, like the deadline, the inactivity watchdog and the person's Stop, sends the CLI SIGTERM, then SIGKILL 5 seconds later if it has not exited.
+The legacy CLI runs in the server's own process group, and the stop signals the CLI process alone.
+The CLI ends the tool processes it runs when it exits on SIGTERM, so the commands its shell started normally end with it.
+That is not a guarantee: a process the agent detaches or starts in a new session (`setsid`, for example), and any child left when SIGKILL is needed, can outlive the stop and keep the access the agent had.
+The legacy profile runs under local trust, so the stop is not an isolation boundary; the contained profile is, and making it the default is evaluated in #364.
 
 `GET /api/status` reports `designAgent.legacyRefusedForProviderCredentials`, a boolean and nothing more: no setting name, file name or value.
 Home and Settings show the explanation and the two ways out.
