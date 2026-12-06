@@ -1959,6 +1959,41 @@ describe("a person changing only which claims a line links to", () => {
     expect(noticed((await pass()).report)).toHaveLength(1);
   });
 
+  it("still reports a claim it keeps citing that was corrected in the same interval, exactly as for an edit of its words (#356)", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const cited = lines(d).find((l) => l.claimIds.length > 0)!;
+    const kept = d.research!.claims.find((c) => c.id === cited.claimIds[0])!;
+    const second = claimByText(d, "Evening screens");
+    expect(cited.claimIds).not.toContain(second.id);
+    const noticed = (report: ReconcileReport) => report.findings.filter((f) => f.code === "claim_changed_under_edited_line");
+
+    // Between two passes the person adds a link, and the claim the line already cited is corrected.
+    await personChange([{ op: "editScriptLine", lineId: cited.id, claimIds: [...cited.claimIds, second.id] }]);
+    await personChange([corrected(kept, `${kept.text} In adults.`)]);
+    const first = await pass();
+    expect(noticed(first.report)).toEqual([expect.objectContaining({ severity: "material", lineIds: [cited.id] })]);
+    // The line is theirs: never rewritten.
+    expect(lines(await doc()).find((l) => l.id === cited.id)).toMatchObject({ text: cited.text, claimIds: [...cited.claimIds, second.id] });
+    // Nothing the person did since settled it, so it stands on every pass.
+    expect(noticed((await pass()).report)).toHaveLength(1);
+    // Their edit of the line settles it.
+    await personChange([{ op: "editScriptLine", lineId: cited.id, text: "My own words about morning light, checked." }]);
+    expect(noticed((await pass()).report)).toEqual([]);
+  });
+
+  it("does not report a claim the line no longer cites, though it was corrected in the same interval", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const cited = lines(d).find((l) => l.claimIds.length > 0)!;
+    const dropped = d.research!.claims.find((c) => c.id === cited.claimIds[0])!;
+    const second = claimByText(d, "Evening screens");
+    await personChange([{ op: "editScriptLine", lineId: cited.id, claimIds: [second.id] }]);
+    await personChange([corrected(dropped, `${dropped.text} In adults.`)]);
+    expect((await pass()).report.findings.filter((f) => f.code === "claim_changed_under_edited_line")).toEqual([]);
+  });
 });
 
 describe("a person's edit while the reviser is called", () => {

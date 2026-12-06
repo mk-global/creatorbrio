@@ -209,6 +209,8 @@ What changes afterwards is handled line by line:
   When a claim it cites changes, a material finding names the line and says to check it and to rewrite it in the Outline to settle it.
   The finding stands on every pass until the person edits the line, and is not raised again for the same claim content.
   A person who changes only which claims the line links to has edited it: that is settled for the claims as they are, and never reported as a claim that changed.
+  A claim the line cites both before and after that change is still compared by its content, so a correction to it in the same interval is reported exactly as after an edit of the line's words (#356).
+  To tell, every memory of a line keeps what each claim it cites said (`bases` in `src/lib/video/autopilot/line-memory.ts`); a memory recorded before that was kept settles such a change as before.
   A line a person inserted, which nothing recorded, is looked at once as it is, and a later change to its claims is reported the same way.
 - **The scene is one the person decided** (approved, locked, final, rejected, sent back, or edited by hand).
   A line in it is never rewritten, and a material finding says to rewrite the line in the Outline.

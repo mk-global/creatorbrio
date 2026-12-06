@@ -48,7 +48,7 @@ import { claimBasis, currentVerification, lineNarratable, narratableClaimIds, ne
 import { isCaptionsClip } from "@/lib/video/capabilities/catalog";
 import { sceneCaption, sceneCaptionSource } from "@/lib/video/production/narration";
 import { estimateMs, isLineRevision, isScriptProposal, lineDigest, narratableClaims, NARRATION_WPM, parseScript, proposedLines, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, scriptInput, scriptOps, wordRange } from "./script";
-import { isWrittenLine, judgeLine, LINE_WRITERS, lineMemories, linksDigest, memoryOutputs, type LineMemory } from "./line-memory";
+import { citesOf, isWrittenLine, judgeLine, LINE_WRITERS, lineMemories, linksDigest, memoryOutputs, type ClaimBases, type LineMemory } from "./line-memory";
 import { parseRevision, REVISE_PROMPT_VERSION, REVISE_SCHEMA, REVISE_SYSTEM_PROMPT, reviseInput } from "./revise";
 import { chapterViews, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORIAL_PROMPT_VERSION, EDITORIAL_RUBRIC_VERSION, isChapterRepair, isStoredFindings, keepsOrder, MAX_REPAIR_ROUNDS, parseFindings, parseRepair, REPAIR_SCHEMA, REPAIR_SYSTEM_PROMPT, repairInput, takenOn, type ChapterView, type EditorialFinding } from "./editorial";
 import { contextAround, isStoredVerification, locateQuote, parseVerdict, sameVerification, unsupportedWithoutPassages, verificationOf, VERIFIER_SYSTEM_PROMPT, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, VERIFY_SCHEMA, verifyInput, type LocatedPassage } from "./verification";
@@ -821,13 +821,18 @@ export class Pass {
 
   // -- narrated script ---------------------------------------------------------------
 
+  /** The content basis of each claim a line cites, by id (null for one not in the dossier): what the line memory keeps of them (#356). */
+  private claimBases(claimIds: readonly string[]): ClaimBases {
+    const claims = new Map((this.doc.research?.claims ?? []).map((c) => [c.id, c]));
+    return new Map(claimIds.map((id) => {
+      const claim = claims.get(id);
+      return [id, claim ? claimBasis(this.doc, claim) : null];
+    }));
+  }
+
   /** The content basis of each claim a line cites, as one digest: what changes when any of them is corrected. */
   private citesDigest(claimIds: readonly string[]): string {
-    const claims = new Map((this.doc.research?.claims ?? []).map((c) => [c.id, c]));
-    return digest(claimIds.map((id) => {
-      const claim = claims.get(id);
-      return claim ? claimBasis(this.doc, claim) : null;
-    }));
+    return citesOf(claimIds, this.claimBases(claimIds));
   }
 
   /** The claims that may be narrated now, by id. */
@@ -848,7 +853,10 @@ export class Pass {
   private writtenOutputs(lines: ReadonlyArray<{ id: string; text: string; claimIds: string[] }>): Record<string, string> {
     const narratable = this.narratableIds();
     const out: Record<string, string> = {};
-    for (const line of lines) Object.assign(out, memoryOutputs(line.id, { line: lineDigest(line), cites: this.citesDigest(line.claimIds), links: linksDigest(line.claimIds), ok: this.narratableDigest(line.claimIds, narratable) }));
+    for (const line of lines) {
+      const bases = this.claimBases(line.claimIds);
+      Object.assign(out, memoryOutputs(line.id, { line: lineDigest(line), cites: citesOf(line.claimIds, bases), links: linksDigest(line.claimIds), bases, ok: this.narratableDigest(line.claimIds, narratable) }));
+    }
     return out;
   }
 
@@ -998,11 +1006,11 @@ export class Pass {
   }
 
   /** Remembers a line the pass did not write, as it is now. */
-  private async rememberLine(memories: Map<string, LineMemory[]>, lineId: string, line: string, links: string, remember: { cites: string; noticed: boolean }): Promise<void> {
+  private async rememberLine(memories: Map<string, LineMemory[]>, lineId: string, line: string, links: string, remember: { cites: string; bases: ClaimBases | null; noticed: boolean }): Promise<void> {
     const fp = fingerprint({ kind: "line-seen", unit: lineId, inputs: { line, cites: remember.cites, noticed: remember.noticed } });
-    const record = this.record("line-seen", lineId, fp, { outputs: memoryOutputs(lineId, { line, cites: remember.cites, links, ok: null, noticed: remember.noticed }) });
+    const record = this.record("line-seen", lineId, fp, { outputs: memoryOutputs(lineId, { line, cites: remember.cites, links, bases: remember.bases, ok: null, noticed: remember.noticed }) });
     await this.deps.ledger.writeStep(record);
-    memories.set(lineId, [...(memories.get(lineId) ?? []), { origin: "seen", line, cites: remember.cites, links, ok: null, noticed: remember.noticed, at: record.at }]);
+    memories.set(lineId, [...(memories.get(lineId) ?? []), { origin: "seen", line, cites: remember.cites, links, bases: remember.bases, ok: null, noticed: remember.noticed, at: record.at }]);
   }
 
   /** The brief as the script reads it. */
@@ -1032,10 +1040,11 @@ export class Pass {
       const started = Date.now();
       const digestNow = lineDigest(line);
       const links = linksDigest(line.claimIds);
-      const judged = judgeLine(memories.get(id) ?? [], { line: digestNow, cites: this.citesDigest(line.claimIds), links, ok: this.narratableDigest(line.claimIds, narratable), cited: line.claimIds.length > 0 });
+      const bases = this.claimBases(line.claimIds);
+      const judged = judgeLine(memories.get(id) ?? [], { line: digestNow, cites: citesOf(line.claimIds, bases), links, claimIds: line.claimIds, bases, ok: this.narratableDigest(line.claimIds, narratable), cited: line.claimIds.length > 0 });
       if (judged.act === "none") {
         // After a lost ledger every line nothing recorded is looked at once, uncited ones too, so an edit of any of them can be told from the line as it was.
-        if (lost && line.claimIds.length === 0 && (memories.get(id) ?? []).length === 0) await this.rememberLine(memories, id, digestNow, links, { cites: this.citesDigest([]), noticed: false });
+        if (lost && line.claimIds.length === 0 && (memories.get(id) ?? []).length === 0) await this.rememberLine(memories, id, digestNow, links, { cites: this.citesDigest([]), bases, noticed: false });
         continue;
       }
       if (judged.act === "revise") {
