@@ -394,6 +394,8 @@ describe("a narrated run", () => {
     expect(report.findings).toContainEqual(expect.objectContaining({ code: "narration_budget_not_set", severity: "info" }));
     expect(report.findings.filter((f) => f.severity === "material")).toEqual([]);
     expect(engine.requests).toHaveLength(0);
+    // The step says what happened in words; the finding carries the code.
+    expect(report.steps).toContainEqual(expect.objectContaining({ kind: "narrate", outcome: "skipped", why: "the silent version is made" }));
     const d = await doc();
     expect(d.voice).toBeNull();
     expect(track(d, STUDIO_TRACKS.narration)).toBeUndefined();

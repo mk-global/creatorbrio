@@ -82,7 +82,9 @@ export function panelView(
     };
   }
   const working = run.active || run.state === "running";
-  const control: PanelControl = working ? "stop" : run.state === "paused_for_history" ? "continue" : run.state !== "idle" ? "resume" : null;
+  // An idle run held by a material finding offers Resume too: the finding may ask for a change outside the production (a voice, a key) that no edit reports.
+  const held = run.state === "idle" && known.label === "Needs your decision";
+  const control: PanelControl = working ? "stop" : run.state === "paused_for_history" ? "continue" : run.state !== "idle" || held ? "resume" : null;
   return { status: known, working, stage: stageLabel(stage, known), control, controlsEnabled: true, line: message ?? (run.reason ? reasonSentence(run.reason) : null) };
 }
 

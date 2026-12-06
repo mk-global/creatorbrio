@@ -5,7 +5,8 @@
  * production made from one instruction. A summary line says what the run is
  * doing, what it has spent (an estimate, never a bill) and offers the one
  * control that fits: Stop while it works; Resume after a stop, failure,
- * restart or reached budget; Continue after the person undid or restored.
+ * restart, reached budget or a pass that left a decision; Continue after the
+ * person undid or restored.
  * Opened, it shows the latest pass (what ran, what was reused and why), the
  * findings, and the Outline, where titles and captions are edited.
  */

@@ -1539,7 +1539,7 @@ export class Pass {
   private silent(code: string, message: string, started: number, severity: "material" | "info" = "material"): void {
     this.narration.clear();
     this.findings.push({ code, severity, message });
-    this.report("narrate", this.productionId, "skipped", `${code}: the silent version is made`, started);
+    this.report("narrate", this.productionId, "skipped", "the silent version is made", started);
   }
 
   /**
