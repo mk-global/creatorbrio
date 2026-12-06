@@ -25,9 +25,14 @@ const SYSTEM_BROWSERS = [
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
 ];
 
+/** The first system Chrome or Chromium installed here, real binaries before wrappers, or null. */
+export function systemBrowser(): string | null {
+  return SYSTEM_BROWSERS.find((candidate) => existsSync(candidate)) ?? null;
+}
+
 /** Puppeteer's Chromium when it is installed, otherwise a system Chrome or Chromium, otherwise null. */
 export function appBrowser(): string | null {
-  return chromiumPath() ?? SYSTEM_BROWSERS.find((candidate) => existsSync(candidate)) ?? null;
+  return chromiumPath() ?? systemBrowser();
 }
 
 export const inCi = Boolean(process.env.CI);
