@@ -14,8 +14,19 @@
  */
 import type { BrandNarration } from "@/types/brand";
 import type { NarrationEngineName, VoiceSettings } from "@/types/production";
-import { ElevenLabsEngine, ELEVENLABS_KEY_ENV, type ElevenLabsDeps } from "./elevenlabs";
+import { ElevenLabsEngine, ELEVENLABS_ADAPTER_VERSION, ELEVENLABS_DEFAULT_MODEL, ELEVENLABS_KEY_ENV, type ElevenLabsDeps } from "./elevenlabs";
 import { NarrationError, type NarrationEngine } from "./types";
+
+/** Each engine's adapter version (#348), named in every narration fingerprint so a new adapter narrates again. */
+export const NARRATION_ENGINE_VERSIONS: Readonly<Record<NarrationEngineName, string>> = { elevenlabs: ELEVENLABS_ADAPTER_VERSION, local: "0" };
+
+/**
+ * The model an engine uses when a voice names none (#348). Automatic
+ * production writes it into the production's voice before its first take, so
+ * a release that changes an engine's default never changes the model of a
+ * production already narrated. The local engine (#349) has none yet.
+ */
+export const DEFAULT_NARRATION_MODELS: Readonly<Record<NarrationEngineName, string | null>> = { elevenlabs: ELEVENLABS_DEFAULT_MODEL, local: null };
 
 /** The local engine's address (#349): an http URL on this computer. */
 export const LOCAL_ENGINE_ENV = "CREATORBRIO_LOCAL_NARRATION_URL";

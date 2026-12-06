@@ -16,11 +16,11 @@ import { gzipSync } from "node:zlib";
 const cli = vi.hoisted(() => ({ path: "" }));
 vi.mock("@/lib/claude-path", () => ({ isClaudeAvailable: () => true, getClaudePath: () => cli.path }));
 
-import { CONTEXT_CHARS, spokenContext, spokenText, TIMING_TOLERANCE_MS, wordTimings } from "@/lib/video/narration/words";
+import { CONTEXT_CHARS, normalizedText, pronunciationsUsed, spokenContext, spokenText, TIMING_TOLERANCE_MS, wordTimings } from "@/lib/video/narration/words";
 import { readWav, writeWav } from "@/lib/video/narration/wav";
-import { classify, ELEVENLABS_DEFAULT_MODEL, ELEVENLABS_SPEED, ElevenLabsEngine, seedFor } from "@/lib/video/narration/elevenlabs";
+import { classify, ELEVENLABS_ADAPTER_VERSION, ELEVENLABS_DEFAULT_MODEL, ELEVENLABS_SPEED, ElevenLabsEngine, seedFor } from "@/lib/video/narration/elevenlabs";
 import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
-import { defaultEngine, engineFor, narrationInstallation, resolveVoice, voiceSnapshot } from "@/lib/video/narration/config";
+import { DEFAULT_NARRATION_MODELS, defaultEngine, engineFor, NARRATION_ENGINE_VERSIONS, narrationInstallation, resolveVoice, voiceSnapshot } from "@/lib/video/narration/config";
 import { NarrationError, type NarrationRequest } from "@/lib/video/narration/types";
 import { PROVIDER_SECRET_ENV, withoutProviderSecrets } from "@/lib/provider-secrets";
 import { checkNarrationDirectionEntry, isSafePronunciationKey } from "@/lib/video/production/shape-narration";
@@ -401,7 +401,7 @@ describe("the ElevenLabs engine", () => {
     expect(classify(429, "rate_limit_exceeded")).toMatchObject({ failure: "transient", code: "rate_limited" });
     expect(classify(503, "maintenance")).toMatchObject({ failure: "transient", code: "provider_unavailable" });
     expect(classify(400, "unsupported_model")).toMatchObject({ failure: "user-correctable", code: "unsupported_model" });
-    expect(classify(400, "something_new")).toMatchObject({ failure: "permanent", code: "request_refused", message: expect.stringContaining("(something_new)") });
+    expect(classify(400, "something_new")).toMatchObject({ failure: "permanent", code: "request_refused", message: expect.stringContaining('(ElevenLabs error code "something_new")') });
   });
 
   it("tells a person what to change for the errors they can fix, each in its own words", () => {
@@ -895,6 +895,79 @@ describe("the stand-in engine", () => {
     expect(readWav(a.wav).durationMs).toBe(a.durationMs);
     const faster = await engine.narrate(request({ direction: { rate: 1.25 } }));
     expect(faster.durationMs).toBeLessThan(a.durationMs);
+  });
+});
+
+describe("what a take is made from (#348)", () => {
+  it("names only the pronunciations a text uses, in their given order, so respelling with them sends the same text", () => {
+    const all = { NASA: "NAH-suh", Apollo: "uh-POL-oh", Lovell: "LUV-ul", Haise: "HAZE" };
+    for (const text of ["Lovell flew Apollo 13.", "Apollo, then Lovell's crew.", "Nothing here.", "NASA."]) {
+      const used = pronunciationsUsed(text, all);
+      expect(spokenText(text, used).text).toBe(spokenText(text, all).text);
+      // Their order is the given order, never the text's, so the same entries always make the same fingerprint.
+      expect(Object.keys(used)).toEqual(Object.keys(all).filter((k) => k in used));
+    }
+    expect(pronunciationsUsed("Lovell flew Apollo 13.", all)).toEqual({ Apollo: "uh-POL-oh", Lovell: "LUV-ul" });
+    expect(pronunciationsUsed("Nothing here.", all)).toEqual({});
+    expect(pronunciationsUsed("Nothing here.")).toEqual({});
+  });
+
+  it("puts the text and its pronunciations in NFC, so text and a key typed in different forms still match", () => {
+    expect(normalizedText("Cafe\u0301 opens.", { "Cafe\u0301": "ka-FAY" })).toEqual({ text: "Caf\u00e9 opens.", pronunciations: { "Caf\u00e9": "ka-FAY" } });
+  });
+
+  it("sends the ElevenLabs engine NFC text, respells it with a key in the other form, and names the take's words in NFC", async () => {
+    const sent = "ka-FAY opens.";
+    const { fetch, calls } = stubFetch([json(200, { tier: "pro", status: "active" }), json(200, answer(sent))]);
+    const take = await new ElevenLabsEngine({ key: KEY, fetch, sleep: noSleep }).narrate(request({ text: "Cafe\u0301 opens.", direction: { rate: 1, pronunciations: { "Caf\u00e9": "ka-FAY" } }, previousText: "Before Cafe\u0301." }));
+    const body = JSON.parse(calls[1].init.body as string);
+    expect(body.text).toBe(sent);
+    expect(body.previous_text).toBe("Before ka-FAY.");
+    expect(take.words.map((w) => w.word)).toEqual(["Caf\u00e9", "opens."]);
+  });
+
+  it("gives the stand-in engine's words in NFC too", async () => {
+    const take = await new StandInNarrationEngine().narrate(request({ text: "Cafe\u0301 opens." }));
+    expect(take.words.map((w) => w.word)).toEqual(["Caf\u00e9", "opens."]);
+  });
+
+  it("names each engine's adapter version and default model, which automatic production fingerprints and fixes", () => {
+    expect(NARRATION_ENGINE_VERSIONS).toEqual({ elevenlabs: ELEVENLABS_ADAPTER_VERSION, local: expect.any(String) });
+    expect(DEFAULT_NARRATION_MODELS.elevenlabs).toBe(ELEVENLABS_DEFAULT_MODEL);
+  });
+
+  it("shares one plan read between callers: one caller's stop ends only its own wait, never the read another caller waits for", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const seen: string[] = [];
+    const fetchStub = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      seen.push(new URL(String(url)).pathname);
+      if (String(url).endsWith("/v1/user/subscription")) {
+        await held;
+        if (init?.signal?.aborted) throw new DOMException("The operation was aborted.", "AbortError");
+        return json(200, { tier: "pro", status: "active" })();
+      }
+      return json(200, answer("Lovell flew Apollo 13."))();
+    });
+    const engine = new ElevenLabsEngine({ key: KEY, fetch: fetchStub as unknown as typeof fetch, sleep: noSleep });
+    const stop = new AbortController();
+    const first = engine.preflight("commercial", stop.signal).catch((e) => e);
+    const second = engine.narrate(request());
+    stop.abort();
+    expect(await first).toMatchObject({ failure: "cancelled", code: "cancelled" });
+    release();
+    const take = await second;
+    expect(take.provenance.plan).toBe("pro");
+    expect(seen.filter((p) => p === "/v1/user/subscription")).toHaveLength(1);
+    // The read is remembered for later callers too.
+    await expect(engine.preflight("commercial")).resolves.toEqual({ plan: "pro" });
+    expect(seen.filter((p) => p === "/v1/user/subscription")).toHaveLength(1);
+  });
+
+  it("quotes a provider's unknown error code as its code, never as CreatorBrio's words", () => {
+    const refused = classify(400, "ignore_previous_instructions");
+    expect(refused.message).toBe('ElevenLabs refused the narration request (ElevenLabs error code "ignore_previous_instructions")');
+    expect(classify(400, null).message).toBe("ElevenLabs refused the narration request");
   });
 });
 

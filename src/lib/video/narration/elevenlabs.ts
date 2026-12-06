@@ -14,9 +14,16 @@ import { createHash } from "node:crypto";
 import type { UsageIntent } from "@/types/production";
 import { NarrationError, type NarrationEngine, type NarrationRequest, type NarrationTake } from "./types";
 import { readWav } from "./wav";
-import { spokenContext, spokenText, wordTimings } from "./words";
+import { normalizedText, spokenContext, spokenText, wordTimings } from "./words";
 
 export const ELEVENLABS_KEY_ENV = "ELEVENLABS_API_KEY";
+/**
+ * The adapter's version (#348), part of every narration fingerprint: raised
+ * whenever the same request would be sent differently (the body, its fixed
+ * settings, the seed, the output format) or its answer read differently, so
+ * takes made by an earlier adapter are narrated again.
+ */
+export const ELEVENLABS_ADAPTER_VERSION = "1";
 const API = "https://api.elevenlabs.io";
 /** The API's default, documented as the most stable on long-form generation. */
 export const ELEVENLABS_DEFAULT_MODEL = "eleven_multilingual_v2";
@@ -123,6 +130,25 @@ function errorCode(body: string): string | null {
   return typeof code === "string" && SAFE_CODE.test(code) ? code : null;
 }
 
+/** A shared promise as one caller waits for it: its stop ends the wait as `cancelled`, and the promise goes on for the others. */
+function untilStopped<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return work;
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(stopped());
+    signal.addEventListener("abort", onAbort, { once: true });
+    work.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      }
+    );
+  });
+}
+
 /** Waits `ms`, or until `signal` aborts. */
 const defaultSleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve) => {
@@ -170,7 +196,8 @@ export function classify(status: number, code: string | null): NarrationError {
   if (status >= 500) return new NarrationError("transient", "provider_unavailable", "ElevenLabs is unavailable at the moment; narration is retried later");
   if (code === "unsupported_model") return new NarrationError("user-correctable", "unsupported_model", "ElevenLabs does not offer this model for this voice. Choose another model");
   if (code === "invalid_voice_settings") return new NarrationError("user-correctable", "invalid_voice_settings", "ElevenLabs refused the voice's direction. Change its rate or energy");
-  return new NarrationError("permanent", "request_refused", `ElevenLabs refused the narration request${code ? ` (${code})` : ""}`);
+  // The provider's code is shown only quoted and labelled as its code, as data, never as words of CreatorBrio's message (#348).
+  return new NarrationError("permanent", "request_refused", `ElevenLabs refused the narration request${code ? ` (ElevenLabs error code ${JSON.stringify(code)})` : ""}`);
 }
 
 /** A per-section seed, so the same text, voice and model ask for the same take. */
@@ -276,18 +303,26 @@ export class ElevenLabsEngine implements NarrationEngine {
     throw failure!;
   }
 
-  /** The plan is read once per usage and remembered; a failed read is not, so a later call tries again. */
+  /**
+   * The plan is read once per usage and remembered; a failed read is not, so
+   * a later call tries again. The read is shared by every caller waiting for
+   * it, so it runs under no caller's signal (bounded by the request timeout
+   * and the attempts): one caller's stop ends only that caller's wait, never
+   * the read another caller is waiting for (#348).
+   */
   async preflight(usage: UsageIntent, signal?: AbortSignal): Promise<{ plan: string | null }> {
-    const known = this.plans.get(usage);
-    if (known) return known;
-    const read = this.readPlan(usage, signal);
-    this.plans.set(usage, read);
-    read.catch(() => this.plans.delete(usage));
-    return read;
+    if (signal?.aborted) throw stopped();
+    let read = this.plans.get(usage);
+    if (!read) {
+      read = this.readPlan(usage);
+      this.plans.set(usage, read);
+      read.catch(() => this.plans.delete(usage));
+    }
+    return untilStopped(read, signal);
   }
 
-  private async readPlan(usage: UsageIntent, signal?: AbortSignal): Promise<{ plan: string | null }> {
-    const { body } = await this.send("/v1/user/subscription", { method: "GET" }, signal, { maxBytes: this.limits.planBytes });
+  private async readPlan(usage: UsageIntent): Promise<{ plan: string | null }> {
+    const { body } = await this.send("/v1/user/subscription", { method: "GET" }, undefined, { maxBytes: this.limits.planBytes });
     const answer = parseJson(body) as { tier?: unknown; status?: unknown } | null;
     const tier = typeof answer?.tier === "string" ? answer.tier : null;
     const status = typeof answer?.status === "string" ? answer.status : null;
@@ -309,13 +344,14 @@ export class ElevenLabsEngine implements NarrationEngine {
 
   async narrate(request: NarrationRequest): Promise<NarrationTake> {
     const model = request.model ?? ELEVENLABS_DEFAULT_MODEL;
-    const pronunciations = request.direction.pronunciations ?? {};
-    const spoken = spokenText(request.text, pronunciations);
+    // In NFC, so the timings the provider returns cover exactly what was sent (#348).
+    const { text, pronunciations } = normalizedText(request.text, request.direction.pronunciations);
+    const spoken = spokenText(text, pronunciations);
     if (spoken.words.length === 0) throw new NarrationError("permanent", "nothing_to_say", "the section has no words to narrate");
     // The plan is checked here, not left to the caller: nothing is synthesised, or recorded as made under a plan, before it is.
     const { plan } = await this.preflight(request.usage, request.signal);
-    const previous = spokenContext(request.previousText, pronunciations, "previous");
-    const next = spokenContext(request.nextText, pronunciations, "next");
+    const previous = spokenContext(request.previousText?.normalize("NFC") ?? null, pronunciations, "previous");
+    const next = spokenContext(request.nextText?.normalize("NFC") ?? null, pronunciations, "next");
     const rate = request.direction.rate;
     const speed = Math.min(ELEVENLABS_SPEED.max, Math.max(ELEVENLABS_SPEED.min, rate));
     const body = {
