@@ -7,7 +7,10 @@
  * a file boundary: the legacy Design Agent runs under local trust and can
  * still read `.env.local` (docs/architecture/design-agent.md, Profiles), so
  * use the contained profile when provider keys are set. Add a new provider's
- * variable here.
+ * variable here: this is a deny-list, so a name left off it reaches every
+ * model, and tests/narration-engine.test.ts fails when any source file reads or
+ * declares a setting named like a secret that is neither listed here nor
+ * explained there as not being a provider's.
  */
 export const PROVIDER_SECRET_ENV = ["BRAVE_SEARCH_API_KEY", "ELEVENLABS_API_KEY"] as const;
 

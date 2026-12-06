@@ -1,10 +1,11 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo, Socket } from "node:net";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { inspect } from "node:util";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 
 // The narration engine (#347): pronunciations as respellings with timings
@@ -986,6 +987,60 @@ describe("narration configuration", () => {
     expect(() => resolveVoice({ voice: null }, { engine: "elevenlabs", voiceId: "v" }, none)).toThrow(expect.objectContaining({ failure: "configuration", code: "engine_not_configured", message: expect.stringContaining("ELEVENLABS_API_KEY") }));
     expect(() => engineFor("local", {})).toThrow(expect.objectContaining({ failure: "configuration", code: "engine_unavailable" }));
     expect(engineFor("elevenlabs", { ELEVENLABS_API_KEY: KEY }).name).toBe("elevenlabs");
+  });
+});
+
+/**
+ * The settings a source file reads or declares that are named like a secret:
+ * `env.NAME` and `env["NAME"]` (so `process.env.NAME` too), and a quoted
+ * UPPER_SNAKE_CASE name, which is how the code declares the names it reads
+ * through a constant. A name is secret-like when KEY, TOKEN, SECRET, PASSWORD,
+ * PASSPHRASE or CREDENTIAL(S) is one of its words.
+ */
+function secretSettingNames(source: string): string[] {
+  const secretLike = /(?:^|_)(?:KEY|TOKEN|SECRET|PASSWORD|PASSPHRASE|CREDENTIALS?)(?:_|$)/;
+  const names = new Set<string>();
+  for (const match of source.matchAll(/\benv\.([A-Z][A-Z0-9_]*)\b|\benv\[\s*["'`]([A-Z][A-Z0-9_]*)["'`]\s*\]|["'`]([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)["'`]/g)) {
+    const name = match[1] ?? match[2] ?? match[3];
+    if (secretLike.test(name)) names.add(name);
+  }
+  return [...names];
+}
+
+/** Secret-like settings the code uses that are deliberately not on the provider list, each with why. */
+const NOT_PROVIDER_SECRETS: Readonly<Record<string, string>> = {
+  CLAUDE_CODE_OAUTH_TOKEN: "the contained Design Agent's own sign-in, put in that one run's environment on purpose (src/lib/design-agent-profile.ts), never a provider's key",
+  CREATORBRIO_DESIGN_AGENT_TOKEN_FILE: "the path of the file that holds the Design Agent's own sign-in token (src/lib/agent-sign-in.ts): a path, not a secret, and the token is not a provider's key",
+};
+
+/** The secret-like settings in `sources` that are neither listed as provider secrets nor explained as not being one. */
+function unlistedSecretSettings(sources: string[]): string[] {
+  const known = new Set<string>([...PROVIDER_SECRET_ENV, ...Object.keys(NOT_PROVIDER_SECRETS)]);
+  return [...new Set(sources.flatMap(secretSettingNames))].filter((name) => !known.has(name)).sort();
+}
+
+describe("the provider secret list", () => {
+  it("recognises the ways code names a setting, and nothing that is not secret-like", () => {
+    expect(secretSettingNames("const key = process.env.OPENAI_API_KEY;")).toEqual(["OPENAI_API_KEY"]);
+    expect(secretSettingNames('env["STRIPE_SECRET"] ?? env[ \'GH_TOKEN\' ]')).toEqual(["STRIPE_SECRET", "GH_TOKEN"]);
+    expect(secretSettingNames('export const KEY_ENV = "REPLICATE_API_TOKEN";')).toEqual(["REPLICATE_API_TOKEN"]);
+    expect(secretSettingNames("process.env.PATH; env.HOME; \"CREATORBRIO_AGENT_GRANT\"; \"MONKEY_BUSINESS\"; \"max_key\"; env.TOKENIZER_URL")).toEqual([]);
+  });
+
+  it("fails for a provider key the list does not hold, and passes for one it does", () => {
+    expect(unlistedSecretSettings(["const a = process.env.NEW_PROVIDER_API_KEY;", 'x("ELEVENLABS_API_KEY")'])).toEqual(["NEW_PROVIDER_API_KEY"]);
+    expect(unlistedSecretSettings(['x("ELEVENLABS_API_KEY"); y("BRAVE_SEARCH_API_KEY"); z("CLAUDE_CODE_OAUTH_TOKEN")'])).toEqual([]);
+  });
+
+  it("holds every secret setting the server's code reads or declares, so a new provider's key is never forgotten", async () => {
+    const root = fileURLToPath(new URL("../src/", import.meta.url));
+    const files = (await readdir(root, { recursive: true })).filter((file) => /\.tsx?$/.test(file));
+    expect(files.length).toBeGreaterThan(100);
+    const sources = await Promise.all(files.map((file) => readFile(path.join(root, file), "utf8")));
+    expect(unlistedSecretSettings(sources), "add each to PROVIDER_SECRET_ENV in src/lib/provider-secrets.ts, or explain it in NOT_PROVIDER_SECRETS").toEqual([]);
+    // The scan is not vacuous: it finds every listed key where the code reads it, and every explained name is still used, so a stale explanation is removed.
+    const found = new Set(sources.flatMap(secretSettingNames));
+    for (const name of [...PROVIDER_SECRET_ENV, ...Object.keys(NOT_PROVIDER_SECRETS)]) expect(found.has(name), name).toBe(true);
   });
 });
 
