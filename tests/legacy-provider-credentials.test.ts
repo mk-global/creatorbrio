@@ -44,7 +44,7 @@ const RUN = "1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9";
 const KEY = "sk_synthetic_elevenlabs_0123456789abcdef";
 const OTHER_KEY = "synthetic-brave-key-fedcba9876543210";
 
-/** Records that it ran, then plays its scenario: a finished reply, or a reply that never ends. */
+/** Records that it ran, then plays its scenario: a finished reply, a reply that never ends, or one that never ends and ignores SIGTERM. */
 const FAKE_CLAUDE = `#!/usr/bin/env node
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -58,7 +58,12 @@ const session = resumeAt === -1 ? "${SESSION}" : process.argv[resumeAt + 1];
 out({ type: "system", subtype: "init", session_id: session });
 out({ type: "assistant", message: { type: "message", content: [{ type: "text", text: "Designing slide 1" }] } });
 if (scenario === "hang") setInterval(() => {}, 1000);
-else {
+else if (scenario === "ignores-term") {
+  process.on("SIGTERM", () => {});
+  // Said once the signal is ignored, so a test never stops the CLI before that.
+  writeFileSync(path.join(dir, "ignoring-term"), "1");
+  setInterval(() => {}, 1000);
+} else {
   out({ type: "result", subtype: "success", is_error: false, session_id: session, result: "Done." });
   process.exit(0);
 }
@@ -115,7 +120,7 @@ afterEach(async () => {
   await rm(workdir, { recursive: true, force: true });
 });
 
-const play = (scenario: "success" | "hang") => writeFile(path.join(fakeDir, "scenario"), scenario);
+const play = (scenario: "success" | "hang" | "ignores-term") => writeFile(path.join(fakeDir, "scenario"), scenario);
 
 function postChat(body: Record<string, unknown>) {
   return chat(
@@ -431,6 +436,30 @@ describe("a legacy design run already going when a provider key appears (#347)",
       expect(raw).not.toContain(secret);
       expect(everythingLogged()).not.toContain(secret);
     }
+  });
+
+  it("is ended by the kill that follows the grace period when the CLI ignores the stop's SIGTERM", { timeout: 20_000 }, async () => {
+    await play("ignores-term");
+    const carousel = await createCarousel("Stubborn", "4:5");
+    const res = await postChat({ carouselId: carousel.id });
+    await waitFor(() => existsSync(path.join(fakeDir, "ignoring-term")));
+    const pid = Number(await readFile(path.join(fakeDir, "pid"), "utf8"));
+    await writeEnvFile(".env", `ELEVENLABS_API_KEY=${KEY}\n`);
+    await waitFor(() => vi.mocked(console.warn).mock.calls.some((call) => call[0] === "[chat] design agent stopped: a provider key is now configured"));
+    const stopped = Date.now();
+    // The stop's SIGTERM is ignored, so the CLI is still running a moment after it was sent.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(() => process.kill(pid, 0)).not.toThrow();
+    expect(isGenerating(carousel.id)).toBe(true);
+
+    // Without the kill that follows the grace period the stream would never end.
+    const { events } = await readEvents(res);
+    expect(Date.now() - stopped).toBeGreaterThanOrEqual(4000);
+    expect(events.find((e) => e.type === "error")).toMatchObject({ code: "legacy_with_provider_credentials" });
+    expect(events.at(-1)).toMatchObject({ type: "done" });
+    expect(() => process.kill(pid, 0)).toThrow();
+    expect(isGenerating(carousel.id)).toBe(false);
+    expect(console.info).toHaveBeenCalledWith("[chat] run finished", expect.objectContaining({ carouselId: carousel.id, outcome: "stopped", errorCode: "legacy_with_provider_credentials" }));
   });
 
   it("is left running while no key appears, and a key added after it ended stops nothing", async () => {
