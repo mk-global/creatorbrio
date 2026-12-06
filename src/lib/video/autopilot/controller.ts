@@ -51,6 +51,13 @@ const MAX_RETRIES = 3;
 
 /** States in which a forward edit schedules a pass. */
 const LISTENING = new Set<RunRecord["state"]>(["idle", "waiting", "paused_for_history", "running"]);
+/**
+ * What may run a pass on a run that is not listening (failed or out of
+ * budget): only the person's Start and Resume. A pass an edit, a cap change or
+ * a follow-up asked for never does (#348), so a take whose outcome is unknown
+ * is never sent again unasked.
+ */
+const REVIVES = new Set(["start", "resume"]);
 
 export interface BrandFacts {
   name: string;
@@ -116,7 +123,7 @@ interface Entry {
   abort: AbortController | null;
   /** What asked for the pending timer; the pass is labelled with it. */
   trigger: string;
-  /** What asked for the pass that follows the running one; anything but an edit outranks an edit. */
+  /** What asked for the pass that follows the running one; Resume outranks the rest, which outrank an edit. */
   followUp: string | null;
   /** Stops in progress: until each has written `stopped`, nothing schedules a pass. */
   stopping: number;
@@ -337,8 +344,9 @@ export class AutopilotController {
    * or waiting narrates at once (with no cap it made the silent version, the
    * person's choice until now); a pass running now reads the cap from disk
    * before each take and is followed by one more pass, so a cap set while it
-   * ran is acted on; one stopped at the cap, or for any other reason, goes on
-   * when the person presses Resume, as for the dollar cap.
+   * ran is acted on unless that pass failed or stopped at a cap; such a run,
+   * like one stopped for any reason, goes on only when the person presses
+   * Resume, as for the dollar cap.
    */
   async setNarrationBudget(productionId: string, characters: number): Promise<ControlResult> {
     if (!validNarrationCap(characters)) return { ok: false, code: "invalid_budget", message: NARRATION_CAP_RULE };
@@ -387,14 +395,18 @@ export class AutopilotController {
     const e = this.entry(productionId);
     if (e.stopping > 0) return;
     if (e.running) {
-      if (e.followUp === null || e.followUp === "edit") e.followUp = trigger;
+      if (e.followUp === null || e.followUp === "edit" || REVIVES.has(trigger)) e.followUp = trigger;
       e.dirty = true;
       return;
     }
     const now = Date.now();
     e.deadline ??= now + (this.#tuning.maxWaitMs ?? NOTIFY_MAX_WAIT_MS);
     const plan = planTimer(e.timer && e.fireAt !== null ? { fireAt: e.fireAt, urgent: e.urgent } : null, now, delayMs, e.deadline);
-    if (plan === "keep") return;
+    if (plan === "keep") {
+      // A Resume relabels the pass already due, so that pass may run the run again.
+      if (REVIVES.has(trigger)) e.trigger = trigger;
+      return;
+    }
     if (e.timer) clearTimeout(e.timer);
     e.trigger = trigger;
     e.fireAt = plan.fireAt;
@@ -438,9 +450,9 @@ export class AutopilotController {
       for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
         const onDisk = await ledger.readRun();
         if (!onDisk || signal.aborted) return;
-        // Stop is checked inside the record's own update, so a Stop written in between is never overwritten.
-        const run = await ledger.updateRun((r) => (r!.state === "stopped" ? r! : { ...r!, state: "running", reason: null }));
-        if (run.state === "stopped") return;
+        // Stop is checked inside the record's own update, so a Stop written in between is never overwritten; a failed or budget-stopped run waits for Resume.
+        const run = await ledger.updateRun((r) => (r!.state === "stopped" || (!REVIVES.has(trigger) && !LISTENING.has(r!.state)) ? r! : { ...r!, state: "running", reason: null }));
+        if (run.state !== "running") return;
         const routes = await this.routes();
         if (!routes.ok) {
           await ledger.updateRun((r) => ({ ...r!, state: "failed", reason: `the model configuration is not valid: ${routes.message}`, updatedAt: this.now() }));

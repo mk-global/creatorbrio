@@ -39,6 +39,7 @@ import { Ledger } from "@/lib/video/autopilot/ledger";
 import { productionSlice } from "@/lib/video/autopilot/fingerprint";
 import { RenderJobs } from "@/lib/video/render/jobs";
 import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
+import { NarrationError, type NarrationRequest, type NarrationTake } from "@/lib/video/narration/types";
 import { FFMPEG_MISSING } from "./helpers/media-fixtures";
 import { chromiumPath } from "./helpers/native-pdf";
 import type { Production } from "@/types/production";
@@ -753,6 +754,41 @@ describe("the narration budget through the controller (#348)", () => {
     expect(narrated(status).every((o) => o === "ran")).toBe(true);
     expect(status.run.state).toBe("idle");
   });
+
+  // Before the fix, the pass that followed turned the failed run back into a running one and sent the take again, unasked.
+  for (const trigger of ["cap", "edit"] as const) {
+    it(`never sends a take whose outcome is unknown again on the pass a ${trigger} asked for, only on Resume`, { timeout: 120_000 }, async () => {
+      let reached!: () => void;
+      const out = new Promise<void>((r) => (reached = r));
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      const engine = new (class extends StandInNarrationEngine {
+        override async narrate(request: NarrationRequest): Promise<NarrationTake> {
+          if (this.requests.length > 0) return super.narrate(request);
+          this.requests.push(request);
+          reached();
+          await gate;
+          throw new NarrationError("transient", "no_answer", "ElevenLabs did not answer this narration in time", 0, { possiblyCharged: true });
+        }
+      })({ plan: "creator" });
+      const c = controller({ retrieve: narratedPage, brand: voiced, narration: narrating(engine) });
+      await c.start(ID, 5, { pipeline: "narrated", narrationCapCharacters: 100_000 });
+      await out;
+      if (trigger === "cap") expect((await c.setNarrationBudget(ID, 200_000)).ok).toBe(true);
+      else c.notify(ID);
+      await new Promise((r) => setTimeout(r, 50));
+      release();
+      const failed = await settled(c);
+      expect(engine.requests).toHaveLength(1);
+      expect(failed.run).toMatchObject({ state: "failed", reason: expect.stringContaining("may have been charged") });
+      expect(failed.run.budget.narrationCapCharacters).toBe(trigger === "cap" ? 200_000 : 100_000);
+
+      expect((await c.resume(ID)).ok).toBe(true);
+      const resumed = await settled(c);
+      expect(engine.requests.filter((r) => r.text === engine.requests[0].text)).toHaveLength(2);
+      expect(resumed.run.state).toBe("idle");
+    });
+  }
 });
 
 describe("decisions after a restore", () => {
