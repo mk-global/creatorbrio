@@ -165,7 +165,7 @@ Each body may carry only the fields listed for its endpoint.
 |---|---|---|---|
 | `GET /api/video/productions` | human | — | 200 `{ productions }`: summaries; damaged productions are listed with their status |
 | `POST /api/video/productions` | human | `{ production }`: a whole document, admitted, and without any record only automatic production writes (a claim's verdict, an automatic advance) | 201 `{ productionId, revision, generation }` |
-| `GET /api/video/productions/:id` | human, or the agent of this production's run | — | 200: the document, the history as revisions, labels, the run, `recoveryRequired` and `heldLineIds`, the script lines the document holds from narration now by the compiler's rule (`heldLineIds` in `src/lib/video/production/claims.ts`, #356) |
+| `GET /api/video/productions/:id` | human, or the agent of this production's run | none | 200: the document, the history as revisions, labels, the run, `recoveryRequired`, `heldLineIds`, the script lines the document holds from narration now by the compiler's rule (#356), and `heldLines`, the same lines each with the claims that hold it and why (`heldLines` in `src/lib/video/production/claims.ts`, #357; see [Held lines](#held-lines-and-caption-words)) |
 | `POST /api/video/productions/:id/changes` | human, agent | `{ baseRevision, summary, ops, scope? }` | 200 `{ changeSetId, fromRevision, revision, generation }` |
 | `POST /api/video/productions/:id/undo`, `…/redo` | human | `{ expectedGeneration }` | 200 |
 | `POST /api/video/productions/:id/labels` | human | `{ name, expectedGeneration? }` | 200; names starting with `auto-` are kept for automatic production and refused with `reserved_label` |
@@ -272,6 +272,17 @@ A voice may name its `engine` (`elevenlabs` or `local`) and a `model` (letters, 
 Both are absent on a voice set before narration existed, which the installation's narration engine then speaks (#347).
 
 ## Held lines and caption words
+
+**Held lines (#357).**
+A script line is held from narration while it cites a claim that may not be narrated now, and the compiler leaves it out of every caption, preview, render and export ([video-autopilot.md](video-autopilot.md#script)).
+`heldLines` in the production view lists each held line in script order as `{ lineId, claims: [{ claimId, reason }] }`, naming only the claims it cites that hold it, in the order it cites them.
+`reason` is `not_assessed` when no verdict describes the claim as it is now (none was recorded, or the one recorded is about other content), and `not_supported` when the current verdict is `partial`, `unsupported` or `contradicted`.
+Only automatic production records verdicts, so in a production made by hand, or built through this API, nothing assesses a claim, and a held line is released in one of two ways:
+
+- an `editScriptLine` whose `claimIds` leaves the holding claims out, which is what the Studio's Outline sends (`claimIds: []`) when the person rewrites the line, so the line is their own words;
+- the person marking each holding claim their own assertion with `upsertClaim` (`status: "user-asserted"` and no evidence), which only a person may do.
+
+In a production with an automatic run, the run also assesses a `not_assessed` claim (a claim corrected with `upsertClaim` is assessed again) and revises a held line it wrote itself ([video-autopilot.md](video-autopilot.md#script)).
 
 **Caption words (#357).**
 `keepCaptionWords` (`{ op, clipId }`) makes a captions clip the sender's with the words it holds, and changes nothing else.
