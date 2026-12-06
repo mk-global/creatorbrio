@@ -11,7 +11,7 @@
  * any model's environment.
  */
 import { createHash } from "node:crypto";
-import type { UsageIntent } from "@/types/production";
+import type { NarrationDirection, UsageIntent } from "@/types/production";
 import { NarrationError, type NarrationEngine, type NarrationRequest, type NarrationTake } from "./types";
 import { readWav } from "./wav";
 import { normalizedText, spokenContext, spokenText, wordTimings } from "./words";
@@ -79,7 +79,32 @@ export interface ElevenLabsDeps {
   limits?: Partial<ElevenLabsLimits>;
 }
 
-const stopped = () => new NarrationError("cancelled", "cancelled", "the narration was stopped");
+/** A stop; `possiblyCharged` when it came while a narration request was out with no answer yet. */
+const stopped = (possiblyCharged = false) => new NarrationError("cancelled", "cancelled", "the narration was stopped", 0, { possiblyCharged });
+
+/** A narration request that may have reached ElevenLabs and has no answer: whether it was made and charged is unknown (#348). */
+const noAnswer = (requestId: string | null) =>
+  new NarrationError("transient", "no_answer", "ElevenLabs did not answer this narration in time, so CreatorBrio cannot tell whether it was made and charged; it is not asked for again automatically", 0, { possiblyCharged: true, requestId });
+
+/** A gateway's answer: the provider behind it may still have made the narration. */
+const GATEWAY_STATUSES: ReadonlySet<number> = new Set([502, 504]);
+
+/** The errors of a connection that was never made, so nothing was sent: refused, no such host or route, a connect timeout. */
+const NEVER_CONNECTED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "EADDRNOTAVAIL", "UND_ERR_CONNECT_TIMEOUT"]);
+
+function neverConnected(error: unknown): boolean {
+  const cause = (error as { cause?: { code?: unknown; errors?: unknown } } | null)?.cause;
+  if (!cause) return false;
+  if (typeof cause.code === "string") return NEVER_CONNECTED.has(cause.code);
+  // Several addresses tried in turn (happy eyeballs): never connected only when none was.
+  return Array.isArray(cause.errors) && cause.errors.length > 0 && cause.errors.every((e) => NEVER_CONNECTED.has((e as { code?: string })?.code ?? ""));
+}
+
+/** The provider's id for a request, when its answer names a plain one. */
+function requestIdOf(response: Response): string | null {
+  const id = response.headers.get("request-id");
+  return id && /^[A-Za-z0-9_-]{1,100}$/.test(id) ? id : null;
+}
 
 function parseJson(body: string): unknown {
   try {
@@ -200,6 +225,15 @@ export function classify(status: number, code: string | null): NarrationError {
   return new NarrationError("permanent", "request_refused", `ElevenLabs refused the narration request${code ? ` (ElevenLabs error code ${JSON.stringify(code)})` : ""}`);
 }
 
+/**
+ * The voice settings a direction is sent as (#348): the rate as `speed`,
+ * clamped to the range ElevenLabs documents, and the energy as `stability`
+ * (absent is neutral). Pitch shift, pauses and emphasis are not sent.
+ */
+export function elevenLabsDelivery(direction: NarrationDirection): { speed: number; stability: number } {
+  return { speed: Math.min(ELEVENLABS_SPEED.max, Math.max(ELEVENLABS_SPEED.min, direction.rate)), stability: STABILITY[direction.energy ?? "neutral"] };
+}
+
 /** A per-section seed, so the same text, voice and model ask for the same take. */
 export function seedFor(text: string, voiceId: string, model: string): number {
   return createHash("sha256").update(JSON.stringify([text, voiceId, model])).digest().readUInt32BE(0);
@@ -248,17 +282,27 @@ export class ElevenLabsEngine implements NarrationEngine {
 
   /**
    * One request and its whole answer, retried with backoff only while the
-   * failure is transient. The body is read inside the same guard as the
-   * request: a stop while it downloads is a stop, and a stall or a broken
-   * connection there is as transient as one before the answer started.
+   * failure is transient and, for a billed request (a narration), only while
+   * it is known that nothing was made (#348):
    *
-   * A billed request (a narration) is different once it has a success answer:
-   * the provider produced the audio and charged for it, so a body that then
-   * breaks, stalls, is too large or cannot be used is never asked for again by
-   * the engine. `billed.answered` hears of that answer at once, before its
-   * body is read, so what was charged is known whatever happens to the body.
-   * Whatever is read is bounded in bytes: `maxBytes` for a success answer,
-   * a small fixed limit for an error answer, which is classified by its status
+   * - An error answer (a status other than 2xx) says the provider made
+   *   nothing, so it charged nothing; 429 and 5xx are retried. A 502 or 504
+   *   is a gateway's answer, behind which the provider may still have made
+   *   the take, so for a billed request it is an unknown outcome.
+   * - No answer at all: a connection that could not be made (refused, no
+   *   such host, no route, a connect timeout) sent nothing and is retried.
+   *   Anything else (a timeout or a stop while the request was out, a
+   *   connection lost) may have reached the provider: a billed request is
+   *   then never sent again, and its failure is `possiblyCharged`, so the
+   *   caller keeps what it reserved. A plan read is not billed and is retried.
+   * - A success answer to a billed request was made and charged: a stop no
+   *   longer ends its download, which the timeout alone bounds, so the take
+   *   paid for is kept; a body that then breaks, stalls, is too large or
+   *   cannot be used is never asked for again. `billed.answered` hears of the
+   *   answer at once, before its body is read, so what was charged is known.
+   *
+   * Whatever is read is bounded in bytes: `maxBytes` for a success answer, a
+   * small fixed limit for an error answer, which is classified by its status
    * alone when it exceeds it.
    */
   private async send(
@@ -267,37 +311,52 @@ export class ElevenLabsEngine implements NarrationEngine {
     signal: AbortSignal | undefined,
     options: { maxBytes: number; billed?: { answered: (response: Response) => void } }
   ): Promise<{ response: Response; body: string }> {
+    const billed = options.billed !== undefined;
     let failure: NarrationError | null = null;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       if (signal?.aborted) throw stopped();
       let answered: { response: Response; body: string } | null = null;
       let reached: Response | null = null;
+      // One controller per attempt: the timeout always ends it, a stop only until a billed request is answered.
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+      const onStop = () => controller.abort();
+      signal?.addEventListener("abort", onStop, { once: true });
       try {
-        const timeout = AbortSignal.timeout(this.timeoutMs);
         const response = await this.fetch(`${API}${pathname}`, {
           ...init,
           headers: { ...(init.headers as Record<string, string>), "xi-api-key": this.#key },
-          signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+          signal: controller.signal,
           redirect: "error",
         });
         reached = response;
-        if (response.ok) options.billed?.answered(response);
+        if (response.ok && billed) {
+          options.billed!.answered(response);
+          signal?.removeEventListener("abort", onStop);
+        }
         const body = await readBounded(response, response.ok ? options.maxBytes : this.limits.errorBytes);
-        if (body === null && response.ok) throw new NarrationError("permanent", "answer_too_large", "ElevenLabs' answer is larger than CreatorBrio accepts");
+        if (body === null && response.ok) throw new NarrationError("permanent", "answer_too_large", "ElevenLabs' answer is larger than CreatorBrio accepts", 0, { requestId: requestIdOf(response) });
         answered = { response, body: body ?? "" };
       } catch (error) {
-        if (signal?.aborted) throw stopped();
         if (error instanceof NarrationError) throw error;
+        const paid = billed && reached?.ok === true;
+        if (signal?.aborted && !paid) throw billed && !reached ? stopped(true) : stopped();
         failure = reached
-          ? new NarrationError("transient", "interrupted", "The connection to ElevenLabs broke or timed out while it was answering; narration is retried later")
-          : new NarrationError("transient", "unreachable", "ElevenLabs could not be reached; narration is retried later");
+          ? new NarrationError("transient", "interrupted", "The connection to ElevenLabs broke or timed out while it was answering; narration is retried later", 0, { requestId: requestIdOf(reached) })
+          : billed && !neverConnected(error)
+            ? noAnswer(null)
+            : new NarrationError("transient", "unreachable", "ElevenLabs could not be reached; narration is retried later");
+      } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onStop);
       }
       if (answered) {
         if (answered.response.ok) return answered;
-        failure = classify(answered.response.status, errorCode(answered.body));
+        const requestId = requestIdOf(answered.response);
+        failure = billed && GATEWAY_STATUSES.has(answered.response.status) ? noAnswer(requestId) : classify(answered.response.status, errorCode(answered.body)).withRequestId(requestId);
       }
-      const chargedAnswer = options.billed !== undefined && reached?.ok === true;
-      if (failure!.failure !== "transient" || attempt === MAX_ATTEMPTS || chargedAnswer) throw failure;
+      const unknown = failure!.possiblyCharged || (billed && reached?.ok === true);
+      if (failure!.failure !== "transient" || attempt === MAX_ATTEMPTS || unknown) throw failure;
       await this.pause(1000 * 2 ** (attempt - 1), signal);
     }
     throw failure!;
@@ -353,11 +412,11 @@ export class ElevenLabsEngine implements NarrationEngine {
     const previous = spokenContext(request.previousText?.normalize("NFC") ?? null, pronunciations, "previous");
     const next = spokenContext(request.nextText?.normalize("NFC") ?? null, pronunciations, "next");
     const rate = request.direction.rate;
-    const speed = Math.min(ELEVENLABS_SPEED.max, Math.max(ELEVENLABS_SPEED.min, rate));
+    const { speed, stability } = elevenLabsDelivery(request.direction);
     const body = {
       text: spoken.text,
       model_id: model,
-      voice_settings: { stability: STABILITY[request.direction.energy ?? "neutral"], similarity_boost: 0.75, style: 0, use_speaker_boost: true, speed },
+      voice_settings: { stability, similarity_boost: 0.75, style: 0, use_speaker_boost: true, speed },
       ...(previous ? { previous_text: previous } : {}),
       ...(next ? { next_text: next } : {}),
       seed: seedFor(spoken.text, request.voiceId, model),
@@ -365,7 +424,13 @@ export class ElevenLabsEngine implements NarrationEngine {
     };
     // Every request that reaches a success answer is produced and charged, whatever becomes of its body or of what it says.
     let charged = 0;
-    const billed = { answered: (answered: Response) => void (charged += characterCost(answered, spoken.text)) };
+    let requestId: string | null = null;
+    const billed = {
+      answered: (answered: Response) => {
+        charged += characterCost(answered, spoken.text);
+        requestId = requestIdOf(answered);
+      },
+    };
     try {
       const { response, body: answer } = await this.send(
         `/v1/text-to-speech/${encodeURIComponent(request.voiceId)}/with-timestamps?output_format=${ELEVENLABS_OUTPUT_FORMAT}`,
@@ -382,7 +447,6 @@ export class ElevenLabsEngine implements NarrationEngine {
       const wav = Buffer.from(json.audio_base64, "base64");
       const facts = readWav(wav);
       const words = wordTimings(spoken, { characters: a.characters as string[], startsSeconds: a.character_start_times_seconds as number[], endsSeconds: a.character_end_times_seconds as number[] }, facts.durationMs);
-      const requestId = response.headers.get("request-id");
       const notApplied = [
         ...(request.direction.pitchShift ? ["pitch shift"] : []),
         ...(request.direction.pausesMs?.length ? ["pauses"] : []),
@@ -399,13 +463,13 @@ export class ElevenLabsEngine implements NarrationEngine {
           model,
           voiceId: request.voiceId,
           plan,
-          requestId: requestId && /^[A-Za-z0-9_-]{1,100}$/.test(requestId) ? requestId : null,
+          requestId: requestIdOf(response),
           characters: charged,
           notApplied,
         },
       };
     } catch (error) {
-      throw error instanceof NarrationError ? error.charged(charged) : error;
+      throw error instanceof NarrationError ? error.charged(charged).withRequestId(requestId) : error;
     }
   }
 }

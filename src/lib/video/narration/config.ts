@@ -13,12 +13,25 @@
  * server, never the key or the address.
  */
 import type { BrandNarration } from "@/types/brand";
-import type { NarrationEngineName, VoiceSettings } from "@/types/production";
-import { ElevenLabsEngine, ELEVENLABS_ADAPTER_VERSION, ELEVENLABS_DEFAULT_MODEL, ELEVENLABS_KEY_ENV, type ElevenLabsDeps } from "./elevenlabs";
+import type { NarrationDirection, NarrationEngineName, VoiceSettings } from "@/types/production";
+import { ElevenLabsEngine, ELEVENLABS_ADAPTER_VERSION, ELEVENLABS_DEFAULT_MODEL, ELEVENLABS_KEY_ENV, elevenLabsDelivery, type ElevenLabsDeps } from "./elevenlabs";
 import { NarrationError, type NarrationEngine } from "./types";
 
 /** Each engine's adapter version (#348), named in every narration fingerprint so a new adapter narrates again. */
 export const NARRATION_ENGINE_VERSIONS: Readonly<Record<NarrationEngineName, string>> = { elevenlabs: ELEVENLABS_ADAPTER_VERSION, local: "0" };
+
+/**
+ * The delivery an engine actually sends for a direction (#348), which a take's
+ * fingerprint names, so two directions that make the same request are the
+ * same take and nothing is bought again for a change the engine never sends.
+ * ElevenLabs sends the clamped rate and the energy as its voice settings, and
+ * the pronunciations in the text; never pitch shift, pauses or emphasis. An
+ * engine without a rule of its own (the local engine, #349) names it all.
+ */
+export function deliverySent(engine: NarrationEngineName, direction: NarrationDirection): Record<string, unknown> {
+  if (engine !== "elevenlabs") return { ...direction };
+  return { ...elevenLabsDelivery(direction), ...(direction.pronunciations && Object.keys(direction.pronunciations).length > 0 ? { pronunciations: direction.pronunciations } : {}) };
+}
 
 /**
  * The model an engine uses when a voice names none (#348). Automatic

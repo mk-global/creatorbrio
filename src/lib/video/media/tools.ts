@@ -13,11 +13,14 @@
  * `CREATORBRIO_WHISPER_CLI` when set (an absolute path), else the usual
  * install locations, else the absolute folders on `PATH`. Tools always run by
  * absolute path. whisper.cpp's `whisper-cli` checks narration (#348).
+ * A tool runs with the server's environment less the provider keys
+ * (`withoutProviderSecrets`).
  */
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type { Writable } from "node:stream";
 import crossSpawn from "cross-spawn";
+import { withoutProviderSecrets } from "@/lib/provider-secrets";
 
 export type Tool = "ffmpeg" | "ffprobe" | "whisper-cli";
 
@@ -153,7 +156,8 @@ export function runTool(tool: Tool, args: string[], options: RunOptions): Promis
   const maxStdout = options.maxStdout ?? 1024 * 1024;
   const tailLength = options.stderrTailBytes ?? 2000;
   return new Promise((resolve, reject) => {
-    const child = crossSpawn(executable, args, { stdio: [options.stdin ? "pipe" : "ignore", "pipe", "pipe"] });
+    // A tool never needs a provider's key, so none reaches it (#348).
+    const child = crossSpawn(executable, args, { stdio: [options.stdin ? "pipe" : "ignore", "pipe", "pipe"], env: withoutProviderSecrets(process.env) });
     const out: Buffer[] = [];
     let outBytes = 0;
     let errTail = "";

@@ -69,22 +69,40 @@ export type NarrationFailure = "user-correctable" | "transient" | "configuration
  * narration text. `charactersCharged` is what the provider charged before the
  * failure, so a caller can meter it: a request that reached a success answer
  * was produced and billed whether or not its body arrived or could be used,
- * and a failure before any answer charged nothing (0).
+ * and an error answer charged nothing (0).
+ *
+ * `possiblyCharged` (#348) is a billed request that may have reached the
+ * provider and has no answer (a stop or a timeout while it was out, or a
+ * connection lost after it may have been sent): whether it was made and
+ * charged is unknown, so a caller keeps what it reserved for it and the
+ * engine never sends it again. `requestId` is the provider's id of the
+ * request that failed, when its answer named one, for diagnosis only.
  */
 export class NarrationError extends Error {
+  readonly possiblyCharged: boolean;
+  readonly requestId: string | null;
+
   constructor(
     readonly failure: NarrationFailure,
     readonly code: string,
     message: string,
-    readonly charactersCharged = 0
+    readonly charactersCharged = 0,
+    extra: { possiblyCharged?: boolean; requestId?: string | null } = {}
   ) {
     super(message);
     this.name = "NarrationError";
+    this.possiblyCharged = extra.possiblyCharged ?? false;
+    this.requestId = extra.requestId ?? null;
   }
 
   /** The same failure, reporting what was charged before it. */
   charged(characters: number): NarrationError {
-    return characters === this.charactersCharged ? this : new NarrationError(this.failure, this.code, this.message, characters);
+    return characters === this.charactersCharged ? this : new NarrationError(this.failure, this.code, this.message, characters, this);
+  }
+
+  /** The same failure, naming the provider's request id when it names none yet. */
+  withRequestId(requestId: string | null): NarrationError {
+    return requestId === null || this.requestId !== null ? this : new NarrationError(this.failure, this.code, this.message, this.charactersCharged, { possiblyCharged: this.possiblyCharged, requestId });
   }
 }
 
