@@ -164,7 +164,7 @@ Each body may carry only the fields listed for its endpoint.
 |---|---|---|---|
 | `GET /api/video/productions` | human | — | 200 `{ productions }`: summaries; damaged productions are listed with their status |
 | `POST /api/video/productions` | human | `{ production }`: a whole document, admitted, and without any record only automatic production writes (a claim's verdict, an automatic advance) | 201 `{ productionId, revision, generation }` |
-| `GET /api/video/productions/:id` | human, or the agent of this production's run | — | 200: the document, the history as revisions, labels, the run and `recoveryRequired` |
+| `GET /api/video/productions/:id` | human, or the agent of this production's run | — | 200: the document, the history as revisions, labels, the run, `recoveryRequired` and `heldLineIds`, the script lines the document holds from narration now by the compiler's rule (`heldLineIds` in `src/lib/video/production/claims.ts`, #356) |
 | `POST /api/video/productions/:id/changes` | human, agent | `{ baseRevision, summary, ops, scope? }` | 200 `{ changeSetId, fromRevision, revision, generation }` |
 | `POST /api/video/productions/:id/undo`, `…/redo` | human | `{ expectedGeneration }` | 200 |
 | `POST /api/video/productions/:id/labels` | human | `{ name, expectedGeneration? }` | 200; names starting with `auto-` are kept for automatic production and refused with `reserved_label` |

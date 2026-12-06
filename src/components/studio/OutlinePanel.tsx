@@ -12,16 +12,18 @@
  * line's claim links, so it is no longer held from narration or checked
  * against research claims, and a claim that changes later does not touch it.
  * This is how a held line is released from the Studio; a note says so. A line
- * the latest pass held from narration (`held`, the ids its finding names) is
- * marked beside its field, in words and in the field's border, and the field
- * is described by the mark; one the person has already rewritten (it cites
- * nothing now) is not, whatever the last pass saw. The mark says what
- * rewriting does to the scene's caption, by the same rule the compiler uses
- * (`sceneCaptionSource`): an automatic caption follows the script, so it shows
- * the rewritten line while the scene is as the pass made it, and may not once
- * the scene was edited by hand, until the person undoes that edit or edits the
- * caption in the Inspector; a caption a person or an agent wrote or edited in
- * the Inspector is left as it is, and the Inspector is where it is edited.
+ * held from narration (one the production's view names in `heldLineIds`, which
+ * the server decides from this document by the compiler's rule, so whatever
+ * state a run is in and whatever its latest pass reported, #356) is marked
+ * beside its field, in words and in the field's border, and the field is
+ * described by the mark; a rewritten line cites nothing, so it is never held.
+ * The mark says what rewriting does to the scene's caption, by the same rule
+ * the compiler uses (`sceneCaptionSource`): an automatic caption follows the
+ * script, so it shows the rewritten line while the scene is as the pass made
+ * it, and may not once the scene was edited by hand, until the person undoes
+ * that edit or edits the caption in the Inspector; a caption a person or an
+ * agent wrote or edited in the Inspector is left as it is, and the Inspector
+ * is where it is edited.
  */
 import { useRef, useState } from "react";
 
@@ -97,9 +99,10 @@ function Field({ label, value, max, disabled, describedBy, held, onCommit }: { l
   );
 }
 
-export function OutlinePanel({ held = [] }: { held?: readonly string[] }) {
+export function OutlinePanel() {
   const { session, state } = useWorkspace();
   const production = state.view.production;
+  const held = new Set(state.view.heldLineIds);
   const scenes = production.storyboard?.scenes ?? [];
   if (scenes.length === 0) return <p className="text-xs text-muted-foreground">The outline appears here once it is written.</p>;
   // A narrated script (it has chapters) has spoken lines of up to 300 characters; a one-cue caption is shorter.
@@ -116,7 +119,7 @@ export function OutlinePanel({ held = [] }: { held?: readonly string[] }) {
       <ol className="mt-1.5 space-y-2">
         {scenes.map((scene, i) => {
           const lines = sceneLines(production, scene);
-          const anyHeld = lines.some((line) => line.claimIds.length > 0 && held.includes(line.id));
+          const anyHeld = lines.some((line) => held.has(line.id));
           const caption = anyHeld ? sceneCaptionSource(production, scene, isCaptionsClip) : "none";
           // The engine records whether the scene's clips are still what the pass made (`diverged`), from their content.
           const source = caption === "script" && scene.realization?.diverged !== false ? "edited" : caption;
@@ -132,7 +135,7 @@ export function OutlinePanel({ held = [] }: { held?: readonly string[] }) {
                 onCommit={(title) => session.apply(`Title of scene ${i + 1}`, [{ op: "editScene", sceneId: scene.id, patch: { title } }])}
               />
               {lines.map((line, k) => {
-                const isHeld = line.claimIds.length > 0 && held.includes(line.id);
+                const isHeld = held.has(line.id);
                 const heldId = `outline-held-${line.id}`;
                 const describedBy = [cites && line.claimIds.length > 0 ? NOTE_ID : null, isHeld ? heldId : null].filter(Boolean).join(" ");
                 return (

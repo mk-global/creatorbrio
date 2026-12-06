@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Finding, ReportStep } from "@/lib/video/autopilot/types";
-import { autopilotStatus, heldLineIds, panelView, passToReload, reasonSentence, reportHeadline, stageLabel, stepName } from "@/lib/video/studio/autopilot-status";
+import { autopilotStatus, panelView, passToReload, reasonSentence, reportHeadline, stageLabel, stepName } from "@/lib/video/studio/autopilot-status";
 import type { AutopilotRunView } from "@/lib/video/studio/types";
 
 function report(steps: Partial<ReportStep>[], findings: Partial<Finding>[] = []): NonNullable<AutopilotRunView["report"]> {
@@ -156,16 +156,6 @@ describe("the latest pass's headline, beside findings that name no line", () => 
   it("does not count a note, which is not a decision, or a material finding of another kind", () => {
     expect(reportHeadline(report([reused], [{ ...wholeChapter, code: "editorial_note", severity: "info" }]))).toBe("Pass 3: nothing needed doing");
     expect(reportHeadline(report([reused], [{ code: "no_narratable_claims", severity: "info", message: "the script states no facts" }]))).toBe("Pass 3: nothing needed doing");
-  });
-});
-
-describe("the lines the latest pass held", () => {
-  it("are the ones the held-from-narration finding names, and none from another finding or no report (#345)", () => {
-    const held: Partial<Finding> = { code: "lines_held_from_narration", severity: "material", lineIds: ["line-1", "line-3"], message: "2 lines cite a claim not assessed as supported" };
-    const changed: Partial<Finding> = { code: "claim_changed_under_edited_line", severity: "material", lineIds: ["line-2"], message: "a claim changed" };
-    expect(heldLineIds(report([reused], [changed, held]))).toEqual(["line-1", "line-3"]);
-    expect(heldLineIds(report([reused], [changed]))).toEqual([]);
-    expect(heldLineIds(null)).toEqual([]);
   });
 });
 

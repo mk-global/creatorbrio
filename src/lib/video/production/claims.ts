@@ -69,3 +69,14 @@ export function narratableClaimIds(doc: Pick<Production, "research">): Set<strin
 export function lineNarratable(doc: Pick<Production, "research">, claimIds: readonly string[], ok: ReadonlySet<string> = narratableClaimIds(doc)): boolean {
   return claimIds.every((id) => ok.has(id));
 }
+
+/**
+ * The script lines held from narration now, by id in script order (#356):
+ * those `lineNarratable` refuses, which the compiler leaves out of every
+ * caption, preview, render and export. Decided from the document alone, so the
+ * Studio's Outline marks exactly these whatever state a run is in.
+ */
+export function heldLineIds(doc: Pick<Production, "research" | "script">): string[] {
+  const ok = narratableClaimIds(doc);
+  return (doc.script?.sections ?? []).flatMap((s) => s.lines).filter((l) => !lineNarratable(doc, l.claimIds, ok)).map((l) => l.id);
+}

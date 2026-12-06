@@ -218,7 +218,7 @@ What changes afterwards is handled line by line:
   If automatic production wrote the line it is revised as above.
   One it may not revise stays held from narration, with a material finding, so the run shows it as needing the person's decision until the claim is assessed as supported again or the line no longer cites it.
   Only automatic production records a claim's verdict (a person's or an agent's `setClaimVerification` is refused), so in a production built by hand, or by an agent through the API, a line citing a claim stays held until automatic production verifies the claim or the person marks it their own assertion.
-  The finding quotes the first five held lines, in about 80 characters each, says how many more there are, and names every held line by id, which is how the Outline marks them.
+  The finding quotes the first five held lines, in about 80 characters each, says how many more there are, and names every held line by id.
   A held line stays in the script, is never narrated, and is left out of its scene's captions, previews, renders and exports; a scene whose every line is held keeps its title card and has no caption clip.
   The compiler enforces that, as the next paragraph says, so it holds whatever state the run is in.
   A scene the person decided is never realized again, but an automatic caption in it still follows the script when the scene is exactly as the pass made it (the next paragraph), so a held line is out of it and a rewritten line is in it.
@@ -228,7 +228,8 @@ What changes afterwards is handled line by line:
   The Studio cannot edit claims.
   When a person rewrites a line in the Outline the edit also clears the line's claim links, so it is their own words: it is no longer held, revised or reported, and the scene's caption shows it if automatic production made that caption, as the next paragraph says.
   The Outline says so beside the lines, and a rewrite made only to fix a typo drops the links too.
-  The Outline also marks each line the latest pass held, in words and in its field's border, and the field is described by the mark; a line the person has already rewritten is not marked.
+  The Outline also marks each held line, in words and in its field's border, and the field is described by the mark; a line the person has already rewritten is not marked.
+  The marks come from the document by `lineNarratable`, never from a pass's finding, so they are exactly the lines the compiler leaves out whatever state the run is in, after a stopped, failed or budget-stopped pass that never reached the narration gate too ([video-studio-page.md](video-studio-page.md#automatic-production), #356).
   The mark says what rewriting the line does to the scene's caption, by the same rule the compiler uses: the caption follows the script when automatic production made it and the scene is as the pass made it, may not show the rewritten words until the person undoes their edit or edits the caption in the Inspector when the scene was edited by hand, and is left as it is, to be edited in the Inspector, when a person or an agent wrote or edited its words; a trim, a split, a nudge or a re-timing leaves a caption automatic.
   Through the Production API an edit keeps the links unless it sends `claimIds`.
 

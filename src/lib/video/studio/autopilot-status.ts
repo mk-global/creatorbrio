@@ -194,11 +194,6 @@ export function reportHeadline(report: NonNullable<AutopilotRunView["report"]>):
   return `Pass ${report.pass}: ${parts.length > 0 ? parts.join(", ") : "nothing needed doing"}`;
 }
 
-/** The script lines the latest pass held from narration, by id: what the Outline marks (#345). */
-export function heldLineIds(report: AutopilotRunView["report"]): string[] {
-  return (report?.findings ?? []).filter((f) => f.code === "lines_held_from_narration").flatMap((f) => f.lineIds ?? []);
-}
-
 /** The server words reasons as clauses; the panel shows them as sentences. */
 export function reasonSentence(reason: string): string {
   return reason.charAt(0).toUpperCase() + reason.slice(1) + (/[.!?]$/.test(reason) ? "" : ".");
