@@ -4,7 +4,8 @@ import { DEFAULT_CATALOG } from "@/lib/video/capabilities/catalog";
 import { cuesOfText } from "@/lib/video/capabilities/captions";
 import type { CapabilityCatalog, CapabilityDefinition } from "@/lib/video/capabilities/types";
 import { realizationDigest } from "@/lib/video/production/changes";
-import { captionShown, isAutomaticCaption, sceneCaptionSource } from "@/lib/video/production/narration";
+import { captionShown, isAutomaticCaption, NARRATION_GENERATOR_ID, sceneCaptionSource } from "@/lib/video/production/narration";
+import type { MediaRecord } from "@/lib/video/media/registry";
 import { compile } from "@/lib/video/render/compile";
 import { INSTAGRAM_PROFILE } from "@/lib/video/render/profile";
 import type { GraphicsClip, Production } from "@/types/production";
@@ -310,5 +311,95 @@ describe("where a scene's caption comes from", () => {
     expect(sceneCaptionSource(p, { id: "scene-1" }, isCaptions)).toBe("own");
     expect(sceneCaptionSource(p, { id: "scene-2" }, isCaptions)).toBe("none");
     expect(sceneCaptionSource(p, { id: "scene-1" }, () => false)).toBe("none");
+  });
+});
+
+// A narrated scene (#348): its automatic captions are what its take says. Kept
+// as stored while their cues hold exactly the words played, in any timing a
+// person gave them; made again from the take only when the words differ, and
+// then with every word, wherever the clip was moved.
+describe("an automatic caption in a narrated scene", () => {
+  const TAKE = "take-1".padEnd(64, "0");
+  const words = (text: string) => text.split(" ").map((w, i) => ({ text: w, startUs: i * 300_000, endUs: i * 300_000 + 250_000 }));
+  const take: MediaRecord = {
+    version: 2,
+    mediaId: TAKE,
+    kind: "audio",
+    originalName: "narration.wav",
+    extension: ".wav",
+    sizeBytes: 1,
+    importedAt: "2026-11-06T00:00:00.000Z",
+    facts: { kind: "audio", container: "wav", durationUs: 3_000_000, audio: { codec: "pcm_s16le", sampleRate: 48000, channels: 1 } },
+    provenance: { origin: { kind: "generated", generator: NARRATION_GENERATOR_ID, generatorVersion: "1", model: "stand-in", inputSha256: "0".repeat(64) }, rights: { status: "unknown" } },
+  } as MediaRecord;
+
+  /** The production with a take on a narration track; it says NEW_LINE unless told otherwise. */
+  function narrated(options: Options & { says?: string | null; inScene?: boolean } = {}) {
+    const p = production(options);
+    p.media = [{ mediaId: TAKE, role: "narration", label: "Narration" }] as Production["media"];
+    const clip = { kind: "audio", id: "scene-1-voice", start: 0, duration: FRAMES, source: { mediaId: TAKE, inUs: 0, outUs: 3_000_000 }, gainDb: [{ frame: 0, value: 0 }], provenance: { by: "system", changeSetId: "cs-1" }, ...(options.inScene === false ? {} : { sceneId: "scene-1" }) };
+    p.timeline.tracks.push({ id: "t-voice", kind: "audio", role: "voice", muted: false, clips: [clip] } as never);
+    const says = options.says === undefined ? NEW_LINE : options.says;
+    return { p, narration: new Map(says === null ? [] : [[TAKE, words(says)]]) };
+  }
+  const compiled = (n: ReturnType<typeof narrated>) => {
+    const result = compile(n.p, new Map([[TAKE, take]]), { profile: INSTAGRAM_PROFILE, catalog: DEFAULT_CATALOG, narration: n.narration });
+    if (!result.ok) throw new Error(`expected a plan, got ${JSON.stringify(result.issues)}`);
+    return result;
+  };
+  const cuesAt = (n: ReturnType<typeof narrated>) => compiled(n).plan.captions.map((c) => ({ start: c.startFrame, end: c.endFrame, text: c.text }));
+
+  it("keeps a person's re-timing of the words the take says, in preview and render", () => {
+    // The take says "script" at frame 36; the person shows it from frame 20.
+    const stored = [
+      { start: 0, end: 20, text: "The line as the" },
+      { start: 20, end: FRAMES, text: "script says it now." },
+    ];
+    const n = narrated({ params: { preset: "sentence", position: "lower", cues: stored } });
+    expect(cuesAt(n)).toEqual(stored.map((c) => ({ start: c.start, end: c.end, text: c.text })));
+    expect(compiled(n).plan.graphics[0].capability.params).toMatchObject({ cues: stored });
+  });
+
+  it("is made again from the take, at the frames its words are said, when its words differ", () => {
+    const n = narrated({ stored: OLD_LINE });
+    expect(cuesAt(n).map((c) => c.text).join(" ")).toBe(NEW_LINE);
+    expect(cuesAt(n)[0].start).toBe(0);
+  });
+
+  it("drops no word when the caption clip is moved later than the take", () => {
+    for (const stored of [OLD_LINE, NEW_LINE]) {
+      const n = narrated({ stored, params: { preset: "sentence", position: "lower", cues: cuesOfText(stored, FRAMES - 6) } });
+      const clip = clipOf(n.p);
+      clip.start = 6;
+      clip.duration = FRAMES - 6;
+      expect(cuesAt(n).map((c) => c.text).join(" "), stored).toBe(NEW_LINE);
+    }
+  });
+
+  it("shows each word once across the scene's captions clips, the one whose window it is said in", () => {
+    const n = narrated({ params: { preset: "sentence", position: "lower", cues: cuesOfText(OLD_LINE, 45) }, second: SECOND_LINE });
+    clipOf(n.p).duration = 45;
+    (n.p.timeline.tracks[0].clips[1] as GraphicsClip).duration = 45;
+    (n.p.timeline.tracks[0].clips[1] as GraphicsClip).start = 45;
+    (n.p.timeline.tracks[0].clips[1] as GraphicsClip).capability.params = { preset: "sentence", position: "lower", cues: cuesOfText(SECOND_LINE, 45) };
+    const text = cuesAt(n).map((c) => c.text).join(" ");
+    expect(text).toBe(NEW_LINE);
+    const first = compiled(n).plan.captions.filter((c) => c.clipId === "scene-1-cap").map((c) => c.text).join(" ");
+    expect(first.length).toBeGreaterThan(0);
+    expect(NEW_LINE.startsWith(first)).toBe(true);
+  });
+
+  it("names a take it does not play, and why, without stopping the export", () => {
+    expect(compiled(narrated()).notices).toBeUndefined();
+    const cases: Array<[ReturnType<typeof narrated>, string]> = [
+      [narrated({ says: OLD_LINE }), "no longer say"],
+      [narrated({ says: null }), "no word timings"],
+      [narrated({ inScene: false }), "not in a scene"],
+    ];
+    for (const [n, why] of cases) {
+      const result = compiled(n);
+      expect(result.plan.audio.some((a) => a.mediaId === TAKE), why).toBe(false);
+      expect(result.notices, why).toEqual([expect.objectContaining({ code: "narration_not_heard", clipId: "scene-1-voice", path: "/timeline/tracks/1/clips/0", message: expect.stringContaining(why) })]);
+    }
   });
 });

@@ -172,7 +172,7 @@ Each body may carry only the fields listed for its endpoint.
 | `POST /api/video/productions/:id/runs` | human | `{ scope? }`: scene ids, or typed targets (see below) | 201 `{ runId, token, generation }`; the run id is issued by the server |
 | `POST /api/video/productions/:id/runs/:runId/decision` | human | `{ decision: "keep" \| "discard" \| "resume", expectedGeneration }` | 200; `resume` (interrupted runs only) returns a new `token`; automatic production's own runs (`svc-…`) are kept or discarded but never resumed as an agent run (409 `service_run`) |
 | `POST /api/video/productions/:id/recover` | human | `{ fromGeneration, expectedGeneration }` | 200 |
-| `GET /api/video/productions/:id/preview` | human | none | 200 `{ productionId, revision, generation, preview }`: `preview` is `{ ok: true, plan, overlay: { html, activeRanges } }`, or `{ ok: false, issues }` when the revision cannot be exported |
+| `GET /api/video/productions/:id/preview` | human | none | 200 `{ productionId, revision, generation, preview }`: `preview` is `{ ok: true, plan, overlay: { html, activeRanges }, notices? }` (`notices`: what the plan leaves out without refusing the export, such as a narration take not heard, #348), or `{ ok: false, issues }` when the revision cannot be exported |
 
 Each route exports only the methods listed, so Next.js answers any other method with 405.
 

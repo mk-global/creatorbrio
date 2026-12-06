@@ -8,8 +8,9 @@
  *
  * A revision that cannot be exported is not an error here: the answer carries
  * the compiler's issues in place of the plan, so the page can keep showing
- * the timeline and point at the clip to fix. Only a person may read it; the
- * answer contains no paths.
+ * the timeline and point at the clip to fix. A plan that leaves something out
+ * without stopping an export carries the compiler's `notices` (#348). Only a
+ * person may read it; the answer contains no paths.
  */
 import { DEFAULT_CATALOG } from "../../capabilities/catalog";
 import { compile } from "../../render/compile";
@@ -42,6 +43,7 @@ export function getPreview(request: Request, productionId: string): Promise<Resp
       console.error("[video preview] overlay_failed", { productionId, code: error.code });
       return errorResponse(error.failureClass === "configuration" ? 503 : 500, { code: error.code, message: error.message });
     }
-    return okResponse({ ...head, preview: { ok: true, plan: compiled.plan, overlay: { html: overlay.html, activeRanges: overlay.activeRanges } } });
+    // What the plan leaves out that does not stop an export, such as a narration take that is not heard (#348), so the page can say so.
+    return okResponse({ ...head, preview: { ok: true, plan: compiled.plan, overlay: { html: overlay.html, activeRanges: overlay.activeRanges }, ...(compiled.notices ? { notices: compiled.notices } : {}) } });
   });
 }
