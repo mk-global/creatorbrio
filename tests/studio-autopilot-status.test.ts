@@ -126,6 +126,39 @@ describe("the latest pass's headline", () => {
   });
 });
 
+describe("the latest pass's headline, beside findings that name no line", () => {
+  const wholeChapter: Partial<Finding> = { code: "editorial_open", severity: "material", message: "Why evenings matter, factual-accuracy: States a fact no cited claim supports. (the chapter as a whole, still open after 2 repair rounds)" };
+  const title: Partial<Finding> = { code: "editorial_open", severity: "material", sceneId: "scene-1", message: "Why evenings matter, factual-accuracy: The title states a date no claim supports. (the title \"Why evenings matter\" on screen in scene 1)" };
+  const theirs: Partial<Finding> = { code: "editorial_on_your_line", severity: "material", sceneId: "scene-2", message: "the title on screen, in a scene you decided, never rewritten" };
+  const line: Partial<Finding> = { code: "editorial_open", severity: "material", lineIds: ["line-2"], message: "Why evenings matter, repetition: Repeats the hook." };
+
+  it("counts a finding about a chapter as a whole, which waits for the person as a line does, instead of saying nothing needed doing beside \"Needs your decision\"", () => {
+    // The panel and the headline agree: the state asks for a decision, so the headline does not say nothing was needed.
+    expect(autopilotStatus({ state: "idle", active: false, report: report([reused], [wholeChapter]) }).label).toBe("Needs your decision");
+    expect(reportHeadline(report([reused], [wholeChapter]))).toBe("Pass 3: 1 finding needs your decision");
+    expect(reportHeadline(report([reused], [wholeChapter, wholeChapter]))).toBe("Pass 3: 2 findings need your decision");
+    expect(reportHeadline(report([ran, reused], [wholeChapter]))).toBe("Pass 3: 1 step made, 1 finding needs your decision");
+  });
+
+  it("counts a finding about a title on screen, in a scene the pass did not hold back and in one the person decided", () => {
+    expect(autopilotStatus({ state: "idle", active: false, report: report([reused], [title]) }).label).toBe("Needs your decision");
+    expect(reportHeadline(report([reused], [title]))).toBe("Pass 3: 1 finding needs your decision");
+    expect(reportHeadline(report([reused], [theirs]))).toBe("Pass 3: 1 finding needs your decision");
+    expect(reportHeadline(report([reused], [wholeChapter, title, theirs]))).toBe("Pass 3: 3 findings need your decision");
+  });
+
+  it("counts lines and these findings together, each by its own wording, and keeps the wording for lines alone", () => {
+    expect(reportHeadline(report([reused], [line]))).toBe("Pass 3: 1 line needs your decision");
+    expect(reportHeadline(report([reused], [line, wholeChapter]))).toBe("Pass 3: 1 line and 1 other finding need your decision");
+    expect(reportHeadline(report([ran], [{ ...line, lineIds: ["line-1", "line-2", "line-3"] }, wholeChapter, title]))).toBe("Pass 3: 1 step made, 3 lines and 2 other findings need your decision");
+  });
+
+  it("does not count a note, which is not a decision, or a material finding of another kind", () => {
+    expect(reportHeadline(report([reused], [{ ...wholeChapter, code: "editorial_note", severity: "info" }]))).toBe("Pass 3: nothing needed doing");
+    expect(reportHeadline(report([reused], [{ code: "no_narratable_claims", severity: "info", message: "the script states no facts" }]))).toBe("Pass 3: nothing needed doing");
+  });
+});
+
 describe("the lines the latest pass held", () => {
   it("are the ones the held-from-narration finding names, and none from another finding or no report (#345)", () => {
     const held: Partial<Finding> = { code: "lines_held_from_narration", severity: "material", lineIds: ["line-1", "line-3"], message: "2 lines cite a claim not assessed as supported" };

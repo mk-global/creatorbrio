@@ -1107,6 +1107,20 @@ describe("a finding about a line", () => {
   });
 });
 
+describe("a finding about no line", () => {
+  it("is counted by the headline of a pass that makes nothing, whether it is about the chapter as a whole or a title on screen", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await answer("critic", { findings: [...factual(null).findings, { line: "T1", rubric: "factual-accuracy", severity: "material", problem: "The title states a date no claim supports.", fix: "Retitle it." }] }, 1);
+    await answer("repairer", { lines: [] });
+    const first = await pass();
+    expect(first.report.findings.filter((f) => f.code === "editorial_open").map((f) => f.lineIds)).toEqual([undefined, undefined]);
+    // Nothing is made, and two findings wait for the person: the whole chapter's and the title's.
+    const again = await pass();
+    expect(again.report.steps.every((s) => s.outcome === "reused")).toBe(true);
+    expect(reportHeadline(again.report)).toBe(`Pass ${again.report.pass}: 2 findings need your decision`);
+  });
+});
+
 describe("a repair committed while the person edits", () => {
   it("never overwrites what they wrote: the commit is refused because the production moved, and the pass starts again", { timeout: 120_000 }, async () => {
     await ws.create();
