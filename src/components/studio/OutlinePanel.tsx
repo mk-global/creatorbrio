@@ -24,8 +24,16 @@
  * that edit or edits the caption in the Inspector; a caption a person or an
  * agent wrote or edited in the Inspector is left as it is, and the Inspector
  * is where it is edited.
+ *
+ * A line the latest pass's editorial review named in a material finding has a
+ * mark of its own after any held mark (`editorial`, from the run's report:
+ * the review is a pass's judgement, not a rule of the document, #356). It
+ * shows the finding's whole message: an open one, which holds the video from
+ * review, in the Warning tone; one on a line that is the person's, never
+ * rewritten automatically, in a neutral one.
  */
 import { useRef, useState } from "react";
+import { AlertTriangle, MessageSquare } from "lucide-react";
 
 import { CAPTION_LIMITS } from "@/lib/video/capabilities/captions";
 import { isCaptionsClip } from "@/lib/video/capabilities/catalog";
@@ -33,6 +41,7 @@ import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
 import { SCRIPT_LIMITS } from "@/lib/video/autopilot/script-limits";
 import { sceneCaptionSource, type CaptionSource } from "@/lib/video/production/caption-source";
 
+import type { EditorialLineMark } from "@/lib/video/studio/autopilot-status";
 import type { CommandOutcome } from "@/lib/video/studio/production-session";
 import { cn } from "@/lib/utils";
 import type { Production, Scene } from "@/types/production";
@@ -48,6 +57,30 @@ const REWRITING: Record<CaptionSource | "edited", string> = {
   own: "Rewriting it here releases it but does not change this scene's caption, which you or an agent wrote or edited: it shows its own words again once no line of the scene is held, and the Inspector is where to edit it.",
   none: "Rewrite it here to release it.",
 };
+
+/** An editorial finding's mark, by its code: the Warning tone is `Notice`'s (`src/components/ui/notice.tsx`), text in the foreground colour. */
+const EDITORIAL = {
+  editorial_open: { label: "Editorial finding, open.", says: "It holds the video from review; rewriting the line here makes it yours and settles it.", box: "border-warning/40 bg-warning-surface", icon: "text-warning", Icon: AlertTriangle },
+  editorial_on_your_line: { label: "Editorial finding on your line.", says: "Automatic production never rewrites it.", box: "border-border bg-muted/40", icon: "text-muted-foreground", Icon: MessageSquare },
+} as const;
+
+function EditorialMarks({ id, marks }: { id: string; marks: readonly EditorialLineMark[] }) {
+  return (
+    <div id={id} className="col-start-2 space-y-1">
+      {marks.map((mark, i) => {
+        const { label, says, box, icon, Icon } = EDITORIAL[mark.code];
+        return (
+          <p key={i} className={cn("flex items-start gap-1.5 rounded-md border px-2 py-1 text-[11px] leading-relaxed text-foreground", box)}>
+            <Icon aria-hidden className={cn("mt-0.5 h-3 w-3 shrink-0", icon)} />
+            <span className="min-w-0 break-words">
+              <span className="font-medium">{label}</span> {mark.message} {says}
+            </span>
+          </p>
+        );
+      })}
+    </div>
+  );
+}
 
 function sceneLines(production: Production, scene: Scene) {
   const lines = new Map((production.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
@@ -99,7 +132,7 @@ function Field({ label, value, max, disabled, describedBy, held, onCommit }: { l
   );
 }
 
-export function OutlinePanel() {
+export function OutlinePanel({ editorial = new Map() }: { editorial?: ReadonlyMap<string, readonly EditorialLineMark[]> }) {
   const { session, state } = useWorkspace();
   const production = state.view.production;
   const held = new Set(state.view.heldLineIds);
@@ -137,7 +170,9 @@ export function OutlinePanel() {
               {lines.map((line, k) => {
                 const isHeld = held.has(line.id);
                 const heldId = `outline-held-${line.id}`;
-                const describedBy = [cites && line.claimIds.length > 0 ? NOTE_ID : null, isHeld ? heldId : null].filter(Boolean).join(" ");
+                const marks = editorial.get(line.id) ?? [];
+                const editorialId = `outline-editorial-${line.id}`;
+                const describedBy = [cites && line.claimIds.length > 0 ? NOTE_ID : null, isHeld ? heldId : null, marks.length > 0 ? editorialId : null].filter(Boolean).join(" ");
                 return (
                   <div key={`line-${line.id}`} className="contents">
                     <span />
@@ -156,6 +191,7 @@ export function OutlinePanel() {
                         <span className="font-medium">Held from narration.</span> It cites a claim not assessed as supported, so previews and renders leave it out. {REWRITING[source]}
                       </p>
                     ) : null}
+                    {marks.length > 0 ? <EditorialMarks id={editorialId} marks={marks} /> : null}
                   </div>
                 );
               })}

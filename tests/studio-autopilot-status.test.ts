@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Finding, ReportStep } from "@/lib/video/autopilot/types";
-import { autopilotStatus, panelView, passToReload, reasonSentence, reportHeadline, stageLabel, stepName } from "@/lib/video/studio/autopilot-status";
+import { autopilotStatus, editorialLineMarks, panelView, passToReload, reasonSentence, reportHeadline, stageLabel, stepName } from "@/lib/video/studio/autopilot-status";
 import type { AutopilotRunView } from "@/lib/video/studio/types";
 
 function report(steps: Partial<ReportStep>[], findings: Partial<Finding>[] = []): NonNullable<AutopilotRunView["report"]> {
@@ -156,6 +156,29 @@ describe("the latest pass's headline, beside findings that name no line", () => 
   it("does not count a note, which is not a decision, or a material finding of another kind", () => {
     expect(reportHeadline(report([reused], [{ ...wholeChapter, code: "editorial_note", severity: "info" }]))).toBe("Pass 3: nothing needed doing");
     expect(reportHeadline(report([reused], [{ code: "no_narratable_claims", severity: "info", message: "the script states no facts" }]))).toBe("Pass 3: nothing needed doing");
+  });
+});
+
+describe("the editorial findings the Outline marks beside a line (#356)", () => {
+  const open: Partial<Finding> = { code: "editorial_open", severity: "material", lineIds: ["line-2"], message: 'Why evenings matter, repetition: Repeats the hook. ("Most of us blame a bad night", still open after 2 repair rounds; suggested: Say what changes in the evening instead.)' };
+  const yours: Partial<Finding> = { code: "editorial_on_your_line", severity: "material", lineIds: ["line-2"], message: 'Why evenings matter, clarity: Two ideas in one line. ("Most of us blame a bad night", in a scene you marked final; suggested: Keep one idea.)' };
+
+  it("are the open and on-your-line findings that name a line, by line, open first, each with its whole message", () => {
+    const wholeChapter: Partial<Finding> = { code: "editorial_open", severity: "material", message: "Why evenings matter, factual-accuracy: States a fact no cited claim supports. (the chapter as a whole, still open after 2 repair rounds)" };
+    const note: Partial<Finding> = { code: "editorial_note", severity: "info", lineIds: ["line-3"], message: "a minor note" };
+    const held: Partial<Finding> = { code: "lines_held_from_narration", severity: "material", lineIds: ["line-1"], message: "1 line cites a claim not assessed as supported" };
+    const marks = editorialLineMarks(report([reused], [yours, wholeChapter, note, held, open, { ...yours, lineIds: ["line-4", "line-5"] }]));
+    expect([...marks.keys()].sort()).toEqual(["line-2", "line-4", "line-5"]);
+    expect(marks.get("line-2")).toEqual([
+      { code: "editorial_open", message: open.message },
+      { code: "editorial_on_your_line", message: yours.message },
+    ]);
+    expect(marks.get("line-4")).toEqual([{ code: "editorial_on_your_line", message: yours.message }]);
+  });
+
+  it("are none without a report", () => {
+    expect(editorialLineMarks(null).size).toBe(0);
+    expect(editorialLineMarks(report([reused])).size).toBe(0);
   });
 });
 

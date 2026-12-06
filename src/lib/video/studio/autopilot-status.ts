@@ -194,6 +194,28 @@ export function reportHeadline(report: NonNullable<AutopilotRunView["report"]>):
   return `Pass ${report.pass}: ${parts.length > 0 ? parts.join(", ") : "nothing needed doing"}`;
 }
 
+/** An editorial finding about a line, as the Outline shows it beside the line (#356). */
+export interface EditorialLineMark {
+  /** `editorial_open` holds the video from review; `editorial_on_your_line` is on a line that is the person's, never rewritten. */
+  code: "editorial_open" | "editorial_on_your_line";
+  message: string;
+}
+
+/**
+ * The latest pass's material editorial findings about a line, by each line they name (#356), open ones first: what the
+ * Outline marks beside the line. They come from the report, unlike the held marks: the editorial review is a pass's
+ * judgement of the lines, not a rule of the document, so a line edited since keeps its mark until the next pass reviews it.
+ */
+export function editorialLineMarks(report: AutopilotRunView["report"]): Map<string, EditorialLineMark[]> {
+  const out = new Map<string, EditorialLineMark[]>();
+  for (const f of report?.findings ?? []) {
+    if (f.code !== "editorial_open" && f.code !== "editorial_on_your_line") continue;
+    for (const id of f.lineIds ?? []) out.set(id, [...(out.get(id) ?? []), { code: f.code, message: f.message }]);
+  }
+  for (const marks of out.values()) marks.sort((a, b) => Number(a.code !== "editorial_open") - Number(b.code !== "editorial_open"));
+  return out;
+}
+
 /** The server words reasons as clauses; the panel shows them as sentences. */
 export function reasonSentence(reason: string): string {
   return reason.charAt(0).toUpperCase() + reason.slice(1) + (/[.!?]$/.test(reason) ? "" : ".");
