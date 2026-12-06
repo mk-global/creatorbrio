@@ -1,0 +1,121 @@
+"use client";
+
+import { ENGINE_LABELS, RATE_RANGE, defaultModelOf, voiceProblems, type VoiceEnergy, type VoiceForm } from "@/lib/brand-voice";
+import { NARRATION_ENGINES, type NarrationEngineName } from "@/types/production";
+
+const ENERGIES: ReadonlyArray<{ value: VoiceEnergy | ""; label: string }> = [
+  { value: "", label: "The voice's normal delivery" },
+  { value: "calm", label: "Calm" },
+  { value: "neutral", label: "Neutral" },
+  { value: "energetic", label: "Energetic" },
+];
+
+/**
+ * The brand's narration voice (#366): the voice automatic production narrates
+ * the brand's videos with. The voice ID is typed as the provider shows it;
+ * nothing here calls the provider, so no key reaches the browser. A video
+ * takes the voice when it is made, or when it is first narrated if it had
+ * none, and keeps it. Pronunciations and a pitch shift the brand already
+ * stores are kept as they are.
+ */
+export function BrandVoiceFields({ form, onChange, keptPronunciations }: { form: VoiceForm; onChange: (form: VoiceForm) => void; keptPronunciations: number }) {
+  const problems = voiceProblems(form);
+  const set = (patch: Partial<VoiceForm>) => onChange({ ...form, ...patch });
+  const defaultModel = defaultModelOf(form.engine);
+  const hint = (field: keyof typeof problems, text: string) => (
+    <p id={`voice-${field}-hint`} className={`mt-1.5 text-[13px] ${problems[field] ? "text-alert" : "text-graphite"}`}>
+      {problems[field] ?? text}
+    </p>
+  );
+  return (
+    <div className="mt-4 grid max-w-[560px] gap-4">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div>
+          <label htmlFor="voice-engine" className="mb-1.5 block text-[14px] font-semibold">
+            Engine
+          </label>
+          <select id="voice-engine" className="field" value={form.engine} onChange={(e) => set({ engine: e.target.value as NarrationEngineName })}>
+            {NARRATION_ENGINES.map((engine) => (
+              <option key={engine} value={engine}>
+                {ENGINE_LABELS[engine]}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="voice-voiceId" className="mb-1.5 block text-[14px] font-semibold">
+            Voice ID
+          </label>
+          <input
+            id="voice-voiceId"
+            className="field"
+            value={form.voiceId}
+            maxLength={64}
+            spellCheck={false}
+            autoComplete="off"
+            placeholder="Paste a voice ID"
+            aria-invalid={problems.voiceId !== undefined}
+            aria-describedby="voice-voiceId-hint"
+            onChange={(e) => set({ voiceId: e.target.value })}
+          />
+          {hint("voiceId", form.engine === "elevenlabs" ? "The ID ElevenLabs shows for a voice in your voice library. Empty means no narration voice." : "Empty means no narration voice.")}
+        </div>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div>
+          <label htmlFor="voice-model" className="mb-1.5 block text-[14px] font-semibold">
+            Model <span className="font-normal text-graphite">(optional)</span>
+          </label>
+          <input
+            id="voice-model"
+            className="field"
+            value={form.model}
+            maxLength={64}
+            spellCheck={false}
+            autoComplete="off"
+            placeholder={defaultModel ?? "The engine's default"}
+            aria-invalid={problems.model !== undefined}
+            aria-describedby="voice-model-hint"
+            onChange={(e) => set({ model: e.target.value })}
+          />
+          {hint("model", defaultModel ? `Empty uses ${defaultModel}.` : "Empty uses the engine's default.")}
+        </div>
+        <div>
+          <label htmlFor="voice-rate" className="mb-1.5 block text-[14px] font-semibold">
+            Speaking rate <span className="font-normal text-graphite">(optional)</span>
+          </label>
+          <input
+            id="voice-rate"
+            className="field num"
+            value={form.rate}
+            inputMode="decimal"
+            maxLength={6}
+            placeholder="1"
+            aria-invalid={problems.rate !== undefined}
+            aria-describedby="voice-rate-hint"
+            onChange={(e) => set({ rate: e.target.value })}
+          />
+          {hint("rate", `From ${RATE_RANGE.min} to ${RATE_RANGE.max}; 1 is the voice's normal pace.`)}
+        </div>
+      </div>
+      <div className="sm:max-w-[calc(50%-0.5rem)]">
+        <label htmlFor="voice-energy" className="mb-1.5 block text-[14px] font-semibold">
+          Energy
+        </label>
+        <select id="voice-energy" className="field" value={form.energy} onChange={(e) => set({ energy: e.target.value as VoiceEnergy | "" })}>
+          {ENERGIES.map((e) => (
+            <option key={e.value} value={e.value}>
+              {e.label}
+            </option>
+          ))}
+        </select>
+      </div>
+      {keptPronunciations > 0 && (
+        <p className="text-[13px] text-graphite">
+          This voice also has {keptPronunciations} {keptPronunciations === 1 ? "pronunciation" : "pronunciations"}, kept as {keptPronunciations === 1 ? "it is" : "they are"}
+          {form.voiceId.trim() === "" ? `; saving without a voice ID removes ${keptPronunciations === 1 ? "it" : "them"} too.` : "."}
+        </p>
+      )}
+    </div>
+  );
+}

@@ -137,3 +137,21 @@ describe("the preview's note on narration it does not play", () => {
     expect(PreviewNotices({ notices: [], onSelectClip: () => {} })).toBeNull();
   });
 });
+
+describe("the run's finding that no narration voice is chosen (#366)", () => {
+  it("links to the brand's screen, where the voice is set, and only for that finding", async () => {
+    const { AutopilotReport } = await import("@/components/studio/AutopilotReport");
+    const run = (findings: Array<{ code: string; severity: "material" | "info"; message: string }>) => ({
+      state: "idle" as const,
+      reason: null,
+      active: false,
+      passes: 1,
+      budget: budget(0, 5000),
+      report: { pass: 1, startedAt: "", endedAt: "", trigger: "start", state: "idle" as const, committedChangeSets: 0, costUsd: 0, steps: [], findings },
+    });
+    const noVoice = renderToStaticMarkup(AutopilotReport({ run: run([{ code: "narration_no_voice", severity: "material", message: "No narration voice is chosen, so the video is silent" }]), brandId: "brand one" }) as ReactElement);
+    expect(noVoice).toMatch(/<a [^>]*href="\/brands\/brand%20one"[^>]*>Set the brand(&#x27;|')s voice<\/a>/);
+    const other = renderToStaticMarkup(AutopilotReport({ run: run([{ code: "narration_engine_not_set_up", severity: "material", message: "No narration engine is set up" }]), brandId: "default" }) as ReactElement);
+    expect(other).not.toContain("/brands/");
+  });
+});

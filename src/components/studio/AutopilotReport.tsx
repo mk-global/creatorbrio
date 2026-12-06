@@ -3,8 +3,10 @@
 /**
  * The latest pass of an automatic run (#284): each step as made, reused,
  * skipped or failed, with the reason the server gave, and the findings that
- * need the person, material ones first.
+ * need the person, material ones first. A finding that no narration voice is
+ * chosen links to the brand's screen, where the voice is set (#366).
  */
+import Link from "next/link";
 import { AlertTriangle, CheckCircle2, CircleDot, RefreshCw, SkipForward, XCircle } from "lucide-react";
 
 import { reportHeadline, stepName } from "@/lib/video/studio/autopilot-status";
@@ -17,7 +19,7 @@ const OUTCOME = {
   failed: { icon: XCircle, label: "failed" },
 } as const;
 
-export function AutopilotReport({ run }: { run: AutopilotRunView }) {
+export function AutopilotReport({ run, brandId }: { run: AutopilotRunView; brandId: string }) {
   const report = run.report;
   if (!report) return <p className="text-xs text-muted-foreground">The first pass is starting.</p>;
   const findings = [...report.findings].sort((a, b) => (a.severity === b.severity ? 0 : a.severity === "material" ? -1 : 1));
@@ -51,6 +53,14 @@ export function AutopilotReport({ run }: { run: AutopilotRunView }) {
                 <span className="text-foreground">
                   {f.sceneId && <span className="text-muted-foreground">Scene {f.sceneId.replace(/^scene-/, "")}: </span>}
                   {f.message}
+                  {f.code === "narration_no_voice" && (
+                    <>
+                      {" "}
+                      <Link href={`/brands/${encodeURIComponent(brandId)}`} className="font-medium underline underline-offset-2">
+                        Set the brand&apos;s voice
+                      </Link>
+                    </>
+                  )}
                 </span>
               </li>
             ))}

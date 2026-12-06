@@ -1573,7 +1573,7 @@ export class Pass {
     }
     const installation = this.deps.narration?.installation ?? NO_ENGINES;
     const current = this.doc.voice ?? voiceSnapshot(this.deps.brand.narration);
-    if (!current) return this.silent("narration_no_voice", "No narration voice is chosen, so the video is silent. Set the brand's narration voice in its narration settings (the brands API, PUT /api/brands/<id>), then press Resume", started);
+    if (!current) return this.silent("narration_no_voice", "No narration voice is chosen, so the video is silent. Set this video's brand's voice on the Brands screen (Edit brand, then Narration voice), then press Resume", started);
     const engineName = current.engine ?? defaultEngine(installation);
     if (!engineName) return this.silent("narration_engine_not_set_up", "No narration engine is set up, so the video is silent. Add ELEVENLABS_API_KEY to .env.local and restart CreatorBrio, then press Resume", started);
     let fix = voiceToFix(this.doc, this.deps.brand.narration, engineName);

@@ -112,7 +112,7 @@ export function AutopilotPanel() {
       {open && (
         <div id={`${id}-details`} className="grid max-h-72 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-4 overflow-y-auto border-t border-border px-4 py-3">
           <div className="min-w-0">
-            <AutopilotReport run={run} />
+            <AutopilotReport run={run} brandId={production.brandId} />
             <form
               className="mt-3 flex flex-wrap items-center gap-2"
               onSubmit={(e) => {

@@ -408,7 +408,9 @@ describe("a narrated run", () => {
   it("holds the video from review, and says why, when narration was asked for and has no voice or engine", { timeout: 60_000 }, async () => {
     await ws.create();
     const noVoice = await pass({ brand: null });
-    expect(noVoice.report.findings).toContainEqual(expect.objectContaining({ code: "narration_no_voice", severity: "material" }));
+    // It sends the person to the screen that sets the voice (#366), not an API.
+    expect(noVoice.report.findings).toContainEqual(expect.objectContaining({ code: "narration_no_voice", severity: "material", message: expect.stringContaining("on the Brands screen (Edit brand, then Narration voice), then press Resume") }));
+    expect(noVoice.report.findings.find((f) => f.code === "narration_no_voice")!.message).not.toMatch(/api\/brands|PUT/);
     expect((await doc()).stage).not.toBe("review");
     const noEngine = await pass({ narration: null });
     expect(noEngine.report.findings).toContainEqual(expect.objectContaining({ code: "narration_engine_not_set_up", severity: "material" }));

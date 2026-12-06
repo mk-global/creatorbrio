@@ -1118,7 +1118,7 @@ describe("narration configuration", () => {
 
   it("refuses in words a person can act on", () => {
     const none = { elevenlabs: { configured: false }, local: { configured: false } };
-    expect(() => resolveVoice({ voice: null }, undefined, none)).toThrow(expect.objectContaining({ failure: "user-correctable", code: "no_voice", message: expect.stringContaining("narration settings") }));
+    expect(() => resolveVoice({ voice: null }, undefined, none)).toThrow(expect.objectContaining({ failure: "user-correctable", code: "no_voice", message: expect.stringContaining("on the Brands screen (Edit brand, then Narration voice)") }));
     // The Brands screen has no narration control, so the message must not send a person there to choose a voice.
     expect(() => resolveVoice({ voice: null }, undefined, none)).toThrow(expect.objectContaining({ message: expect.not.stringMatching(/Choose one for the brand in Brands/) }));
     expect(() => resolveVoice({ voice: null }, { engine: "elevenlabs", voiceId: "v" }, none)).toThrow(expect.objectContaining({ failure: "configuration", code: "engine_not_configured", message: expect.stringContaining("ELEVENLABS_API_KEY") }));

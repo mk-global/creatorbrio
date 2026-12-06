@@ -65,10 +65,12 @@ Narration is configured at three levels, and resolved in this order (`config.ts`
    Before a production's first take, automatic production fixes its voice into it with the engine and the model named (`DEFAULT_NARRATION_MODELS` when it names none), so no later change to the brand or to an engine's default model changes its takes (#348).
 2. **The brand's narration default** (`narration` on the brand: engine, voice, model, pronunciations and a default delivery of rate, energy and pitch shift; `/api/brands`), for a production with no voice of its own.
    The delivery is held to the production's own direction rule, so a brand default always becomes a valid voice; pauses and emphasis name words of one line, so a brand never sets them.
+   The Brands screen sets it (#366): **Narration voice** in the brand editor takes the engine, the voice ID as the provider shows it, an optional model, the speaking rate and the energy (`src/components/brands/BrandVoiceFields.tsx`, with its rules in `src/lib/brand-voice.ts`, the same as the route's).
+   Nothing there calls a provider, so no key reaches the browser; the pronunciations and pitch shift a brand stores are kept as they are, and a cleared voice ID removes the default.
 3. **The installation**, which says which engines are set up: ElevenLabs when its key is set, the local engine when its loopback address is.
    A voice set before narration existed names no engine, and gets the installation's: ElevenLabs first, then the local engine.
 
-A production with no voice and a brand with no default is refused as user-correctable, naming the brand's narration settings (the brands API; the Brands screen has no narration control yet) and the production's own voice as the places to set one.
+A production with no voice and a brand with no default is refused as user-correctable, naming the Brands screen's **Narration voice** and the production's own voice as the places to set one; automatic production's `narration_no_voice` finding names the screen too, and the Studio links it to the brand's editor.
 A voice that names an engine the installation has not set up is a configuration failure, never a switch to another engine.
 `GET /api/status` reports `narration.engines`, whether each engine is set up, and never the key, the address or anything derived from them.
 
