@@ -363,8 +363,13 @@ class Compilation {
     if (at < 0) return said.words;
     if (!said.moved) return null;
     const end = clip.start + clip.duration;
-    const realized = wordCues(playedWords({ start: clip.start, source: { inUs: 0, outUs: Number.POSITIVE_INFINITY } }, said.take, this.fps), clip.start, end);
-    if (realized === null || JSON.stringify(realized) !== JSON.stringify(cues.map((c) => ({ start: c.startFrame, end: c.endFrame, text: c.text })))) return null;
+    // Realization's cues for this window: of the whole take laid from the clip's start, or, for the later half of a
+    // clip split where a cue began, of the take laid so that half's first word is said at its start (#366).
+    const first = said.take.findIndex((_, i) => stored.every((w, j) => said.take[i + j]?.text === w));
+    const origins = [clip.start, ...(first > 0 ? [clip.start - Math.round((said.take[first].startUs * this.fps) / 1_000_000)] : [])];
+    const own = JSON.stringify(cues.map((c) => ({ start: c.startFrame, end: c.endFrame, text: c.text })));
+    const realized = origins.some((origin) => JSON.stringify(wordCues(playedWords({ start: origin, source: { inUs: 0, outUs: Number.POSITIVE_INFINITY } }, said.take, this.fps), clip.start, end)) === own);
+    if (!realized) return null;
     return said.words.slice(at, at + stored.length).map((w) => ({ text: w.text, frame: Math.min(Math.max(w.frame, clip.start), end - 1) }));
   }
 

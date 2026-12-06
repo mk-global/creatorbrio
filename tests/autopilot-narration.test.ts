@@ -30,6 +30,7 @@ import { narratableClaimIds } from "@/lib/video/production/claims";
 import { takeSaysOnly, wordCues } from "@/lib/video/production/narration";
 import { newAutopilotProduction, STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import { CAPTION_LIMITS } from "@/lib/video/capabilities/captions";
+import { planSplit } from "@/lib/video/studio/edits";
 import type { SourceOutcome } from "@/lib/source-retrieval";
 import type { ReconcileReport, RunRecord } from "@/lib/video/autopilot/types";
 import type { AudioClip, Claim, Clip, GraphicsClip, Production, Scene, VoiceSettings } from "@/types/production";
@@ -806,6 +807,35 @@ describe("narration within the format, the money and the person's edits (#348)",
     expect(voiceClip(await doc(), scene)!.start).toBe(voiceClip(d, scene)!.start - 6);
     const shown = (await compiledCaptions(await doc(), scene)).plan.captions.filter((c) => c.clipId === clip.id).map((c) => [c.startFrame - clip.start, c.endFrame - clip.start]);
     expect(shown).toEqual(cuesOf(clip).map((c, i, all) => [i === 0 ? 0 : c.start - 6, i === all.length - 1 ? c.end : c.end - 6]));
+  });
+
+  it("keeps every word of a caption split exactly at a cue boundary, each half following its take when it moves (#366)", { timeout: 60_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const scene = speakingScenes(d).find((s) => cuesOf(captionClip(d, s)).length >= 3)!;
+    const clip = captionClip(d, scene)!;
+    const cues = cuesOf(clip);
+    const words = cues.map((c) => c.text).join(" ");
+    // The Studio's own split at the playhead, placed exactly where the second cue begins: each half holds whole cues.
+    const boundary = cues[1].start;
+    await personChange(planSplit(d, clip.id, clip.start + boundary)!.ops);
+    const halves = (now: Production) => (track(now, STUDIO_TRACKS.captions)!.clips as GraphicsClip[]).filter((c) => c.sceneId === scene.id).sort((x, y) => x.start - y.start);
+    expect(halves(await doc()).map((h) => cuesOf(h).map((c) => c.text))).toEqual([[cues[0].text], cues.slice(1).map((c) => c.text)]);
+    const voice = voiceClip(d, scene)!;
+    for (const by of [6, -3]) {
+      await personChange([{ op: "moveClip", clipId: voice.id, start: voice.start + by }]);
+      const now = await doc();
+      const compiled = await service.preview(now);
+      if (!compiled.ok) throw new Error(compiled.issues.map((i) => i.code).join(", "));
+      const shown = (h: GraphicsClip) => compiled.plan.captions.filter((c) => c.clipId === h.id).map((c) => [c.startFrame - clip.start, c.endFrame - clip.start, c.text]);
+      const [left, right] = halves(now);
+      // No word is lost between the halves, and each half's cues are where its words are now said: a half's first cue begins with the half.
+      expect([...shown(left), ...shown(right)].map((c) => c[2]).join(" "), `the take moved by ${by} frames`).toBe(words);
+      expect(shown(left), `the take moved by ${by} frames`).toEqual([[0, boundary, cues[0].text]]);
+      expect(shown(right), `the take moved by ${by} frames`).toEqual(cues.slice(1).map((c, i, all) => [i === 0 ? boundary : c.start + by, i === all.length - 1 ? c.end : all[i + 1].start + by, c.text]));
+      await personChange([{ op: "moveClip", clipId: voice.id, start: voice.start }]);
+    }
   });
 
   it("says nothing about a narrated scene the person holds while nothing it depends on changed", { timeout: 60_000 }, async () => {
