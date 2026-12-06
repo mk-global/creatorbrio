@@ -11,11 +11,14 @@
  * theirs with the words it holds. Decided from the preview the compiler made,
  * so the words compared are exactly the words a render shows.
  *
- * Words automatic production wrote are never offered: not in a scene still as
- * its realization made it (`diverged` false), whose words were the script's
- * when realized, and not words that are a run of the scene's lines, held
- * lines included. Nor is a caption in a locked scene, which the engine
- * refuses to change.
+ * Nothing is offered in a scene still as its realization made it (`diverged`
+ * false), whose words were the script's when realized, nor for words that are
+ * a run of the scene's lines, held lines included, nor in a locked scene,
+ * which the engine refuses to change. Without the journal the Studio cannot
+ * tell every typed caption from one automatic production wrote: in a scene
+ * edited by hand, a caption may hold a rewritten line's earlier words, and
+ * those are offered too, under the offer's "if you typed these words" and
+ * with Undo.
  */
 import { captionWords } from "@/lib/video/capabilities/captions";
 import { isCaptionsClip } from "@/lib/video/capabilities/catalog";

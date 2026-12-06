@@ -95,7 +95,9 @@ An automatic caption whose stored words are not what the preview of the current 
 Its form, while it has no draft, quotes those words under the automatic note, says what the preview shows in their place (other words, quoted, or no words), and offers **Use these words** (`CaptionWordsOffer.tsx`, `keepableWords` in `src/lib/video/studio/caption-words.ts`), whose button is described by the quote and by what using them does.
 That commits one change set of `keepCaptionWords`: the captions become the person's and show the words quoted, and Undo takes it back.
 While a line of the scene is held from narration, the offer says what they show meanwhile, by the compiler's rule for a person's caption: the scene's other lines, or nothing.
-Words automatic production wrote are never offered: not in a scene still as its realization made it, and not words that are a run of the scene's lines, a held line's included.
+The offer is not made in a scene still as its realization made it, nor for words that are a run of the scene's lines, a held line's included.
+The Studio cannot tell every caption a person typed from one automatic production wrote: in a scene a person edited by hand (a trimmed caption, for example), a caption may still hold a line's earlier words after the line is rewritten, and those are offered too.
+So the offer says "if you typed these words", quotes what the preview shows instead, and Undo takes it back.
 Nothing is offered in a locked scene, on a hidden track, with captions hidden, or while the preview is of another revision.
 
 ### Automatic production
