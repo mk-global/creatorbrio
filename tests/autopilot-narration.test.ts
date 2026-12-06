@@ -32,7 +32,8 @@ import { newAutopilotProduction, STUDIO_TRACKS } from "@/lib/video/production/ne
 import { CAPTION_LIMITS } from "@/lib/video/capabilities/captions";
 import { planReorder, planSplit } from "@/lib/video/studio/edits";
 import type { SourceOutcome } from "@/lib/source-retrieval";
-import type { ReconcileReport, RunRecord } from "@/lib/video/autopilot/types";
+import type { RenderEvidence } from "@/lib/video/autopilot/checks";
+import type { Finding, ReconcileReport, RunRecord } from "@/lib/video/autopilot/types";
 import type { AudioClip, Claim, Clip, GraphicsClip, Production, Scene, VoiceSettings } from "@/types/production";
 import type { BrandNarration } from "@/types/brand";
 import { FFMPEG_MISSING } from "./helpers/media-fixtures";
@@ -68,7 +69,7 @@ const ledger = () => new Ledger(path.join(ws.workdir, "video"), ID, "test-instan
 
 const retrieve = async (urls: string[]): Promise<SourceOutcome[]> => urls.map((url) => ({ url, host: NARRATED_PAGE.host, ok: true, title: NARRATED_PAGE.title, text: NARRATED_PAGE.text, truncated: false }));
 
-async function pass(options: { cap?: number | null; narration?: Partial<NonNullable<PassDeps["narration"]>> | null; brand?: BrandNarration | null; log?: PassDeps["log"]; signal?: AbortSignal; realRenderCheck?: boolean } = {}) {
+async function pass(options: { cap?: number | null; narration?: Partial<NonNullable<PassDeps["narration"]>> | null; brand?: BrandNarration | null; log?: PassDeps["log"]; signal?: AbortSignal; realRenderCheck?: boolean; checkRender?: PassDeps["checkRender"] } = {}) {
   const l = ledger();
   let run: RunRecord | null = await l.readRun();
   if (!run) {
@@ -85,7 +86,7 @@ async function pass(options: { cap?: number | null; narration?: Partial<NonNulla
     now: () => new Date().toISOString(),
     log: options.log ?? (() => undefined),
     pollMs: 10,
-    checkRender: options.realRenderCheck ? undefined : async () => [],
+    checkRender: options.checkRender ?? (options.realRenderCheck ? undefined : async () => []),
     search: () => [{ name: "brave" as const, search: async () => ({ ok: true as const, urls: [NARRATED_PAGE.url] }) }],
     retrieve,
     narration,
@@ -655,6 +656,42 @@ describe("a narrated run", () => {
     expect(run.state).toBe("idle");
     expect(engine.requests[0].text).toContain("Most of us blame the night itself");
     expect(engine.requests).toHaveLength(speakingScenes(await doc()).length);
+  });
+
+  it("checks the sound only where a narration take plays, expecting it quieter by its gain, and checks again when it could not be read (#366)", { timeout: 60_000 }, async () => {
+    await ws.create();
+    const seen: RenderEvidence[] = [];
+    let answer: Finding[] = [];
+    const checkRender = async (evidence: RenderEvidence) => {
+      seen.push(evidence);
+      return answer;
+    };
+    await pass({ checkRender });
+    const d = await doc();
+    const speaking = speakingScenes(d);
+    const where = (now: Production, s: Scene, gainDb = 0) => ({ sceneId: s.id, startFrame: voiceClip(now, s)!.start, durationFrames: voiceClip(now, s)!.duration, gainDb });
+    expect(seen.at(-1)!.narration).toEqual(speaking.map((s) => where(d, s)));
+
+    // The person turns one take down to -35 dB and another to -20 dB, and lays a copy of a take on the music lane.
+    const [quiet, lower] = speaking;
+    await personChange([
+      { op: "setClipKeyframes", clipId: voiceClip(d, quiet)!.id, property: "gainDb", keyframes: [{ frame: 0, value: -35 }] },
+      { op: "setClipKeyframes", clipId: voiceClip(d, lower)!.id, property: "gainDb", keyframes: [{ frame: 0, value: -20 }] },
+      { op: "insertClip", trackId: STUDIO_TRACKS.music, clip: { kind: "audio", id: "music-copy", start: 0, duration: 30, source: { mediaId: voiceClip(d, quiet)!.source.mediaId, inUs: 0, outUs: 1_000_000 }, gainDb: [], sceneId: lower.id } },
+    ]);
+    // Its sound cannot be read this time.
+    answer = [{ code: "narration_unmeasured", severity: "material", sceneId: lower.id, message: "the sound where this scene's narration is placed could not be read from the video" }];
+    const unread = await pass({ checkRender });
+    const now = await doc();
+    // A take turned down past -30 dB is hardly heard, so it is not checked; one turned down less is expected that much quieter; another lane is not narration.
+    expect(seen.at(-1)!.narration).toEqual(speaking.filter((s) => s !== quiet).map((s) => where(now, s, s === lower ? -20 : 0)));
+    // Unread is not evidence about the video: the next pass checks it again.
+    expect(steps(unread.report, "check-render")).toMatchObject([{ outcome: "failed" }]);
+    answer = [];
+    const checks = seen.length;
+    const again = await pass({ checkRender });
+    expect(seen).toHaveLength(checks + 1);
+    expect(ran(again.report, "check-render")).toEqual([ID]);
   });
 
   describe("Try once more, for a take charged and not delivered (#366)", () => {

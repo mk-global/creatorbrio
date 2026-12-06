@@ -2272,11 +2272,15 @@ export class Pass {
         const end = Math.max(...owned.map((o) => o.clip.start + o.clip.duration));
         return [{ sceneId: s.id, frame: start + Math.floor((end - start) / 2) }];
       });
-      // Where the plan mixes a take in, its sound must be heard in the video (#366), unless the person turned it down to nothing.
+      // Where the plan mixes a take in, its sound must be heard in the video (#366), as much quieter as the person turned it down,
+      // unless they turned it down until it is hardly heard.
       const clipScene = new Map((this.doc.timeline.tracks.find((t) => t.id === STUDIO_TRACKS.narration)?.clips ?? []).map((c) => [c.id, c.sceneId]));
-      const narration = compiled.plan.audio
-        .filter((a) => clipScene.has(a.clipId) && a.envelope.some((p) => p.gain >= NARRATION_AUDIBLE_GAIN))
-        .map((a) => ({ ...(clipScene.get(a.clipId) ? { sceneId: clipScene.get(a.clipId) } : {}), startFrame: a.startFrame, durationFrames: a.durationFrames }));
+      const narration = compiled.plan.audio.flatMap((a) => {
+        const loudest = Math.max(...a.envelope.map((p) => p.gain));
+        if (!clipScene.has(a.clipId) || !(loudest >= NARRATION_AUDIBLE_GAIN)) return [];
+        const sceneId = clipScene.get(a.clipId);
+        return [{ ...(sceneId ? { sceneId } : {}), startFrame: a.startFrame, durationFrames: a.durationFrames, gainDb: Math.round(20 * Math.log10(loudest) * 10) / 10 || 0 }];
+      });
       findings = await (this.deps.checkRender ?? checkRender)({ state: job?.state ?? "missing", verificationOk: !!job?.verification?.ok, videoPath: video.path, canvas: compiled.plan.canvas, durationFrames: compiled.plan.durationFrames, sceneFrames, narration });
       // A check the environment prevented (no FFmpeg, a timeout) is not evidence about the video: it runs again next pass.
       const environmental = findings.some((f) => ENVIRONMENT_FINDINGS.has(f.code));
@@ -2354,9 +2358,9 @@ function retriedOutcome(outputs: Record<string, string>): string {
 }
 
 /** Render-check findings that say the check could not run, not that the video is wrong. */
-const ENVIRONMENT_FINDINGS: ReadonlySet<string> = new Set(["tools_missing", "unreadable_video"]);
-/** A take whose gain never reaches this (linear, -40 dB) was turned down to nothing by the person, so the render check does not expect it heard. */
-const NARRATION_AUDIBLE_GAIN = 0.01;
+const ENVIRONMENT_FINDINGS: ReadonlySet<string> = new Set(["tools_missing", "unreadable_video", "narration_unmeasured"]);
+/** A take whose gain never reaches this (linear, -30 dB) was turned down by the person until it is hardly heard, so the render check does not expect it heard. */
+const NARRATION_AUDIBLE_GAIN = 10 ** (-30 / 20);
 /** Findings that keep a production from review until they are settled; a person's own decisions are reported but never hold it. */
 const HOLDS_READINESS: ReadonlySet<string> = new Set(["editorial_open"]);
 /** Whether a finding holds review: the codes above and every material `narration_` finding (#348). */

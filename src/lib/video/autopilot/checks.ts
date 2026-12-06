@@ -9,8 +9,9 @@
  *   almost no bright pixels: a dark brand background with white text is not
  *   black, and a stray bright pixel or faint noise does not make black visible).
  *   Where the plan places a narration take, the video's sound must be heard
- *   (#366): a take left out of the mix is silence where the person expects
- *   speech. Any sound there passes, so music under a missing take would hide it.
+ *   (#366), expected as much quieter as the person turned the take down: a
+ *   take left out of the mix is silence where the person expects speech. Any
+ *   sound there passes, so music under a missing take would hide it.
  *
  * Each names its validator and version and the policy version; both are part
  * of its fingerprint, so changing a check invalidates exactly the evidence it
@@ -39,9 +40,10 @@ export const BLACK_FRAME_LUMA = 6;
 export const BLACK_FRAME_BRIGHT_SHARE = 0.001;
 const BRIGHT_LUMA = 48;
 /**
- * A narration take is heard where the video's loudest sample over its span
- * reaches this, in dBFS. Digital silence reads about -91 and the stand-in's
- * tone about -29 before the profile's loudness normalisation; speech peaks far
+ * A narration take at its full gain is heard where the video's loudest sample
+ * over its span reaches this, in dBFS; one the person turned down is expected
+ * that much lower. Digital silence reads about -91 and the stand-in's tone
+ * about -29 before the profile's loudness normalisation; speech peaks far
  * above it.
  */
 export const NARRATION_HEARD_DBFS = -50;
@@ -79,8 +81,8 @@ export interface RenderEvidence {
   durationFrames: number;
   /** The frame at the middle of each realized scene. */
   sceneFrames: Array<{ sceneId: string; frame: number }>;
-  /** Where the plan mixes a narration take in, in frames: its sound must be heard there (#366). */
-  narration?: Array<{ sceneId?: string; startFrame: number; durationFrames: number }>;
+  /** Where the plan mixes a narration take in, in frames, and its loudest gain there in dB: its sound must be heard there (#366). */
+  narration?: Array<{ sceneId?: string; startFrame: number; durationFrames: number; gainDb: number }>;
 }
 
 /** Checks the actual rendered file. Missing tools are a finding, never a pass. */
@@ -133,7 +135,7 @@ async function probe(evidence: RenderEvidence, ffprobe: string, ffmpeg: string, 
       f("narration_unmeasured", "the sound where this scene's narration is placed could not be read from the video", take.sceneId);
       continue;
     }
-    if (!(peak >= NARRATION_HEARD_DBFS)) f("narration_silent", "the video is silent where this scene's narration is placed, so its take is not heard in the export", take.sceneId);
+    if (!(peak >= NARRATION_HEARD_DBFS + Math.min(0, take.gainDb))) f("narration_silent", "the video is silent where this scene's narration is placed, so its take is not heard in the export", take.sceneId);
   }
 }
 
@@ -141,7 +143,8 @@ async function probe(evidence: RenderEvidence, ffprobe: string, ffmpeg: string, 
 async function peakDbfs(ffmpeg: string, videoPath: string, from: number, seconds: number): Promise<number> {
   const { stderr } = await run(ffmpeg, ["-nostdin", "-hide_banner", "-ss", from.toFixed(3), "-t", seconds.toFixed(3), "-i", `file:${videoPath}`, "-vn", "-af", "volumedetect", "-f", "null", "-"], { timeout: 60_000, maxBuffer: 1 << 22 });
   const max = /max_volume: (-?(?:inf|[\d.]+)) dB/.exec(stderr)?.[1];
-  // No sound stream, or no sample in the span, measures nothing: silence.
+  // No sample in the span measures nothing: silence. A video with no sound stream at all makes FFmpeg fail instead,
+  // which is `narration_unmeasured`, never silence.
   if (max === undefined) return Number.NEGATIVE_INFINITY;
   return max === "-inf" ? Number.NEGATIVE_INFINITY : Number(max);
 }
