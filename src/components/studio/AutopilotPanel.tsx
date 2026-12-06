@@ -31,7 +31,7 @@ const usd = (n: number) => `$${n.toFixed(2)}`;
 export function AutopilotPanel() {
   const { api, session, state: ws } = useWorkspace();
   const production = ws.view.production;
-  const { state, busy, stop, resume, setBudget, setNarrationBudget } = useAutopilotRun(api, session, production.id);
+  const { state, busy, stop, resume, retryNarration, setBudget, setNarrationBudget } = useAutopilotRun(api, session, production.id);
   const [open, setOpen] = useState(true);
   // A control's answer, shown only while the run is as it was then, so a later reason is never hidden.
   const [message, setMessage] = useState<{ text: string; of: string } | null>(null);
@@ -118,7 +118,7 @@ export function AutopilotPanel() {
       {open && (
         <div id={`${id}-details`} className="grid max-h-72 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-4 overflow-y-auto border-t border-border px-4 py-3">
           <div className="min-w-0">
-            <AutopilotReport run={run} brandId={production.brandId} />
+            <AutopilotReport run={run} brandId={production.brandId} retry={{ busy, send: (sceneId) => void act(() => retryNarration(sceneId)) }} />
             <form
               className="mt-3 flex flex-wrap items-center gap-2"
               onSubmit={(e) => {

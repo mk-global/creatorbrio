@@ -7,6 +7,8 @@ import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { Finding } from "@/lib/video/autopilot/types";
+
 const hooks = vi.hoisted(() => ({ values: [] as unknown[], next: 0 }));
 vi.mock("react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react")>();
@@ -175,5 +177,34 @@ describe("the run's finding that no narration voice is chosen (#366)", () => {
     expect(noVoice).toMatch(/<a [^>]*href="\/brands\/brand%20one"[^>]*>Set the brand(&#x27;|')s voice<\/a>/);
     const other = renderToStaticMarkup(AutopilotReport({ run: run([{ code: "narration_engine_not_set_up", severity: "material", message: "No narration engine is set up" }]), brandId: "default" }) as ReactElement);
     expect(other).not.toContain("/brands/");
+  });
+});
+
+describe("Try once more, for a take charged and not delivered (#366)", () => {
+  const run = (findings: Finding[]) => ({
+    state: "failed" as const,
+    reason: "scene 2 could not be narrated",
+    active: false,
+    passes: 1,
+    budget: budget(37, 5000),
+    report: { pass: 1, startedAt: "", endedAt: "", trigger: "start", state: "failed" as const, committedChangeSets: 0, costUsd: 0, steps: [], findings },
+  });
+  const failed: Finding = { code: "narration_take_failed", severity: "material", sceneId: "scene-2", message: "Scene 2's narration failed", retryCharacters: 1234 };
+
+  it("offers the button only while the finding offers it, naming what it is charged again", async () => {
+    const { AutopilotReport } = await import("@/components/studio/AutopilotReport");
+    const sent: string[] = [];
+    const tree = AutopilotReport({ run: run([failed]), brandId: "default", retry: { busy: false, send: (sceneId) => void sent.push(sceneId) } }) as ReactNode;
+    const button = find(tree, (p) => typeof p.onClick === "function")!;
+    expect(renderToStaticMarkup(button as ReactElement)).toContain("Try once more (about 1,234 characters, charged again)");
+    (button.props.onClick as () => void)();
+    expect(sent).toEqual(["scene-2"]);
+    // Busy: shown but not pressable.
+    expect(find(AutopilotReport({ run: run([failed]), brandId: "default", retry: { busy: true, send: () => undefined } }) as ReactNode, (p) => typeof p.onClick === "function")!.props.disabled).toBe(true);
+    // Already tried once more, or another finding: no button.
+    const tried: Finding = { ...failed, retryCharacters: undefined };
+    for (const findings of [[tried], [{ ...failed, code: "narration_no_voice" }]]) {
+      expect(renderToStaticMarkup(AutopilotReport({ run: run(findings), brandId: "default", retry: { busy: false, send: () => undefined } }) as ReactElement)).not.toContain("Try once more");
+    }
   });
 });

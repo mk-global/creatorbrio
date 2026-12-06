@@ -138,7 +138,7 @@ interface Entry {
   queued: number;
 }
 
-export type ControlResult = { ok: true; status: RunStatus } | { ok: false; code: "not_found" | "no_run" | "already_started" | "invalid_budget"; message: string };
+export type ControlResult = { ok: true; status: RunStatus } | { ok: false; code: "not_found" | "no_run" | "already_started" | "invalid_budget" | "nothing_to_retry"; message: string };
 
 function log(event: string, fields: Record<string, unknown>): void {
   console.info(JSON.stringify({ component: "video-autopilot", event, ...fields }));
@@ -331,6 +331,32 @@ export class AutopilotController {
     log("run_resumed", { productionId, from: status.run.state });
     this.schedule(productionId, "resume", 0);
     return { ok: true, status: (await this.status(productionId))! };
+  }
+
+  /**
+   * The person's "Try once more" for a scene whose take the narration engine
+   * charged for and did not deliver (#366): grants the next pass one more
+   * send of that exact request, then resumes the run as Resume does. Refused
+   * when the scene's latest take did not fail that way, or was already tried
+   * once more. The pass checks the narration budget before sending, as for any
+   * take, and uses the grant up before it sends. Only a person may call this.
+   */
+  async retryNarration(productionId: string, sceneId: string): Promise<ControlResult> {
+    const e = this.entry(productionId);
+    try {
+      return await this.inTurn(e, async () => {
+        const ledger = this.ledger(productionId);
+        if (!(await ledger.readRun())) return { ok: false, code: "no_run", message: "this production has no automatic run" };
+        const latest = (await ledger.listSteps()).filter((r) => r.kind === "narrate" && r.unit === sceneId).sort((a, b) => a.at.localeCompare(b.at)).pop();
+        const retryable = latest?.status === "failed" && latest.outputs.possiblyCharged !== "true" && Number(latest.outputs.charged ?? "0") > 0 && latest.outputs.retried !== "true";
+        if (!retryable) return { ok: false, code: "nothing_to_retry", message: "this scene has no narration the engine charged for and did not deliver that can be tried once more" };
+        await ledger.updateRun((run) => ({ ...run!, narrationRetry: { fingerprint: latest.fingerprint, sceneId }, updatedAt: this.now() }));
+        log("narration_retry_granted", { productionId, sceneId });
+        return this.resumeNow(productionId);
+      });
+    } finally {
+      this.release(productionId, e);
+    }
   }
 
   async setBudget(productionId: string, capUsd: number): Promise<ControlResult> {

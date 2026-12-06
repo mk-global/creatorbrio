@@ -169,6 +169,11 @@ export class StudioApi {
     return (await this.call<{ run: AutopilotRunView }>("POST", `/api/video/productions/${enc(productionId)}/autopilot/resume`, {})).run;
   }
 
+  /** "Try once more" for a scene whose narration the engine charged for and did not deliver: sent once more, charged again, and the run resumes (#366). */
+  async retryAutopilotNarration(productionId: string, sceneId: string): Promise<AutopilotRunView> {
+    return (await this.call<{ run: AutopilotRunView }>("POST", `/api/video/productions/${enc(productionId)}/autopilot/retry-narration`, { sceneId })).run;
+  }
+
   async setAutopilotBudget(productionId: string, capUsd: number): Promise<AutopilotRunView> {
     return (await this.call<{ run: AutopilotRunView }>("PUT", `/api/video/productions/${enc(productionId)}/autopilot/budget`, { capUsd })).run;
   }

@@ -4,11 +4,14 @@
  * The latest pass of an automatic run (#284): each step as made, reused,
  * skipped or failed, with the reason the server gave, and the findings that
  * need the person, material ones first. A finding that no narration voice is
- * chosen links to the brand's screen, where the voice is set (#366).
+ * chosen links to the brand's screen, where the voice is set, and a take the
+ * engine charged for and did not deliver offers "Try once more", which sends
+ * that request once more, charged again, only when pressed (#366).
  */
 import Link from "next/link";
 import { AlertTriangle, CheckCircle2, CircleDot, RefreshCw, SkipForward, XCircle } from "lucide-react";
 
+import { Button } from "@/components/ui/button";
 import { reportHeadline, stepName } from "@/lib/video/studio/autopilot-status";
 import type { AutopilotRunView } from "@/lib/video/studio/types";
 
@@ -19,7 +22,7 @@ const OUTCOME = {
   failed: { icon: XCircle, label: "failed" },
 } as const;
 
-export function AutopilotReport({ run, brandId }: { run: AutopilotRunView; brandId: string }) {
+export function AutopilotReport({ run, brandId, retry }: { run: AutopilotRunView; brandId: string; retry?: { busy: boolean; send: (sceneId: string) => void } }) {
   const report = run.report;
   if (!report) return <p className="text-xs text-muted-foreground">The first pass is starting.</p>;
   const findings = [...report.findings].sort((a, b) => (a.severity === b.severity ? 0 : a.severity === "material" ? -1 : 1));
@@ -60,6 +63,13 @@ export function AutopilotReport({ run, brandId }: { run: AutopilotRunView; brand
                         Set the brand&apos;s voice
                       </Link>
                     </>
+                  )}
+                  {retry && f.code === "narration_take_failed" && f.sceneId && f.retryCharacters !== undefined && (
+                    <span className="mt-1 flex">
+                      <Button variant="outline" size="sm" className="h-7" disabled={retry.busy} onClick={() => retry.send(f.sceneId!)}>
+                        Try once more (about {f.retryCharacters.toLocaleString("en-US")} characters, charged again)
+                      </Button>
+                    </span>
                   )}
                 </span>
               </li>

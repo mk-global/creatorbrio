@@ -87,6 +87,14 @@ export interface RunRecord {
    * started with.
    */
   pipeline?: "narrated";
+  /**
+   * The person's "Try once more" for a take the narration engine charged for
+   * and did not deliver (#366): the next pass sends that exact request (its
+   * narrate fingerprint) once more, within the narration budget, and clears
+   * this before sending. A failed record of a request tried once more is kept
+   * as `retried`, and is never offered or sent again.
+   */
+  narrationRetry?: { fingerprint: string; sceneId: string } | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -113,6 +121,12 @@ export interface Finding {
    * it whether a line has changed since the finding was made (#356). Set on the editorial review's findings only.
    */
   lineContents?: Record<string, { text: string; claimIds: string[] }>;
+  /**
+   * On a `narration_take_failed` finding for a take charged and not delivered
+   * that has not been tried once more: the characters sending it once more is
+   * expected to cost, charged again. The Studio offers "Try once more" (#366).
+   */
+  retryCharacters?: number;
 }
 
 export interface StepRecord {

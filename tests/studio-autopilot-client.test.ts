@@ -33,11 +33,13 @@ describe("automatic production through the Studio's API client", () => {
     expect(await api.stopAutopilot("auto/1")).toEqual(RUN);
     expect(await api.resumeAutopilot("auto/1")).toEqual(RUN);
     expect(await api.setAutopilotBudget("auto/1", 5)).toEqual(RUN);
+    expect(await api.retryAutopilotNarration("auto/1", "scene-2")).toEqual(RUN);
     expect(sent.map(({ method, url, body }) => ({ method, url, body }))).toEqual([
       { method: "GET", url: "/api/video/productions/auto%2F1/autopilot", body: undefined },
       { method: "POST", url: "/api/video/productions/auto%2F1/autopilot/stop", body: {} },
       { method: "POST", url: "/api/video/productions/auto%2F1/autopilot/resume", body: {} },
       { method: "PUT", url: "/api/video/productions/auto%2F1/autopilot/budget", body: { capUsd: 5 } },
+      { method: "POST", url: "/api/video/productions/auto%2F1/autopilot/retry-narration", body: { sceneId: "scene-2" } },
     ]);
     expect(sent.every((s) => s.header === STUDIO_HEADER.value)).toBe(true);
   });
