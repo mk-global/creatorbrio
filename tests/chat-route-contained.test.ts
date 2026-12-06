@@ -327,6 +327,46 @@ describe("a contained design run", () => {
     await expect(stat(env.CLAUDE_CODE_TMPDIR)).rejects.toThrow();
   });
 
+  it("is not refused for a configured provider key: it runs, its sandbox denies the application's environment files and its environment holds no key (#347)", async () => {
+    await play("success");
+    const { own } = await newCarousels();
+    const KEY = "sk_synthetic_elevenlabs_0123456789abcdef";
+    // The key is in the server's environment and in an environment file of the application's root, as the legacy agent would be refused for.
+    process.env.ELEVENLABS_API_KEY = KEY;
+    process.env.BRAVE_SEARCH_API_KEY = KEY;
+    await writeFile(path.join(workdir, ".env"), `ELEVENLABS_API_KEY=${KEY}\n`);
+    await writeFile(path.join(workdir, ".env.local"), `BRAVE_SEARCH_API_KEY=${KEY}\n`);
+    try {
+      const { raw, events } = await postChat({ carouselId: own.id });
+      expect(events.some((event) => event.type === "error")).toBe(false);
+      expect(events.at(-1)).toEqual({ type: "done", sessionId: SESSION });
+      expect((await getCarousel(own.id))?.slides).toHaveLength(3);
+
+      // The sandbox settings the run was started with deny the application's root, which holds every environment file of every mode, and re-allow none of it.
+      const argv = await recordedJson<string[]>("argv.json");
+      const settings = JSON.parse(argv[argv.indexOf("--settings") + 1]);
+      const root = await realpath(workdir);
+      const { environmentFilePaths } = await import("@/lib/provider-credentials");
+      const inside = (file: string, dir: string) => file === dir || file.startsWith(`${dir}/`);
+      for (const mode of ["development", "production", "test"] as const) {
+        for (const file of environmentFilePaths(root, mode)) {
+          expect(settings.sandbox.filesystem.denyRead.some((dir: string) => inside(file, dir)), file).toBe(true);
+          expect(settings.sandbox.filesystem.allowRead.some((dir: string) => inside(file, dir)), file).toBe(false);
+          expect(settings.permissions.deny.some((rule: string) => rule === `Read(/${root}/**)`), file).toBe(true);
+        }
+      }
+      // Denial is the protection; the environment is the second line. Neither the key nor the file's name reaches the agent or the stream.
+      const env = await recordedJson<Record<string, string>>("env.json");
+      expect(Object.keys(env)).not.toContain("ELEVENLABS_API_KEY");
+      expect(Object.keys(env)).not.toContain("BRAVE_SEARCH_API_KEY");
+      expect(JSON.stringify(env)).not.toContain(KEY);
+      expect(raw).not.toContain(KEY);
+    } finally {
+      delete process.env.ELEVENLABS_API_KEY;
+      delete process.env.BRAVE_SEARCH_API_KEY;
+    }
+  });
+
   it("runs the CLI with the server-owned home and never the person's home or configuration folder (#242)", async () => {
     await play("success");
     const { own } = await newCarousels();

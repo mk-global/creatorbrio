@@ -17,6 +17,7 @@ import {
   type ContainedLayout,
 } from "@/lib/design-agent-profile";
 import { designAgentArgs } from "@/lib/design-agent";
+import { environmentFilePaths, type EnvFileMode } from "@/lib/provider-credentials";
 import { DIRECTOR_PROFILE, directorArgs } from "@/lib/visual-director";
 
 const LAYOUT: ContainedLayout = {
@@ -175,6 +176,45 @@ describe("contained profile settings", () => {
     const mac = containedSettings({ ...LAYOUT, platform: "darwin", homeDir: "/Users/designer" }) as typeof settings;
     expect(mac.sandbox.filesystem.denyRead).toContain("/Users/designer/Library/Keychains");
     expect(mac.permissions.deny).toContain("Read(//Users/designer/Library/Keychains/**)");
+  });
+});
+
+describe("the contained profile and the files that hold provider credentials (#347)", () => {
+  const settings = containedSettings(LAYOUT) as { sandbox: { filesystem: { denyRead: string[]; allowRead: string[] } }; permissions: { allow: string[]; deny: string[] } };
+  const within = (file: string, dir: string) => file === dir || file.startsWith(dir.endsWith("/") ? dir : `${dir}/`);
+  const modes: EnvFileMode[] = ["development", "production", "test"];
+
+  it("denies the shell every environment file of every mode under the application's root, and re-allows none of them", () => {
+    const files = [...new Set(modes.flatMap((mode) => environmentFilePaths(LAYOUT.repoDir, mode)))];
+    // .env, .env.local, and the mode-specific files of all three modes.
+    expect(files).toHaveLength(8);
+    for (const file of files) {
+      expect(settings.sandbox.filesystem.denyRead.some((dir) => within(file, dir)), `${file} is not denied to the shell`).toBe(true);
+      // A re-allowed folder that holds the file, or the file itself, would open it again.
+      expect(settings.sandbox.filesystem.allowRead.some((dir) => within(file, dir)), `${file} is re-allowed`).toBe(false);
+    }
+    // The root itself is denied, not a list of files that a new file name would escape.
+    expect(settings.sandbox.filesystem.denyRead).toContain(LAYOUT.repoDir);
+  });
+
+  it("refuses the Read tool the same files by name, and allows it nothing that holds one", () => {
+    const files = environmentFilePaths(LAYOUT.repoDir, "development");
+    const refusedByName = (file: string) => settings.permissions.deny.some((rule) => rule.startsWith("Read(//") && rule.endsWith("/**)") && within(file, rule.slice("Read(//".length - 1, -"/**)".length)));
+    for (const file of files) {
+      expect(refusedByName(file), `${file} is not refused to Read`).toBe(true);
+      expect(settings.permissions.allow.some((rule) => within(file, rule.slice("Read(/".length, -"/**)".length))), `${file} is allowed to Read`).toBe(false);
+    }
+  });
+
+  it("denies them wherever the repository is, by deriving the denial from the layout's repository folder", () => {
+    const moved = containedSettings({ ...LAYOUT, repoDir: "/opt/apps/another-checkout", dataDir: "/opt/apps/another-checkout/data" }) as typeof settings;
+    for (const file of environmentFilePaths("/opt/apps/another-checkout", "production")) expect(moved.sandbox.filesystem.denyRead.some((dir) => within(file, dir))).toBe(true);
+  });
+
+  it("gives the contained CLI no provider key in its environment either, from whatever the server holds", () => {
+    const env = containedEnv({ PATH: "/usr/bin", HOME: "/home/designer", ELEVENLABS_API_KEY: "sk_synthetic", BRAVE_SEARCH_API_KEY: "synthetic" }, { tempDir: "/tmp/cbrs/a1b", token: "t", home: "/h", signInToken: "s" });
+    expect(Object.keys(env)).not.toContain("ELEVENLABS_API_KEY");
+    expect(Object.keys(env)).not.toContain("BRAVE_SEARCH_API_KEY");
   });
 });
 
