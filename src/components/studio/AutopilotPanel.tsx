@@ -79,11 +79,13 @@ export function AutopilotPanel() {
         <span
           className={cn(
             "inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium",
-            status.tone === "attention" ? "bg-destructive/10 text-destructive" : "bg-muted text-foreground"
+            // A decision is the brand's Warning, as the findings box under it is: foreground text, the tone in the icon and edge (#335).
+            status.tone === "attention" ? "bg-destructive/10 text-destructive" : status.tone === "decision" ? "bg-warning-surface text-foreground ring-1 ring-inset ring-warning/40" : "bg-muted text-foreground"
           )}
           aria-live="polite"
         >
           {working && <Loader2 className="h-3 w-3 animate-spin" aria-hidden />}
+          {status.tone === "decision" && <AlertTriangle className="h-3 w-3 text-warning" aria-hidden />}
           {status.label}
         </span>
         {stage && <span className="text-xs text-muted-foreground">{stage}</span>}

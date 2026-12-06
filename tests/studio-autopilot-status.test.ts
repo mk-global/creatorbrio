@@ -38,7 +38,8 @@ describe("the panel's state", () => {
 
   it("asks for a decision when an idle run's latest pass left a material finding", () => {
     const status = autopilotStatus({ state: "idle", active: false, report: report([reused], [{ code: "hand_edit_kept", severity: "material", message: "will not overwrite your edit", sceneId: "scene-2" }]) });
-    expect(status).toEqual({ label: "Needs your decision", tone: "attention" });
+    // Nothing failed, so it is the brand's Warning, not an Alert (#335).
+    expect(status).toEqual({ label: "Needs your decision", tone: "decision" });
   });
 
   it("says working, never up to date, while a pass runs or an edit's pass is due", () => {
@@ -291,18 +292,22 @@ describe("the report after a pass that left none (#335)", () => {
   const view = (over: Partial<Pick<AutopilotRunView, "state" | "active" | "passes" | "report">>) =>
     ({ state: "idle", active: false, passes: 3, report: report([reused]), ...over }) as Pick<AutopilotRunView, "state" | "active" | "passes" | "report">;
 
-  it("names the report shown as the last pass to finish when the server stopped the next one, and says that one is not listed", () => {
+  it("names the report shown as the last pass to finish when the run is interrupted, and says the next pass is not listed", () => {
     // The real run's case: a pass the budget stopped, then one the server stopped after it had made the outline and scenes.
     const budgetStopped = { ...report([]), pass: 1, state: "budget_exhausted" as const };
-    expect(reportHeading(view({ state: "interrupted", passes: 1, report: budgetStopped }))).toEqual({
+    const interrupted = view({ state: "interrupted", passes: 1, report: budgetStopped });
+    expect(reportHeading(interrupted)).toEqual({
       headline: "Pass 1, the last to finish: no steps run",
-      note: "Pass 2 did not finish, so its steps are not listed here.",
+      note: "Pass 2 did not finish, or never started; nothing it did is listed here.",
     });
+    // The run view looks the same when that pass never began (a Resume marked the run as running, then the server stopped
+    // first or another process held the run's lease), so the note is true either way.
+    expect(reportHeading(interrupted).note).toMatch(/did not finish, or never started/);
   });
 
   it("names it as the last reported when a later pass ended without writing its report", () => {
     expect(reportHeading(view({ passes: 4 }))).toEqual({ headline: "Pass 3, the last reported: nothing needed doing", note: "Pass 4 left no report, so its steps are not listed here." });
-    // A pass the server stopped after an earlier one's report went missing: the missing one is named, never a pass that may not have started.
+    // An interrupted run after an earlier pass's report went missing: the counted pass without a report is named, not the next.
     expect(reportHeading(view({ state: "interrupted", passes: 4 })).note).toBe("Pass 4 left no report, so its steps are not listed here.");
   });
 
@@ -315,9 +320,17 @@ describe("the report after a pass that left none (#335)", () => {
 
   it("says the first pass is starting only while it is", () => {
     expect(reportHeading(view({ state: "running", active: true, passes: 0, report: null }))).toEqual({ headline: "The first pass is starting.", note: null });
-    expect(reportHeading(view({ state: "interrupted", passes: 0, report: null }))).toEqual({ headline: "No pass has finished yet.", note: "Pass 1 did not finish, so its steps are not listed here." });
+    expect(reportHeading(view({ state: "interrupted", passes: 0, report: null }))).toEqual({ headline: "No pass has finished yet.", note: "Pass 1 did not finish, or never started; nothing it did is listed here." });
     // A run that failed or was stopped before its first pass ran.
     expect(reportHeading(view({ state: "failed", passes: 0, report: null }))).toEqual({ headline: "No pass has finished yet.", note: null });
+  });
+
+  it("never says no pass has finished when one did and its report is missing", () => {
+    // The first pass ended (the run counted it) but its report was never written: the server stopped between the two.
+    expect(reportHeading(view({ passes: 1, report: null }))).toEqual({ headline: "No pass report to show yet.", note: "Pass 1 left no report, so its steps are not listed here." });
+    expect(reportHeading(view({ state: "interrupted", passes: 1, report: null }))).toEqual({ headline: "No pass report to show yet.", note: "Pass 1 left no report, so its steps are not listed here." });
+    // And a later pass working meanwhile is not the first.
+    expect(reportHeading(view({ state: "running", active: true, passes: 1, report: null }))).toEqual({ headline: "No pass report to show yet.", note: null });
   });
 });
 
@@ -360,6 +373,6 @@ describe("the report in the panel (#335)", () => {
   it("names an earlier pass's report as such after an interruption", () => {
     const text = decoded(renderToStaticMarkup(createElement(AutopilotReport, { run: runView({ state: "interrupted", passes: 1, report: { ...report([]), pass: 1 } }) })));
     expect(text).toContain("Pass 1, the last to finish: no steps run");
-    expect(text).toContain("Pass 2 did not finish, so its steps are not listed here.");
+    expect(text).toContain("Pass 2 did not finish, or never started; nothing it did is listed here.");
   });
 });

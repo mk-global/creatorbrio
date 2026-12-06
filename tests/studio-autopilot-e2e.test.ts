@@ -317,14 +317,25 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
 
     await page.waitForFunction((text) => document.body.innerText.includes(text) && document.body.innerText.includes("Needs your decision"), { timeout: 30_000 }, message);
     const decisions = await byName('[name="Needs your decision"][role="list"]');
+    // Measured, not read: every decision is drawn whole (nothing overflows its item), and this one lies inside the
+    // panel's box, clear of the fade at its foot, in the window, and above the first step, with nothing scrolled.
     const seen = await decisions.evaluate((list, text) => {
       const details = list.closest('[id$="-details"]')!;
-      const item = [...list.querySelectorAll("li")].find((li) => li.textContent!.includes(text))!;
+      const items = [...list.querySelectorAll("li")];
+      const item = items.find((li) => li.textContent!.includes(text))!;
       const firstStep = list.nextElementSibling!.querySelector("li")!;
-      const [r, box, step] = [item, details, firstStep].map((e) => e.getBoundingClientRect());
-      return { text: item.textContent, scrolled: details.scrollTop, inPanel: r.top >= box.top && r.bottom <= box.bottom, inWindow: r.top >= 0 && r.bottom <= window.innerHeight, aboveSteps: r.bottom <= step.top };
+      const [r, box, step, fade] = [item, details, firstStep, details.lastElementChild!].map((e) => e.getBoundingClientRect());
+      return {
+        text: item.textContent,
+        clipped: items.filter((li) => li.scrollHeight > li.clientHeight || li.scrollWidth > li.clientWidth).length,
+        scrolled: details.scrollTop,
+        inPanel: r.top >= box.top && r.bottom <= box.bottom,
+        aboveFade: r.bottom <= fade.top,
+        inWindow: r.top >= 0 && r.bottom <= window.innerHeight,
+        aboveSteps: r.bottom <= step.top,
+      };
     }, message);
-    expect(seen).toEqual({ text: `Scene 2: ${message}`, scrolled: 0, inPanel: true, inWindow: true, aboveSteps: true });
+    expect(seen).toEqual({ text: `Scene 2: ${message}`, clipped: 0, scrolled: 0, inPanel: true, aboveFade: true, inWindow: true, aboveSteps: true });
 
     // The steps run past the panel's foot, and macOS hides the scroll bar: a fade says there is more, until the end is reached.
     const details = (await decisions.evaluateHandle((list) => list.closest('[id$="-details"]')!)) as ElementHandle<HTMLElement>;

@@ -2,16 +2,19 @@
 
 /**
  * The latest pass of an automatic run (#284). The findings that need the
- * person's decision come first, whole, in the attention tone, so one is in
- * view without scrolling however many steps the pass reports (#335); then each
+ * person's decision come first, whole, in the notices' Warning tone (nothing
+ * failed, and the brand keeps Alert for errors), so one is in view without
+ * scrolling however many steps the pass reports (#335); then each
  * step as made, reused, skipped or failed, with the reason the server gave;
  * then the notes. After an interrupted pass the heading names the report as an
  * earlier pass's and says which pass is not listed.
  */
 import { AlertTriangle, CheckCircle2, CircleDot, RefreshCw, SkipForward, XCircle } from "lucide-react";
 
+import { NOTICE_TONES } from "@/components/ui/notice";
 import { reportHeading, stepName } from "@/lib/video/studio/autopilot-status";
 import type { AutopilotRunView } from "@/lib/video/studio/types";
+import { cn } from "@/lib/utils";
 
 const OUTCOME = {
   ran: { icon: RefreshCw, label: "made" },
@@ -49,10 +52,10 @@ export function AutopilotReport({ run }: { run: AutopilotRunView }) {
       )}
       {note && <p className="mt-0.5 text-xs text-muted-foreground">{note}</p>}
       {decisions.length > 0 && (
-        <ul aria-label="Needs your decision" className="mt-2 space-y-1 rounded-lg border border-destructive/30 bg-destructive/5 px-2.5 py-2">
+        <ul aria-label="Needs your decision" className={cn("mt-2 space-y-1 rounded-lg border px-2.5 py-2", NOTICE_TONES.warning.box)}>
           {decisions.map((f, i) => (
             <li key={i} className="flex items-start gap-1.5 text-xs">
-              <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0 text-destructive" aria-hidden />
+              <AlertTriangle className={cn("mt-0.5 h-3 w-3 shrink-0", NOTICE_TONES.warning.icon)} aria-hidden />
               <FindingText finding={f} />
             </li>
           ))}
