@@ -1,8 +1,9 @@
 /**
  * The Inspector's note on captions automatic production made (#345): the
- * preview and the render follow the script's lines, which can differ from the
- * stored cue text the form shows, and writing or editing words there makes the
- * captions the person's. The form is rendered to HTML as the server renders
+ * preview and the render show what the narration says, or the script's lines
+ * in a scene without narration (#348), which can differ from the stored cue
+ * text the form shows, and writing or editing words there makes the captions
+ * the person's. The form is rendered to HTML as the server renders
  * it, with the workspace given by a stand-in; the decision is the helper the
  * compiler and the Outline use (`isAutomaticCaption`).
  */
@@ -46,7 +47,8 @@ function production(withScript = true): Production {
 }
 
 const form = (c: GraphicsClip) => renderToStaticMarkup(createElement(InspectorGraphic, { clip: c, info: graphicKindInfo("captions"), entry: null, update: () => undefined }));
-const NOTE = "Automatic captions. The preview and the render follow the script&#x27;s lines, which can differ from the cue text below. Writing or editing words here makes the captions yours.";
+// What the preview shows of a narrated scene is what its take says, and a re-timing of those words is kept (#348).
+const NOTE = "Automatic captions. The preview and the render show what the narration says, or the script&#x27;s lines in a scene without narration, which can differ from the cue text below. Re-timing cues that hold those words is kept. Writing or editing words here makes the captions yours.";
 
 beforeEach(() => {
   workspace.production = production();

@@ -6,6 +6,7 @@
  *   lease/<n>.json           the controller's exclusive lease, numbered; the highest is current
  *   steps/<fingerprint>.json StepRecord; final once succeeded
  *   attempts/<id>.json       AttemptRecord; reserved before a model call
+ *   takes/<fingerprint>.json KeptTake; a narration take paid for, before it is registered (#348)
  *   reports/<pass>.json      ReconcileReport
  *
  * Like the production store and the media registry, it writes its own files
@@ -20,6 +21,9 @@ import { Mutex } from "async-mutex";
 
 import { currentProcess, ownerAlive, type ProcessOwner } from "@/lib/video/process-owner";
 import { ID_PATTERN } from "@/lib/video/production/primitives";
+import type { NarrationProvenance } from "@/lib/video/narration/types";
+import { isTranscript } from "@/lib/video/narration/transcripts";
+import type { Transcript } from "@/types/production";
 import type { AttemptRecord, Budget, ReconcileReport, RunRecord, StepRecord } from "./types";
 import { RUN_RECORD_VERSION } from "./types";
 
@@ -99,8 +103,41 @@ async function readLease(file: string): Promise<LeaseRecord | "gone" | null> {
 const isOwner = (r: LeaseRecord | null): r is LeaseOwner => r !== null && !("released" in r);
 const sameOwner = (a: LeaseOwner, b: LeaseOwner) => a.instance === b.instance && a.pid === b.pid && a.host === b.host && a.startedAt === b.startedAt;
 
-export function newBudget(capUsd: number): Budget {
-  return { capUsd, spentUsd: 0, uncertainUsd: 0, narrationCharacters: 0, otherPaidUsd: 0 };
+export function newBudget(capUsd: number, narrationCapCharacters = 0): Budget {
+  return { capUsd, spentUsd: 0, uncertainUsd: 0, narrationCharacters: 0, ...(narrationCapCharacters > 0 ? { narrationCapCharacters } : {}), otherPaidUsd: 0 };
+}
+
+/** Narration characters still allowed (#348): none when no cap was set, or when an amount is not a whole number of at least zero. */
+export function remainingNarrationCharacters(budget: Budget): number {
+  const cap = budget.narrationCapCharacters ?? 0;
+  if (!Number.isSafeInteger(cap) || !Number.isSafeInteger(budget.narrationCharacters) || cap < 0 || budget.narrationCharacters < 0) return 0;
+  return Math.max(0, cap - budget.narrationCharacters);
+}
+
+/**
+ * A narration take kept the moment it is paid for (#348), before it is
+ * settled or registered: its media id (the SHA-256 of its audio, written
+ * first in the registry's generated folder), its word timings and what the
+ * engine reported, in this one record, written after the audio. A pass that
+ * stops before the take's step record settles and registers it from these
+ * and never buys it again.
+ */
+export interface KeptTake {
+  mediaId: string;
+  provenance: NarrationProvenance;
+  transcript: Transcript;
+}
+
+function isKeptTake(value: unknown): value is KeptTake {
+  if (typeof value !== "object" || value === null) return false;
+  const t = value as Record<string, unknown>;
+  if (typeof t.mediaId !== "string" || !FINGERPRINT.test(t.mediaId) || !isTranscript(t.transcript, t.mediaId)) return false;
+  const p = t.provenance as Record<string, unknown> | null;
+  if (typeof p !== "object" || p === null) return false;
+  if (typeof p.engine !== "string" || typeof p.model !== "string" || typeof p.voiceId !== "string") return false;
+  if (!(p.plan === null || typeof p.plan === "string") || !(p.requestId === null || typeof p.requestId === "string")) return false;
+  if (!Number.isSafeInteger(p.characters) || (p.characters as number) < 0) return false;
+  return Array.isArray(p.notApplied) && p.notApplied.every((n) => typeof n === "string");
 }
 
 /** What is left of the cap after completed and uncertain spend; nothing when any amount is negative or not a finite number. */
@@ -148,13 +185,13 @@ export class Ledger {
     });
   }
 
-  newRun(capUsd: number, at: string): RunRecord {
+  newRun(capUsd: number, at: string, narrationCapCharacters = 0): RunRecord {
     return {
       version: RUN_RECORD_VERSION,
       productionId: this.productionId,
       state: "running",
       reason: null,
-      budget: newBudget(capUsd),
+      budget: newBudget(capUsd, narrationCapCharacters),
       continuedAtGeneration: 0,
       passes: 0,
       openRunId: null,
@@ -302,6 +339,20 @@ export class Ledger {
   }
 
   // -- reports -----------------------------------------------------------------
+
+  // -- kept narration takes (#348) ------------------------------------------------
+
+  /** The take bought for a narrate fingerprint, kept before it was registered, or null. */
+  async readTake(fingerprint: string): Promise<KeptTake | null> {
+    if (!FINGERPRINT.test(fingerprint)) return null;
+    const value = await readJson<unknown>(path.join(this.dir, "takes", `${fingerprint}.json`)).catch(() => null);
+    return isKeptTake(value) ? value : null;
+  }
+
+  async writeTake(fingerprint: string, take: KeptTake): Promise<void> {
+    if (!FINGERPRINT.test(fingerprint) || !isKeptTake(take)) throw new Error("not a kept narration take");
+    await writeJsonAtomic(path.join(this.dir, "takes", `${fingerprint}.json`), take);
+  }
 
   async writeReport(report: ReconcileReport): Promise<void> {
     await writeJsonAtomic(path.join(this.dir, "reports", `${String(report.pass).padStart(6, "0")}.json`), report);

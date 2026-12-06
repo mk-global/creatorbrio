@@ -1116,7 +1116,8 @@ describe("a finding about no line", () => {
     expect(first.report.findings.filter((f) => f.code === "editorial_open").map((f) => f.lineIds)).toEqual([undefined, undefined]);
     // Nothing is made, and two findings wait for the person: the whole chapter's and the title's.
     const again = await pass();
-    expect(again.report.steps.every((s) => s.outcome === "reused")).toBe(true);
+    // Only narration is not reused: with no narration budget it is skipped, and the video is silent (#348).
+    expect(again.report.steps.filter((s) => s.outcome !== "reused").map((s) => [s.kind, s.outcome])).toEqual([["narrate", "skipped"]]);
     expect(reportHeadline(again.report)).toBe(`Pass ${again.report.pass}: 2 findings need your decision`);
   });
 });

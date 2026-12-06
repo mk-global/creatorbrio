@@ -8,14 +8,16 @@
  *
  * A revision that cannot be exported is not an error here: the answer carries
  * the compiler's issues in place of the plan, so the page can keep showing
- * the timeline and point at the clip to fix. Only a person may read it; the
- * answer contains no paths.
+ * the timeline and point at the clip to fix. A plan that leaves something out
+ * without stopping an export carries the compiler's `notices` (#348). Only a
+ * person may read it; the answer contains no paths.
  */
 import { DEFAULT_CATALOG } from "../../capabilities/catalog";
 import { compile } from "../../render/compile";
 import { bundledFonts } from "../../render/fonts";
 import { RenderFailure } from "../../render/execute-types";
 import { buildOverlay } from "../../render/overlay";
+import { takeWordsOf } from "../../narration/transcripts";
 import { profileFor } from "../../render/profile";
 import { authorize, run } from "./handlers";
 import { errorResponse, failureResponse, okResponse } from "./http";
@@ -29,7 +31,7 @@ export function getPreview(request: Request, productionId: string): Promise<Resp
     const head = { productionId, revision: production.revision, generation: loaded.state.generation };
 
     const media = new Map((await ctx.media.list()).map((record) => [record.mediaId, record]));
-    const compiled = compile(production, media, { profile: profileFor(production.format), catalog: DEFAULT_CATALOG });
+    const compiled = compile(production, media, { profile: profileFor(production.format), catalog: DEFAULT_CATALOG, narration: await takeWordsOf(ctx.store.root, production) });
     if (!compiled.ok) return okResponse({ ...head, preview: { ok: false, issues: compiled.issues } });
 
     let overlay;
@@ -41,6 +43,7 @@ export function getPreview(request: Request, productionId: string): Promise<Resp
       console.error("[video preview] overlay_failed", { productionId, code: error.code });
       return errorResponse(error.failureClass === "configuration" ? 503 : 500, { code: error.code, message: error.message });
     }
-    return okResponse({ ...head, preview: { ok: true, plan: compiled.plan, overlay: { html: overlay.html, activeRanges: overlay.activeRanges } } });
+    // What the plan leaves out that does not stop an export, such as a narration take that is not heard (#348), so the page can say so.
+    return okResponse({ ...head, preview: { ok: true, plan: compiled.plan, overlay: { html: overlay.html, activeRanges: overlay.activeRanges }, ...(compiled.notices ? { notices: compiled.notices } : {}) } });
   });
 }

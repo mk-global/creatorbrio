@@ -74,6 +74,7 @@ The page draws that plan, not its own interpretation of the timeline.
 - **Fonts.** The overlay document embeds its fonts as `data:` URLs.
   The app's Content-Security-Policy allows `data:` fonts on every page, since slide previews carry their fonts the same way ([#249](https://github.com/mk-global/creatorbrio/issues/249)); `/studio` still has its own rule, which now sends the same policy (`next.config.ts`, tested in `tests/app-csp.test.ts`).
 - **Gain above 1** cannot be played by a media element and is played at 1; no Studio edit produces one today.
+- **Narration not heard.** A narration take the compiler leaves out of the mix (its scene's lines say other words now, or it has no word timings or no scene) is named under the picture with why, and a button selects its clip (`PreviewNotices.tsx`, from the preview answer's `notices`, #348).
 
 ### Timeline
 
@@ -82,6 +83,7 @@ A gesture commits once, when it ends.
 A drag stops flush against a neighbour, trims stop at one frame and at the ends of the source, and snapping is to the same lane's clip edges and the playhead.
 Every clip is focusable and can be selected, moved and trimmed by one frame or one second, split, swapped and deleted from the keyboard; Space and anything with Cmd or Ctrl are left to the workspace.
 Trimming or splitting a caption clip moves its cues in the same change set, because cues are relative to their clip.
+A captions clip is labelled with the first words the preview shows of it while the preview is of the current revision, which in a narrated scene are what its take says, and with its stored first cue otherwise (`captionLabels` in `timeline-view.ts`, #348).
 
 ### Inspector
 
@@ -92,9 +94,12 @@ A draft is kept per clip until it is saved or reverted; the preview shows only w
 ### Automatic production
 
 A production made from one instruction shows the **Automatic production** panel under the header.
-Its summary line says what the run is doing, the stage the production reached ("Ready for your review" only while the run is up to date, since a stage never moves back) and the estimated spend against the budget (an estimate from Claude Code, never a bill), with the one control that fits: **Stop** while a pass works, **Resume** after a stop, failure, restart or reached budget and while the run waits, and **Continue** after the person undid, redid, restored a version or recovered the production.
+Its summary line says what the run is doing, the stage the production reached ("Ready for your review" only while the run is up to date, since a stage never moves back) and the estimated spend against the budget (an estimate from Claude Code, never a bill), with the one control that fits: **Stop** while a pass works, **Resume** after a stop, failure, restart or reached budget, while the run waits, and after a pass that left a material finding (which may ask for a change outside the production, such as a narration voice or a key, that no edit reports), and **Continue** after the person undid, redid, restored a version or recovered the production.
 It never calls the video current when it is not: **Waiting** while an agent run is open or the production kept changing, and **Needs your decision** when the latest pass left a material finding, such as a scene whose hand-edited clips it will not overwrite (`src/lib/video/studio/autopilot-status.ts`).
-Opened, it lists the latest pass (each step made, reused, skipped or failed, and why), the findings, a budget field, and the **Outline**: each scene's title and caption (for a narrated script, each of the scene's spoken lines, up to 300 characters), edited in place with `editScene` and `editScriptLine` through the session like any other edit.
+The latest pass's headline counts the same findings, a material narration finding among them, so it never says nothing needed doing beside **Needs your decision** (#348).
+The summary row wraps onto a second line in a narrow window.
+Its summary line also says how many narration characters the run has used of its narration budget, or that it has none (#348).
+Opened, it lists the latest pass (each step made, reused, skipped or failed, and why), the findings, a budget field, a narration budget field in characters (`NarrationBudgetForm.tsx`; setting one on a silent run narrates it, one set while a pass works is acted on by one more pass after it, and a failed or budget-stopped run goes on only when the person presses Resume), and the **Outline**: each scene's title and caption (for a narrated script, each of the scene's spoken lines, up to 300 characters), edited in place with `editScene` and `editScriptLine` through the session like any other edit.
 A spoken line that cites research claims is released by rewriting it there: the edit also sends `claimIds: []`, so the line becomes the person's own words, no longer held from narration or revised when a claim changes (the Studio cannot edit claims), and a note beside the lines says so (`tests/studio-outline.test.ts`).
 The Outline marks each spoken line the latest pass held from narration, beside its field and in the field's border, and the field is described by the mark; a line the person has rewritten since is not marked.
 `tests/studio-outline.test.ts` covers the marks, the fields they describe, their tokens, and the mark's wording for a scene whose captions are automatic, edited by hand, written by a person or an agent, mixed, absent, or not captions at all.
@@ -104,7 +109,7 @@ The mark then says the caption shows the rewritten words while the scene is as t
 When a person or an agent wrote or edited the words of one in the Inspector, rewriting releases the line but does not change that caption, which shows its own words again once no line of the scene is held, and the Inspector is where to edit it.
 In a scene with one automatic and one such caption, the mark speaks of the one that is not automatic.
 A scene with no captions clip gets no promise about a caption.
-An automatic caption's form in the Inspector carries a note that the preview and the render follow the script's lines, which can differ from the cue text shown, and that writing or editing words there makes the caption the person's (`tests/studio-inspector-note.test.ts`).
+An automatic caption's form in the Inspector carries a note that the preview and the render show what the narration says, or the script's lines in a scene without narration, which can differ from the cue text shown, that a re-timing of cues holding those words is kept, and that writing or editing words there makes the caption the person's (`tests/studio-inspector-note.test.ts`, #348).
 The latest pass's headline names the steps a material finding held back, a scene the finding names or the render while the revision cannot be exported, instead of saying nothing needed doing.
 A step that is the person's is skipped on every pass and named only when the pass left a finding about it, which asks the person to decide: a scene whose inputs changed since it was realized, or one automatic production never realized.
 A script line a material finding names (held from narration, or a claim changed under a line that is theirs) is counted too, as "N lines need your decision".

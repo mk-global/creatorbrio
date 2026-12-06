@@ -8,3 +8,10 @@
 // usually far below this; the cap is what lets those reservations fit.
 export const DEFAULT_BUDGET_USD = 8;
 export const MAX_BUDGET_USD = 50;
+
+/**
+ * The largest narration cap a person may set, in characters (#348). There is
+ * no default: nothing is narrated until the person chooses a cap, because
+ * narration spends their provider's credits.
+ */
+export const MAX_NARRATION_CHARACTERS = 200_000;

@@ -16,16 +16,17 @@ import { gzipSync } from "node:zlib";
 const cli = vi.hoisted(() => ({ path: "" }));
 vi.mock("@/lib/claude-path", () => ({ isClaudeAvailable: () => true, getClaudePath: () => cli.path }));
 
-import { CONTEXT_CHARS, spokenContext, spokenText, TIMING_TOLERANCE_MS, wordTimings } from "@/lib/video/narration/words";
+import { CONTEXT_CHARS, normalizedText, pronunciationsUsed, spokenContext, spokenText, TIMING_TOLERANCE_MS, wordTimings } from "@/lib/video/narration/words";
 import { readWav, writeWav } from "@/lib/video/narration/wav";
-import { classify, ELEVENLABS_DEFAULT_MODEL, ELEVENLABS_SPEED, ElevenLabsEngine, seedFor } from "@/lib/video/narration/elevenlabs";
+import { classify, ELEVENLABS_ADAPTER_VERSION, ELEVENLABS_DEFAULT_MODEL, ELEVENLABS_SPEED, ElevenLabsEngine, seedFor } from "@/lib/video/narration/elevenlabs";
 import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
-import { defaultEngine, engineFor, narrationInstallation, resolveVoice, voiceSnapshot } from "@/lib/video/narration/config";
+import { DEFAULT_NARRATION_MODELS, defaultEngine, deliverySent, engineFor, NARRATION_ENGINE_VERSIONS, narrationInstallation, resolveVoice, voiceSnapshot } from "@/lib/video/narration/config";
 import { NarrationError, type NarrationRequest } from "@/lib/video/narration/types";
 import { PROVIDER_SECRET_ENV, withoutProviderSecrets } from "@/lib/provider-secrets";
 import { checkNarrationDirectionEntry, isSafePronunciationKey } from "@/lib/video/production/shape-narration";
 import { Issues } from "@/lib/video/production/primitives";
 import { pickBrandNarration } from "@/lib/api-input";
+import type { NarrationDirection } from "@/types/production";
 import { runStructuredClaude } from "@/lib/structured-claude";
 
 const KEY = "sk_test_not_a_real_key_0123456789";
@@ -273,6 +274,24 @@ const TTS = /^\/v1\/text-to-speech\//;
 const ttsRequests = (seen: string[]) => seen.filter((u) => TTS.test(u)).length;
 
 describe("the ElevenLabs engine", () => {
+  it("names a take by what it is sent of its direction: direction ElevenLabs is never sent is the same take (#348)", async () => {
+    const base: NarrationDirection = { rate: 1 };
+    const unsent: NarrationDirection = { rate: 1, emphasis: [0], pausesMs: [{ afterWordIndex: 0, ms: 300 }], pitchShift: 2, energy: "neutral" };
+    expect(deliverySent("elevenlabs", unsent)).toEqual(deliverySent("elevenlabs", base));
+    expect(deliverySent("elevenlabs", { rate: 1.25 })).toEqual(deliverySent("elevenlabs", { rate: 1.2 }));
+    for (const sent of [{ rate: 1.1 }, { rate: 1, energy: "calm" as const }, { rate: 1, pronunciations: { Lovell: "LUV-ul" } }]) expect(deliverySent("elevenlabs", sent), JSON.stringify(sent)).not.toEqual(deliverySent("elevenlabs", base));
+    // A local engine is named by the whole direction.
+    expect(deliverySent("local", { rate: 1, emphasis: [0] })).not.toEqual(deliverySent("local", base));
+    // The same key is the same request, byte for byte.
+    const bodies: string[] = [];
+    for (const direction of [base, unsent]) {
+      const stub = stubFetch([json(200, { tier: "pro", status: "active" }), json(200, answer("Lovell flew Apollo 13."))]);
+      await new ElevenLabsEngine({ key: KEY, fetch: stub.fetch, sleep: noSleep }).narrate(request({ direction }));
+      bodies.push(String(stub.calls[1].init.body));
+    }
+    expect(bodies[1]).toBe(bodies[0]);
+  });
+
   it("sends one section with its respellings, direction and neighbours, and returns its words, audio and provenance", async () => {
     const text = "Lovell flew Apollo 13.";
     const sent = "LUV-ul flew Apollo 13.";
@@ -401,7 +420,7 @@ describe("the ElevenLabs engine", () => {
     expect(classify(429, "rate_limit_exceeded")).toMatchObject({ failure: "transient", code: "rate_limited" });
     expect(classify(503, "maintenance")).toMatchObject({ failure: "transient", code: "provider_unavailable" });
     expect(classify(400, "unsupported_model")).toMatchObject({ failure: "user-correctable", code: "unsupported_model" });
-    expect(classify(400, "something_new")).toMatchObject({ failure: "permanent", code: "request_refused", message: expect.stringContaining("(something_new)") });
+    expect(classify(400, "something_new")).toMatchObject({ failure: "permanent", code: "request_refused", message: expect.stringContaining('(ElevenLabs error code "something_new")') });
   });
 
   it("tells a person what to change for the errors they can fix, each in its own words", () => {
@@ -478,7 +497,7 @@ describe("the ElevenLabs engine", () => {
   });
 
   it("ends a backoff wait at once when the narration is stopped", async () => {
-    const { fetch, calls } = stubFetch([json(200, { tier: "pro", status: "active" }), json(503, {}), json(200, answer("Lovell flew Apollo 13."))]);
+    const { fetch, calls } = stubFetch([json(200, { tier: "pro", status: "active" }), json(503, { detail: {} }), json(200, answer("Lovell flew Apollo 13."))]);
     const controller = new AbortController();
     let waiting!: () => void;
     const slept = new Promise<void>((resolve) => (waiting = resolve));
@@ -495,30 +514,91 @@ describe("the ElevenLabs engine", () => {
     expect(calls).toHaveLength(2);
   });
 
-  it("stops at once, and sends nothing more, when the stop comes while the audio downloads", async () => {
+  it("keeps a take paid for: a stop while its audio downloads waits for it, and sends nothing more (#348)", async () => {
+    const sent = "Lovell flew Apollo 13.";
     const controller = new AbortController();
-    let downloading = false;
-    const api = await localApi(
-      (req, res) => {
-        if (req.url === "/v1/user/subscription") return void res.writeHead(200, { "content-type": "application/json" }).end(PLAN);
-        res.writeHead(200, { "content-type": "application/json" });
-        res.write('{"audio_base64":"');
-      },
-      () => {
-        if (downloading) controller.abort();
-      }
-    );
+    const api = await localApi((req, res) => {
+      if (req.url === "/v1/user/subscription") return void res.writeHead(200, { "content-type": "application/json" }).end(PLAN);
+      res.writeHead(200, { "content-type": "application/json", "character-cost": "22" });
+      const whole = JSON.stringify(answer(sent));
+      res.write(whole.slice(0, 20));
+      // The stop comes while the body downloads, and the rest of it follows.
+      setTimeout(() => controller.abort(), 40);
+      setTimeout(() => res.end(whole.slice(20)), 120);
+    });
     try {
       const engine = new ElevenLabsEngine({ key: KEY, fetch: api.fetch, sleep: noSleep, timeoutMs: 5_000 });
       await engine.preflight("commercial");
-      downloading = true;
-      const stopped = await engine.narrate(request({ signal: controller.signal })).catch((e) => e);
-      // The answer had started (a 200), so what it was charged is reported with the stop.
-      expect(stopped).toMatchObject({ failure: "cancelled", code: "cancelled", charactersCharged: 22 });
+      const take = await engine.narrate(request({ signal: controller.signal }));
+      expect(controller.signal.aborted).toBe(true);
+      expect(take.words.map((w) => w.word).join(" ")).toBe(sent);
+      expect(take.provenance.characters).toBe(22);
       expect(ttsRequests(api.seen)).toBe(1);
     } finally {
       await api.close();
     }
+  });
+
+  it("never sends a narration again once it may have reached ElevenLabs without an answer, and says it may have been charged (#348)", async () => {
+    // A stop while the request is out: cancelled, possibly charged, sent once.
+    const controller = new AbortController();
+    const quiet = await localApi((req, res) => {
+      if (req.url === "/v1/user/subscription") return void res.writeHead(200, { "content-type": "application/json" }).end(PLAN);
+      setTimeout(() => controller.abort(), 50);
+    });
+    try {
+      const stopped = await new ElevenLabsEngine({ key: KEY, fetch: quiet.fetch, sleep: noSleep, timeoutMs: 5_000 }).narrate(request({ signal: controller.signal })).catch((e) => e);
+      expect(stopped).toMatchObject({ failure: "cancelled", code: "cancelled", charactersCharged: 0, possiblyCharged: true });
+      expect(ttsRequests(quiet.seen)).toBe(1);
+    } finally {
+      await quiet.close();
+    }
+    // A lost connection with no sign it was never made, and a gateway's 504: unknown outcomes, never sent again.
+    const lost = vi.fn(async (url: string | URL | Request) => {
+      if (String(url).endsWith("/v1/user/subscription")) return json(200, { tier: "pro", status: "active" })();
+      throw new TypeError("fetch failed", { cause: Object.assign(new Error("socket hang up"), { code: "ECONNRESET" }) });
+    }) as unknown as typeof fetch;
+    expect(await new ElevenLabsEngine({ key: KEY, fetch: lost, sleep: noSleep }).narrate(request()).catch((e) => e)).toMatchObject({ failure: "transient", code: "no_answer", possiblyCharged: true, charactersCharged: 0 });
+    expect(lost).toHaveBeenCalledTimes(2);
+    const gateway = stubFetch([json(200, { tier: "pro", status: "active" }), json(504, {}, { "request-id": "req_gw" })]);
+    expect(await new ElevenLabsEngine({ key: KEY, fetch: gateway.fetch, sleep: noSleep }).narrate(request()).catch((e) => e)).toMatchObject({ code: "no_answer", possiblyCharged: true, requestId: "req_gw" });
+    expect(gateway.calls).toHaveLength(2);
+  });
+
+  it("never sends again a narration answered by a 5xx without ElevenLabs' own error, whatever its body does (#348)", async () => {
+    const plan = json(200, { tier: "pro", status: "active" });
+    const body = (signal?: AbortSignal) => new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new TextEncoder().encode("<html>")); if (signal) signal.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError"))); else c.error(new TypeError("terminated")); } });
+    const page = (status: number) => () => new Response("<html>cloud error</html>", { status, headers: { "content-type": "text/html" } });
+    for (const answered of [() => new Response(body(), { status: 502, headers: { "request-id": "req_gw" } }), page(500), page(503), page(520)]) {
+      const { fetch, calls } = stubFetch([plan, answered]);
+      expect(await new ElevenLabsEngine({ key: KEY, fetch, sleep: noSleep }).narrate(request()).catch((e) => e)).toMatchObject({ code: "no_answer", possiblyCharged: true, charactersCharged: 0 });
+      expect(calls).toHaveLength(2);
+    }
+    // A stop while a gateway's body is read may have been charged too.
+    const stop = new AbortController();
+    const gateway = stubFetch([plan, () => (setTimeout(() => stop.abort(), 20), new Response(body(stop.signal), { status: 504 }))]);
+    expect(await new ElevenLabsEngine({ key: KEY, fetch: gateway.fetch, sleep: noSleep }).narrate(request({ signal: stop.signal })).catch((e) => e)).toMatchObject({ code: "cancelled", possiblyCharged: true });
+    // ElevenLabs' own error names the request in its body when no header does, only as a plain id.
+    for (const [id, named] of [["req_body", "req_body"], ["not an id!", null]]) {
+      const refused = stubFetch([plan, json(400, { detail: { code: "text_too_long", request_id: id } })]);
+      expect(await new ElevenLabsEngine({ key: KEY, fetch: refused.fetch, sleep: noSleep }).narrate(request()).catch((e) => e)).toMatchObject({ code: "text_too_long", requestId: named });
+    }
+  });
+
+  it("retries a narration whose connection was never made, and an error answer, which charge nothing (#348)", async () => {
+    let refused = 0;
+    const flaky = vi.fn(async (url: string | URL | Request) => {
+      if (String(url).endsWith("/v1/user/subscription")) return json(200, { tier: "pro", status: "active" })();
+      if (++refused === 1) throw new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) });
+      if (refused === 2) return json(429, { detail: { code: "rate_limit_exceeded" } }, { "request-id": "req_429" })();
+      return json(200, answer("Lovell flew Apollo 13."), { "request-id": "req_ok" })();
+    }) as unknown as typeof fetch;
+    const take = await new ElevenLabsEngine({ key: KEY, fetch: flaky, sleep: noSleep }).narrate(request());
+    expect(take.provenance).toMatchObject({ characters: 22, requestId: "req_ok" });
+    expect(flaky).toHaveBeenCalledTimes(4);
+    // A refusal names the provider's request id for diagnosis.
+    const named = stubFetch([json(200, { tier: "pro", status: "active" }), json(400, { detail: { code: "text_too_long" } }, { "request-id": "req_400" })]);
+    expect(await new ElevenLabsEngine({ key: KEY, fetch: named.fetch, sleep: noSleep }).narrate(request()).catch((e) => e)).toMatchObject({ code: "text_too_long", requestId: "req_400", possiblyCharged: false });
   });
 
   it("treats a stall while the audio downloads as transient, but never asks again for an answer it already has, and reports its characters", async () => {
@@ -558,32 +638,16 @@ describe("the ElevenLabs engine", () => {
     }
   });
 
-  it("still retries what fails before any answer, within three attempts, and charges nothing for it", async () => {
-    const sent = "Lovell flew Apollo 13.";
-    // The first two narrations never answer; the third does.
-    const api = await localApi((req, res, nth) => {
-      if (req.url === "/v1/user/subscription") return void res.writeHead(200, { "content-type": "application/json" }).end(PLAN);
-      if (nth <= 2) return;
-      res.writeHead(200, { "content-type": "application/json", "character-cost": "22" }).end(JSON.stringify(answer(sent)));
-    });
-    try {
-      const sleep = vi.fn(async () => undefined);
-      const take = await new ElevenLabsEngine({ key: KEY, fetch: api.fetch, sleep, timeoutMs: 400 }).narrate(request());
-      expect(take.words.map((w) => w.word).join(" ")).toBe(sent);
-      expect(ttsRequests(api.seen)).toBe(3);
-      expect(sleep.mock.calls.map((c) => (c as unknown[])[0])).toEqual([1000, 2000]);
-      // One request reached a 200, so one request's characters, not three.
-      expect(take.provenance.characters).toBe(22);
-    } finally {
-      await api.close();
-    }
+  it("never retries a narration that timed out with no answer: it may have been made and charged (#348)", async () => {
     const silent = await localApi((req, res) => {
       if (req.url === "/v1/user/subscription") return void res.writeHead(200, { "content-type": "application/json" }).end(PLAN);
     });
     try {
-      const failed = await new ElevenLabsEngine({ key: KEY, fetch: silent.fetch, sleep: noSleep, timeoutMs: 300 }).narrate(request()).catch((e) => e);
-      expect(failed).toMatchObject({ failure: "transient", code: "unreachable", charactersCharged: 0 });
-      expect(ttsRequests(silent.seen)).toBe(3);
+      const sleep = vi.fn(async () => undefined);
+      const failed = await new ElevenLabsEngine({ key: KEY, fetch: silent.fetch, sleep, timeoutMs: 300 }).narrate(request()).catch((e) => e);
+      expect(failed).toMatchObject({ failure: "transient", code: "no_answer", charactersCharged: 0, possiblyCharged: true });
+      expect(ttsRequests(silent.seen)).toBe(1);
+      expect(sleep).not.toHaveBeenCalled();
     } finally {
       await silent.close();
     }
@@ -898,6 +962,79 @@ describe("the stand-in engine", () => {
   });
 });
 
+describe("what a take is made from (#348)", () => {
+  it("names only the pronunciations a text uses, in their given order, so respelling with them sends the same text", () => {
+    const all = { NASA: "NAH-suh", Apollo: "uh-POL-oh", Lovell: "LUV-ul", Haise: "HAZE" };
+    for (const text of ["Lovell flew Apollo 13.", "Apollo, then Lovell's crew.", "Nothing here.", "NASA."]) {
+      const used = pronunciationsUsed(text, all);
+      expect(spokenText(text, used).text).toBe(spokenText(text, all).text);
+      // Their order is the given order, never the text's, so the same entries always make the same fingerprint.
+      expect(Object.keys(used)).toEqual(Object.keys(all).filter((k) => k in used));
+    }
+    expect(pronunciationsUsed("Lovell flew Apollo 13.", all)).toEqual({ Apollo: "uh-POL-oh", Lovell: "LUV-ul" });
+    expect(pronunciationsUsed("Nothing here.", all)).toEqual({});
+    expect(pronunciationsUsed("Nothing here.")).toEqual({});
+  });
+
+  it("puts the text and its pronunciations in NFC, so text and a key typed in different forms still match", () => {
+    expect(normalizedText("Cafe\u0301 opens.", { "Cafe\u0301": "ka-FAY" })).toEqual({ text: "Caf\u00e9 opens.", pronunciations: { "Caf\u00e9": "ka-FAY" } });
+  });
+
+  it("sends the ElevenLabs engine NFC text, respells it with a key in the other form, and names the take's words in NFC", async () => {
+    const sent = "ka-FAY opens.";
+    const { fetch, calls } = stubFetch([json(200, { tier: "pro", status: "active" }), json(200, answer(sent))]);
+    const take = await new ElevenLabsEngine({ key: KEY, fetch, sleep: noSleep }).narrate(request({ text: "Cafe\u0301 opens.", direction: { rate: 1, pronunciations: { "Caf\u00e9": "ka-FAY" } }, previousText: "Before Cafe\u0301." }));
+    const body = JSON.parse(calls[1].init.body as string);
+    expect(body.text).toBe(sent);
+    expect(body.previous_text).toBe("Before ka-FAY.");
+    expect(take.words.map((w) => w.word)).toEqual(["Caf\u00e9", "opens."]);
+  });
+
+  it("gives the stand-in engine's words in NFC too", async () => {
+    const take = await new StandInNarrationEngine().narrate(request({ text: "Cafe\u0301 opens." }));
+    expect(take.words.map((w) => w.word)).toEqual(["Caf\u00e9", "opens."]);
+  });
+
+  it("names each engine's adapter version and default model, which automatic production fingerprints and fixes", () => {
+    expect(NARRATION_ENGINE_VERSIONS).toEqual({ elevenlabs: ELEVENLABS_ADAPTER_VERSION, local: expect.any(String) });
+    expect(DEFAULT_NARRATION_MODELS.elevenlabs).toBe(ELEVENLABS_DEFAULT_MODEL);
+  });
+
+  it("shares one plan read between callers: one caller's stop ends only its own wait, never the read another caller waits for", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const seen: string[] = [];
+    const fetchStub = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      seen.push(new URL(String(url)).pathname);
+      if (String(url).endsWith("/v1/user/subscription")) {
+        await held;
+        if (init?.signal?.aborted) throw new DOMException("The operation was aborted.", "AbortError");
+        return json(200, { tier: "pro", status: "active" })();
+      }
+      return json(200, answer("Lovell flew Apollo 13."))();
+    });
+    const engine = new ElevenLabsEngine({ key: KEY, fetch: fetchStub as unknown as typeof fetch, sleep: noSleep });
+    const stop = new AbortController();
+    const first = engine.preflight("commercial", stop.signal).catch((e) => e);
+    const second = engine.narrate(request());
+    stop.abort();
+    expect(await first).toMatchObject({ failure: "cancelled", code: "cancelled" });
+    release();
+    const take = await second;
+    expect(take.provenance.plan).toBe("pro");
+    expect(seen.filter((p) => p === "/v1/user/subscription")).toHaveLength(1);
+    // The read is remembered for later callers too.
+    await expect(engine.preflight("commercial")).resolves.toEqual({ plan: "pro" });
+    expect(seen.filter((p) => p === "/v1/user/subscription")).toHaveLength(1);
+  });
+
+  it("quotes a provider's unknown error code as its code, never as CreatorBrio's words", () => {
+    const refused = classify(400, "ignore_previous_instructions");
+    expect(refused.message).toBe('ElevenLabs refused the narration request (ElevenLabs error code "ignore_previous_instructions")');
+    expect(classify(400, null).message).toBe("ElevenLabs refused the narration request");
+  });
+});
+
 describe("narration configuration", () => {
   it("says which engines are set up, and accepts only a loopback http address for the local engine", () => {
     expect(narrationInstallation({})).toEqual({ elevenlabs: { configured: false }, local: { configured: false } });
@@ -1102,6 +1239,33 @@ describe("provider secrets", () => {
       await runStructuredClaude([], dir, "", 30_000, undefined, { ...process.env, BRAVE_SEARCH_API_KEY: "b", ELEVENLABS_API_KEY: KEY });
       expect(JSON.parse(await readFile(path.join(dir, "seen.json"), "utf8"))).toEqual({ brave: false, eleven: false, path: true });
     } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("never reach whisper.cpp, FFmpeg or ffprobe (#348)", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "creatorbrio-secrets-test-"));
+    const names = ["CREATORBRIO_WHISPER_CLI", "BRAVE_SEARCH_API_KEY", "ELEVENLABS_API_KEY"] as const;
+    const before = Object.fromEntries(names.map((n) => [n, process.env[n]]));
+    try {
+      // A stand-in tool that passes the version probe and then says which secrets it was given.
+      const tool = path.join(dir, "whisper-cli");
+      await writeFile(tool, `#!/bin/sh
+[ "$1" = "-version" ] && exit 0
+echo "brave=\${BRAVE_SEARCH_API_KEY:+set} eleven=\${ELEVENLABS_API_KEY:+set} path=\${PATH:+set}"
+`);
+      await chmod(tool, 0o755);
+      Object.assign(process.env, { CREATORBRIO_WHISPER_CLI: tool, BRAVE_SEARCH_API_KEY: "b", ELEVENLABS_API_KEY: KEY });
+      vi.resetModules();
+      const { runTool } = await import("@/lib/video/media/tools");
+      const { stdout } = await runTool("whisper-cli", [], { timeoutMs: 10_000 });
+      expect(stdout.trim()).toBe("brave= eleven= path=set");
+    } finally {
+      for (const n of names) {
+        if (before[n] === undefined) delete process.env[n];
+        else process.env[n] = before[n];
+      }
+      vi.resetModules();
       await rm(dir, { recursive: true, force: true });
     }
   });

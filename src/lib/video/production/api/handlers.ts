@@ -71,11 +71,12 @@ export function apiContext(dataDir = path.resolve(/*turbopackIgnore: true*/ proc
     media.onPublished = (record) => void jobs.enqueue(record.mediaId).catch(() => undefined);
     void jobs.start().catch((error) => console.error("[video media] job recovery failed", { name: (error as Error)?.name, code: (error as NodeJS.ErrnoException)?.code }));
     // Loaded on the first render, so the browser and FFmpeg code stays out of every other route's module graph.
-    const pipeline: RenderPipeline = { run: async (input) => (await import("../../render/pipeline")).createRenderPipeline({ media }).run(input) };
+    const storeRoot = path.join(/*turbopackIgnore: true*/ dataDir, "video");
+    const pipeline: RenderPipeline = { run: async (input) => (await import("../../render/pipeline")).createRenderPipeline({ media, storeRoot }).run(input) };
     const renders = new RenderJobs({ root: path.join(/*turbopackIgnore: true*/ dataDir, "video-renders"), pipeline });
     void renders.start().catch((error) => console.error("[video render] render recovery failed", { name: (error as Error)?.name, code: (error as NodeJS.ErrnoException)?.code }));
     context = {
-      store: new ProductionStore({ root: path.join(/*turbopackIgnore: true*/ dataDir, "video"), ledger: () => media.ledger(), capabilities: DEFAULT_CATALOG }),
+      store: new ProductionStore({ root: storeRoot, ledger: () => media.ledger(), capabilities: DEFAULT_CATALOG }),
       media,
       jobs,
       renders,

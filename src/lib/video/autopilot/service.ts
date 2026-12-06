@@ -11,6 +11,8 @@
  * - add `auto-…` labels and remove only those its run record shows it created;
  * - register media a declared generator wrote;
  * - store and read the text of research sources (#343), content-addressed;
+ * - store and read the word timings of narration takes (#348), by media id,
+ *   and find a registered take's original to check it;
  * - compile a preview, request a render of a production document it loaded,
  *   and read or cancel a render by id. Render records do not say who asked
  *   for them, so callers pass only the ids of renders they requested.
@@ -31,7 +33,8 @@ import type { RenderJob } from "@/lib/video/render/render-record";
 import type { GeneratedOrigin, ImportResult, MediaRegistry } from "@/lib/video/media/registry";
 import { AUTO_LABEL_PREFIX, type ProductionOp, type ScopeTarget } from "@/lib/video/production/changes";
 import type { LoadResult, MutationResult, ProductionStore } from "@/lib/video/production/store/store";
-import type { Production } from "@/types/production";
+import { readTranscript, takeWordsOf, writeTranscript } from "@/lib/video/narration/transcripts";
+import type { Production, Transcript } from "@/types/production";
 
 import { SERVICE_RUN_PREFIX, isServiceRunId } from "./run-ids";
 import { readSourceText, writeSourceText } from "./source-files";
@@ -140,13 +143,30 @@ export class ProductionService {
     return readSourceText(this.#store.root, productionId, blob);
   }
 
+  /** Stores a narration take's word timings beside the production, under its media id (#348). */
+  writeTranscript(productionId: string, transcript: Transcript): Promise<void> {
+    return writeTranscript(this.#store.root, productionId, transcript);
+  }
+
+  /** A narration take's word timings, or null when none are kept for it. */
+  readTranscript(productionId: string, mediaId: string): Promise<Transcript | null> {
+    return readTranscript(this.#store.root, productionId, mediaId);
+  }
+
+  /** The stored original of a registered media, to read it (the narration check, #348); null when it is not registered. */
+  async mediaFile(mediaId: string): Promise<string | null> {
+    const record = await this.#media.get(mediaId);
+    return record ? this.#media.originalPath(record) : null;
+  }
+
   registerGenerated(file: string, origin: GeneratedOrigin): Promise<ImportResult> {
     return this.#media.registerGenerated(file, origin);
   }
 
+  /** Compiles the production as a render request would, with what each narration take says. */
   async preview(production: Production): Promise<CompileResult> {
     const media = new Map((await this.#media.list()).map((record) => [record.mediaId, record]));
-    return compile(production, media, { profile: profileFor(production.format), catalog: DEFAULT_CATALOG });
+    return compile(production, media, { profile: profileFor(production.format), catalog: DEFAULT_CATALOG, narration: await takeWordsOf(this.#store.root, production) });
   }
 
   requestRender(production: Production): Promise<{ created: boolean; job: RenderJob }> {

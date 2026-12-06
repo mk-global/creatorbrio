@@ -2,7 +2,7 @@
 
 How CreatorBrio turns a script section into narration (#347, under #274; architecture section 9, FD-P).
 The code is `src/lib/video/narration/`.
-Where narration is placed on the timeline, metered and checked is #348; the local engine is #349.
+Automatic production narrates each scene, places, captions, meters and checks the takes (#348, [video-autopilot.md](video-autopilot.md#narration)); the local engine is #349.
 
 ## The engine contract
 
@@ -12,6 +12,10 @@ Every engine implements one interface (`NarrationEngine` in `types.ts`):
   `narrate` runs it itself the first time, once per engine and usage intent and remembered, so the plan check and the plan recorded in provenance never depend on the caller.
 - `narrate(request)` narrates one section: its text exactly as the script holds it, the voice, the model, the direction (rate, energy, pronunciations and the rest), the production's usage intent and the neighbouring sections' text for continuity.
   It returns 16-bit PCM WAV, one timing per word of the section's text (split on whitespace), and the take's provenance: engine, model, voice, plan, provider request id, characters charged, and any direction the engine could not apply.
+  Every engine sends the text, the pronunciations and the neighbouring text in Unicode NFC (`normalizedText`), and its timings name the words of the text in that form, so a provider that normalizes what it is given still returns timings for exactly what was sent (#348).
+- Each engine has an adapter version (`ELEVENLABS_ADAPTER_VERSION`, collected in `NARRATION_ENGINE_VERSIONS`), raised whenever the same request would be sent or read differently; automatic production names it in every take's fingerprint, so takes an earlier adapter made are narrated again.
+- `deliverySent(engine, direction)` in `config.ts` is what an engine is sent of a direction (#348): for ElevenLabs the `speed` and `stability` its adapter makes (`elevenLabsDelivery`) and the pronunciations, and for any other engine the whole direction.
+  Automatic production names a take by it, so direction an engine is never sent buys no new take.
 
 Engines run only in the server.
 A failure is a `NarrationError` with one of the architecture's classes (section 11) and CreatorBrio's own message, never a provider's text, a key or narration text:
@@ -19,10 +23,14 @@ A failure is a `NarrationError` with one of the architecture's classes (section 
 | Class | Meaning | Examples |
 |---|---|---|
 | `user-correctable` | a person can fix it | no voice chosen, a free plan for a commercial production, out of credits or at the daily limit, unknown voice or model, text too long, too short or empty |
-| `transient` | may pass on its own; the engine retries it only while a narration request has had no success answer (see [ElevenLabs](#elevenlabs)) | rate limit, provider unavailable, unreachable, a connection that breaks or stalls while an answer downloads |
+| `transient` | may pass on its own; the engine retries a narration only when it never reached the provider (see [ElevenLabs](#elevenlabs)) | rate limit, provider unavailable, unreachable, no answer in time, a connection that breaks or stalls while an answer downloads |
 | `configuration` | the installation is set up wrongly | no key, a key that cannot be sent in a header, key refused, engine not set up |
 | `permanent` | retrying will not help | refused request, audio that is not 16-bit PCM WAV or is cut short, timings that do not match the text or the audio |
 | `cancelled` | the narration was stopped | never retried, never reported as a failure |
+
+Two more facts travel with a failure (#348).
+`possiblyCharged` is true when a narration may have reached the provider and has no answer, so whether it was made and charged is unknown: the engine never sends it again, and the caller counts it as charged.
+`requestId` is the provider's id of the request that failed, when its answer named one, for diagnosis only.
 
 ## Pronunciations and word timings
 
@@ -35,6 +43,7 @@ A brand's narration default and a production's directions refuse such a key wher
 A brand update that sends back the narration the brand already stores, unchanged, is not checked again: the Brands screen posts the whole brand on every edit, so a brand that stored a key a stricter rule now refuses stays editable.
 A brand update that changes its narration at all holds the whole narration to the rule.
 The neighbouring text sent for continuity gets the same respellings, and at most 1,000 characters of it: the end of the section before and the start of the section after, each cut at a word boundary.
+`pronunciationsUsed(text, pronunciations)` gives the entries this rule applies to at least one word of a text, in their given order, so respelling the text with only those sends the same text; automatic production fingerprints a take with only those (#348).
 
 Timings are always reported for the script's own words, never for a respelling: each word keeps the span its spoken form occupies in the text sent, and its timing runs from the earliest start to the latest end of the characters in that span.
 Positions count code points, as providers count characters, so emoji and joiners never shift a word.
@@ -51,9 +60,9 @@ A WAV whose declared data length runs past the end of the audio is refused as `a
 Narration is configured at three levels, and resolved in this order (`config.ts`):
 
 1. **The production's voice**, a snapshot of its brand's default that automatic production takes when it creates the production (`startAutopilot`), after which changing the brand never changes that production's voice.
-   The snapshot names the brand's engine, voice, pronunciations and delivery, and its model only when the brand names one; with none, the engine uses its own default model, so a release that changes that default changes the model of a later take.
-   A production with no voice, such as one made when its brand had no narration default, or one created with `POST /api/video/productions` without a voice, resolves its brand's default when it is narrated, so changing the brand changes it.
-   Fixing the voice and the model before a production's first take is #348's, so until then narrating again is not guaranteed to use the same voice and model.
+   The snapshot names the brand's engine, voice, pronunciations and delivery, and its model only when the brand names one.
+   A production with no voice, such as one made when its brand had no narration default, or one created with `POST /api/video/productions` without a voice, resolves its brand's default until it is first narrated.
+   Before a production's first take, automatic production fixes its voice into it with the engine and the model named (`DEFAULT_NARRATION_MODELS` when it names none), so no later change to the brand or to an engine's default model changes its takes (#348).
 2. **The brand's narration default** (`narration` on the brand: engine, voice, model, pronunciations and a default delivery of rate, energy and pitch shift; `/api/brands`), for a production with no voice of its own.
    The delivery is held to the production's own direction rule, so a brand default always becomes a valid voice; pauses and emphasis name words of one line, so a brand never sets them.
 3. **The installation**, which says which engines are set up: ElevenLabs when its key is set, the local engine when its loopback address is.
@@ -73,6 +82,7 @@ A voice that names an engine the installation has not set up is a configuration 
 Every Claude CLI the server starts gets an environment without the provider keys (`PROVIDER_SECRET_ENV` in `src/lib/provider-secrets.ts`: `BRAVE_SEARCH_API_KEY` and `ELEVENLABS_API_KEY`).
 That covers every structured call (research, verification, the script, editorial review, the Visual Director), whatever environment its caller passes, and the legacy Design Agent, which has a shell tool and otherwise inherits the server's whole environment.
 The contained Design Agent's environment is an allow-list that never held them.
+whisper.cpp, FFmpeg and ffprobe run with the server's environment less the same keys (`runTool` in `src/lib/video/media/tools.ts`, #348), since no tool needs one.
 A new provider's key is added to that one list.
 
 Removing a key from an environment is not enough on its own, because the default legacy Design Agent runs under local trust, with unrestricted `Bash` and `Read` in the checkout ([design-agent.md](design-agent.md#legacy)), so an agent steered by a page or reference it reads could read local files, including `.env.local`, where the keys live.
@@ -96,26 +106,34 @@ The adapter (`elevenlabs.ts`) follows the API as documented on 2026-12-04:
 - **Direction.** Rate is sent as `speed`; energy as `stability` (calm 0.7, neutral 0.5, energetic 0.3; ElevenLabs' default is 0.5).
   ElevenLabs documents a speed of 0.7 to 1.2, narrower than a direction's rate (0.8 to 1.25), so a rate above 1.2 is sent as 1.2 and one below 0.7 as 0.7, and the take's provenance names the change.
   Pitch shift, pauses and emphasis have no equivalent, and are named in the take's provenance as not applied.
+  `elevenLabsDelivery` makes both settings, and `deliverySent` names a take by them, so a rate past the clamp, an energy of neutral or none, and a pitch shift, pause or emphasis are the same take.
 - **Plan.** `GET /v1/user/subscription` is read by the engine itself before it first narrates, and the plan is recorded in each take's provenance.
+  One read per usage intent is shared by its callers under none of their signals, so one caller's stop ends only its own wait; a failed read is forgotten.
   The tier must be one CreatorBrio recognises (free, starter, creator, pro, scale, business, enterprise) and the status one of the documented statuses (`trialing`, `active`, `incomplete`, `past_due`, `free`, `free_disabled`); an unrecognised tier or status, or an answer that cannot be read, is `subscription_unreadable` and nothing is synthesised.
   For a production marked commercial or client, a free plan (tier `free`, or status `free` or `free_disabled`) is refused as `free_plan`, naming the plan and advising an upgrade or the local engine once it exists, and a paid plan is allowed only while its status is `active` or `trialing`: `past_due` and `incomplete` are refused as `subscription_not_active`, naming the status, because ElevenLabs may suspend them.
   A production the Studio or automatic production creates is marked commercial, and one created with `POST /api/video/productions` carries the `usageIntent` its document names (`personal`, `commercial` or `client`); no operation changes it afterwards.
   So a free plan can narrate only a production created that way as personal.
 - **Failures.** Classified from the documented error types, the error's code first except for a refused key and server errors: `text_too_long`, `text_too_short`, `empty_text`, `invalid_voice_id`, `voice_access_denied`, `model_access_denied`, `subscription_required` and `daily_generation_limit_reached` are user-correctable, each with its own message naming what to change (the daily limit is never retried within the run); otherwise 401 is configuration (key refused), 402 user-correctable (credits), 403 configuration, 404 user-correctable (voice), 429 and 5xx transient, `unsupported_model` and `invalid_voice_settings` user-correctable, other 400s permanent.
-  Transient failures and network errors are tried at most three times in all, with a wait of one second and then two between the attempts; nothing else is retried.
+  A narration is tried again, at most three times in all with waits of one and then two seconds, only when it never reached ElevenLabs (a connection never made) or ElevenLabs itself answered with an error (a 4xx, or a 5xx whose body is its `{"detail": {...}}` error), which charged nothing.
+  That ElevenLabs' own 429 and 5xx answers charge nothing is an assumption, not a documented fact; #274's real run is to confirm it.
+  Any other narration may have been made and charged, so it is never sent again (#348): a timeout, a lost connection, a gateway's 502 or 504 whatever becomes of its body, and any other 5xx without ElevenLabs' error body fail as `no_answer` (transient) with `possiblyCharged`, saying it may have been charged; a stop while such an answer is read ends it as `cancelled` with `possiblyCharged`.
+  Nothing else is retried.
   An error answer has the shape `{"detail": {"type", "code", "message", "status", "request_id", "param"}}`: `detail.code` is the machine-readable code, and `detail.status` is a legacy field that is not read.
   Only the error's `code`, when it is a plain identifier, is ever kept; its message is not.
-  The answer's body is read inside the same guard as the request, so a stop during the download is a stop, and a connection that breaks or stalls while it downloads is transient.
-  A stop, whether before a request, during one or during a backoff wait, ends the narration at once as `cancelled`, never as a transient failure.
+  Where a refusal names the code, it is quoted and labelled as ElevenLabs' code (`ElevenLabs error code "..."`), as data and never as CreatorBrio's own words, in the error, the run's reason and any finding or model input that carries it.
+  Once a 200 has arrived, its body is read to the end under the request timeout alone: a stop then waits for it, so a take paid for is returned to be kept rather than lost, and a connection that breaks or stalls while it downloads is transient (`interrupted`).
+  A stop before a request or during a backoff wait ends the narration at once as `cancelled`; a stop while a request is out, before its answer, ends it as `cancelled` with `possiblyCharged`.
+  A stop is never reported as a transient failure.
 - **A narration that has a success answer is never asked for again.**
   A 200 means the audio was produced and charged, so a body that then breaks or stalls, is too large, or is refused (`unexpected_answer`, `no_timings`, `unexpected_audio`, `audio_truncated`, `alignment_mismatch`, `alignment_invalid`) ends the narration at once.
   The failure keeps its class (a broken or stalled body is still `transient`, `interrupted`), and the caller decides whether to ask again, knowing that a second take is charged again.
-  Only a failure before any answer, from a status other than a 2xx or from no answer at all, is retried.
+  Only a failure proven never to have reached ElevenLabs is retried (above).
   The plan read, which is not charged, is retried whenever it fails transiently, including a body that breaks.
 - **Characters charged.**
   Every request in a `narrate` call that reached a success answer is counted: from its `character-cost` header when that is a whole number, otherwise from the text sent.
-  The count is the take's `provenance.characters`, and `NarrationError.charactersCharged` on every failure after a success answer (including a stop while the body downloads); a failure before any answer reports 0.
-  A caller meters it (#348), so a failed take is not forgotten.
+  The count is the take's `provenance.characters`, and `NarrationError.charactersCharged` on every failure after a success answer; a failure before any answer reports 0, and one with `possiblyCharged` reports 0 too, since what it cost is unknown.
+  The take's provenance names the success answer's `request-id`, and every failure the request id its answer named, in that header or else in its error body's `detail.request_id`, only when it is a plain id.
+  Automatic production meters it against the production's narration cap (#348, [video-autopilot.md](video-autopilot.md#narration)).
 - **Byte limits.**
   Every provider body is read as it arrives and counted in bytes after any decompression, and its stream is cancelled the moment the limit is passed, whatever length the answer declares or whether it declares none: a narration answer at most 128 MiB (twice the 64 MiB of audio the engine accepts, for the base64 and the timings), a plan answer at most 1 MiB, and an error answer at most 16 KiB (`ELEVENLABS_LIMITS`).
   A success answer over its limit is `answer_too_large` (permanent) and is not asked for again.
@@ -151,7 +169,7 @@ Tests use it; it is never offered to a person as a voice.
 
 ## Verification
 
-`tests/narration-engine.test.ts` covers respelling and timing (acronyms, possessives, bounded continuity, refused timings, including timings that carry no time), WAV, the ElevenLabs adapter against a stubbed `fetch` and a local HTTP server (its exact request, the plan rules, every failure class, retries before an answer, no retry after a 200 and the characters charged, the byte limits against chunked, compressed and oversized error bodies, stops, and errors without the provider's text or the key), configuration, and a stand-in CLI that confirms neither provider key reaches a structured call.
+`tests/narration-engine.test.ts` covers respelling and timing (acronyms, possessives, bounded continuity, refused timings, including timings that carry no time), WAV, the ElevenLabs adapter against a stubbed `fetch` and a local HTTP server (its exact request, the plan rules, every failure class, retries only of what charged nothing, a take kept when a stop comes during its download, no retry after a 200 and the characters charged, request ids on failures, the byte limits against chunked, compressed and oversized error bodies, stops, and errors without the provider's text or the key), configuration, and stand-ins that confirm neither provider key reaches a structured call or a tool.
 It also scans `src/` for settings named like a secret and fails when one is neither on the provider secret list nor explained as not being a provider's key.
 `tests/legacy-provider-credentials.test.ts` confirms, through the real chat route, that a legacy run is refused while either key is configured and that its CLI is sent the stop when one appears (a stand-in CLI that ends on SIGTERM, and one that ignores it and is ended by the kill after the grace period), and `tests/chat-route-stream.test.ts` that no legacy Design Agent starts with either key.
 `tests/real-claude-credential-files.test.ts` runs the real Claude Code with a stand-in model to show that the contained Design Agent's shell and the structured calls' `Read` tool are refused a synthetic environment file.

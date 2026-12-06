@@ -1,8 +1,8 @@
 /**
  * `captions.timed` 1.0.0 (#144): captions typed by hand (or by an agent) as
- * cues of text in clip-relative frames. There is no speech recognition yet,
- * so cue timing is whatever the cues say; a transcript-derived caption layer
- * can replace this when speech recognition lands.
+ * cues of text in clip-relative frames, whose timing is whatever the cues say.
+ * A narrated scene's automatic captions are cues of this capability timed from
+ * its take's words (#348).
  *
  * Parameters:
  *   preset    "kinetic": words appear one by one, evenly spaced across the
@@ -83,7 +83,8 @@ function parse(params: JsonValue, clip: ClipFrame): ParseResult<TimedCaptions> {
  * state them. Text that fits one cue is one cue for the whole clip, exactly as
  * before narrated scripts (#345); longer text is split into phrases of at most
  * PHRASE_CHARS characters that never cross a sentence, each shown for its
- * share of the words, until narration gives word timings (#348). A word longer
+ * share of the words: the timing of a scene with no narration (a narrated
+ * scene is timed from its take's words, #348). A word longer
  * than a cue is cut into runs that fit, so every cue is one the capability
  * accepts.
  */
@@ -210,5 +211,6 @@ export const TIMED_CAPTIONS: CapabilityDefinition<TimedCaptions> = {
   parse,
   captionCues: (params) => params.cues.map((cue) => ({ ...cue })),
   recaption: (params, text, durationFrames) => ({ preset: params.preset, position: params.position, accent: params.accent, cues: cuesOfText(text, durationFrames) }),
+  retime: (params, cues) => ({ preset: params.preset, position: params.position, accent: params.accent, cues: cues.map((c) => ({ start: c.start, end: c.end, text: c.text })) }),
   emit,
 };

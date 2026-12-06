@@ -46,6 +46,11 @@
  *   a held line it shows what the lines that may be narrated say if it is the
  *   scene's only captions clip, and nothing if there are several. Picture,
  *   sidecars and overlay alike. The production is not changed.
+ * - Narration (#348): a `creatorbrio.narration` take is heard only in a
+ *   scene whose lines that may be narrated now it says whole and in order
+ *   (`takeSaysOnly`); any other is left out of the mix and named in the
+ *   result's `notices`. In a scene with a take heard, an automatic captions
+ *   clip shows what the takes play instead of the script rule (`remadeFrom`).
  * - Features with no export semantics yet are refused with
  *   `unsupported_feature` naming the clip, never ignored: `transitionIn`,
  *   clips on an `overlay` video track, non-empty `framing`, `speed` other
@@ -58,7 +63,7 @@
  */
 import type { CapabilityCatalog, CapabilityDefinition } from "@/lib/video/capabilities/types";
 import type { MediaRecord } from "@/lib/video/media/registry";
-import { captionShown, type CaptionShown } from "@/lib/video/production/narration";
+import { captionShown, isAutomaticCaption, NARRATION_GENERATOR_ID, playedWords, sceneLines, takeSaysOnly, wordCues, type CaptionShown, type TakeWord, type TakeWords, type TimedWord } from "@/lib/video/production/narration";
 import { narratableClaimIds } from "@/lib/video/production/claims";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import type { AudioClip, FrameRate, GraphicsClip, Keyframe, MediaKind, Production, StillClip, Track, VideoClip } from "@/types/production";
@@ -69,6 +74,7 @@ import {
   type AudioSource,
   type CaptionCue,
   type CompileIssue,
+  type CompileNotice,
   type CompileIssueCode,
   type CompileResult,
   type GraphicPlacement,
@@ -87,6 +93,8 @@ export const COMPILER_VERSION = 2;
 export interface CompileOptions {
   profile: ExportProfile;
   catalog: CapabilityCatalog;
+  /** What each narration take says, by media id (`takeWordsOf`); a take with no words here is not heard (#348). */
+  narration?: TakeWords;
 }
 
 type VideoTrack = Extract<Track, { kind: "video" }>;
@@ -108,8 +116,10 @@ export function compile(production: Production, media: ReadonlyMap<string, Media
   if (c.issues.length > 0) return { ok: false, issues: c.issues };
 
   const { width, height, fps } = production.format;
+  const notices = c.notices();
   return {
     ok: true,
+    ...(notices.length > 0 ? { notices } : {}),
     plan: {
       version: PLAN_VERSION,
       productionId: production.id,
@@ -135,6 +145,13 @@ function inTimelineOrder<C extends { start: number }>(clips: readonly C[]): { cl
   return clips.map((clip, index) => ({ clip, index })).sort((a, b) => a.clip.start - b.clip.start || a.index - b.index);
 }
 
+/** What a narrated scene's heard takes say (#348): their words at the frames they are said, the scene's take as made, and whether a person moved a take. */
+interface SceneSpeech {
+  words: TimedWord[];
+  take: readonly TakeWord[];
+  moved: boolean;
+}
+
 /** Whether two parsed parameter sets of one captions capability carry the same cues, which is what a caption shows. */
 function sameCues(definition: CapabilityDefinition, a: unknown, b: unknown): boolean {
   if (!definition.captionCues) return false;
@@ -152,6 +169,8 @@ class Compilation {
   private narratable: ReadonlySet<string> | undefined;
   /** How many captions clips each scene owns, hidden tracks included, worked out the first time one needs it. */
   private captionClips: ReadonlyMap<string, number> | undefined;
+  /** What each scene's heard takes say, and the take clips left out of the mix with why, worked out the first time one is needed (#348). */
+  private takes: { heard: ReadonlyMap<string, SceneSpeech>; silent: ReadonlyMap<string, CompileNotice> } | undefined;
   private readonly sounds: Sound[] = [];
   private readonly fps: FrameRate;
 
@@ -279,7 +298,22 @@ class Compilation {
     }
     let capability = clip.capability;
     let value = parsed.value;
-    if (definition.kind === "captions") {
+    const said = definition.kind === "captions" ? this.saidIn(clip) : undefined;
+    if (said !== undefined) {
+      // A narrated scene's automatic captions are what its takes say (#348).
+      if (!definition.captionCues || !definition.retime) return;
+      const words = this.remadeFrom(clip, definition.captionCues(value), said);
+      if (words) {
+        const timed = wordCues(words, clip.start, clip.start + clip.duration);
+        if (timed === null || timed.length === 0) return;
+        const again = { ...clip.capability, params: definition.retime(value, timed) };
+        const reparsed = definition.parse(again.params, frame);
+        if (!reparsed.ok) return;
+        capability = again;
+        value = reparsed.value;
+      }
+      this.cues(definition, value, clip, path);
+    } else if (definition.kind === "captions") {
       // The script decides what an automatic caption shows, and no clip shows a held line, whatever words it still holds (#345).
       const shown = this.shown(clip);
       if (shown.kind === "derived") {
@@ -314,6 +348,67 @@ class Compilation {
     this.narratable ??= narratableClaimIds(this.production);
     this.captionClips ??= this.countCaptionClips();
     return captionShown(this.production, clip, this.captionClips.get(clip.sceneId) ?? 1, this.narratable);
+  }
+
+  /** What the takes of an automatic captions clip's scene say, or undefined when the clip is not automatic or no take of its scene is heard and the script rule decides (#348). */
+  private saidIn(clip: GraphicsClip): SceneSpeech | undefined {
+    if (!this.production.script || clip.sceneId === undefined || !isAutomaticCaption(this.production, clip)) return undefined;
+    return this.narrationTakes().heard.get(clip.sceneId);
+  }
+
+  /** The words a narrated scene's automatic caption is made again from, or null when it is compiled as stored (#348; `docs/architecture/video-rendering.md`). */
+  private remadeFrom(clip: GraphicsClip, cues: ReadonlyArray<{ startFrame: number; endFrame: number; text: string }>, said: SceneSpeech): readonly TimedWord[] | null {
+    const stored = cues.flatMap((c) => c.text.normalize("NFC").split(/\s+/).filter(Boolean));
+    const at = said.words.findIndex((_, i) => stored.every((w, j) => said.words[i + j]?.text === w));
+    if (at < 0) return said.words;
+    if (!said.moved) return null;
+    const end = clip.start + clip.duration;
+    const realized = wordCues(playedWords({ start: clip.start, source: { inUs: 0, outUs: Number.POSITIVE_INFINITY } }, said.take, this.fps), clip.start, end);
+    if (realized === null || JSON.stringify(realized) !== JSON.stringify(cues.map((c) => ({ start: c.startFrame, end: c.endFrame, text: c.text })))) return null;
+    return said.words.slice(at, at + stored.length).map((w) => ({ text: w.text, frame: Math.min(Math.max(w.frame, clip.start), end - 1) }));
+  }
+
+  /** Which takes are heard, by the narration rule, and the words each scene's heard takes play (#348). */
+  private narrationTakes(): { heard: ReadonlyMap<string, SceneSpeech>; silent: ReadonlyMap<string, CompileNotice> } {
+    if (this.takes) return this.takes;
+    const heard = new Map<string, SceneSpeech>();
+    const silent = new Map<string, CompileNotice>();
+    const said = this.options.narration ?? new Map();
+    this.production.timeline.tracks.forEach((track, trackIndex) => {
+      if (track.kind !== "audio") return;
+      track.clips.forEach((clip, clipIndex) => {
+        const origin = this.media.get(clip.source.mediaId)?.provenance.origin;
+        if (origin?.kind !== "generated" || origin.generator !== NARRATION_GENERATOR_ID) return;
+        const scene = clip.sceneId === undefined ? undefined : this.production.storyboard?.scenes.find((s) => s.id === clip.sceneId);
+        const words = said.get(clip.source.mediaId);
+        this.narratable ??= narratableClaimIds(this.production);
+        const why = !scene
+          ? "it is not in a scene, so what it says cannot be checked against the script"
+          : !words || !this.production.script
+            ? "CreatorBrio has no word timings for it, so what it says cannot be checked against the script"
+            : !takeSaysOnly(words, sceneLines(this.production, scene, this.narratable).shown)
+              ? "it says words its scene's lines no longer say, or a line held from narration"
+              : null;
+        if (why) {
+          silent.set(clip.id, { code: "narration_not_heard", path: pointer("timeline", "tracks", trackIndex, "clips", clipIndex), message: `this narration is not heard: ${why}`, clipId: clip.id });
+          return;
+        }
+        if (track.muted) return;
+        const speech: SceneSpeech = heard.get(scene!.id) ?? { words: [], take: words!, moved: false };
+        speech.words.push(...playedWords(clip, words!, this.fps));
+        // A person moved it if its words are no longer said from where its scene's other clips begin.
+        const begins = Math.min(...this.production.timeline.tracks.flatMap((t) => t.clips.filter((c) => c.sceneId === scene!.id && c !== clip).map((c) => c.start)));
+        speech.moved ||= clip.provenance.by !== "system" && clip.start - Math.round((clip.source.inUs * this.fps) / 1_000_000) !== begins;
+        heard.set(scene!.id, speech);
+      });
+    });
+    for (const speech of heard.values()) speech.words.sort((a, b) => a.frame - b.frame);
+    return (this.takes = { heard, silent });
+  }
+
+  /** What the plan leaves out that does not stop the export: the narration takes not heard, with why (#348). */
+  notices(): CompileNotice[] {
+    return [...this.narrationTakes().silent.values()];
   }
 
   private countCaptionClips(): ReadonlyMap<string, number> {
@@ -352,6 +447,8 @@ class Compilation {
       this.issue("no_audio_stream", `${path}/source/mediaId`, "the media has no sound", clip.id);
       return;
     }
+    // A take that would say what the scene's lines that may be narrated do not say now is not heard (#348).
+    if (this.narrationTakes().silent.has(clip.id)) return;
     this.use(record);
     this.sounds.push({
       clipId: clip.id,

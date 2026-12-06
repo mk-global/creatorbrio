@@ -6,7 +6,7 @@
  */
 import { NarrationError, type NarrationEngine, type NarrationRequest, type NarrationTake } from "./types";
 import { writeWav } from "./wav";
-import { spokenText } from "./words";
+import { normalizedText, spokenText } from "./words";
 
 const SAMPLE_RATE = 16_000;
 const MS_PER_LETTER = 60;
@@ -28,7 +28,8 @@ export class StandInNarrationEngine implements NarrationEngine {
   async narrate(request: NarrationRequest): Promise<NarrationTake> {
     if (this.options.refuse) throw this.options.refuse;
     this.requests.push(request);
-    const spoken = spokenText(request.text, request.direction.pronunciations ?? {});
+    const { text, pronunciations } = normalizedText(request.text, request.direction.pronunciations);
+    const spoken = spokenText(text, pronunciations);
     if (spoken.words.length === 0) throw new NarrationError("permanent", "nothing_to_say", "the section has no words to narrate");
     const rate = request.direction.rate;
     let at = 0;

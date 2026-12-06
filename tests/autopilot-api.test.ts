@@ -205,6 +205,10 @@ describe("starting from one instruction", () => {
     expect(await refused({ instruction: "A video", format: "instagram-reel", durationSeconds: 14 })).toBe("invalid_field");
     expect(await refused({ instruction: "A video", format: "youtube", durationSeconds: 60.5 })).toBe("invalid_field");
     expect(await refused({ instruction: "A video", format: "youtube", durationSeconds: "180" })).toBe("invalid_field");
+    // The narration cap (#348): a whole number of characters from 1 to 200,000.
+    for (const narrationCharacters of [0, -1, 200_001, 2.5, "5000", null]) {
+      expect(await refused({ instruction: "A video", format: "youtube", narrationCharacters })).toBe("invalid_field");
+    }
   });
 
   it("sets the brief's target from the intended length, kept inside the format's range", { timeout: 60_000 }, async () => {
@@ -232,7 +236,7 @@ describe("starting from one instruction", () => {
     expect(read.status).toBe(200);
     // The view is a fixed set of fields: nothing else from the run record reaches a client.
     expect(Object.keys(read.body.run).sort()).toEqual(["active", "budget", "passes", "reason", "report", "state"]);
-    expect(Object.keys(read.body.run.budget).sort()).toEqual(["capUsd", "estimate", "narrationCharacters", "otherPaidUsd", "spentUsd", "uncertainUsd"]);
+    expect(Object.keys(read.body.run.budget).sort()).toEqual(["capUsd", "estimate", "narrationCapCharacters", "narrationCharacters", "otherPaidUsd", "spentUsd", "uncertainUsd"]);
     expect(read.body.run).toMatchObject({ budget: { capUsd: DEFAULT_BUDGET_USD, estimate: true } });
     expect(read.text).not.toContain(workdir);
 
@@ -247,6 +251,38 @@ describe("starting from one instruction", () => {
     expect((await human("budget", { ...of(id), method: "PUT", body: { capUsd: 5 } })).body.run.budget.capUsd).toBe(5);
     expect((await human("budget", { ...of(id), method: "PUT", body: { capUsd: -1 } })).status).toBe(400);
     expect((await human("budget", { ...of(id), method: "PUT", body: { capUsd: 5, extra: 1 } })).status).toBe(400);
+  });
+
+  it("carries the narration cap into the run, and sets either cap or both, refusing an empty or out-of-range one before changing either (#348)", { timeout: 60_000 }, async () => {
+    await writeFile(path.join(fakeDir, "scenario"), "hang");
+    const silent = await start();
+    expect((await human("read", of(silent))).body.run.budget).toMatchObject({ narrationCapCharacters: null, narrationCharacters: 0 });
+    await human("stop", { ...of(silent), body: {} });
+
+    const id = await start({ instruction: "Explain sleep", format: "youtube", narrationCharacters: 200_000 });
+    expect((await human("read", of(id))).body.run.budget).toMatchObject({ capUsd: DEFAULT_BUDGET_USD, narrationCapCharacters: 200_000, narrationCharacters: 0 });
+    await human("stop", { ...of(id), body: {} });
+
+    const budget = (body: unknown) => human("budget", { ...of(id), method: "PUT", body });
+    const empty = await budget({});
+    expect(empty.status).toBe(400);
+    expect(empty.body.error).toMatchObject({ code: "missing_field", fields: ["capUsd", "narrationCharacters"] });
+    for (const narrationCharacters of [0, 200_001, 2.5, "5000"]) {
+      const res = await budget({ narrationCharacters });
+      expect(res.status, String(narrationCharacters)).toBe(400);
+      expect(res.body.error.code).toBe("invalid_budget");
+    }
+    // Neither changes when one of the two is refused.
+    expect((await budget({ capUsd: 5, narrationCharacters: 0 })).body.error.code).toBe("invalid_budget");
+    expect((await budget({ capUsd: 0, narrationCharacters: 5000 })).body.error.code).toBe("invalid_budget");
+    expect((await human("read", of(id))).body.run.budget).toMatchObject({ capUsd: DEFAULT_BUDGET_USD, narrationCapCharacters: 200_000 });
+
+    expect((await budget({ narrationCharacters: 5000 })).body.run.budget).toMatchObject({ capUsd: DEFAULT_BUDGET_USD, narrationCapCharacters: 5000 });
+    expect((await budget({ capUsd: 3, narrationCharacters: 6000 })).body.run.budget).toMatchObject({ capUsd: 3, narrationCapCharacters: 6000 });
+    expect((await budget({ capUsd: 4 })).body.run.budget).toMatchObject({ capUsd: 4, narrationCapCharacters: 6000 });
+    // The stopped run stays stopped: a cap goes on only when the person presses Resume.
+    expect((await human("read", of(id))).body.run.state).toBe("stopped");
+    expect((await human("budget", { ...of("prod-footage"), method: "PUT", body: { narrationCharacters: 5000 } })).body.error.code).toBe("no_run");
   });
 
   it("snapshots the brand's narration default as the production's voice, which later brand changes never touch (#347)", { timeout: 60_000 }, async () => {

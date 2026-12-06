@@ -35,20 +35,59 @@ function isAcronym(key: string): boolean {
 /** A word's trailing possessive, in either apostrophe, kept after its respelling. */
 const POSSESSIVE = /^([\s\S]+?)(['\u2019]s)$/iu;
 
+/** The key a word's letters match: exactly, else ignoring case unless the key is an acronym; null when none does. */
 function lookup(core: string, pronunciations: Readonly<Record<string, string>>): string | null {
-  if (Object.hasOwn(pronunciations, core)) return pronunciations[core];
+  if (Object.hasOwn(pronunciations, core)) return core;
   const lower = core.toLowerCase();
-  for (const [word, said] of Object.entries(pronunciations)) if (!isAcronym(word) && word.toLowerCase() === lower) return said;
+  for (const word of Object.keys(pronunciations)) if (!isAcronym(word) && word.toLowerCase() === lower) return word;
   return null;
 }
 
-function respelling(core: string, pronunciations: Readonly<Record<string, string>>): string | null {
+/** The key a word's respelling comes from, its whole letters first and then without a trailing possessive, and the possessive kept. */
+function respellingKey(core: string, pronunciations: Readonly<Record<string, string>>): { key: string; possessive: string } | null {
   if (core === "") return null;
   const whole = lookup(core, pronunciations);
-  if (whole !== null) return whole;
+  if (whole !== null) return { key: whole, possessive: "" };
   const possessive = POSSESSIVE.exec(core);
   const stem = possessive ? lookup(possessive[1], pronunciations) : null;
-  return possessive && stem !== null ? `${stem}${possessive[2]}` : null;
+  return possessive && stem !== null ? { key: stem, possessive: possessive[2] } : null;
+}
+
+function respelling(core: string, pronunciations: Readonly<Record<string, string>>): string | null {
+  const found = respellingKey(core, pronunciations);
+  return found === null ? null : `${pronunciations[found.key]}${found.possessive}`;
+}
+
+/**
+ * The pronunciations a text uses (#348): the entries respelling applies to
+ * at least one of its words, by exactly the rule above, kept in the order the
+ * given entries have, so respelling the text with only these gives the same
+ * text to send as respelling it with all of them. A narration's fingerprint
+ * names only these, so a pronunciation fix changes only what a text that says
+ * the word depends on.
+ */
+export function pronunciationsUsed(text: string, pronunciations: Readonly<Record<string, string>> = {}): Record<string, string> {
+  const keys = new Set<string>();
+  for (const match of text.matchAll(/\S+/gu)) {
+    const found = respellingKey(EDGE.exec(match[0])![2], pronunciations);
+    if (found !== null) keys.add(found.key);
+  }
+  const used: Record<string, string> = {};
+  for (const [word, said] of Object.entries(pronunciations)) if (keys.has(word)) used[word] = said;
+  return used;
+}
+
+/**
+ * A section's text and its pronunciations in Unicode NFC (#348), the form an
+ * engine sends and automatic production fingerprints: a provider that
+ * normalizes the text it is given then returns timings for exactly the
+ * characters it was sent, so a take already paid for is never refused as not
+ * matching its text.
+ */
+export function normalizedText(text: string, pronunciations: Readonly<Record<string, string>> = {}): { text: string; pronunciations: Record<string, string> } {
+  const normalized: Record<string, string> = {};
+  for (const [word, said] of Object.entries(pronunciations)) normalized[word.normalize("NFC")] = said.normalize("NFC");
+  return { text: text.normalize("NFC"), pronunciations: normalized };
 }
 
 /** The text to send, with each word's pronunciation applied, and where each original word ends up. */

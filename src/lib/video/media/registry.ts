@@ -97,6 +97,8 @@ export const LOCAL_FILE_PROVENANCE: MediaProvenance = {
  */
 export const GENERATORS: Readonly<Record<string, { versions: readonly string[]; thirdPartyInput: boolean; usesModel: boolean }>> = {
   "creatorbrio.brand-background": { versions: ["1"], thirdPartyInput: false, usesModel: false },
+  // A narration engine's take (#348): a model made it from the production's script, usually at a provider, so its rights stay unknown until a policy decides (#275).
+  "creatorbrio.narration": { versions: ["1"], thirdPartyInput: true, usesModel: true },
 };
 
 /** A generator's own declaration; inherited names such as `constructor` are never generators. */

@@ -82,7 +82,9 @@ export function panelView(
     };
   }
   const working = run.active || run.state === "running";
-  const control: PanelControl = working ? "stop" : run.state === "paused_for_history" ? "continue" : run.state !== "idle" ? "resume" : null;
+  // An idle run held by a material finding offers Resume too: the finding may ask for a change outside the production (a voice, a key) that no edit reports.
+  const held = run.state === "idle" && known.label === "Needs your decision";
+  const control: PanelControl = working ? "stop" : run.state === "paused_for_history" ? "continue" : run.state !== "idle" || held ? "resume" : null;
   return { status: known, working, stage: stageLabel(stage, known), control, controlsEnabled: true, line: message ?? (run.reason ? reasonSentence(run.reason) : null) };
 }
 
@@ -114,10 +116,12 @@ const STEP_LABEL: Record<string, string> = {
   "review-chapter": "Review chapter",
   "repair-chapter": "Repair chapter",
   outline: "Outline",
+  narrate: "Narrate",
   background: "Brand background",
   realize: "Scene",
   layout: "Scene order",
   "check-scene": "Check scene",
+  "check-narration": "Check narration",
   render: "Render",
   "check-render": "Check video",
 };
@@ -132,10 +136,12 @@ const SCENE_STEPS: ReadonlySet<string> = new Set(["realize", "check-scene"]);
 const HELD_PRODUCTION_STEPS: ReadonlySet<string> = new Set(["render"]);
 /**
  * The material findings that name no line and no step of the pass, and still wait for the person: the editorial review's
- * about a chapter as a whole or a title on screen (open, or in what the person decided), and a stored repair that could
- * not be applied. Counted by the headline as the lines a finding names are.
+ * about a chapter as a whole or a title on screen (open, or in what the person decided), a stored repair that could
+ * not be applied, and narration's (#348): every material `narration_*` finding (a video made silent, a take that does
+ * not say its lines) and a scene the person holds left silent. Counted by the headline as the lines a finding names are.
  */
-const DECISION_FINDINGS: ReadonlySet<string> = new Set(["editorial_open", "editorial_on_your_line", "stored_repair_invalid"]);
+const DECISION_FINDINGS: ReadonlySet<string> = new Set(["editorial_open", "editorial_on_your_line", "stored_repair_invalid", "held_scene_not_narrated"]);
+const isDecision = (code: string) => DECISION_FINDINGS.has(code) || code.startsWith("narration_");
 
 /** A step as the panel names it: "Scene 2", "Render". */
 export function stepName(step: Pick<ReportStep, "kind" | "unit">): string {
@@ -177,7 +183,7 @@ export function reportHeadline(report: NonNullable<AutopilotRunView["report"]>):
       )
   );
   const lines = new Set(material.flatMap((f) => f.lineIds ?? [])).size;
-  const others = material.filter((f) => DECISION_FINDINGS.has(f.code) && (f.lineIds ?? []).length === 0).length;
+  const others = material.filter((f) => isDecision(f.code) && (f.lineIds ?? []).length === 0).length;
   const asks = [...(lines > 0 ? [`${lines} ${lines === 1 ? "line" : "lines"}`] : []), ...(others > 0 ? [`${others}${lines > 0 ? " other" : ""} ${others === 1 ? "finding" : "findings"}`] : [])];
   const parts = [
     ...(ran > 0 ? [`${count(ran)} made`] : []),

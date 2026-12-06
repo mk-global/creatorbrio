@@ -14,7 +14,7 @@ import { useApp } from "@/components/app/AppContext";
 import { brandDisplayName } from "@/lib/brand-display";
 import { Button } from "@/components/ui/button";
 import { BRIEF_LIMITS } from "@/lib/creative-brief";
-import { DEFAULT_BUDGET_USD } from "@/lib/video/autopilot/budget-limits";
+import { DEFAULT_BUDGET_USD, MAX_NARRATION_CHARACTERS } from "@/lib/video/autopilot/budget-limits";
 import { StudioApiError } from "@/lib/video/studio/api";
 import { createErrorMessage } from "@/lib/video/studio/studio-messages";
 import { cn } from "@/lib/utils";
@@ -61,6 +61,8 @@ export function ProductionPickerAutopilot({ onCreated }: { onCreated: (id: strin
   const [format, setFormat] = useState<(typeof FORMATS)[number]["id"]>("youtube");
   const [brandId, setBrandId] = useState<string | null>(null);
   const [seconds, setSeconds] = useState<number | null>(null);
+  // No default: a video is narrated only within a cap the person chose (#348).
+  const [narration, setNarration] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const id = useId();
@@ -73,10 +75,14 @@ export function ProductionPickerAutopilot({ onCreated }: { onCreated: (id: strin
     if (sending) return;
     if (length === 0) return setError("Say what the video should be about.");
     if (length > BRIEF_LIMITS.value) return setError(`The instruction can be at most ${BRIEF_LIMITS.value} characters.`);
+    const characters = narration.trim() === "" ? undefined : Number(narration.trim());
+    if (characters !== undefined && (!Number.isSafeInteger(characters) || characters < 1 || characters > MAX_NARRATION_CHARACTERS)) {
+      return setError(`The narration budget is a whole number of characters from 1 to ${MAX_NARRATION_CHARACTERS.toLocaleString("en-US")}, or empty for a silent video.`);
+    }
     setSending(true);
     setError(null);
     try {
-      const started = await api.startAutopilot({ instruction, format, durationSeconds, ...(chosenBrand ? { brandId: chosenBrand } : {}), budgetUsd: DEFAULT_BUDGET_USD });
+      const started = await api.startAutopilot({ instruction, format, durationSeconds, ...(chosenBrand ? { brandId: chosenBrand } : {}), budgetUsd: DEFAULT_BUDGET_USD, ...(characters === undefined ? {} : { narrationCharacters: characters }) });
       onCreated(started.productionId);
     } catch (e) {
       setError(createErrorMessage(e instanceof StudioApiError ? e : new StudioApiError(0, "unexpected_error", "something went wrong in the page")));
@@ -152,6 +158,24 @@ export function ProductionPickerAutopilot({ onCreated }: { onCreated: (id: strin
                 </option>
               ))}
             </select>
+          </div>
+          <div>
+            <label htmlFor={`${id}-narration`} className="block text-xs font-medium text-foreground">
+              Narration budget (characters)
+            </label>
+            <input
+              id={`${id}-narration`}
+              inputMode="numeric"
+              value={narration}
+              onChange={(e) => setNarration(e.target.value)}
+              placeholder="None: a silent video"
+              disabled={sending}
+              aria-describedby={`${id}-narration-help`}
+              className={cn(field, "mt-1.5 h-10 tabular-nums")}
+            />
+            <p id={`${id}-narration-help`} className="mt-1 text-xs text-muted-foreground">
+              The most characters narration may use. ElevenLabs bills them as credits.
+            </p>
           </div>
         </div>
       </div>

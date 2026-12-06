@@ -28,8 +28,24 @@ export interface Budget {
   spentUsd: number;
   /** Calls whose outcome is unknown (killed, crashed) count their whole reservation. */
   uncertainUsd: number;
-  /** Narration characters and other paid media; always zero in this skeleton, recorded so a later prompt meters them. */
+  /**
+   * Narration characters spent or reserved (#348): a take reserves the
+   * characters it is expected to cost before the engine is called, and is
+   * settled to what the engine reports it was charged (`provenance.characters`,
+   * or `charactersCharged` on a failure); a take whose outcome is never known
+   * keeps its reservation.
+   */
   narrationCharacters: number;
+  /** The person's cap on narration characters (#348); absent means none was set, and nothing is narrated. */
+  narrationCapCharacters?: number;
+  /**
+   * The characters reserved for each take not yet settled, by its narrate
+   * fingerprint (#348). Settling removes the entry in the same write that
+   * corrects `narrationCharacters`, so a take is settled exactly once: from
+   * the take kept for it, or, when none was kept, at what was reserved.
+   */
+  narrationReservations?: Record<string, number>;
+  /** Other paid media; always zero so far. */
   otherPaidUsd: number;
 }
 
@@ -71,10 +87,10 @@ export interface RunRecord {
  * `line-seen` (#345) is never reported as a step: it records what a script line said, and what the claims it cites said, when
  * automatic production last looked at a line it did not write (a person's own, or one nothing recorded).
  */
-export type StepKind = "research" | "verify-claim" | "script" | "revise-line" | "line-seen" | "review-chapter" | "repair-chapter" | "outline" | "background" | "realize" | "layout" | "check-scene" | "render" | "check-render";
+export type StepKind = "research" | "verify-claim" | "script" | "revise-line" | "line-seen" | "review-chapter" | "repair-chapter" | "outline" | "narrate" | "background" | "realize" | "layout" | "check-scene" | "check-narration" | "render" | "check-render";
 
 /** Regeneration steps produce content; verification steps produce findings and never change the production. */
-export const VERIFICATION_STEPS: ReadonlySet<StepKind> = new Set(["check-scene", "check-render"]);
+export const VERIFICATION_STEPS: ReadonlySet<StepKind> = new Set(["check-scene", "check-narration", "check-render"]);
 
 export interface Finding {
   code: string;
