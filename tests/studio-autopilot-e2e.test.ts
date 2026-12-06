@@ -7,7 +7,9 @@
  * through verification and the chaptered script to a verified render. One
  * scene's title edited in the Outline re-runs only that scene's work; the
  * Outline sends an edit once, nothing for a field left as it was, and resets
- * one the store refused. The model is a Node script standing in for the
+ * one the store refused. A scene edited by hand whose title then changes
+ * leaves a finding that is shown whole, above the steps, without scrolling at
+ * 1440x900 (#335). The model is a Node script standing in for the
  * Claude CLI, so nothing is spent; the render is real.
  * What the store and the run hold is checked through the API, so a page that
  * merely looks right cannot pass.
@@ -68,7 +70,7 @@ async function until<T>(what: string, check: () => Promise<T | null | undefined 
 }
 
 type Step = { kind: string; unit: string; outcome: string };
-type Run = { state: string; active: boolean; passes: number; budget: { spentUsd: number }; report: { steps: Step[]; findings: { code: string; severity: string }[] } | null };
+type Run = { state: string; active: boolean; passes: number; budget: { spentUsd: number }; report: { steps: Step[]; findings: { code: string; severity: string; message: string }[] } | null };
 
 describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (skipped: ${MISSING})` : ""}`, () => {
   let app: BuiltApp;
@@ -294,6 +296,38 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
       page.off("request", onRequest);
       await page.setRequestInterception(false);
     }
+  });
+
+  it("shows a finding that asks for a decision whole, above the pass's steps, without scrolling at 1440x900 (#335)", { timeout: 300_000 }, async () => {
+    expect(id).not.toBe("");
+    type Doc = { revision: number; production: { timeline: { tracks: { clips: { id: string; capability?: { params: Record<string, unknown> } }[] }[] } } };
+    const production = () => api<Doc>(`/api/video/productions/${id}`);
+    const change = async (summary: string, ops: unknown[]) => api(`/api/video/productions/${id}/changes`, { baseRevision: (await production()).revision, summary, ops });
+
+    // The real run's case: a scene edited by hand whose title then changes, which automatic production will not overwrite.
+    const quiet = await run();
+    const params = (await production()).production.timeline.tracks.flatMap((t) => t.clips).find((c) => c.id === "scene-2-title")!.capability!.params;
+    await change("Title at the top", [{ op: "setGraphicParams", clipId: "scene-2-title", params: { ...params, align: "top" } }]);
+    await change("Retitled", [{ op: "editScene", sceneId: "scene-2", patch: { title: "Light before screens" } }]);
+    const kept = await until("the pass that keeps the hand edit", async () => {
+      const r = await run();
+      return r.passes > quiet.passes && !r.active && r.state !== "running" && r.report?.findings.some((f) => f.code === "hand_edit_kept") ? r : null;
+    }, 180_000);
+    const message = kept.report!.findings.find((f) => f.code === "hand_edit_kept")!.message;
+
+    await page.waitForFunction((text) => document.body.innerText.includes(text) && document.body.innerText.includes("Needs your decision"), { timeout: 30_000 }, message);
+    const decisions = await byName('[name="Needs your decision"][role="list"]');
+    const seen = await decisions.evaluate((list, text) => {
+      const details = list.closest('[id$="-details"]')!;
+      const item = [...list.querySelectorAll("li")].find((li) => li.textContent!.includes(text))!;
+      const firstStep = list.nextElementSibling!.querySelector("li")!;
+      const [r, box, step] = [item, details, firstStep].map((e) => e.getBoundingClientRect());
+      return { text: item.textContent, scrolled: details.scrollTop, inPanel: r.top >= box.top && r.bottom <= box.bottom, inWindow: r.top >= 0 && r.bottom <= window.innerHeight, aboveSteps: r.bottom <= step.top };
+    }, message);
+    expect(seen).toEqual({ text: `Scene 2: ${message}`, scrolled: 0, inPanel: true, inWindow: true, aboveSteps: true });
+    // STUDIO_E2E_ARTIFACTS names a folder to keep the panel's picture in, for a person to look at.
+    const keep = process.env.STUDIO_E2E_ARTIFACTS;
+    if (keep) await page.screenshot({ path: path.join(keep, "autopilot-decision.png") as `${string}.png` });
   });
 
   it("shows no automatic panel on a production made by hand", { timeout: 120_000 }, async () => {
