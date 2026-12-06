@@ -336,10 +336,11 @@ export class AutopilotController {
   /**
    * The person's "Try once more" for a scene whose take the narration engine
    * charged for and did not deliver (#366): grants the next pass one more
-   * send of that exact request, then resumes the run as Resume does. Refused
-   * when the scene's latest take did not fail that way, or was already tried
-   * once more. The pass checks the narration budget before sending, as for any
-   * take, and uses the grant up before it sends. Only a person may call this.
+   * send of that exact request, kept beside any other scene's, then resumes
+   * the run as Resume does. Refused when the scene's latest take did not fail
+   * that way, or was tried once more, which the pass records before it sends,
+   * so a second press while it is out is refused too. The pass checks the
+   * narration budget before sending, as for any take. Only a person may call this.
    */
   async retryNarration(productionId: string, sceneId: string): Promise<ControlResult> {
     const e = this.entry(productionId);
@@ -350,7 +351,7 @@ export class AutopilotController {
         const latest = (await ledger.listSteps()).filter((r) => r.kind === "narrate" && r.unit === sceneId).sort((a, b) => a.at.localeCompare(b.at)).pop();
         const retryable = latest?.status === "failed" && latest.outputs.possiblyCharged !== "true" && Number(latest.outputs.charged ?? "0") > 0 && latest.outputs.retried !== "true";
         if (!retryable) return { ok: false, code: "nothing_to_retry", message: "this scene has no narration the engine charged for and did not deliver that can be tried once more" };
-        await ledger.updateRun((run) => ({ ...run!, narrationRetry: { fingerprint: latest.fingerprint, sceneId }, updatedAt: this.now() }));
+        await ledger.updateRun((run) => ({ ...run!, narrationRetries: { ...run!.narrationRetries, [sceneId]: latest.fingerprint }, updatedAt: this.now() }));
         log("narration_retry_granted", { productionId, sceneId });
         return this.resumeNow(productionId);
       });

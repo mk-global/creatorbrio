@@ -196,7 +196,7 @@ describe("Try once more, for a take charged and not delivered (#366)", () => {
 
     const { Ledger } = await import("@/lib/video/autopilot/ledger");
     const ledger = new Ledger(handlers.apiContext().store.root, id, "test");
-    const record = (fingerprint: string, outputs: Record<string, string>, at: string) => ({ kind: "narrate" as const, unit: "scene-1", fingerprint, status: "failed" as const, inputs: {}, outputs: { code: "audio_invalid", failure: "permanent", ...outputs }, changeSetId: null, findings: [], proposal: null, costUsd: null, model: null, failure: "x", at });
+    const record = (fingerprint: string, outputs: Record<string, string>, at: string, unit = "scene-1") => ({ kind: "narrate" as const, unit, fingerprint, status: "failed" as const, inputs: {}, outputs: { code: "audio_invalid", failure: "permanent", ...outputs }, changeSetId: null, findings: [], proposal: null, costUsd: null, model: null, failure: "x", at });
     // Possibly charged, or never charged: Resume is what sends those again, not this.
     await ledger.writeStep(record("f".repeat(64), { charged: "40", possiblyCharged: "true" }, "2026-12-01T00:00:00.000Z"));
     expect((await retry({ sceneId: "scene-1" })).status).toBe(409);
@@ -208,7 +208,12 @@ describe("Try once more, for a take charged and not delivered (#366)", () => {
     const pressed = await retry({ sceneId: "scene-1" });
     expect(pressed.status, pressed.text).toBe(200);
     expect(pressed.body.run.state).toBe("running");
-    expect((await ledger.readRun())!.narrationRetry).toEqual({ fingerprint: "f".repeat(64), sceneId: "scene-1" });
+    expect((await ledger.readRun())!.narrationRetries).toEqual({ "scene-1": "f".repeat(64) });
+    await human("stop", { ...of(id), body: {} });
+    // Another scene's press is kept beside it, never in its place.
+    await ledger.writeStep(record("e".repeat(64), { charged: "52" }, "2026-12-01T00:00:02.500Z", "scene-2"));
+    expect((await retry({ sceneId: "scene-2" })).status).toBe(200);
+    expect((await ledger.readRun())!.narrationRetries).toEqual({ "scene-1": "f".repeat(64), "scene-2": "e".repeat(64) });
     await human("stop", { ...of(id), body: {} });
     // Already tried once more: refused, whatever the page shows.
     await ledger.writeStep(record("f".repeat(64), { charged: "37", retried: "true" }, "2026-12-01T00:00:03.000Z"));

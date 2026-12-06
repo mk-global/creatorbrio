@@ -171,8 +171,8 @@ export class Pass {
   private readonly editorialOpen = new Set<string>();
   /** The narrate fingerprint each scene the person holds would have now: a take it plays made otherwise is reported, never replaced (#348). */
   private readonly heldNarrate = new Map<string, string>();
-  /** The request this pass sent once more on the person's "Try once more", so saving clears that grant and keeps any other (#366). */
-  private retriedTake: string | null = null;
+  /** Presses of "Try once more" (scene to request) this pass used or passed over: saving clears them, keeping any made since (#366). */
+  private readonly spentRetries = new Map<string, string>();
   private readonly startedAt: string;
   private state!: LoadedProduction;
 
@@ -260,10 +260,11 @@ export class Pass {
       if (onDisk) {
         this.run.budget.capUsd = onDisk.budget.capUsd;
         if (onDisk.budget.narrationCapCharacters !== undefined) this.run.budget.narrationCapCharacters = onDisk.budget.narrationCapCharacters;
-        // A "Try once more" is the person's: adopted as on disk, and cleared only once this pass has used it.
-        const granted = onDisk.narrationRetry ?? null;
-        if (granted && granted.fingerprint !== this.retriedTake) this.run.narrationRetry = granted;
-        else delete this.run.narrationRetry;
+        // A "Try once more" is the person's: adopted as on disk, less the presses this pass used or passed over.
+        const granted = { ...onDisk.narrationRetries };
+        for (const [sceneId, fp] of this.spentRetries) if (granted[sceneId] === fp) delete granted[sceneId];
+        if (Object.keys(granted).length > 0) this.run.narrationRetries = granted;
+        else delete this.run.narrationRetries;
       }
       // A Continue pressed during this pass: adopt it rather than write over it.
       if (onDisk && onDisk.continuedAtGeneration > this.run.continuedAtGeneration) {
@@ -1565,9 +1566,20 @@ export class Pass {
    * needed take cannot be had, the takes would pass the format or a scene's
    * text cannot be shown, the video is made silent with a finding. A chapter
    * with an open editorial finding stays silent, a held scene is never
-   * narrated, and the cap is checked before each take.
+   * narrated, and the cap is checked before each take. The person's presses
+   * of "Try once more" are read once: one this narration does not use is
+   * cleared, unless the cap stopped it before that request (#366).
    */
   private async narrate(): Promise<void> {
+    const granted = { ...(await this.deps.ledger.readRun())?.narrationRetries };
+    try {
+      await this.narrateScenes(granted);
+    } finally {
+      for (const [sceneId, fp] of Object.entries(granted)) this.spentRetries.set(sceneId, fp);
+    }
+  }
+
+  private async narrateScenes(granted: Record<string, string>): Promise<void> {
     this.narration.clear();
     const started = Date.now();
     const scenes = this.doc.storyboard?.scenes ?? [];
@@ -1630,19 +1642,19 @@ export class Pass {
         this.report("narrate", scene.id, "ran", "a take bought before the pass stopped, registered without buying it again", at);
         continue;
       }
+      // A request tried once more is never sent again, whatever came of it, until what it sends changes (#366).
+      if (record?.status === "failed" && record.outputs.retried === "true") {
+        this.report("narrate", scene.id, "skipped", "tried once more before, so it is not sent again", at);
+        return this.silent("narration_take_failed", `${retriedOutcome(record.outputs)}. The same request is not sent again: change ${requestChanges(engineName)}, then press Resume. The video is silent until then`, started, "material", { sceneId: scene.id });
+      }
       // A take charged and not delivered is not bought again until what it depends on changes, or the person
       // presses "Try once more" for this very request, which sends it once more and never again (#366).
-      const retried = record?.outputs.retried === "true";
-      let retrying = false;
-      if (record?.status === "failed" && record.outputs.possiblyCharged !== "true" && Number(record.outputs.charged ?? "0") > 0) {
-        retrying = !retried && (await this.deps.ledger.readRun())?.narrationRetry?.fingerprint === fp.fingerprint;
-        if (!retrying) {
-          this.report("narrate", scene.id, "skipped", `failed before (${record.outputs.code ?? "unknown"}) after it was charged`, at);
-          const expected = expectedCharacters(text, direction);
-          const once = retried ? `, and again when it was tried once more, so it is not sent again: it would be charged again` : `, so the same request is not sent again unless you ask: it would be charged again`;
-          const offer = retried ? "" : `, or press Try once more to send the same request once more (about ${expected} characters, charged again)`;
-          return this.silent("narration_take_failed", `Scene ${index + 1}'s narration failed (${record.outputs.code ?? "unknown"}) after the narration engine charged ${record.outputs.charged} characters for it${once}, even when only the download broke. Change ${requestChanges(engineName)}, then press Resume${offer}. The video is silent until then`, started, "material", { sceneId: scene.id, ...(retried ? {} : { retryCharacters: expected }) });
-        }
+      const chargedFailure = record?.status === "failed" && record.outputs.possiblyCharged !== "true" && Number(record.outputs.charged ?? "0") > 0;
+      const retrying = chargedFailure && granted[scene.id] === fp.fingerprint;
+      if (chargedFailure && !retrying) {
+        this.report("narrate", scene.id, "skipped", `failed before (${record!.outputs.code ?? "unknown"}) after it was charged`, at);
+        const expected = expectedCharacters(text, direction);
+        return this.silent("narration_take_failed", `this scene's narration failed (${record!.outputs.code ?? "unknown"}) after the narration engine charged ${record!.outputs.charged} characters for it, so the same request is not sent again unless you ask: it would be charged again, even when only the download broke. Change ${requestChanges(engineName)}, then press Resume, or ${TRY_ONCE_MORE} (about ${expected} characters, charged again). The video is silent until then`, started, "material", { sceneId: scene.id, retryCharacters: expected });
       }
       // Buying stops once the takes made certainly pass the format.
       if (lengthFinding(this.doc, takes, pending)?.severity === "material") break;
@@ -1660,16 +1672,19 @@ export class Pass {
       const left = remainingNarrationCharacters(this.run.budget);
       if (expected > left) {
         this.report("narrate", scene.id, "skipped", "the narration cap would be passed", at);
+        // A press the cap stopped stands for the Resume after the person raises it.
+        if (retrying) delete granted[scene.id];
         throw new Stop("budget_exhausted", `narrating scene ${index + 1} takes about ${expected} characters, more than the ${left} left of the narration budget; raise it to continue`);
       }
       fix = await this.fixVoice(fix);
       if (retrying) {
-        // The person's one more try is used up before the request is sent, so no restart or later pass sends it again on it.
-        this.retriedTake = fp.fingerprint;
+        // Marked tried once more before it is sent, so no second press, restart or later pass sends it again, whatever comes of it;
+        // `retryOutcome` stays "unknown" until the engine answers.
+        await this.deps.ledger.writeStep({ ...record!, outputs: { ...record!.outputs, retried: "true", retryOutcome: "unknown" }, at: this.deps.now() });
         await this.save();
         this.deps.log("narration_retry_sent", { productionId: this.productionId, sceneId: scene.id });
       }
-      const bought = await this.buyTake(engine, { scene, index, text, direction, voice, engineName, expected, context, at, fp, retried: retrying || retried });
+      const bought = await this.buyTake(engine, { scene, index, text, direction, voice, engineName, expected, context, at, fp, retried: retrying });
       takes.set(scene.id, await this.registerTake(scene, fp, inputs, bought, context));
       pending.delete(scene.id);
       this.report("narrate", scene.id, "ran", retrying ? "tried once more, as you asked" : last ? `changed: ${changedInputs(last.inputs, fp.inputs).join(", ") || "take"}` : "not narrated yet", at);
@@ -1871,7 +1886,7 @@ export class Pass {
       await this.save();
       this.deps.log("narration_failed", { productionId: this.productionId, sceneId: t.scene.id, code: error.code, failure: error.failure, charactersCharged: error.charactersCharged, possiblyCharged: error.possiblyCharged, requestId: error.requestId });
       // Kept against the fingerprint for diagnosis, and so a take that charged is not bought again until its inputs change; written before a stop is honoured, so a stop never loses it.
-      // A request tried once more stays marked so, whatever its later failures, so "Try once more" is offered once per request (#366).
+      // A request tried once more stays marked so, with what came of it, and is never sent again (#366).
       await this.deps.ledger.writeStep(this.record("narrate", t.scene.id, t.fp, { status: "failed", failure: error.message, outputs: { code: error.code, failure: error.failure, charged: String(charged), ...(error.possiblyCharged ? { possiblyCharged: "true" } : {}), ...(error.requestId ? { requestId: error.requestId } : {}), ...(t.retried ? { retried: "true" } : {}) } }));
       const spent = error.possiblyCharged
         ? `; it may have been charged, so the ${charged} characters it was expected to cost are counted as possibly charged against the narration budget`
@@ -1879,13 +1894,18 @@ export class Pass {
           ? `; the narration engine charged ${charged} characters for it, counted against the narration budget`
           : "";
       const retryable = charged > 0 && !error.possiblyCharged && !t.retried;
-      const charges = charged > 0 && !error.possiblyCharged ? `; it is not sent again until you change ${requestChanges(t.engineName)}${retryable ? `, or press Try once more to send the same request once more (about ${t.expected} characters, charged again)` : ""}` : "";
+      const charges = t.retried
+        ? `; it was tried once more, so it is not sent again until you change ${requestChanges(t.engineName)}`
+        : retryable
+          ? `; it is not sent again until you change ${requestChanges(t.engineName)}, or ${TRY_ONCE_MORE} (about ${t.expected} characters, charged again)`
+          : "";
       if (error.failure === "cancelled" || this.deps.signal.aborted) throw new Stop("stopped", charged > 0 ? `you stopped the run while scene ${t.index + 1} was being narrated${spent}${charges}` : null);
       this.report("narrate", t.scene.id, "failed", `${error.code}${charged > 0 ? `, ${charged} characters ${error.possiblyCharged ? "possibly " : ""}charged` : ""}`, t.at);
       const next = charges || (error.failure === "transient" ? "; Resume tries again" : "");
-      const reason = `scene ${t.index + 1} could not be narrated: ${error.message}${spent}${next}`;
-      this.findings.push({ code: "narration_take_failed", severity: "material", sceneId: t.scene.id, message: reason, ...(retryable ? { retryCharacters: t.expected } : {}) });
-      throw new Stop("failed", reason);
+      const why = `could not be narrated: ${error.message}${spent}${next}`;
+      // The Studio names the scene before a finding about it, so the finding does not; the run's reason does.
+      this.findings.push({ code: "narration_take_failed", severity: "material", sceneId: t.scene.id, message: `this scene ${why}`, ...(retryable ? { retryCharacters: t.expected } : {}) });
+      throw new Stop("failed", `scene ${t.index + 1} ${why}`);
     }
     // Kept before it is settled: a crash in between keeps the take paid for, and the next pass settles it from what was kept.
     const kept = await this.keepTake(t.fp.fingerprint, take);
@@ -2318,6 +2338,19 @@ function provisional(doc: Production, ops: ProductionOp[]): Production {
     }
   }
   return { ...doc, timeline: { ...doc.timeline, tracks: tracks as Production["timeline"]["tracks"] } };
+}
+
+/** How a finding names the person's "Try once more" (#366); the Studio's button resumes the run as it sends that request. */
+const TRY_ONCE_MORE = "press Try once more and resume to send the same request once more";
+
+/** What came of a request tried once more, for the finding that keeps it from being sent again (#366). */
+function retriedOutcome(outputs: Record<string, string>): string {
+  const tried = "this scene's narration was tried once more, as you asked";
+  const code = outputs.code ?? "unknown";
+  if (outputs.retryOutcome === "unknown") return `${tried}, and the server stopped before its answer came: whether it was charged again is not known`;
+  if (outputs.possiblyCharged === "true") return `${tried}, and it ended (${code}) without an answer: it may have been charged again`;
+  const charged = Number(outputs.charged ?? "0");
+  return `${tried}, and it failed again (${code}) ${charged > 0 ? `after the narration engine charged ${charged} characters for it` : "without a charge"}`;
 }
 
 /** Render-check findings that say the check could not run, not that the video is wrong. */

@@ -189,18 +189,30 @@ describe("Try once more, for a take charged and not delivered (#366)", () => {
     budget: budget(37, 5000),
     report: { pass: 1, startedAt: "", endedAt: "", trigger: "start", state: "failed" as const, committedChangeSets: 0, costUsd: 0, steps: [], findings },
   });
-  const failed: Finding = { code: "narration_take_failed", severity: "material", sceneId: "scene-2", message: "Scene 2's narration failed", retryCharacters: 1234 };
+  const failed: Finding = { code: "narration_take_failed", severity: "material", sceneId: "scene-2", message: "this scene's narration failed", retryCharacters: 1234 };
 
-  it("offers the button only while the finding offers it, naming what it is charged again", async () => {
+  it("offers the button only while the finding offers it, saying it resumes the run and what it may spend", async () => {
     const { AutopilotReport } = await import("@/components/studio/AutopilotReport");
     const sent: string[] = [];
     const tree = AutopilotReport({ run: run([failed]), brandId: "default", retry: { busy: false, send: (sceneId) => void sent.push(sceneId) } }) as ReactNode;
     const button = find(tree, (p) => typeof p.onClick === "function")!;
-    expect(renderToStaticMarkup(button as ReactElement)).toContain("Try once more (about 1,234 characters, charged again)");
+    expect(button.props.disabled).toBe(false);
+    expect(renderToStaticMarkup(button as ReactElement)).toContain("Try once more and resume");
+    // Described: this request's characters, charged again, and the resumed run, which may narrate other scenes too.
+    const html = renderToStaticMarkup(tree as ReactElement);
+    const described = new RegExp(`id="${button.props["aria-describedby"] as string}"[^>]*>([^<]*)<`).exec(html)?.[1] ?? "";
+    expect(described).toContain("About 1,234 characters for this scene, charged again");
+    expect(described).toContain("the resumed run may also narrate other scenes still waiting, within the narration budget");
+    // The scene is named once, by the finding's own prefix.
+    expect(html).toContain("Scene 2: </span>this scene&#x27;s narration failed");
     (button.props.onClick as () => void)();
     expect(sent).toEqual(["scene-2"]);
-    // Busy: shown but not pressable.
-    expect(find(AutopilotReport({ run: run([failed]), brandId: "default", retry: { busy: true, send: () => undefined } }) as ReactNode, (p) => typeof p.onClick === "function")!.props.disabled).toBe(true);
+    // Busy, or while a pass runs (the report shown is the one before it): shown but not pressable.
+    const pressable = (over: Partial<ReturnType<typeof run>>, busy = false) => !find(AutopilotReport({ run: { ...run([failed]), ...over }, brandId: "default", retry: { busy, send: () => undefined } }) as ReactNode, (p) => typeof p.onClick === "function")!.props.disabled;
+    expect(pressable({}, true)).toBe(false);
+    expect(pressable({ state: "running" as never })).toBe(false);
+    expect(pressable({ active: true })).toBe(false);
+    expect(pressable({})).toBe(true);
     // Already tried once more, or another finding: no button.
     const tried: Finding = { ...failed, retryCharacters: undefined };
     for (const findings of [[tried], [{ ...failed, code: "narration_no_voice" }]]) {

@@ -671,7 +671,7 @@ describe("a narrated run", () => {
     /** What the controller records when the person presses Try once more, and its Resume. */
     const pressTryOnceMore = async (sceneId: string) => {
       const { fingerprint } = await failedRecord(sceneId);
-      await ledger().updateRun((r) => ({ ...r!, state: "running", reason: null, narrationRetry: { fingerprint, sceneId } }));
+      await ledger().updateRun((r) => ({ ...r!, state: "running", reason: null, narrationRetries: { ...r!.narrationRetries, [sceneId]: fingerprint } }));
     };
 
     it("offers it, sends nothing without it, and sends the request exactly once when pressed, then narrates", { timeout: 60_000 }, async () => {
@@ -682,13 +682,17 @@ describe("a narrated run", () => {
       const scene = speakingScenes(await doc())[0];
       const expected = expectedCharacters(said(await doc(), scene), sectionDirection((await doc()).voice!, await doc(), scene, narratableClaimIds(await doc())));
       expect(first.run.state).toBe("failed");
-      expect(first.report.findings).toContainEqual(expect.objectContaining({ code: "narration_take_failed", sceneId: scene.id, retryCharacters: expected, message: expect.stringContaining(`press Try once more to send the same request once more (about ${expected} characters, charged again)`) }));
+      expect(first.report.findings).toContainEqual(expect.objectContaining({ code: "narration_take_failed", sceneId: scene.id, retryCharacters: expected, message: expect.stringContaining(`press Try once more and resume to send the same request once more (about ${expected} characters, charged again)`) }));
+      // The scene is named once: the Studio puts it before a finding about it, and the run's reason names it by its place.
+      expect(first.report.findings.find((f) => f.code === "narration_take_failed")!.message).toMatch(/^this scene could not be narrated: /);
+      expect(first.run.reason).toMatch(/^scene \d+ could not be narrated: /);
 
       // Resume alone never sends it: the offer stands, the video is silent.
       await ledger().updateRun((r) => ({ ...r!, state: "running" }));
       const resumed = await pass();
       expect(failing.requests).toHaveLength(1);
       expect(resumed.report.findings).toContainEqual(expect.objectContaining({ code: "narration_take_failed", sceneId: scene.id, retryCharacters: expected }));
+      expect(resumed.report.findings.find((f) => f.code === "narration_take_failed")!.message).toMatch(/^this scene's narration failed \(audio_invalid\) after the narration engine charged 37 characters for it/);
 
       // Pressed with too little narration budget left: the budget stops it first, and the press still stands.
       await pressTryOnceMore(scene.id);
@@ -696,7 +700,7 @@ describe("a narrated run", () => {
       const short = await pass();
       expect(short.run.state).toBe("budget_exhausted");
       expect(failing.requests).toHaveLength(1);
-      expect((await ledger().readRun())!.narrationRetry).toMatchObject({ sceneId: scene.id });
+      expect((await ledger().readRun())!.narrationRetries).toEqual({ [scene.id]: (await failedRecord(scene.id)).fingerprint });
 
       // With the budget raised and Resume, the request is sent once more, and the press is used up before it is.
       await ledger().updateRun((r) => ({ ...r!, state: "running", budget: { ...r!.budget, narrationCapCharacters: 100_000 } }));
@@ -708,7 +712,7 @@ describe("a narrated run", () => {
       expect(sent.filter((e) => e === "narration_retry_sent")).toHaveLength(1);
       expect(steps(report, "narrate").find((s) => s.unit === scene.id)).toMatchObject({ outcome: "ran", why: "tried once more, as you asked" });
       expect(run.state).toBe("idle");
-      expect((await ledger().readRun())!.narrationRetry).toBeUndefined();
+      expect((await ledger().readRun())!.narrationRetries).toBeUndefined();
       expect(voiceClip(await doc(), scene)).toBeDefined();
     });
 
@@ -733,8 +737,110 @@ describe("a narrated run", () => {
       const refused = await pass();
       expect(failing.requests).toHaveLength(2);
       const held = refused.report.findings.find((f) => f.code === "narration_take_failed")!;
-      expect(held).toMatchObject({ sceneId: scene.id, message: expect.stringContaining("and again when it was tried once more, so it is not sent again") });
+      expect(held).toMatchObject({ sceneId: scene.id, message: expect.stringContaining("tried once more, as you asked, and it failed again (audio_invalid) after the narration engine charged 37 characters for it. The same request is not sent again: change the scene's lines") });
       expect(held.retryCharacters).toBeUndefined();
+    });
+
+    /**
+     * Fails the first take with a charge, then holds the second: never
+     * answered (the server stops while it is out), or until the run is
+     * stopped, when it may have been charged. Any later take is delivered.
+     */
+    class ChargedThenHeld extends StandInNarrationEngine {
+      hold: "forever" | "until-stopped" = "forever";
+      private calls = 0;
+      override async narrate(request: NarrationRequest): Promise<NarrationTake> {
+        if (++this.calls > 2) return super.narrate(request);
+        this.requests.push(request);
+        if (this.calls === 1) throw new NarrationError("permanent", "audio_invalid", "the narration engine's audio could not be read", 37);
+        if (this.hold === "forever") return new Promise<NarrationTake>(() => undefined);
+        return new Promise<NarrationTake>((_, reject) => request.signal?.addEventListener("abort", () => reject(new NarrationError("cancelled", "cancelled", "the narration was stopped", 0, { possiblyCharged: true }))));
+      }
+    }
+    const waitFor = async (done: () => boolean) => {
+      for (let i = 0; i < 1000 && !done(); i++) await new Promise((r) => setTimeout(r, 10));
+      expect(done()).toBe(true);
+    };
+    /** The first take fails after a charge, the person presses Try once more, and its pass is left with the request out. */
+    const retryOut = async (held: ChargedThenHeld, signal?: AbortSignal) => {
+      await ws.create();
+      engine = held;
+      await pass();
+      const scene = speakingScenes(await doc())[0];
+      await pressTryOnceMore(scene.id);
+      const running = pass({ signal });
+      await waitFor(() => held.requests.length === 2);
+      return { scene, running };
+    };
+
+    it("is never offered again once sent, even when the server stopped before its answer came", { timeout: 60_000 }, async () => {
+      const held = new ChargedThenHeld();
+      const { scene } = await retryOut(held);
+      const expected = expectedCharacters(said(await doc(), scene), sectionDirection((await doc()).voice!, await doc(), scene, narratableClaimIds(await doc())));
+      // The server stopped with the request out; restarted, the person presses Resume.
+      await ledger().updateRun((r) => ({ ...r!, state: "running" }));
+      const after = await pass();
+      expect(held.requests).toHaveLength(2);
+      const finding = after.report.findings.find((f) => f.code === "narration_take_failed")!;
+      expect(finding).toMatchObject({ sceneId: scene.id, message: expect.stringContaining("whether it was charged again is not known") });
+      expect(finding.retryCharacters).toBeUndefined();
+      expect(after.report.findings).toContainEqual(expect.objectContaining({ code: "narration_outcome_unknown" }));
+      expect(after.run.budget.narrationUncertainCharacters).toBe(expected);
+      // Its record says it was tried once more, so the controller refuses another press.
+      expect(await failedRecord(scene.id)).toMatchObject({ outputs: { retried: "true" } });
+    });
+
+    it("never sends a request a third time, even when pressed again while it was out and the server stopped then", { timeout: 60_000 }, async () => {
+      const held = new ChargedThenHeld();
+      const { scene } = await retryOut(held);
+      // A second press recorded while the request is out (another tab, or a press racing the pass).
+      await pressTryOnceMore(scene.id);
+      await ledger().updateRun((r) => ({ ...r!, state: "running" }));
+      const after = await pass();
+      expect(held.requests).toHaveLength(2);
+      expect(after.report.findings.find((f) => f.code === "narration_take_failed")!.retryCharacters).toBeUndefined();
+      expect((await ledger().readRun())!.narrationRetries).toBeUndefined();
+    });
+
+    it("never sends a request again once sent, when the person stopped the run while it was out and it may have been charged", { timeout: 60_000 }, async () => {
+      const held = new ChargedThenHeld();
+      held.hold = "until-stopped";
+      const stop = new AbortController();
+      const { scene, running } = await retryOut(held, stop.signal);
+      stop.abort();
+      const stopped = await running;
+      expect(stopped.run.state).toBe("stopped");
+      expect(await failedRecord(scene.id)).toMatchObject({ outputs: { possiblyCharged: "true", retried: "true" } });
+      await ledger().updateRun((r) => ({ ...r!, state: "running" }));
+      const resumed = await pass();
+      expect(held.requests).toHaveLength(2);
+      expect(stopped.run.reason).toContain("it was tried once more, so it is not sent again");
+      const finding = resumed.report.findings.find((f) => f.code === "narration_take_failed")!;
+      expect(finding).toMatchObject({ sceneId: scene.id, message: expect.stringContaining("without an answer: it may have been charged again") });
+      expect(finding.retryCharacters).toBeUndefined();
+    });
+
+    it("clears a press the next narrating pass did not use, so that request is never sent on it later", { timeout: 60_000 }, async () => {
+      await ws.create();
+      const failing = new ChargedThenFine();
+      engine = failing;
+      await pass();
+      const d = await doc();
+      const scene = speakingScenes(d)[0];
+      const lineId = scene.scriptLineIds[0];
+      const original = lines(d).find((l) => l.id === lineId)!.text;
+      await pressTryOnceMore(scene.id);
+      // Before the press is acted on, the person rewrites the line: the pass narrates the new words, not that request.
+      failing.failing = false;
+      await personChange([{ op: "editScriptLine", lineId, text: "Most of us blame the night itself for a bad night." }]);
+      expect((await pass()).run.state).toBe("idle");
+      expect((await ledger().readRun())!.narrationRetries).toBeUndefined();
+      const sent = failing.requests.length;
+      // The person puts the line back: that request is offered again, and not sent on the old press.
+      await personChange([{ op: "editScriptLine", lineId, text: original }]);
+      const back = await pass();
+      expect(failing.requests).toHaveLength(sent);
+      expect(back.report.findings).toContainEqual(expect.objectContaining({ code: "narration_take_failed", sceneId: scene.id, retryCharacters: expect.any(Number) }));
     });
   });
 

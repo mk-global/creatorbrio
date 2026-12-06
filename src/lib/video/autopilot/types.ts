@@ -88,13 +88,15 @@ export interface RunRecord {
    */
   pipeline?: "narrated";
   /**
-   * The person's "Try once more" for a take the narration engine charged for
-   * and did not deliver (#366): the next pass sends that exact request (its
-   * narrate fingerprint) once more, within the narration budget, and clears
-   * this before sending. A failed record of a request tried once more is kept
-   * as `retried`, and is never offered or sent again.
+   * The person's "Try once more" presses (#366), by scene id: each names the
+   * exact request (its narrate fingerprint) of a take the narration engine
+   * charged for and did not deliver. The next pass that narrates sends it once
+   * more, within the narration budget, after marking its record `retried`; a
+   * press that pass does not use is cleared, unless the narration cap stopped
+   * it before that request. A request marked `retried` is never offered,
+   * granted or sent again, whatever came of it, until what it sends changes.
    */
-  narrationRetry?: { fingerprint: string; sceneId: string } | null;
+  narrationRetries?: Record<string, string>;
   createdAt: string;
   updatedAt: string;
 }
