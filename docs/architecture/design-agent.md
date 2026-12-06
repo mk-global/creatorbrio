@@ -80,26 +80,12 @@ The check runs at three points, so a run cannot slip past it by starting before 
    The stop ends the run as any other stop does: the slides already saved are kept, the run is recorded as stopped, and Continue is offered.
    The contained agent is not watched, because it cannot read those files.
 
-A key can appear while an agent runs without stopping it at once: the watch looks about every 2 seconds (a file's change is seen at the next look), and the CLI takes a moment to exit after SIGTERM, so a few seconds can pass before the agent has ended.
-A CLI that ignores SIGTERM is killed 5 seconds after the stop was sent.
-Starting a design first does not get around the refusal: the check runs again immediately before the agent starts, and the watch begins with the agent.
-
-What a stop of a legacy run ends (`src/lib/legacy-agent-process.ts`): on macOS and Linux the CLI is started as the leader of its own process group, and every stop of it, whether the credential stop, the deadline, the inactivity watchdog or the person's Stop, sends SIGTERM to the whole group, then SIGKILL to the whole group 5 seconds later if the CLI has not exited.
-When the CLI exits after a stop, the group is sent SIGKILL once more, so a process that ignored SIGTERM does not outlive it.
-So the stop ends the CLI and every process in its process group: the commands its shell started and left running in it.
-A process the agent deliberately starts in a new session or a group of its own (`setsid`, for example) leaves the group, and a stop does not find it.
-That is a limit of the legacy profile, which runs under local trust; the contained profile is the isolation boundary (making it the default is evaluated in #364).
-On Windows a process has no group to signal, and only the CLI itself is stopped.
-A CLI that leads its own group no longer receives a terminal's Ctrl-C or a closed terminal's hang-up with the server, so the server's own exit and hang-up end a running legacy CLI's group with SIGKILL, as they ended it when it shared the server's group.
-A run that ends by itself, with no stop sent, leaves what it started alone.
-
 `GET /api/status` reports `designAgent.legacyRefusedForProviderCredentials`, a boolean and nothing more: no setting name, file name or value.
 Home and Settings show the explanation and the two ways out.
 The acceptance harness's servers run this route, so they refuse likewise, and its Design-Agent-only arm, which starts the legacy agent outside the server, applies the same check (`eval/acceptance/baseline.ts`).
 The qualification harness's legacy controls run against a stand-in model in a synthetic home and are not subject to it.
 
 The contained profile is shown to deny reading those files, not only to omit the keys from its environment: its sandbox denies reading the application's root, which holds every environment file of every mode, and re-allows none of it; the `Read` tool is refused the same folder by name.
-`tests/legacy-provider-credentials.test.ts` runs the stops through the real chat route with stand-in CLIs that ignore SIGTERM and start children, and `tests/legacy-agent-process.test.ts` runs the group signalling and the server's exit and hang-up with real processes.
 `tests/design-agent-profile.test.ts` and `tests/chat-route-contained.test.ts` pin the settings the route generates.
 `tests/real-claude-credential-files.test.ts` runs the real Claude Code, with a stand-in for the model, a synthetic home and synthetic files: the `private-read` check of `eval/sandbox-route/qualify.ts` plants a synthetic `.env.local`, `.env` and a link to a file outside every denied folder, and requires that the contained shell reads none of them while the legacy shell reads all three.
 The same file runs a structured call (the Visual Director's, research's and automatic production's launch, `src/lib/structured-claude.ts`) and requires its `Read` tool to be refused the application's environment file while reading a file in its own working folder.
