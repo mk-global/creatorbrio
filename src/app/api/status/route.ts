@@ -43,7 +43,10 @@ import { narrationInstallation } from "@/lib/video/narration/config";
  *
  * `narration.engines` says which narration engines are set up (#347):
  * ElevenLabs when its key is set, the local engine when its loopback address
- * is; never the key, the address or anything derived from them.
+ * is valid and whisper.cpp, its model and FFmpeg are here to time its words
+ * (#349); never the key, the address or anything derived from them. When the
+ * local engine is not set up, `reason` says what is missing, naming settings
+ * and tools, never a value or a path.
  */
 export async function GET() {
   const capabilities = await capabilityStatus({ referenceCount: 0, intactAssetCount: 0 });
