@@ -151,7 +151,7 @@ export class StudioApi {
 
   // -- automatic production (#284) -----------------------------------------------
 
-  startAutopilot(input: { instruction: string; format: "youtube" | "instagram-reel"; brandId?: string; budgetUsd?: number; durationSeconds?: number }): Promise<{ status: "started"; productionId: string; run: AutopilotRunView }> {
+  startAutopilot(input: { instruction: string; format: "youtube" | "instagram-reel"; brandId?: string; budgetUsd?: number; durationSeconds?: number; narrationCharacters?: number }): Promise<{ status: "started"; productionId: string; run: AutopilotRunView }> {
     return this.call("POST", "/api/video/autopilot", input);
   }
 
@@ -171,6 +171,11 @@ export class StudioApi {
 
   async setAutopilotBudget(productionId: string, capUsd: number): Promise<AutopilotRunView> {
     return (await this.call<{ run: AutopilotRunView }>("PUT", `/api/video/productions/${enc(productionId)}/autopilot/budget`, { capUsd })).run;
+  }
+
+  /** The run's narration cap, in characters (#348). */
+  async setAutopilotNarrationBudget(productionId: string, narrationCharacters: number): Promise<AutopilotRunView> {
+    return (await this.call<{ run: AutopilotRunView }>("PUT", `/api/video/productions/${enc(productionId)}/autopilot/budget`, { narrationCharacters })).run;
   }
 
   /**

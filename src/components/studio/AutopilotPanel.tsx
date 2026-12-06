@@ -17,6 +17,7 @@ import { MAX_BUDGET_USD } from "@/lib/video/autopilot/budget-limits";
 import { heldLineIds, panelView } from "@/lib/video/studio/autopilot-status";
 import { cn } from "@/lib/utils";
 import { AutopilotReport } from "./AutopilotReport";
+import { NarrationBudgetForm, narrationSummary } from "./NarrationBudgetForm";
 import { OutlinePanel } from "./OutlinePanel";
 import { useAutopilotRun } from "./useAutopilotRun";
 import { useWorkspace } from "./workspace";
@@ -26,7 +27,7 @@ const usd = (n: number) => `$${n.toFixed(2)}`;
 export function AutopilotPanel() {
   const { api, session, state: ws } = useWorkspace();
   const production = ws.view.production;
-  const { state, busy, stop, resume, setBudget } = useAutopilotRun(api, session, production.id);
+  const { state, busy, stop, resume, setBudget, setNarrationBudget } = useAutopilotRun(api, session, production.id);
   const [open, setOpen] = useState(true);
   // A control's answer, shown only while the run is as it was then, so a later reason is never hidden.
   const [message, setMessage] = useState<{ text: string; of: string } | null>(null);
@@ -83,6 +84,9 @@ export function AutopilotPanel() {
         <span className="ml-auto text-xs text-muted-foreground tabular-nums" title="Estimated from what Claude Code reports; not a bill">
           Estimated {usd(spent)} of {usd(run.budget.capUsd)}
         </span>
+        <span className="text-xs text-muted-foreground tabular-nums" title="Characters the narration engine reports it was charged; your provider bills them">
+          {narrationSummary(run.budget)}
+        </span>
         {control === "stop" ? (
           <Button variant="outline" size="sm" disabled={busy} onClick={() => void act(stop)}>
             <Pause className="h-3.5 w-3.5" aria-hidden />
@@ -126,6 +130,7 @@ export function AutopilotPanel() {
                 Set budget
               </Button>
             </form>
+            <NarrationBudgetForm budget={run.budget} busy={busy} enabled={controlsEnabled} set={setNarrationBudget} say={say} />
           </div>
           <OutlinePanel held={heldLineIds(run.report)} />
         </div>

@@ -104,7 +104,8 @@ export interface AutopilotRunView {
   reason: string | null;
   active: boolean;
   passes: number;
-  budget: { capUsd: number; spentUsd: number; uncertainUsd: number; narrationCharacters: number; otherPaidUsd: number; estimate: true };
+  /** `narrationCapCharacters` is null when no narration cap is set, and then nothing is narrated (#348). */
+  budget: { capUsd: number; spentUsd: number; uncertainUsd: number; narrationCharacters: number; narrationCapCharacters: number | null; otherPaidUsd: number; estimate: true };
   report: {
     pass: number;
     startedAt: string;

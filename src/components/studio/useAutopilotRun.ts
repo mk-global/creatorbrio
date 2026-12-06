@@ -93,5 +93,6 @@ export function useAutopilotRun(api: StudioApi, session: ProductionSession, prod
     stop: () => control(() => api.stopAutopilot(productionId)),
     resume: () => control(() => api.resumeAutopilot(productionId)),
     setBudget: (capUsd: number) => control(() => api.setAutopilotBudget(productionId, capUsd)),
+    setNarrationBudget: (characters: number) => control(() => api.setAutopilotNarrationBudget(productionId, characters)),
   };
 }

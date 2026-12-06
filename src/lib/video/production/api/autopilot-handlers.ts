@@ -16,7 +16,7 @@
 import { getBrandById, getDefaultBrandId } from "@/lib/brand";
 import { voiceSnapshot } from "@/lib/video/narration/config";
 import { BRIEF_LIMITS } from "@/lib/creative-brief";
-import { autopilotController, MAX_BUDGET_USD, type ControlResult, type RunStatus } from "../../autopilot/controller";
+import { autopilotController, MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS, type ControlResult, type RunStatus } from "../../autopilot/controller";
 import { durationRange, NEW_PRODUCTION_FORMATS, newAutopilotProduction, type NewProductionFormat } from "../new-production";
 import type { ApiContext } from "./handlers";
 import { authorize, run } from "./handlers";
@@ -48,6 +48,8 @@ export function runView(status: RunStatus) {
       spentUsd: round(r.budget.spentUsd),
       uncertainUsd: round(r.budget.uncertainUsd),
       narrationCharacters: r.budget.narrationCharacters,
+      // The person's narration cap in characters, or null when none is set and nothing is narrated (#348).
+      narrationCapCharacters: r.budget.narrationCapCharacters !== undefined && r.budget.narrationCapCharacters > 0 ? r.budget.narrationCapCharacters : null,
       otherPaidUsd: round(r.budget.otherPaidUsd),
       estimate: true,
     },
@@ -74,6 +76,11 @@ function controlResponse(result: ControlResult, status = 200): Response {
 }
 
 const invalid = (message: string) => new HttpFailure(errorResponse(400, { code: "invalid_field", message }));
+/** A cap outside its range, refused with the code and words the controller has always used for one. */
+const invalidBudget = (message: string) => new HttpFailure(errorResponse(400, { code: "invalid_budget", message }));
+
+const NARRATION_RULE = `narrationCharacters must be a whole number of characters from 1 to ${MAX_NARRATION_CHARACTERS}`;
+const validNarrationCharacters = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 1 && v <= MAX_NARRATION_CHARACTERS;
 
 /** The instruction with line breaks and runs of spaces made single spaces, as the brief stores it. */
 export function normalizeInstruction(raw: unknown): string {
@@ -100,7 +107,7 @@ function nameFrom(instruction: string): string {
 export function startAutopilot(request: Request): Promise<Response> {
   return run(async () => {
     const { ctx } = await authorize(request, null, { human: true });
-    const fields = selectFields(await readJsonObject(request), ["instruction", "format"], ["brandId", "budgetUsd", "durationSeconds"]);
+    const fields = selectFields(await readJsonObject(request), ["instruction", "format"], ["brandId", "budgetUsd", "durationSeconds", "narrationCharacters"]);
     const instruction = normalizeInstruction(fields.instruction);
     if (typeof fields.format !== "string" || !Object.prototype.hasOwnProperty.call(NEW_PRODUCTION_FORMATS, fields.format)) {
       throw invalid(`format must be one of: ${Object.keys(NEW_PRODUCTION_FORMATS).join(", ")}`);
@@ -112,6 +119,9 @@ export function startAutopilot(request: Request): Promise<Response> {
     if (budget !== undefined && (typeof budget !== "number" || !Number.isFinite(budget) || budget <= 0 || budget > MAX_BUDGET_USD)) {
       throw invalid(`budgetUsd must be more than 0 and at most ${MAX_BUDGET_USD}`);
     }
+    // No narration cap is the person's choice of a silent video (#348).
+    const narrationCharacters = fields.narrationCharacters;
+    if (narrationCharacters !== undefined && !validNarrationCharacters(narrationCharacters)) throw invalid(NARRATION_RULE);
 
     const format = fields.format as NewProductionFormat;
     const range = durationRange(format);
@@ -127,7 +137,7 @@ export function startAutopilot(request: Request): Promise<Response> {
     );
     if (created.status !== "applied") return failureResponse(created);
     // A new run researches, checks and scripts (#345); a run started before keeps its own pipeline.
-    const started = await autopilotFor(ctx).start(productionId, (budget as number | undefined) ?? undefined, { pipeline: "narrated" });
+    const started = await autopilotFor(ctx).start(productionId, (budget as number | undefined) ?? undefined, { pipeline: "narrated", ...(narrationCharacters === undefined ? {} : { narrationCapCharacters: narrationCharacters }) });
     if (!started.ok) return controlResponse(started);
     return okResponse({ status: "started", productionId, run: runView(started.status) }, 201);
   });
@@ -165,7 +175,19 @@ export function resumeAutopilot(request: Request, productionId: string): Promise
 export function setAutopilotBudget(request: Request, productionId: string): Promise<Response> {
   return run(async () => {
     const { ctx } = await authorize(request, productionId, { human: true });
-    const fields = selectFields(await readJsonObject(request), ["capUsd"]);
-    return controlResponse(await autopilotFor(ctx).setBudget(productionId, fields.capUsd as number));
+    // Either cap, or both (#348): each is checked before either is changed.
+    const fields = selectFields(await readJsonObject(request), [], ["capUsd", "narrationCharacters"]);
+    // Neither is refused as the required capUsd always was, naming both now that either will do.
+    if (fields.capUsd === undefined && fields.narrationCharacters === undefined) {
+      throw new HttpFailure(errorResponse(400, { code: "missing_field", message: "capUsd or narrationCharacters is required", fields: ["capUsd", "narrationCharacters"] }));
+    }
+    if (fields.capUsd !== undefined && (typeof fields.capUsd !== "number" || !Number.isFinite(fields.capUsd) || fields.capUsd <= 0 || fields.capUsd > MAX_BUDGET_USD)) {
+      throw invalidBudget(`the budget must be more than $0 and at most $${MAX_BUDGET_USD}`);
+    }
+    if (fields.narrationCharacters !== undefined && !validNarrationCharacters(fields.narrationCharacters)) throw invalidBudget(NARRATION_RULE);
+    const controller = autopilotFor(ctx);
+    let result = fields.capUsd === undefined ? null : await controller.setBudget(productionId, fields.capUsd as number);
+    if ((result === null || result.ok) && fields.narrationCharacters !== undefined) result = await controller.setNarrationBudget(productionId, fields.narrationCharacters as number);
+    return controlResponse(result!);
   });
 }
