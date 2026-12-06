@@ -77,6 +77,16 @@ describe("the narration voice fields", () => {
     expect(html).not.toContain("elevenlabs.io");
   });
 
+  it("shows the local engine but never lets it be chosen, so no brand is saved with a voice no run can use", () => {
+    const options = (form: VoiceForm) => {
+      const select = find(render(form), (p) => p.id === "voice-engine")!;
+      return (select.props.children as ReactElement<{ value: string; disabled?: boolean }>[]).map((o) => [o.props.value, !!o.props.disabled]);
+    };
+    expect(options(empty)).toEqual([["elevenlabs", false], ["local", true]]);
+    // A brand stored with it (through the API) still shows it, and can be moved to ElevenLabs.
+    expect(options({ ...empty, engine: "local" })).toEqual([["elevenlabs", false], ["local", true]]);
+  });
+
   it("marks a field that cannot be saved and says why in its hint", () => {
     const tree = render({ ...empty, voiceId: "a voice", rate: "3" });
     expect(find(tree, (p) => p.id === "voice-voiceId")!.props["aria-invalid"]).toBe(true);

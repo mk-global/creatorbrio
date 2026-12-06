@@ -35,8 +35,9 @@ export function BrandVoiceFields({ form, onChange, keptPronunciations }: { form:
             Engine
           </label>
           <select id="voice-engine" className="field" value={form.engine} onChange={(e) => set({ engine: e.target.value as NarrationEngineName })}>
+            {/* The local engine is shown but cannot be chosen until it ships (#349): no run could narrate with it. */}
             {NARRATION_ENGINES.map((engine) => (
-              <option key={engine} value={engine}>
+              <option key={engine} value={engine} disabled={engine === "local"}>
                 {ENGINE_LABELS[engine]}
               </option>
             ))}

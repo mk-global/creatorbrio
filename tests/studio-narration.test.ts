@@ -174,7 +174,8 @@ describe("the run's finding that no narration voice is chosen (#366)", () => {
       report: { pass: 1, startedAt: "", endedAt: "", trigger: "start", state: "idle" as const, committedChangeSets: 0, costUsd: 0, steps: [], findings },
     });
     const noVoice = renderToStaticMarkup(AutopilotReport({ run: run([{ code: "narration_no_voice", severity: "material", message: "No narration voice is chosen, so the video is silent" }]), brandId: "brand one" }) as ReactElement);
-    expect(noVoice).toMatch(/<a [^>]*href="\/brands\/brand%20one"[^>]*>Set the brand(&#x27;|')s voice<\/a>/);
+    // Straight to the brand's Narration voice section.
+    expect(noVoice).toMatch(/<a [^>]*href="\/brands\/brand%20one#voice"[^>]*>Set the brand(&#x27;|')s voice<\/a>/);
     const other = renderToStaticMarkup(AutopilotReport({ run: run([{ code: "narration_engine_not_set_up", severity: "material", message: "No narration engine is set up" }]), brandId: "default" }) as ReactElement);
     expect(other).not.toContain("/brands/");
   });

@@ -61,7 +61,7 @@ export function AutopilotReport({ run, brandId, retry }: { run: AutopilotRunView
                   {f.code === "narration_no_voice" && (
                     <>
                       {" "}
-                      <Link href={`/brands/${encodeURIComponent(brandId)}`} className="font-medium underline underline-offset-2">
+                      <Link href={`/brands/${encodeURIComponent(brandId)}#voice`} className="font-medium underline underline-offset-2">
                         Set the brand&apos;s voice
                       </Link>
                     </>
