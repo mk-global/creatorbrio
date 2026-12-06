@@ -91,6 +91,9 @@ describe("a run paused for the person's history before schema 4 (#342)", () => {
 
       const after = await load();
       const status = (await controller.status(PRODUCTION_ID))!;
+      // A pass really ran and decided to stay paused, so the test can never pass vacuously.
+      const run = JSON.parse(await readFile(path.join(workdir, "video", PRODUCTION_ID, "autopilot", "run.json"), "utf-8"));
+      expect(run.passes).toBe(saved.passes + 1);
       expect(status.run.state).toBe("paused_for_history");
       expect(after.history.current.revision).toBe(before.history.current.revision);
       expect(after.history.current.stage).toBe(before.history.current.stage);

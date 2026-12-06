@@ -67,23 +67,27 @@ The fingerprint is the digest of the scene's clips taken relative to the scene's
 ### Narration pronunciations
 
 A narration direction's `pronunciations` map a word to how it is said.
-They sit on a voice's `defaultDirection`, a script line's `delivery` and a scene's `audio.voiceDirection`, and a brand's `narration.pronunciations` is copied into a voice.
+They sit on a voice's `defaultDirection`, a script line's `delivery` and a scene's `audio.voiceDirection`; a brand's `narration.pronunciations` are copied into the voice of a production automatic production creates for that brand (#347, [video-narration.md](video-narration.md#configuration)).
 Two rules apply, and they differ on purpose (#342):
 
-- **Admission** holds a word and its respelling to bounded text only: non-empty, within the limit, and without a control character other than tab and newline.
+- **Admission** holds a word and its respelling to bounded text only: non-empty, within the limit, and without an ASCII control character other than tab and newline (C1 controls such as U+0085 are admitted).
   Every read of a stored document passes through admission, so a document stored before the entry rule existed always loads, and an edit that leaves its pronunciations alone, such as a rename, still goes through.
 - **Entry** holds them to more.
   A word or respelling that enters may hold none of:
   - any control character: U+0000 to U+001F (tab and newline included), U+007F and U+0080 to U+009F (NEL included);
-  - U+061C, U+200B, U+200E, U+200F, U+202A to U+202E, U+2066 to U+2069 and U+FEFF, which are zero-width or change the direction text is shown in;
+  - U+061C, U+180E, U+200B, U+200E, U+200F, U+202A to U+202E, U+2060 to U+2064, U+2066 to U+206F, U+FEFF and U+FFF9 to U+FFFB, which are invisible or change the direction text is shown in;
   - U+2028 and U+2029, the line and paragraph separators.
+
+  A word, the key, may hold no whitespace at all and no punctuation at either end (#347): narration matches a script's words split on whitespace, with the punctuation around each set aside, so a key with a space in it, or one such as `Dr.` or `U.S.`, could never match (write `Dr` and `U.S`).
+  A respelling may hold spaces.
 
   Zero-width non-joiner and joiner (U+200C, U+200D) and the soft hyphen (U+00AD) are allowed, because Persian, the Indic scripts and emoji sequences are spelled with them.
 
 Entry means three things.
 A change-set operation that sets a direction (`setVoice`, `addScriptSection`, `insertScriptLine`, `editScriptLine` with a `delivery`, `addScene`, and `editScene` with an `audio.voiceDirection`) is refused with 422 `rejected`, stage `change_set`, and an `invalid_op` issue with the operation's index and the path of the `pronunciations`.
 A whole document created through `POST /api/video/productions` is refused with 422 `rejected`, stage `admission`, and an `invalid_value` issue with that path.
-A brand's narration default is refused with 400 (`PUT /api/brands/[id]`, `POST /api/brands`).
+A brand's narration default is refused with 400 (`PUT /api/brands/[id]`, `PUT /api/brand`, `POST /api/brands`), naming the word.
+A brand update that carries the narration the brand already stores, unchanged, is not an entry of it and is not checked again, so the Brands screen, which posts the whole brand back, can still save a brand that stored a word a stricter rule has since refused.
 Undo, redo and restoring a version put back what was stored, so they are not entries.
 
 ### What this does and does not protect against

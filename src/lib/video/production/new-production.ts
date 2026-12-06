@@ -8,7 +8,7 @@
  * Tracks are listed bottom to top, which is the order the render plan draws
  * picture layers and graphics in.
  */
-import { PRODUCTION_SCHEMA_VERSION, type Production } from "@/types/production";
+import { PRODUCTION_SCHEMA_VERSION, type Production, type VoiceSettings } from "@/types/production";
 
 /** The tracks of a new production, by role; the Studio places media and graphics on them. */
 export const STUDIO_TRACKS = {
@@ -107,6 +107,8 @@ export interface NewAutopilotProductionInput extends NewProductionInput {
   instruction: string;
   /** The intended length in seconds (#345), within the format's range; absent keeps the format's whole range. */
   durationSeconds?: number;
+  /** The brand's narration default, snapshotted as the production's voice (#347); none when the brand has none. */
+  voice?: VoiceSettings | null;
 }
 
 /** How far a stated length may stretch either way, as the brief's target range. */
@@ -141,5 +143,6 @@ export function newAutopilotProduction(input: NewAutopilotProductionInput): Prod
       objective: { value: input.instruction, source: "explicit", at: input.at },
       ...(input.durationSeconds === undefined ? {} : { targetDurationMs: targetForDuration(input.format ?? "instagram-reel", input.durationSeconds) }),
     },
+    voice: input.voice ?? null,
   };
 }

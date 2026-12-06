@@ -4,6 +4,7 @@ import Link from "next/link";
 import { RestartNotice } from "@/components/app/RestartNotice";
 import { useAppStatus, type DesignAgentStatus } from "@/components/app/useAppStatus";
 import { useStudioStatus } from "@/components/app/useStudioStatus";
+import { ENVIRONMENT_FILE_LIST } from "@/lib/provider-secrets";
 
 function Row({ id, title, status, children }: { id?: string; title: string; status?: React.ReactNode; children: React.ReactNode }) {
   return (
@@ -19,6 +20,7 @@ function Row({ id, title, status, children }: { id?: string; title: string; stat
 
 /** The Design Agent's profile (#227): contained, with its CLI version and any warning, or why it cannot run. */
 function DesignAgentTag({ status }: { status: DesignAgentStatus }) {
+  if (status.profile === "legacy" && status.legacyRefusedForProviderCredentials) return <span className="tag tag-alert">Designing paused</span>;
   if (status.profile !== "contained") return <span className="tag tag-neutral">{status.profile === "invalid" ? "Setting invalid" : "Not contained"}</span>;
   if (!status.available) return <span className="tag tag-alert">Unavailable</span>;
   return status.versionWarning ? <span className="tag tag-alert">Untested version</span> : <span className="tag tag-ok">Contained</span>;
@@ -26,6 +28,26 @@ function DesignAgentTag({ status }: { status: DesignAgentStatus }) {
 
 function DesignAgentDetail({ status }: { status?: DesignAgentStatus }) {
   if (!status) return <p>Whether the Design Agent runs inside Claude Code&apos;s sandbox, with only its own carousel in reach.</p>;
+  if (status.profile === "legacy" && status.legacyRefusedForProviderCredentials) {
+    return (
+      <>
+        <p>
+          A provider key, such as your ElevenLabs or Brave Search key, is set, and the default Design Agent can read the files it is kept in. So designing by chat is paused until you do
+          one of these. You can still open, arrange and export existing work.
+        </p>
+        <div>
+          <p>
+            <strong>Use the contained Design Agent,</strong> which cannot read those files. Put this line in .env.local, make its separate sign-in token as the README&apos;s requirements
+            describe, then restart CreatorBrio:
+          </p>
+          <Command>CREATORBRIO_DESIGN_AGENT_PROFILE=contained</Command>
+        </div>
+        <p>
+          <strong>Or remove the key</strong> from your environment and from the environment files in the app folder ({ENVIRONMENT_FILE_LIST}), then restart CreatorBrio.
+        </p>
+      </>
+    );
+  }
   if (status.profile !== "contained") {
     return status.profile === "invalid" ? (
       <p>CREATORBRIO_DESIGN_AGENT_PROFILE in .env.local is neither legacy nor contained, so designs are refused until it is corrected.</p>

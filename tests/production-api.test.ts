@@ -348,6 +348,20 @@ describe("a created document's pronunciations are held to the entry rule (#342)"
     await notStored();
   });
 
+  it("refuses a word with punctuation at either end, which could never match, by path, naming it, and writes nothing (#347)", async () => {
+    for (const word of ["Dr.", "U.S.", "&"]) {
+      const doc = withPronunciations({ [word]: "x" });
+      expect(admitProduction(doc).ok, word).toBe(true);
+      const res = await human("collection", { body: { production: doc } });
+      expect([res.status, res.body.error.code, res.body.error.stage], word).toEqual([422, "rejected", "admission"]);
+      expect(res.body.error.issues.map((i: { path: string; code: string }) => [i.path, i.code])).toEqual(PATHS.map((path) => [path, "invalid_value"]));
+      expect(res.body.error.issues.every((i: { message: string }) => i.message.includes(JSON.stringify(word)))).toBe(true);
+      await notStored();
+    }
+    // The same word without its punctuation is the one that matches, and is accepted.
+    expect((await human("collection", { body: { production: withPronunciations({ Dr: "Doctor", "U.S": "you ess" }) } })).status).toBe(201);
+  });
+
   it("reports an automatic record and a pronunciation together, and creates a document with the joiners and a soft hyphen", async () => {
     const both = { ...withPronunciations({ "Lov\tell": "LUV-ul" }), stageAdvance: { policy: "autopilot.realize@1", runId: "svc-1", at: "2026-12-04T10:00:00.000Z", evidence: [] } };
     const res = await human("collection", { body: { production: both } });

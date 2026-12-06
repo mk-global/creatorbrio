@@ -19,9 +19,9 @@ export interface CustomFont {
 }
 
 /**
- * The brand's default narration voice (#342, under #274): a new video's voice
- * is a snapshot of it, taken when the production starts, so changing it never
- * changes an existing video. Secrets never live here; the engine's key stays
+ * The brand's default narration voice (#342, under #274): the voice of a video
+ * automatic production makes for the brand is a snapshot of it, taken when the
+ * production is created (#347), so changing it never changes an existing video. Secrets never live here; the engine's key stays
  * in the server's environment.
  */
 export interface BrandNarration {
@@ -32,6 +32,20 @@ export interface BrandNarration {
   model?: string;
   /** Word to respelling or phonemes, applied wherever the word is narrated. */
   pronunciations?: Record<string, string>;
+  /**
+   * How the brand's videos are delivered by default (#347): the voice-wide
+   * parts of a production's narration direction, held to the production's own
+   * rule. Pauses and emphasis name words of one line, so they are never here.
+   */
+  direction?: BrandNarrationDirection;
+}
+
+export interface BrandNarrationDirection {
+  /** 0.8 to 1.25; absent means 1. */
+  rate?: number;
+  energy?: "calm" | "neutral" | "energetic";
+  /** Semitones, -12 to 12. */
+  pitchShift?: number;
 }
 
 export interface BrandConfig {

@@ -14,7 +14,9 @@ export const NARRATION_MODEL_PATTERN = new RegExp(`^[A-Za-z0-9][A-Za-z0-9._-]{0,
 /**
  * The characters a new pronunciation word or respelling may not hold (#342):
  * every control character (C0 including tab and newline, DEL and C1 including
- * NEL), the zero-width space and no-break mark (U+200B, U+FEFF), the
+ * NEL), the zero-width and invisible format characters (U+180E, U+200B,
+ * U+2060-U+2064, U+206A-U+206F, U+FEFF, and the interlinear annotation marks
+ * U+FFF9-U+FFFB, #347), lone surrogates, which are not text at all (#347), the
  * bidirectional marks and overrides (U+061C, U+200E, U+200F, U+202A-U+202E,
  * U+2066-U+2069) and the line and paragraph separators (U+2028, U+2029).
  * Each hides or reorders what a person reads in a lexicon or changes where a
@@ -22,7 +24,7 @@ export const NARRATION_MODEL_PATTERN = new RegExp(`^[A-Za-z0-9][A-Za-z0-9._-]{0,
  * hyphen (U+00AD) are not here: Persian and the Indic scripts spell words with
  * them, and emoji sequences are joined by them.
  */
-const PRONUNCIATION_REFUSED = /[\p{Cc}\u061c\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/u;
+const PRONUNCIATION_REFUSED = /[\p{Cc}\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb\p{Cs}]/u;
 
 /**
  * A pronunciation's word or respelling as it enters: non-empty text of at
@@ -33,6 +35,24 @@ const PRONUNCIATION_REFUSED = /[\p{Cc}\u061c\u200b\u200e\u200f\u2028\u2029\u202a
  */
 export function isSafePronunciationText(value: unknown, max: number): value is string {
   return typeof value === "string" && value.trim().length > 0 && value.length <= max && !PRONUNCIATION_REFUSED.test(value);
+}
+
+/**
+ * Punctuation at either end of a word. Narration matches a script's word by its
+ * letters with the punctuation around it set aside (and kept around the
+ * respelling), so a key holding punctuation at an end never matches: "Dr." is
+ * written "Dr" and "U.S." is written "U.S" (src/lib/video/narration/words.ts).
+ */
+const EDGE_PUNCTUATION = /^\p{P}|\p{P}$/u;
+
+/**
+ * A pronunciation's word as it enters: `isSafePronunciationText`, no
+ * whitespace at all, because narration splits a script on whitespace and a
+ * key with a space in it could never match a word, and no punctuation at
+ * either end, which could never match either.
+ */
+export function isSafePronunciationKey(value: unknown, max: number): value is string {
+  return isSafePronunciationText(value, max) && !/\s/u.test(value) && !EDGE_PUNCTUATION.test(value);
 }
 
 const T = LIMITS.text;
@@ -95,17 +115,36 @@ export function checkVoice(issues: Issues, value: unknown, path: string): void {
 // person creates. They read untrusted, unvalidated input defensively and say
 // nothing about anything else wrong with it, which admission reports.
 
-/** One narration direction's pronunciations as they enter: each word and respelling must pass `isSafePronunciationText`. */
+/** A word as an issue names it: as written, with every character the rule refuses escaped, and short. */
+export function named(word: string): string {
+  const refused = new RegExp(PRONUNCIATION_REFUSED.source, "gu");
+  const shown = JSON.stringify(word).replace(refused, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  return shown.length > 40 ? `${shown.slice(0, 39)}…"` : shown;
+}
+
+/** Why a pronunciation word is refused, naming it, for an issue or an API error. */
+export function pronunciationWordRefusal(word: string): string {
+  return `the word ${named(word)} must be one word of at most ${T.short} characters, without spaces, control, zero-width or text-direction characters, and without punctuation at either end (a word is matched without the punctuation around it, so write "Dr" for "Dr.")`;
+}
+
+/** Why a pronunciation's respelling is refused, naming its word, for an issue or an API error. */
+export function pronunciationSaidRefusal(word: string): string {
+  return `the pronunciation of ${named(word)} must be at most ${T.pronunciation} characters on one line, without control, zero-width or text-direction characters`;
+}
+
+/**
+ * One narration direction's pronunciations as they enter: each word and
+ * respelling must pass `isSafePronunciationText`, and a word must be one
+ * word, since narration matches a script's words split on whitespace, with
+ * the punctuation around them set aside: a key holding whitespace, or
+ * punctuation at either end, could never match.
+ */
 export function checkNarrationDirectionEntry(issues: Issues, direction: unknown, path: string): void {
   if (!isPlainObject(direction) || !isPlainObject(direction.pronunciations)) return;
   const where = at(path, "pronunciations");
   for (const [word, said] of Object.entries(direction.pronunciations).slice(0, C.pronunciations)) {
-    if (!isSafePronunciationText(word, T.short)) {
-      issues.add(where, "invalid_value", `expected each word to be at most ${T.short} characters on one line, without control, zero-width or text-direction characters`);
-    }
-    if (!isSafePronunciationText(said, T.pronunciation)) {
-      issues.add(where, "invalid_value", `expected each pronunciation to be at most ${T.pronunciation} characters on one line, without control, zero-width or text-direction characters`);
-    }
+    if (!isSafePronunciationKey(word, T.short)) issues.add(where, "invalid_value", pronunciationWordRefusal(word));
+    if (!isSafePronunciationText(said, T.pronunciation)) issues.add(where, "invalid_value", pronunciationSaidRefusal(word));
   }
 }
 

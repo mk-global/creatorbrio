@@ -94,7 +94,9 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
 
   beforeAll(async () => {
     app = await startBuiltApp(PORT, { chromium: CHROMIUM!, claudeScript: STAND_IN });
-    await fetch(`${app.url}/api/video/productions`, { headers: { "x-creatorbrio-human-key": "unknown" } });
+    // The server creates its human key on first use, before it answers; any other answer is reported, not read as a missing file.
+    const first = await fetch(`${app.url}/api/video/productions`, { headers: { "x-creatorbrio-human-key": "unknown" } });
+    expect(first.status, `the first Production API request answered ${first.status}: ${(await first.text()).slice(0, 200)}`).toBe(401);
     key = (await readFile(path.join(app.dataDir, "video-studio.key"), "utf8")).trim();
     browser = await puppeteer.launch({ executablePath: CHROMIUM!, headless: true });
     page = await browser.newPage();

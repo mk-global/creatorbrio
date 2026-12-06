@@ -3,6 +3,8 @@ import { resolveBrandForCarousel } from "@/lib/brand";
 import { getCarousel } from "@/lib/carousels";
 import { buildSystemPrompt } from "@/lib/chat-system-prompt";
 import { designAgentArgs, type DesignAgentSettings } from "@/lib/design-agent";
+import { legacyWithProviderCredentialsMessage } from "@/lib/chat-stream";
+import { providerCredentialsConfigured } from "@/lib/provider-credentials";
 import { resolveReferenceImages } from "@/lib/reference-images";
 import { pinnedCliOrNull } from "./cli";
 import { ROOT } from "./server";
@@ -156,6 +158,15 @@ export function runArmProcess(options: {
 }
 
 /**
+ * Refuses to start the legacy agent while a provider key is configured in `env` or in any environment file of `root`, whatever mode the
+ * server runs in, with the refusal the chat route gives (#347). The agent's shell can open every file in the checkout.
+ */
+export function refuseWhileProviderCredentialsConfigured(root: string, env: NodeJS.ProcessEnv): void {
+  const credentials = providerCredentialsConfigured(root, env);
+  if (credentials.configured) throw new Error(legacyWithProviderCredentialsMessage(credentials));
+}
+
+/**
  * The Design Agent alone on a fresh carousel. `cliPath`, `env` and `settings`
  * are the ones a server gives its Design Agent: the pinned CLI's real path,
  * the environment Next.js leaves in a server (the checkout's `.env` files
@@ -170,6 +181,8 @@ export async function runDesignAgentOnly(options: {
   env: NodeJS.ProcessEnv;
   settings: ValidDesignAgentSettings;
 }): Promise<BaselineResult> {
+  // This arm runs the legacy agent, with an unscoped shell in the checkout, as the chat route does, so it is refused as the route refuses it (#347).
+  refuseWhileProviderCredentialsConfigured(ROOT, options.env);
   if (process.cwd() !== ROOT) throw new Error(`Run the harness from ${ROOT} so storage reads the server's data`);
   const carousel = await getCarousel(options.carouselId);
   if (!carousel) throw new Error(`Carousel ${options.carouselId} not found`);

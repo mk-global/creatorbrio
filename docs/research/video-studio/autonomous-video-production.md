@@ -216,9 +216,9 @@ Each owning ticket carries its own schema change, validation and tests.
 
 | Addition | Today | Owning ticket |
 |---|---|---|
-| Claim verification verdict (supported, partial, unsupported, contradicted) plus a reason | Shipped in schema 4 by #342: `Claim.verification` with its reason, quote check and content basis, and `Claim.evidence`, the quoted passages verification reads (`src/types/research.ts`) | #274 |
-| Narration engine and voice fields on `VoiceSettings`, and a brand narration voice | Shipped in schema 4 by #342: `VoiceSettings.engine` and `model`, and `BrandConfig.narration` | #274 |
-| Script chapters | Shipped in schema 4 by #342: `Script.chapters` | #274 |
+| Claim verification verdict (supported, partial, unsupported, contradicted) plus a reason | Specified in #342 and shipped in schema 4 under #350: `Claim.verification` with its reason, quote check and content basis, and `Claim.evidence`, the quoted passages verification reads (`src/types/research.ts`) | #274 |
+| Narration engine and voice fields on `VoiceSettings`, and a brand narration voice | Specified in #342 and shipped in schema 4 under #350: `VoiceSettings.engine` and `model`, and `BrandConfig.narration` | #274 |
+| Script chapters | Specified in #342 and shipped in schema 4 under #350: `Script.chapters` | #274 |
 | Storyboard chapter grouping | A storyboard has scenes only | #275 |
 | Typed asset provenance | The media registry records the single value `user-supplied` | #278 |
 | The automatic-advance record | None | #278 |

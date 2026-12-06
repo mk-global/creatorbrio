@@ -249,6 +249,19 @@ describe("starting from one instruction", () => {
     expect((await human("budget", { ...of(id), method: "PUT", body: { capUsd: 5, extra: 1 } })).status).toBe(400);
   });
 
+  it("snapshots the brand's narration default as the production's voice, which later brand changes never touch (#347)", { timeout: 60_000 }, async () => {
+    await writeFile(path.join(fakeDir, "scenario"), "hang");
+    const { createBrand, getBrandById, updateBrandById } = await import("@/lib/brand");
+    const brand = await createBrand({ name: "Narrated brand", narration: { engine: "elevenlabs", voiceId: "brand-voice", model: "eleven_v4", pronunciations: { Lovell: "LUV-ul" } } });
+    const id = await start({ instruction: "Explain Apollo 13", format: "youtube", brandId: brand.id });
+    const expected = { voiceId: "brand-voice", engine: "elevenlabs", model: "eleven_v4", lexiconId: null, defaultDirection: { rate: 1, pronunciations: { Lovell: "LUV-ul" } } };
+    expect((await human("production", of(id))).body.production.voice).toEqual(expected);
+    await updateBrandById(brand.id, { narration: { engine: "elevenlabs", voiceId: "another-voice" } });
+    expect((await getBrandById(brand.id))!.narration).toEqual({ engine: "elevenlabs", voiceId: "another-voice" });
+    expect((await human("production", of(id))).body.production.voice).toEqual(expected);
+    await human("stop", { ...of(id), body: {} });
+  });
+
   it("carries the person's budget and brand into the run and the production, at the limits exactly", { timeout: 60_000 }, async () => {
     await writeFile(path.join(fakeDir, "scenario"), "hang");
     const { createBrand } = await import("@/lib/brand");
@@ -257,6 +270,9 @@ describe("starting from one instruction", () => {
     expect((await human("read", of(id))).body.run.budget.capUsd).toBe(0.5);
     expect((await human("production", of(id))).body.production).toMatchObject({ brandId: brand.id, format: { width: 1080, height: 1920 } });
     await human("stop", { ...of(id), body: {} });
+
+    // A brand without a narration default gives a production without a voice.
+    expect((await human("production", of(id))).body.production.voice).toBeNull();
 
     const longest = await start({ instruction: "a".repeat(300), format: "youtube", budgetUsd: 50 });
     expect((await human("read", of(longest))).body.run.budget.capUsd).toBe(50);

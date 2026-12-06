@@ -14,7 +14,8 @@ import { admitProduction, LIMITS } from "@/lib/video/production";
 import { MIN_QUOTE_CHARS } from "@/lib/research/synthesis";
 import { applyChangeSet, type ChangeSetResult } from "@/lib/video/production/changes";
 import { claimBasis, currentVerification } from "@/lib/video/production/claims";
-import { isSafePronunciationText } from "@/lib/video/production/shape-narration";
+import { checkNarrationDirectionEntry, isSafePronunciationText } from "@/lib/video/production/shape-narration";
+import { Issues } from "@/lib/video/production/primitives";
 import type { Claim, ClaimVerification, Production } from "@/types/production";
 import type { ProductionOp } from "@/lib/video/production/changes";
 import { scriptProduction } from "./helpers/production-fixtures";
@@ -156,6 +157,20 @@ describe("admission of schema 4 fields", () => {
     expect(admitProduction(withPronunciations(scriptProduction(), { Lovell: "  " })).ok).toBe(false);
   });
 
+  it("names the word an entry refuses, as written, with only the refused characters escaped (#347)", () => {
+    const issues = new Issues();
+    checkNarrationDirectionEntry(issues, { rate: 1, pronunciations: { "Lov\u200bell": "LUV-ul", "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645": "mi-kha-ham\u202e" } }, "voice.defaultDirection");
+    const messages = issues.list.map((i) => i.message);
+    expect(messages).toEqual([
+      expect.stringContaining('the word "Lov\\u200bell"'),
+      expect.stringContaining('the pronunciation of "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"'),
+    ]);
+    for (const m of messages) expect(m).not.toMatch(/[\u200b\u202e]/u);
+    // A pair of surrogates is one character, an emoji, and is kept; half a pair is refused.
+    expect(isSafePronunciationText("Rocket \u{1F680}", 100)).toBe(true);
+    expect(isSafePronunciationText("Rocket \ud83d", 100)).toBe(false);
+  });
+
   it("lets a person edit a document stored with such pronunciations, but not send them in again", () => {
     const legacy = withLegacyPronunciations(scriptProduction());
     expect(applied(asPerson(legacy, [{ op: "renameProduction", name: "Renamed" }])).name).toBe("Renamed");
@@ -179,6 +194,16 @@ describe("admission of schema 4 fields", () => {
     ...Array.from({ length: 5 }, (_, c) => String.fromCharCode(0x202a + c)),
     ...Array.from({ length: 4 }, (_, c) => String.fromCharCode(0x2066 + c)),
     "\ufeff",
+    // Invisible format characters (#347): the Mongolian vowel separator, the word joiner and invisible operators, the deprecated format controls, the interlinear annotation marks.
+    "\u180e",
+    ...Array.from({ length: 5 }, (_, c) => String.fromCharCode(0x2060 + c)),
+    ...Array.from({ length: 6 }, (_, c) => String.fromCharCode(0x206a + c)),
+    ...Array.from({ length: 3 }, (_, c) => String.fromCharCode(0xfff9 + c)),
+    // Lone surrogates (#347): half of a character, which no lexicon or engine can read.
+    "\ud800",
+    "\udbff",
+    "\udc00",
+    "\udfff",
   ];
   /** Characters a script needs in a word: Persian and Indic joiners, emoji sequences, a soft hyphen. */
   const ALLOWED_AT_ENTRY = ["\u200c", "\u200d", "\u00ad"];
