@@ -409,6 +409,7 @@ A scene is a script section, so its take is its section's narration; the engines
   A run without a narration cap makes the silent version with an information finding (`narration_budget_not_set`), since narration spends the person's provider credits, and reaches `review` with estimated timings.
   The cap is set at start (`narrationCharacters`) or through the budget route; one set on an idle or waiting run narrates at once, one set while a pass runs is acted on by one more pass unless that pass failed or stopped at a cap, and each take's cap check reads the caps from disk.
   A raised cap never continues a failed or budget-stopped run by itself: the person presses Resume, as the run states say.
+  Nor does a Resume pressed while a pass is still running (through the API, or a panel that has not caught up): it is followed by one more pass, which goes on only if the running pass left the run listening, so a take whose outcome is unknown when that pass fails is sent again only on a Resume pressed after the failure (#366).
 - **Narration asked for and not made holds review.**
   With a cap set, no voice (`narration_no_voice`), no engine set up (`narration_engine_not_set_up`) or an engine whose plan refuses the production (`narration_<code>`, in the engine's words) makes the silent version with a material finding, and every material finding whose code starts with `narration_` holds `review`.
 - **The voice is fixed before the first take.**

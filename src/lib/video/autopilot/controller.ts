@@ -12,7 +12,9 @@
  * - `stop` aborts the pass in flight (model call and render included) and
  *   leaves the ledger consistent;
  * - `resume` continues a stopped, failed, interrupted, budget-stopped or
- *   history-paused run. After a history command it is the person's Continue;
+ *   history-paused run. After a history command it is the person's Continue.
+ *   Pressed while a pass runs, it is followed by one more pass that never
+ *   revives how that pass ends (a take of unknown outcome stays unsent, #366);
  * - `setBudget` changes the cap; `setNarrationBudget` sets the narration cap
  *   in characters (#348), and a run that is idle or waiting narrates at once.
  *
@@ -53,6 +55,14 @@ const MAX_RETRIES = 3;
 const LISTENING = new Set<RunRecord["state"]>(["idle", "waiting", "paused_for_history", "running"]);
 /** Only the person's Start and Resume run a pass on a run that is not listening, so a take whose outcome is unknown is never sent again unasked (#348). */
 const REVIVES = new Set(["start", "resume"]);
+/**
+ * What a Resume pressed while a pass runs asks for: one more pass, which goes
+ * on only if the running pass leaves the run listening. That Resume was of
+ * the run as it was then, so it never revives the failure, budget stop or
+ * stop that pass ends in, and a take still out then is not sent again until
+ * the person presses Resume after it (#366).
+ */
+const RESUME_WHILE_RUNNING = "resume_while_running";
 
 export interface BrandFacts {
   name: string;
@@ -294,9 +304,11 @@ export class AutopilotController {
    * Resume, or Continue after a history command: go on from the production as
    * it is now, whose generation becomes the run's starting point. Pressed while
    * a pass is pending or running, it is recorded all the same; the running pass
-   * adopts it when it next saves, and one more pass follows. Stops and Resumes
-   * of one production take turns in the order they were pressed, so the later
-   * press wins.
+   * adopts it when it next saves, and one more pass follows, which goes on only
+   * if the running pass left the run listening: a failure, budget stop or stop
+   * that pass ends in waits for a Resume pressed after it (#366). Stops and
+   * Resumes of one production take turns in the order they were pressed, so
+   * the later press wins.
    */
   async resume(productionId: string): Promise<ControlResult> {
     const e = this.entry(productionId);
@@ -390,7 +402,8 @@ export class AutopilotController {
     const e = this.entry(productionId);
     if (e.stopping > 0) return;
     if (e.running) {
-      if (e.followUp === null || e.followUp === "edit" || REVIVES.has(trigger)) e.followUp = trigger;
+      const follow = trigger === "resume" ? RESUME_WHILE_RUNNING : trigger;
+      if (e.followUp === null || e.followUp === "edit" || REVIVES.has(follow)) e.followUp = follow;
       e.dirty = true;
       return;
     }

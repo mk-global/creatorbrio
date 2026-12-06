@@ -755,8 +755,10 @@ describe("the narration budget through the controller (#348)", () => {
     expect(status.run.state).toBe("idle");
   });
 
-  for (const trigger of ["cap", "edit"] as const) {
-    it(`never sends a take whose outcome is unknown again on the pass a ${trigger} asked for, only on Resume`, { timeout: 120_000 }, async () => {
+  // A Resume pressed while the take is still out (through the API, or a panel that has not caught up) is the person's
+  // Resume of the run as it was then, not of the failure that follows: only a Resume pressed after it sends the take again (#366).
+  for (const trigger of ["cap", "edit", "resume"] as const) {
+    it(`never sends a take whose outcome is unknown again on the pass a ${trigger} asked for, only on a Resume pressed after it failed`, { timeout: 120_000 }, async () => {
       let reached!: () => void;
       const out = new Promise<void>((r) => (reached = r));
       let release!: () => void;
@@ -774,6 +776,7 @@ describe("the narration budget through the controller (#348)", () => {
       await c.start(ID, 5, { pipeline: "narrated", narrationCapCharacters: 100_000 });
       await out;
       if (trigger === "cap") expect((await c.setNarrationBudget(ID, 200_000)).ok).toBe(true);
+      else if (trigger === "resume") expect((await c.resume(ID)).ok).toBe(true);
       else c.notify(ID);
       await new Promise((r) => setTimeout(r, 50));
       release();
