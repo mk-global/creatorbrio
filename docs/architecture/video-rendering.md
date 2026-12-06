@@ -212,6 +212,7 @@ failed, cancelled ──retry──▶ queued
 - Stopping the render runner also ends this startup recovery: it changes and queues nothing more, and waiting for the runner to be idle includes it.
 - If a render's record cannot be written after it started, it is failed as transient `io_error` on a best-effort basis and not retried automatically; a person retries it.
 - Requesting a render while one is queued or running for the same document (the snapshot's SHA-256, not the revision number, which recovery can reuse) and profile returns that render (200, `existing`).
+  A render requested before a [schema upgrade](video-production-store.md#schema-upgrades-and-rollback) recorded the SHA-256 of its snapshot in the older schema, so its snapshot is compared as the current schema reads it: a request for the same revision after the upgrade joins it, and any other difference still keeps them apart.
   A render whose cancel is still winding down in this process is not returned, since it will end cancelled: the request queues a new render behind it.
   While the server is stopping, a request still joins the render it aborted, which stays running on disk and is queued again on the next start.
 - Cancelling a queued render, or one waiting between attempts, cancels it at once.
