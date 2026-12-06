@@ -96,6 +96,7 @@ CreatorBrio is developed on macOS, and CI runs on Linux.
 Windows has code paths for starting the app but is not tested, and `/stop` does not work there.
 
 The contained Design Agent profile, which is off by default, opt-in and not qualified, has stricter requirements.
+It is also the only way to design while a provider key (`ELEVENLABS_API_KEY` or `BRAVE_SEARCH_API_KEY`) is set: the default design agent is refused while one is, and Home and Settings say so.
 If it is ever activated, macOS is the first platform ([AD-48](docs/roadmap/content-platform/DECISION-REGISTER.md)).
 On Linux it runs with **bubblewrap and socat** installed (for example `sudo apt install bubblewrap socat`), but it is unsupported there, because Claude Code's sandbox leaves the shared temporary folders writable on Linux; Debian 12 is the only Linux it has been tested on.
 It is not available on native Windows or WSL2, which have not been tested.
@@ -184,7 +185,8 @@ How the page works is described in [docs/architecture/video-studio-page.md](docs
 - **Narration.** `ELEVENLABS_API_KEY` configures the ElevenLabs engine that automatic narration will use (#348); nothing calls it yet.
   Once narration runs, it sends each section's text (with your pronunciations applied), a bounded part of its neighbouring sections' text and the voice you chose to ElevenLabs, which keeps them under its own terms.
   The key is never in the environment of any Claude process CreatorBrio starts.
-  The default design agent profile still runs under local trust, so a steered agent can read local files, including `.env.local`, where the key lives; use the contained profile when provider keys are set ([docs/architecture/video-narration.md](docs/architecture/video-narration.md#no-provider-key-is-in-any-models-environment), [docs/architecture/design-agent.md](docs/architecture/design-agent.md#legacy)).
+  The default design agent profile runs under local trust and could read `.env.local`, where the key lives, so it is refused while any provider key (`ELEVENLABS_API_KEY` or `BRAVE_SEARCH_API_KEY`) is set in the environment or in an environment file, and a run already going is stopped when one appears.
+  To keep a key, use the contained profile; otherwise remove the key ([docs/architecture/design-agent.md](docs/architecture/design-agent.md#provider-keys-and-the-legacy-profile), [docs/architecture/video-narration.md](docs/architecture/video-narration.md#no-provider-key-is-in-any-models-environment)).
 - **Fonts.** CreatorBrio's server fetches the typefaces the preview and the export use from Google Fonts; the preview loads them from the server, never from Google itself.
   The brand font picker still loads the typefaces it shows from Google Fonts, in the app's own page.
 - **Generated images** go only to the image service on this machine; any other address is refused.
@@ -220,6 +222,7 @@ The plan's intent is stored on the carousel as its **Creative Brief**.
 The **design agent** then receives your message and the plan, and saves each slide by calling the app's own API.
 Today it runs with `--allowedTools Bash WebFetch Read` and your own Claude Code configuration, under local trust: it acts with your own permissions on your own computer ([design-agent.md](docs/architecture/design-agent.md#legacy)).
 A contained profile, which runs it inside Claude Code's sandbox with access to only its own carousel, is off by default, opt-in and not qualified (`CREATORBRIO_DESIGN_AGENT_PROFILE`, see [design-agent.md](docs/architecture/design-agent.md#profiles)).
+While a provider key is set, the default profile is refused and only the contained one runs ([design-agent.md](docs/architecture/design-agent.md#provider-keys-and-the-legacy-profile)).
 After it finishes, the server compares the slides with the plan and reports any differences without changing them.
 Slides are body-level HTML; one function, `wrapSlideHtml()`, turns them into full documents for both the preview and the export, so what you see is what you download.
 
@@ -327,7 +330,7 @@ Application source and your data are kept apart: Git tracks only the source, and
 | `~/.creatorbrio/design-agent-token` | Only with the contained Design Agent profile: its own Claude Code sign-in token, which you create (see Requirements); keep it private (`chmod 600`) |
 | `data/.contained-server`, `~/.creatorbrio/design-agent/.contained-server` | Only with the contained Design Agent profile: which server process runs the contained agent over these folders; removed when it stops |
 | `/tmp/cb<user id in base 36>/` (under `/private/tmp/` on macOS) | Only with the contained Design Agent profile: each run's temporary folder and the Visual Director's image copies, private to you; removed after each run, and leftovers at the next server start |
-| `.env.local` | Local settings such as `CLAUDE_CLI_PATH`, the time and spending limits above, `IMAGE_SERVICE_URL` (loopback addresses only), and, for topic research, an optional Brave Search key of your own (`BRAVE_SEARCH_API_KEY`) and a spending cap for each run (`RESEARCH_MAX_BUDGET_USD`), and an ElevenLabs key (`ELEVENLABS_API_KEY`), which configures the engine automatic narration will use (#348) and is not called yet; `CREATORBRIO_LOCAL_NARRATION_URL` is reserved for the local engine coming in a later change and does nothing yet |
+| `.env.local` | Local settings such as `CLAUDE_CLI_PATH`, the time and spending limits above, `IMAGE_SERVICE_URL` (loopback addresses only), and, for topic research, an optional Brave Search key of your own (`BRAVE_SEARCH_API_KEY`) and a spending cap for each run (`RESEARCH_MAX_BUDGET_USD`), and an ElevenLabs key (`ELEVENLABS_API_KEY`), which configures the engine automatic narration will use (#348) and is not called yet (while either key is set, only the contained Design Agent runs); `CREATORBRIO_LOCAL_NARRATION_URL` is reserved for the local engine coming in a later change and does nothing yet |
 
 Chat transcripts, and the session ID that lets the next message continue the conversation, are kept in your browser's local storage for each carousel; Claude Code also keeps its own record of each session.
 Carousel exports are built in memory and downloaded, not stored; Video Studio exports are kept in `data/video-renders/` so they can be downloaded again.

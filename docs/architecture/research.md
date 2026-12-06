@@ -82,7 +82,7 @@ HTTP 401 and 403 end a search as a refused key.
 So does HTTP 422, which Brave's API answers to an invalid subscription token with the code `SUBSCRIPTION_TOKEN_INVALID`, because the query and the result count this adapter sends are always valid.
 HTTP 429 is a rate limit, and any other failure, a malformed reply or an unreachable service, is `search_unavailable`.
 Each of the three falls back to Claude's web search.
-The legacy Design Agent runs with the server's environment under local trust (FD-K), so it can read the key, while the contained profile receives only an explicit allowlist and never the key.
+The legacy Design Agent runs under local trust (FD-K) and could read the key from `.env.local`, so it is refused while this key is configured ([design-agent.md](design-agent.md#provider-keys-and-the-legacy-profile)); the contained profile receives only an explicit allowlist, never the key, and its sandbox denies reading the file that holds it.
 
 #### Claude's web search
 

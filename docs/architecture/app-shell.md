@@ -48,6 +48,8 @@ Next.js still shows compile and runtime errors without it.
   The development server builds each route on first use from that binary, so until the restart, routes it has not built yet never answer; keeping the app working across upgrades is #308.
   A production server builds nothing on demand and kept answering every route with its binary removed, so it always reports `false` (`src/lib/server-runtime.ts`).
   Image generation is read through the capability registry (`src/lib/creative-capabilities.ts`), so no API route reaches the image client.
+  It also says, as a boolean only, whether the legacy Design Agent is refused because a provider key is configured (`designAgent.legacyRefusedForProviderCredentials`, #347); Home then shows **Designing is paused while a provider key is set** and Settings explains the two ways out, using the contained profile or removing the key ([design-agent.md](design-agent.md#provider-keys-and-the-legacy-profile)).
+  The key is looked for again on every request, in the environment and in the environment files, so adding or removing one changes the answer without a restart of the page.
 
 ## Project formats
 

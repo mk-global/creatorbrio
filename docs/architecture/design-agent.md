@@ -45,6 +45,57 @@ It can also change any carousel through the app's API.
 A page or reference it reads can try to steer it, so give it only links and references you would let Claude Code read on this computer.
 CreatorBrio's server listens on this computer's loopback address only; do not expose it to a network or offer it as a hosted service.
 
+Local trust does not extend to provider keys.
+By the founder's decision of 2026-12-06 (#347), the legacy profile is refused while any provider credential is configured, because its shell can read `.env.local` and documentation or local trust is not enough to protect a key kept there.
+See [Provider keys and the legacy profile](#provider-keys-and-the-legacy-profile).
+
+### Provider keys and the legacy profile
+
+A provider credential is a setting in `PROVIDER_SECRET_ENV` (`src/lib/provider-secrets.ts`): today `BRAVE_SEARCH_API_KEY` and `ELEVENLABS_API_KEY`.
+While one is configured, `POST /api/chat` refuses every legacy design, whether new, continued (`continueRunId`), resumed (`sessionId`) or retried (`retryRunId`).
+The refusal is `legacy_with_provider_credentials`.
+It comes before anything is planned, like `restart_required`: no Director call, no CLI, no slide changed, and a Continue offer already on the carousel is kept.
+The message names the configured settings, never a value, and says how to go on: use the contained profile (set `CREATORBRIO_DESIGN_AGENT_PROFILE=contained` in `.env.local`, give it its separate sign-in as described under [Contained](#contained), restart CreatorBrio), or remove the key from the environment and from `.env.local` and restart.
+The contained profile is opt-in; nothing here makes it the default (that is evaluated separately, #364).
+A person with no provider credential sees no change.
+
+A credential is configured when a setting on the list has a non-empty value in the server's environment, or in any environment file Next.js loads from the application's root for the running mode (`providerCredentialsConfigured()` in `src/lib/provider-credentials.ts`):
+
+| Mode (`NODE_ENV`) | Files, in Next.js's order |
+| --- | --- |
+| `development` (`next dev`) | `.env.development.local`, `.env.local`, `.env.development`, `.env` |
+| `production` (`next start`) | `.env.production.local`, `.env.local`, `.env.production`, `.env` |
+| `test` | `.env.test.local`, `.env.test`, `.env` |
+
+Every file counts, whatever Next.js's precedence makes of it, because the agent can read each one.
+The files are read when the check runs, never remembered from the server's start, so a key added to a file after the server or a session started is seen.
+A file is parsed only to learn whether a listed name has a non-empty assignment: no value is returned, logged or stored.
+A commented-out line, an empty value and a name that is not on the list are not credentials.
+A file that exists but cannot be read or understood (not permitted, a named pipe, over 1 MiB, or holding a NUL byte) fails closed: the refusal says that file could not be checked, so a key in it cannot be ruled out, and asks for its permissions or contents to be fixed, or for it to be removed.
+
+The check runs at three points, so a run cannot slip past it by starting before the key exists:
+
+1. When the request's stream starts, before planning.
+2. Immediately before the legacy agent starts, because planning can take minutes.
+3. While the legacy agent runs, every 2 seconds.
+   The watch stats each file and reads it again only when it changed (or after 30 seconds, for file systems with coarse timestamps), and checks the environment each time.
+   When a key appears, the agent is stopped as soon as it is seen, with the same code and a message that says it was stopped.
+   The stop ends the run as any other stop does: the slides already saved are kept, the run is recorded as stopped, and Continue is offered.
+   The contained agent is not watched, because it cannot read those files.
+
+`GET /api/status` reports `designAgent.legacyRefusedForProviderCredentials`, a boolean and nothing more: no setting name, file name or value.
+Home and Settings show the explanation and the two ways out.
+The acceptance harness's Design-Agent-only arm, which starts the legacy agent outside the server, applies the same check (`eval/acceptance/baseline.ts`).
+
+The contained profile is shown to deny reading those files, not only to omit the keys from its environment: its sandbox denies reading the application's root, which holds every environment file of every mode, and re-allows none of it; the `Read` tool is refused the same folder by name.
+`tests/design-agent-profile.test.ts` and `tests/chat-route-contained.test.ts` pin the settings the route generates.
+`tests/real-claude-credential-files.test.ts` runs the real Claude Code, with a stand-in for the model, a synthetic home and synthetic files: the `private-read` check of `eval/sandbox-route/qualify.ts` plants a synthetic `.env.local`, `.env` and a link to a file outside every denied folder, and requires that the contained shell reads none of them while the legacy shell reads all three.
+The same file runs a structured call (the Visual Director's, research's and automatic production's launch, `src/lib/structured-claude.ts`) and requires its `Read` tool to be refused the application's environment file while reading a file in its own working folder.
+The structured calls have no shell, are given only `Read` scoped to a folder made for the call under the system's temporary folder, or only web search, and never receive a provider key in their environment.
+Those tests skip, naming the reason in their title, where Claude Code or its sandbox runtime (macOS's `sandbox-exec`; bubblewrap and socat on Linux) is not available, as on CI.
+They were run on macOS with Claude Code 2.1.337, where the check also found a link to a file outside the denied folders unreadable.
+Linux was not run for this check.
+
 ### Contained
 
 The contained profile (#156, #186, #226, #227, #228, #241, #242, #246) gives the agent one carousel and nothing else.
@@ -256,6 +307,8 @@ When the contained agent cannot run, a design is refused with `agent_unavailable
 That refusal comes before anything is planned, with one exception.
 Planning can take minutes, so this server's ownership of its folders, the token file and the model API setting are asked again immediately before the launch.
 A design whose ownership was lost, or whose old token or setting is no longer usable and has no valid replacement, is refused with `agent_unavailable` after it was planned, with nothing made in the agent's folders and the slides unchanged.
+
+Under the legacy profile, a configured provider key refuses a design or a Continue with `legacy_with_provider_credentials`, after the `restart_required` check and before the settings, profile, availability and session checks, so nothing is planned and a Continue offer is kept ([Provider keys and the legacy profile](#provider-keys-and-the-legacy-profile), #347).
 
 Under either profile, a development server whose Node.js binary was removed (for example by a Homebrew upgrade) refuses a design or a Continue with `restart_required` (#309).
 It is the first check once the run's stream starts, ahead of the settings, profile, availability and session checks, so nothing is planned and a Continue offer is kept.

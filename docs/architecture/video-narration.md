@@ -75,10 +75,10 @@ That covers every structured call (research, verification, the script, editorial
 The contained Design Agent's environment is an allow-list that never held them.
 A new provider's key is added to that one list.
 
-This is an environment boundary, not a file boundary.
-The default legacy Design Agent runs under local trust, with unrestricted `Bash` and `Read` in the checkout ([design-agent.md](design-agent.md#legacy)), so an agent steered by a page or reference it reads can still read local files, including `.env.local`, where the keys live.
-Use the contained profile when provider keys are set.
-CreatorBrio does not change the legacy profile's behaviour.
+Removing a key from an environment is not enough on its own, because the default legacy Design Agent runs under local trust, with unrestricted `Bash` and `Read` in the checkout ([design-agent.md](design-agent.md#legacy)), so an agent steered by a page or reference it reads could read local files, including `.env.local`, where the keys live.
+So the rule is enforced rather than advised (founder's decision of 2026-12-06): while any provider key is configured, in the server's environment or in an environment file the app loads, the legacy profile is refused with `legacy_with_provider_credentials` before anything is planned, and a legacy run already going is stopped when a key appears.
+To keep a key, use the contained profile, whose sandbox denies reading those files; otherwise remove the key.
+The refusal names the settings that are set, never a value, and a person with no provider key sees no change ([design-agent.md](design-agent.md#provider-keys-and-the-legacy-profile)).
 
 ## ElevenLabs
 
@@ -152,5 +152,6 @@ Tests use it; it is never offered to a person as a voice.
 
 `tests/narration-engine.test.ts` covers respelling and timing (acronyms, possessives, bounded continuity, refused timings, including timings that carry no time), WAV, the ElevenLabs adapter against a stubbed `fetch` and a local HTTP server (its exact request, the plan rules, every failure class, retries before an answer, no retry after a 200 and the characters charged, the byte limits against chunked, compressed and oversized error bodies, stops, and errors without the provider's text or the key), configuration, and a stand-in CLI that confirms neither provider key reaches a structured call.
 It also scans `src/` for settings named like a secret and fails when one is neither on the provider secret list nor explained as not being a provider's key.
-`tests/chat-route-stream.test.ts` confirms neither key reaches a legacy Design Agent run.
+`tests/legacy-provider-credentials.test.ts` confirms, through the real chat route, that a legacy run is refused while either key is configured and is stopped when one appears, and `tests/chat-route-stream.test.ts` that no legacy Design Agent starts with either key.
+`tests/real-claude-credential-files.test.ts` runs the real Claude Code with a stand-in model to show that the contained Design Agent's shell and the structured calls' `Read` tool are refused a synthetic environment file.
 A real ElevenLabs narration needs the person's key, voice and narration budget, and is recorded on #274.
