@@ -134,7 +134,7 @@ The adapter (`elevenlabs.ts`) follows the API as documented on 2026-12-04:
 - **Characters charged.**
   Every request in a `narrate` call that reached a success answer is counted: from its `character-cost` header when that is a whole number, otherwise from the text sent.
   The count is the take's `provenance.characters`, and `NarrationError.charactersCharged` on every failure after a success answer; a failure before any answer reports 0, and one with `possiblyCharged` reports 0 too, since what it cost is unknown.
-  The take's provenance names the success answer's `request-id`, and every failure the request id its answer named, in that header or else in its error body's `detail.request_id`, only when it is a plain id.
+  The take's provenance names the success answer's `request-id`, and every failure the request id its answer named, in that header or else in its error body's `detail.request_id`, only when it is a plain id; a header that names no plain id counts as none, so the body's is read then too (#366).
   Automatic production meters it against the production's narration cap (#348, [video-autopilot.md](video-autopilot.md#narration)).
 - **Byte limits.**
   Every provider body is read as it arrives and counted in bytes after any decompression, and its stream is cancelled the moment the limit is passed, whatever length the answer declares or whether it declares none: a narration answer at most 128 MiB (twice the 64 MiB of audio the engine accepts, for the base64 and the timings), a plan answer at most 1 MiB, and an error answer at most 16 KiB (`ELEVENLABS_LIMITS`).

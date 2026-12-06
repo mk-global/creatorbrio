@@ -102,10 +102,17 @@ function neverConnected(error: unknown): boolean {
   return Array.isArray(cause.errors) && cause.errors.length > 0 && cause.errors.every((e) => NEVER_CONNECTED.has((e as { code?: string })?.code ?? ""));
 }
 
-/** The provider's id for a request, when its answer names a plain one: in its header, or else in an error body's `detail.request_id`. */
+/**
+ * The provider's id for a request, when its answer names a plain one: in its
+ * header, or else in an error body's `detail.request_id`, also when the header
+ * is there but names no plain id (#366).
+ */
 function requestIdOf(response: Response, body?: string): string | null {
-  const id = response.headers.get("request-id") ?? (body === undefined ? null : (parseJson(body) as { detail?: { request_id?: unknown } } | null)?.detail?.request_id);
-  return typeof id === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(id) ? id : null;
+  const plain = (id: unknown): id is string => typeof id === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(id);
+  const header = response.headers.get("request-id");
+  if (plain(header)) return header;
+  const inBody = body === undefined ? null : (parseJson(body) as { detail?: { request_id?: unknown } } | null)?.detail?.request_id;
+  return plain(inBody) ? inBody : null;
 }
 
 function parseJson(body: string): unknown {

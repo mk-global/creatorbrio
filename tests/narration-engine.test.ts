@@ -583,6 +583,11 @@ describe("the ElevenLabs engine", () => {
       const refused = stubFetch([plan, json(400, { detail: { code: "text_too_long", request_id: id } })]);
       expect(await new ElevenLabsEngine({ key: KEY, fetch: refused.fetch, sleep: noSleep }).narrate(request()).catch((e) => e)).toMatchObject({ code: "text_too_long", requestId: named });
     }
+    // A header that names no plain id is no id at all: the body's is read then too, and a plain header still wins (#366).
+    for (const [header, inBody, named] of [["not an id!", "req_body", "req_body"], ["", "req_body", "req_body"], ["req_header", "req_body", "req_header"], ["not an id!", "also not!", null]] as const) {
+      const refused = stubFetch([plan, json(400, { detail: { code: "text_too_long", request_id: inBody } }, { "request-id": header })]);
+      expect(await new ElevenLabsEngine({ key: KEY, fetch: refused.fetch, sleep: noSleep }).narrate(request()).catch((e) => e), header).toMatchObject({ code: "text_too_long", requestId: named });
+    }
   });
 
   it("retries a narration whose connection was never made, and an error answer, which charge nothing (#348)", async () => {
