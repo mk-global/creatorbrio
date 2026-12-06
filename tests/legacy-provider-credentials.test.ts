@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -44,8 +45,13 @@ const RUN = "1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9";
 const KEY = "sk_synthetic_elevenlabs_0123456789abcdef";
 const OTHER_KEY = "synthetic-brave-key-fedcba9876543210";
 
-/** Records that it ran, then plays its scenario: a finished reply, or a reply that never ends. */
+/**
+ * Records that it ran, then plays its scenario: a finished reply, a reply that never ends, or one that never ends and
+ * starts a child in its own process group (the way its shell's commands are): the CLI and the child each either end on
+ * SIGTERM, as a process does by default, or ignore it, as a stubborn one does.
+ */
 const FAKE_CLAUDE = `#!/usr/bin/env node
+import { spawn } from "node:child_process";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 const dir = process.env.FAKE_CLAUDE_DIR;
@@ -57,8 +63,18 @@ const resumeAt = process.argv.indexOf("--resume");
 const session = resumeAt === -1 ? "${SESSION}" : process.argv[resumeAt + 1];
 out({ type: "system", subtype: "init", session_id: session });
 out({ type: "assistant", message: { type: "message", content: [{ type: "text", text: "Designing slide 1" }] } });
+const family = /^(cli-(ends|ignores)-term)\\+child-(ends|ignores)-term$/.exec(scenario);
 if (scenario === "hang") setInterval(() => {}, 1000);
-else {
+else if (scenario === "cli-ignores-term") {
+  process.on("SIGTERM", () => {});
+  setInterval(() => {}, 1000);
+} else if (family) {
+  if (family[2] === "ignores") process.on("SIGTERM", () => {});
+  // The child says it is ready once its own SIGTERM disposition is in place, so a test never stops it before that.
+  const child = spawn(process.execPath, ["-e", (family[3] === "ignores" ? "process.on('SIGTERM', () => {});" : "") + "console.log('ready'); setInterval(() => {}, 1000)"], { stdio: ["ignore", "pipe", "ignore"] });
+  child.stdout.once("data", () => writeFileSync(path.join(dir, "child-pid"), String(child.pid)));
+  setInterval(() => {}, 1000);
+} else {
   out({ type: "result", subtype: "success", is_error: false, session_id: session, result: "Done." });
   process.exit(0);
 }
@@ -104,10 +120,16 @@ afterEach(async () => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   sinks.length = 0;
-  try {
-    process.kill(Number(await readFile(path.join(fakeDir, "pid"), "utf8")), "SIGKILL");
-  } catch {
-    // Already exited, or never started.
+  for (const name of ["pid", "child-pid"]) {
+    const pid = await recordedPid(name).catch(() => null);
+    // The CLI's whole group (it leads one), then the process itself; either may be gone, or never have started.
+    for (const target of name === "pid" ? [-pid!, pid!] : [pid!]) {
+      try {
+        if (pid !== null) process.kill(target, "SIGKILL");
+      } catch {
+        // Already exited.
+      }
+    }
   }
   process.chdir(originalCwd);
   delete process.env.FAKE_CLAUDE_DIR;
@@ -115,7 +137,18 @@ afterEach(async () => {
   await rm(workdir, { recursive: true, force: true });
 });
 
-const play = (scenario: "success" | "hang") => writeFile(path.join(fakeDir, "scenario"), scenario);
+type Scenario = "success" | "hang" | "cli-ignores-term" | `cli-${"ends" | "ignores"}-term+child-${"ends" | "ignores"}-term`;
+const play = (scenario: Scenario) => writeFile(path.join(fakeDir, "scenario"), scenario);
+
+const isAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const recordedPid = async (name: string) => Number(await readFile(path.join(fakeDir, name), "utf8"));
 
 function postChat(body: Record<string, unknown>) {
   return chat(
@@ -451,6 +484,100 @@ describe("a legacy design run already going when a provider key appears (#347)",
     await writeEnvFile(".env", `ELEVENLABS_API_KEY=${KEY}\n`);
     await new Promise((resolve) => setTimeout(resolve, 150));
     expect(console.warn).not.toHaveBeenCalledWith("[chat] design agent stopped: a provider key is now configured", expect.anything());
+  });
+});
+
+describe("a stop of a legacy run reaches the CLI's whole process group (#347)", () => {
+  const FORCE_KILL_WAIT = 20_000;
+
+  /** Starts a design, waits until the CLI (and its child, when the scenario has one) runs, and gives the stream's reader. */
+  async function startRun(scenario: Scenario, hasChild: boolean) {
+    await play(scenario);
+    const carousel = await createCarousel("Group", "4:5");
+    const res = await postChat({ carouselId: carousel.id });
+    await waitFor(() => existsSync(path.join(fakeDir, "pid")) && (!hasChild || existsSync(path.join(fakeDir, "child-pid"))));
+    const cli = await recordedPid("pid");
+    const child = hasChild ? await recordedPid("child-pid") : null;
+    await waitFor(() => isAlive(cli) && (child === null || isAlive(child)));
+    return { carousel, res, cli, child };
+  }
+
+  it("starts the CLI as the leader of its own process group, so a stop can reach it and what it started", async () => {
+    const { cli, child, res } = await startRun("cli-ends-term+child-ends-term", true);
+    // The CLI's process id is its group's id, and its child belongs to that group, not to the server's.
+    const groupOf = (pid: number) => Number(execFileSync("ps", ["-o", "pgid=", "-p", String(pid)], { encoding: "utf8" }).trim());
+    expect(groupOf(cli)).toBe(cli);
+    expect(groupOf(child!)).toBe(cli);
+    expect(groupOf(cli)).not.toBe(process.pid);
+    process.kill(-cli, "SIGTERM");
+    await readEvents(res);
+  });
+
+  it("ends the CLI and a child of it that ignore SIGTERM when a key appears, by killing the whole group after the grace period", { timeout: FORCE_KILL_WAIT }, async () => {
+    const { carousel, res, cli, child } = await startRun("cli-ignores-term+child-ignores-term", true);
+    await writeEnvFile(".env", `ELEVENLABS_API_KEY=${KEY}\n`);
+    // The stop's SIGTERM is ignored by both, so both are still there after the watch has acted.
+    await waitFor(() => vi.mocked(console.warn).mock.calls.some((call) => call[0] === "[chat] design agent stopped: a provider key is now configured"));
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(isAlive(cli)).toBe(true);
+    expect(isAlive(child!)).toBe(true);
+
+    const { events } = await readEvents(res);
+    // After the grace period the fallback kills the group: the CLI is gone, and so is what it started, which the CLI's own kill would not have reached.
+    expect(events.find((e) => e.type === "error")).toMatchObject({ code: "legacy_with_provider_credentials" });
+    expect(isAlive(cli)).toBe(false);
+    await waitFor(() => !isAlive(child!));
+    expect(isGenerating(carousel.id)).toBe(false);
+  });
+
+  it("ends a CLI that ignores SIGTERM when a key appears: the kill that follows the grace period runs and the run ends as a stop", { timeout: FORCE_KILL_WAIT }, async () => {
+    const { carousel, res, cli } = await startRun("cli-ignores-term", false);
+    await writeEnvFile(".env", `ELEVENLABS_API_KEY=${KEY}\n`);
+    const started = Date.now();
+    const { events } = await readEvents(res);
+
+    // Not before the five-second grace period, and then ended by the kill: the stream would otherwise never have ended.
+    expect(Date.now() - started).toBeGreaterThanOrEqual(4000);
+    expect(events.find((e) => e.type === "error")).toMatchObject({ code: "legacy_with_provider_credentials" });
+    expect(events.at(-1)).toEqual({ type: "done", sessionId: expect.anything() });
+    expect(isAlive(cli)).toBe(false);
+    expect(isGenerating(carousel.id)).toBe(false);
+    expect(console.info).toHaveBeenCalledWith("[chat] run finished", expect.objectContaining({ carouselId: carousel.id, outcome: "stopped", errorCode: "legacy_with_provider_credentials" }));
+  });
+
+  it("ends a child that ignores SIGTERM when the CLI itself ends on it, at once and without waiting for the grace period", { timeout: FORCE_KILL_WAIT }, async () => {
+    const { res, cli, child } = await startRun("cli-ends-term+child-ignores-term", true);
+    await writeEnvFile(".env", `ELEVENLABS_API_KEY=${KEY}\n`);
+    const started = Date.now();
+    await readEvents(res);
+
+    expect(isAlive(cli)).toBe(false);
+    // The CLI left the group a process that ignored the stop: it is killed as the CLI exits, not left behind.
+    await waitFor(() => !isAlive(child!), 2000);
+    expect(Date.now() - started).toBeLessThan(4000);
+  });
+
+  it("sends the person's Stop to the whole group too: a child that ends on SIGTERM is gone at once, while the CLI that ignores it is killed after the grace period", { timeout: FORCE_KILL_WAIT }, async () => {
+    const { carousel, res, cli, child } = await startRun("cli-ignores-term+child-ends-term", true);
+    await res.body!.cancel();
+    // SIGTERM went to the group: the child ended on it; the CLI ignored it and is still running until the grace period is over.
+    await waitFor(() => !isAlive(child!), 2000);
+    expect(isAlive(cli)).toBe(true);
+    await waitFor(() => !isAlive(cli) && !isGenerating(carousel.id), 10_000);
+  });
+
+  it("leaves a finished run's group alone: nothing is killed that nobody asked to stop", async () => {
+    await play("cli-ends-term+child-ignores-term");
+    const carousel = await createCarousel("Calm", "4:5");
+    const res = await postChat({ carouselId: carousel.id });
+    await waitFor(() => existsSync(path.join(fakeDir, "child-pid")));
+    const cli = await recordedPid("pid");
+    const child = await recordedPid("child-pid");
+    // The CLI ends by itself (it was not stopped): what it started is not touched.
+    process.kill(cli, "SIGTERM");
+    await readEvents(res);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(isAlive(child)).toBe(true);
   });
 });
 

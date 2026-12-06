@@ -36,6 +36,7 @@ import { containedServerStatus } from "@/lib/contained-server";
 import { AgentSignInError } from "@/lib/agent-sign-in";
 import { continuationOffer } from "@/lib/assets";
 import { serverRestartRequired } from "@/lib/server-runtime";
+import { endLegacyAgentGroup, legacyAgentLeadsGroup, signalLegacyAgent, trackLegacyAgent } from "@/lib/legacy-agent-process";
 import { providerCredentialsConfigured, watchProviderCredentials, type ProviderCredentialCheck, type ProviderCredentialWatch } from "@/lib/provider-credentials";
 import {
   beginGeneration,
@@ -461,13 +462,17 @@ export async function POST(request: NextRequest) {
 
       // The contained CLI leads its own process group, so a terminal's Ctrl-C
       // never reaches it directly and every stop reaches the whole group and
-      // what it started (#241); the legacy agent is started as before.
+      // what it started (#241). The legacy CLI does too where a process has a
+      // group (not on Windows), so a stop ends the CLI and what its shell
+      // started in the group, and the server's own exit ends it (#347).
       const containedRun = launch;
       try {
         childProcess = spawner(claudePath, containedRun ? containedRun.args : designArgs(taskMessage), {
           cwd: containedRun ? containedRun.cwd : process.cwd(),
           // The contained profile's explicit allowlist; the legacy agent inherits everything but provider secrets (#347).
-          ...(containedRun ? { env: containedRun.env as NodeJS.ProcessEnv, detached: true } : { env: withoutProviderSecrets(process.env), signal: abortController.signal }),
+          ...(containedRun
+            ? { env: containedRun.env as NodeJS.ProcessEnv, detached: true }
+            : { env: withoutProviderSecrets(process.env), signal: abortController.signal, ...(legacyAgentLeadsGroup() ? { detached: true } : {}) }),
           stdio: ["pipe", "pipe", "pipe"],
         });
         // Close stdin — we don't send input to the subprocess
@@ -493,11 +498,19 @@ export async function POST(request: NextRequest) {
       }
 
       // Stops the CLI: the contained CLI's whole process group and what it
-      // started, the legacy CLI's own process as before.
+      // started, the legacy CLI's whole process group (its own process where it
+      // has none). A stop of the legacy CLI is noted, so what its group has left
+      // when the CLI exits is killed then.
+      let legacyStopSignalled = false;
       const kill = (signal: NodeJS.Signals = "SIGTERM") => {
         if (containedRun) containedRun.signal(signal);
-        else childProcess.kill(signal);
+        else {
+          legacyStopSignalled = true;
+          signalLegacyAgent(childProcess, signal);
+        }
       };
+      // Until it exits, the server's own exit ends the legacy CLI's group, as a terminal's Ctrl-C did when it shared the server's group.
+      const untrackLegacy = containedRun ? () => {} : trackLegacyAgent(childProcess);
       if (containedRun && childProcess.pid !== undefined) {
         // A stop (the Stop button, a reload, a closed tab, the server shutting
         // down) ends the contained run as the abort signal ends the legacy one.
@@ -788,6 +801,9 @@ export async function POST(request: NextRequest) {
 
       childProcess.on("exit", async (code) => {
         exited = true;
+        untrackLegacy();
+        // A stop was sent: a process of the CLI's group that ignored it does not outlive the CLI.
+        if (legacyStopSignalled) endLegacyAgentGroup(childProcess);
         const endedAt = Date.now();
         const activityEnd = stoppedAt ?? endedAt;
         clearLimits();
