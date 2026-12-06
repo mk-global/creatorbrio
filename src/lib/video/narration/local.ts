@@ -238,6 +238,13 @@ export class LocalNarrationEngine implements NarrationEngine {
       const headers = { host: this.speech.host, "content-type": "application/json", "content-length": Buffer.byteLength(body), accept: "audio/wav", "accept-encoding": "identity" };
       const request = this.send({ host: address, port: Number(this.speech.port || 80), path: this.speech.pathname, method: "POST", headers, agent: new Agent(), signal }, resolve);
       request.on("error", reject);
+      // A server switching protocols gives no response and no error: end the request, or a deadline and a stop would wait on it for ever.
+      request.on("upgrade", (_answer, socket) => {
+        socket.destroy();
+        reject(new NarrationError("permanent", "unexpected_audio", "The local speech server switched protocols instead of answering with audio"));
+      });
+      // Whatever else closes the request before an answer arrived ends it too (a later reject is ignored).
+      request.on("close", () => reject(new Error("the local speech server closed the request without answering")));
       request.end(body);
     });
   }

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer as createSocketServer, type AddressInfo, type Socket } from "node:net";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { gzipSync } from "node:zlib";
@@ -477,6 +477,31 @@ describe("the local engine (#349)", () => {
     const narrating = new LocalNarrationEngine({ url: server.url, transcriber: heardTranscriber(server) }).narrate(request({ signal: stop.signal }));
     setTimeout(() => stop.abort(), 50);
     await expect(narrating).rejects.toMatchObject({ failure: "cancelled", code: "cancelled" });
+  });
+
+  it("settles a server that answers by switching protocols, within the deadline and at a stop", async () => {
+    // A 101 answer is no response and no error to node:http: the request must still end, or a run's Stop would wait on it for ever.
+    const sockets: Socket[] = [];
+    const raw = createSocketServer((socket) => {
+      sockets.push(socket);
+      socket.once("data", () => socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"));
+    });
+    await new Promise<void>((resolve) => raw.listen(0, "127.0.0.1", resolve));
+    const url = `http://127.0.0.1:${(raw.address() as AddressInfo).port}`;
+    try {
+      const transcriber = heardTranscriber({ seen: [] });
+      const timed = await new LocalNarrationEngine({ url, transcriber, timeoutMs: 300 }).narrate(request()).catch((e) => e);
+      expect(timed).toBeInstanceOf(NarrationError);
+      const stop = new AbortController();
+      const narrating = new LocalNarrationEngine({ url, transcriber, timeoutMs: 60_000 }).narrate(request({ signal: stop.signal })).catch((e) => e);
+      setTimeout(() => stop.abort(), 50);
+      const started = Date.now();
+      expect(await narrating).toBeInstanceOf(NarrationError);
+      expect(Date.now() - started).toBeLessThan(5_000);
+    } finally {
+      for (const socket of sockets) socket.destroy();
+      await new Promise((resolve) => raw.close(resolve));
+    }
   });
 
   it("refuses a section longer than one request carries before it sends anything", async () => {
