@@ -92,9 +92,11 @@ The server judges every value: a refused save keeps the draft and shows each iss
 A draft is kept per clip until it is saved or reverted; the preview shows only what is saved.
 
 An automatic caption whose stored words are not what the preview of the current revision shows of it may hold words a person typed before automatic production stopped taking clips over ([video-autopilot.md](video-autopilot.md#script), #357).
-Its form, while it has no draft, quotes those words under the automatic note and offers **Use these words** (`CaptionWordsOffer.tsx`, `keepableWords` in `src/lib/video/studio/caption-words.ts`), whose button is described by the quote and by what using them does.
-That commits one change set of `keepCaptionWords`: the captions become the person's and show the words quoted (the scene's other lines while one of its lines is held, which the offer then says), and Undo takes it back.
-Nothing is offered on a hidden track, with captions hidden, or while the preview is of another revision.
+Its form, while it has no draft, quotes those words under the automatic note, says what the preview shows in their place (other words, quoted, or no words), and offers **Use these words** (`CaptionWordsOffer.tsx`, `keepableWords` in `src/lib/video/studio/caption-words.ts`), whose button is described by the quote and by what using them does.
+That commits one change set of `keepCaptionWords`: the captions become the person's and show the words quoted, and Undo takes it back.
+While a line of the scene is held from narration, the offer says what they show meanwhile, by the compiler's rule for a person's caption: the scene's other lines, or nothing.
+Words automatic production wrote are never offered: not in a scene still as its realization made it, and not words that are a run of the scene's lines, a held line's included.
+Nothing is offered in a locked scene, on a hidden track, with captions hidden, or while the preview is of another revision.
 
 ### Automatic production
 

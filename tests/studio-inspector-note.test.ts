@@ -11,12 +11,14 @@ import { createElement, isValidElement, type ReactElement, type ReactNode } from
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { captionWords } from "@/lib/video/capabilities/captions";
 import { DEFAULT_CATALOG } from "@/lib/video/capabilities/catalog";
-import { applyChangeSet } from "@/lib/video/production/changes";
+import { heldLineIds } from "@/lib/video/production/claims";
+import { applyChangeSet, realizationDigest } from "@/lib/video/production/changes";
 import { compile } from "@/lib/video/render/compile";
 import { INSTAGRAM_PROFILE } from "@/lib/video/render/profile";
 import { keepableWords } from "@/lib/video/studio/caption-words";
-import type { GraphicsClip, Production } from "@/types/production";
+import type { Clip, GraphicsClip, Production } from "@/types/production";
 import { handBuiltProduction, TYPED_CAPTION } from "./helpers/production-fixtures";
 
 const workspace = vi.hoisted(() => ({
@@ -130,7 +132,7 @@ describe("the offer to keep a caption's words", () => {
     expect(found).not.toBeNull();
     const said = words(found![2]);
     expect(said).toContain(`These words are not shown ${TYPED}`);
-    expect(said).toContain("The preview and the render show the script's words in these captions instead. If you typed these words, use them: the captions become yours and show them, and stop following the script. Undo takes it back.");
+    expect(said).toContain("The preview and the render show \u201cThe line now.\u201d in these captions instead. If you typed these words, use them: the captions become yours and show them, and stop following the script. Undo takes it back.");
     expect(said).toContain("Use these words");
     const button = /<button[^>]*type="button"[^>]*aria-describedby="([^"]+)"[^>]*>/.exec(found![2])![1].split(" ");
     expect(button.map((id) => words(new RegExp(`id="${id}"[^>]*>([\\s\\S]*?)</(p|blockquote)>`).exec(html)![1]))).toEqual([TYPED, expect.stringContaining("If you typed these words")]);
@@ -158,20 +160,21 @@ describe("the offer to keep a caption's words", () => {
     };
     const doc = handBuiltProduction();
     const first = (p: Production) => p.timeline.tracks[0].clips[0] as GraphicsClip;
-    expect(keepableWords(doc, first(doc), plan(doc))).toBe(TYPED_CAPTION);
+    expect(keepableWords(doc, first(doc), plan(doc), heldLineIds(doc))?.words).toBe(TYPED_CAPTION);
     const result = applyChangeSet(doc, { id: "cs-keep", baseRevision: doc.revision, at: "2026-12-07T10:00:00.000Z", by: "user", summary: "Use the caption's words", ops: workspace.applied[0].ops });
     if (result.status !== "applied") throw new Error(JSON.stringify(result));
     expect(plan(result.production).captions.filter((c) => c.clipId === "scene-1-cap").map((c) => c.text)).toEqual([TYPED_CAPTION]);
-    expect(keepableWords(result.production, first(result.production), plan(result.production))).toBeNull();
+    expect(keepableWords(result.production, first(result.production), plan(result.production), [])).toBeNull();
     // It is turned off while a command runs.
     workspace.busy = true;
     expect(button(CaptionWordsOffer({ clip: typed() }))!.props.disabled).toBe(true);
   });
 
-  it("says the scene's other lines are shown while a line of the scene is held", () => {
+  it("says what is shown when the preview shows nothing, and that nothing is while the scene's only line is held", () => {
     previewing("");
     workspace.heldLineIds = ["line-1"];
-    expect(words(offer(form(typed()))![2])).toContain("While a line of this scene is held from narration, they show the scene's other lines.");
+    expect(words(offer(form(typed()))![2])).toContain("The preview and the render show no words in these captions now. If you typed these words, use them");
+    expect(words(offer(form(typed()))![2])).toContain("Undo takes it back. While a line of this scene is held from narration, they show nothing.");
   });
 
   it("is offered only for automatic captions whose stored words the current preview does not show", () => {
@@ -202,3 +205,60 @@ describe("the offer to keep a caption's words", () => {
   });
 });
 
+// Only words automatic production did not write are offered: the audit's cases, on documents the engine admits (#357).
+describe("which captions the offer is for", () => {
+  const plan = (p: Production) => {
+    const compiled = compile(p, new Map(), { profile: INSTAGRAM_PROFILE, catalog: DEFAULT_CATALOG });
+    if (!compiled.ok) throw new Error(JSON.stringify(compiled.issues));
+    return compiled.plan;
+  };
+  const clipIn = (p: Production, id: string) => p.timeline.tracks.flatMap((t) => t.clips as Clip[]).find((c) => c.id === id) as GraphicsClip;
+  const offer = (p: Production, id: string) => keepableWords(p, clipIn(p, id), plan(p), heldLineIds(p));
+  const shown = (p: Production, id: string) => captionWords(plan(p).captions.filter((c) => c.clipId === id).map((c) => c.text).join(" "));
+  const cues = (text: string) => ({ preset: "sentence", position: "lower", cues: [{ start: 0, end: 90, text }] });
+  const person = (p: Production, ops: unknown[]) => {
+    const result = applyChangeSet(p, { id: `cs-${p.revision}`, baseRevision: p.revision, at: "2026-12-07T10:00:00.000Z", by: "user", summary: "Test", ops });
+    if (result.status !== "applied") throw new Error(JSON.stringify(result));
+    return result.production;
+  };
+
+  it("offers typed words with what the preview shows instead", () => {
+    const doc = handBuiltProduction();
+    expect(offer(doc, "scene-1-cap")).toEqual({ words: TYPED_CAPTION, shown: "Start the evening an hour earlier.", whileHeld: null });
+  });
+
+  it("offers nothing in a scene as its realization made it, whose words were the script's when realized", () => {
+    const doc = handBuiltProduction();
+    clipIn(doc, "scene-1-cap").capability.params = cues("Start the evening an hour earlier.");
+    doc.storyboard!.scenes[0].realization = { clipIds: ["scene-1-cap"], materializedAtRevision: 0, fingerprint: realizationDigest(doc, "scene-1"), diverged: false };
+    const edited = person(doc, [{ op: "editScriptLine", lineId: "line-1", text: "Start the evening two hours earlier." }]);
+    expect(shown(edited, "scene-1-cap")).toBe("Start the evening two hours earlier.");
+    expect(offer(edited, "scene-1-cap")).toBeNull();
+  });
+
+  it("offers nothing for words that are a run of the scene's lines, a held line's included, nor in a locked scene", () => {
+    const doc = handBuiltProduction();
+    const cap = clipIn(doc, "scene-2-cap");
+    cap.provenance = { by: "system", changeSetId: "cs-1" };
+    for (const text of ["Morning light helps you fall asleep sooner.", "fall asleep sooner."]) {
+      cap.capability.params = cues(text);
+      expect(offer(doc, "scene-2-cap")).toBeNull();
+    }
+    doc.storyboard!.scenes[0].status = "locked";
+    expect(offer(doc, "scene-1-cap")).toBeNull();
+  });
+
+  it("says what kept words show while a line of the scene is held, as the compiler shows them", () => {
+    const doc = handBuiltProduction();
+    const cap = clipIn(doc, "scene-2-cap");
+    cap.provenance = { by: "system", changeSetId: "cs-1" };
+    cap.capability.params = cues("Light in the morning.");
+    // Held, the scene's only line leaves nothing to show, before keeping or after.
+    expect(offer(doc, "scene-2-cap")).toEqual({ words: "Light in the morning.", shown: "", whileHeld: "nothing" });
+    expect(shown(person(doc, [{ op: "keepCaptionWords", clipId: "scene-2-cap" }]), "scene-2-cap")).toBe("");
+    // With a line that may be shown, the person's caption shows it while the other is held.
+    doc.storyboard!.scenes[1].scriptLineIds = ["line-1", "line-2"];
+    expect(offer(doc, "scene-2-cap")?.whileHeld).toBe("other lines");
+    expect(shown(person(doc, [{ op: "keepCaptionWords", clipId: "scene-2-cap" }]), "scene-2-cap")).toBe("Start the evening an hour earlier.");
+  });
+});
