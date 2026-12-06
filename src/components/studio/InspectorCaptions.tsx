@@ -5,8 +5,10 @@
  * list, each cue's text and its start and end in frames from the clip's
  * start. Adding and removing cues changes only the draft; Save commits it.
  * Captions automatic production made carry a note: the preview and the render
- * follow the script's lines, which can differ from the stored cue text shown
- * here, and writing or editing words here makes the caption the person's.
+ * show what the narration says (#348), or the script's lines in a scene that
+ * is not narrated, which can differ from the stored cue text shown here; a
+ * re-timing of cues that hold those words is kept; and writing or editing
+ * words here makes the caption the person's.
  */
 import { useId, type KeyboardEvent } from "react";
 import { Plus, Trash2 } from "lucide-react";
@@ -33,7 +35,7 @@ export function InspectorCaptions({ draft, change, submit, errors, durationFrame
     <>
       {automatic && (
         <p id={noteId} className="text-[11px] leading-4 text-muted-foreground">
-          Automatic captions. The preview and the render follow the script&apos;s lines, which can differ from the cue text below. Writing or editing words here makes the captions yours.
+          Automatic captions. The preview and the render show what the narration says, or the script&apos;s lines in a scene without narration, which can differ from the cue text below. Re-timing cues that hold those words is kept. Writing or editing words here makes the captions yours.
         </p>
       )}
       <ChoiceField

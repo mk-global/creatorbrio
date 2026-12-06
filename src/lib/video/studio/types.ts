@@ -9,7 +9,7 @@ import type { AdmissionIssue } from "@/lib/video/production/primitives";
 import type { ProductionSummary } from "@/lib/video/production/store/store";
 import type { MediaFacts } from "@/lib/video/media/facts";
 import type { MediaProvenance } from "@/lib/video/media/registry";
-import type { CompileIssue, RenderPlan } from "@/lib/video/render/plan";
+import type { CompileIssue, CompileNotice, RenderPlan } from "@/lib/video/render/plan";
 import type { RenderProgress } from "@/lib/video/render/execute-types";
 import type { RenderState } from "@/lib/video/render/render-record";
 import type { MediaKind, Production } from "@/types/production";
@@ -92,7 +92,7 @@ export interface PreviewView {
   productionId: string;
   revision: number;
   generation: number;
-  preview: { ok: true; plan: RenderPlan; overlay: { html: string; activeRanges: { startFrame: number; endFrame: number }[] } } | { ok: false; issues: CompileIssue[] };
+  preview: { ok: true; plan: RenderPlan; overlay: { html: string; activeRanges: { startFrame: number; endFrame: number }[] }; notices?: CompileNotice[] } | { ok: false; issues: CompileIssue[] };
 }
 
 /** Why the engine or admission refused a change; `path` points into the production. */

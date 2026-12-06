@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Finding, ReportStep } from "@/lib/video/autopilot/types";
-import { autopilotStatus, heldLineIds, panelView, passToReload, reasonSentence, reportHeadline, stageLabel } from "@/lib/video/studio/autopilot-status";
+import { autopilotStatus, heldLineIds, panelView, passToReload, reasonSentence, reportHeadline, stageLabel, stepName } from "@/lib/video/studio/autopilot-status";
 import type { AutopilotRunView } from "@/lib/video/studio/types";
 
 function report(steps: Partial<ReportStep>[], findings: Partial<Finding>[] = []): NonNullable<AutopilotRunView["report"]> {
@@ -255,5 +255,24 @@ describe("reloading the editor after a pass", () => {
     // No pass at the last read, and the latest is not the first: an earlier one went unseen.
     expect(passToReload(null, withPass(2, 0))).toEqual({ mark: "2:0", reload: true });
     expect(passToReload(null, withPass(1, 0))).toEqual({ mark: "1:0", reload: false });
+  });
+});
+
+describe("the latest pass's headline, beside narration findings (#348)", () => {
+  it("counts a material narration finding as a decision, as the panel does, and never says nothing needed doing", () => {
+    const narrate = { kind: "narrate", unit: "p", outcome: "skipped", why: "narration_engine_not_set_up: the silent version is made" } as const;
+    const notSetUp: Partial<Finding> = { code: "narration_engine_not_set_up", severity: "material", message: "No narration engine is set up, so the video is silent" };
+    const mismatch: Partial<Finding> = { code: "narration_mismatch", severity: "material", sceneId: "scene-2", message: "the narration may not say what this scene's lines say" };
+    const heldSilent: Partial<Finding> = { code: "held_scene_not_narrated", severity: "material", sceneId: "scene-1", message: "this scene was marked final by the person, so automatic production does not narrate it" };
+    expect(autopilotStatus({ state: "idle", active: false, report: report([reused, narrate], [notSetUp]) }).label).toBe("Needs your decision");
+    expect(reportHeadline(report([reused, narrate], [notSetUp]))).toBe("Pass 3: 1 finding needs your decision");
+    expect(reportHeadline(report([reused], [mismatch, heldSilent]))).toBe("Pass 3: 2 findings need your decision");
+    // A note about narration is not a decision.
+    expect(reportHeadline(report([reused], [{ code: "narration_budget_not_set", severity: "info", message: "No narration budget is set" }]))).toBe("Pass 3: nothing needed doing");
+  });
+
+  it("names the narration steps in plain words", () => {
+    expect(stepName({ kind: "narrate", unit: "scene-2" })).toBe("Narrate 2");
+    expect(stepName({ kind: "check-narration", unit: "scene-3" })).toBe("Check narration 3");
   });
 });

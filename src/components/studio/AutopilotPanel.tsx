@@ -64,7 +64,8 @@ export function AutopilotPanel() {
 
   return (
     <section aria-label="Automatic production" className="shrink-0 border-b border-border bg-surface">
-      <div className="flex h-11 items-center gap-3 px-3">
+      {/* Wraps onto a second row in a narrow window rather than crowding the spend and narration summaries (#348). */}
+      <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1">
         <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2" aria-expanded={open} aria-controls={`${id}-details`} onClick={() => setOpen((o) => !o)}>
           {open ? <ChevronDown className="h-3.5 w-3.5" aria-hidden /> : <ChevronRight className="h-3.5 w-3.5" aria-hidden />}
           <Sparkles className="h-3.5 w-3.5" aria-hidden />
@@ -108,7 +109,7 @@ export function AutopilotPanel() {
           <div className="min-w-0">
             <AutopilotReport run={run} />
             <form
-              className="mt-3 flex items-center gap-2"
+              className="mt-3 flex flex-wrap items-center gap-2"
               onSubmit={(e) => {
                 e.preventDefault();
                 void raise();

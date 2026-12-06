@@ -45,6 +45,7 @@ vi.mock("@/components/studio/workspace", () => ({
 
 const { DEFAULT_LENGTH, LENGTHS, lengthFor, ProductionPickerAutopilot } = await import("@/components/studio/ProductionPickerAutopilot");
 const { durationRange, NEW_PRODUCTION_FORMATS } = await import("@/lib/video/production/new-production");
+const { MAX_NARRATION_CHARACTERS } = await import("@/lib/video/autopilot/budget-limits");
 const { StudioIntro } = await import("@/components/studio/StudioIntro");
 
 /** The brand field's options only: the picker has other fields with options of their own, such as the length. */
@@ -204,6 +205,31 @@ describe("what the picker sends (#345)", () => {
     chooseFormat("instagram-reel");
     chooseLength(30);
     expect(await send()).toMatchObject({ format: "instagram-reel", durationSeconds: 30 });
+  });
+
+  // The narration budget (#348): empty is a silent video, a whole number of characters is the cap, anything else is refused before anything is sent.
+  const narrationField = (tree: ReactNode) => find(tree, (p) => typeof p.id === "string" && p.id.endsWith("-narration") && "value" in p)!;
+  const typeNarration = (value: string) => (narrationField(render()).props.onChange as (e: unknown) => void)({ target: { value } });
+
+  it("sends no narration budget when the field is empty, so the video is silent", async () => {
+    expect(narrationField(render()).props.value).toBe("");
+    expect(narrationField(render()).props.placeholder).toBe("None: a silent video");
+    expect(await send()).not.toHaveProperty("narrationCharacters");
+  });
+
+  it("sends the narration budget the person typed, in characters", async () => {
+    typeNarration(" 12000 ");
+    expect(await send()).toMatchObject({ narrationCharacters: 12_000 });
+  });
+
+  it("refuses a narration budget that is not a whole number of characters in range, and sends nothing", async () => {
+    for (const value of ["0", "1.5", "lots", String(MAX_NARRATION_CHARACTERS + 1)]) {
+      typeNarration(value);
+      const before = studio.started.length;
+      await send().catch(() => undefined);
+      expect(studio.started.length, value).toBe(before);
+      expect(JSON.stringify(render()), value).toContain("The narration budget is a whole number of characters");
+    }
   });
 });
 

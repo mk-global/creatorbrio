@@ -49,7 +49,7 @@ export function NarrationBudgetForm({
 
   return (
     <form
-      className="mt-2 flex items-center gap-2"
+      className="mt-2 flex flex-wrap items-center gap-2"
       onSubmit={(e) => {
         e.preventDefault();
         void submit();
