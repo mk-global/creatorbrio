@@ -370,7 +370,9 @@ They are committed in a change set scoped to those lines and their scenes, and t
   A chapter in which the person has rewritten every line is asked only to retitle its scenes, and one whose scenes they have retitled only to rewrite its lines, so the message always names an action that settles the finding.
 - **A finding about a line names it.**
   Every finding about a line carries its id (`lineIds`, as the narration gate's findings do), so the pass headline counts a material one as a line that needs the person's decision instead of saying nothing needed doing.
-  The Outline marks each line a material finding names with the finding's message, from the latest pass's report ([video-studio-page.md](video-studio-page.md#automatic-production), #356).
+  The Outline marks each line a material editorial finding names (`editorial_open` or `editorial_on_your_line`) with the finding's message, from the latest pass's report ([video-studio-page.md](video-studio-page.md#automatic-production), #356).
+  Such a finding also records what the line said when it was reviewed, its text and claim links (`lineContents`), so the mark can say when the line has changed since.
+  The other findings that name a line, such as a claim changed under it (`claim_changed_*`), are counted by the headline but not marked in the Outline; a line held from narration is marked from the document itself.
   A material finding about a chapter as a whole or a title on screen names no line, and the headline counts it as a finding that needs the person's decision, so a pass that made nothing never says nothing needed doing while the production is held for one.
 - **Minor findings** are reported as information.
 

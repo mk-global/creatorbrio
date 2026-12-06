@@ -1417,7 +1417,7 @@ export class Pass {
    */
   private reportEditorial(view: ChapterView, findings: readonly EditorialFinding[], round: number, changeable: ReadonlySet<string>, unattributed: ReadonlySet<string>): void {
     const scenes = this.doc.storyboard?.scenes ?? [];
-    const texts = new Map(view.lines.map((l) => [l.id, l.text]));
+    const reviewed = new Map(view.lines.map((l) => [l.id, l]));
     const number = (id: string) => scenes.findIndex((s) => s.id === id) + 1;
     const holders = (lineId: string) => scenes.filter((x) => x.scriptLineIds.includes(lineId));
     const decidedOf = (lineId: string) => holders(lineId).map((x) => heldBy(this.doc, x)).find((h) => h !== null) ?? null;
@@ -1442,9 +1442,11 @@ export class Pass {
         continue;
       }
       if (takenOn(view, f)) continue;
-      const lineIds = f.lineId !== null ? { lineIds: [f.lineId] } : {};
+      // A finding about a line names it, with what it said as reviewed, so the Studio can tell when it has changed since (#356).
+      const line = f.lineId !== null ? reviewed.get(f.lineId) : undefined;
+      const lineIds = f.lineId !== null ? { lineIds: [f.lineId], ...(line ? { lineContents: { [line.id]: { text: line.text, claimIds: [...line.claimIds] } } } : {}) } : {};
       const scene = f.lineId ? (holders(f.lineId).find((x) => heldBy(this.doc, x) !== null) ?? holders(f.lineId)[0]) : undefined;
-      const where = f.lineId ? `"${excerpt(texts.get(f.lineId) ?? "")}"` : "the chapter as a whole";
+      const where = f.lineId ? `"${excerpt(line?.text ?? "")}"` : "the chapter as a whole";
       if (f.severity === "minor") {
         this.findings.push({ code: "editorial_note", severity: "info", ...(scene ? { sceneId: scene.id } : {}), ...lineIds, message: `${head} (${where}; suggested: ${f.fix})` });
         continue;

@@ -134,7 +134,7 @@ export function AutopilotPanel() {
             </form>
             <NarrationBudgetForm budget={run.budget} busy={busy} enabled={controlsEnabled} set={setNarrationBudget} say={say} />
           </div>
-          <OutlinePanel editorial={editorialLineMarks(run.report)} />
+          <OutlinePanel editorial={editorialLineMarks(run.report, production)} />
         </div>
       )}
     </section>

@@ -30,7 +30,10 @@
  * the review is a pass's judgement, not a rule of the document, #356). It
  * shows the finding's whole message: an open one, which holds the video from
  * review, in the Warning tone; one on a line that is the person's, never
- * rewritten automatically, in a neutral one.
+ * rewritten automatically, in a neutral one. Once the line's text or claim
+ * links are no longer what the review judged, the mark says the finding is
+ * from before the line changed, in the neutral tone, and that the next pass
+ * reviews the line as it is (and leaves out a line the person rewrote).
  */
 import { useRef, useState } from "react";
 import { AlertTriangle, MessageSquare } from "lucide-react";
@@ -58,17 +61,24 @@ const REWRITING: Record<CaptionSource | "edited", string> = {
   none: "Rewrite it here to release it.",
 };
 
-/** An editorial finding's mark, by its code: the Warning tone is `Notice`'s (`src/components/ui/notice.tsx`), text in the foreground colour. */
+const NEUTRAL = { box: "border-border bg-muted/40", icon: "text-muted-foreground", Icon: MessageSquare } as const;
+
+/**
+ * An editorial finding's mark, by its code, and by whether the line has changed since the review judged it, when the
+ * finding is about words the line no longer has and asks nothing more of it. The Warning tone is `Notice`'s
+ * (`src/components/ui/notice.tsx`), text in the foreground colour.
+ */
 const EDITORIAL = {
   editorial_open: { label: "Editorial finding, open.", says: "It holds the video from review; rewriting the line here makes it yours and settles it.", box: "border-warning/40 bg-warning-surface", icon: "text-warning", Icon: AlertTriangle },
-  editorial_on_your_line: { label: "Editorial finding on your line.", says: "Automatic production never rewrites it.", box: "border-border bg-muted/40", icon: "text-muted-foreground", Icon: MessageSquare },
+  editorial_on_your_line: { label: "Editorial finding on your line.", says: "Automatic production never rewrites it.", ...NEUTRAL },
+  changed: { label: "Editorial finding, from before this line changed.", says: "The latest pass reviewed the line as it was; the next pass reviews it as it is now, and leaves out a line you rewrote, which is yours.", ...NEUTRAL },
 } as const;
 
 function EditorialMarks({ id, marks }: { id: string; marks: readonly EditorialLineMark[] }) {
   return (
     <div id={id} className="col-start-2 space-y-1">
       {marks.map((mark, i) => {
-        const { label, says, box, icon, Icon } = EDITORIAL[mark.code];
+        const { label, says, box, icon, Icon } = EDITORIAL[mark.changed ? "changed" : mark.code];
         return (
           <p key={i} className={cn("flex items-start gap-1.5 rounded-md border px-2 py-1 text-[11px] leading-relaxed text-foreground", box)}>
             <Icon aria-hidden className={cn("mt-0.5 h-3 w-3 shrink-0", icon)} />
