@@ -777,11 +777,14 @@ describe("narration within the format, the money and the person's edits (#348)",
     await ws.create();
     await pass();
     const d = await doc();
-    const scene = speakingScenes(d).find((s) => cuesOf(captionClip(d, s)).length >= 2)!;
+    const scene = speakingScenes(d).find((s) => cuesOf(captionClip(d, s)).length >= 2 && captionClip(d, s)!.start > 0)!;
     const [clip, voice] = [captionClip(d, scene)!, voiceClip(d, scene)!];
     await personChange([{ op: "moveClip", clipId: voice.id, start: voice.start + 6 }]);
     const shown = (await compiledCaptions(await doc(), scene)).plan.captions.filter((c) => c.clipId === clip.id).map((c) => [c.startFrame - clip.start, c.endFrame - clip.start]);
     expect(shown).toEqual(cuesOf(clip).map((c, i, all) => [i === 0 ? 0 : c.start + 6, i === all.length - 1 ? c.end : c.end + 6]));
+    // Nudged before its caption, its first word is still shown.
+    await personChange([{ op: "moveClip", clipId: voice.id, start: voice.start - 1 }]);
+    expect((await compiledCaptions(await doc(), scene)).text).toBe(cuesOf(clip).map((c) => c.text).join(" "));
   });
 
   it("says nothing about a narrated scene the person holds while nothing it depends on changed", { timeout: 60_000 }, async () => {

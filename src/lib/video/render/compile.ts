@@ -50,7 +50,7 @@
  *   scene whose lines that may be narrated now it says whole and in order
  *   (`takeSaysOnly`); any other is left out of the mix and named in the
  *   result's `notices`. In a scene with a take heard, an automatic captions
- *   clip shows what the takes play instead of the script rule (`keepsCues`).
+ *   clip shows what the takes play instead of the script rule (`remadeFrom`).
  * - Features with no export semantics yet are refused with
  *   `unsupported_feature` naming the clip, never ignored: `transitionIn`,
  *   clips on an `overlay` video track, non-empty `framing`, `speed` other
@@ -145,11 +145,11 @@ function inTimelineOrder<C extends { start: number }>(clips: readonly C[]): { cl
   return clips.map((clip, index) => ({ clip, index })).sort((a, b) => a.clip.start - b.clip.start || a.index - b.index);
 }
 
-/** What a narrated scene's heard takes say (#348): their words at the frames they are said, the scene's take as made, and whether anyone but automatic production changed a take's clip. */
+/** What a narrated scene's heard takes say (#348): their words at the frames they are said, the scene's take as made, and whether a person moved a take. */
 interface SceneSpeech {
   words: TimedWord[];
   take: readonly TakeWord[];
-  edited: boolean;
+  moved: boolean;
 }
 
 /** Whether two parsed parameter sets of one captions capability carry the same cues, which is what a caption shows. */
@@ -302,8 +302,9 @@ class Compilation {
     if (said !== undefined) {
       // A narrated scene's automatic captions are what its takes say (#348).
       if (!definition.captionCues || !definition.retime) return;
-      if (!this.keepsCues(clip, definition.captionCues(value), said)) {
-        const timed = wordCues(said.words, clip.start, clip.start + clip.duration);
+      const words = this.remadeFrom(clip, definition.captionCues(value), said);
+      if (words) {
+        const timed = wordCues(words, clip.start, clip.start + clip.duration);
         if (timed === null || timed.length === 0) return;
         const again = { ...clip.capability, params: definition.retime(value, timed) };
         const reparsed = definition.parse(again.params, frame);
@@ -355,20 +356,16 @@ class Compilation {
     return this.narrationTakes().heard.get(clip.sceneId);
   }
 
-  /**
-   * Whether a narrated scene's automatic caption is compiled as stored (#348):
-   * its words are a run of what the takes say, and either its cues are not
-   * what realization writes for its window (a person re-timed, trimmed or
-   * split it) or no take clip was changed by anyone but automatic production
-   * (the caption clip alone moved). Otherwise it is made again from the takes
-   * where they are now, showing only the words said inside its window.
-   */
-  private keepsCues(clip: GraphicsClip, cues: ReadonlyArray<{ startFrame: number; endFrame: number; text: string }>, said: SceneSpeech): boolean {
-    const stored = cues.flatMap((c) => c.text.normalize("NFC").split(/\s+/).filter(Boolean)).join(" ");
-    if (!` ${said.words.map((w) => w.text).join(" ")} `.includes(` ${stored} `)) return false;
-    if (!said.edited) return true;
-    const realized = wordCues(playedWords({ start: clip.start, source: { inUs: 0, outUs: Number.POSITIVE_INFINITY } }, said.take, this.fps), clip.start, clip.start + clip.duration);
-    return realized === null || JSON.stringify(realized) !== JSON.stringify(cues.map((c) => ({ start: c.startFrame, end: c.endFrame, text: c.text })));
+  /** The words a narrated scene's automatic caption is made again from, or null when it is compiled as stored (#348; `docs/architecture/video-rendering.md`). */
+  private remadeFrom(clip: GraphicsClip, cues: ReadonlyArray<{ startFrame: number; endFrame: number; text: string }>, said: SceneSpeech): readonly TimedWord[] | null {
+    const stored = cues.flatMap((c) => c.text.normalize("NFC").split(/\s+/).filter(Boolean));
+    const at = said.words.findIndex((_, i) => stored.every((w, j) => said.words[i + j]?.text === w));
+    if (at < 0) return said.words;
+    if (!said.moved) return null;
+    const end = clip.start + clip.duration;
+    const realized = wordCues(playedWords({ start: clip.start, source: { inUs: 0, outUs: Number.POSITIVE_INFINITY } }, said.take, this.fps), clip.start, end);
+    if (realized === null || JSON.stringify(realized) !== JSON.stringify(cues.map((c) => ({ start: c.startFrame, end: c.endFrame, text: c.text })))) return null;
+    return said.words.slice(at, at + stored.length).map((w) => ({ text: w.text, frame: Math.min(Math.max(w.frame, clip.start), end - 1) }));
   }
 
   /** Which takes are heard, by the narration rule, and the words each scene's heard takes play (#348). */
@@ -397,9 +394,11 @@ class Compilation {
           return;
         }
         if (track.muted) return;
-        const speech: SceneSpeech = heard.get(scene!.id) ?? { words: [], take: words!, edited: false };
+        const speech: SceneSpeech = heard.get(scene!.id) ?? { words: [], take: words!, moved: false };
         speech.words.push(...playedWords(clip, words!, this.fps));
-        speech.edited ||= clip.provenance.by !== "system";
+        // A person moved it if its words are no longer said from where its scene's other clips begin.
+        const begins = Math.min(...this.production.timeline.tracks.flatMap((t) => t.clips.filter((c) => c.sceneId === scene!.id && c !== clip).map((c) => c.start)));
+        speech.moved ||= clip.provenance.by !== "system" && clip.start - Math.round((clip.source.inUs * this.fps) / 1_000_000) !== begins;
         heard.set(scene!.id, speech);
       });
     });

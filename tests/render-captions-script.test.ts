@@ -314,7 +314,7 @@ describe("where a scene's caption comes from", () => {
   });
 });
 
-// A narrated scene (#348): its automatic captions are what its take says (`keepsCues`).
+// A narrated scene (#348): its automatic captions are what its take says (`remadeFrom`).
 describe("an automatic caption in a narrated scene", () => {
   const TAKE = "take-1".padEnd(64, "0");
   const words = (text: string) => text.split(" ").map((w, i) => ({ text: w, startUs: i * 300_000, endUs: i * 300_000 + 250_000 }));
@@ -377,10 +377,21 @@ describe("an automatic caption in a narrated scene", () => {
     expect(cuesAt(two(at0, 0, "system"))).toEqual(at0);
   });
 
-  it("carries its words with it when only the caption clip is moved, dropping and repeating none", () => {
-    const n = two(realized(TWO), 0, "system");
-    clipOf(n.p).start = 6;
-    expect(cuesAt(n)).toEqual(realized(TWO).map((c) => ({ start: c.start + 6, end: c.end + 6, text: c.text })));
+  it("shows a word said just outside its window at its edge when a person moves the take", () => {
+    for (const [voiceAt, at] of [[0, 6], [5, 6], [30, 0]]) {
+      const n = two(realized(TWO, FRAMES - at), voiceAt);
+      Object.assign(clipOf(n.p), { start: at, duration: FRAMES - at });
+      expect(cuesAt(n).map((c) => c.text)).toEqual(["First thing here.", "Then the second thing comes."]);
+    }
+  });
+
+  it("carries its words with it when only the caption clip is moved, even after a person changed the take without moving it", () => {
+    for (const by of ["system", "user"]) {
+      const n = two(realized(TWO), 0, by);
+      n.p.timeline.tracks.push({ ...n.p.timeline.tracks[0], id: "t-titles", clips: [{ ...clipOf(n.p), id: "scene-1-title", capability: { id: "graphics.title-card", version: "1.0.0", params: { title: "A scene", align: "center", scrim: false } } }] } as never);
+      clipOf(n.p).start = 6;
+      expect(cuesAt(n)).toEqual(realized(TWO).map((c) => ({ start: c.start + 6, end: c.end + 6, text: c.text })));
+    }
   });
 
   it("shows only the words said inside a trimmed automatic clip, and none of a person's half of a split", () => {
