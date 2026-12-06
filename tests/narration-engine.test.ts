@@ -123,6 +123,39 @@ describe("pronunciations and word timings", () => {
     expect(timings([0, 0.1, 0.2], [0.1, 0.2, 0.2 + (TIMING_TOLERANCE_MS + 10) / 1000], 200)).toThrow(expect.objectContaining({ code: "alignment_invalid", message: expect.stringContaining("past the end of the audio") }));
   });
 
+  it("refuses timings that carry no time, instead of accepting an all-zero alignment as the words' timings", () => {
+    /** An alignment for `text` in which each word's characters spread evenly over its own [start, end] seconds, and the gaps between words take the instant the word before ends. */
+    const timed = (text: string, perWord: Array<[number, number]>, audioMs = 3000) => () => {
+      const spoken = spokenText(text, {});
+      const chars = [...spoken.text];
+      const starts = chars.map(() => 0);
+      const ends = chars.map(() => 0);
+      spoken.words.forEach((w, i) => {
+        const [from, to] = perWord[i];
+        for (let c = w.start; c < w.end; c++) {
+          starts[c] = from + ((to - from) * (c - w.start)) / (w.end - w.start);
+          ends[c] = from + ((to - from) * (c - w.start + 1)) / (w.end - w.start);
+        }
+        if (i + 1 < spoken.words.length) for (let c = w.end; c < spoken.words[i + 1].start; c++) starts[c] = ends[c] = to;
+      });
+      return wordTimings(spoken, { characters: chars, startsSeconds: starts, endsSeconds: ends }, audioMs);
+    };
+    const refused = (why: string) => expect.objectContaining({ failure: "permanent", code: "alignment_invalid", message: expect.stringContaining(why) });
+    // Every word at 0 ms, and every word at the same later instant: the words span no time.
+    expect(timed("Apollo thirteen flew.", [[0, 0], [0, 0], [0, 0]])).toThrow(refused("span no time"));
+    expect(timed("Apollo thirteen flew.", [[1.5, 1.5], [1.5, 1.5], [1.5, 1.5]])).toThrow(refused("span no time"));
+    // Two of three spoken words take no time and one does: most have none.
+    expect(timed("Apollo thirteen flew.", [[0, 0], [0, 0], [0, 0.5]])).toThrow(refused("most of the spoken words have no duration"));
+    // One of three with no time is allowed: a genuine take has short words, and rounding can leave one at no time.
+    expect(timed("Apollo thirteen flew.", [[0, 0], [0, 0.6], [0.6, 1]])()).toHaveLength(3);
+    // Zero-length punctuation between words is allowed, however many there are.
+    const withDashes = timed("Wait - what? - now", [[0, 0.4], [0.4, 0.4], [0.5, 0.9], [0.9, 0.9], [1, 1.3]])();
+    expect(withDashes.map((w) => w.word)).toEqual(["Wait", "-", "what?", "-", "now"]);
+    expect(withDashes.filter((w) => w.endMs === w.startMs).map((w) => w.word)).toEqual(["-", "-"]);
+    // A section that is only punctuation has no spoken word to time, so nothing is refused.
+    expect(timed("...", [[0, 0]], 1000)()).toEqual([{ word: "...", startMs: 0, endMs: 0 }]);
+  });
+
   it("clamps only rounding noise: within the tolerance, a word ends no earlier than it starts and no later than the audio", () => {
     const spoken = spokenText("a b", {});
     const noise = (TIMING_TOLERANCE_MS - 10) / 1000;
@@ -558,12 +591,17 @@ describe("the ElevenLabs engine", () => {
   it("reports the characters charged with every refusal of an answer that came with a 200", async () => {
     const sent = "Lovell flew Apollo 13.";
     const mp3 = { ...answer(sent), audio_base64: Buffer.from("ID3 mp3 bytes").toString("base64") };
+    // The whole alignment at 0 seconds: no timings at all, however well-formed.
+    const zeroed = answer(sent);
+    zeroed.alignment.character_start_times_seconds = zeroed.alignment.characters.map(() => 0);
+    zeroed.alignment.character_end_times_seconds = zeroed.alignment.characters.map(() => 0);
     for (const [body, code] of [
       [mp3, "unexpected_audio"],
       [{ ...answer(sent), alignment: null }, "no_timings"],
       [{ alignment: answer(sent).alignment }, "unexpected_answer"],
       [answer("Some other text."), "alignment_mismatch"],
       [{ ...answer(sent), audio_base64: audioFor(sent).subarray(0, 40_000).toString("base64") }, "audio_truncated"],
+      [zeroed, "alignment_invalid"],
     ] as const) {
       const { fetch, calls } = stubFetch([json(200, { tier: "pro", status: "active" }), json(200, body, { "character-cost": "40" })]);
       const refused = await new ElevenLabsEngine({ key: KEY, fetch, sleep: noSleep }).narrate(request()).catch((e) => e);

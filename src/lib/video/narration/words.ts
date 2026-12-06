@@ -111,6 +111,9 @@ export interface CharacterAlignment {
 /** How far a provider's timing may be out and still be rounding noise, in milliseconds. */
 export const TIMING_TOLERANCE_MS = 50;
 
+/** A word is spoken, and so has a duration, when it holds a letter or a digit; "-" and "..." may take no time. */
+const SPOKEN_WORD = /[\p{L}\p{N}]/u;
+
 /**
  * One timing per original word from the engine's per-character timings,
  * which must cover exactly the text sent, and fit the audio that came with
@@ -119,6 +122,11 @@ export const TIMING_TOLERANCE_MS = 50;
  * by more than TIMING_TOLERANCE_MS, or when the last word ends after the
  * audio by more than that. Within the tolerance a word is clamped to start no
  * later than it ends and to end within the audio, which is rounding noise.
+ * Timings that carry no time were never timings (an all-zero alignment): they
+ * are refused when the words together span no time, or when more than half of
+ * the spoken words (those holding a letter or a digit) have no duration, so a
+ * genuine take, in which every word takes some time, never trips it, and
+ * zero-length punctuation between words is allowed.
  */
 export function wordTimings(spoken: SpokenText, alignment: CharacterAlignment, audioDurationMs: number): WordTiming[] {
   const sent = [...spoken.text];
@@ -144,8 +152,15 @@ export function wordTimings(spoken: SpokenText, alignment: CharacterAlignment, a
     previousStart = w.startMs;
   }
   if (Math.max(0, ...raw.map((w) => w.endMs)) > audioDurationMs + TIMING_TOLERANCE_MS) throw invalid("the words run past the end of the audio");
-  return raw.map((w) => {
+  const words = raw.map((w) => {
     const startMs = Math.min(w.startMs, audioDurationMs);
     return { word: w.word, startMs, endMs: Math.min(Math.max(w.endMs, startMs), audioDurationMs) };
   });
+  const spokenWords = words.filter((w) => SPOKEN_WORD.test(w.word));
+  if (spokenWords.length > 0) {
+    // The words start in order, so the first one starts the span.
+    if (Math.max(...words.map((w) => w.endMs)) <= words[0].startMs) throw invalid("the words span no time");
+    if (spokenWords.filter((w) => w.endMs <= w.startMs).length * 2 > spokenWords.length) throw invalid("most of the spoken words have no duration");
+  }
+  return words;
 }
