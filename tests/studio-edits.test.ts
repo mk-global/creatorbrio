@@ -347,6 +347,27 @@ describe("delete and reorder", () => {
     ]);
   });
 
+  it("carries two scenes' automatic captions along when their takes swap, and nothing else (#366)", () => {
+    const take = (id: string, start: number, duration: number, sceneId: string): AudioClip => ({ ...audio(id, start, duration), sceneId });
+    const caption = (id: string, start: number, duration: number, sceneId: string, by: "system" | "user" = "system"): GraphicsClip => ({ ...captions(id, start, duration, [{ start: 0, end: duration, text: id }]), sceneId, provenance: { by, changeSetId: "cs-0" } });
+    // Only what the rule reads: a script, and the scenes the clips belong to.
+    const scripted = (p: Production): Production => ({ ...p, script: {} as never, storyboard: { scenes: [{ id: "s1" }, { id: "s2" }] } as never });
+    const p = scripted(production({ music: [take("t1", 0, 124, "s1"), take("t2", 136, 247, "s2")], captions: [caption("c1", 0, 136, "s1"), caption("c2", 136, 259, "s2")] }));
+    expect(planReorder(p, "t2", "earlier")!.ops).toEqual([
+      { op: "moveClip", clipId: "t2", start: 0 },
+      { op: "moveClip", clipId: "t1", start: 259 },
+      { op: "moveClip", clipId: "c2", start: 0 },
+      { op: "moveClip", clipId: "c1", start: 259 },
+    ]);
+    // A caption the person wrote, a scene with no caption, or a picture clip swapping: only the two clips move.
+    const own = scripted(production({ music: [take("t1", 0, 124, "s1"), take("t2", 136, 247, "s2")], captions: [caption("c1", 0, 136, "s1"), caption("c2", 136, 259, "s2", "user")] }));
+    expect(planReorder(own, "t2", "earlier")!.ops).toHaveLength(2);
+    const none = scripted(production({ music: [take("t1", 0, 124, "s1"), take("t2", 136, 247, "s2")], captions: [caption("c1", 0, 136, "s1")] }));
+    expect(planReorder(none, "t2", "earlier")!.ops).toHaveLength(2);
+    const pictures = scripted(production({ footage: [{ ...video("v1", 0, 136), sceneId: "s1" }, { ...video("v2", 136, 259), sceneId: "s2" }], captions: [caption("c1", 0, 136, "s1"), caption("c2", 136, 259, "s2")] }));
+    expect(planReorder(pictures, "v2", "earlier")!.ops).toHaveLength(2);
+  });
+
   it("has nothing to swap with at either end of the lane", () => {
     const p = production({ footage: [video("a", 0, 30), video("b", 30, 20)] });
     expect(planReorder(p, "a", "earlier")).toBeNull();

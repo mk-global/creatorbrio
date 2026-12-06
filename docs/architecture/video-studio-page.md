@@ -55,6 +55,7 @@ A conflict (another window, an agent run, contention) is explained in plain word
 One command runs at a time: a second one while the first is in flight is declined rather than queued, because it would be computed on a state about to change.
 Undo and redo send `expectedGeneration`, so they never undo something the person has not seen.
 Reordering is one change set of several `moveClip` operations, because overlap is checked on the final state.
+When two takes of different scenes swap places, each scene's automatic captions clip swaps along with them, when each scene has exactly one and the two are neighbours, so the captions stay with the words they show (`planReorder`, #366); a caption the person wrote, and every other clip, stays where it is.
 
 The session is framework-free and read through `useSyncExternalStore`.
 It is never disposed: React's development mode mounts, unmounts and mounts again with the same instance.

@@ -30,7 +30,7 @@ import { narratableClaimIds } from "@/lib/video/production/claims";
 import { takeSaysOnly, wordCues } from "@/lib/video/production/narration";
 import { newAutopilotProduction, STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import { CAPTION_LIMITS } from "@/lib/video/capabilities/captions";
-import { planSplit } from "@/lib/video/studio/edits";
+import { planReorder, planSplit } from "@/lib/video/studio/edits";
 import type { SourceOutcome } from "@/lib/source-retrieval";
 import type { ReconcileReport, RunRecord } from "@/lib/video/autopilot/types";
 import type { AudioClip, Claim, Clip, GraphicsClip, Production, Scene, VoiceSettings } from "@/types/production";
@@ -836,6 +836,31 @@ describe("narration within the format, the money and the person's edits (#348)",
       expect(shown(right), `the take moved by ${by} frames`).toEqual(cues.slice(1).map((c, i, all) => [i === 0 ? boundary : c.start + by, i === all.length - 1 ? c.end : all[i + 1].start + by, c.text]));
       await personChange([{ op: "moveClip", clipId: voice.id, start: voice.start }]);
     }
+  });
+
+  it("keeps both scenes' captions with their takes when two takes swap places with Move clip earlier or later (#366)", { timeout: 60_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const speaking = speakingScenes(d);
+    const at = speaking.findIndex((s, i) => i + 1 < speaking.length && voiceClip(d, s)!.start + voiceClip(d, s)!.duration <= voiceClip(d, speaking[i + 1])!.start);
+    const [first, second] = [speaking[at], speaking[at + 1]];
+    const shown = async (now: Production, scene: Scene) => {
+      const compiled = await service.preview(now);
+      if (!compiled.ok) throw new Error(compiled.issues.map((i) => i.code).join(", "));
+      return compiled.plan.captions.filter((c) => c.clipId === captionClip(now, scene)!.id).map((c) => [c.startFrame - voiceClip(now, scene)!.start, c.endFrame - voiceClip(now, scene)!.start, c.text]);
+    };
+    const before = [await shown(d, first), await shown(d, second)];
+    expect(before.every((cues) => cues.length > 0)).toBe(true);
+    // The Studio's own command, on the later take, then back again.
+    await personChange(planReorder(d, voiceClip(d, second)!.id, "earlier")!.ops);
+    const now = await doc();
+    expect(voiceClip(now, second)!.start).toBe(voiceClip(d, first)!.start);
+    expect(voiceClip(now, first)!.start).toBeGreaterThan(voiceClip(now, second)!.start);
+    // Each scene's caption goes with its take: every cue still shows its own words, from where its take says them.
+    expect([await shown(now, first), await shown(now, second)]).toEqual(before);
+    await personChange(planReorder(now, voiceClip(now, second)!.id, "later")!.ops);
+    expect([await shown(await doc(), first), await shown(await doc(), second)]).toEqual(before);
   });
 
   it("says nothing about a narrated scene the person holds while nothing it depends on changed", { timeout: 60_000 }, async () => {
