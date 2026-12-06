@@ -254,7 +254,7 @@ That is decided clip by clip, from the words alone, and the same way for trims a
 - A clip that cannot be written again shows nothing, never its stored words, and one whose made-again cues equal its stored cues (a long text `cuesOfText` cut short) is shown as stored.
 
 That is the rule for a scene with no narration take heard.
-In a scene with one, the take decides instead: its automatic captions show exactly the words it plays, as stored while their cues hold those words in any timing (so a person's re-timing is kept), and otherwise made again at the frames it says them, every word kept within its clip; a take that would say a line held, deleted or rewritten since is not heard at all ([video-rendering.md](video-rendering.md), [Narration](#narration)).
+In a scene with one, the take decides instead: its automatic captions show the words it plays, as stored when a person re-timed, trimmed or split them or moved only the caption, and otherwise made again from the words said inside each clip, at the frames the take says them now; a take that would say a line held, deleted or rewritten since is not heard at all ([video-rendering.md](video-rendering.md), [Narration](#narration)).
 
 Any other captions clip (words a person or an agent wrote or edited) shows what it holds, except that while its scene has a held line it shows what the scene's lines that may be narrated say, like an automatic one, when it is the scene's only captions clip, and nothing when the scene has several, so the text is never repeated; and no captions at all when no line may be narrated.
 Once no line of the scene is held that clip shows its own words again; rewriting a line never changes such a caption, so the person edits it in the Inspector.

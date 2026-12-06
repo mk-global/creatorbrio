@@ -55,17 +55,18 @@
  *   deleted or rewritten line is never heard, in any run state; a take the
  *   compiler has no words for is left out too; each take left out is named,
  *   with why, in the result's `notices` (`narration_not_heard`), which never
- *   stop an export. In a scene with a take heard, the automatic captions
- *   clips show the words the scene's heard takes play (each word whose start
- *   lies in its clip's source range) instead of the script rule above, so the
- *   captions are always what is said: each word in the captions clip whose
- *   window holds the frame it is said at, or else the nearest one. A clip
- *   whose cues hold exactly its words, in any timing, is compiled as stored,
- *   so a person's re-timing is kept; otherwise its cues are made again at the
- *   frames the words are said, grouped by `wordCues`, each frame kept within
- *   the clip's window so a clip moved off its words drops none, and one whose
- *   words cannot all be shown within the captions limits shows nothing. Other
- *   captions clips keep the rule above.
+ *   stop an export. In a scene with a take heard, an automatic captions clip
+ *   shows what the scene's heard takes play (each word whose start lies in
+ *   its clip's source range) instead of the script rule above (`keepsCues`):
+ *   as stored when its words are a run of those words and either its cues
+ *   are not what realization writes for its window (a person re-timed,
+ *   trimmed or split it) or no take clip was changed by anyone but automatic
+ *   production (the caption clip alone was moved, and its words move with
+ *   it); otherwise made again by `wordCues` from the words said inside its
+ *   window, at the frames they are said now, so it follows a take the person
+ *   moved or trimmed. A word said outside every automatic clip's window is
+ *   shown by none, and a clip whose words cannot all be shown within the
+ *   captions limits shows nothing. Other captions clips keep the rule above.
  * - Features with no export semantics yet are refused with
  *   `unsupported_feature` naming the clip, never ignored: `transitionIn`,
  *   clips on an `overlay` video track, non-empty `framing`, `speed` other
@@ -78,7 +79,7 @@
  */
 import type { CapabilityCatalog, CapabilityDefinition } from "@/lib/video/capabilities/types";
 import type { MediaRecord } from "@/lib/video/media/registry";
-import { captionShown, isAutomaticCaption, NARRATION_GENERATOR_ID, playedWords, sceneLines, takeSaysOnly, wordCues, type CaptionShown, type TakeWords, type TimedWord } from "@/lib/video/production/narration";
+import { captionShown, isAutomaticCaption, NARRATION_GENERATOR_ID, playedWords, sceneLines, takeSaysOnly, wordCues, type CaptionShown, type TakeWord, type TakeWords, type TimedWord } from "@/lib/video/production/narration";
 import { narratableClaimIds } from "@/lib/video/production/claims";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import type { AudioClip, FrameRate, GraphicsClip, Keyframe, MediaKind, Production, StillClip, Track, VideoClip } from "@/types/production";
@@ -160,10 +161,11 @@ function inTimelineOrder<C extends { start: number }>(clips: readonly C[]): { cl
   return clips.map((clip, index) => ({ clip, index })).sort((a, b) => a.clip.start - b.clip.start || a.index - b.index);
 }
 
-/** Whether a caption's cues say exactly these words, in order, whatever their timing (#348). */
-function sameWords(cues: ReadonlyArray<{ text: string }>, words: readonly TimedWord[]): boolean {
-  const stored = cues.flatMap((c) => c.text.normalize("NFC").split(/\s+/).filter(Boolean));
-  return stored.length === words.length && stored.every((w, i) => w === words[i].text);
+/** What a narrated scene's heard takes say (#348): their words at the frames they are said, the scene's take as made, and whether anyone but automatic production changed a take's clip. */
+interface SceneSpeech {
+  words: TimedWord[];
+  take: readonly TakeWord[];
+  edited: boolean;
 }
 
 /** Whether two parsed parameter sets of one captions capability carry the same cues, which is what a caption shows. */
@@ -183,10 +185,8 @@ class Compilation {
   private narratable: ReadonlySet<string> | undefined;
   /** How many captions clips each scene owns, hidden tracks included, worked out the first time one needs it. */
   private captionClips: ReadonlyMap<string, number> | undefined;
-  /** The words each scene's heard takes play, and the take clips left out of the mix with why, worked out the first time one is needed (#348). */
-  private takes: { heard: ReadonlyMap<string, TimedWord[]>; silent: ReadonlyMap<string, CompileNotice> } | undefined;
-  /** Which of its scene's automatic captions clips shows each word its takes play, by clip id (#348). */
-  private narratedWords: ReadonlyMap<string, TimedWord[]> | undefined;
+  /** What each scene's heard takes say, and the take clips left out of the mix with why, worked out the first time one is needed (#348). */
+  private takes: { heard: ReadonlyMap<string, SceneSpeech>; silent: ReadonlyMap<string, CompileNotice> } | undefined;
   private readonly sounds: Sound[] = [];
   private readonly fps: FrameRate;
 
@@ -316,17 +316,12 @@ class Compilation {
     let value = parsed.value;
     const said = definition.kind === "captions" ? this.saidIn(clip) : undefined;
     if (said !== undefined) {
-      // A narrated scene's automatic captions are what its takes say (#348): as stored while they hold exactly those words, in any timing a person gave them.
-      if (said.length === 0 || !definition.captionCues) return;
-      if (!sameWords(definition.captionCues(value), said)) {
-        // Otherwise made again at the frames the words are said, every word within the clip's window, so a moved clip drops none.
-        const last = clip.start + clip.duration - 1;
-        const timed = wordCues(
-          said.map((w) => ({ text: w.text, frame: Math.min(last, Math.max(clip.start, w.frame)) })),
-          clip.start,
-          clip.start + clip.duration
-        );
-        if (timed === null || timed.length === 0 || !definition.retime) return;
+      // A narrated scene's automatic captions are what its takes say (#348).
+      if (!definition.captionCues || !definition.retime) return;
+      if (!this.keepsCues(clip, definition.captionCues(value), said)) {
+        // Made again from the takes where they are now: the words said inside the clip's window, at the frames they are said.
+        const timed = wordCues(said.words, clip.start, clip.start + clip.duration);
+        if (timed === null || timed.length === 0) return;
         const again = { ...clip.capability, params: definition.retime(value, timed) };
         const reparsed = definition.parse(again.params, frame);
         if (!reparsed.ok) return;
@@ -371,49 +366,32 @@ class Compilation {
     return captionShown(this.production, clip, this.captionClips.get(clip.sceneId) ?? 1, this.narratable);
   }
 
-  /**
-   * The words an automatic captions clip of a narrated scene shows (#348):
-   * of the words its scene's heard takes play, those it is the clip for. Each
-   * word belongs to the captions clip whose window holds the frame it is said
-   * at, or else to the nearest one (the earlier on a tie), so every word is
-   * shown once and a clip moved off its words keeps them. Undefined when the
-   * clip is not automatic or its scene has no take heard, and the script
-   * rule decides.
-   */
-  private saidIn(clip: GraphicsClip): TimedWord[] | undefined {
+  /** What the takes of an automatic captions clip's scene say, or undefined when the clip is not automatic or no take of its scene is heard and the script rule decides (#348). */
+  private saidIn(clip: GraphicsClip): SceneSpeech | undefined {
     if (!this.production.script || clip.sceneId === undefined || !isAutomaticCaption(this.production, clip)) return undefined;
-    if (!this.narrationTakes().heard.has(clip.sceneId)) return undefined;
-    this.narratedWords ??= this.assignWords();
-    return this.narratedWords.get(clip.id) ?? [];
+    return this.narrationTakes().heard.get(clip.sceneId);
   }
 
-  private assignWords(): ReadonlyMap<string, TimedWord[]> {
-    const byScene = new Map<string, GraphicsClip[]>();
-    for (const track of this.production.timeline.tracks) {
-      if (track.kind !== "graphics" || track.hidden) continue;
-      for (const clip of track.clips) {
-        if (clip.sceneId === undefined || this.options.catalog.get(clip.capability.id, clip.capability.version)?.kind !== "captions") continue;
-        if (!isAutomaticCaption(this.production, clip)) continue;
-        byScene.set(clip.sceneId, [...(byScene.get(clip.sceneId) ?? []), clip]);
-      }
-    }
-    const assigned = new Map<string, TimedWord[]>();
-    for (const [sceneId, words] of this.narrationTakes().heard) {
-      const clips = (byScene.get(sceneId) ?? []).sort((a, b) => a.start - b.start);
-      if (clips.length === 0) continue;
-      const distance = (c: GraphicsClip, frame: number) => (frame < c.start ? c.start - frame : frame >= c.start + c.duration ? frame - (c.start + c.duration) + 1 : 0);
-      for (const word of words) {
-        const clip = clips.reduce((best, c) => (distance(c, word.frame) < distance(best, word.frame) ? c : best));
-        assigned.set(clip.id, [...(assigned.get(clip.id) ?? []), word]);
-      }
-    }
-    return assigned;
+  /**
+   * Whether a narrated scene's automatic caption is compiled as stored (#348):
+   * its words are a run of what the takes say, and either its cues are not
+   * those realization writes for its window (a person re-timed, trimmed or
+   * split it) or no take clip was changed by anyone but automatic production,
+   * so the caption clip alone was moved and its words move with it. Otherwise
+   * it follows the takes as they are placed now.
+   */
+  private keepsCues(clip: GraphicsClip, cues: ReadonlyArray<{ startFrame: number; endFrame: number; text: string }>, said: SceneSpeech): boolean {
+    const stored = cues.flatMap((c) => c.text.normalize("NFC").split(/\s+/).filter(Boolean)).join(" ");
+    if (!` ${said.words.map((w) => w.text).join(" ")} `.includes(` ${stored} `)) return false;
+    if (!said.edited) return true;
+    const realized = wordCues(playedWords({ start: clip.start, source: { inUs: 0, outUs: Number.POSITIVE_INFINITY } }, said.take, this.fps), clip.start, clip.start + clip.duration);
+    return realized === null || JSON.stringify(realized) !== JSON.stringify(cues.map((c) => ({ start: c.startFrame, end: c.endFrame, text: c.text })));
   }
 
   /** Which takes are heard, by the narration rule, and the words each scene's heard takes play (#348). */
-  private narrationTakes(): { heard: ReadonlyMap<string, TimedWord[]>; silent: ReadonlyMap<string, CompileNotice> } {
+  private narrationTakes(): { heard: ReadonlyMap<string, SceneSpeech>; silent: ReadonlyMap<string, CompileNotice> } {
     if (this.takes) return this.takes;
-    const heard = new Map<string, TimedWord[]>();
+    const heard = new Map<string, SceneSpeech>();
     const silent = new Map<string, CompileNotice>();
     const said = this.options.narration ?? new Map();
     this.production.timeline.tracks.forEach((track, trackIndex) => {
@@ -435,10 +413,14 @@ class Compilation {
           silent.set(clip.id, { code: "narration_not_heard", path: pointer("timeline", "tracks", trackIndex, "clips", clipIndex), message: `this narration is not heard: ${why}`, clipId: clip.id });
           return;
         }
-        if (!track.muted) heard.set(scene!.id, [...(heard.get(scene!.id) ?? []), ...playedWords(clip, words!, this.fps)]);
+        if (track.muted) return;
+        const speech: SceneSpeech = heard.get(scene!.id) ?? { words: [], take: words!, edited: false };
+        speech.words.push(...playedWords(clip, words!, this.fps));
+        speech.edited ||= clip.provenance.by !== "system";
+        heard.set(scene!.id, speech);
       });
     });
-    for (const words of heard.values()) words.sort((a, b) => a.frame - b.frame);
+    for (const speech of heard.values()) speech.words.sort((a, b) => a.frame - b.frame);
     return (this.takes = { heard, silent });
   }
 

@@ -761,6 +761,18 @@ describe("narration within the format, the money and the person's edits (#348)",
     expect(again.report.committedChangeSets).toBe(0);
   });
 
+  it("times a narrated caption from where its take is said after the person moves the take", { timeout: 60_000 }, async () => {
+    // Before the fix the captions stayed where the take had been.
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const scene = speakingScenes(d).find((s) => cuesOf(captionClip(d, s)).length >= 2)!;
+    const [clip, voice] = [captionClip(d, scene)!, voiceClip(d, scene)!];
+    await personChange([{ op: "moveClip", clipId: voice.id, start: voice.start + 6 }]);
+    const shown = (await compiledCaptions(await doc(), scene)).plan.captions.filter((c) => c.clipId === clip.id).map((c) => [c.startFrame - clip.start, c.endFrame - clip.start]);
+    expect(shown).toEqual(cuesOf(clip).map((c, i, all) => [i === 0 ? 0 : c.start + 6, i === all.length - 1 ? c.end : c.end + 6]));
+  });
+
   it("says nothing about a narrated scene the person holds while nothing it depends on changed", { timeout: 60_000 }, async () => {
     await ws.create();
     await pass();

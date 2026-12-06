@@ -109,7 +109,7 @@ The mark then says the caption shows the rewritten words while the scene is as t
 When a person or an agent wrote or edited the words of one in the Inspector, rewriting releases the line but does not change that caption, which shows its own words again once no line of the scene is held, and the Inspector is where to edit it.
 In a scene with one automatic and one such caption, the mark speaks of the one that is not automatic.
 A scene with no captions clip gets no promise about a caption.
-An automatic caption's form in the Inspector carries a note that the preview and the render follow the script's lines, which can differ from the cue text shown, and that writing or editing words there makes the caption the person's (`tests/studio-inspector-note.test.ts`).
+An automatic caption's form in the Inspector carries a note that the preview and the render show what the narration says, or the script's lines in a scene without narration, which can differ from the cue text shown, that a re-timing of cues holding those words is kept, and that writing or editing words there makes the caption the person's (`tests/studio-inspector-note.test.ts`, #348).
 The latest pass's headline names the steps a material finding held back, a scene the finding names or the render while the revision cannot be exported, instead of saying nothing needed doing.
 A step that is the person's is skipped on every pass and named only when the pass left a finding about it, which asks the person to decide: a scene whose inputs changed since it was realized, or one automatic production never realized.
 A script line a material finding names (held from narration, or a claim changed under a line that is theirs) is counted too, as "N lines need your decision".

@@ -4,7 +4,7 @@ import { DEFAULT_CATALOG } from "@/lib/video/capabilities/catalog";
 import { cuesOfText } from "@/lib/video/capabilities/captions";
 import type { CapabilityCatalog, CapabilityDefinition } from "@/lib/video/capabilities/types";
 import { realizationDigest } from "@/lib/video/production/changes";
-import { captionShown, isAutomaticCaption, NARRATION_GENERATOR_ID, sceneCaptionSource } from "@/lib/video/production/narration";
+import { captionShown, isAutomaticCaption, NARRATION_GENERATOR_ID, playedWords, sceneCaptionSource, wordCues } from "@/lib/video/production/narration";
 import type { MediaRecord } from "@/lib/video/media/registry";
 import { compile } from "@/lib/video/render/compile";
 import { INSTAGRAM_PROFILE } from "@/lib/video/render/profile";
@@ -315,9 +315,9 @@ describe("where a scene's caption comes from", () => {
 });
 
 // A narrated scene (#348): its automatic captions are what its take says. Kept
-// as stored while their cues hold exactly the words played, in any timing a
-// person gave them; made again from the take only when the words differ, and
-// then with every word, wherever the clip was moved.
+// as stored while they hold a run of the words played and a person re-timed,
+// trimmed or split them, or only the caption clip moved; made again from the
+// take where it is now otherwise, showing the words said inside the clip.
 describe("an automatic caption in a narrated scene", () => {
   const TAKE = "take-1".padEnd(64, "0");
   const words = (text: string) => text.split(" ").map((w, i) => ({ text: w, startUs: i * 300_000, endUs: i * 300_000 + 250_000 }));
@@ -348,6 +348,15 @@ describe("an automatic caption in a narrated scene", () => {
     return result;
   };
   const cuesAt = (n: ReturnType<typeof narrated>) => compiled(n).plan.captions.map((c) => ({ start: c.startFrame, end: c.endFrame, text: c.text }));
+  const TWO = "First thing here. Then the second thing comes.";
+  /** The cues realization writes for a caption `frames` long with the take at its start, as `desiredClips` does. */
+  const realized = (says: string, frames = FRAMES) => wordCues(playedWords({ start: 0, source: { inUs: 0, outUs: 3_000_000 } }, words(says), 30), 0, frames)!;
+  /** A scene that says TWO, its caption as realization made it (or `cues`), its take moved to `voiceAt` by `by`. */
+  function two(cues = realized(TWO), voiceAt = 0, by = "user") {
+    const n = narrated({ lines: [["line-1", TWO, []]], says: TWO, params: { preset: "sentence", position: "lower", cues } });
+    Object.assign(n.p.timeline.tracks[1].clips[0], { start: voiceAt, provenance: { by, changeSetId: "cs-move" } });
+    return n;
+  }
 
   it("keeps a person's re-timing of the words the take says, in preview and render", () => {
     // The take says "script" at frame 36; the person shows it from frame 20.
@@ -355,9 +364,38 @@ describe("an automatic caption in a narrated scene", () => {
       { start: 0, end: 20, text: "The line as the" },
       { start: 20, end: FRAMES, text: "script says it now." },
     ];
-    const n = narrated({ params: { preset: "sentence", position: "lower", cues: stored } });
-    expect(cuesAt(n)).toEqual(stored.map((c) => ({ start: c.start, end: c.end, text: c.text })));
-    expect(compiled(n).plan.graphics[0].capability.params).toMatchObject({ cues: stored });
+    for (const voiceAt of [0, 6]) {
+      const n = narrated({ params: { preset: "sentence", position: "lower", cues: stored } });
+      Object.assign(n.p.timeline.tracks[1].clips[0], { start: voiceAt, provenance: { by: "user", changeSetId: "cs-move" } });
+      expect(cuesAt(n)).toEqual(stored.map((c) => ({ start: c.start, end: c.end, text: c.text })));
+      expect(compiled(n).plan.graphics[0].capability.params).toMatchObject({ cues: stored });
+    }
+  });
+
+  it("follows the take a person moved: each phrase from the frame it is said now", () => {
+    // Before the fix the captions stayed where the take had been.
+    const at0 = realized(TWO);
+    expect(at0.map((c) => c.start)).toEqual([0, 27]);
+    expect(cuesAt(two(at0, 6))).toEqual([{ start: 0, end: 33, text: "First thing here." }, { start: 33, end: FRAMES, text: "Then the second thing comes." }]);
+    // Moved by automatic production with its scene, or not at all, the caption is as stored.
+    expect(cuesAt(two(at0, 0, "system"))).toEqual(at0);
+  });
+
+  it("carries its words with it when only the caption clip is moved, dropping and repeating none", () => {
+    const n = two(realized(TWO), 0, "system");
+    clipOf(n.p).start = 6;
+    expect(cuesAt(n)).toEqual(realized(TWO).map((c) => ({ start: c.start + 6, end: c.end + 6, text: c.text })));
+  });
+
+  it("shows only the words said inside a trimmed automatic clip, and none of a person's half of a split", () => {
+    // Before the fix every word went to the nearest automatic clip, crammed at its edge.
+    const trimmed = two([{ start: 0, end: 27, text: "First thing here." }], 0, "system");
+    clipOf(trimmed.p).duration = 27;
+    expect(cuesAt(trimmed).map((c) => c.text)).toEqual(["First thing here."]);
+    const split = narrated({ lines: [["line-1", TWO, []]], says: TWO, params: { preset: "sentence", position: "lower", cues: [{ start: 0, end: 27, text: "First thing here." }] }, second: "My own words for the rest.", secondStamp: "user" });
+    clipOf(split.p).duration = 27;
+    Object.assign(split.p.timeline.tracks[0].clips[1], { start: 27, duration: 63, capability: { ...clipOf(split.p).capability, params: { preset: "sentence", position: "lower", cues: [{ start: 0, end: 63, text: "My own words for the rest." }] } } });
+    expect(compiled(split).plan.captions.map((c) => [c.clipId, c.text])).toEqual([["scene-1-cap", "First thing here."], ["scene-1-cap-2", "My own words for the rest."]]);
   });
 
   it("is made again from the take, at the frames its words are said, when its words differ", () => {
@@ -366,27 +404,11 @@ describe("an automatic caption in a narrated scene", () => {
     expect(cuesAt(n)[0].start).toBe(0);
   });
 
-  it("drops no word when the caption clip is moved later than the take", () => {
-    for (const stored of [OLD_LINE, NEW_LINE]) {
-      const n = narrated({ stored, params: { preset: "sentence", position: "lower", cues: cuesOfText(stored, FRAMES - 6) } });
-      const clip = clipOf(n.p);
-      clip.start = 6;
-      clip.duration = FRAMES - 6;
-      expect(cuesAt(n).map((c) => c.text).join(" "), stored).toBe(NEW_LINE);
-    }
-  });
-
-  it("shows each word once across the scene's captions clips, the one whose window it is said in", () => {
+  it("is made again from the take, in each automatic clip's own window, when its words are not the take's", () => {
     const n = narrated({ params: { preset: "sentence", position: "lower", cues: cuesOfText(OLD_LINE, 45) }, second: SECOND_LINE });
     clipOf(n.p).duration = 45;
-    (n.p.timeline.tracks[0].clips[1] as GraphicsClip).duration = 45;
-    (n.p.timeline.tracks[0].clips[1] as GraphicsClip).start = 45;
-    (n.p.timeline.tracks[0].clips[1] as GraphicsClip).capability.params = { preset: "sentence", position: "lower", cues: cuesOfText(SECOND_LINE, 45) };
-    const text = cuesAt(n).map((c) => c.text).join(" ");
-    expect(text).toBe(NEW_LINE);
-    const first = compiled(n).plan.captions.filter((c) => c.clipId === "scene-1-cap").map((c) => c.text).join(" ");
-    expect(first.length).toBeGreaterThan(0);
-    expect(NEW_LINE.startsWith(first)).toBe(true);
+    Object.assign(n.p.timeline.tracks[0].clips[1], { start: 45, duration: 45, capability: { ...clipOf(n.p).capability, params: { preset: "sentence", position: "lower", cues: cuesOfText(SECOND_LINE, 45) } } });
+    expect(compiled(n).plan.captions.map((c) => [c.clipId, c.text])).toEqual([["scene-1-cap", "The line as the script"], ["scene-1-cap-2", "says it now."]]);
   });
 
   it("names a take it does not play, and why, without stopping the export", () => {
