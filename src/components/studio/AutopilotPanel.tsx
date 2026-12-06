@@ -7,8 +7,9 @@
  * control that fits: Stop while it works; Resume after a stop, failure,
  * restart, reached budget or a pass that left a decision; Continue after the
  * person undid or restored.
- * Opened, it shows the latest pass (what ran, what was reused and why), the
- * findings, and the Outline, where titles and captions are edited.
+ * Opened, it shows the latest pass (the findings that need a decision first,
+ * then what ran, what was reused and why), and the Outline, where titles and
+ * captions are edited.
  */
 import { useId, useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronRight, Loader2, Pause, Play, Sparkles } from "lucide-react";

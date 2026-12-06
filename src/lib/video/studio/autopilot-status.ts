@@ -170,7 +170,11 @@ function listed(names: string[]): string {
  * editorial review's about a chapter as a whole or a title on screen.
  */
 export function reportHeadline(report: NonNullable<AutopilotRunView["report"]>): string {
-  if (report.steps.length === 0) return `Pass ${report.pass}: no steps run`;
+  return `Pass ${report.pass}: ${passSummary(report)}`;
+}
+
+function passSummary(report: NonNullable<AutopilotRunView["report"]>): string {
+  if (report.steps.length === 0) return "no steps run";
   const count = (n: number) => `${n} ${n === 1 ? "step" : "steps"}`;
   const ran = report.steps.filter((s) => s.outcome === "ran").length;
   const failed = report.steps.filter((s) => s.outcome === "failed").length;
@@ -191,7 +195,37 @@ export function reportHeadline(report: NonNullable<AutopilotRunView["report"]>):
     ...(failed > 0 ? [`${count(failed)} failed`] : []),
     ...(asks.length > 0 ? [`${asks.join(" and ")} ${lines + others === 1 ? "needs" : "need"} your decision`] : []),
   ];
-  return `Pass ${report.pass}: ${parts.length > 0 ? parts.join(", ") : "nothing needed doing"}`;
+  return parts.length > 0 ? parts.join(", ") : "nothing needed doing";
+}
+
+/**
+ * The pass the run counted that has no report (#335): one the server stopped in
+ * the middle of, so the run reads as interrupted, or one whose report was never
+ * written. A pass adds to the run's count only as it ends, so the report shown
+ * is then an earlier pass's. Only the run view is read: the steps an unfinished
+ * pass recorded stay in the step ledger, which its route does not read. Null
+ * while a pass works, when the report is plainly the one before it.
+ */
+function unreportedPass(run: Pick<AutopilotRunView, "state" | "active" | "passes" | "report">): { pass: number; unfinished: boolean } | null {
+  if (run.active || run.state === "running") return null;
+  if (run.passes > (run.report?.pass ?? 0)) return { pass: run.passes, unfinished: false };
+  return run.state === "interrupted" ? { pass: run.passes + 1, unfinished: true } : null;
+}
+
+export interface ReportHeading {
+  /** The report's headline; an earlier pass's says so. */
+  headline: string;
+  /** Which pass is not listed and why, when the report shown is not the latest pass's. */
+  note: string | null;
+}
+
+/** The report's heading, which never presents an earlier pass's report as the latest (#335). */
+export function reportHeading(run: Pick<AutopilotRunView, "state" | "active" | "passes" | "report">): ReportHeading {
+  const missing = unreportedPass(run);
+  const note = missing && `Pass ${missing.pass} ${missing.unfinished ? "did not finish" : "left no report"}, so its steps are not listed here.`;
+  if (!run.report) return { headline: run.active || run.state === "running" ? "The first pass is starting." : "No pass has finished yet.", note };
+  if (!missing) return { headline: reportHeadline(run.report), note: null };
+  return { headline: `Pass ${run.report.pass}, ${missing.unfinished ? "the last to finish" : "the last reported"}: ${passSummary(run.report)}`, note };
 }
 
 /** The script lines the latest pass held from narration, by id: what the Outline marks (#345). */
