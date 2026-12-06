@@ -1,8 +1,9 @@
+import { isDeepStrictEqual } from "node:util";
 import type { AspectRatio, Carousel, Slide } from "@/types/carousel";
 import type { BrandColors, BrandConfig, BrandFonts, BrandNarration, BrandNarrationDirection } from "@/types/brand";
 import { LIMITS } from "@/lib/video/production/limits";
 import { ID_PATTERN } from "@/lib/video/production/primitives";
-import { checkNarrationDirection, isSafePronunciationKey, isSafePronunciationText, NARRATION_MODEL_PATTERN } from "@/lib/video/production/shape-narration";
+import { checkNarrationDirection, isSafePronunciationKey, isSafePronunciationText, NARRATION_MODEL_PATTERN, pronunciationSaidRefusal, pronunciationWordRefusal } from "@/lib/video/production/shape-narration";
 import { Issues } from "@/lib/video/production/primitives";
 import { NARRATION_ENGINES } from "@/types/production";
 
@@ -171,11 +172,17 @@ export const BRAND_PRONUNCIATIONS_MAX = LIMITS.count.pronunciations;
  * the other brand fields, a malformed one is refused with a reason rather
  * than dropped, because a voice that silently did not save would only show
  * as a wrong voice much later.
+ *
+ * The rules apply to narration the request changes. The Brands screen posts
+ * the whole stored brand back on every edit, so a narration equal to the
+ * `stored` one is no change: it is left as it is and not checked again, which
+ * keeps a brand that stored a word a stricter rule has since refused editable.
  */
-export function pickBrandNarration(body: unknown): { ok: true; narration?: BrandNarration | null } | { ok: false; error: string } {
+export function pickBrandNarration(body: unknown, stored?: BrandNarration): { ok: true; narration?: BrandNarration | null } | { ok: false; error: string } {
   const input = asRecord(body);
   if (!("narration" in input) || input.narration === undefined) return { ok: true };
   if (input.narration === null) return { ok: true, narration: null };
+  if (stored !== undefined && isDeepStrictEqual(input.narration, stored)) return { ok: true };
   const n = asRecord(input.narration);
   const keys = Object.keys(n);
   if (typeof input.narration !== "object" || Array.isArray(input.narration) || keys.some((k) => !["engine", "voiceId", "model", "pronunciations", "direction"].includes(k))) {
@@ -197,9 +204,8 @@ export function pickBrandNarration(body: unknown): { ok: true; narration?: Brand
     const entries = Object.entries(p as Record<string, unknown>);
     if (entries.length > BRAND_PRONUNCIATIONS_MAX) return { ok: false, error: `narration.pronunciations has at most ${BRAND_PRONUNCIATIONS_MAX} words` };
     for (const [word, said] of entries) {
-      if (!isSafePronunciationKey(word, LIMITS.text.short) || !isSafePronunciationText(said, LIMITS.text.pronunciation)) {
-        return { ok: false, error: `narration.pronunciations: each needs one word of at most ${LIMITS.text.short} characters, without spaces, and how it is said in at most ${LIMITS.text.pronunciation}, on one line, without control, zero-width or text-direction characters` };
-      }
+      if (!isSafePronunciationKey(word, LIMITS.text.short)) return { ok: false, error: `narration.pronunciations: ${pronunciationWordRefusal(word)}` };
+      if (!isSafePronunciationText(said, LIMITS.text.pronunciation)) return { ok: false, error: `narration.pronunciations: ${pronunciationSaidRefusal(word)}` };
     }
     if (entries.length > 0) narration.pronunciations = Object.fromEntries(entries) as Record<string, string>;
   }

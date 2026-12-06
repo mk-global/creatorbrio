@@ -22,7 +22,7 @@ export async function PUT(request: Request) {
     // default is held to the same rule as on /api/brands (#347): refused with a
     // reason, never silently dropped.
     const fields = pickBrandUpdate(body);
-    const narration = pickBrandNarration(body);
+    const narration = pickBrandNarration(body, (await getBrand()).narration);
     if (!narration.ok) return NextResponse.json({ error: narration.error }, { status: 400 });
     if (narration.narration !== undefined) fields.narration = narration.narration;
     const updated = await updateBrand(fields);

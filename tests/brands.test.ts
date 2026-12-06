@@ -431,6 +431,55 @@ describe("brand API", () => {
   });
 });
 
+describe("a brand's narration through the Brands screen's whole-brand save (#347)", () => {
+  // Stored under an earlier rule: a space, an invisible character, a lone surrogate, and punctuation at an end.
+  const stale: BrandNarration = {
+    engine: "elevenlabs",
+    voiceId: "voice-abc",
+    pronunciations: { "Apollo 13": "apollo thirteen", "Lov\u200bell": "LUV-ul", "lone\ud800": "x", "Dr.": "Doctor", Swigert: "SWY-gurt" },
+  };
+
+  it("accepts the whole brand posted back with the narration it already stores, however it was stored", async () => {
+    const north = await createBrand({ name: "Northwind Labs", narration: stale });
+    const put = (body: unknown) => putBrandRoute(json(`http://localhost:3000/api/brands/${north.id}`, "PUT", body), idParams(north.id));
+    const stored = async () => (await listBrands()).brands.find((b) => b.id === north.id)!;
+    // As the browser sends it: the stored brand, through JSON.
+    const whole = JSON.parse(JSON.stringify(await stored()));
+    const edited = await put({ ...whole, styleKeywords: ["bold"] });
+    expect(edited.status).toBe(200);
+    expect((await stored()).styleKeywords).toEqual(["bold"]);
+    expect((await stored()).narration).toEqual(stale);
+    // The same narration with its words in another order is still the same narration.
+    const reordered = { ...whole, narration: { ...whole.narration, pronunciations: Object.fromEntries(Object.entries(whole.narration.pronunciations).reverse()) } };
+    expect((await put({ ...reordered, name: "Northwind" })).status).toBe(200);
+    expect((await stored()).narration).toEqual(stale);
+  });
+
+  it("holds narration the request changes to the rule, and names each word it refuses", async () => {
+    const north = await createBrand({ name: "Northwind Labs", narration: stale });
+    const put = (body: unknown) => putBrandRoute(json(`http://localhost:3000/api/brands/${north.id}`, "PUT", body), idParams(north.id));
+    const stored = async () => (await listBrands()).brands.find((b) => b.id === north.id)!;
+    const refusing = async (narration: unknown) => {
+      const res = await put({ narration });
+      expect(res.status).toBe(400);
+      return ((await res.json()) as { error: string }).error;
+    };
+    // Any change at all, even to the voice, makes the whole narration the request's own, held to the rule.
+    expect(await refusing({ ...stale, voiceId: "voice-xyz" })).toContain('the word "Apollo 13" must be one word');
+    for (const [word, shown] of [["Apollo 13", '"Apollo 13"'], ["Lov\u200bell", '"Lov\\u200bell"'], ["lone\ud800", '"lone\\ud800"'], ["Dr.", '"Dr."']]) {
+      const error = await refusing({ engine: "elevenlabs", voiceId: "voice-abc", pronunciations: { [word]: "x" } });
+      expect(error, word).toBe(`narration.pronunciations: the word ${shown} must be one word of at most 100 characters, without spaces, control, zero-width or text-direction characters, and without punctuation at either end (a word is matched without the punctuation around it, so write "Dr" for "Dr.")`);
+    }
+    // A refused respelling names its word.
+    expect(await refusing({ engine: "elevenlabs", voiceId: "voice-abc", pronunciations: { Lovell: "line\nbreak" } })).toMatch(/^narration\.pronunciations: the pronunciation of "Lovell" must be at most \d+ characters on one line, without control, zero-width or text-direction characters$/);
+    expect((await stored()).narration).toEqual(stale);
+    // Correcting the words is how a person fixes it.
+    const fixed: BrandNarration = { engine: "elevenlabs", voiceId: "voice-abc", pronunciations: { Apollo: "apollo", Dr: "Doctor", Swigert: "SWY-gurt" } };
+    expect((await put({ narration: fixed })).status).toBe(200);
+    expect((await stored()).narration).toEqual(fixed);
+  });
+});
+
 describe("carousel ownership through the API", () => {
   it("creates a carousel in a named brand and refuses an unknown one", async () => {
     const north = await createBrand({ name: "Northwind Labs" });

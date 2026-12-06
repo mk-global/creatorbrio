@@ -939,6 +939,27 @@ describe("narration configuration", () => {
     expect(resolveVoice({ voice: voice("local") }, undefined, onlyLocal).engine).toBe("local");
   });
 
+  it("refuses a pronunciation word with punctuation at either end, which could never match, naming it, in a brand and in a production", () => {
+    for (const word of ["Dr.", "U.S.", "&", "'tis", "(Lovell)", "Lovell,", "...", "\u201cLovell\u201d", "#1", "Lovell!", "\u00bfQu\u00e9?"]) {
+      expect(isSafePronunciationKey(word, 100), word).toBe(false);
+      const issues = new Issues();
+      checkNarrationDirectionEntry(issues, { rate: 1, pronunciations: { [word]: "x" } }, "voice.defaultDirection");
+      expect(issues.list, word).toHaveLength(1);
+      expect(issues.list[0].message, word).toContain(JSON.stringify(word));
+      expect(issues.list[0].message, word).toContain("punctuation at either end");
+      const brand = pickBrandNarration({ narration: { engine: "elevenlabs", voiceId: "voice-abc", pronunciations: { [word]: "x" } } });
+      expect(brand, word).toMatchObject({ ok: false, error: expect.stringContaining(`narration.pronunciations: the word ${JSON.stringify(word)} must be one word`) });
+    }
+    // Punctuation inside a word is part of it, and so is a symbol: each key that is accepted matches itself in a script, whatever the text around it.
+    for (const key of ["Dr", "U.S", "US", "Lovell's", "AT&T", "rock'n'roll", "C++", "$", "o'clock", "3D", "R&D", "e-mail"]) {
+      expect(isSafePronunciationKey(key, 100), key).toBe(true);
+      expect(spokenText(`say ${key} now`, { [key]: "X" }).text, key).toBe("say X now");
+    }
+    // A script's word keeps the punctuation around it, so the key without it is the one that matches.
+    expect(spokenText("Dr. Lovell and the U.S. team", { Dr: "Doctor", "U.S": "you ess" }).text).toBe("Doctor. Lovell and the you ess. team");
+    expect(spokenText("Dr. Lovell and the U.S. team", { "Dr.": "Doctor", "U.S.": "you ess" }).text).toBe("Dr. Lovell and the U.S. team");
+  });
+
   it("refuses a pronunciation word that can never match, in a brand and in a production", () => {
     for (const word of ["Apollo 13", "New York", "Apollo\u00a013", "Apollo\u3000 13", " Lovell"]) {
       expect(isSafePronunciationKey(word, 100), JSON.stringify(word)).toBe(false);

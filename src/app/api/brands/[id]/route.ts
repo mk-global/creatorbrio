@@ -31,7 +31,7 @@ export async function PUT(
     // The settings form posts the whole stored object back, id and timestamps
     // included. Only the configurable fields are carried across.
     const fields = pickBrandUpdate(body);
-    const narration = pickBrandNarration(body);
+    const narration = pickBrandNarration(body, (await getBrandById(id))?.narration);
     if (!narration.ok) return NextResponse.json({ error: narration.error }, { status: 400 });
     if (narration.narration !== undefined) fields.narration = narration.narration;
     // A brand without a name is left out of the design agent's prompt entirely.
