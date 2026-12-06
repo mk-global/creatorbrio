@@ -9,7 +9,8 @@
  * person undid or restored.
  * Opened, it shows the latest pass (the findings that need a decision first,
  * then what ran, what was reused and why), and the Outline, where titles and
- * captions are edited.
+ * captions are edited. While more of it lies below what the panel shows, a
+ * fade at its foot says so, since macOS hides the scroll bar (#335).
  */
 import { useId, useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronRight, Loader2, Pause, Play, Sparkles } from "lucide-react";
@@ -22,6 +23,7 @@ import { AutopilotReport } from "./AutopilotReport";
 import { NarrationBudgetForm, narrationSummary } from "./NarrationBudgetForm";
 import { OutlinePanel } from "./OutlinePanel";
 import { useAutopilotRun } from "./useAutopilotRun";
+import { useMoreBelow } from "./useMoreBelow";
 import { useWorkspace } from "./workspace";
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
@@ -35,6 +37,7 @@ export function AutopilotPanel() {
   const [message, setMessage] = useState<{ text: string; of: string } | null>(null);
   const [cap, setCap] = useState("");
   const id = useId();
+  const { attach, onScroll, more } = useMoreBelow();
 
   if (state.status === "none" || state.status === "loading") return null;
   if (state.status === "error") {
@@ -107,35 +110,46 @@ export function AutopilotPanel() {
         {shown}
       </p>
       {open && (
-        <div id={`${id}-details`} className="grid max-h-72 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-4 overflow-y-auto border-t border-border px-4 py-3">
-          <div className="min-w-0">
-            <AutopilotReport run={run} />
-            <form
-              className="mt-3 flex flex-wrap items-center gap-2"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void raise();
-              }}
-            >
-              <label htmlFor={`${id}-cap`} className="text-xs text-muted-foreground">
-                Budget (USD)
-              </label>
-              <input
-                id={`${id}-cap`}
-                inputMode="decimal"
-                value={cap}
-                onChange={(e) => setCap(e.target.value)}
-                placeholder={run.budget.capUsd.toFixed(2)}
-                disabled={!controlsEnabled}
-                className="h-8 w-20 rounded-md border border-border bg-surface px-2 text-xs tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              />
-              <Button type="submit" variant="outline" size="sm" disabled={busy || !controlsEnabled || cap.trim() === ""}>
-                Set budget
-              </Button>
-            </form>
-            <NarrationBudgetForm budget={run.budget} busy={busy} enabled={controlsEnabled} set={setNarrationBudget} say={say} />
+        // Scroll padding keeps a field that takes focus above the fade.
+        <div id={`${id}-details`} ref={attach} onScroll={onScroll} className="max-h-72 scroll-pb-8 overflow-y-auto border-t border-border">
+          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-4 px-4 py-3">
+            <div className="min-w-0">
+              <AutopilotReport run={run} />
+              <form
+                className="mt-3 flex flex-wrap items-center gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void raise();
+                }}
+              >
+                <label htmlFor={`${id}-cap`} className="text-xs text-muted-foreground">
+                  Budget (USD)
+                </label>
+                <input
+                  id={`${id}-cap`}
+                  inputMode="decimal"
+                  value={cap}
+                  onChange={(e) => setCap(e.target.value)}
+                  placeholder={run.budget.capUsd.toFixed(2)}
+                  disabled={!controlsEnabled}
+                  className="h-8 w-20 rounded-md border border-border bg-surface px-2 text-xs tabular-nums focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                />
+                <Button type="submit" variant="outline" size="sm" disabled={busy || !controlsEnabled || cap.trim() === ""}>
+                  Set budget
+                </Button>
+              </form>
+              <NarrationBudgetForm budget={run.budget} busy={busy} enabled={controlsEnabled} set={setNarrationBudget} say={say} />
+            </div>
+            <OutlinePanel held={heldLineIds(run.report)} />
           </div>
-          <OutlinePanel held={heldLineIds(run.report)} />
+          {/* Decorative, so hidden from assistive technology, which reads the content itself. Pinned to the box's foot inside it, clear of a scroll bar, taking no space. */}
+          <div
+            aria-hidden
+            className={cn(
+              "pointer-events-none sticky bottom-0 -mt-8 h-8 bg-linear-to-t from-surface to-transparent transition-opacity duration-150 motion-reduce:transition-none",
+              more ? "opacity-100" : "opacity-0"
+            )}
+          />
         </div>
       )}
     </section>

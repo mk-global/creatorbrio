@@ -325,9 +325,19 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
       return { text: item.textContent, scrolled: details.scrollTop, inPanel: r.top >= box.top && r.bottom <= box.bottom, inWindow: r.top >= 0 && r.bottom <= window.innerHeight, aboveSteps: r.bottom <= step.top };
     }, message);
     expect(seen).toEqual({ text: `Scene 2: ${message}`, scrolled: 0, inPanel: true, inWindow: true, aboveSteps: true });
+
+    // The steps run past the panel's foot, and macOS hides the scroll bar: a fade says there is more, until the end is reached.
+    const details = (await decisions.evaluateHandle((list) => list.closest('[id$="-details"]')!)) as ElementHandle<HTMLElement>;
+    const cue = () => details.evaluate((box) => ({ overflows: box.scrollHeight > box.clientHeight, hidden: box.lastElementChild!.getAttribute("aria-hidden"), opacity: getComputedStyle(box.lastElementChild!).opacity }));
+    await until("the fade while there is more below", async () => (await cue()).opacity === "1");
+    expect(await cue()).toEqual({ overflows: true, hidden: "true", opacity: "1" });
     // STUDIO_E2E_ARTIFACTS names a folder to keep the panel's picture in, for a person to look at.
     const keep = process.env.STUDIO_E2E_ARTIFACTS;
     if (keep) await page.screenshot({ path: path.join(keep, "autopilot-decision.png") as `${string}.png` });
+    await details.evaluate((box) => box.scrollTo({ top: box.scrollHeight }));
+    await until("the fade to go at the end", async () => (await cue()).opacity === "0");
+    await details.evaluate((box) => box.scrollTo({ top: 0 }));
+    await until("the fade to come back", async () => (await cue()).opacity === "1");
   });
 
   it("shows no automatic panel on a production made by hand", { timeout: 120_000 }, async () => {
