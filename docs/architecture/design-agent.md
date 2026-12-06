@@ -85,7 +85,8 @@ The check runs at three points, so a run cannot slip past it by starting before 
 
 `GET /api/status` reports `designAgent.legacyRefusedForProviderCredentials`, a boolean and nothing more: no setting name, file name or value.
 Home and Settings show the explanation and the two ways out.
-The acceptance harness's Design-Agent-only arm, which starts the legacy agent outside the server, applies the same check (`eval/acceptance/baseline.ts`).
+The acceptance harness's servers run this route, so they refuse likewise, and its Design-Agent-only arm, which starts the legacy agent outside the server, applies the same check (`eval/acceptance/baseline.ts`).
+The qualification harness's legacy controls run against a stand-in model in a synthetic home and are not subject to it.
 
 The contained profile is shown to deny reading those files, not only to omit the keys from its environment: its sandbox denies reading the application's root, which holds every environment file of every mode, and re-allows none of it; the `Read` tool is refused the same folder by name.
 `tests/design-agent-profile.test.ts` and `tests/chat-route-contained.test.ts` pin the settings the route generates.
@@ -94,6 +95,7 @@ The same file runs a structured call (the Visual Director's, research's and auto
 The structured calls have no shell, are given only `Read` scoped to a folder made for the call under the system's temporary folder, or only web search, and never receive a provider key in their environment.
 Those tests skip, naming the reason in their title, where Claude Code or its sandbox runtime (macOS's `sandbox-exec`; bubblewrap and socat on Linux) is not available, as on CI.
 They were run on macOS with Claude Code 2.1.337, where the check also found a link to a file outside the denied folders unreadable.
+There, removing either layer alone, the sandbox's `denyRead` entry for the root or the `Read` deny rule for it, still left the shell denied, because Claude Code merges the `Read` deny rules into the sandbox's read denials, and the real-sandbox check failed only with both removed; the profile keeps both.
 Linux was not run for this check.
 
 ### Contained
