@@ -2,7 +2,7 @@
 
 How CreatorBrio turns a script section into narration (#347, under #274; architecture section 9, FD-P).
 The code is `src/lib/video/narration/`.
-Automatic production narrates each scene, places, captions, meters and checks the takes (#348, [video-autopilot.md](video-autopilot.md#narration)); the local engine is #349.
+Automatic production narrates each scene, places, captions, meters and checks the takes (#348, [video-autopilot.md](video-autopilot.md#narration)); the [local engine](#the-local-engine) is #349.
 
 ## The engine contract
 
@@ -13,8 +13,17 @@ Every engine implements one interface (`NarrationEngine` in `types.ts`):
 - `narrate(request)` narrates one section: its text exactly as the script holds it, the voice, the model, the direction (rate, energy, pronunciations and the rest), the production's usage intent and the neighbouring sections' text for continuity.
   It returns 16-bit PCM WAV, one timing per word of the section's text (split on whitespace), and the take's provenance: engine, model, voice, plan, provider request id, characters charged, and any direction the engine could not apply.
   Every engine sends the text, the pronunciations and the neighbouring text in Unicode NFC (`normalizedText`), and its timings name the words of the text in that form, so a provider that normalizes what it is given still returns timings for exactly what was sent (#348).
-- Each engine has an adapter version (`ELEVENLABS_ADAPTER_VERSION`, collected in `NARRATION_ENGINE_VERSIONS`), raised whenever the same request would be sent or read differently; automatic production names it in every take's fingerprint, so takes an earlier adapter made are narrated again.
-- `deliverySent(engine, direction)` in `config.ts` is what an engine is sent of a direction (#348): for ElevenLabs the `speed` and `stability` its adapter makes (`elevenLabsDelivery`) and the pronunciations, and for any other engine the whole direction.
+- Each engine has an adapter version (`ELEVENLABS_ADAPTER_VERSION` and `LOCAL_ADAPTER_VERSION`, collected in `NARRATION_ENGINE_VERSIONS`), raised whenever the same request would be sent or read differently; automatic production names it in every take's fingerprint, so takes an earlier adapter made are narrated again.
+- Each engine declares its `capabilities` (#349; `NarrationCapabilities` in `types.ts`, collected by engine name in `NARRATION_CAPABILITIES`, so they are known before an engine is built): the speeds it accepts, whether it applies a direction's energy, pitch shift, pauses and emphasis, where its word timings come from (`engine`, `alignment` or a stand-in's `synthetic`), and whether CreatorBrio can list its voices (no engine can yet, so a voice is named by its id).
+  A take's `notApplied` names exactly the direction its engine's capabilities leave out.
+
+  | Engine | Speed | Energy | Pitch shift, pauses, emphasis | Word timings |
+  |---|---|---|---|---|
+  | ElevenLabs | 0.7 to 1.2 | applied, as stability | not applied | ElevenLabs' own |
+  | Local | 0.25 to 4 | not applied | not applied | whisper.cpp aligned to the text |
+  | Stand-in (tests) | 0.1 to 10 | not applied | not applied | made up |
+
+- `deliverySent(engine, direction)` in `config.ts` is what an engine is sent of a direction (#348): for ElevenLabs the `speed` and `stability` its adapter makes (`elevenLabsDelivery`) and the pronunciations, and for any other engine what its capabilities say it applies (`deliveryApplied`), which for the local engine is the rate within its speeds and the pronunciations (#349).
   Automatic production names a take by it, so direction an engine is never sent buys no new take.
 
 Engines run only in the server.
@@ -22,10 +31,10 @@ A failure is a `NarrationError` with one of the architecture's classes (section 
 
 | Class | Meaning | Examples |
 |---|---|---|
-| `user-correctable` | a person can fix it | no voice chosen, a free plan for a commercial production, out of credits or at the daily limit, unknown voice or model, text too long, too short or empty |
-| `transient` | may pass on its own; the engine retries a narration only when it never reached the provider (see [ElevenLabs](#elevenlabs)) | rate limit, provider unavailable, unreachable, no answer in time, a connection that breaks or stalls while an answer downloads |
-| `configuration` | the installation is set up wrongly | no key, a key that cannot be sent in a header, key refused, engine not set up |
-| `permanent` | retrying will not help | refused request, audio that is not 16-bit PCM WAV or is cut short, timings that do not match the text or the audio |
+| `user-correctable` | a person can fix it | no voice chosen, a free plan for a commercial production, out of credits or at the daily limit, unknown voice or model, text too long, too short or empty, a local server refusing the voice or model |
+| `transient` | may pass on its own; the engine retries a narration only when it never reached the provider (see [ElevenLabs](#elevenlabs)); the local engine never retries | rate limit, provider unavailable, unreachable, no answer in time, a connection that breaks or stalls while an answer downloads, a local server that is not running or fails |
+| `configuration` | the installation is set up wrongly | no key, a key that cannot be sent in a header, key refused, engine not set up, a local address that is not loopback or answers with a redirect, whisper.cpp, its model or FFmpeg missing for the local engine |
+| `permanent` | retrying will not help | refused request, audio that is not 16-bit PCM WAV or is cut short, timings that do not match the text or the audio, a local take whisper.cpp heard too little of to time |
 | `cancelled` | the narration was stopped | never retried, never reported as a failure |
 
 Two more facts travel with a failure (#348).
@@ -65,17 +74,20 @@ Narration is configured at three levels, and resolved in this order (`config.ts`
    Before a production's first take, automatic production fixes its voice into it with the engine and the model named (`DEFAULT_NARRATION_MODELS` when it names none), so no later change to the brand or to an engine's default model changes its takes (#348).
 2. **The brand's narration default** (`narration` on the brand: engine, voice, model, pronunciations and a default delivery of rate, energy and pitch shift; `/api/brands`), for a production with no voice of its own.
    The delivery is held to the production's own direction rule, so a brand default always becomes a valid voice; pauses and emphasis name words of one line, so a brand never sets them.
-3. **The installation**, which says which engines are set up: ElevenLabs when its key is set, the local engine when its loopback address is.
+3. **The installation**, which says which engines are set up: ElevenLabs when its key is set, the local engine when its loopback address is valid and whisper.cpp, its model and FFmpeg are here to time its words (#349).
    A voice set before narration existed names no engine, and gets the installation's: ElevenLabs first, then the local engine.
+   `narrationInstallation`, which `GET /api/status` reports and the default engine is chosen from, and `engineFor`, which builds an engine, ask the same question, so they always agree: the local engine is built exactly when it is reported as set up.
 
 A production with no voice and a brand with no default is refused as user-correctable, naming the brand's narration settings (the brands API; the Brands screen has no narration control yet) and the production's own voice as the places to set one.
 A voice that names an engine the installation has not set up is a configuration failure, never a switch to another engine.
 `GET /api/status` reports `narration.engines`, whether each engine is set up, and never the key, the address or anything derived from them.
+When the local engine is not set up, `narration.engines.local.reason` says what is missing in CreatorBrio's words (the address not set or not loopback, whisper.cpp, its model or FFmpeg), naming settings and tools, never the address or a path.
 
 | Setting (`.env.local`) | Meaning |
 |---|---|
 | `ELEVENLABS_API_KEY` | Your ElevenLabs API key. Read only by the server, held in a private field of the engine, sent only in the `xi-api-key` header to `api.elevenlabs.io`, never logged, stored or returned by a route, and never in any model's environment (see below for what that does not cover). A key with characters that cannot be sent in a header is refused as `key_invalid`. A key with its own credit quota is recommended as a second spending limit. |
-| `CREATORBRIO_LOCAL_NARRATION_URL` | Reserved for the local engine (#349), which arrives in a later change: an `http` URL on this computer (`127.0.0.1`, `localhost` or `[::1]`), without credentials; any other address leaves the engine not set up. Setting it does nothing yet: a voice that names the local engine is refused as `engine_unavailable`. |
+| `CREATORBRIO_LOCAL_NARRATION_URL` | The address of the [local engine](#the-local-engine)'s speech server (#349): an `http` URL on this computer (a `127.0.0.0/8` address, `[::1]` or `localhost`, and its port), without a user name, password, query or fragment, such as `http://127.0.0.1:8880` or `http://localhost:8880/v1`. Any other address leaves the engine not set up, with the reason in the status. |
+| `CREATORBRIO_WHISPER_MODEL` | The absolute path of a whisper.cpp ggml model file. The local engine needs it to time its words, and automatic production's narration check uses it for every engine ([video-autopilot.md](video-autopilot.md#narration)). `whisper-cli` is found as FFmpeg is, or at `CREATORBRIO_WHISPER_CLI`. |
 
 ### No provider key is in any model's environment
 
@@ -83,6 +95,7 @@ Every Claude CLI the server starts gets an environment without the provider keys
 That covers every structured call (research, verification, the script, editorial review, the Visual Director), whatever environment its caller passes, and the legacy Design Agent, which has a shell tool and otherwise inherits the server's whole environment.
 The contained Design Agent's environment is an allow-list that never held them.
 whisper.cpp, FFmpeg and ffprobe run with the server's environment less the same keys (`runTool` in `src/lib/video/media/tools.ts`, #348), since no tool needs one.
+The local engine is sent no key of any kind (#349).
 A new provider's key is added to that one list.
 
 Removing a key from an environment is not enough on its own, because the default legacy Design Agent runs under local trust, with unrestricted `Bash` and `Read` in the checkout ([design-agent.md](design-agent.md#legacy)), so an agent steered by a page or reference it reads could read local files, including `.env.local`, where the keys live.
@@ -162,10 +175,61 @@ Check these again before relying on them: they are ElevenLabs' to change.
 
 Sources: [text to speech with timestamps](https://elevenlabs.io/docs/api-reference/text-to-speech/convert-with-timestamps), [user subscription](https://elevenlabs.io/docs/api-reference/user/subscription/get), [errors](https://elevenlabs.io/docs/eleven-api/resources/errors.md), [models](https://elevenlabs.io/docs/models), [request stitching](https://elevenlabs.io/docs/eleven-api/guides/how-to/text-to-speech/request-stitching), [terms](https://elevenlabs.io/terms-of-use), [privacy policy](https://elevenlabs.io/privacy-policy), [pricing](https://elevenlabs.io/pricing), [publishing generated content](https://elevenlabs.io/docs/help-center/legal/can-i-publish-the-content-i-generate-on-the-platform), [zero retention](https://elevenlabs.io/docs/eleven-api/resources/zero-retention-mode).
 
+## The local engine
+
+The local engine (`local.ts`, #349) narrates with a speech server the person installs and runs on this computer as a separate process.
+CreatorBrio bundles no engine, model or voice, and never starts one.
+
+- **Contract.** The OpenAI-compatible speech route, as Kokoro-FastAPI and similar servers offer it: one `POST <address>/v1/audio/speech` per section (`<address>/audio/speech` when the address already ends in `/v1`), with exactly `{"model", "input", "voice", "response_format": "wav", "speed"}`, answered with the audio.
+  `input` is the section's text with respellings applied, in NFC; `speed` is the direction's rate within 0.25 to 4; `model` is the voice's, else `kokoro` (`LOCAL_DEFAULT_MODEL`, which automatic production fixes into the voice); `voice` is the voice id, such as Kokoro's `af_heart`.
+  The contract carries no neighbouring text, energy, pitch shift, pauses or emphasis, so none is sent, and the take's provenance names any the direction asked for.
+- **Only loopback.** The address must be `http` to a `127.0.0.0/8` address, `[::1]` or `localhost`, without credentials, query or fragment; `0.0.0.0`, `[::]`, an IPv4-mapped address (`[::ffff:127.0.0.1]`) and every other host are refused.
+  It is checked when the installation is read and again before every request, where `localhost` must resolve only to loopback addresses, and the request is sent to the address just checked, never to a name resolved again; an address that refuses the connection is passed over for the next one `localhost` resolves to.
+  A redirect is refused as `redirect_refused` (configuration), never followed, wherever it points.
+  TLS adds nothing to traffic that never leaves the computer, so `https` is refused rather than tied to a local certificate.
+- **Bounds.** A section of more than 4,096 characters sent (`LOCAL_MAX_INPUT_CHARS`, the OpenAI contract's input limit) is refused as `text_too_long` (user-correctable) before anything is sent.
+  The answer is read as it arrives, at most 64 MiB (`LOCAL_LIMITS`), or it is `answer_too_large` (permanent); a refusal's body is never read, and the refusal is classified by its status alone: 400 and 422 user-correctable (the voice or model), 413 user-correctable (text too long), 401 and 403 configuration (CreatorBrio sends no key), 404 and 405 configuration (no speech route at the address), 429 and 503 transient (busy), other 5xx transient, anything else permanent.
+  A request has five minutes, then fails as `timed_out` (transient); a stop ends it at once as `cancelled`.
+- **No retries.** A local engine charges nothing (`provenance.characters` is 0, so automatic production's narration cap is reserved and settled to nothing), so it never retries by itself: one request per narration, and a transient failure is tried again when the person presses Resume.
+- **Audio.** The answer must be 16-bit PCM WAV (`readWav`); anything else is refused as `unexpected_audio`.
+  It is kept as plain WAV (`canonicalWav`): a streamed answer's unknown lengths, and any metadata chunk the server adds, are written out of it, so the same audio is always the same take.
+- **Word timings by alignment.** The server returns none, so the engine runs whisper.cpp on the take word by word (`whisper-cli -ml 1 -sow`, after FFmpeg resamples it to 16 kHz mono, through the narration check's runner in `whisper.ts`) and aligns what it heard to the text sent (`alignment.ts`).
+  The alignment is a minimum-cost edit alignment over words compared by their letters and digits (case, punctuation and apostrophes ignored, a script word by its written and its respelled form, the closer counting).
+  A script word may pair with up to three heard words and up to three script words with one heard word, only when their letters all but match (a compound or respelling heard in parts, words run together); a numeral pairs with the number words it is heard as, and number words with a numeral.
+  A script word whisper did not hear is timed in the gap before the next word heard, by its length and at the pace of what was heard, sharing its neighbours' time only when there is no gap; a heard word the script does not have, and an annotation such as `[BLANK_AUDIO]`, is passed over.
+  whisper.cpp's times are held to the take: in order, never overlapping and never past its end.
+  The result names exactly the words of the section's text, in order, and is then held to the same timing rules as an engine's own timings ([above](#pronunciations-and-word-timings)).
+  A take of which fewer than half of the spoken words pair closely is refused as `alignment_unreliable` (permanent): the server may not have said the text, and timings are never guessed for it.
+  whisper.cpp's output is bounded (2 MiB, 20,000 words, 64 characters a word) and read as data.
+- **Limits of the alignment.** whisper.cpp's word times are approximate, typically to a tenth or two of a second, so captions can lead or lag a word slightly; a word it missed is placed by length, not by sound; numerals are paired by position, not by value; a long section can drift, which is why sections are narrated one at a time.
+  The narration check still transcribes every placed take again and reports a take whose words differ from its scene's ([video-autopilot.md](video-autopilot.md#narration)).
+- **Not available.** Without whisper.cpp, its model or FFmpeg the local engine is not set up, and the status, a voice that names it and the engine itself say which is missing (`alignment_unavailable`, configuration); nothing is sent to the server for a take that could not be timed.
+
+### Setting up a local engine
+
+An example with Kokoro-FastAPI (Kokoro-82M), installed and run by you:
+
+1. Run the server on this computer only, for example with Docker: `docker run -p 127.0.0.1:8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:<release tag>` (or `kokoro-fastapi-gpu` with `--gpus all`); pin a release tag rather than `latest`.
+   Publishing the port on `127.0.0.1` keeps it off your network.
+2. Install whisper.cpp (`brew install whisper-cpp` on macOS) and download a ggml model, such as `ggml-base.en.bin`.
+3. In `.env.local`: `CREATORBRIO_LOCAL_NARRATION_URL=http://127.0.0.1:8880`, `CREATORBRIO_WHISPER_MODEL=/absolute/path/to/ggml-base.en.bin`, and FFmpeg on the path (or `CREATORBRIO_FFMPEG`); then restart CreatorBrio.
+4. Give the brand a narration voice with `"engine": "local"` and one of the server's voices, such as `af_heart` (`GET http://127.0.0.1:8880/v1/audio/voices` lists them); `"model"` only when the server needs another name than `kokoro`.
+
+`GET /api/status` then reports `narration.engines.local.configured` true, or what is still missing.
+
+**Licences.** Nothing below is bundled with CreatorBrio, and each runs as its own program:
+
+- Kokoro-FastAPI's code is Apache 2.0, and the Kokoro-82M weights are Apache 2.0; another server or model has its own terms, which you accept when you install it.
+- espeak-ng, which Kokoro-FastAPI can use for words its own phonemizer does not know, is GPL-3.0-or-later; it runs inside your speech server's process, a separate program that CreatorBrio only sends HTTP requests to, and CreatorBrio neither includes nor links it.
+- whisper.cpp is MIT, and OpenAI's Whisper weights that its ggml models are converted from are MIT.
+
+Publishing-quality qualification of local voices is G4 (#100), and is not claimed here.
+
 ## The stand-in engine
 
 `StandInNarrationEngine` (`stand-in.ts`) gives the same quiet tone and the same timings for the same request, each word as long as its letters at the direction's rate, with no network and no cost.
 Tests use it; it is never offered to a person as a voice.
+It applies a rate to its timings and nothing else of a direction, and names the rest as not applied.
 
 ## Verification
 
@@ -173,4 +237,6 @@ Tests use it; it is never offered to a person as a voice.
 It also scans `src/` for settings named like a secret and fails when one is neither on the provider secret list nor explained as not being a provider's key.
 `tests/legacy-provider-credentials.test.ts` confirms, through the real chat route, that a legacy run is refused while either key is configured and that its CLI is sent the stop when one appears (a stand-in CLI that ends on SIGTERM, and one that ignores it and is ended by the kill after the grace period), and `tests/chat-route-stream.test.ts` that no legacy Design Agent starts with either key.
 `tests/real-claude-credential-files.test.ts` runs the real Claude Code with a stand-in model to show that the contained Design Agent's shell and the structured calls' `Read` tool are refused a synthetic environment file.
-A real ElevenLabs narration needs the person's key, voice and narration budget, and is recorded on #274.
+`tests/narration-local.test.ts` covers the local engine (#349) against a stand-in speech server on `127.0.0.1` and stand-in transcribers: the exact request, words that equal the section's text through realistic recognition errors (a missed word, words run together, other casing and punctuation, numerals heard as words), the alignment on its own, refused addresses (public, private, unspecified and IPv6 addresses, credentials, `localhost` resolving elsewhere, redirects), bounds on size and time, no retries, stops, missing whisper.cpp, model or FFmpeg, the whisper.cpp runner's arguments and environment through stand-in tools, the agreement of the status, the default engine and `engineFor`, the engines' capabilities, and ElevenLabs fingerprints computed before #349 that must not change.
+`tests/autopilot-narration.test.ts` narrates a production with the local engine through the real pass and shows a second pass reuses every take without recording any again.
+A real ElevenLabs narration needs the person's key, voice and narration budget, and is recorded on #274; a real local narration of a multi-chapter script needs a speech server and a whisper.cpp model installed by the operator, and is to be recorded on #274 (#349's acceptance).
