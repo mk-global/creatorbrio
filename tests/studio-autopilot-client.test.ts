@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { STUDIO_HEADER, StudioApi } from "@/lib/video/studio/api";
 
-const RUN = { state: "idle", reason: null, active: false, passes: 1, budget: { capUsd: 2, spentUsd: 0.04, uncertainUsd: 0, narrationCharacters: 0, otherPaidUsd: 0, estimate: true }, report: null };
+const RUN = { state: "idle", reason: null, active: false, passes: 1, budget: { capUsd: 2, spentUsd: 0.04, uncertainUsd: 0, narrationCharacters: 0, narrationUncertainCharacters: 0, otherPaidUsd: 0, estimate: true }, report: null };
 
 function recording(answer: unknown) {
   const sent: { method: string; url: string; body: unknown; header: string | null }[] = [];

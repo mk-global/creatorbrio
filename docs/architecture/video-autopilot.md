@@ -433,8 +433,9 @@ A scene is a script section, so its take is its section's narration; the engines
 - **Metering.**
   Before each take, its expected characters (the text sent, respellings applied, in code points) are checked against what is left of the cap, and the run stops as `budget_exhausted` before a take that would pass it, naming the scene.
   They are then reserved under the take's fingerprint (`budget.narrationReservations`) and settled exactly once, in the write that removes the reservation, to what the engine reports: `provenance.characters`, `charactersCharged` on a failure, or all that was reserved when it may have been charged without an answer (`possiblyCharged`), which the run's reason then says.
+  Possibly charged characters are kept apart from those charged, in `budget.narrationUncertainCharacters` (#366), as `uncertainUsd` is for model calls: both count against the cap, and the Studio shows them separately.
   A stop after the engine charged for a take it could not deliver records the failure first, and the stop's reason says what was charged.
-  A pass after a crash settles each reservation left from the take kept for it, or else at what was reserved, with an information finding (`narration_outcome_unknown`).
+  A pass after a crash settles each reservation left from the take kept for it, or else at what was reserved as possibly charged, with an information finding (`narration_outcome_unknown`).
 - **A failed take.**
   It is never retried in the pass: the run stops as `failed` with a material `narration_take_failed` finding, and the failure (code, class, characters, whether it may have been charged, the provider's request id) is recorded against the take's fingerprint and logged as a `narration_failed` event, with no text or key.
   A take the engine charged for and could not deliver is not sent again until what the engine is sent changes, even when only its download broke, and the finding names what to change for the engine in use (for ElevenLabs the lines, the rate within 0.7 to 1.2, the energy or the voice); any other failure is tried again when the person presses Resume.
@@ -460,7 +461,7 @@ A scene is a script section, so its take is its section's narration; the engines
 ## Budget and model spend
 
 Each production has a cap on estimated model spend, $8 unless the person chooses another (at most $50): a narrated run reserves each call's whole cap before it starts.
-The meters are the spend the Claude CLI reports (`total_cost_usd`), narration characters against their own cap (`narrationCapCharacters`, metered as [Narration](#narration) says) and other paid media, which is zero so far.
+The meters are the spend the Claude CLI reports (`total_cost_usd`), narration characters charged and possibly charged against their own cap (`narrationCapCharacters`, metered as [Narration](#narration) says) and other paid media, which is zero so far.
 The figure is an estimate from the CLI, not a bill.
 
 Before every call the pass writes an attempt record reserving the role's whole per-call cap.
@@ -519,7 +520,7 @@ Files are written atomically; a succeeded step record is replaced only by newer 
   A claim's verification is the exception: after its three attempts the run does not fail, the claim is left unassessed with an information finding naming it, and the pass goes on ([Claim verification](#claim-verification)).
   Change the claim's text or evidence through the Production API to verify it again; the Studio does not edit claims.
   A failed render costs no model spend and is tried again on every Resume.
-- **The server stopped during a take.** A take whose outcome is unknown keeps its reserved characters, settled at what was reserved with a `narration_outcome_unknown` finding. One paid for and kept but not settled or registered is settled from what was kept and registered on Resume without calling the engine again ([Narration](#narration)).
+- **The server stopped during a take.** A take whose outcome is unknown keeps its reserved characters, settled at what was reserved as possibly charged with a `narration_outcome_unknown` finding. One paid for and kept but not settled or registered is settled from what was kept and registered on Resume without calling the engine again ([Narration](#narration)).
 - **A take failed after a charge.** The video is silent with a `narration_take_failed` finding until what the engine is sent changes, as the finding names; the failure's code, class, characters and the provider's request id are in the take's step record (`autopilot/steps/`) and the `narration_failed` log event.
 - **The ledger is lost.** Delete nothing else: the next pass verifies and records what the production already holds, and makes only what is missing.
   A script is not made again, but which lines automatic production wrote is lost with its records.

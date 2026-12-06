@@ -1731,12 +1731,19 @@ export class Pass {
     this.run.budget.narrationReservations = { ...this.run.budget.narrationReservations, [fp]: characters };
   }
 
-  /** Settles a take's reservation to what it charged; false, changing nothing, when it is already settled, so settling again is safe. */
-  private settleNarration(fp: string, charged: number): boolean {
+  /**
+   * Settles a take's reservation to what it charged, or, when whether it was
+   * charged is not known, to the possibly charged characters (#366); false,
+   * changing nothing, when it is already settled, so settling again is safe.
+   */
+  private settleNarration(fp: string, charged: number, uncertain = false): boolean {
     const reservations = { ...this.run.budget.narrationReservations };
     const reserved = reservations[fp];
     if (reserved === undefined) return false;
-    this.run.budget.narrationCharacters += charged - reserved;
+    if (uncertain) {
+      this.run.budget.narrationCharacters -= reserved;
+      this.run.budget.narrationUncertainCharacters = (this.run.budget.narrationUncertainCharacters ?? 0) + charged;
+    } else this.run.budget.narrationCharacters += charged - reserved;
     delete reservations[fp];
     if (Object.keys(reservations).length > 0) this.run.budget.narrationReservations = reservations;
     else delete this.run.budget.narrationReservations;
@@ -1752,10 +1759,10 @@ export class Pass {
       const kept = await this.keptTake(fp);
       const reserved = this.run.budget.narrationReservations![fp];
       if (!kept) unknown += reserved;
-      this.settleNarration(fp, kept ? kept.provenance.characters : reserved);
+      this.settleNarration(fp, kept ? kept.provenance.characters : reserved, !kept);
     }
     await this.save();
-    if (unknown > 0) this.findings.push({ code: "narration_outcome_unknown", severity: "info", message: `The server stopped while narration was being made, so whether it was charged is not known: the ${unknown} characters reserved for it stay counted against the narration budget` });
+    if (unknown > 0) this.findings.push({ code: "narration_outcome_unknown", severity: "info", message: `The server stopped while narration was being made, so whether it was charged is not known: the ${unknown} characters reserved for it are counted as possibly charged, against the narration budget` });
   }
 
   /** Keeps a take as soon as it is paid for, audio then record, so a pass stopped before registering it never pays again. */
@@ -1815,13 +1822,13 @@ export class Pass {
         throw error;
       }
       const charged = error.possiblyCharged ? Math.max(t.expected, error.charactersCharged) : error.charactersCharged;
-      this.settleNarration(t.fp.fingerprint, charged);
+      this.settleNarration(t.fp.fingerprint, charged, error.possiblyCharged);
       await this.save();
       this.deps.log("narration_failed", { productionId: this.productionId, sceneId: t.scene.id, code: error.code, failure: error.failure, charactersCharged: error.charactersCharged, possiblyCharged: error.possiblyCharged, requestId: error.requestId });
       // Kept against the fingerprint for diagnosis, and so a take that charged is not bought again until its inputs change; written before a stop is honoured, so a stop never loses it.
       await this.deps.ledger.writeStep(this.record("narrate", t.scene.id, t.fp, { status: "failed", failure: error.message, outputs: { code: error.code, failure: error.failure, charged: String(charged), ...(error.possiblyCharged ? { possiblyCharged: "true" } : {}), ...(error.requestId ? { requestId: error.requestId } : {}) } }));
       const spent = error.possiblyCharged
-        ? `; it may have been charged, so the ${charged} characters it was expected to cost are counted against the narration budget`
+        ? `; it may have been charged, so the ${charged} characters it was expected to cost are counted as possibly charged against the narration budget`
         : charged > 0
           ? `; the narration engine charged ${charged} characters for it, counted against the narration budget`
           : "";

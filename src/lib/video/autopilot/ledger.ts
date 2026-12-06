@@ -107,11 +107,12 @@ export function newBudget(capUsd: number, narrationCapCharacters = 0): Budget {
   return { capUsd, spentUsd: 0, uncertainUsd: 0, narrationCharacters: 0, ...(narrationCapCharacters > 0 ? { narrationCapCharacters } : {}), otherPaidUsd: 0 };
 }
 
-/** Narration characters still allowed (#348): none when no cap was set, or when an amount is not a whole number of at least zero. */
+/** Narration characters still allowed (#348): the cap less those charged and those possibly charged (#366); none when no cap was set, or when an amount is not a whole number of at least zero. */
 export function remainingNarrationCharacters(budget: Budget): number {
-  const cap = budget.narrationCapCharacters ?? 0;
-  if (!Number.isSafeInteger(cap) || !Number.isSafeInteger(budget.narrationCharacters) || cap < 0 || budget.narrationCharacters < 0) return 0;
-  return Math.max(0, cap - budget.narrationCharacters);
+  const amounts = [budget.narrationCapCharacters ?? 0, budget.narrationCharacters, budget.narrationUncertainCharacters ?? 0];
+  if (!amounts.every((n) => Number.isSafeInteger(n) && n >= 0)) return 0;
+  const [cap, charged, uncertain] = amounts;
+  return Math.max(0, cap - charged - uncertain);
 }
 
 /**

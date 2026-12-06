@@ -33,9 +33,17 @@ export interface Budget {
    * characters it is expected to cost before the engine is called, and is
    * settled to what the engine reports it was charged (`provenance.characters`,
    * or `charactersCharged` on a failure); a take whose outcome is never known
-   * keeps its reservation.
+   * moves its reservation to `narrationUncertainCharacters`.
    */
   narrationCharacters: number;
+  /**
+   * Narration characters that may have been charged (#366): a take whose
+   * outcome is never known (it may have reached the provider and has no
+   * answer, or the server stopped while it was out) is settled here, at all
+   * it reserved, instead of in `narrationCharacters`, as `uncertainUsd` is
+   * for model calls. It counts against the cap all the same. Absent means none.
+   */
+  narrationUncertainCharacters?: number;
   /** The person's cap on narration characters (#348); absent means none was set, and nothing is narrated. */
   narrationCapCharacters?: number;
   /**

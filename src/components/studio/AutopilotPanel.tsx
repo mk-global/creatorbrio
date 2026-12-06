@@ -21,7 +21,7 @@ import { editorialLineMarks, panelView } from "@/lib/video/studio/autopilot-stat
 import { cn } from "@/lib/utils";
 import { AutopilotReport } from "./AutopilotReport";
 import { HeldLinesPanel } from "./HeldLinesPanel";
-import { NarrationBudgetForm, narrationSummary } from "./NarrationBudgetForm";
+import { NarrationBudgetForm, narrationSummary, possiblyChargedSummary } from "./NarrationBudgetForm";
 import { OutlinePanel } from "./OutlinePanel";
 import { useAutopilotRun } from "./useAutopilotRun";
 import { useWorkspace } from "./workspace";
@@ -53,6 +53,7 @@ export function AutopilotPanel() {
   const now = `${run.state}|${run.reason}|${run.passes}`;
   const { status, working, stage, control, controlsEnabled, line: shown } = panelView(run, production.stage, state.problem, message && message.of === now ? message.text : null);
   const spent = run.budget.spentUsd + run.budget.uncertainUsd;
+  const possibly = possiblyChargedSummary(run.budget);
   const say = (text: string | null) => setMessage(text ? { text, of: now } : null);
   const act = async (send: () => Promise<string | null>) => say(await send());
 
@@ -93,6 +94,11 @@ export function AutopilotPanel() {
         <span className="text-xs text-muted-foreground tabular-nums" title="Characters the narration engine reports it was charged; your provider bills them">
           {narrationSummary(run.budget)}
         </span>
+        {possibly && (
+          <span className="text-xs text-foreground tabular-nums" title="Narration that got no answer, so whether your provider charged it is not known: these characters count against the narration budget, and your provider's usage records say whether they were billed">
+            {possibly}
+          </span>
+        )}
         {control === "stop" ? (
           <Button variant="outline" size="sm" disabled={busy} onClick={() => void act(stop)}>
             <Pause className="h-3.5 w-3.5" aria-hidden />

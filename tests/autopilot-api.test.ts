@@ -236,7 +236,7 @@ describe("starting from one instruction", () => {
     expect(read.status).toBe(200);
     // The view is a fixed set of fields: nothing else from the run record reaches a client.
     expect(Object.keys(read.body.run).sort()).toEqual(["active", "budget", "passes", "reason", "report", "state"]);
-    expect(Object.keys(read.body.run.budget).sort()).toEqual(["capUsd", "estimate", "narrationCapCharacters", "narrationCharacters", "otherPaidUsd", "spentUsd", "uncertainUsd"]);
+    expect(Object.keys(read.body.run.budget).sort()).toEqual(["capUsd", "estimate", "narrationCapCharacters", "narrationCharacters", "narrationUncertainCharacters", "otherPaidUsd", "spentUsd", "uncertainUsd"]);
     expect(read.body.run).toMatchObject({ budget: { capUsd: DEFAULT_BUDGET_USD, estimate: true } });
     expect(read.text).not.toContain(workdir);
 
@@ -256,7 +256,7 @@ describe("starting from one instruction", () => {
   it("carries the narration cap into the run, and sets either cap or both, refusing an empty or out-of-range one before changing either (#348)", { timeout: 60_000 }, async () => {
     await writeFile(path.join(fakeDir, "scenario"), "hang");
     const silent = await start();
-    expect((await human("read", of(silent))).body.run.budget).toMatchObject({ narrationCapCharacters: null, narrationCharacters: 0 });
+    expect((await human("read", of(silent))).body.run.budget).toMatchObject({ narrationCapCharacters: null, narrationCharacters: 0, narrationUncertainCharacters: 0 });
     await human("stop", { ...of(silent), body: {} });
 
     const id = await start({ instruction: "Explain sleep", format: "youtube", narrationCharacters: 200_000 });

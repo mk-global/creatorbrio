@@ -29,7 +29,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 
 import { changedInputs, clipSlice, digest, fingerprint, productionSlice, sceneSlice } from "@/lib/video/autopilot/fingerprint";
-import { Ledger, newBudget, remainingUsd, REPORTS_RETAINED } from "@/lib/video/autopilot/ledger";
+import { Ledger, newBudget, remainingNarrationCharacters, remainingUsd, REPORTS_RETAINED } from "@/lib/video/autopilot/ledger";
 import type { AttemptRecord, ReconcileReport, StepRecord } from "@/lib/video/autopilot/types";
 import type { Clip, Production, Scene } from "@/types/production";
 
@@ -90,6 +90,14 @@ describe("the budget", () => {
     expect(remainingUsd({ ...newBudget(Infinity) })).toBe(0);
     expect(remainingUsd({ ...newBudget(2), spentUsd: -100 })).toBe(0);
     expect(remainingUsd({ ...newBudget(-1) })).toBe(0);
+  });
+
+  it("counts narration characters possibly charged against the narration cap with those charged, failing closed (#366)", () => {
+    expect(remainingNarrationCharacters(newBudget(1, 1000))).toBe(1000);
+    expect(remainingNarrationCharacters({ ...newBudget(1, 1000), narrationCharacters: 300, narrationUncertainCharacters: 200 })).toBe(500);
+    expect(remainingNarrationCharacters({ ...newBudget(1, 1000), narrationUncertainCharacters: 2000 })).toBe(0);
+    expect(remainingNarrationCharacters({ ...newBudget(1, 1000), narrationUncertainCharacters: -5 })).toBe(0);
+    expect(remainingNarrationCharacters({ ...newBudget(1, 1000), narrationUncertainCharacters: 1.5 })).toBe(0);
   });
 });
 

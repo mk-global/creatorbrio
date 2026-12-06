@@ -21,12 +21,12 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 
-const { NarrationBudgetForm, narrationSummary } = await import("@/components/studio/NarrationBudgetForm");
+const { NarrationBudgetForm, narrationSummary, possiblyChargedSummary } = await import("@/components/studio/NarrationBudgetForm");
 const { MAX_NARRATION_CHARACTERS } = await import("@/lib/video/autopilot/budget-limits");
 const { PreviewNotices } = await import("@/components/studio/PreviewNotices");
 
 type Budget = Parameters<typeof narrationSummary>[0];
-const budget = (narrationCharacters: number, narrationCapCharacters: number | null): Budget => ({ capUsd: 5, spentUsd: 0, uncertainUsd: 0, narrationCharacters, narrationCapCharacters, otherPaidUsd: 0, estimate: true });
+const budget = (narrationCharacters: number, narrationCapCharacters: number | null, narrationUncertainCharacters = 0): Budget => ({ capUsd: 5, spentUsd: 0, uncertainUsd: 0, narrationCharacters, narrationUncertainCharacters, narrationCapCharacters, otherPaidUsd: 0, estimate: true });
 
 function find(node: ReactNode, accept: (props: Record<string, unknown>, type: unknown) => boolean): ReactElement<Record<string, unknown>> | null {
   if (Array.isArray(node)) {
@@ -46,6 +46,15 @@ describe("the narration summary", () => {
     expect(narrationSummary(budget(0, null))).toBe("No narration budget");
     expect(narrationSummary(budget(1234, null))).toBe("Narration 1,234 characters, no cap");
     expect(narrationSummary(budget(1234, 20_000))).toBe("Narration 1,234 of 20,000 characters");
+  });
+
+  it("says the characters that may have been charged apart from those charged, never folded into them (#366)", () => {
+    expect(narrationSummary(budget(1234, 20_000, 300))).toBe("Narration 1,234 of 20,000 characters");
+    expect(possiblyChargedSummary(budget(1234, 20_000, 300))).toBe("300 possibly charged");
+    expect(possiblyChargedSummary(budget(1234, 20_000, 1_500))).toBe("1,500 possibly charged");
+    expect(possiblyChargedSummary(budget(1234, 20_000))).toBeNull();
+    // A run the API read before the field existed has none.
+    expect(possiblyChargedSummary({} as Budget)).toBeNull();
   });
 });
 
@@ -116,6 +125,19 @@ describe("the narration budget form", () => {
     expect(sent).toEqual([]);
     expect(said.every((s) => s === `Choose a whole number of characters from 1,500 to ${MAX_NARRATION_CHARACTERS.toLocaleString("en-US")}.`)).toBe(true);
     expect(said).toHaveLength(5);
+  });
+
+  it("refuses a cap below the characters charged and possibly charged together (#366)", async () => {
+    const b = budget(1000, 5000, 500);
+    type(b, "1499");
+    submit(b);
+    await settle();
+    expect(sent).toEqual([]);
+    expect(said).toEqual([`Choose a whole number of characters from 1,500 to ${MAX_NARRATION_CHARACTERS.toLocaleString("en-US")}.`]);
+    type(b, "1500");
+    submit(b);
+    await settle();
+    expect(sent).toEqual([1500]);
   });
 
   it("can be used only while the run's controls are", () => {

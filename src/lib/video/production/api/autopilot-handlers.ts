@@ -48,6 +48,7 @@ export function runView(status: RunStatus) {
       spentUsd: round(r.budget.spentUsd),
       uncertainUsd: round(r.budget.uncertainUsd),
       narrationCharacters: r.budget.narrationCharacters,
+      narrationUncertainCharacters: r.budget.narrationUncertainCharacters ?? 0,
       // The person's narration cap in characters, or null when none is set and nothing is narrated (#348).
       narrationCapCharacters: r.budget.narrationCapCharacters !== undefined && r.budget.narrationCapCharacters > 0 ? r.budget.narrationCapCharacters : null,
       otherPaidUsd: round(r.budget.otherPaidUsd),

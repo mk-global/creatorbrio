@@ -18,7 +18,7 @@ vi.mock("@/lib/video/media/facts", async (importOriginal) => {
 import { Pass, type PassDeps } from "@/lib/video/autopilot/pass";
 import { ProductionService } from "@/lib/video/autopilot/service";
 import { DEFAULT_ROUTES, ModelRuntime } from "@/lib/video/autopilot/runtime";
-import { Ledger } from "@/lib/video/autopilot/ledger";
+import { Ledger, remainingNarrationCharacters } from "@/lib/video/autopilot/ledger";
 import { framesFor, ownedClips, sceneMs } from "@/lib/video/autopilot/materialize";
 import { expectedCharacters, narrationText, sectionDirection, voiceToFix } from "@/lib/video/autopilot/narration";
 import { comparableWords, MAX_WORD_DIFFERENCE, wordDifference, whisperTranscriber, type Transcriber } from "@/lib/video/autopilot/narration-check";
@@ -841,7 +841,10 @@ describe("narration within the format, the money and the person's edits (#348)",
     const d = await doc();
     const first = speakingScenes(d)[0];
     expect(run.state).toBe("failed");
-    expect(run.budget.narrationCharacters).toBe(charactersFor(d, [first]));
+    // Possibly charged, apart from what was charged, and counted against the cap all the same (#366).
+    expect(run.budget.narrationCharacters).toBe(0);
+    expect(run.budget.narrationUncertainCharacters).toBe(charactersFor(d, [first]));
+    expect(remainingNarrationCharacters(run.budget)).toBe(100_000 - charactersFor(d, [first]));
     expect(run.budget.narrationReservations).toBeUndefined();
     expect(run.reason).toContain("it may have been charged");
     expect(run.reason).toContain("Resume tries again");
@@ -883,8 +886,10 @@ describe("narration within the format, the money and the person's edits (#348)",
     const { run, report } = await pass();
     const d = await doc();
     expect(run.budget.narrationReservations).toBeUndefined();
-    expect(run.budget.narrationCharacters).toBe(50 + charactersFor(d, speakingScenes(d)));
-    expect(report.findings).toContainEqual(expect.objectContaining({ code: "narration_outcome_unknown", severity: "info" }));
+    // The reservation whose take was never kept is possibly charged, never folded into what was charged (#366).
+    expect(run.budget.narrationCharacters).toBe(charactersFor(d, speakingScenes(d)));
+    expect(run.budget.narrationUncertainCharacters).toBe(50);
+    expect(report.findings).toContainEqual(expect.objectContaining({ code: "narration_outcome_unknown", severity: "info", message: expect.stringContaining("counted as possibly charged") }));
   });
 
   it("names the production in a kept take's file, so two productions never share one", { timeout: 60_000 }, async () => {

@@ -109,8 +109,11 @@ export interface AutopilotRunView {
   reason: string | null;
   active: boolean;
   passes: number;
-  /** `narrationCapCharacters` is null when no narration cap is set, and then nothing is narrated (#348). */
-  budget: { capUsd: number; spentUsd: number; uncertainUsd: number; narrationCharacters: number; narrationCapCharacters: number | null; otherPaidUsd: number; estimate: true };
+  /**
+   * `narrationCapCharacters` is null when no narration cap is set, and then nothing is narrated (#348).
+   * `narrationUncertainCharacters` are those of takes whose outcome is unknown, which may have been charged (#366).
+   */
+  budget: { capUsd: number; spentUsd: number; uncertainUsd: number; narrationCharacters: number; narrationUncertainCharacters: number; narrationCapCharacters: number | null; otherPaidUsd: number; estimate: true };
   report: {
     pass: number;
     startedAt: string;
