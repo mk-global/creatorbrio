@@ -248,6 +248,7 @@ The next work is **autonomous video production**: a complete, editable documenta
 It is planned in the [architecture](docs/research/video-studio/autonomous-video-production.md) ([#272](https://github.com/mk-global/creatorbrio/issues/272)).
 Its foundation is built ([#278](https://github.com/mk-global/creatorbrio/issues/278)): a durable run that makes a captioned title-card video from one instruction and redoes only the work an edit affects.
 Research, fact checking, the chaptered script, its editorial review and narration through ElevenLabs or a local speech server you run (#349) are in place ([#274](https://github.com/mk-global/creatorbrio/issues/274)).
+The local engine is tested against stand-ins only; its run with a real speech server and whisper.cpp model is still to come ([#276](https://github.com/mk-global/creatorbrio/issues/276)).
 Sourcing and music come after it.
 The **Edit Studio** follows it: taking a creator's raw footage to a finished, editable short video, with AI doing the tedious parts and every AI change reversible.
 It is tracked by [Campaign A, #135](https://github.com/mk-global/creatorbrio/issues/135), within the [Video Studio roadmap](docs/roadmap/video-studio/README.md).
@@ -278,7 +279,7 @@ Acceptance is based on evidence, not dates, so the roadmap has no release dates.
 - **Next: autonomous video production.**
   A complete, editable documentary or short from one instruction, with grounded research, narration through ElevenLabs or a local engine, archival media with recorded rights, and targeted corrections that redo only the affected work.
   The plan and its six tracked steps are in the [architecture](docs/research/video-studio/autonomous-video-production.md) ([#272](https://github.com/mk-global/creatorbrio/issues/272)).
-  Its foundation is built ([#278](https://github.com/mk-global/creatorbrio/issues/278)), and research, fact checking, the chaptered script and narration, through ElevenLabs or a local engine, are in place ([#274](https://github.com/mk-global/creatorbrio/issues/274)); sourcing, music and corrections are the next steps.
+  Its foundation is built ([#278](https://github.com/mk-global/creatorbrio/issues/278)), and research, fact checking, the chaptered script and narration, through ElevenLabs or a local engine not yet qualified with a real one, are in place ([#274](https://github.com/mk-global/creatorbrio/issues/274)); sourcing, music and corrections are the next steps.
 - **Then: the Edit Studio and the rest of the Create Studio.**
   The remaining Edit Studio work above, and topic or script to a voiced, illustrated, animated video with consistent characters.
   Each is released only when it meets its acceptance tests and produces publishable results.
