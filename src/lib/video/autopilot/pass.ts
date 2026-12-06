@@ -40,8 +40,9 @@ import { claimBasis, currentVerification, lineNarratable, narratableClaimIds, ne
 import { isCaptionsClip } from "@/lib/video/capabilities/catalog";
 import { sceneCaption, sceneCaptionSource } from "@/lib/video/production/narration";
 import { estimateMs, isLineRevision, isScriptProposal, lineDigest, narratableClaims, NARRATION_WPM, parseScript, proposedLines, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, scriptInput, scriptOps, wordRange } from "./script";
-import { judgeLine, lineMemories, linksDigest, memoryOutputs, type LineMemory } from "./line-memory";
+import { isWrittenLine, judgeLine, LINE_WRITERS, lineMemories, linksDigest, memoryOutputs, type LineMemory } from "./line-memory";
 import { parseRevision, REVISE_PROMPT_VERSION, REVISE_SCHEMA, REVISE_SYSTEM_PROMPT, reviseInput } from "./revise";
+import { chapterViews, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORIAL_PROMPT_VERSION, EDITORIAL_RUBRIC_VERSION, isChapterRepair, isStoredFindings, keepsOrder, MAX_REPAIR_ROUNDS, parseFindings, parseRepair, REPAIR_SCHEMA, REPAIR_SYSTEM_PROMPT, repairInput, takenOn, type ChapterView, type EditorialFinding } from "./editorial";
 import { contextAround, isStoredVerification, locateQuote, parseVerdict, sameVerification, unsupportedWithoutPassages, verificationOf, VERIFIER_SYSTEM_PROMPT, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, VERIFY_SCHEMA, verifyInput, type LocatedPassage } from "./verification";
 import { fit, hasResearch, isResearchProposal, parseResearch, RESEARCH_PROMPT_VERSION, RESEARCH_SCHEMA, RESEARCHER_SYSTEM_PROMPT, researchInput, researchOps, SEARCH_CAP_USD, storableUrl, type ResearchProposal } from "./research";
 import { LIMITS } from "@/lib/video/production/limits";
@@ -189,8 +190,9 @@ export class Pass {
         await this.script();
         try {
           await this.reviseLines();
+          await this.reviewChapters();
         } catch (error) {
-          // A revision that failed or ran into the budget ends the pass, but not before the held lines leave the captions.
+          // A revision or an editorial review that failed or ran into the budget ends the pass, but not before the held lines leave the captions.
           if (error instanceof Stop && (error.state === "failed" || error.state === "budget_exhausted")) await this.gateBeforeStopping();
           throw error;
         }
@@ -827,7 +829,7 @@ export class Pass {
   }
 
   /**
-   * The outputs a script or revision record should hold: its own when it has them, else rebuilt from its proposal (a record
+   * The outputs a script, revision or repair record should hold: its own when it has them, else rebuilt from its proposal (a record
    * written before outputs were kept with it, or settled without them). A rebuilt baseline uses the claims as they are now, so
    * a claim corrected before the rebuild is not seen as a change; one corrected after it is.
    */
@@ -835,6 +837,11 @@ export class Pass {
     if (Object.keys(record.outputs).some((k) => k.startsWith("line:"))) return record.outputs;
     if (record.kind === "script" && isScriptProposal(record.proposal, known)) return { ...record.outputs, ...this.writtenOutputs(proposedLines(record.proposal)) };
     if (record.kind === "revise-line" && isLineRevision(record.proposal, known)) return { ...record.outputs, ...this.writtenOutputs([{ id: record.unit, ...record.proposal }]) };
+    if (record.kind === "repair-chapter" && isChapterRepair(record.proposal, known)) {
+      // A repair that changed no line has none to rebuild: its outputs (the round and the chapter it left) stay as they are, never rewritten.
+      const written = this.writtenOutputs(record.proposal.map((r) => ({ id: r.lineId, text: r.text, claimIds: r.claimIds })));
+      return Object.keys(written).length > 0 ? { ...record.outputs, ...written } : record.outputs;
+    }
     return record.outputs;
   }
 
@@ -857,7 +864,7 @@ export class Pass {
       kind: "script",
       unit,
       inputs: {
-        brief: [brief.objective?.value ?? "", brief.audience?.value ?? "", brief.centralMessage?.value ?? "", brief.callToAction?.value ?? "", brief.tone, brief.mustInclude.map((i) => i.text), brief.mustAvoid.map((i) => i.text)],
+        brief: this.briefInput(),
         target: brief.targetDurationMs,
         platform: this.doc.format.platform,
         brand: this.deps.brand.name,
@@ -923,12 +930,18 @@ export class Pass {
     return null;
   }
 
-  /** What the ledger remembers about each line: records that lost their line outputs get them rebuilt from their proposal, once. */
-  private async lineMemory(): Promise<Map<string, LineMemory[]>> {
+  /**
+   * What the ledger remembers about each line: records that lost their line outputs get them rebuilt from their proposal,
+   * once. `lost` says the ledger no longer holds the script of a script automatic production made, so which lines it wrote
+   * is not known (a production made by hand has no script of its own to lose).
+   */
+  private async lineMemory(): Promise<{ memories: Map<string, LineMemory[]>; lost: boolean }> {
     const known = this.knownClaimIds();
     const records: StepRecord[] = [];
+    let scripted = false;
     for (const record of await this.deps.ledger.listSteps()) {
-      if (record.status === "succeeded" && (record.kind === "script" || record.kind === "revise-line") && !Object.keys(record.outputs).some((k) => k.startsWith("line:"))) {
+      if (record.kind === "script" && record.status === "succeeded") scripted = true;
+      if (record.status === "succeeded" && LINE_WRITERS.has(record.kind) && !Object.keys(record.outputs).some((k) => k.startsWith("line:"))) {
         const outputs = this.lineOutputsOf(record, known);
         if (outputs !== record.outputs) {
           const rebuilt = { ...record, outputs };
@@ -939,7 +952,25 @@ export class Pass {
       }
       records.push(record);
     }
-    return lineMemories(records);
+    return { memories: lineMemories(records), lost: this.doc.script?.origin === "generated" && !scripted };
+  }
+
+  /**
+   * The lines nothing in the ledger attributes to anyone after it lost its script: no record of automatic production
+   * matches them, and they are as the pass first looked at them (or were never looked at). Only the person's edit makes
+   * such a line theirs, and the first memory is the baseline for it: the newest would be replaced by a later look at a line
+   * edited with its claim links kept.
+   */
+  private unattributed(memories: ReadonlyMap<string, LineMemory[]>, lost: boolean): Set<string> {
+    const out = new Set<string>();
+    if (!lost) return out;
+    for (const line of this.scriptLines()) {
+      const seen = memories.get(line.id) ?? [];
+      const now = lineDigest(line);
+      if (isWrittenLine(seen, now)) continue;
+      if (seen.length === 0 || (seen[0].origin === "seen" && seen[0].line === now)) out.add(line.id);
+    }
+    return out;
   }
 
   /** Remembers a line the pass did not write, as it is now. */
@@ -950,6 +981,12 @@ export class Pass {
     memories.set(lineId, [...(memories.get(lineId) ?? []), { origin: "seen", line, cites: remember.cites, links, ok: null, noticed: remember.noticed, at: record.at }]);
   }
 
+  /** The brief as the script reads it. */
+  private briefInput(): unknown[] {
+    const brief = this.doc.brief;
+    return [brief.objective?.value ?? "", brief.audience?.value ?? "", brief.centralMessage?.value ?? "", brief.callToAction?.value ?? "", brief.tone, brief.mustInclude.map((i) => i.text), brief.mustAvoid.map((i) => i.text)];
+  }
+
   /**
    * Looks at each script line by its id, in the document as the earlier commits in this pass left it (#345): a line
    * automatic production wrote whose cited claims changed is revised, one model call and one change set scoped to that
@@ -957,7 +994,7 @@ export class Pass {
    * Lines are never found by position: a person's insertion between two commits moves every later one.
    */
   private async reviseLines(): Promise<void> {
-    const memories = await this.lineMemory();
+    const { memories, lost } = await this.lineMemory();
     let narratable = this.narratableIds();
     let snapshot = this.doc;
     for (const id of this.scriptLines().map((l) => l.id)) {
@@ -972,7 +1009,11 @@ export class Pass {
       const digestNow = lineDigest(line);
       const links = linksDigest(line.claimIds);
       const judged = judgeLine(memories.get(id) ?? [], { line: digestNow, cites: this.citesDigest(line.claimIds), links, ok: this.narratableDigest(line.claimIds, narratable), cited: line.claimIds.length > 0 });
-      if (judged.act === "none") continue;
+      if (judged.act === "none") {
+        // After a lost ledger every line nothing recorded is looked at once, uncited ones too, so an edit of any of them can be told from the line as it was.
+        if (lost && line.claimIds.length === 0 && (memories.get(id) ?? []).length === 0) await this.rememberLine(memories, id, digestNow, links, { cites: this.citesDigest([]), noticed: false });
+        continue;
+      }
       if (judged.act === "revise") {
         await this.reviseLine(id, started);
         continue;
@@ -995,15 +1036,15 @@ export class Pass {
       this.report("revise-line", line.id, "skipped", "the script was approved", started);
       return;
     }
-    const scene = this.doc.storyboard?.scenes.find((x) => x.scriptLineIds.includes(line.id)) ?? null;
-    // A scene the person decided (approved, locked, marked final, rejected or sent back, or edited by hand) is theirs: a line in it is never rewritten.
+    // A line can be in several scenes. One the person decided (approved, locked, marked final, rejected or sent back, or edited by hand) is theirs, and a line in it is never rewritten.
+    const holders = (this.doc.storyboard?.scenes ?? []).filter((x) => x.scriptLineIds.includes(line.id));
+    const scene = holders.find((x) => heldBy(this.doc, x) !== null) ?? null;
     const heldScene = scene ? heldBy(this.doc, scene) : null;
     if (scene && heldScene) {
       this.findings.push({ code: "claim_changed_in_held_scene", severity: "material", sceneId: scene.id, lineIds: [line.id], message: `a claim cited by a line in a scene ${heldScene} changed: "${excerpt(line.text)}"; automatic production leaves that scene as it is, so rewrite the line in the Outline to settle this` });
       this.report("revise-line", line.id, "skipped", `its scene was ${heldScene}`, started);
       return;
     }
-    const sceneId = scene?.id ?? null;
     const claims = narratableClaims(this.doc);
     const narratable = new Set(claims.map((c) => c.id));
     const byId = new Map((this.doc.research?.claims ?? []).map((c) => [c.id, c]));
@@ -1056,10 +1097,359 @@ export class Pass {
       "Line revised after a claim it cites changed",
       [{ id: record!.changeSetId!, ops: [{ op: "editScriptLine", lineId: line.id, text: next.text, claimIds: next.claimIds, estimatedMs: estimateMs(next.text) }] }],
       // The scene showing the line is named too: a realized scene changes only when its change names it.
-      [{ kind: "script-line", lineId: line.id }, ...(sceneId ? [{ kind: "scene" as const, sceneId }] : [])]
+      [{ kind: "script-line", lineId: line.id }, ...holders.map((x) => ({ kind: "scene" as const, sceneId: x.id }))]
     );
     await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs, at: this.deps.now() });
     this.report("revise-line", line.id, "ran", why, started, cost, model);
+  }
+
+  // -- editorial review ------------------------------------------------------------
+
+  /**
+   * Reviews each chapter against the editorial rubric (#346) and repairs its
+   * material findings, at most two rounds per chapter; what is still open
+   * holds readiness, with findings a person can act on. A chapter in which
+   * automatic production's lines and titles are unchanged keeps its review.
+   */
+  private async reviewChapters(): Promise<void> {
+    for (const { chapter } of (await this.editorialState()).views) await this.reviewChapter(chapter.id);
+  }
+
+  /**
+   * The chapters as the review sees them: what automatic production wrote, which is every line whose text the line memory
+   * holds and every title of a scene whose plan it last changed. A person's own lines and titles are not in them. After a
+   * lost ledger the lines nothing attributes to anyone are in them too, never to be changed (`unattributed`): a review that
+   * left them out would let the hold disappear with the records.
+   */
+  private async editorialState(): Promise<{ views: ChapterView[]; unattributed: ReadonlySet<string> }> {
+    const { memories, lost } = await this.lineMemory();
+    const unattributed = this.unattributed(memories, lost);
+    const reviewed = new Set(this.scriptLines().filter((l) => unattributed.has(l.id) || isWrittenLine(memories.get(l.id) ?? [], lineDigest(l))).map((l) => l.id));
+    return { views: chapterViews(this.doc, reviewed), unattributed };
+  }
+
+  /**
+   * The lines and titles a review covers, each as a digest: a line's text and claims with what those claims say, and a
+   * title's text. A review made of these is kept for any chapter whose items are among them, in order (see `review`).
+   */
+  private reviewItems(view: ChapterView): string[] {
+    const claims = new Map((this.doc.research?.claims ?? []).map((c) => [c.id, c]));
+    const basis = (id: string) => {
+      const claim = claims.get(id);
+      return claim ? claimBasis(this.doc, claim) : null;
+    };
+    return [...view.lines.map((l) => digest(["line", l.id, l.text, l.claimIds.map((id) => [id, basis(id)])])), ...view.titles.map((t) => digest(["title", t.text]))];
+  }
+
+  /** What a repair round depends on in the chapter: its narrated lines and their claims, and the titles it shows. */
+  private chapterDigest(view: ChapterView): string {
+    return digest([view.lines.map((l) => [l.id, l.text, l.claimIds]), view.titles.map((t) => [t.sceneIds, t.text])]);
+  }
+
+  /**
+   * Review, repair and review again until nothing material is open, nothing is left a repair may change, or the rounds are
+   * spent. One call makes at most `MAX_REPAIR_ROUNDS` repairs, whatever the ledger says: `made` is the round of the last
+   * repair this call made, so the round rises with every repair, and a stop is honoured between one and the next.
+   */
+  private async reviewChapter(chapterId: string): Promise<void> {
+    let made = 0;
+    for (;;) {
+      this.checkAbort();
+      const { views, unattributed } = await this.editorialState();
+      const view = views.find((v) => v.chapter.id === chapterId);
+      if (!view || (view.lines.length === 0 && view.titles.length === 0)) return;
+      // With no line of its own left, a chapter keeps what its earlier review found about its titles; nothing is bought for them alone.
+      const reviewed = await this.review(view, view.lines.length > 0);
+      if (!reviewed) return;
+      const findings = reviewed.findings;
+      const history = await this.repairHistory(view);
+      const round = Math.max(history.rounds, made);
+      // A title is reported, never rewritten: it cites no claim, and a change to the chapter list is outside any scene's scope.
+      // A finding the report drops (see `takenOn`) buys nothing: what is repaired is what is reported.
+      const material = findings.filter((f) => f.severity === "material" && f.title === null && !takenOn(view, f));
+      const changeable = this.changeableLines(view, unattributed);
+      const targets = new Set(material.flatMap((f) => (f.lineId ? [f.lineId] : view.lines.map((l) => l.id))).filter((id) => changeable.has(id)));
+      if (material.length === 0 || round >= MAX_REPAIR_ROUNDS || targets.size === 0 || !(await this.repairChapter(view, material, targets, round + 1, history.named))) {
+        this.reportEditorial(view, findings, round, changeable, unattributed);
+        return;
+      }
+      made = round + 1;
+    }
+  }
+
+  /**
+   * What a chapter's repair rounds follow, and how many it has used. The anchor is the script and the revisions of the
+   * chapter's lines, by fingerprint: the writes automatic production made for a reason other than a repair. A repair
+   * records the history it followed (`named`: the current anchor and every record an earlier repair of the chapter
+   * named), and counts as a round while it names every record of the current anchor, so a round is tied to the history
+   * it came after, never to a clock (a stepped-back clock, or a record from a machine whose clock ran ahead, gives
+   * nothing back). A record some repair of the chapter has named is never new, whenever it returns to the anchor: a
+   * deleted line that an undo or a re-insertion brings back, or a section a regrouping takes out of the chapter and
+   * puts back, regains its revisions without regaining a round. Only a record no repair of the chapter named, a
+   * revision after a corrected claim, is new, and starts the rounds again.
+   * The count follows the chapter's history, not its content, so nothing a person does (editing or deleting a line only
+   * removes records from the anchor), no undo or restore, no stop or crash, and no repair that changed no line gives a
+   * round back. A repair made before anchors were recorded names none and counts, so a ledger of that kind fails toward
+   * fewer rounds, never more.
+   */
+  private async repairHistory(view: ChapterView): Promise<{ rounds: number; named: string[] }> {
+    const ids = new Set((this.doc.script?.sections ?? []).filter((s) => view.chapter.sectionIds.includes(s.id)).flatMap((s) => s.lines.map((l) => l.id)));
+    const records = (await this.deps.ledger.listSteps()).filter((r) => r.status === "succeeded");
+    const written = records.filter((r) => r.kind === "script" || r.kind === "revise-line");
+    const anchor = written.filter((r) => r.kind === "script" || ids.has(r.unit)).map((r) => r.fingerprint).sort();
+    const rubric = digest(EDITORIAL_RUBRIC_VERSION);
+    const prompt = digest(EDITORIAL_PROMPT_VERSION);
+    const repairs = records.filter((r) => r.kind === "repair-chapter" && r.unit === view.chapter.id);
+    const namedBy = (r: StepRecord) => (typeof r.outputs.anchor === "string" ? r.outputs.anchor.split(",") : []);
+    const follows = (r: StepRecord) => {
+      if (typeof r.outputs.anchor !== "string") return true;
+      const has = new Set(namedBy(r));
+      return anchor.every((fp) => has.has(fp));
+    };
+    // Only the ledger's own records can be named, so a damaged record cannot grow what a repair carries forward.
+    const known = new Set(written.map((r) => r.fingerprint));
+    const named = new Set([...anchor, ...repairs.flatMap(namedBy).filter((fp) => known.has(fp))]);
+    const rounds = repairs.filter((r) => r.inputs.rubric === rubric && r.inputs.prompt === prompt && follows(r)).map((r) => Number(r.outputs.round) || 0);
+    return { rounds: Math.max(0, ...rounds), named: [...named].sort() };
+  }
+
+  /**
+   * The lines of a chapter a repair may change. The view holds lines automatic production wrote (the line memory holds
+   * exactly their text, from the script, a revision or an earlier repair) and, after a lost ledger, lines nothing
+   * attributes to anyone; the latter are never changed, and neither is a line in a scene the person has decided
+   * (`heldBy`), in any of the scenes that show it. No line of a script the person approved is changed (#345).
+   */
+  private changeableLines(view: ChapterView, unattributed: ReadonlySet<string>): Set<string> {
+    const out = new Set<string>();
+    if (this.doc.script?.status === "approved") return out;
+    for (const line of view.lines) {
+      if (unattributed.has(line.id)) continue;
+      const holders = (this.doc.storyboard?.scenes ?? []).filter((x) => x.scriptLineIds.includes(line.id));
+      if (holders.every((x) => heldBy(this.doc, x) === null)) out.add(line.id);
+    }
+    return out;
+  }
+
+  /**
+   * The chapter's review: kept while nothing automatic production wrote in it changed. A person's edit of their own
+   * content never costs a call: what they own is not in the view, so an edit only takes items out of it, and a review
+   * made of at least these items, in the same order and context, still holds for what is left, less its findings about
+   * what is gone. A change to automatic content (a revised or repaired line, a corrected claim) is a new item and is
+   * reviewed again. Without `buy`, only a review already made is used (null when none holds).
+   */
+  private async review(view: ChapterView, buy: boolean): Promise<{ findings: EditorialFinding[] } | null> {
+    const started = Date.now();
+    const unit = view.chapter.id;
+    const items = this.reviewItems(view);
+    // The brief is the critic's context, not an input: a changed instruction never rewrites an existing
+    // script, so it does not re-review or repair one either (the script step reports the change).
+    // Whether any claim assessed as supported may be cited is: with none, every statement of fact is unsupported, and the
+    // critic is told so. A person's own assertion does not count, as nothing of theirs does.
+    const fp = fingerprint({
+      kind: "review-chapter",
+      unit,
+      inputs: { chapter: digest(items), title: view.chapter.title, claimsToCite: narratableClaims(this.doc).some((c) => c.basis === "assessed"), rubric: EDITORIAL_RUBRIC_VERSION, prompt: EDITORIAL_PROMPT_VERSION },
+    });
+    const kept = await this.keptReview(unit, fp, items);
+    if (kept) {
+      const gone = kept.removed;
+      this.report("review-chapter", unit, "reused", gone === 0 ? "unchanged since its review" : `${gone} line${gone === 1 ? "" : "s"} or title${gone === 1 ? "" : "s"} it covered ${gone === 1 ? "is" : "are"} no longer in the review (yours now, or held from narration); the rest is unchanged`, started);
+      const lines = new Set(view.lines.map((l) => l.id));
+      const titles = new Set(view.titles.map((t) => t.text));
+      return { findings: kept.findings.filter((f) => (f.lineId === null && f.title === null) || (f.lineId !== null && lines.has(f.lineId)) || (f.title !== null && titles.has(f.title))) };
+    }
+    if (!buy) return null;
+    const last = await this.lastRecord("review-chapter", unit);
+    const bought = await this.callModel({
+      role: "critic.editorial",
+      fingerprint: fp.fingerprint,
+      step: { kind: "review-chapter", unit, started },
+      what: "a chapter's editorial review",
+      exhausted: `a chapter's editorial review was attempted ${MAX_ATTEMPTS} times without a usable answer; edit the chapter to try again`,
+      systemPrompt: CRITIC_SYSTEM_PROMPT,
+      schema: CRITIC_SCHEMA,
+      input: criticInput(this.doc, view),
+    });
+    const parsed = parseFindings(bought.output, view);
+    if (!parsed.ok) {
+      this.report("review-chapter", unit, "failed", parsed.message, started, bought.costUsd, bought.model);
+      throw new Stop("failed", `a chapter's editorial review was not usable: ${parsed.message}; Resume tries again`);
+    }
+    const open = parsed.findings.filter((f) => f.severity === "material").length;
+    await this.deps.ledger.writeStep(this.record("review-chapter", unit, fp, { proposal: parsed.findings, outputs: { material: String(open), items: items.join(",") }, costUsd: bought.costUsd, model: bought.model }));
+    this.report("review-chapter", unit, "ran", last ? `its ${changedInputs(last.inputs, fp.inputs).join(" and ")} changed` : "not reviewed yet", started, bought.costUsd, bought.model);
+    return { findings: parsed.findings };
+  }
+
+  /**
+   * The review that still holds for these items: one made for exactly them, or else the newest made for at least them, in
+   * the same order and context, with how many of its items are gone. A stored review whose findings are not valid is never
+   * read: it is passed over, and a review is made again.
+   */
+  private async keptReview(unit: string, fp: { fingerprint: string; inputs: Record<string, string> }, items: readonly string[]): Promise<{ findings: EditorialFinding[]; removed: number } | null> {
+    const exact = await this.deps.ledger.readStep(fp.fingerprint);
+    if (exact?.status === "succeeded" && isStoredFindings(exact.proposal)) return { findings: exact.proposal, removed: 0 };
+    const reviews = (await this.deps.ledger.listSteps()).filter((r) => r.kind === "review-chapter" && r.unit === unit && r.status === "succeeded");
+    for (const review of reviews.sort((a, b) => b.at.localeCompare(a.at))) {
+      if (!isStoredFindings(review.proposal) || ["title", "claimsToCite", "rubric", "prompt"].some((k) => review.inputs[k] !== fp.inputs[k])) continue;
+      const held = (review.outputs.items ?? "").split(",");
+      // The items left must be the earlier ones in their earlier order: a reordered chapter reads differently.
+      if (keepsOrder(items, held)) return { findings: review.proposal, removed: held.length - items.length };
+    }
+    return null;
+  }
+
+  /**
+   * One repair round: the lines the story director rewrote for the material findings, committed in a change set scoped to
+   * them and their scenes. What was written is recorded as the script's and the revisions' lines are, on the record that
+   * commits it (so a crash after the commit keeps it), together with the round and the anchor it followed (see
+   * `repairHistory`). False when a stored repair is not valid: nothing was applied and the chapter's findings stand.
+   */
+  private async repairChapter(view: ChapterView, material: readonly EditorialFinding[], targets: ReadonlySet<string>, round: number, named: readonly string[]): Promise<boolean> {
+    const started = Date.now();
+    const unit = view.chapter.id;
+    const claims = narratableClaims(this.doc);
+    const fp = fingerprint({
+      kind: "repair-chapter",
+      unit,
+      inputs: { chapter: this.chapterDigest(view), findings: material, targets: [...targets].sort(), claims: claims.map((c) => [c.id, c.text]), round, anchor: named, rubric: EDITORIAL_RUBRIC_VERSION, prompt: EDITORIAL_PROMPT_VERSION },
+    });
+    const byId = new Map(view.lines.map((l) => [l.id, l]));
+    let record = await this.deps.ledger.readStep(fp.fingerprint);
+    let cost: number | null = null;
+    let model: string | null = null;
+    let why = `round ${round} of ${MAX_REPAIR_ROUNDS}: ${material.length} material finding${material.length === 1 ? "" : "s"}`;
+    if (!((record?.status === "committing" || record?.status === "succeeded") && Array.isArray(record.proposal))) {
+      const bought = await this.callModel({
+        role: "director.script",
+        fingerprint: fp.fingerprint,
+        step: { kind: "repair-chapter", unit, started },
+        what: "a chapter's repair",
+        exhausted: `a chapter's repair was attempted ${MAX_ATTEMPTS} times without being kept; edit the chapter yourself to settle its findings`,
+        systemPrompt: REPAIR_SYSTEM_PROMPT,
+        schema: REPAIR_SCHEMA,
+        input: repairInput(view, material, targets, claims),
+      });
+      cost = bought.costUsd;
+      model = bought.model;
+      const parsed = parseRepair(bought.output, view, targets, claims);
+      if (!parsed.ok) {
+        this.report("repair-chapter", unit, "failed", parsed.message, started, cost, model);
+        throw new Stop("failed", `a chapter's repair was not usable: ${parsed.message}; Resume tries again`);
+      }
+      // Only the lines it really changes are kept and remembered: a line returned as it was stays as the claims under it left it.
+      const kept = parsed.lines.filter((r) => lineDigest(byId.get(r.lineId)!) !== lineDigest(r));
+      const outputs = { round: String(round), anchor: named.join(","), ...this.writtenOutputs(kept.map((r) => ({ id: r.lineId, text: r.text, claimIds: r.claimIds }))) };
+      record = this.record("repair-chapter", unit, fp, { status: "committing", proposal: kept, changeSetId: `cs-repair-${fp.fingerprint.slice(0, 16)}`, costUsd: cost, model, outputs });
+      await this.deps.ledger.writeStep(record);
+    } else {
+      why = `round ${round}: committing the repair made earlier for these findings; no new model call`;
+    }
+    // A stored repair that is not valid is never committed or bought again: the chapter stays as it is, with its findings.
+    const proposal = record!.proposal;
+    if (!isChapterRepair(proposal, this.knownClaimIds(), targets)) {
+      this.findings.push({ code: "stored_repair_invalid", severity: "material", message: `the repair stored for the chapter "${excerpt(view.chapter.title)}" is not valid, so it was not applied; edit its lines in the Outline` });
+      this.report("repair-chapter", unit, "failed", "the stored repair is not valid", started);
+      return false;
+    }
+    const changed = proposal.filter((r) => lineDigest(byId.get(r.lineId)!) !== lineDigest(r));
+    if (changed.length > 0) {
+      // Nothing reloads the document between the decision and here, so this holds; it keeps a later change from rewriting a line that moved or was edited.
+      for (const r of changed) {
+        const now = this.findLine(r.lineId);
+        if (!now || lineDigest(now.line) !== lineDigest(byId.get(r.lineId)!)) throw new Retry();
+      }
+      const scenes = [...new Set(changed.flatMap((r) => this.doc.storyboard?.scenes.filter((x) => x.scriptLineIds.includes(r.lineId)).map((x) => x.id) ?? []))];
+      await this.commit(
+        "Lines repaired after an editorial review",
+        [{ id: record!.changeSetId!, ops: changed.map((r) => ({ op: "editScriptLine" as const, lineId: r.lineId, text: r.text, claimIds: r.claimIds, estimatedMs: estimateMs(r.text) })) }],
+        [...changed.map((r) => ({ kind: "script-line" as const, lineId: r.lineId })), ...scenes.map((sceneId) => ({ kind: "scene" as const, sceneId }))]
+      );
+    } else {
+      why = `round ${round}: the repair changed no line`;
+    }
+    // The round is recorded even when nothing changed, with the anchor it followed: the chapter's history counts it (see `repairHistory`).
+    await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs: { ...this.lineOutputsOf(record!, this.knownClaimIds()), anchor: named.join(",") }, at: this.deps.now() });
+    this.report("repair-chapter", unit, changed.length > 0 ? "ran" : "skipped", why, started, cost, model);
+    return true;
+  }
+
+  /**
+   * The chapter's last review as findings: what is still open on what automatic production wrote holds readiness, and
+   * so does a line nothing attributes to anyone after a lost ledger, until the person edits it (it is theirs then);
+   * what is in a scene the person decided, or in a script they approved, is theirs to keep, and is reported without
+   * holding it. What a person wrote or edited is not reviewed at all, so it has no finding, and once they have edited any line of a chapter its
+   * whole-chapter findings (about no line in particular) are dropped: they have taken it on (`takenOn`). A factual-accuracy one is
+   * not, and says what settles it (`settling`). A finding about a line names it (`lineIds`), for the headline and the Outline.
+   */
+  private reportEditorial(view: ChapterView, findings: readonly EditorialFinding[], round: number, changeable: ReadonlySet<string>, unattributed: ReadonlySet<string>): void {
+    const scenes = this.doc.storyboard?.scenes ?? [];
+    const texts = new Map(view.lines.map((l) => [l.id, l.text]));
+    const number = (id: string) => scenes.findIndex((s) => s.id === id) + 1;
+    const holders = (lineId: string) => scenes.filter((x) => x.scriptLineIds.includes(lineId));
+    const decidedOf = (lineId: string) => holders(lineId).map((x) => heldBy(this.doc, x)).find((h) => h !== null) ?? null;
+    const phrase = (numbers: number[]) => (numbers.length === 1 ? `scene ${numbers[0]}` : `scenes ${numbers.slice(0, -1).join(", ")} and ${numbers.at(-1)}`);
+    for (const f of findings) {
+      const head = `${view.chapter.title}, ${f.rubric}: ${f.problem}`;
+      if (f.title !== null) {
+        // A title on screen is the scene's, and every scene showing it is named: one in scenes the person decided is never held against the run.
+        const shown = (view.titles.find((t) => t.text === f.title)?.sceneIds ?? []).flatMap((id) => scenes.filter((s) => s.id === id));
+        const theirs = shown.every((s) => heldBy(this.doc, s) !== null);
+        const where = `the title "${excerpt(f.title)}" on screen${shown.length > 0 ? ` in ${phrase(shown.map((s) => number(s.id)))}` : ""}`;
+        if (f.severity === "minor") this.findings.push({ code: "editorial_note", severity: "info", ...(shown[0] ? { sceneId: shown[0].id } : {}), message: `${head} (${where}; suggested: ${f.fix})` });
+        else
+          this.findings.push({
+            code: theirs ? "editorial_on_your_line" : "editorial_open",
+            severity: "material",
+            ...(shown[0] ? { sceneId: shown[0].id } : {}),
+            message: `${head} (${where}, ${theirs ? "in a scene you decided, never rewritten" : "a title is never rewritten automatically, so retitle its scenes in the Outline to settle this"}; suggested: ${f.fix})`,
+          });
+        continue;
+      }
+      if (takenOn(view, f)) continue;
+      const lineIds = f.lineId !== null ? { lineIds: [f.lineId] } : {};
+      const scene = f.lineId ? (holders(f.lineId).find((x) => heldBy(this.doc, x) !== null) ?? holders(f.lineId)[0]) : undefined;
+      const where = f.lineId ? `"${excerpt(texts.get(f.lineId) ?? "")}"` : "the chapter as a whole";
+      if (f.severity === "minor") {
+        this.findings.push({ code: "editorial_note", severity: "info", ...(scene ? { sceneId: scene.id } : {}), ...lineIds, message: `${head} (${where}; suggested: ${f.fix})` });
+        continue;
+      }
+      const decided = f.lineId !== null ? decidedOf(f.lineId) : view.lines.length > 0 && view.lines.every((l) => decidedOf(l.id) !== null) ? "decided" : null;
+      // A script the person approved is theirs, as a scene they decided is (#345): none of its lines is repaired.
+      const approved = this.doc.script?.status === "approved";
+      const lost = f.lineId !== null ? unattributed.has(f.lineId) : changeable.size === 0 && !decided && !approved;
+      const rounds = round >= MAX_REPAIR_ROUNDS ? `still open after ${MAX_REPAIR_ROUNDS} repair rounds` : "not repaired";
+      const settle = this.settling(view, f);
+      const why = decided
+        ? f.lineId !== null
+          ? `in a scene ${decided}`
+          : "in scenes you decided"
+        : approved
+          ? "in the script you approved, never rewritten"
+          : lost
+            ? f.lineId !== null
+              ? "automatic production lost the record of who wrote this line, so it cannot repair it; edit the line in the Outline to settle this"
+              : `automatic production cannot repair any line of it; ${settle}`
+            : f.lineId !== null
+              ? rounds
+              : `${rounds}; ${settle}`;
+      this.findings.push({ code: decided || approved ? "editorial_on_your_line" : "editorial_open", severity: "material", ...(scene ? { sceneId: scene.id } : {}), ...lineIds, message: `${head} (${where}, ${why}; suggested: ${f.fix})` });
+    }
+  }
+
+  /**
+   * What settles a whole-chapter finding, by rubric item and by what automatic production still owns in the chapter. Any
+   * line the person edits is theirs, so a whole-chapter finding is dropped once they own one (`takenOn`), and editing any
+   * line settles it. A fact no cited claim supports is never dropped that way, and its review is kept for what is left of
+   * the chapter, so it is settled only once no line automatic production wrote (`view.lines`) and no title it set
+   * (`view.titles`) is left: the message names whichever of the two the chapter still holds.
+   */
+  private settling(view: ChapterView, f: EditorialFinding): string {
+    const lines = view.lines.length > 0;
+    const retitle = "retitle every scene of this chapter whose title automatic production set";
+    if (f.rubric !== "factual-accuracy") return lines ? "edit any line of this chapter in the Outline to settle this" : `${retitle}, in the Outline`;
+    const rewrite = "rewrite every line of this chapter that automatic production wrote";
+    return `${lines ? "an edit of one line does not settle it: " : ""}${[...(lines ? [rewrite] : []), ...(view.titles.length > 0 ? [retitle] : [])].join(" and ")}, in the Outline`;
   }
 
   /**
@@ -1398,7 +1788,8 @@ export class Pass {
     this.findings.push(...findings);
     // Review follows the video's check. A scene the person keeps against changed inputs is reported on
     // every pass but never holds review: only the person can settle it, and they may choose to keep it.
-    if (!findings.some((f) => f.severity === "material")) await this.advanceStage("review", [fp.fingerprint, checkFp.fingerprint]);
+    // An editorial finding still open on what automatic production wrote holds it too (#346).
+    if (!findings.some((f) => f.severity === "material") && !this.findings.some((f) => HOLDS_READINESS.has(f.code))) await this.advanceStage("review", [fp.fingerprint, checkFp.fingerprint]);
   }
 
   /** The render's video and the SHA-256 of its actual bytes, or null when it is not there to reuse. */
@@ -1452,6 +1843,8 @@ function provisional(doc: Production, ops: ProductionOp[]): Production {
 
 /** Render-check findings that say the check could not run, not that the video is wrong. */
 const ENVIRONMENT_FINDINGS: ReadonlySet<string> = new Set(["tools_missing", "unreadable_video"]);
+/** Findings that keep a production from review until they are settled; a person's own decisions are reported but never hold it. */
+const HOLDS_READINESS: ReadonlySet<string> = new Set(["editorial_open"]);
 
 /**
  * A hold saved before schema 4 (#342) digested the document with its schema

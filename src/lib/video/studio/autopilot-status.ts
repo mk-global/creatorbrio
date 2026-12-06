@@ -111,6 +111,8 @@ const STEP_LABEL: Record<string, string> = {
   "verify-claim": "Check claim",
   script: "Script",
   "revise-line": "Revise line",
+  "review-chapter": "Review chapter",
+  "repair-chapter": "Repair chapter",
   outline: "Outline",
   background: "Brand background",
   realize: "Scene",
@@ -128,6 +130,12 @@ const SCENE_STEPS: ReadonlySet<string> = new Set(["realize", "check-scene"]);
  * the person's, so a finding never explains it.
  */
 const HELD_PRODUCTION_STEPS: ReadonlySet<string> = new Set(["render"]);
+/**
+ * The material findings that name no line and no step of the pass, and still wait for the person: the editorial review's
+ * about a chapter as a whole or a title on screen (open, or in what the person decided), and a stored repair that could
+ * not be applied. Counted by the headline as the lines a finding names are.
+ */
+const DECISION_FINDINGS: ReadonlySet<string> = new Set(["editorial_open", "editorial_on_your_line", "stored_repair_invalid"]);
 
 /** A step as the panel names it: "Scene 2", "Render". */
 export function stepName(step: Pick<ReportStep, "kind" | "unit">): string {
@@ -151,7 +159,9 @@ function listed(names: string[]): string {
  * realized, or one automatic production never realized. A background they
  * chose, or a scene of theirs with no finding, was rightly left alone. A script
  * line a material finding names (held from narration, or a claim changed under
- * a line that is theirs) is counted, since it too waits for the person.
+ * a line that is theirs) is counted, since it too waits for the person, and so
+ * is a material finding that names no line but asks for a decision: the
+ * editorial review's about a chapter as a whole or a title on screen.
  */
 export function reportHeadline(report: NonNullable<AutopilotRunView["report"]>): string {
   if (report.steps.length === 0) return `Pass ${report.pass}: no steps run`;
@@ -167,11 +177,13 @@ export function reportHeadline(report: NonNullable<AutopilotRunView["report"]>):
       )
   );
   const lines = new Set(material.flatMap((f) => f.lineIds ?? [])).size;
+  const others = material.filter((f) => DECISION_FINDINGS.has(f.code) && (f.lineIds ?? []).length === 0).length;
+  const asks = [...(lines > 0 ? [`${lines} ${lines === 1 ? "line" : "lines"}`] : []), ...(others > 0 ? [`${others}${lines > 0 ? " other" : ""} ${others === 1 ? "finding" : "findings"}`] : [])];
   const parts = [
     ...(ran > 0 ? [`${count(ran)} made`] : []),
     ...(heldBack.length > 0 ? [`${listed([...new Set(heldBack.map(stepName))])} skipped`] : []),
     ...(failed > 0 ? [`${count(failed)} failed`] : []),
-    ...(lines > 0 ? [`${lines} ${lines === 1 ? "line needs" : "lines need"} your decision`] : []),
+    ...(asks.length > 0 ? [`${asks.join(" and ")} ${lines + others === 1 ? "needs" : "need"} your decision`] : []),
   ];
   return `Pass ${report.pass}: ${parts.length > 0 ? parts.join(", ") : "nothing needed doing"}`;
 }

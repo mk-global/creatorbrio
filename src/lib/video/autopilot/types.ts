@@ -71,7 +71,7 @@ export interface RunRecord {
  * `line-seen` (#345) is never reported as a step: it records what a script line said, and what the claims it cites said, when
  * automatic production last looked at a line it did not write (a person's own, or one nothing recorded).
  */
-export type StepKind = "research" | "verify-claim" | "script" | "revise-line" | "line-seen" | "outline" | "background" | "realize" | "layout" | "check-scene" | "render" | "check-render";
+export type StepKind = "research" | "verify-claim" | "script" | "revise-line" | "line-seen" | "review-chapter" | "repair-chapter" | "outline" | "background" | "realize" | "layout" | "check-scene" | "render" | "check-render";
 
 /** Regeneration steps produce content; verification steps produce findings and never change the production. */
 export const VERIFICATION_STEPS: ReadonlySet<StepKind> = new Set(["check-scene", "check-render"]);

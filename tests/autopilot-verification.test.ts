@@ -395,8 +395,12 @@ function stubRuntime(options: { researcherCapUsd?: number; verifierCostUsd?: num
     route: (role: ModelRole) => routes[role],
     async call(call: ModelCall): Promise<ModelOutcome> {
       if (call.role === "researcher") return { status: "succeeded", output: options.research ?? FIVE, costUsd: 0.04, model: "stub" };
-      // The story director writes the script; the same role revises a line a corrected claim touches, with a line that states no fact.
-      if (call.role === "director.script") return { status: "succeeded", output: call.systemPrompt.includes("revising one line") ? { text: "A line that states no fact and can be said in one breath.", claims: [] } : SCRIPT, costUsd: 0.04, model: "stub" };
+      // The story director writes the script; the same role revises a line a corrected claim touches, with a line that states no fact, and repairs a chapter after its review (by changing no line).
+      if (call.role === "director.script") {
+        const output = call.systemPrompt.includes("revising one line") ? { text: "A line that states no fact and can be said in one breath.", claims: [] } : call.systemPrompt.includes("repairing lines of one chapter") ? { lines: [] } : SCRIPT;
+        return { status: "succeeded", output, costUsd: 0.04, model: "stub" };
+      }
+      if (call.role === "critic.editorial") return { status: "succeeded", output: { findings: [] }, costUsd: 0.04, model: "stub" };
       if (call.role !== "verifier") return { status: "succeeded", output: OUTLINE, costUsd: 0.04, model: "stub" };
       seen.verifier += 1;
       const n = seen.verifier;

@@ -108,6 +108,7 @@ An automatic caption's form in the Inspector carries a note that the preview and
 The latest pass's headline names the steps a material finding held back, a scene the finding names or the render while the revision cannot be exported, instead of saying nothing needed doing.
 A step that is the person's is skipped on every pass and named only when the pass left a finding about it, which asks the person to decide: a scene whose inputs changed since it was realized, or one automatic production never realized.
 A script line a material finding names (held from narration, or a claim changed under a line that is theirs) is counted too, as "N lines need your decision".
+So is a material editorial finding that names no line, about a chapter as a whole or a title on screen, as "N findings need your decision"; both together read "N lines and M other findings need your decision".
 A field keeps keyboard focus while its edit saves, and every field is read-only until it has, so Enter sends an edit once and leaving the field sends nothing more.
 A field left as it was sends nothing, and a refused edit goes back to the stored text, so it never looks saved.
 The panel reads the run every 1.5 seconds while a pass works or is due and every 5 seconds otherwise, and reloads the session when a pass committed changes, including one that ended before the panel's first read, and when passes went by unseen, before the first read or between two reads, since one of them may have committed; it owns no run state.

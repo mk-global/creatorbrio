@@ -14,7 +14,7 @@ import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { restartApi } from "./helpers/api-contexts";
-import { FAKE_CLAUDE, NARRATED_RESEARCH, OUTLINE, SCRIPT, VERDICT, resetCalls } from "./helpers/autopilot-fixtures";
+import { FAKE_CLAUDE, NARRATED_RESEARCH, NO_FINDINGS, OUTLINE, SCRIPT, VERDICT, resetCalls } from "./helpers/autopilot-fixtures";
 import { DEFAULT_BUDGET_USD } from "@/lib/video/autopilot/budget-limits";
 import { registerFixtureMedia } from "./helpers/media-fixtures";
 import { fakePipeline } from "./helpers/render-fixtures";
@@ -75,6 +75,7 @@ beforeAll(async () => {
   await writeFile(path.join(fakeDir, "output-researcher.json"), JSON.stringify(NARRATED_RESEARCH));
   await writeFile(path.join(fakeDir, "output-verifier.json"), JSON.stringify(VERDICT));
   await writeFile(path.join(fakeDir, "output-director.json"), JSON.stringify(SCRIPT));
+  await writeFile(path.join(fakeDir, "output-critic.json"), JSON.stringify(NO_FINDINGS));
   process.env.FAKE_CLAUDE_DIR = fakeDir;
   const base = "@/app/api/video";
   routes = {
@@ -149,7 +150,8 @@ const human = (route: string, options: CallOptions = {}) => call(route, { human:
 const of = (id: string) => ({ params: { id } });
 const controller = () => autopilot.autopilotFor(handlers.apiContext());
 /** A narrated run's model calls the first time: research, a verification for each of its two grounded claims, the script. Nothing later calls again. */
-const FIRST_RUN_CALLS = 4;
+// Research, two verifications, the script and one editorial review per chapter (two).
+const FIRST_RUN_CALLS = 6;
 const calls = async () => Number(await readFile(path.join(fakeDir, "calls"), "utf-8").catch(() => "0"));
 
 async function start(body: Record<string, unknown> = { instruction: "Explain three habits\nfor better   sleep", format: "youtube" }) {

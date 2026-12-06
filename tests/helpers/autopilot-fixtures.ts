@@ -55,6 +55,9 @@ export const SCRIPT = {
   ],
 };
 
+/** The stand-in critic's answer when a chapter has nothing to report (#346). */
+export const NO_FINDINGS = { findings: [] };
+
 /** The stand-in reviser's line (#345). */
 export const REVISION = { text: "One study found that morning light soon after waking was followed by an earlier bedtime.", claims: ["C1"] };
 
@@ -130,14 +133,21 @@ process.stdin.on("end", () => {
       ? "verifier"
       : argv.includes("revising one line")
         ? "reviser"
-        : argv.includes("You are the story director")
-          ? "director"
-          : "other";
+        : argv.includes("repairing lines of one chapter")
+          ? "repairer"
+          : argv.includes("You are the editorial critic")
+            ? "critic"
+            : argv.includes("You are the story director")
+              ? "director"
+              : "other";
+  // The k-th call of a role answers from output-<role>.<k>.json when that file exists (#346).
+  const k = (fs.existsSync(path.join(dir, "roles")) ? fs.readFileSync(path.join(dir, "roles"), "utf8").split("\\n").filter((r) => r === role).length : 0) + 1;
   fs.appendFileSync(path.join(dir, "roles"), role + "\\n");
   fs.writeFileSync(path.join(dir, "stdin-" + role), input);
   fs.writeFileSync(path.join(dir, "stdin-" + role + "-" + n), input);
+  const nth = path.join(dir, "output-" + role + "." + k + ".json");
   const own = path.join(dir, "output-" + role + ".json");
-  const output = JSON.parse(fs.readFileSync(fs.existsSync(own) ? own : path.join(dir, "output.json"), "utf8"));
+  const output = JSON.parse(fs.readFileSync(fs.existsSync(nth) ? nth : fs.existsSync(own) ? own : path.join(dir, "output.json"), "utf8"));
   const result = (extra) => process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, total_cost_usd: 0.04, num_turns: 1, ...extra }));
   if (scenario === "ok") result({ structured_output: output });
   else if (scenario === "hang") setInterval(() => {}, 1000);
@@ -186,6 +196,7 @@ export async function autopilotWorkspace(): Promise<AutopilotWorkspace> {
     await writeFile(path.join(fakeDir, "output-verifier.json"), JSON.stringify(VERDICT));
     await writeFile(path.join(fakeDir, "output-director.json"), JSON.stringify(SCRIPT));
     await writeFile(path.join(fakeDir, "output-reviser.json"), JSON.stringify(REVISION));
+    await writeFile(path.join(fakeDir, "output-critic.json"), JSON.stringify(NO_FINDINGS));
     await scenario("ok");
     await renders.start();
   } catch (error) {
