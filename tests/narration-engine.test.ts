@@ -999,18 +999,25 @@ describe("narration configuration", () => {
  * through a constant. A name is secret-like when KEY, TOKEN, SECRET, PASSWORD,
  * PASSPHRASE or CREDENTIAL(S) is one of its words, or ends a word that a
  * qualifier such as API or ACCESS runs together with it (`X_APIKEY`,
- * `XAPITOKEN`); a word that merely ends so (`MONKEY`) is not.
+ * `XAPITOKEN`); a word that merely ends so (`MONKEY`) is not. A quoted name
+ * with an underscore counts whatever the length of its first word (`GH_TOKEN`,
+ * `FAL_KEY`); a quoted name without one counts only when it runs a qualifier
+ * and a secret word together, so a bare `"TOKEN"` or `"SECRET"` (a kind, a
+ * type, a label) is not a setting.
  */
 function secretSettingNames(source: string): string[] {
   const secretWord = "(?:KEY|TOKEN|SECRET|PASSWORD|PASSPHRASE|CREDENTIALS?)";
   const qualifier = "(?:API|ACCESS|AUTH|OAUTH|PRIVATE|SECRET|SIGNING|SESSION|BEARER|CLIENT|MASTER|ADMIN|SERVICE)";
   const secretLike = new RegExp(`(?:^|_)(?:${secretWord}|[A-Z0-9]*${qualifier}${secretWord})(?:_|$)`);
+  const runTogether = new RegExp(`^[A-Z0-9]*${qualifier}${secretWord}$`);
   const names = new Set<string>();
-  const note = (name: string | undefined) => {
-    if (name !== undefined && secretLike.test(name)) names.add(name);
+  // A quoted name with no underscore is only a bare word unless a qualifier and a secret word run together in it.
+  const note = (name: string | undefined, quoted = false) => {
+    if (name !== undefined && (quoted && !name.includes("_") ? runTogether : secretLike).test(name)) names.add(name);
   };
-  for (const match of source.matchAll(/\benv(?:\?\.|\.)([A-Z][A-Z0-9_]*)\b|\benv(?:\?\.)?\[\s*["'`]([A-Z][A-Z0-9_]*)["'`]\s*\]|["'`]([A-Z][A-Z0-9]{3,}(?:_[A-Z0-9]+)*)["'`]/g)) {
-    note(match[1] ?? match[2] ?? match[3]);
+  for (const match of source.matchAll(/\benv(?:\?\.|\.)([A-Z][A-Z0-9_]*)\b|\benv(?:\?\.)?\[\s*["'`]([A-Z][A-Z0-9_]*)["'`]\s*\]|["'`]([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|[A-Z][A-Z0-9]{3,})["'`]/g)) {
+    if (match[1] !== undefined || match[2] !== undefined) note(match[1] ?? match[2]);
+    else note(match[3], true);
   }
   // `const { NAME, "OTHER": alias, THIRD = fallback } = process.env`: the names before any `:` or `=` of each entry.
   for (const match of source.matchAll(/\{([^{}]*)\}\s*(?::[^=;{}]*)?=\s*(?:[\w$]+(?:\?\.|\.))*env\b(?!\s*(?:\.|\[|\?\.))/g)) {
@@ -1051,6 +1058,11 @@ describe("the provider secret list", () => {
     expect(secretSettingNames('env?.["BRACKET_CHAINED_SECRET"]')).toEqual(["BRACKET_CHAINED_SECRET"]);
     // A name whose qualifier and its word are run together.
     expect(secretSettingNames("process.env.VENDOR_APIKEY; env.XAPITOKEN; x('ACCESSKEY'); const { CLIENTSECRET } = env;")).toEqual(["VENDOR_APIKEY", "XAPITOKEN", "ACCESSKEY", "CLIENTSECRET"]);
+    // Names with a short first word, which the pattern for run-together names must not lose.
+    expect(secretSettingNames('["GH_TOKEN", "HF_TOKEN", "FAL_KEY", "XAI_API_KEY", "AWS_SECRET_ACCESS_KEY", "NEW_API_KEY"]')).toEqual(["GH_TOKEN", "HF_TOKEN", "FAL_KEY", "XAI_API_KEY", "AWS_SECRET_ACCESS_KEY", "NEW_API_KEY"]);
+    // A bare secret word, quoted, is a kind or a label; read from an environment it is a setting.
+    expect(secretSettingNames('{ kind: "TOKEN", type: "SECRET", field: "PASSWORD", "PASSPHRASE": 1 }')).toEqual([]);
+    expect(secretSettingNames("env.TOKEN; env['SECRET']")).toEqual(["TOKEN", "SECRET"]);
     // Not an environment, and not secret-like.
     expect(secretSettingNames("const { A_KEY } = config; const { PATH, HOME } = process.env; const { X_API_KEY } = process.env.NESTED; const { Y_KEY } = env ?? {};")).toEqual(["Y_KEY"]);
     expect(secretSettingNames("env.MONKEY; env.MONKEYBUSINESS; \"TURKEY\"; \"SESSION_COUNT\"; \"TOKENS\"; env?.KEYBOARD")).toEqual([]);
