@@ -1589,9 +1589,10 @@ export class Pass {
     for (const { scene, text } of order) {
       if (text !== "" && heldBy(this.doc, scene)) this.heldNarrate.set(scene.id, fingerprint({ kind: "narrate", unit: scene.id, inputs: narrateInputs(engineName, voice, sectionDirection(voice, this.doc, scene, ok), text) }).fingerprint);
     }
-    // A scene whose text cannot be shown is never realized, so nothing is narrated until it can be.
-    const unfit = speaking.filter((o) => !waits(o.scene) && realizeBlockers(this.doc, o.scene).length > 0).map((o) => `scene ${scenes.indexOf(o.scene) + 1}`);
-    if (unfit.length > 0) return this.silent("narration_waits_for_text", `${unfit.join(", ")} ${unfit.length === 1 ? "has" : "have"} a title or lines that cannot be shown, so the video is silent until that is fixed; the takes already bought are kept`, started, "info");
+    // A scene whose text cannot be shown is never realized, so nothing new is narrated until it can be;
+    // the scenes already narrated keep their takes, so none is laid out again meanwhile (#366).
+    const unfit = speaking.filter((o) => !waits(o.scene) && realizeBlockers(this.doc, o.scene).length > 0);
+    if (unfit.length > 0) return this.waitForText(unfit.map((o) => o.scene), speaking, waits, engineName, voice, ok, fix, started);
     const takes = new Map<string, SceneNarration>();
     // Scenes an editorial finding holds are laid out silent, so they count as they are.
     const pending = new Set(speaking.filter((o) => !waits(o.scene)).map((o) => o.scene.id));
@@ -1684,6 +1685,29 @@ export class Pass {
     const kept = this.narration.size > 0 ? "; the chapters already narrated keep their narration, and new narration is kept for then" : "; the other chapters' narration is kept for then";
     this.findings.push({ code: "narration_waits_for_editorial", severity: "info", message: `${names} still ${one ? "has" : "have"} an editorial finding open, so ${one ? "it is" : "they are"} not narrated and ${one ? "its" : "their"} scenes stay silent until ${one ? "it is" : "they are"} settled${kept}` });
     this.report("narrate", this.productionId, "skipped", "narration_waits_for_editorial", started);
+  }
+
+  /**
+   * While a scene's title or lines cannot be shown, nothing is bought or
+   * placed, and every other scene whose current take is already placed keeps
+   * it, as `waitForEditorial` does, so fixing the text lays out only that
+   * scene and no other is laid out silent and narrated again (#366).
+   */
+  private async waitForText(unfit: Scene[], speaking: ReadonlyArray<{ scene: Scene; text: string }>, waits: (scene: Scene) => boolean, engineName: NarrationEngineName, voice: VoiceSettings, ok: ReadonlySet<string>, fix: { voice: VoiceSettings; dropped: number } | null, started: number): Promise<void> {
+    this.narration.clear();
+    for (const { scene, text } of speaking) {
+      if (waits(scene) || unfit.includes(scene)) continue;
+      const fp = fingerprint({ kind: "narrate", unit: scene.id, inputs: narrateInputs(engineName, voice, sectionDirection(voice, this.doc, scene, ok), text) });
+      const record = await this.deps.ledger.readStep(fp.fingerprint);
+      const take = record?.status === "succeeded" ? await this.recordedTake(record) : null;
+      if (take && this.placedTake(scene.id) === take.mediaId) this.narration.set(scene.id, take);
+    }
+    if (this.narration.size > 0) await this.fixVoice(fix);
+    const scenes = this.doc.storyboard?.scenes ?? [];
+    const names = unfit.map((scene) => `scene ${scenes.indexOf(scene) + 1}`).join(", ");
+    const kept = this.narration.size > 0 ? "nothing new is narrated until that is fixed; the scenes already narrated keep their narration, and the takes already bought are kept" : "the video is silent until that is fixed; the takes already bought are kept";
+    this.findings.push({ code: "narration_waits_for_text", severity: "info", message: `${names} ${unfit.length === 1 ? "has" : "have"} a title or lines that cannot be shown, so ${kept}` });
+    this.report("narrate", this.productionId, "skipped", "narration_waits_for_text", started);
   }
 
   /** The take on a scene's own narration clip, by media id, or null when it has none. */

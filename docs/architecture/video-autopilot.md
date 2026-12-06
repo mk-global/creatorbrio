@@ -425,8 +425,9 @@ A scene is a script section, so its take is its section's narration; the engines
 - **Editorial findings about lines gate narration, not the person's render.**
   A chapter whose review has an `editorial_open` finding about one of its lines or the chapter as a whole is not narrated (one about a title holds `review` but not narration): its scenes stay silent with an information finding (`narration_waits_for_editorial`), and the run does not reach `review`.
   The other chapters' takes are bought and kept, and no take is placed anew until every chapter is clear, while a take already placed stays as it is; the compiler reads no editorial finding, so the person may preview and render meanwhile.
-- **A scene whose text cannot be shown holds all narration.**
-  While a scene's title or lines are ones realization would refuse (`title_too_long`, `caption_too_long`, `unusable_text`), nothing is bought and the video is silent with an information finding (`narration_waits_for_text`) naming the scenes; the realize step's own finding holds review, and the takes already bought are kept.
+- **A scene whose text cannot be shown holds all new narration.**
+  While a scene's title or lines are ones realization would refuse (`title_too_long`, `caption_too_long`, `unusable_text`), nothing is bought or placed, with an information finding (`narration_waits_for_text`) naming the scenes; the realize step's own finding holds review, and the takes already bought are kept.
+  Every other scene whose current take is already placed keeps it, as with an editorial finding, so no scene is laid out silent and narrated again while the text waits, and fixing it lays out only that scene (#366); with no take placed yet, the video is silent until then.
 - **Never longer than the format.**
   A narrated scene runs as long as its take and 400 ms, so after the takes are made and before any is placed the narrated length (narrated scenes as their takes, every other scene as laid out) is checked against `format.maxDurationMs`.
   When it is longer, the video is made silent with a material `narration_too_long` finding giving the seconds over, the brief's target and the three longest narrated scenes, and the takes bought are kept; buying stops once the takes made and 400 ms for each remaining scene pass the limit, and the finding then says "at least".
@@ -448,7 +449,7 @@ A scene is a script section, so its take is its section's narration; the engines
   Realization places the whole take at the scene's start, makes the scene's clips as long as the take and 400 ms of silence, and times its captions from the take's words as the compiler does (`wordCues`); a scene whose words cannot all be captioned is reported (`captions_unfit`) and not realized.
   The planned length (`durationTargetMs`) stays the script's estimate at 150 words a minute, and later scenes ripple as for any change of length.
 - **Never half spoken.**
-  When a scene that needs a new take cannot get one (no engine, a take charged and not delivered, a video longer than the format, a scene whose text cannot be shown), the whole video is silent this pass with the finding that says why, and the takes bought are kept; only the chapters an editorial finding holds wait on their own.
+  When a scene that needs a new take cannot get one (no engine, a take charged and not delivered, a video longer than the format), the whole video is silent this pass with the finding that says why, and the takes bought are kept; a scene whose text cannot be shown, and the chapters an editorial finding holds, wait while the takes already placed stay.
 - **Unchanged, nothing is spent.**
   A pass over an unchanged narrated production reuses every take and check, calls no engine and commits nothing.
 - **The narration check (`check-narration`).**

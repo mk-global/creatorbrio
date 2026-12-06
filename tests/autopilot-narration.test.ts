@@ -987,6 +987,28 @@ describe("narration within the format, the money and the person's edits (#348)",
     expect(engine.requests).toHaveLength(scenes.length);
   });
 
+  it("keeps the other scenes narrated while one scene's title cannot be shown, and lays out nothing again once it can (#366)", { timeout: 60_000 }, async () => {
+    await ws.create();
+    await pass();
+    const scenes = speakingScenes(await doc());
+    const bought = engine.requests.length;
+    const placed = () => doc().then((now) => (track(now, STUDIO_TRACKS.narration)?.clips ?? []).map((c) => [c.sceneId, (c as AudioClip).source.mediaId, c.start]));
+    const before = await placed();
+    await personChange([{ op: "editScene", sceneId: scenes[0].id, patch: { title: "A title\twith a tab" } }]);
+    const held = await pass();
+    expect(engine.requests).toHaveLength(bought);
+    // No other scene is laid out again, silent or otherwise, and every take stays where it was.
+    expect(steps(held.report, "realize").filter((s) => s.outcome === "ran").map((s) => s.unit)).toEqual([]);
+    expect(await placed()).toEqual(before);
+    expect(held.report.findings).toContainEqual(expect.objectContaining({ code: "narration_waits_for_text", severity: "info", message: expect.stringContaining("the scenes already narrated keep their narration") }));
+    expect(held.report.findings).toContainEqual(expect.objectContaining({ code: "unusable_text", severity: "material", sceneId: scenes[0].id }));
+    await personChange([{ op: "editScene", sceneId: scenes[0].id, patch: { title: "A title" } }]);
+    const fixed = await pass();
+    expect(engine.requests).toHaveLength(bought);
+    expect(steps(fixed.report, "realize").filter((s) => s.outcome === "ran").map((s) => s.unit)).toEqual([scenes[0].id]);
+    expect(await placed()).toEqual(before);
+  });
+
   it("fixes the voice again when an undo took it out, before placing takes on it", { timeout: 60_000 }, async () => {
     await ws.create();
     await pass();
