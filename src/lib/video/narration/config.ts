@@ -2,7 +2,8 @@
  * Where a production's narration comes from (#347, architecture section 9):
  *
  * - the installation: which engines are set up, from the server environment
- *   (the ElevenLabs key; the local engine's loopback address, #349);
+ *   (the ElevenLabs key; the local engine's loopback address and whisper.cpp
+ *   to time its words, #349);
  * - the brand: its default voice, engine, model and pronunciations;
  * - the production: a snapshot of the brand's default taken when it is
  *   created, then fixed, so narrating it again is reproducible.
@@ -14,63 +15,77 @@
  */
 import type { BrandNarration } from "@/types/brand";
 import type { NarrationDirection, NarrationEngineName, VoiceSettings } from "@/types/production";
-import { ElevenLabsEngine, ELEVENLABS_ADAPTER_VERSION, ELEVENLABS_DEFAULT_MODEL, ELEVENLABS_KEY_ENV, ELEVENLABS_SPEED, elevenLabsDelivery, type ElevenLabsDeps } from "./elevenlabs";
-import { NarrationError, type NarrationEngine } from "./types";
+import { deliveryApplied } from "./capabilities";
+import { ElevenLabsEngine, ELEVENLABS_ADAPTER_VERSION, ELEVENLABS_CAPABILITIES, ELEVENLABS_DEFAULT_MODEL, ELEVENLABS_KEY_ENV, ELEVENLABS_SPEED, elevenLabsDelivery, type ElevenLabsDeps } from "./elevenlabs";
+import { LOCAL_ADAPTER_VERSION, LOCAL_CAPABILITIES, LOCAL_DEFAULT_MODEL, LOCAL_ENGINE_ENV, localAddress, LocalNarrationEngine, type LocalDeps } from "./local";
+import { NarrationError, type NarrationCapabilities, type NarrationEngine } from "./types";
+import { whisperTranscriber, type WordTranscriber } from "./whisper";
+
+export { LOCAL_ENGINE_ENV } from "./local";
 
 /** Each engine's adapter version (#348), named in every narration fingerprint so a new adapter narrates again. */
-export const NARRATION_ENGINE_VERSIONS: Readonly<Record<NarrationEngineName, string>> = { elevenlabs: ELEVENLABS_ADAPTER_VERSION, local: "0" };
+export const NARRATION_ENGINE_VERSIONS: Readonly<Record<NarrationEngineName, string>> = { elevenlabs: ELEVENLABS_ADAPTER_VERSION, local: LOCAL_ADAPTER_VERSION };
+
+/** What each engine applies of a direction and where its timings come from (#349), known before an engine is built. */
+export const NARRATION_CAPABILITIES: Readonly<Record<NarrationEngineName, Readonly<NarrationCapabilities>>> = { elevenlabs: ELEVENLABS_CAPABILITIES, local: LOCAL_CAPABILITIES };
 
 /**
  * The delivery an engine actually sends for a direction (#348), which a take's
  * fingerprint names, so two directions that make the same request are the
  * same take and nothing is bought again for a change the engine never sends.
  * ElevenLabs sends the clamped rate and the energy as its voice settings, and
- * the pronunciations in the text; never pitch shift, pauses or emphasis. An
- * engine without a rule of its own (the local engine, #349) names it all.
+ * the pronunciations in the text; never pitch shift, pauses or emphasis.
+ * Another engine sends what its capabilities say it applies (#349): the local
+ * engine only the rate within its speeds, and the pronunciations.
  */
 export function deliverySent(engine: NarrationEngineName, direction: NarrationDirection): Record<string, unknown> {
-  if (engine !== "elevenlabs") return { ...direction };
-  return { ...elevenLabsDelivery(direction), ...(direction.pronunciations && Object.keys(direction.pronunciations).length > 0 ? { pronunciations: direction.pronunciations } : {}) };
+  const pronunciations = direction.pronunciations && Object.keys(direction.pronunciations).length > 0 ? { pronunciations: direction.pronunciations } : {};
+  if (engine !== "elevenlabs") return { ...deliveryApplied(NARRATION_CAPABILITIES[engine], direction), ...pronunciations };
+  return { ...elevenLabsDelivery(direction), ...pronunciations };
 }
 
-/** What a person can change so an engine is sent another request (#348): for ElevenLabs only what `deliverySent` sends of a delivery. */
+/** What a person can change so an engine is sent another request (#348): only what `deliverySent` sends of a delivery. */
 export function requestChanges(engine: NarrationEngineName): string {
-  return engine === "elevenlabs" ? `the scene's lines, its rate (within ${ELEVENLABS_SPEED.min} to ${ELEVENLABS_SPEED.max}) or energy, or the voice` : "the scene's lines, its delivery or the voice";
+  if (engine === "elevenlabs") return `the scene's lines, its rate (within ${ELEVENLABS_SPEED.min} to ${ELEVENLABS_SPEED.max}) or energy, or the voice`;
+  const { speed, energy } = NARRATION_CAPABILITIES[engine];
+  return `the scene's lines, its rate (within ${speed.min} to ${speed.max})${energy ? " or energy" : ""}, or the voice`;
 }
 
 /**
  * The model an engine uses when a voice names none (#348). Automatic
  * production writes it into the production's voice before its first take, so
  * a release that changes an engine's default never changes the model of a
- * production already narrated. The local engine (#349) has none yet.
+ * production already narrated.
  */
-export const DEFAULT_NARRATION_MODELS: Readonly<Record<NarrationEngineName, string | null>> = { elevenlabs: ELEVENLABS_DEFAULT_MODEL, local: null };
-
-/** The local engine's address (#349): an http URL on this computer. */
-export const LOCAL_ENGINE_ENV = "CREATORBRIO_LOCAL_NARRATION_URL";
+export const DEFAULT_NARRATION_MODELS: Readonly<Record<NarrationEngineName, string | null>> = { elevenlabs: ELEVENLABS_DEFAULT_MODEL, local: LOCAL_DEFAULT_MODEL };
 
 type Env = Readonly<Record<string, string | undefined>>;
 
-function loopbackUrl(value: string | undefined): URL | null {
-  if (!value) return null;
-  try {
-    const url = new URL(value.trim());
-    const loopback = url.hostname === "127.0.0.1" || url.hostname === "localhost" || url.hostname === "[::1]";
-    return url.protocol === "http:" && loopback && url.username === "" && url.password === "" ? url : null;
-  } catch {
-    return null;
-  }
-}
-
 export interface NarrationInstallation {
   elevenlabs: { configured: boolean };
-  local: { configured: boolean };
+  /** `reason` says what is missing when it is not set up, naming settings and tools, never the address or a path. */
+  local: { configured: boolean; reason?: string };
 }
 
-export function narrationInstallation(env: Env = process.env): NarrationInstallation {
+/** Whether the local engine can run here (#349): a loopback address, and whisper.cpp, its model and FFmpeg to time its words. */
+function localSetup(env: Env, alignment: Pick<WordTranscriber, "readiness">): { ok: true; url: string } | { ok: false; reason: string } {
+  const address = localAddress(env[LOCAL_ENGINE_ENV]);
+  if (!address.ok) return address;
+  const ready = alignment.readiness();
+  if (!ready.ok) return { ok: false, reason: `${ready.reason}; the local engine needs whisper.cpp, its model and FFmpeg to time its words` };
+  return { ok: true, url: address.url.href };
+}
+
+/**
+ * Which engines are set up. `alignment` is what times the local engine's
+ * words (whisper.cpp by default); `engineFor` asks the same question, so the
+ * status, the default engine and the engine built always agree.
+ */
+export function narrationInstallation(env: Env = process.env, alignment: Pick<WordTranscriber, "readiness"> = whisperTranscriber(env)): NarrationInstallation {
+  const local = localSetup(env, alignment);
   return {
     elevenlabs: { configured: (env[ELEVENLABS_KEY_ENV]?.trim() ?? "") !== "" },
-    local: { configured: loopbackUrl(env[LOCAL_ENGINE_ENV]) !== null },
+    local: local.ok ? { configured: true } : { configured: false, reason: local.reason },
   };
 }
 
@@ -111,13 +126,24 @@ export function resolveVoice(production: { voice: VoiceSettings | null }, brand:
   const engine = voice.engine ?? defaultEngine(installation);
   if (!engine) throw new NarrationError("configuration", "engine_not_configured", `No narration engine is set up. Add ${ELEVENLABS_KEY_ENV} to .env.local, or set up a local engine, and restart CreatorBrio`);
   if (!installation[engine].configured) {
-    throw new NarrationError("configuration", "engine_not_configured", engine === "elevenlabs" ? `This voice uses ElevenLabs, which is not set up: add ${ELEVENLABS_KEY_ENV} to .env.local and restart CreatorBrio` : `This voice uses a local engine, which is not set up: set ${LOCAL_ENGINE_ENV} and restart CreatorBrio`);
+    throw new NarrationError(
+      "configuration",
+      "engine_not_configured",
+      engine === "elevenlabs" ? `This voice uses ElevenLabs, which is not set up: add ${ELEVENLABS_KEY_ENV} to .env.local and restart CreatorBrio` : `This voice uses a local engine, which is not set up: ${installation.local.reason ?? `set ${LOCAL_ENGINE_ENV} and restart CreatorBrio`}`
+    );
   }
   return { engine, voice, source: production.voice ? "production" : "brand" };
 }
 
-/** The engine for a resolved voice, built from the server environment. */
-export function engineFor(engine: NarrationEngineName, env: Env = process.env, deps: Omit<ElevenLabsDeps, "key"> = {}): NarrationEngine {
-  if (engine === "elevenlabs") return new ElevenLabsEngine({ ...deps, key: env[ELEVENLABS_KEY_ENV]?.trim() ?? "" });
-  throw new NarrationError("configuration", "engine_unavailable", "The local narration engine is not available in this version of CreatorBrio yet");
+/** What an engine is built with besides the environment, for tests: ElevenLabs' and the local engine's own, and what times the local engine's words. */
+export type EngineDeps = Omit<ElevenLabsDeps, "key"> & Pick<LocalDeps, "lookup"> & { transcriber?: WordTranscriber };
+
+/** The engine for a resolved voice, built from the server environment; the local engine only when `narrationInstallation` says it is set up. */
+export function engineFor(engine: NarrationEngineName, env: Env = process.env, deps: EngineDeps = {}): NarrationEngine {
+  const { transcriber, lookup, ...shared } = deps;
+  if (engine === "elevenlabs") return new ElevenLabsEngine({ ...shared, key: env[ELEVENLABS_KEY_ENV]?.trim() ?? "" });
+  const alignment = transcriber ?? whisperTranscriber(env);
+  const local = localSetup(env, alignment);
+  if (!local.ok) throw new NarrationError("configuration", "engine_not_configured", `The local narration engine is not set up: ${local.reason}`);
+  return new LocalNarrationEngine({ url: local.url, transcriber: alignment, ...(shared.fetch ? { fetch: shared.fetch } : {}), ...(shared.timeoutMs ? { timeoutMs: shared.timeoutMs } : {}), ...(shared.limits?.answerBytes ? { limits: { answerBytes: shared.limits.answerBytes } } : {}), ...(lookup ? { lookup } : {}) });
 }

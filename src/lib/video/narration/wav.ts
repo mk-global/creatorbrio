@@ -43,9 +43,8 @@ export function readWav(buf: Buffer): WavFacts {
   throw bad();
 }
 
-/** Mono 16-bit PCM samples as a WAV file. */
-export function writeWav(samples: Int16Array, sampleRate: number): Buffer {
-  const data = samples.length * 2;
+/** A plain 16-bit PCM WAV file's 44-byte header and room for `data` bytes after it. */
+function wavFile(data: number, sampleRate: number, channels: number): Buffer {
   const buf = Buffer.alloc(44 + data);
   buf.write("RIFF", 0, "ascii");
   buf.writeUInt32LE(36 + data, 4);
@@ -53,13 +52,30 @@ export function writeWav(samples: Int16Array, sampleRate: number): Buffer {
   buf.write("fmt ", 12, "ascii");
   buf.writeUInt32LE(16, 16);
   buf.writeUInt16LE(1, 20);
-  buf.writeUInt16LE(1, 22);
+  buf.writeUInt16LE(channels, 22);
   buf.writeUInt32LE(sampleRate, 24);
-  buf.writeUInt32LE(sampleRate * 2, 28);
-  buf.writeUInt16LE(2, 32);
+  buf.writeUInt32LE(sampleRate * channels * 2, 28);
+  buf.writeUInt16LE(channels * 2, 32);
   buf.writeUInt16LE(16, 34);
   buf.write("data", 36, "ascii");
   buf.writeUInt32LE(data, 40);
+  return buf;
+}
+
+/** Mono 16-bit PCM samples as a WAV file. */
+export function writeWav(samples: Int16Array, sampleRate: number): Buffer {
+  const buf = wavFile(samples.length * 2, sampleRate, 1);
   for (let i = 0; i < samples.length; i++) buf.writeInt16LE(samples[i], 44 + i * 2);
   return buf;
+}
+
+/**
+ * The same audio as a plain WAV file (#349): one format chunk and one data
+ * chunk of exactly its length, so a streamed answer's unknown lengths and
+ * any metadata chunk a server adds are not kept with a take.
+ */
+export function canonicalWav(buf: Buffer, facts: WavFacts = readWav(buf)): Buffer {
+  const out = wavFile(facts.dataBytes, facts.sampleRate, facts.channels);
+  buf.copy(out, 44, facts.dataOffset, facts.dataOffset + facts.dataBytes);
+  return out;
 }

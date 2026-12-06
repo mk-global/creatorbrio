@@ -6,6 +6,9 @@
  * made from their Claude account, saved in its token file.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { AGENT_TOKEN_FILE_ENV } from "@/lib/agent-sign-in";
 
 vi.mock("@/lib/claude-path", () => ({
@@ -68,14 +71,53 @@ describe("the app status without Claude Code, under the contained profile (#246)
   it("says which narration engines are set up, never the key or the address (#347)", async () => {
     process.env.ELEVENLABS_API_KEY = "sk_test_status_key_0123456789";
     process.env.CREATORBRIO_LOCAL_NARRATION_URL = "http://127.0.0.1:8880";
+    const model = process.env.CREATORBRIO_WHISPER_MODEL;
+    delete process.env.CREATORBRIO_WHISPER_MODEL;
     try {
+      // An address alone does not set up the local engine (#349): whisper.cpp, its model and FFmpeg must be here to time its words.
       const text = await (await statusRoute()).text();
-      expect(JSON.parse(text).narration).toEqual({ engines: { elevenlabs: { configured: true }, local: { configured: true } } });
+      const engines = JSON.parse(text).narration.engines;
+      expect(engines).toEqual({ elevenlabs: { configured: true }, local: { configured: false, reason: expect.stringMatching(/; the local engine needs whisper\.cpp, its model and FFmpeg to time its words$/) } });
       expect(text).not.toContain("sk_test_status_key");
       expect(text).not.toContain("8880");
+      expect(text).not.toContain("127.0.0.1");
     } finally {
       delete process.env.ELEVENLABS_API_KEY;
       delete process.env.CREATORBRIO_LOCAL_NARRATION_URL;
+      if (model !== undefined) process.env.CREATORBRIO_WHISPER_MODEL = model;
+    }
+  });
+
+  it("says the local engine is set up when its address and its alignment are, and names no path (#349)", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "creatorbrio-status-local-"));
+    const names = ["CREATORBRIO_LOCAL_NARRATION_URL", "CREATORBRIO_WHISPER_CLI", "CREATORBRIO_FFMPEG", "CREATORBRIO_WHISPER_MODEL"] as const;
+    const before = Object.fromEntries(names.map((n) => [n, process.env[n]]));
+    try {
+      // Stand-ins that pass the tools' version probe, and a model file.
+      for (const tool of ["whisper-cli", "ffmpeg"]) {
+        await writeFile(path.join(dir, tool), "#!/bin/sh\nexit 0\n");
+        await chmod(path.join(dir, tool), 0o755);
+      }
+      await writeFile(path.join(dir, "ggml-model.bin"), "model");
+      Object.assign(process.env, {
+        CREATORBRIO_LOCAL_NARRATION_URL: "http://localhost:8880/v1",
+        CREATORBRIO_WHISPER_CLI: path.join(dir, "whisper-cli"),
+        CREATORBRIO_FFMPEG: path.join(dir, "ffmpeg"),
+        CREATORBRIO_WHISPER_MODEL: path.join(dir, "ggml-model.bin"),
+      });
+      vi.resetModules();
+      const { GET } = await import("@/app/api/status/route");
+      const text = await (await GET()).text();
+      expect(JSON.parse(text).narration.engines.local).toEqual({ configured: true });
+      expect(text).not.toContain(dir);
+      expect(text).not.toContain("8880");
+    } finally {
+      for (const n of names) {
+        if (before[n] === undefined) delete process.env[n];
+        else process.env[n] = before[n];
+      }
+      vi.resetModules();
+      await rm(dir, { recursive: true, force: true });
     }
   });
 });

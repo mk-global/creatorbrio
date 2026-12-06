@@ -31,7 +31,7 @@ import { remainingNarrationCharacters, remainingUsd, type KeptTake, type Ledger 
 import { expectedCharacters, narrateInputs, narrationFile, narrationLabel, narrationText, NARRATION_GENERATOR, sectionDirection, takeTranscript, textSent, voiceToFix, writeNarration, type SceneNarration } from "./narration";
 import { lengthFinding } from "./narration-length";
 import { MAX_WORD_DIFFERENCE, NARRATION_CHECK, wordDifference, type Transcriber } from "./narration-check";
-import { defaultEngine, requestChanges, voiceSnapshot, type NarrationInstallation } from "@/lib/video/narration/config";
+import { defaultEngine, LOCAL_ENGINE_ENV, requestChanges, voiceSnapshot, type NarrationInstallation } from "@/lib/video/narration/config";
 import { NarrationError, type NarrationEngine, type NarrationTake } from "@/lib/video/narration/types";
 import { wordsOf } from "@/lib/video/narration/transcripts";
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
@@ -1564,7 +1564,9 @@ export class Pass {
     const current = this.doc.voice ?? voiceSnapshot(this.deps.brand.narration);
     if (!current) return this.silent("narration_no_voice", "No narration voice is chosen, so the video is silent. Set the brand's narration voice in its narration settings (the brands API, PUT /api/brands/<id>), then press Resume", started);
     const engineName = current.engine ?? defaultEngine(installation);
-    if (!engineName) return this.silent("narration_engine_not_set_up", "No narration engine is set up, so the video is silent. Add ELEVENLABS_API_KEY to .env.local and restart CreatorBrio, then press Resume", started);
+    if (!engineName) {
+      return this.silent("narration_engine_not_set_up", `No narration engine is set up, so the video is silent. Add ELEVENLABS_API_KEY to .env.local, or set up a local engine (${LOCAL_ENGINE_ENV}), restart CreatorBrio, then press Resume`, started);
+    }
     let fix = voiceToFix(this.doc, this.deps.brand.narration, engineName);
     const voice = fix?.voice ?? this.doc.voice!;
     const ok = this.narratableIds();
@@ -1620,7 +1622,8 @@ export class Pass {
       // Buying stops once the takes made certainly pass the format.
       if (lengthFinding(this.doc, takes, pending)?.severity === "material") break;
       if (!installation[engineName].configured || !this.deps.narration) {
-        return this.silent("narration_engine_not_set_up", engineName === "elevenlabs" ? "This voice uses ElevenLabs, which is not set up, so the video is silent: add ELEVENLABS_API_KEY to .env.local, restart CreatorBrio and press Resume" : "This voice uses a local engine, which is not set up, so the video is silent", started);
+        const why = engineName === "elevenlabs" ? "add ELEVENLABS_API_KEY to .env.local, restart CreatorBrio and press Resume" : `${installation.local.reason ?? `set ${LOCAL_ENGINE_ENV}`}; then press Resume`;
+        return this.silent("narration_engine_not_set_up", `This voice uses ${engineName === "elevenlabs" ? "ElevenLabs" : "a local engine"}, which is not set up, so the video is silent: ${why}`, started);
       }
       if (!engine) {
         const ready = await this.narrationEngine(engineName);

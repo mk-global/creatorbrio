@@ -106,13 +106,35 @@ export class NarrationError extends Error {
   }
 }
 
+/**
+ * What an engine applies of a direction and where its word timings come from
+ * (#349), declared so a caller knows before a take what the engine would send
+ * and what it could never apply.
+ */
+export interface NarrationCapabilities {
+  /** The speaking rates the engine accepts: a rate outside is sent clamped to them. */
+  speed: { readonly min: number; readonly max: number };
+  /** Whether the take applies a direction's energy, pitch shift, pauses and emphasis. */
+  energy: boolean;
+  pitchShift: boolean;
+  pauses: boolean;
+  emphasis: boolean;
+  /** The take's word timings: the engine's own, the known text aligned to the audio, or made up by a stand-in. */
+  wordTimings: "engine" | "alignment" | "synthetic";
+  /** Whether CreatorBrio lists the engine's voices; none does yet, so a voice is named by its id. */
+  voiceListing: boolean;
+}
+
 export interface NarrationEngine {
   readonly name: NarrationEngineName | "stand-in";
+  readonly capabilities: Readonly<NarrationCapabilities>;
   /**
    * The engine is reachable, and its plan allows the production's use.
    * Returns the plan's name, if the engine has plans; throws a NarrationError
    * otherwise. `narrate` runs it itself the first time (once per engine and
-   * usage, remembered), so a caller never has to remember to.
+   * usage, remembered), so a caller never has to remember to. The local
+   * engine (#349) has no plan: it checks its address and its alignment
+   * before every narration instead.
    */
   preflight(usage: UsageIntent, signal?: AbortSignal): Promise<{ plan: string | null }>;
   narrate(request: NarrationRequest): Promise<NarrationTake>;

@@ -12,7 +12,8 @@
  */
 import { createHash } from "node:crypto";
 import type { NarrationDirection, UsageIntent } from "@/types/production";
-import { NarrationError, type NarrationEngine, type NarrationRequest, type NarrationTake } from "./types";
+import { neverConnected, readBounded } from "./http";
+import { NarrationError, type NarrationCapabilities, type NarrationEngine, type NarrationRequest, type NarrationTake } from "./types";
 import { readWav } from "./wav";
 import { normalizedText, spokenContext, spokenText, wordTimings } from "./words";
 
@@ -41,6 +42,8 @@ export interface ElevenLabsLimits {
 export const ELEVENLABS_LIMITS: Readonly<ElevenLabsLimits> = { answerBytes: MAX_AUDIO_BYTES * 2, planBytes: 1024 * 1024, errorBytes: 16 * 1024 };
 /** Speed as ElevenLabs documents it (2026-12-04): 0.7 to 1.2. A direction's rate can be wider (0.8 to 1.25). */
 export const ELEVENLABS_SPEED = { min: 0.7, max: 1.2 } as const;
+/** What the adapter applies of a direction (#349): the rate within its speed, the energy as stability; timings are ElevenLabs' own. */
+export const ELEVENLABS_CAPABILITIES: Readonly<NarrationCapabilities> = { speed: ELEVENLABS_SPEED, energy: true, pitchShift: false, pauses: false, emphasis: false, wordTimings: "engine", voiceListing: false };
 /** The key goes in a header: visible ASCII only, no space. */
 const KEY_CHARACTERS = /^[\x21-\x7e]+$/;
 
@@ -91,17 +94,6 @@ function unknownOutcome(status: number, body: string | null): boolean {
   return GATEWAY_STATUSES.has(status) || typeof detail !== "object" || detail === null || Array.isArray(detail);
 }
 
-/** The errors of a connection that was never made, so nothing was sent: refused, no such host or route, a connect timeout. */
-const NEVER_CONNECTED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "EADDRNOTAVAIL", "UND_ERR_CONNECT_TIMEOUT"]);
-
-function neverConnected(error: unknown): boolean {
-  const cause = (error as { cause?: { code?: unknown; errors?: unknown } } | null)?.cause;
-  if (!cause) return false;
-  if (typeof cause.code === "string") return NEVER_CONNECTED.has(cause.code);
-  // Several addresses tried in turn (happy eyeballs): never connected only when none was.
-  return Array.isArray(cause.errors) && cause.errors.length > 0 && cause.errors.every((e) => NEVER_CONNECTED.has((e as { code?: string })?.code ?? ""));
-}
-
 /** The provider's id for a request, when its answer names a plain one: in its header, or else in an error body's `detail.request_id`. */
 function requestIdOf(response: Response, body?: string): string | null {
   const id = response.headers.get("request-id") ?? (body === undefined ? null : (parseJson(body) as { detail?: { request_id?: unknown } } | null)?.detail?.request_id);
@@ -114,35 +106,6 @@ function parseJson(body: string): unknown {
   } catch {
     return null;
   }
-}
-
-/**
- * A response body read as it arrives, counted in bytes after any decompression
- * (a compressed answer cannot exceed the limit by inflating, whatever length it
- * declares, and one with no declared length cannot by being long). Past the
- * limit the stream is cancelled, so nothing more is read, and the result is null.
- */
-async function readBounded(response: Response, limit: number): Promise<string | null> {
-  const declared = response.headers.get("content-length");
-  if (declared !== null && Number(declared) > limit) {
-    void response.body?.cancel().catch(() => undefined);
-    return null;
-  }
-  const reader = response.body?.getReader();
-  if (!reader) return "";
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > limit) {
-      void reader.cancel().catch(() => undefined);
-      return null;
-    }
-    chunks.push(value);
-  }
-  return Buffer.concat(chunks).toString("utf8");
 }
 
 /** What a success answer charged: its cost header when that is a whole number, else the text that was sent. */
@@ -243,6 +206,7 @@ export function seedFor(text: string, voiceId: string, model: string): number {
 
 export class ElevenLabsEngine implements NarrationEngine {
   readonly name = "elevenlabs" as const;
+  readonly capabilities = ELEVENLABS_CAPABILITIES;
   /** A private field, so no serialisation, inspection or log of an engine can show the key. */
   readonly #key: string;
   private readonly fetch: typeof fetch;
