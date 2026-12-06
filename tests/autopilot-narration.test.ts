@@ -1127,6 +1127,32 @@ describe.skipIf(E2E_MISSING)(`a real narrated render${E2E_MISSING ? ` (skipped: 
       await renders.idle();
     }
   });
+
+  it("fails the render check where a placed take is not heard in the export (#366)", { timeout: 300_000 }, async () => {
+    const { symlink } = await import("node:fs/promises");
+    const { createRenderPipeline } = await import("@/lib/video/render/pipeline");
+    const { RenderJobs } = await import("@/lib/video/render/jobs");
+    const cwd = process.cwd();
+    await symlink(path.join(cwd, "node_modules"), path.join(ws.workdir, "node_modules"));
+    process.chdir(ws.workdir);
+    // A pipeline built without the store folder reads no transcripts, so it leaves every take out of the mix: the export is silent.
+    const renders = new RenderJobs({ root: path.join(ws.workdir, "video-renders-real"), pipeline: createRenderPipeline({ media: ws.media }), backoff: () => 0 });
+    await renders.start();
+    try {
+      service = new ProductionService(ws.store, ws.media, renders);
+      await ws.create();
+      const { report } = await pass({ realRenderCheck: true });
+      expect(ran(report, "check-render")).toEqual([ID]);
+      const d = await doc();
+      const silent = report.findings.filter((f) => f.code === "narration_silent");
+      expect(silent.map((f) => [f.sceneId, f.severity])).toEqual(speakingScenes(d).map((s) => [s.id, "material"]));
+      expect(d.stage).not.toBe("review");
+    } finally {
+      process.chdir(cwd);
+      renders.stop();
+      await renders.idle();
+    }
+  });
 });
 
 describe.skipIf(FFMPEG_MISSING)(`the WAV probe stand-in${FFMPEG_MISSING ? ` (skipped: ${FFMPEG_MISSING})` : ""}`, () => {
