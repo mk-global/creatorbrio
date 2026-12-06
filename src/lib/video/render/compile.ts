@@ -359,17 +359,20 @@ class Compilation {
   /** The words a narrated scene's automatic caption is made again from, or null when it is compiled as stored (#348; `docs/architecture/video-rendering.md`). */
   private remadeFrom(clip: GraphicsClip, cues: ReadonlyArray<{ startFrame: number; endFrame: number; text: string }>, said: SceneSpeech): readonly TimedWord[] | null {
     const stored = cues.flatMap((c) => c.text.normalize("NFC").split(/\s+/).filter(Boolean));
-    const at = said.words.findIndex((_, i) => stored.every((w, j) => said.words[i + j]?.text === w));
-    if (at < 0) return said.words;
+    // Where the clip's words begin in a list of words, at every place a take says them more than once.
+    const startsIn = (words: ReadonlyArray<{ text: string }>) => words.flatMap((_, i) => (stored.every((w, j) => words[i + j]?.text === w) ? [i] : []));
+    const played = startsIn(said.words);
+    if (played.length === 0) return said.words;
     if (!said.moved) return null;
     const end = clip.start + clip.duration;
     // Realization's cues for this window: of the whole take laid from the clip's start, or, for the later half of a
     // clip split where a cue began, of the take laid so that half's first word is said at its start (#366).
-    const first = said.take.findIndex((_, i) => stored.every((w, j) => said.take[i + j]?.text === w));
-    const origins = [clip.start, ...(first > 0 ? [clip.start - Math.round((said.take[first].startUs * this.fps) / 1_000_000)] : [])];
+    const origins = [clip.start, ...startsIn(said.take).filter((i) => i > 0).map((i) => clip.start - Math.round((said.take[i].startUs * this.fps) / 1_000_000))];
     const own = JSON.stringify(cues.map((c) => ({ start: c.startFrame, end: c.endFrame, text: c.text })));
     const realized = origins.some((origin) => JSON.stringify(wordCues(playedWords({ start: origin, source: { inUs: 0, outUs: Number.POSITIVE_INFINITY } }, said.take, this.fps), clip.start, end)) === own);
     if (!realized) return null;
+    // Of the places its words are played, the one said nearest the clip's start is this clip's.
+    const at = played.reduce((best, i) => (Math.abs(said.words[i].frame - clip.start) < Math.abs(said.words[best].frame - clip.start) ? i : best));
     return said.words.slice(at, at + stored.length).map((w) => ({ text: w.text, frame: Math.min(Math.max(w.frame, clip.start), end - 1) }));
   }
 

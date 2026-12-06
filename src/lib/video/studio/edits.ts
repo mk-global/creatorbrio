@@ -23,6 +23,7 @@
  * timeline draws what the store holds.
  */
 import { isAutomaticCaption } from "@/lib/video/production/caption-source";
+import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import type { Clip, FrameRate, JsonValue, Production, Track } from "@/types/production";
 import { secondsToFrame } from "./frames";
@@ -337,7 +338,7 @@ export function planReorder(production: Production, clipId: string, direction: "
   if (!first || !second) return null;
   return {
     summary: direction === "earlier" ? "Move clip earlier" : "Move clip later",
-    ops: [...swap(first, second), ...(found.track.kind === "audio" ? captionsAlong(production, first, second) : [])],
+    ops: [...swap(first, second), ...(found.track.id === STUDIO_TRACKS.narration ? captionsAlong(production, first, second) : [])],
   };
 }
 
@@ -351,11 +352,12 @@ function swap(first: Clip, second: Clip): ProductionOp[] {
 }
 
 /**
- * Two takes of different scenes swapping places carry their scenes' automatic
- * captions along (#366): the captions show the takes' words, which a caption
- * cannot show outside its own clip. Only when each scene has exactly one
- * captions clip, automatic production's own, and the two are neighbours on
- * their lane in the takes' order; otherwise the takes swap alone.
+ * Two takes of different scenes swapping places on the narration lane carry
+ * their scenes' automatic captions along (#366); no other audio does. The
+ * captions show the takes' words, which a caption cannot show outside its own
+ * clip. Only when each scene has exactly one captions clip, automatic
+ * production's own, and the two are neighbours on their lane in the takes'
+ * order; otherwise the takes swap alone.
  */
 function captionsAlong(production: Production, first: Clip, second: Clip): ProductionOp[] {
   if (first.sceneId === second.sceneId) return [];
