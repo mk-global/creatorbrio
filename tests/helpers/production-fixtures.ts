@@ -485,3 +485,81 @@ export function hybridProduction(): Production {
     deliverables: [],
   });
 }
+
+/** Words a person typed into a caption before #345, which a pass of the earlier engine then moved and stamped `system`. */
+export const TYPED_CAPTION = "My own words, typed before a pass moved this caption.";
+
+/**
+ * A production made by hand, as a person or an agent builds one through the
+ * Production API, with no automatic run (#357). Scene 1's line cites nothing,
+ * and its caption carries the `system` stamp of the earlier engine over words
+ * a person typed (`TYPED_CAPTION`), so the compiler shows the line instead.
+ * Scene 2's line cites a researched claim no verdict describes, so it is held
+ * from narration, and its caption is the person's. Only graphics, so it
+ * compiles with no media registered.
+ */
+export function handBuiltProduction(id = "hand-built", at = T0): Production {
+  const caption = (clipId: string, sceneId: string, start: number, text: string, by: Provenance["by"]): GraphicsClip => ({
+    kind: "graphics",
+    id: clipId,
+    start,
+    duration: 90,
+    capability: { id: "captions.timed", version: "1.0.0", params: { preset: "sentence", position: "lower", cues: [{ start: 0, end: 90, text }] } },
+    layer: "front",
+    sceneId,
+    provenance: { by, changeSetId: "cs-1" },
+  });
+  return {
+    schemaVersion: PRODUCTION_SCHEMA_VERSION,
+    id,
+    name: "Hand built reel",
+    brandId: "default",
+    styleProfileId: null,
+    workflow: "script",
+    usageIntent: "commercial",
+    revision: 0,
+    stage: "assembly",
+    format: { width: 1080, height: 1920, fps: 30, maxDurationMs: 90_000, platform: "instagram-reel" },
+    brief: { ...brief(), updatedAt: at },
+    research: {
+      questions: [],
+      sources: [research().sources[0]],
+      claims: [{ id: "claim-1", text: "Morning light helps people fall asleep earlier.", sourceIds: ["src-1"], status: "supported", sensitive: false }],
+      status: "draft",
+    },
+    script: {
+      origin: "written",
+      hookOptions: [],
+      selectedHookId: null,
+      sections: [
+        {
+          id: "sec-1",
+          role: "point",
+          lines: [
+            { id: "line-1", speaker: "narrator", text: "Start the evening an hour earlier.", claimIds: [] },
+            { id: "line-2", speaker: "narrator", text: "Morning light helps you fall asleep sooner.", claimIds: ["claim-1"] },
+          ],
+        },
+      ],
+      status: "draft",
+    },
+    storyboard: {
+      id: "board-1",
+      scenes: [scene("scene-1", { title: "An earlier evening", scriptLineIds: ["line-1"] }), scene("scene-2", { title: "Light in the morning", scriptLineIds: ["line-2"] })],
+      structure: null,
+      status: "draft",
+    },
+    media: [],
+    timeline: {
+      tracks: [{ id: "t-captions", kind: "graphics", hidden: false, clips: [caption("scene-1-cap", "scene-1", 0, TYPED_CAPTION, "system"), caption("scene-2-cap", "scene-2", 90, "Light in the morning.", "user")] }],
+      captions: { presetId: null, hidden: false },
+      audio: { masterLufs: -14, ducking: { depthDb: 12, attackMs: 80, releaseMs: 300 } },
+      markers: [],
+    },
+    voice: null,
+    review: { comments: [] },
+    deliverables: [],
+    createdAt: at,
+    updatedAt: at,
+  } as Production;
+}

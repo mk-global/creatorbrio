@@ -26,6 +26,7 @@ import type {
   VideoClip,
 } from "@/types/production";
 import { framesToSourceSpanUs } from "../time";
+import { captionTexts } from "../caption-source";
 import { claimBasis, sameClaimContent } from "../claims";
 import type { Actor, AdvanceRequest, ChangeIssueCode, ChangeSet, ProductionOp } from "./types";
 
@@ -465,6 +466,13 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
       const { clip } = findClip(doc, op.clipId, `${path}.clipId`);
       if (op.sceneId === null) delete clip.sceneId;
       else clip.sceneId = op.sceneId;
+      clip.provenance = stamp(state);
+      return;
+    }
+    case "keepCaptionWords": {
+      // Whose words a caption holds is its stamp: this one is the person's from now on, with the words it has.
+      const { clip } = findClip(doc, op.clipId, `${path}.clipId`);
+      if (clip.kind !== "graphics" || captionTexts(clip) === null) fail("invalid_op", `${path}.clipId`, "only a captions clip holds words to keep");
       clip.provenance = stamp(state);
       return;
     }

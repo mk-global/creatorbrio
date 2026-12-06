@@ -246,7 +246,7 @@ So a person's or an agent's trim, nudge, drag, re-timing or split (what the Stud
 A change to any word, a cue added or removed with no trim or split, or a clip inserted (an id removed and inserted again, and any half split from it, included) stamps the clip with whoever made it, and no clip a person or an agent made is ever turned into an automatic one, since only clips stamped `system` before the change set qualify.
 Removing a clip makes nothing new, so a change set that splits a caption and removes the original keeps the surviving half automatic, as the Studio's split and delete in two change sets do (#357).
 A change set may not move such a clip out of its scene (to no scene or to another) while its words are still the script's (`detachedCaptionIssues`): the compiler would no longer show the script in it, and a line held or deleted since could stay in a render.
-The person writes words of their own first, in the same change set or before, or removes the clip.
+The person writes words of their own first, in the same change set or before, keeps the words it holds as theirs (`keepCaptionWords`, below), or removes the clip.
 The move automatic production makes to keep scenes contiguous leaves a person's or an agent's stamp as it is.
 An automatic caption shows what the scene's script lines that may be narrated say now, and nothing when none may be, in every run state (stopped, failed or out of budget as well as running), and for a scene the person decided, without any pass.
 That is decided clip by clip, from the words alone, and the same way for trims and splits:
@@ -266,7 +266,13 @@ The picture, the overlay, the `.srt`, the `.vtt` and the render's snapshot (comp
 The stored clips are not changed, so the compiled plan can differ from the clips of a scene the person decided or cut.
 A scene realized with every line held has no caption clip, so a line released there appears once the scene is realized again, unless the person decided or edited it, which automatic production never realizes again; nothing leaks in the meantime, there is only no caption.
 So in a decided or hand-edited scene whose every line was held a released line has no caption until the person reopens the scene or adds a caption in the Inspector.
-A captions clip a person typed before a move by automatic production stopped taking clips over, and that a pass has moved since, may carry a `system` stamp from the earlier engine; it is treated as automatic, and the script's words replace its words.
+A captions clip a person typed before a move by automatic production stopped taking clips over, and that a pass has moved since, may carry a `system` stamp from the earlier engine; it is treated as automatic, and the script's words replace its words until the person keeps them (#357).
+Nothing reads the journal to tell such a clip from one automatic production wrote, and no authorship is rewritten automatically.
+The Studio offers the step instead: on an automatic caption whose stored words differ from what the preview shows of it, the Inspector shows the stored words and **Use these words** ([video-studio-page.md](video-studio-page.md#inspector)).
+That commits one change set of `keepCaptionWords`, which stamps the clip with the person and changes nothing else, so it is undone like any edit.
+From then on the clip is the person's: it shows its own words, except while a line of its scene is held, as any caption of theirs.
+Only a person may send it, never an agent or automatic production ([video-production-api.md](video-production-api.md#held-lines-and-caption-words)).
+A scene with a captions clip whose words are a person's or an agent's is one automatic production never realizes again, even when the clip holds exactly the words realization made: the realization digest marks such a clip as theirs (`realizationDigest` in `src/lib/video/production/changes/realization.ts`), so the scene reads as edited by hand and a pass never replaces the person's caption.
 Removing a captions clip and inserting a new one with the same words is authoring, not a change of the clip, and the engine cannot tell it from a person writing a caption of their own.
 
 The reviser of a line reads the same way: the line, the lines before and after it, the claims the line cited when it was written (each marked as still citable or not) and the claims it may cite are each inside an untrusted block, because the lines restate the claims one step on; only the labels and the markers are outside.

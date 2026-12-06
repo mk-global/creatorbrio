@@ -157,6 +157,11 @@ export type ProductionOp =
   | { op: "setClipTransition"; clipId: string; transition: TransitionRef | null }
   | { op: "setGraphicParams"; clipId: string; params: JsonValue }
   | { op: "setClipScene"; clipId: string; sceneId: string | null }
+  /**
+   * Person-only (#357): makes a captions clip the person's with the words it holds, which writes no words. A caption
+   * automatic production made shows the script's lines; once it is the person's it shows its own words.
+   */
+  | { op: "keepCaptionWords"; clipId: string }
   | { op: "addMarker"; marker: Omit<Marker, "by"> }
   | { op: "removeMarker"; markerId: string }
   // review

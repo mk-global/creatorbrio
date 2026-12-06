@@ -8,7 +8,12 @@
  * clip, and without its provenance (which records who last changed it, and
  * stays `system` on a captions clip that only had its timing changed), so a
  * timing ripple that moves a whole scene leaves both unchanged and never
- * marks later scenes hand-edited.
+ * marks later scenes hand-edited. A captions clip whose words are a person's
+ * or an agent's (not stamped `system`) is the one exception: it is marked as
+ * theirs, so a scene whose caption a person made their own, even with the
+ * words it already held, is never one automatic production may realize over
+ * (#357). Automatic production only realizes clips stamped `system`, so every
+ * fingerprint it records is unchanged by this.
  *
  * The engine owns these fields: it stamps the fingerprint when a realization
  * is recorded and recomputes `diverged` for every scene at every commit, so
@@ -18,6 +23,7 @@
 import { createHash } from "node:crypto";
 
 import type { Clip, Production } from "@/types/production";
+import { captionTexts } from "../caption-source";
 
 /** JSON with object keys sorted, so equal content always has one spelling. */
 export function canonicalJson(value: unknown): string {
@@ -29,6 +35,9 @@ export function canonicalJson(value: unknown): string {
   return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
 }
 
+/** Whether a clip is a captions clip whose words a person or an agent wrote or kept. */
+const theirs = (clip: Clip) => clip.kind === "graphics" && clip.provenance.by !== "system" && captionTexts(clip) !== null;
+
 /** The scene-relative digest of the clips `sceneId` owns, as lower-case SHA-256 hex. */
 export function realizationDigest(doc: Production, sceneId: string): string {
   const owned: Array<{ track: string; clip: Clip }> = [];
@@ -37,7 +46,7 @@ export function realizationDigest(doc: Production, sceneId: string): string {
   }
   const origin = owned.length === 0 ? 0 : Math.min(...owned.map((o) => o.clip.start));
   const relative = owned
-    .map(({ track, clip }) => ({ track, clip: { ...clip, start: clip.start - origin, provenance: undefined } }))
+    .map(({ track, clip }) => ({ track, clip: { ...clip, start: clip.start - origin, provenance: undefined }, ...(theirs(clip) ? { theirs: true } : {}) }))
     .sort((a, b) => (a.clip.id < b.clip.id ? -1 : a.clip.id > b.clip.id ? 1 : 0));
   return createHash("sha256").update(canonicalJson(relative), "utf-8").digest("hex");
 }

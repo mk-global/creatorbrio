@@ -252,6 +252,10 @@ function actorIssues(ops: ProductionOp[], by: Actor): ChangeIssue[] {
     if (by !== "user" && op.op === "setScriptStatus" && op.status === "approved") {
       issues.push({ opIndex: i, path: `${path}.status`, code: "forbidden", message: "only a person can approve the script" });
     }
+    // Saying that a caption's words are one's own is a person's statement about what they typed (#357), never an agent's or automatic production's.
+    if (by !== "user" && op.op === "keepCaptionWords") {
+      issues.push({ opIndex: i, path, code: "forbidden", message: "only a person can keep a caption's words as their own" });
+    }
     // A claim marked as the person's own assertion (with no passage cited) is narrated as theirs and never verified (#345), so only a
     // person can make one: an agent or automatic production cannot launder a claim of its own into one.
     if (by !== "user" && op.op === "upsertClaim" && op.claim?.status === "user-asserted") {
@@ -324,16 +328,16 @@ export function applyChangeSet(production: Production, input: unknown, options: 
     }
   }
 
-  // The engine owns a realization's fingerprint: the scene's clips once every operation has applied.
-  for (const sceneId of state.realized ?? []) {
-    const scene = state.draft.storyboard?.scenes.find((s) => s.id === sceneId);
-    if (scene?.realization) scene.realization.fingerprint = realizationDigest(state.draft, sceneId);
-  }
-
   // A captions clip that still holds the script's words stays in its scene, and one that writes no words stays automatic production's (#345).
   const detached = detachedCaptionIssues(production, state.draft, cs.ops, cs.by);
   if (detached.length > 0) return { status: "rejected", stage: "operations", issues: detached };
   keepAutomaticCaptions(production, state.draft, cs.ops, cs.by);
+
+  // The engine owns a realization's fingerprint: the scene's clips once every operation has applied and every caption has its author (#357).
+  for (const sceneId of state.realized ?? []) {
+    const scene = state.draft.storyboard?.scenes.find((s) => s.id === sceneId);
+    if (scene?.realization) scene.realization.fingerprint = realizationDigest(state.draft, sceneId);
+  }
 
   const guard = [
     ...(cs.by === "system" ? heldClipIssues(production, state.draft) : []),
