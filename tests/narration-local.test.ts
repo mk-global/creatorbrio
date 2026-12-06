@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer, request as httpRequest, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { gzipSync } from "node:zlib";
 import path from "node:path";
 
 // The local narration engine (#349): a stand-in speech server on 127.0.0.1
@@ -12,7 +14,7 @@ import { alignedWordTimings, alignWords, comparableWords, MIN_ALIGNED_SHARE, typ
 import { deliveryApplied, notAppliedBy } from "@/lib/video/narration/capabilities";
 import { defaultEngine, deliverySent, engineFor, NARRATION_CAPABILITIES, narrationInstallation, requestChanges, resolveVoice } from "@/lib/video/narration/config";
 import { ELEVENLABS_CAPABILITIES, ElevenLabsEngine } from "@/lib/video/narration/elevenlabs";
-import { classifyLocal, isLoopbackAddress, LOCAL_CAPABILITIES, LOCAL_DEFAULT_MODEL, LOCAL_MAX_INPUT_CHARS, localAddress, LocalNarrationEngine, speechUrl } from "@/lib/video/narration/local";
+import { classifyLocal, isLoopbackAddress, LOCAL_CAPABILITIES, LOCAL_DEFAULT_MODEL, LOCAL_MAX_INPUT_CHARS, localAddress, LocalNarrationEngine, speechUrl, type SendRequest } from "@/lib/video/narration/local";
 import { STAND_IN_CAPABILITIES, StandInNarrationEngine } from "@/lib/video/narration/stand-in";
 import { NarrationError, type NarrationRequest } from "@/lib/video/narration/types";
 import { readWav, writeWav } from "@/lib/video/narration/wav";
@@ -205,7 +207,7 @@ describe("aligning what whisper.cpp heard to the section's words (#349)", () => 
 
 describe("the local engine's address (#349)", () => {
   it("accepts only an http address on this computer, without credentials, query or fragment", () => {
-    for (const url of ["http://127.0.0.1:8880", "http://127.4.5.6:8880/", "http://[::1]:8880", "http://localhost:8880/v1", "http://LOCALHOST:8880", "http://127.1:8880"]) expect(localAddress(url).ok, url).toBe(true);
+    for (const url of ["http://127.0.0.1:8880", "http://127.4.5.6:8880/", "http://[::1]:8880", "http://localhost:8880/v1", "http://LOCALHOST:8880", "http://127.1:8880", "http://127.0.0.1:80"]) expect(localAddress(url).ok, url).toBe(true);
     for (const url of [
       "https://127.0.0.1:8880",
       "http://8.8.8.8:8880",
@@ -217,6 +219,9 @@ describe("the local engine's address (#349)", () => {
       "http://[::ffff:127.0.0.1]:8880",
       "http://user:pw@127.0.0.1:8880",
       "http://user@localhost:8880",
+      "http://127.0.0.1",
+      "http://localhost/v1",
+      "http://[::1]:/",
       "http://127.0.0.1:8880/?key=1",
       "http://127.0.0.1:8880/#x",
       "http://example.com",
@@ -344,6 +349,10 @@ describe("the local engine (#349)", () => {
   it("refuses an answer that is not 16-bit PCM WAV", async () => {
     const server = await speechServer((_, res) => void res.writeHead(200, { "content-type": "audio/mpeg" }).end(Buffer.from("ID3 not a wav at all")));
     await expect(new LocalNarrationEngine({ url: server.url, transcriber: heardTranscriber(server) }).narrate(request())).rejects.toMatchObject({ failure: "permanent", code: "unexpected_audio" });
+    // It asks for the answer as it is, and never inflates a compressed one.
+    const compressed = await speechServer((_, res) => void res.writeHead(200, { "content-type": "audio/wav", "content-encoding": "gzip" }).end(gzipSync(audioFor(SECTION))));
+    await expect(new LocalNarrationEngine({ url: compressed.url, transcriber: heardTranscriber(compressed) }).narrate(request())).rejects.toMatchObject({ failure: "permanent", code: "unexpected_audio" });
+    expect(compressed.seen[0].headers["accept-encoding"]).toBe("identity");
   });
 
   it("never follows a redirect, to loopback or anywhere else", async () => {
@@ -397,10 +406,10 @@ describe("the local engine (#349)", () => {
     const server = await speechServer();
     const url = server.url;
     await new Promise((resolve) => servers.pop()!.close(resolve));
-    const fetches = vi.fn(fetch);
-    const error = await new LocalNarrationEngine({ url, transcriber: heardTranscriber(server), fetch: fetches }).narrate(request()).catch((e) => e);
+    const sends = vi.fn<SendRequest>((options, onAnswer) => httpRequest(options, onAnswer));
+    const error = await new LocalNarrationEngine({ url, transcriber: heardTranscriber(server), request: sends }).narrate(request()).catch((e) => e);
     expect(error).toMatchObject({ failure: "transient", code: "unreachable" });
-    expect(fetches).toHaveBeenCalledTimes(1);
+    expect(sends).toHaveBeenCalledTimes(1);
   });
 
   it("stops at once when the narration is stopped, as a stop and never a failure", async () => {
@@ -443,12 +452,12 @@ describe("the local engine (#349)", () => {
   it("refuses localhost when it resolves anywhere but loopback, before sending anything", async () => {
     const server = await speechServer();
     const port = new URL(server.url).port;
-    const fetches = vi.fn(fetch);
+    const sends = vi.fn<SendRequest>((options, onAnswer) => httpRequest(options, onAnswer));
     for (const resolved of [["192.168.1.5"], ["127.0.0.1", "10.0.0.2"], ["::ffff:127.0.0.1"], []]) {
-      const engine = new LocalNarrationEngine({ url: `http://localhost:${port}`, transcriber: heardTranscriber(server), fetch: fetches, lookup: async () => resolved });
+      const engine = new LocalNarrationEngine({ url: `http://localhost:${port}`, transcriber: heardTranscriber(server), request: sends, lookup: async () => resolved });
       await expect(engine.narrate(request()), resolved.join(",")).rejects.toMatchObject({ failure: "configuration", code: "address_not_loopback" });
     }
-    expect(fetches).not.toHaveBeenCalled();
+    expect(sends).not.toHaveBeenCalled();
     expect(server.seen).toHaveLength(0);
   });
 
@@ -456,16 +465,61 @@ describe("the local engine (#349)", () => {
     const server = await speechServer();
     const port = new URL(server.url).port;
     const targets: string[] = [];
-    const fetches = vi.fn((url: string | URL | Request, init?: RequestInit) => {
-      targets.push(String(url));
-      return fetch(url, init);
-    }) as unknown as typeof fetch;
+    const sends: SendRequest = (options, onAnswer) => {
+      targets.push(`${options.host} ${options.port} ${options.path}`);
+      return httpRequest(options, onAnswer);
+    };
     // ::1 is resolved first, where nothing listens; 127.0.0.1 is where the server is.
-    const engine = new LocalNarrationEngine({ url: `http://localhost:${port}/v1`, transcriber: heardTranscriber(server), fetch: fetches, lookup: async () => ["::1", "127.0.0.1"] });
+    const engine = new LocalNarrationEngine({ url: `http://localhost:${port}/v1`, transcriber: heardTranscriber(server), request: sends, lookup: async () => ["::1", "127.0.0.1"] });
     const take = await engine.narrate(request());
     expect(take.words.map((w) => w.word)).toEqual(SECTION.split(" "));
-    expect(targets).toEqual([`http://[::1]:${port}/v1/audio/speech`, `http://127.0.0.1:${port}/v1/audio/speech`]);
+    expect(targets).toEqual([`::1 ${port} /v1/audio/speech`, `127.0.0.1 ${port} /v1/audio/speech`]);
     expect(server.seen).toHaveLength(1);
+    // The address checked is where it goes; the name the person gave is the one the server is told.
+    expect(server.seen[0].headers.host).toBe(`localhost:${port}`);
+  });
+
+  it("never sends its request through a proxy the environment names, even with Node's environment proxy on", async () => {
+    const server = await speechServer();
+    const proxied: string[] = [];
+    // A proxy that would answer for the engine: what reaches it is the narration's text.
+    const proxy = createServer((req, res) => {
+      proxied.push(`${req.method} ${req.url}`);
+      req.resume();
+      res.writeHead(200, { "content-type": "audio/wav" }).end(audioFor(SECTION));
+    });
+    servers.push(proxy);
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    const proxyUrl = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+    const env: NodeJS.ProcessEnv = { ...process.env, NODE_USE_ENV_PROXY: "1", HTTP_PROXY: proxyUrl, http_proxy: proxyUrl };
+    for (const name of ["NO_PROXY", "no_proxy", "HTTPS_PROXY", "https_proxy"]) delete env[name];
+    const helpers = path.join(process.cwd(), "tests", "helpers", "ts-child");
+    const child = spawn(process.execPath, ["--no-warnings", "--import", path.join(helpers, "register.mjs"), path.join(helpers, "local-narration-worker.mts"), server.url, SECTION], { env, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (err += d));
+    const code = await new Promise((resolve) => child.on("close", resolve));
+    expect(code, err).toBe(0);
+    expect(JSON.parse(out.trim())).toEqual({ words: SECTION.split(" ").length });
+    expect(proxied).toEqual([]);
+    expect(server.seen).toHaveLength(1);
+  }, 30_000);
+
+  it("holds looking up localhost to the request's deadline and to a stop", async () => {
+    const server = await speechServer();
+    const port = new URL(server.url).port;
+    // A lookup that answers only after three seconds, with the right address.
+    const slowLookup = () => new Promise<string[]>((resolve) => setTimeout(() => resolve(["127.0.0.1"]), 3000));
+    const started = Date.now();
+    const late = await new LocalNarrationEngine({ url: `http://localhost:${port}`, transcriber: heardTranscriber(server), lookup: slowLookup, timeoutMs: 100 }).narrate(request()).catch((e) => e);
+    expect(late).toMatchObject({ failure: "transient", code: "timed_out" });
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 50);
+    const stopped = await new LocalNarrationEngine({ url: `http://localhost:${port}`, transcriber: heardTranscriber(server), lookup: slowLookup }).narrate(request({ signal: stop.signal })).catch((e) => e);
+    expect(stopped).toMatchObject({ failure: "cancelled", code: "cancelled" });
+    expect(Date.now() - started).toBeLessThan(2500);
+    expect(server.seen).toHaveLength(0);
   });
 
   it("is not built for an address that is not loopback", () => {

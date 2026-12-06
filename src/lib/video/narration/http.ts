@@ -8,7 +8,9 @@
 const NEVER_CONNECTED = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "EADDRNOTAVAIL", "UND_ERR_CONNECT_TIMEOUT"]);
 
 export function neverConnected(error: unknown): boolean {
-  const cause = (error as { cause?: { code?: unknown; errors?: unknown } } | null)?.cause;
+  // fetch puts the connection's error in its own error's cause; node:http fails with it.
+  const failure = error as { cause?: { code?: unknown; errors?: unknown }; code?: unknown; errors?: unknown } | null;
+  const cause = failure?.cause ?? failure;
   if (!cause) return false;
   if (typeof cause.code === "string") return NEVER_CONNECTED.has(cause.code);
   // Several addresses tried in turn (happy eyeballs): never connected only when none was.

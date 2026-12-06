@@ -13,19 +13,21 @@
  * Only loopback is ever reached: the address is checked when the
  * installation is read and again before every request, where `localhost` must
  * resolve only to loopback addresses and the request goes to the address
- * checked, never to a name resolved again. A redirect is refused, not
- * followed. The engine is sent no key and its answer is bounded and read as
- * data. It charges nothing, so it never retries by itself: a run's Resume is
- * the retry.
+ * checked, never to a name resolved again, and never through a proxy: it is
+ * sent with node:http on a connection of its own, which no proxy setting in
+ * the environment reaches. A redirect is refused, not followed. The engine is
+ * sent no key and its answer is bounded and read as data. It charges nothing,
+ * so it never retries by itself: a run's Resume is the retry.
  */
 import { lookup as dnsLookup } from "node:dns/promises";
+import { Agent, request as httpRequest, type ClientRequest, type IncomingMessage, type RequestOptions } from "node:http";
 import { isIP, isIPv4, isIPv6 } from "node:net";
 
 import { ToolError } from "@/lib/video/media/tools";
 import type { UsageIntent } from "@/types/production";
 import { alignedWordTimings, type HeardWord } from "./alignment";
 import { notAppliedBy, speedSent } from "./capabilities";
-import { neverConnected, readBoundedBytes } from "./http";
+import { neverConnected } from "./http";
 import { NarrationError, type NarrationCapabilities, type NarrationEngine, type NarrationRequest, type NarrationTake } from "./types";
 import { canonicalWav, readWav } from "./wav";
 import type { WordTranscriber } from "./whisper";
@@ -53,6 +55,9 @@ const REQUEST_TIMEOUT_MS = 5 * 60_000;
 
 const ADDRESS_RULE = `${LOCAL_ENGINE_ENV} must be an http address on this computer (127.0.0.1, [::1] or localhost, and a port) without a user name, password, query or fragment, so it is not used; change it and restart CreatorBrio`;
 
+/** Whether the address as written names its port: the URL parser drops a port of 80, so the text is read. */
+const namesPort = (raw: string) => /^http:\/\/(?:\[[^\]]*\]|[^/?#@:]*):\d+(?:\/|$)/iu.test(raw);
+
 /** A host as the URL holds it, without an IPv6 literal's brackets. */
 const bare = (hostname: string) => (hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname);
 
@@ -71,8 +76,8 @@ export type LocalAddress = { ok: true; url: URL } | { ok: false; reason: string 
 
 /**
  * The configured address, when it is one the engine may use: http, a
- * loopback IP address or `localhost`, and no credentials, query or fragment.
- * The reason names the setting, never its value.
+ * loopback IP address or `localhost`, a port, and no credentials, query or
+ * fragment. The reason names the setting, never its value.
  */
 export function localAddress(value: string | undefined): LocalAddress {
   const raw = value?.trim() ?? "";
@@ -83,7 +88,7 @@ export function localAddress(value: string | undefined): LocalAddress {
   } catch {
     return { ok: false, reason: ADDRESS_RULE };
   }
-  if (url.protocol !== "http:" || url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "") return { ok: false, reason: ADDRESS_RULE };
+  if (url.protocol !== "http:" || url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "" || !namesPort(raw)) return { ok: false, reason: ADDRESS_RULE };
   const host = bare(url.hostname);
   return host === "localhost" || isLoopbackAddress(host) ? { ok: true, url } : { ok: false, reason: ADDRESS_RULE };
 }
@@ -118,6 +123,43 @@ async function loopbackTargets(url: URL, lookup: Lookup): Promise<string[]> {
 
 const stopped = () => new NarrationError("cancelled", "cancelled", "the narration was stopped");
 
+/** `work`, or a rejection as soon as `signal` aborts, for work that cannot itself be stopped (looking up a name). */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    if (signal.aborted) return onAbort();
+    signal.addEventListener("abort", onAbort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+
+/** Sends one HTTP request: node:http's `request`, replaced in tests. */
+export type SendRequest = (options: RequestOptions, onAnswer: (answer: IncomingMessage) => void) => ClientRequest;
+
+/** The answer's body as it arrives, at most `limit` bytes, or null past it, when reading stops; a stop ends the read at once. */
+async function readAnswer(answer: IncomingMessage, limit: number, signal: AbortSignal): Promise<Buffer | null> {
+  if (Number(answer.headers["content-length"]) > limit) {
+    answer.destroy();
+    return null;
+  }
+  const onAbort = () => answer.destroy(new Error("stopped"));
+  if (signal.aborted) onAbort();
+  signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    // Leaving the loop early ends the stream, so nothing more is read.
+    for await (const chunk of answer as AsyncIterable<Buffer>) {
+      total += chunk.length;
+      if (total > limit) return null;
+      chunks.push(chunk);
+    }
+    return Buffer.concat(chunks);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
 /** A refusal by the local speech server, by its status alone: its body is never read. */
 export function classifyLocal(status: number): NarrationError {
   if (status === 400 || status === 422) {
@@ -150,7 +192,7 @@ export interface LocalDeps {
   /** The address, as CREATORBRIO_LOCAL_NARRATION_URL holds it. */
   url: string;
   transcriber: WordTranscriber;
-  fetch?: typeof fetch;
+  request?: SendRequest;
   lookup?: Lookup;
   timeoutMs?: number;
   /** A lower body limit than LOCAL_LIMITS, for tests; it cannot be raised above it. */
@@ -162,7 +204,7 @@ export class LocalNarrationEngine implements NarrationEngine {
   readonly capabilities = LOCAL_CAPABILITIES;
   private readonly speech: URL;
   private readonly transcriber: WordTranscriber;
-  private readonly fetch: typeof fetch;
+  private readonly send: SendRequest;
   private readonly lookup: Lookup;
   private readonly timeoutMs: number;
   private readonly limits: LocalLimits;
@@ -172,7 +214,7 @@ export class LocalNarrationEngine implements NarrationEngine {
     if (!address.ok) throw new NarrationError("configuration", "address_refused", address.reason);
     this.speech = speechUrl(address.url);
     this.transcriber = deps.transcriber;
-    this.fetch = deps.fetch ?? fetch;
+    this.send = deps.request ?? httpRequest;
     this.lookup = deps.lookup ?? systemLookup;
     this.timeoutMs = deps.timeoutMs ?? REQUEST_TIMEOUT_MS;
     this.limits = { answerBytes: Math.min(deps.limits?.answerBytes ?? LOCAL_LIMITS.answerBytes, LOCAL_LIMITS.answerBytes) };
@@ -186,21 +228,34 @@ export class LocalNarrationEngine implements NarrationEngine {
     return { plan: null };
   }
 
+  /**
+   * One POST of the body to one loopback address. node:http never follows a redirect, and the
+   * request has an agent of its own: Node's global agent and fetch send through HTTP_PROXY when
+   * NODE_USE_ENV_PROXY or --use-env-proxy is set, which would take the text off this computer.
+   */
+  private post(address: string, body: string, signal: AbortSignal): Promise<IncomingMessage> {
+    return new Promise((resolve, reject) => {
+      const headers = { host: this.speech.host, "content-type": "application/json", "content-length": Buffer.byteLength(body), accept: "audio/wav", "accept-encoding": "identity" };
+      const request = this.send({ host: address, port: Number(this.speech.port || 80), path: this.speech.pathname, method: "POST", headers, agent: new Agent(), signal }, resolve);
+      request.on("error", reject);
+      request.end(body);
+    });
+  }
+
   /** One request for the section's audio to the loopback address checked now, bounded in time and size; never retried. */
   private async speak(body: string, signal: AbortSignal | undefined): Promise<Buffer> {
     if (signal?.aborted) throw stopped();
-    const targets = await loopbackTargets(this.speech, this.lookup);
+    // The deadline and a stop hold from the start, looking up localhost included.
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     const onStop = () => controller.abort();
     signal?.addEventListener("abort", onStop, { once: true });
     try {
-      let response: Response | null = null;
+      const targets = await untilAborted(loopbackTargets(this.speech, this.lookup), controller.signal);
+      let answer: IncomingMessage | null = null;
       for (const [n, address] of targets.entries()) {
-        const target = new URL(this.speech.href);
-        target.hostname = isIPv6(address) ? `[${address}]` : address;
         try {
-          response = await this.fetch(target.href, { method: "POST", headers: { "content-type": "application/json", accept: "audio/wav" }, body, signal: controller.signal, redirect: "manual" });
+          answer = await this.post(address, body, controller.signal);
           break;
         } catch (error) {
           // An address that refused the connection was sent nothing, so the next one localhost names is tried.
@@ -208,15 +263,20 @@ export class LocalNarrationEngine implements NarrationEngine {
           throw error;
         }
       }
-      const answer = response!;
-      if (!answer.ok) {
-        void answer.body?.cancel().catch(() => undefined);
-        if (answer.status >= 300 && answer.status < 400) {
+      const status = answer!.statusCode ?? 0;
+      if (status < 200 || status > 299) {
+        answer!.destroy();
+        if (status >= 300 && status < 400) {
           throw new NarrationError("configuration", "redirect_refused", `The local speech server answered with a redirect, which CreatorBrio never follows. Set ${LOCAL_ENGINE_ENV} to the server's own address and restart CreatorBrio`);
         }
-        throw classifyLocal(answer.status);
+        throw classifyLocal(status);
       }
-      const audio = await readBoundedBytes(answer, this.limits.answerBytes);
+      const encoding = answer!.headers["content-encoding"];
+      if (encoding !== undefined && encoding.trim().toLowerCase() !== "identity") {
+        answer!.destroy();
+        throw new NarrationError("permanent", "unexpected_audio", "The local speech server compressed its answer, which CreatorBrio does not read: it must answer with plain WAV");
+      }
+      const audio = await readAnswer(answer!, this.limits.answerBytes, controller.signal);
       if (audio === null) throw new NarrationError("permanent", "answer_too_large", "The local speech server's answer is larger than CreatorBrio accepts");
       return audio;
     } catch (error) {

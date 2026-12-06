@@ -145,5 +145,5 @@ export function engineFor(engine: NarrationEngineName, env: Env = process.env, d
   const alignment = transcriber ?? whisperTranscriber(env);
   const local = localSetup(env, alignment);
   if (!local.ok) throw new NarrationError("configuration", "engine_not_configured", `The local narration engine is not set up: ${local.reason}`);
-  return new LocalNarrationEngine({ url: local.url, transcriber: alignment, ...(shared.fetch ? { fetch: shared.fetch } : {}), ...(shared.timeoutMs ? { timeoutMs: shared.timeoutMs } : {}), ...(shared.limits?.answerBytes ? { limits: { answerBytes: shared.limits.answerBytes } } : {}), ...(lookup ? { lookup } : {}) });
+  return new LocalNarrationEngine({ url: local.url, transcriber: alignment, ...(shared.timeoutMs ? { timeoutMs: shared.timeoutMs } : {}), ...(shared.limits?.answerBytes ? { limits: { answerBytes: shared.limits.answerBytes } } : {}), ...(lookup ? { lookup } : {}) });
 }
