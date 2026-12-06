@@ -56,6 +56,7 @@ A record's `provenance` is two separate facts (#282, under #278):
 How an asset came to exist never decides by itself what it may be used for, so a generated asset is not cleared just because CreatorBrio made it.
 A person's import is `usable` on the basis `person-supplied`, decided by the person who supplied it.
 A generated asset is `usable` only when its generator is declared in `GENERATORS` (`src/lib/video/media/registry.ts`) as taking no third-party input and using no model; its basis is then `brand-material`, decided by that `generator-declaration`.
+Automatic production's narration takes (`creatorbrio.narration`, #348) are made by a model, usually at a provider, so their rights stay `unknown` until a rights policy decides (#275).
 Every other generated asset, model output included, is `unknown` until a rights policy decides ([#275](https://github.com/mk-global/creatorbrio/issues/275)).
 `usable` without a basis and a decider is refused when a record is read.
 
