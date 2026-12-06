@@ -9,18 +9,19 @@
  * the Next.js build trace the whole project. On macOS and Linux it is a plain
  * spawn without a shell.
  *
- * Discovery: `CREATORBRIO_FFMPEG` / `CREATORBRIO_FFPROBE` when set (an
- * absolute path), else the usual install locations, else the absolute
- * folders on `PATH`. Tools always run by absolute path.
+ * Discovery: `CREATORBRIO_FFMPEG` / `CREATORBRIO_FFPROBE` /
+ * `CREATORBRIO_WHISPER_CLI` when set (an absolute path), else the usual
+ * install locations, else the absolute folders on `PATH`. Tools always run by
+ * absolute path. whisper.cpp's `whisper-cli` checks narration (#348).
  */
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type { Writable } from "node:stream";
 import crossSpawn from "cross-spawn";
 
-export type Tool = "ffmpeg" | "ffprobe";
+export type Tool = "ffmpeg" | "ffprobe" | "whisper-cli";
 
-const ENV: Record<Tool, string> = { ffmpeg: "CREATORBRIO_FFMPEG", ffprobe: "CREATORBRIO_FFPROBE" };
+const ENV: Record<Tool, string> = { ffmpeg: "CREATORBRIO_FFMPEG", ffprobe: "CREATORBRIO_FFPROBE", "whisper-cli": "CREATORBRIO_WHISPER_CLI" };
 const DIRS = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"];
 const resolved = new Map<Tool, string | null>();
 

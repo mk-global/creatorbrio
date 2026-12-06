@@ -1,16 +1,19 @@
 /**
- * What a scene's script lines show (#345, under #274): the part of a script
- * that may be narrated, the one place that decides it for automatic
- * production and for the compiler.
+ * What a scene's script lines show and what its narration says (#345, #348,
+ * under #274): the part of a script that may be narrated, the one place that
+ * decides it for automatic production and for the compiler.
  *
  * A held line (it cites a claim that may not be narrated now, see
- * `lineNarratable`) stays in the script but is left out of its scene's
- * caption, because until narration exists the caption is what is narrated;
- * releasing it brings it back. Pure, and reading only the production, so it
- * holds whether or not a run is going.
+ * `lineNarratable`) stays in the script but is never spoken and is left out of
+ * its scene's caption; releasing it brings it back. A narrated scene's
+ * captions come from its take's word timings (`takeSaysOnly`, `wordCues`);
+ * a scene without a take heard is captioned from its script lines
+ * (`captionShown`). Pure, and reading only the production and what it is
+ * given, so it holds whether or not a run is going.
  */
 import type { Clip, Production, Scene } from "@/types/production";
-import { captionWords } from "@/lib/video/capabilities/captions";
+import { CAPTION_LIMITS, PHRASE_CHARS, captionWords } from "@/lib/video/capabilities/captions";
+import { textLength } from "@/lib/video/capabilities/params";
 import { captionTexts, isAutomaticCaption } from "./caption-source";
 import { realizationDigest } from "./changes/realization";
 import { lineNarratable, narratableClaimIds } from "./claims";
@@ -105,4 +108,107 @@ export function captionShown(doc: Production, clip: Clip, siblings: number, ok: 
   if (words === null || words === wanted) return stored;
   if (asRealized(doc, scene)) return { kind: "derived", text, alone };
   return isRun(words, wanted) ? stored : { kind: "derived", text, alone };
+}
+
+// ---------------------------------------------------------------------------
+// Narration (#348)
+
+/** The generator automatic production registers its narration takes under (the media registry declares it). */
+export const NARRATION_GENERATOR_ID = "creatorbrio.narration";
+
+/** One word of a narration take, as its transcript holds it: when it is said, in microseconds into the take's audio. */
+export interface TakeWord {
+  text: string;
+  startUs: number;
+  endUs: number;
+}
+
+/** Each take's words by media id, as the compiler is given them from the transcripts kept beside the production. */
+export type TakeWords = ReadonlyMap<string, readonly TakeWord[]>;
+
+/** A word said at a timeline frame. */
+export interface TimedWord {
+  text: string;
+  frame: number;
+}
+
+/** The words of a text as a take says them: split on white space, in NFC. */
+export function spokenWords(text: string): string[] {
+  return captionWords(text.normalize("NFC")).split(" ").filter(Boolean);
+}
+
+/**
+ * Whether a take says only what its scene's lines that may be narrated say
+ * now (`lines`, the scene's shown lines in order): its words are whole lines
+ * of them, in the scene's order, each as it reads now. A line the take does
+ * not say (one released or added since it was made) is passed over; a word of
+ * a line held, deleted or rewritten since makes it false, and so does a take
+ * with no words. This is what decides whether a take is heard.
+ */
+export function takeSaysOnly(take: readonly TakeWord[], lines: readonly string[]): boolean {
+  const said = take.map((w) => w.text.normalize("NFC"));
+  if (said.length === 0) return false;
+  let at = 0;
+  for (const line of lines) {
+    const words = spokenWords(line);
+    if (words.length > 0 && at + words.length <= said.length && words.every((w, i) => said[at + i] === w)) at += words.length;
+  }
+  return at === said.length;
+}
+
+const SENTENCE_END = /[.!?…]["'”’)\]]*$/u;
+
+/**
+ * Caption cues from words said at timeline frames, inside the window from
+ * `start` to `end`, with cue frames relative to the window: phrases of at most
+ * PHRASE_CHARS characters that never cross a sentence, each shown from the
+ * frame its first word is said (at least a frame after the one before) until
+ * the next starts, the first from the window's start and the last to its end.
+ * Words said outside the window are not in it. Every word is shown whole and
+ * as the take says it, so null when that cannot be done within the captions
+ * capability's limits (a word longer than a cue, more phrases than frames or
+ * cues, too many words), and the caller shows nothing rather than cut a word.
+ * Realization and the compiler both make a narrated scene's cues here, so a
+ * scene as realization left it compiles exactly as stored.
+ */
+export function wordCues(words: readonly TimedWord[], start: number, end: number): Array<{ start: number; end: number; text: string }> | null {
+  const length = end - start;
+  const inside = words.filter((w) => w.frame >= start && w.frame < end);
+  if (inside.length === 0 || length <= 0) return [];
+  const phrases: Array<{ frame: number; words: string[] }> = [];
+  let current: { frame: number; words: string[] } | null = null;
+  for (const w of inside) {
+    if (current && textLength([...current.words, w.text].join(" ")) > PHRASE_CHARS) {
+      phrases.push(current);
+      current = null;
+    }
+    current ??= { frame: w.frame, words: [] };
+    current.words.push(w.text);
+    if (SENTENCE_END.test(w.text)) {
+      phrases.push(current);
+      current = null;
+    }
+  }
+  if (current) phrases.push(current);
+  if (phrases.length > CAPTION_LIMITS.cues || phrases.length > length || inside.length > CAPTION_LIMITS.words) return null;
+  const cues: Array<{ start: number; end: number; text: string }> = [];
+  for (let i = 0; i < phrases.length; i++) {
+    const text = phrases[i].words.join(" ");
+    if (textLength(text) > CAPTION_LIMITS.text) return null;
+    const at = i === 0 ? 0 : Math.min(length - (phrases.length - i), Math.max(cues[i - 1].start + 1, phrases[i].frame - start));
+    if (i > 0) cues[i - 1].end = at;
+    cues.push({ start: at, end: length, text });
+  }
+  return cues;
+}
+
+/**
+ * The words a take clip plays, at the timeline frames they are said: each word
+ * whose start lies inside the clip's source range, so a trim of the clip
+ * leaves out exactly the words it cut away and a move takes its words along.
+ */
+export function playedWords(clip: { start: number; source: { inUs: number; outUs: number } }, words: readonly TakeWord[], fps: number): TimedWord[] {
+  return words
+    .filter((w) => w.startUs >= clip.source.inUs && w.startUs < clip.source.outUs)
+    .map((w) => ({ text: w.text, frame: clip.start + Math.round(((w.startUs - clip.source.inUs) * fps) / 1_000_000) }));
 }

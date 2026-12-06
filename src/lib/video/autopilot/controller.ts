@@ -13,7 +13,8 @@
  *   leaves the ledger consistent;
  * - `resume` continues a stopped, failed, interrupted, budget-stopped or
  *   history-paused run. After a history command it is the person's Continue;
- * - `setBudget` changes the cap.
+ * - `setBudget` changes the cap; `setNarrationBudget` sets the narration cap
+ *   in characters (#348), and a run that is idle or waiting narrates at once.
  *
  * Nothing resumes after a restart: a run whose record says `running` but has
  * no pass in this process reads as `interrupted` until the person resumes it,
@@ -24,6 +25,9 @@ import path from "node:path";
 
 import { getBrandById } from "@/lib/brand";
 import { isClaudeAvailable } from "@/lib/claude-path";
+import { engineFor, narrationInstallation } from "@/lib/video/narration/config";
+import type { BrandNarration } from "@/types/brand";
+import { whisperTranscriber } from "./narration-check";
 import { configuredSearchProviders } from "@/lib/research/providers";
 import type { ProductionStore } from "@/lib/video/production/store/store";
 import type { MediaRegistry } from "@/lib/video/media/registry";
@@ -33,9 +37,9 @@ import { Pass, type PassDeps } from "./pass";
 import { loadRoutes, ModelRuntime, type ModelRole, type RoleRoute } from "./runtime";
 import { ProductionService } from "./service";
 import type { ReconcileReport, RunRecord } from "./types";
-import { DEFAULT_BUDGET_USD, MAX_BUDGET_USD } from "./budget-limits";
+import { DEFAULT_BUDGET_USD, MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS } from "./budget-limits";
 
-export { DEFAULT_BUDGET_USD, MAX_BUDGET_USD };
+export { DEFAULT_BUDGET_USD, MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS };
 export const NOTIFY_DEBOUNCE_MS = 4_000;
 /**
  * The longest notices can keep postponing a pass: a stream of edits closer
@@ -51,6 +55,8 @@ const LISTENING = new Set<RunRecord["state"]>(["idle", "waiting", "paused_for_hi
 export interface BrandFacts {
   name: string;
   colors: { primary?: string; secondary?: string } | null;
+  /** The brand's narration default, fixed into a production with no complete voice of its own before its first take (#348). */
+  narration?: BrandNarration;
 }
 
 export interface ControllerOptions {
@@ -72,6 +78,8 @@ export interface ControllerOptions {
   search?: PassDeps["search"];
   /** Reads research pages; defaults to the source-retrieval boundary. */
   retrieve?: PassDeps["retrieve"];
+  /** Narration engines and the narration check; defaults to the installation's (#348). Tests pass stand-ins. */
+  narration?: () => NonNullable<PassDeps["narration"]>;
 }
 
 export interface RunStatus {
@@ -138,17 +146,17 @@ export class AutopilotController {
 
   // Only what the controller needs, in true private fields: it never keeps the
   // store itself, so the store's history commands are not reachable through it.
-  readonly #tuning: Pick<ControllerOptions, "debounceMs" | "maxWaitMs" | "pollMs" | "checkRender" | "search" | "retrieve">;
+  readonly #tuning: Pick<ControllerOptions, "debounceMs" | "maxWaitMs" | "pollMs" | "checkRender" | "search" | "retrieve" | "narration">;
 
   constructor(options: ControllerOptions) {
-    this.#tuning = { debounceMs: options.debounceMs, maxWaitMs: options.maxWaitMs, pollMs: options.pollMs, checkRender: options.checkRender, search: options.search, retrieve: options.retrieve };
+    this.#tuning = { debounceMs: options.debounceMs, maxWaitMs: options.maxWaitMs, pollMs: options.pollMs, checkRender: options.checkRender, search: options.search, retrieve: options.retrieve, narration: options.narration };
     this.now = options.now ?? (() => new Date().toISOString());
     this.service = new ProductionService(options.store, options.media, options.renders, this.now);
     this.brand =
       options.brand ??
       (async (brandId) => {
         const brand = await getBrandById(brandId);
-        return brand ? { name: brand.name, colors: brand.colors } : null;
+        return brand ? { name: brand.name, colors: brand.colors, ...(brand.narration ? { narration: brand.narration } : {}) } : null;
       });
     this.routes = options.routes ?? (() => loadRoutes(options.dataDir));
   }
@@ -179,18 +187,20 @@ export class AutopilotController {
   }
 
   /** Creates the run for a production that has none and starts its first pass. */
-  async start(productionId: string, capUsd = DEFAULT_BUDGET_USD, options: { pipeline?: "narrated" } = {}): Promise<ControlResult> {
+  async start(productionId: string, capUsd = DEFAULT_BUDGET_USD, options: { pipeline?: "narrated"; narrationCapCharacters?: number } = {}): Promise<ControlResult> {
     if (!validBudget(capUsd)) return { ok: false, code: "invalid_budget", message: `the budget must be more than $0 and at most $${MAX_BUDGET_USD}` };
+    const narrationCap = options.narrationCapCharacters;
+    if (narrationCap !== undefined && !validNarrationCap(narrationCap)) return { ok: false, code: "invalid_budget", message: NARRATION_CAP_RULE };
     const loaded = await this.service.load(productionId);
     if (loaded.status !== "ok") return { ok: false, code: "not_found", message: "no such production" };
     const ledger = this.ledger(productionId);
     if (await ledger.readRun()) return { ok: false, code: "already_started", message: "this production already has an automatic run" };
-    const run = ledger.newRun(capUsd, this.now());
+    const run = ledger.newRun(capUsd, this.now(), narrationCap ?? 0);
     run.continuedAtGeneration = loaded.state.generation;
     run.state = "running";
     if (options.pipeline === "narrated") run.pipeline = "narrated";
     await ledger.writeRun(run);
-    log("run_started", { productionId, capUsd, pipeline: run.pipeline ?? "outline" });
+    log("run_started", { productionId, capUsd, narrationCapCharacters: narrationCap ?? null, pipeline: run.pipeline ?? "outline" });
     this.schedule(productionId, "start", 0);
     return { ok: true, status: (await this.status(productionId))! };
   }
@@ -323,6 +333,26 @@ export class AutopilotController {
   }
 
   /**
+   * Sets the run's narration cap, in characters (#348). A run that is idle
+   * or waiting narrates at once (with no cap it made the silent version, the
+   * person's choice until now); one stopped at the cap, or for any other
+   * reason, goes on when the person presses Resume, as for the dollar cap.
+   */
+  async setNarrationBudget(productionId: string, characters: number): Promise<ControlResult> {
+    if (!validNarrationCap(characters)) return { ok: false, code: "invalid_budget", message: NARRATION_CAP_RULE };
+    const ledger = this.ledger(productionId);
+    const run = await ledger.readRun();
+    if (!run) return { ok: false, code: "no_run", message: "this production has no automatic run" };
+    const saved = await ledger.updateRun((onDisk) => {
+      const latest = onDisk ?? run;
+      return { ...latest, budget: { ...latest.budget, narrationCapCharacters: characters }, updatedAt: this.now() };
+    });
+    log("narration_budget_changed", { productionId, narrationCapCharacters: characters });
+    if (saved.state === "idle" || saved.state === "waiting") this.schedule(productionId, "narration_budget", 0);
+    return { ok: true, status: (await this.status(productionId))! };
+  }
+
+  /**
    * Aborts every pass in this process and waits for them (test restarts); a
    * pass aborted this way records its run as stopped. The controller is closed
    * for good: a notice still reading the run, or arriving later, starts nothing.
@@ -428,6 +458,7 @@ export class AutopilotController {
             checkRender: this.#tuning.checkRender,
             search: this.#tuning.search ?? (() => configuredSearchProviders({ claudeAvailable: isClaudeAvailable() })),
             retrieve: this.#tuning.retrieve,
+            narration: (this.#tuning.narration ?? defaultNarration)(),
           },
           run,
           productionId,
@@ -442,6 +473,17 @@ export class AutopilotController {
       await ledger.release();
     }
   }
+}
+
+const NARRATION_CAP_RULE = `the narration cap must be a whole number of characters from 1 to ${MAX_NARRATION_CHARACTERS}`;
+
+function validNarrationCap(characters: number): boolean {
+  return Number.isSafeInteger(characters) && characters >= 1 && characters <= MAX_NARRATION_CHARACTERS;
+}
+
+/** The installation's narration: its engines from the server environment (the key never leaves the server), and whisper.cpp for the check. */
+function defaultNarration(): NonNullable<PassDeps["narration"]> {
+  return { installation: narrationInstallation(), engine: (name) => engineFor(name), transcriber: whisperTranscriber() };
 }
 
 function validBudget(capUsd: number): boolean {

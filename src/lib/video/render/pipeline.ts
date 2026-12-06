@@ -25,6 +25,7 @@ import path from "node:path";
 import { DEFAULT_CATALOG } from "../capabilities/catalog";
 import type { CapabilityCatalog } from "../capabilities/types";
 import { hashFile, type MediaRecord, type MediaRegistry } from "../media/registry";
+import { takeWordsOf } from "../narration/transcripts";
 import { compile, COMPILER_VERSION } from "./compile";
 import { executeRender } from "./execute";
 import { RenderFailure, type ExecuteOptions } from "./execute-types";
@@ -41,6 +42,8 @@ export const OVERLAY_WORKERS = 4;
 
 export interface PipelineOptions {
   media: MediaRegistry;
+  /** The production store's folder, where narration transcripts are kept; without it no narration take is heard (#348). */
+  storeRoot?: string;
   catalog?: CapabilityCatalog;
   workers?: number;
   now?: () => string;
@@ -60,7 +63,8 @@ export function createRenderPipeline(options: PipelineOptions): RenderPipeline {
       const profile = EXPORT_PROFILES[request.profileId];
       const production = request.production;
       const records = await registeredMedia(options.media);
-      const compiled = compile(production, records, { profile, catalog });
+      const narration = options.storeRoot ? await takeWordsOf(options.storeRoot, production) : undefined;
+      const compiled = compile(production, records, { profile, catalog, ...(narration ? { narration } : {}) });
       if (!compiled.ok) {
         const codes = [...new Set(compiled.issues.map((issue) => issue.code))];
         const message = codes.includes("media_not_registered")

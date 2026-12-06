@@ -43,7 +43,7 @@ afterEach(async () => {
 describe("the production service", () => {
   it("has exactly its own members, and none of the store's history commands", () => {
     const members = Object.getOwnPropertyNames(ProductionService.prototype).filter((m) => m !== "constructor").sort();
-    expect(members).toEqual(["apply", "beginRun", "cancelRender", "generatedDir", "historySince", "keepInterruptedRun", "keepRun", "label", "load", "newRunId", "preview", "readRender", "readSourceText", "registerGenerated", "removeOwnLabels", "renderFile", "requestRender", "storeRoot", "writeSourceText"]);
+    expect(members).toEqual(["apply", "beginRun", "cancelRender", "generatedDir", "historySince", "keepInterruptedRun", "keepRun", "label", "load", "mediaFile", "newRunId", "preview", "readRender", "readSourceText", "readTranscript", "registerGenerated", "removeOwnLabels", "renderFile", "requestRender", "storeRoot", "writeSourceText", "writeTranscript"]);
     for (const forbidden of ["undo", "redo", "restoreLabel", "recover", "removeLabels", "endRun", "resolveInterruptedRun", "create"]) expect(members).not.toContain(forbidden);
     // Nor through a field at runtime: the store it holds is a true private field.
     expect(Object.keys(service)).toEqual([]);

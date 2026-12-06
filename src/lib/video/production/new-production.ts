@@ -17,6 +17,8 @@ export const STUDIO_TRACKS = {
   music: "t-music",
   titles: "t-titles",
   captions: "t-captions",
+  /** Added by automatic production when it first places narration (#348). */
+  narration: "t-narration",
 } as const;
 
 /**

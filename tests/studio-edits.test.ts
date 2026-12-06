@@ -75,7 +75,7 @@ const captions = (id: string, start: number, duration: number, cues: { start: nu
 });
 
 /** A production with the given clips on the Studio tracks. */
-function production(clips: { footage?: Clip[]; images?: Clip[]; music?: Clip[]; titles?: Clip[]; captions?: Clip[] }): Production {
+function production(clips: { footage?: Clip[]; images?: Clip[]; music?: Clip[]; titles?: Clip[]; captions?: Clip[]; narration?: Clip[] }): Production {
   const p = newEditProduction({ id: "p1", name: "Edits", at: "2026-01-01T00:00:00.000Z" });
   for (const track of p.timeline.tracks) {
     const key = (Object.keys(STUDIO_TRACKS) as (keyof typeof STUDIO_TRACKS)[]).find((k) => STUDIO_TRACKS[k] === track.id)!;
