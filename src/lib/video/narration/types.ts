@@ -36,7 +36,12 @@ export interface NarrationProvenance {
   /** The provider plan the take was made under, when the engine has one. */
   plan: string | null;
   requestId: string | null;
-  /** Characters the provider counted for the take. */
+  /**
+   * Characters the provider charged for this narration: every request that
+   * reached a success answer, counted from the answer's own cost header, or
+   * else from the text sent. A request that fails before an answer is never
+   * counted, and one that has an answer is never repeated by the engine.
+   */
   characters: number;
   /** Direction the engine could not apply, named so a person is never told it was. */
   notApplied: string[];
@@ -59,15 +64,27 @@ export interface NarrationTake {
  */
 export type NarrationFailure = "user-correctable" | "transient" | "configuration" | "permanent" | "cancelled";
 
-/** A failure with CreatorBrio's own words: never a provider's message, a key or narration text. */
+/**
+ * A failure with CreatorBrio's own words: never a provider's message, a key or
+ * narration text. `charactersCharged` is what the provider charged before the
+ * failure, so a caller can meter it: a request that reached a success answer
+ * was produced and billed whether or not its body arrived or could be used,
+ * and a failure before any answer charged nothing (0).
+ */
 export class NarrationError extends Error {
   constructor(
     readonly failure: NarrationFailure,
     readonly code: string,
-    message: string
+    message: string,
+    readonly charactersCharged = 0
   ) {
     super(message);
     this.name = "NarrationError";
+  }
+
+  /** The same failure, reporting what was charged before it. */
+  charged(characters: number): NarrationError {
+    return characters === this.charactersCharged ? this : new NarrationError(this.failure, this.code, this.message, characters);
   }
 }
 

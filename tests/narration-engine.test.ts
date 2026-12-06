@@ -5,6 +5,7 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { inspect } from "node:util";
 import path from "node:path";
+import { gzipSync } from "node:zlib";
 
 // The narration engine (#347): pronunciations as respellings with timings
 // mapped back to the script's words, strict WAV, the ElevenLabs adapter
@@ -213,6 +214,26 @@ async function localApi(handler: (req: IncomingMessage, res: ServerResponse, nth
   };
 }
 
+/**
+ * Streams `total` bytes of padding after `prefix` in chunks, as fast as the
+ * client takes them, and stops when the client closes. `sent` is what it wrote
+ * and `over` settles when the response is over, either way.
+ */
+function streamPadding(res: ServerResponse, prefix: string, total: number) {
+  const run = { sent: 0, over: new Promise<void>((resolve) => res.once("close", resolve)) };
+  const chunk = Buffer.alloc(64 * 1024, 0x61);
+  const more = () => {
+    while (run.sent < total && !res.destroyed) {
+      run.sent += chunk.length;
+      if (!res.write(chunk)) return void res.once("drain", more);
+    }
+    if (!res.destroyed && !res.writableEnded) res.end('"}');
+  };
+  res.write(prefix);
+  more();
+  return run;
+}
+
 const PLAN = JSON.stringify({ tier: "creator", status: "active" });
 const TTS = /^\/v1\/text-to-speech\//;
 const ttsRequests = (seen: string[]) => seen.filter((u) => TTS.test(u)).length;
@@ -390,19 +411,21 @@ describe("the ElevenLabs engine", () => {
     const sent = "Lovell flew Apollo 13.";
     const sleep = vi.fn(async () => undefined);
     const ok = stubFetch([plan, json(429, leaky), json(503, leaky), json(200, answer(sent))]);
-    await expect(new ElevenLabsEngine({ key: KEY, fetch: ok.fetch, sleep }).narrate(request())).resolves.toMatchObject({ durationMs: 2200 });
+    // Only the answer that reached a 200 is charged: the two failures before it charged nothing.
+    await expect(new ElevenLabsEngine({ key: KEY, fetch: ok.fetch, sleep }).narrate(request())).resolves.toMatchObject({ durationMs: 2200, provenance: { characters: 22 } });
     expect(ok.calls).toHaveLength(4);
     expect(sleep.mock.calls.map((c) => (c as unknown[])[0])).toEqual([1000, 2000]);
 
     const down = stubFetch([plan, json(500, leaky), json(500, leaky), json(500, leaky)]);
     const failed = await new ElevenLabsEngine({ key: KEY, fetch: down.fetch, sleep: noSleep }).narrate(request()).catch((e) => e);
-    expect(failed).toMatchObject({ failure: "transient", code: "provider_unavailable" });
+    expect(failed).toMatchObject({ failure: "transient", code: "provider_unavailable", charactersCharged: 0 });
     // The plan read, then three attempts at the narration in all.
     expect(down.calls).toHaveLength(4);
 
     const refused = stubFetch([json(401, { detail: { code: "invalid_api_key", message: `bad key ${KEY}` } })]);
     const keyFailure = await new ElevenLabsEngine({ key: KEY, fetch: refused.fetch, sleep: noSleep }).narrate(request()).catch((e) => e);
     expect(refused.calls).toHaveLength(1);
+    expect(keyFailure.charactersCharged).toBe(0);
     for (const error of [failed, keyFailure]) {
       expect(error.message).not.toContain(KEY);
       expect(error.message).not.toContain("secret detail");
@@ -456,34 +479,101 @@ describe("the ElevenLabs engine", () => {
       await engine.preflight("commercial");
       downloading = true;
       const stopped = await engine.narrate(request({ signal: controller.signal })).catch((e) => e);
-      expect(stopped).toMatchObject({ failure: "cancelled", code: "cancelled" });
+      // The answer had started (a 200), so what it was charged is reported with the stop.
+      expect(stopped).toMatchObject({ failure: "cancelled", code: "cancelled", charactersCharged: 22 });
       expect(ttsRequests(api.seen)).toBe(1);
     } finally {
       await api.close();
     }
   });
 
-  it("treats a stall while the audio downloads as transient, and retries it within the bound", async () => {
-    const sent = "Lovell flew Apollo 13.";
-    // The first two narrations stall after part of their body; the third answers.
-    const api = await localApi((req, res, nth) => {
+  it("treats a stall while the audio downloads as transient, but never asks again for an answer it already has, and reports its characters", async () => {
+    // A 200 with part of its body, then nothing: the audio was produced and charged, so one request, and what it charged.
+    const api = await localApi((req, res) => {
       if (req.url === "/v1/user/subscription") return void res.writeHead(200, { "content-type": "application/json" }).end(PLAN);
-      res.writeHead(200, { "content-type": "application/json", "character-cost": "22" });
-      if (nth <= 2) return void res.write('{"audio_base64":"');
-      res.end(JSON.stringify(answer(sent)));
+      res.writeHead(200, { "content-type": "application/json", "character-cost": "30" });
+      res.write('{"audio_base64":"');
     });
     try {
       const sleep = vi.fn(async () => undefined);
-      const take = await new ElevenLabsEngine({ key: KEY, fetch: api.fetch, sleep, timeoutMs: 800 }).narrate(request());
-      expect(take.words.map((w) => w.word).join(" ")).toBe(sent);
-      expect(ttsRequests(api.seen)).toBe(3);
-      expect(sleep.mock.calls.map((c) => (c as unknown[])[0])).toEqual([1000, 2000]);
+      const failed = await new ElevenLabsEngine({ key: KEY, fetch: api.fetch, sleep, timeoutMs: 400 }).narrate(request()).catch((e) => e);
+      expect(failed).toMatchObject({ failure: "transient", code: "interrupted", charactersCharged: 30 });
+      expect(failed.message).not.toContain(KEY);
+      expect(ttsRequests(api.seen)).toBe(1);
+      expect(sleep).not.toHaveBeenCalled();
     } finally {
       await api.close();
     }
   });
 
-  it("gives up after three attempts when the audio always stalls, as a transient failure, and the same for the plan read", async () => {
+  it("never asks again after a 200 whose connection breaks, and counts the text sent when no cost came with it", async () => {
+    const api = await localApi((req, res) => {
+      if (req.url === "/v1/user/subscription") return void res.writeHead(200, { "content-type": "application/json" }).end(PLAN);
+      res.writeHead(200, { "content-type": "application/json" });
+      res.write('{"audio_base64":"');
+      setTimeout(() => req.socket.destroy(), 20);
+    });
+    try {
+      const sleep = vi.fn(async () => undefined);
+      const failed = await new ElevenLabsEngine({ key: KEY, fetch: api.fetch, sleep }).narrate(request()).catch((e) => e);
+      expect(failed).toMatchObject({ failure: "transient", code: "interrupted", charactersCharged: [..."Lovell flew Apollo 13."].length });
+      expect(ttsRequests(api.seen)).toBe(1);
+      expect(sleep).not.toHaveBeenCalled();
+    } finally {
+      await api.close();
+    }
+  });
+
+  it("still retries what fails before any answer, within three attempts, and charges nothing for it", async () => {
+    const sent = "Lovell flew Apollo 13.";
+    // The first two narrations never answer; the third does.
+    const api = await localApi((req, res, nth) => {
+      if (req.url === "/v1/user/subscription") return void res.writeHead(200, { "content-type": "application/json" }).end(PLAN);
+      if (nth <= 2) return;
+      res.writeHead(200, { "content-type": "application/json", "character-cost": "22" }).end(JSON.stringify(answer(sent)));
+    });
+    try {
+      const sleep = vi.fn(async () => undefined);
+      const take = await new ElevenLabsEngine({ key: KEY, fetch: api.fetch, sleep, timeoutMs: 400 }).narrate(request());
+      expect(take.words.map((w) => w.word).join(" ")).toBe(sent);
+      expect(ttsRequests(api.seen)).toBe(3);
+      expect(sleep.mock.calls.map((c) => (c as unknown[])[0])).toEqual([1000, 2000]);
+      // One request reached a 200, so one request's characters, not three.
+      expect(take.provenance.characters).toBe(22);
+    } finally {
+      await api.close();
+    }
+    const silent = await localApi((req, res) => {
+      if (req.url === "/v1/user/subscription") return void res.writeHead(200, { "content-type": "application/json" }).end(PLAN);
+    });
+    try {
+      const failed = await new ElevenLabsEngine({ key: KEY, fetch: silent.fetch, sleep: noSleep, timeoutMs: 300 }).narrate(request()).catch((e) => e);
+      expect(failed).toMatchObject({ failure: "transient", code: "unreachable", charactersCharged: 0 });
+      expect(ttsRequests(silent.seen)).toBe(3);
+    } finally {
+      await silent.close();
+    }
+  });
+
+  it("reports the characters charged with every refusal of an answer that came with a 200", async () => {
+    const sent = "Lovell flew Apollo 13.";
+    const mp3 = { ...answer(sent), audio_base64: Buffer.from("ID3 mp3 bytes").toString("base64") };
+    for (const [body, code] of [
+      [mp3, "unexpected_audio"],
+      [{ ...answer(sent), alignment: null }, "no_timings"],
+      [{ alignment: answer(sent).alignment }, "unexpected_answer"],
+      [answer("Some other text."), "alignment_mismatch"],
+      [{ ...answer(sent), audio_base64: audioFor(sent).subarray(0, 40_000).toString("base64") }, "audio_truncated"],
+    ] as const) {
+      const { fetch, calls } = stubFetch([json(200, { tier: "pro", status: "active" }), json(200, body, { "character-cost": "40" })]);
+      const refused = await new ElevenLabsEngine({ key: KEY, fetch, sleep: noSleep }).narrate(request()).catch((e) => e);
+      expect(refused, code).toMatchObject({ failure: "permanent", code, charactersCharged: 40 });
+      // The plan read and one narration: a refusal is not asked for again.
+      expect(calls, code).toHaveLength(2);
+    }
+  });
+
+  it("gives up on a stalled plan read after three attempts, since a plan read is not billed", async () => {
     const api = await localApi((_req, res) => {
       res.writeHead(200, { "content-type": "application/json" });
       res.write('{"tier":"cre');
@@ -495,19 +585,6 @@ describe("the ElevenLabs engine", () => {
       expect(api.seen).toHaveLength(3);
     } finally {
       await api.close();
-    }
-    const tts = await localApi((req, res) => {
-      if (req.url === "/v1/user/subscription") return void res.writeHead(200, { "content-type": "application/json" }).end(PLAN);
-      res.writeHead(200, { "content-type": "application/json" });
-      res.write('{"audio_base64":"');
-    });
-    try {
-      const failed = await new ElevenLabsEngine({ key: KEY, fetch: tts.fetch, sleep: noSleep, timeoutMs: 150 }).narrate(request()).catch((e) => e);
-      expect(failed).toMatchObject({ failure: "transient", code: "interrupted" });
-      expect(failed.message).not.toContain(KEY);
-      expect(ttsRequests(tts.seen)).toBe(3);
-    } finally {
-      await tts.close();
     }
   });
 
@@ -640,6 +717,131 @@ describe("the ElevenLabs engine", () => {
     expect(inspect(engine, { showHidden: true, depth: 8 })).not.toContain(KEY);
     expect(`${engine}`).not.toContain(KEY);
     expect(JSON.stringify({ engine: engineFor("elevenlabs", { ELEVENLABS_API_KEY: KEY }) })).not.toContain(KEY);
+  });
+});
+
+describe("the ElevenLabs engine's bounds on what it reads (#347)", () => {
+  const MIB = 1024 * 1024;
+  const PLAN_PADDED = '{"tier":"creator","status":"active","pad":"';
+  const ANSWER_PADDED = '{"audio_base64":"';
+
+  it("refuses a chunked answer, which declares no length, past its limit, and stops reading it", async () => {
+    const runs: Array<ReturnType<typeof streamPadding>> = [];
+    const api = await localApi((_req, res) => {
+      res.writeHead(200, { "content-type": "application/json" });
+      runs.push(streamPadding(res, PLAN_PADDED, 48 * MIB));
+    });
+    try {
+      const refused = await new ElevenLabsEngine({ key: KEY, fetch: api.fetch, sleep: noSleep }).preflight("commercial").catch((e) => e);
+      expect(refused).toMatchObject({ failure: "permanent", code: "answer_too_large" });
+      await runs[0].over;
+      // Not asked again, and not read to the end: the limit is 1 MiB and the answer was 48.
+      expect(api.seen).toHaveLength(1);
+      expect(runs[0].sent).toBeLessThan(8 * MIB);
+    } finally {
+      await api.close();
+    }
+  });
+
+  it("refuses a chunked narration answer past its limit, with the characters it was charged, and asks once", async () => {
+    const runs: Array<ReturnType<typeof streamPadding>> = [];
+    const api = await localApi((req, res) => {
+      if (req.url === "/v1/user/subscription") return void res.writeHead(200, { "content-type": "application/json" }).end(PLAN);
+      res.writeHead(200, { "content-type": "application/json", "character-cost": "22" });
+      runs.push(streamPadding(res, ANSWER_PADDED, 48 * MIB));
+    });
+    try {
+      const engine = new ElevenLabsEngine({ key: KEY, fetch: api.fetch, sleep: noSleep, limits: { answerBytes: 2 * MIB } });
+      const refused = await engine.narrate(request()).catch((e) => e);
+      expect(refused).toMatchObject({ failure: "permanent", code: "answer_too_large", charactersCharged: 22 });
+      await runs[0].over;
+      expect(ttsRequests(api.seen)).toBe(1);
+      expect(runs[0].sent).toBeLessThan(10 * MIB);
+    } finally {
+      await api.close();
+    }
+  });
+
+  it("counts an answer after it is decompressed, so a small compressed body cannot inflate past the limit", async () => {
+    const inflated = (prefix: string) => Buffer.concat([Buffer.from(prefix), Buffer.alloc(32 * MIB, 0x61), Buffer.from('"}')]);
+    const plan = gzipSync(inflated(PLAN_PADDED));
+    const audio = gzipSync(inflated(ANSWER_PADDED));
+    // What is declared is small; what it holds is 32 MiB.
+    expect(Math.max(plan.length, audio.length)).toBeLessThan(MIB);
+    let inflatedPlan = true;
+    const api = await localApi((req, res) => {
+      const isPlan = req.url === "/v1/user/subscription";
+      const plain = isPlan && !inflatedPlan;
+      const body = plain ? Buffer.from(PLAN) : isPlan ? plan : audio;
+      res.writeHead(200, { "content-type": "application/json", ...(plain ? {} : { "content-encoding": "gzip" }), "content-length": String(body.length), "character-cost": "22" }).end(body);
+    });
+    try {
+      const refused = await new ElevenLabsEngine({ key: KEY, fetch: api.fetch, sleep: noSleep }).preflight("commercial").catch((e) => e);
+      expect(refused).toMatchObject({ failure: "permanent", code: "answer_too_large" });
+      inflatedPlan = false;
+      const engine = new ElevenLabsEngine({ key: KEY, fetch: api.fetch, sleep: noSleep, limits: { answerBytes: 2 * MIB } });
+      await expect(engine.narrate(request())).rejects.toMatchObject({ failure: "permanent", code: "answer_too_large", charactersCharged: 22 });
+      expect(ttsRequests(api.seen)).toBe(1);
+    } finally {
+      await api.close();
+    }
+  });
+
+  it("reads only a small part of an error answer's body, on every attempt, and classifies the answer by its status", async () => {
+    const runs: Array<ReturnType<typeof streamPadding>> = [];
+    const api = await localApi((_req, res) => {
+      res.writeHead(500, { "content-type": "application/json" });
+      runs.push(streamPadding(res, '{"detail":{"message":"', 48 * MIB));
+    });
+    try {
+      const failed = await new ElevenLabsEngine({ key: KEY, fetch: api.fetch, sleep: noSleep }).preflight("commercial").catch((e) => e);
+      expect(failed).toMatchObject({ failure: "transient", code: "provider_unavailable" });
+      await Promise.all(runs.map((run) => run.over));
+      expect(runs).toHaveLength(3);
+      for (const run of runs) expect(run.sent, "bytes written for one attempt").toBeLessThan(8 * MIB);
+    } finally {
+      await api.close();
+    }
+  });
+
+  it("classifies an error whose body is over the small limit by its status alone, and reads one inside it as before", async () => {
+    const detail = (code: string, message: string) => json(400, { detail: { code, message } });
+    const small = stubFetch([json(200, { tier: "pro", status: "active" }), detail("text_too_long", "short")]);
+    await expect(new ElevenLabsEngine({ key: KEY, fetch: small.fetch, sleep: noSleep }).narrate(request())).rejects.toMatchObject({ failure: "user-correctable", code: "text_too_long", charactersCharged: 0 });
+    const large = stubFetch([json(200, { tier: "pro", status: "active" }), detail("text_too_long", "x".repeat(20_000))]);
+    await expect(new ElevenLabsEngine({ key: KEY, fetch: large.fetch, sleep: noSleep }).narrate(request())).rejects.toMatchObject({ failure: "permanent", code: "request_refused" });
+  });
+
+  it("cancels the stream at the limit: nothing more is pulled once it is passed", async () => {
+    let pulled = 0;
+    let cancelled = false;
+    const chunk = new Uint8Array(1024).fill(97);
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          // Finite, so a reader that ignores the limit ends instead of reading for ever.
+          if (pulled >= MIB) return controller.close();
+          pulled += chunk.length;
+          controller.enqueue(chunk);
+        },
+        cancel() {
+          cancelled = true;
+        },
+      },
+      { highWaterMark: 0 }
+    );
+    const fetchStub = (async () => new Response(stream, { status: 200 })) as unknown as typeof fetch;
+    const refused = await new ElevenLabsEngine({ key: KEY, fetch: fetchStub, sleep: noSleep, limits: { planBytes: 10 * 1024 } }).preflight("commercial").catch((e) => e);
+    expect(refused).toMatchObject({ code: "answer_too_large" });
+    expect(cancelled).toBe(true);
+    // The limit, and the one chunk that passed it.
+    expect(pulled).toBe(11 * 1024);
+  });
+
+  it("never lets a test raise a limit above the engine's own", async () => {
+    const big = JSON.stringify({ tier: "creator", status: "active", pad: "x".repeat(2 * MIB) });
+    const { fetch } = stubFetch([json(200, JSON.parse(big))]);
+    await expect(new ElevenLabsEngine({ key: KEY, fetch, sleep: noSleep, limits: { planBytes: 64 * MIB } }).preflight("commercial")).rejects.toMatchObject({ code: "answer_too_large" });
   });
 });
 

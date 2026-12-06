@@ -26,8 +26,17 @@ const REQUEST_TIMEOUT_MS = 120_000;
 /** Attempts in all, not retries: one try and at most two more, after one and two seconds. */
 const MAX_ATTEMPTS = 3;
 const MAX_AUDIO_BYTES = 64 * 1024 * 1024;
-const MAX_ANSWER_BYTES = MAX_AUDIO_BYTES * 2;
-const MAX_PLAN_BYTES = 1024 * 1024;
+/**
+ * The most of each kind of provider body that is read, in bytes after any
+ * decompression: the narration answer (base64 audio and timings), the plan
+ * read, and the body of an error answer, of which only the code is used.
+ */
+export interface ElevenLabsLimits {
+  answerBytes: number;
+  planBytes: number;
+  errorBytes: number;
+}
+export const ELEVENLABS_LIMITS: Readonly<ElevenLabsLimits> = { answerBytes: MAX_AUDIO_BYTES * 2, planBytes: 1024 * 1024, errorBytes: 16 * 1024 };
 /** Speed as ElevenLabs documents it (2026-12-04): 0.7 to 1.2. A direction's rate can be wider (0.8 to 1.25). */
 export const ELEVENLABS_SPEED = { min: 0.7, max: 1.2 } as const;
 /** The key goes in a header: visible ASCII only, no space. */
@@ -59,6 +68,8 @@ export interface ElevenLabsDeps {
   /** Waits `ms`; a stop ends it early, but an engine never relies on that alone. */
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   timeoutMs?: number;
+  /** Lower body limits than ELEVENLABS_LIMITS, for tests; a limit cannot be raised above it. */
+  limits?: Partial<ElevenLabsLimits>;
 }
 
 const stopped = () => new NarrationError("cancelled", "cancelled", "the narration was stopped");
@@ -69,6 +80,41 @@ function parseJson(body: string): unknown {
   } catch {
     return null;
   }
+}
+
+/**
+ * A response body read as it arrives, counted in bytes after any decompression
+ * (a compressed answer cannot exceed the limit by inflating, whatever length it
+ * declares, and one with no declared length cannot by being long). Past the
+ * limit the stream is cancelled, so nothing more is read, and the result is null.
+ */
+async function readBounded(response: Response, limit: number): Promise<string | null> {
+  const declared = response.headers.get("content-length");
+  if (declared !== null && Number(declared) > limit) {
+    void response.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > limit) {
+      void reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/** What a success answer charged: its cost header when that is a whole number, else the text that was sent. */
+function characterCost(response: Response, sent: string): number {
+  const declared = response.headers.get("character-cost")?.trim() ?? "";
+  return /^\d{1,12}$/.test(declared) ? Number(declared) : [...sent].length;
 }
 
 /** The provider's error code, only when it is a plain identifier; its message is never used. */
@@ -139,6 +185,7 @@ export class ElevenLabsEngine implements NarrationEngine {
   private readonly fetch: typeof fetch;
   private readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
   private readonly timeoutMs: number;
+  private readonly limits: ElevenLabsLimits;
   /** The plan reads of this engine, one per usage intent, so the plan is read once and every take is made under it. */
   private readonly plans = new Map<UsageIntent, Promise<{ plan: string | null }>>();
 
@@ -149,6 +196,11 @@ export class ElevenLabsEngine implements NarrationEngine {
     this.fetch = deps.fetch ?? fetch;
     this.sleep = deps.sleep ?? defaultSleep;
     this.timeoutMs = deps.timeoutMs ?? REQUEST_TIMEOUT_MS;
+    this.limits = {
+      answerBytes: Math.min(deps.limits?.answerBytes ?? ELEVENLABS_LIMITS.answerBytes, ELEVENLABS_LIMITS.answerBytes),
+      planBytes: Math.min(deps.limits?.planBytes ?? ELEVENLABS_LIMITS.planBytes, ELEVENLABS_LIMITS.planBytes),
+      errorBytes: Math.min(deps.limits?.errorBytes ?? ELEVENLABS_LIMITS.errorBytes, ELEVENLABS_LIMITS.errorBytes),
+    };
   }
 
   /** A backoff wait that a stop ends at once. */
@@ -172,13 +224,27 @@ export class ElevenLabsEngine implements NarrationEngine {
    * failure is transient. The body is read inside the same guard as the
    * request: a stop while it downloads is a stop, and a stall or a broken
    * connection there is as transient as one before the answer started.
+   *
+   * A billed request (a narration) is different once it has a success answer:
+   * the provider produced the audio and charged for it, so a body that then
+   * breaks, stalls, is too large or cannot be used is never asked for again by
+   * the engine. `billed.answered` hears of that answer at once, before its
+   * body is read, so what was charged is known whatever happens to the body.
+   * Whatever is read is bounded in bytes: `maxBytes` for a success answer,
+   * a small fixed limit for an error answer, which is classified by its status
+   * alone when it exceeds it.
    */
-  private async send(pathname: string, init: RequestInit, signal: AbortSignal | undefined, maxBytes: number): Promise<{ response: Response; body: string }> {
+  private async send(
+    pathname: string,
+    init: RequestInit,
+    signal: AbortSignal | undefined,
+    options: { maxBytes: number; billed?: { answered: (response: Response) => void } }
+  ): Promise<{ response: Response; body: string }> {
     let failure: NarrationError | null = null;
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       if (signal?.aborted) throw stopped();
       let answered: { response: Response; body: string } | null = null;
-      let reached = false;
+      let reached: Response | null = null;
       try {
         const timeout = AbortSignal.timeout(this.timeoutMs);
         const response = await this.fetch(`${API}${pathname}`, {
@@ -187,13 +253,11 @@ export class ElevenLabsEngine implements NarrationEngine {
           signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
           redirect: "error",
         });
-        reached = true;
-        const declared = response.headers.get("content-length");
-        if (declared !== null && Number(declared) > maxBytes) {
-          void response.body?.cancel().catch(() => undefined);
-          throw new NarrationError("permanent", "answer_too_large", "ElevenLabs' answer is larger than CreatorBrio accepts");
-        }
-        answered = { response, body: await response.text() };
+        reached = response;
+        if (response.ok) options.billed?.answered(response);
+        const body = await readBounded(response, response.ok ? options.maxBytes : this.limits.errorBytes);
+        if (body === null && response.ok) throw new NarrationError("permanent", "answer_too_large", "ElevenLabs' answer is larger than CreatorBrio accepts");
+        answered = { response, body: body ?? "" };
       } catch (error) {
         if (signal?.aborted) throw stopped();
         if (error instanceof NarrationError) throw error;
@@ -205,7 +269,8 @@ export class ElevenLabsEngine implements NarrationEngine {
         if (answered.response.ok) return answered;
         failure = classify(answered.response.status, errorCode(answered.body));
       }
-      if (failure!.failure !== "transient" || attempt === MAX_ATTEMPTS) throw failure;
+      const chargedAnswer = options.billed !== undefined && reached?.ok === true;
+      if (failure!.failure !== "transient" || attempt === MAX_ATTEMPTS || chargedAnswer) throw failure;
       await this.pause(1000 * 2 ** (attempt - 1), signal);
     }
     throw failure!;
@@ -222,7 +287,7 @@ export class ElevenLabsEngine implements NarrationEngine {
   }
 
   private async readPlan(usage: UsageIntent, signal?: AbortSignal): Promise<{ plan: string | null }> {
-    const { body } = await this.send("/v1/user/subscription", { method: "GET" }, signal, MAX_PLAN_BYTES);
+    const { body } = await this.send("/v1/user/subscription", { method: "GET" }, signal, { maxBytes: this.limits.planBytes });
     const answer = parseJson(body) as { tier?: unknown; status?: unknown } | null;
     const tier = typeof answer?.tier === "string" ? answer.tier : null;
     const status = typeof answer?.status === "string" ? answer.status : null;
@@ -262,45 +327,49 @@ export class ElevenLabsEngine implements NarrationEngine {
       seed: seedFor(spoken.text, request.voiceId, model),
       apply_text_normalization: "auto",
     };
-    const { response, body: answer } = await this.send(
-      `/v1/text-to-speech/${encodeURIComponent(request.voiceId)}/with-timestamps?output_format=${ELEVENLABS_OUTPUT_FORMAT}`,
-      { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body) },
-      request.signal,
-      MAX_ANSWER_BYTES
-    );
-    const json = parseJson(answer) as { audio_base64?: unknown; alignment?: { characters?: unknown; character_start_times_seconds?: unknown; character_end_times_seconds?: unknown } | null } | null;
-    if (typeof json?.audio_base64 !== "string" || json.audio_base64.length > (MAX_AUDIO_BYTES * 4) / 3 + 4) throw new NarrationError("permanent", "unexpected_answer", "ElevenLabs answered without usable audio");
-    const a = json.alignment;
-    if (!a || !Array.isArray(a.characters) || !Array.isArray(a.character_start_times_seconds) || !Array.isArray(a.character_end_times_seconds)) {
-      throw new NarrationError("permanent", "no_timings", "ElevenLabs answered without timings for the narration");
+    // Every request that reaches a success answer is produced and charged, whatever becomes of its body or of what it says.
+    let charged = 0;
+    const billed = { answered: (answered: Response) => void (charged += characterCost(answered, spoken.text)) };
+    try {
+      const { response, body: answer } = await this.send(
+        `/v1/text-to-speech/${encodeURIComponent(request.voiceId)}/with-timestamps?output_format=${ELEVENLABS_OUTPUT_FORMAT}`,
+        { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body) },
+        request.signal,
+        { maxBytes: this.limits.answerBytes, billed }
+      );
+      const json = parseJson(answer) as { audio_base64?: unknown; alignment?: { characters?: unknown; character_start_times_seconds?: unknown; character_end_times_seconds?: unknown } | null } | null;
+      if (typeof json?.audio_base64 !== "string" || json.audio_base64.length > (MAX_AUDIO_BYTES * 4) / 3 + 4) throw new NarrationError("permanent", "unexpected_answer", "ElevenLabs answered without usable audio");
+      const a = json.alignment;
+      if (!a || !Array.isArray(a.characters) || !Array.isArray(a.character_start_times_seconds) || !Array.isArray(a.character_end_times_seconds)) {
+        throw new NarrationError("permanent", "no_timings", "ElevenLabs answered without timings for the narration");
+      }
+      const wav = Buffer.from(json.audio_base64, "base64");
+      const facts = readWav(wav);
+      const words = wordTimings(spoken, { characters: a.characters as string[], startsSeconds: a.character_start_times_seconds as number[], endsSeconds: a.character_end_times_seconds as number[] }, facts.durationMs);
+      const requestId = response.headers.get("request-id");
+      const notApplied = [
+        ...(request.direction.pitchShift ? ["pitch shift"] : []),
+        ...(request.direction.pausesMs?.length ? ["pauses"] : []),
+        ...(request.direction.emphasis?.length ? ["emphasis"] : []),
+        ...(speed !== rate ? [`rate ${rate} (ElevenLabs allows ${ELEVENLABS_SPEED.min} to ${ELEVENLABS_SPEED.max}; sent ${speed})`] : []),
+      ];
+      return {
+        wav,
+        sampleRate: facts.sampleRate,
+        durationMs: facts.durationMs,
+        words,
+        provenance: {
+          engine: "elevenlabs",
+          model,
+          voiceId: request.voiceId,
+          plan,
+          requestId: requestId && /^[A-Za-z0-9_-]{1,100}$/.test(requestId) ? requestId : null,
+          characters: charged,
+          notApplied,
+        },
+      };
+    } catch (error) {
+      throw error instanceof NarrationError ? error.charged(charged) : error;
     }
-    const wav = Buffer.from(json.audio_base64, "base64");
-    const facts = readWav(wav);
-    const words = wordTimings(spoken, { characters: a.characters as string[], startsSeconds: a.character_start_times_seconds as number[], endsSeconds: a.character_end_times_seconds as number[] }, facts.durationMs);
-    // The cost is read only when the header is there and is a whole number; otherwise the text sent is counted.
-    const declaredCost = response.headers.get("character-cost")?.trim() ?? "";
-    const cost = /^\d{1,12}$/.test(declaredCost) ? Number(declaredCost) : [...spoken.text].length;
-    const requestId = response.headers.get("request-id");
-    const notApplied = [
-      ...(request.direction.pitchShift ? ["pitch shift"] : []),
-      ...(request.direction.pausesMs?.length ? ["pauses"] : []),
-      ...(request.direction.emphasis?.length ? ["emphasis"] : []),
-      ...(speed !== rate ? [`rate ${rate} (ElevenLabs allows ${ELEVENLABS_SPEED.min} to ${ELEVENLABS_SPEED.max}; sent ${speed})`] : []),
-    ];
-    return {
-      wav,
-      sampleRate: facts.sampleRate,
-      durationMs: facts.durationMs,
-      words,
-      provenance: {
-        engine: "elevenlabs",
-        model,
-        voiceId: request.voiceId,
-        plan,
-        requestId: requestId && /^[A-Za-z0-9_-]{1,100}$/.test(requestId) ? requestId : null,
-        characters: cost,
-        notApplied,
-      },
-    };
   }
 }
