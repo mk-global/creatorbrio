@@ -16,7 +16,7 @@
  * the production is open, so the field being edited is never taken away when
  * the last held line is released; it then says no line is held.
  */
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronRight, ListChecks } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -33,6 +33,16 @@ export function HeldLinesPanel() {
   const held = new Set(state.view.heldLineIds);
   const count = new Set((production.storyboard?.scenes ?? []).flatMap((s) => s.scriptLineIds).filter((lineId) => held.has(lineId))).size;
   if (!shown && count > 0) setShown(true);
+  const region = useRef<HTMLDivElement>(null);
+  // Each time it opens, the bounded region scrolls to the first held line and its actions, wherever it is in the outline;
+  // never while the person edits, so nothing moves under them.
+  useEffect(() => {
+    const box = region.current;
+    const mark = box?.querySelector('[id^="outline-held-"]')?.parentElement;
+    if (!box || !mark) return;
+    const bottom = mark.getBoundingClientRect().bottom - box.getBoundingClientRect().top + box.scrollTop;
+    if (bottom > box.scrollTop + box.clientHeight) box.scrollTop = bottom - box.clientHeight + 8;
+  }, [open, shown]);
   if (!shown && count === 0) return null;
 
   return (
@@ -50,7 +60,7 @@ export function HeldLinesPanel() {
       </div>
       {open && (
         // Bounded, so the editor below keeps its height while the panel is open.
-        <div id={`${id}-outline`} className="max-h-56 overflow-y-auto border-t border-border px-4 py-2">
+        <div ref={region} id={`${id}-outline`} className="max-h-56 overflow-y-auto border-t border-border px-4 py-2">
           <p className="max-w-3xl pb-2 text-xs text-muted-foreground">
             {count > 0
               ? "A held line cites a research claim not assessed as supported, so previews and renders leave it out. Only automatic production assesses claims, and this production has no automatic run: rewrite a held line in your own words, or make it yours as it is, to release it."

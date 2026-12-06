@@ -375,6 +375,13 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     await page.goto(`${app.url}/studio?production=${hand}`, { waitUntil: "networkidle0" });
     const panel = await byName('[name="Held lines"][role="region"]');
     expect(await panel.evaluate((el) => (el as HTMLElement).innerText)).toContain("this production has no automatic run: rewrite a held line in your own words, or make it yours as it is, to release it");
+    // The panel's bounded region opens on the held line's release, wherever the line is in the outline.
+    const inView = await page.evaluate(() => {
+      const box = document.querySelector('section[aria-label="Held lines"] [id$="-outline"]')!.getBoundingClientRect();
+      const mine = [...document.querySelectorAll("button")].find((b) => b.textContent === "Make this line mine")!.getBoundingClientRect();
+      return mine.top >= box.top && mine.bottom <= box.bottom;
+    });
+    expect(inView).toBe(true);
     const line = await byName("Scene 2 line 1");
     expect((await line.evaluate((el) => el.getAttribute("aria-describedby") ?? "")).split(" ")).toContain("outline-held-scene-2:line-2");
 
@@ -391,6 +398,8 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     // Scene 1's caption: the Inspector quotes its stored words and keeps them in one step.
     await (await page.waitForSelector('[aria-label^="Captions: Start the evening"]'))!.click();
     const offer = await byName('[name="These words are not shown"][role="group"]');
+    // The Inspector's form, under the open panel, scrolls inside the Inspector: the page itself never scrolls.
+    expect(await page.evaluate(() => document.scrollingElement!.scrollHeight - innerHeight)).toBe(0);
     expect(await offer.evaluate((el) => (el as HTMLElement).innerText)).toContain(TYPED_CAPTION);
     await (await byName('[name="Use these words"][role="button"]')).click();
     await until("the caption to be the person's", async () => ((await view()).production.timeline.tracks.flatMap((t) => t.clips).find((c) => c.id === "scene-1-cap")!.provenance.by === "user" ? true : null));

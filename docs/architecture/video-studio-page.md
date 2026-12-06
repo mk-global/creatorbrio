@@ -138,7 +138,7 @@ When loads overlap, the session shows an answer only if its load started after t
 The panel's decisions are pure functions in `autopilot-status.ts`.
 A production made by hand answers `{ run: null }` once and is not asked again, and shows no automatic production panel.
 When a line some scene shows is held from narration, it shows the **Held lines** panel there instead (`HeldLinesPanel.tsx`, #357): how many lines are held, in the Warning tone, and, in a region it opens and closes, why previews and renders leave them out, that only automatic production assesses claims and this production has no run, so rewriting a held line or making it the person's as it is releases it, and the same Outline, its lines labelled as spoken lines.
-The open region scrolls within a bounded height, so the editor below keeps its height.
+The open region scrolls within a bounded height, so the editor below keeps its height, and each time it opens it scrolls to the first held line and its release.
 It stays while the production is open, so the field being edited is not taken away when the last held line is released, and then says none is held now.
 An Outline edit that is not applied (a pass committed first, say) returns its field to the stored text.
 

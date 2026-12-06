@@ -47,7 +47,8 @@ export function CaptionWordsOffer({ clip }: { clip: GraphicsClip }) {
         type="button"
         variant="outline"
         size="sm"
-        className="mt-2"
+        // Focused from the keyboard, it scrolls clear of the Inspector's sticky Save bar.
+        className="mt-2 scroll-mb-16"
         disabled={state.busy}
         aria-describedby={`${id}-words ${id}-says`}
         onClick={() => void session.apply("Use the caption's words", [{ op: "keepCaptionWords", clipId: clip.id }])}
