@@ -28,14 +28,14 @@ import { DEFAULT_ROUTES, ModelRuntime } from "@/lib/video/autopilot/runtime";
 import { Ledger } from "@/lib/video/autopilot/ledger";
 import { framesFor, ownedClips, sceneMs } from "@/lib/video/autopilot/materialize";
 import { expectedCharacters, narrationText, sectionDirection, voiceToFix } from "@/lib/video/autopilot/narration";
-import { comparableWords, wordDifference, whisperTranscriber, type Transcriber } from "@/lib/video/autopilot/narration-check";
+import { comparableWords, MAX_WORD_DIFFERENCE, wordDifference, whisperTranscriber, type Transcriber } from "@/lib/video/autopilot/narration-check";
 import { DEFAULT_NARRATION_MODELS, voiceSnapshot } from "@/lib/video/narration/config";
 import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
 import { readTranscript } from "@/lib/video/narration/transcripts";
 import { NarrationError, type NarrationRequest, type NarrationTake } from "@/lib/video/narration/types";
 import { narratableClaimIds } from "@/lib/video/production/claims";
 import { takeSaysOnly, wordCues } from "@/lib/video/production/narration";
-import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
+import { newAutopilotProduction, STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import { CAPTION_LIMITS } from "@/lib/video/capabilities/captions";
 import type { SourceOutcome } from "@/lib/source-retrieval";
 import type { ReconcileReport, RunRecord } from "@/lib/video/autopilot/types";
@@ -73,7 +73,7 @@ const ledger = () => new Ledger(path.join(ws.workdir, "video"), ID, "test-instan
 
 const retrieve = async (urls: string[]): Promise<SourceOutcome[]> => urls.map((url) => ({ url, host: NARRATED_PAGE.host, ok: true, title: NARRATED_PAGE.title, text: NARRATED_PAGE.text, truncated: false }));
 
-async function pass(options: { cap?: number | null; narration?: Partial<NonNullable<PassDeps["narration"]>> | null; brand?: BrandNarration | null } = {}) {
+async function pass(options: { cap?: number | null; narration?: Partial<NonNullable<PassDeps["narration"]>> | null; brand?: BrandNarration | null; log?: PassDeps["log"] } = {}) {
   const l = ledger();
   let run: RunRecord | null = await l.readRun();
   if (!run) {
@@ -88,7 +88,7 @@ async function pass(options: { cap?: number | null; narration?: Partial<NonNulla
     brand: { ...BRAND, ...(options.brand === null ? {} : { narration: options.brand ?? NARRATION }) },
     signal: new AbortController().signal,
     now: () => new Date().toISOString(),
-    log: () => undefined,
+    log: options.log ?? (() => undefined),
     pollMs: 10,
     checkRender: async () => [],
     search: () => [{ name: "brave" as const, search: async () => ({ ok: true as const, urls: [NARRATED_PAGE.url] }) }],
@@ -607,29 +607,72 @@ describe("a narrated run", () => {
     class ChargedFailure extends StandInNarrationEngine {
       override async narrate(request: NarrationRequest): Promise<NarrationTake> {
         this.requests.push(request);
-        throw new NarrationError("permanent", "audio_invalid", "the narration engine's audio could not be read", 37);
+        throw new NarrationError("permanent", "audio_invalid", "the narration engine's audio could not be read", 37, { requestId: "req_bad" });
       }
     }
     engine = new ChargedFailure();
-    const { run, report } = await pass();
+    const logged: Array<[string, Record<string, unknown>]> = [];
+    const { run, report } = await pass({ log: (event, fields) => void logged.push([event, fields as Record<string, unknown>]) });
     expect(run.state).toBe("failed");
     expect(engine.requests).toHaveLength(1);
     expect(run.budget.narrationCharacters).toBe(37);
+    expect(run.budget.narrationReservations).toBeUndefined();
     expect(run.reason).toContain("the narration engine's audio could not be read");
     expect(run.reason).toContain("charged 37 characters");
     expect(steps(report, "narrate").at(-1)).toMatchObject({ outcome: "failed" });
+    // Diagnosable without the source (#348): a structured event with no text and no key, and the failure kept against the take's fingerprint.
+    const scene = speakingScenes(await doc())[0];
+    expect(logged.filter(([e]) => e === "narration_failed")).toEqual([["narration_failed", { productionId: ID, sceneId: scene.id, code: "audio_invalid", failure: "permanent", charactersCharged: 37, possiblyCharged: false, requestId: "req_bad" }]]);
+    expect((await ledger().listSteps()).find((r) => r.kind === "narrate" && r.unit === scene.id)).toMatchObject({ status: "failed", outputs: { code: "audio_invalid", failure: "permanent", charged: "37", requestId: "req_bad" } });
+    expect(report.findings).toContainEqual(expect.objectContaining({ code: "narration_take_failed", severity: "material", sceneId: scene.id }));
+  });
 
-    // An engine that refused before any answer charged nothing, and nothing is kept against the cap.
+  it("never buys a take the engine charged for and could not deliver again until what it depends on changes (#348)", { timeout: 60_000 }, async () => {
+    // Before #348 every Resume bought the failing take again, and paid again.
+    await ws.create();
+    engine = new (class extends StandInNarrationEngine {
+      override async narrate(request: NarrationRequest): Promise<NarrationTake> {
+        this.requests.push(request);
+        throw new NarrationError("permanent", "audio_invalid", "the narration engine's audio could not be read", 37);
+      }
+    })();
+    await pass();
+    engine = new StandInNarrationEngine({ plan: "creator" });
+    await ledger().updateRun((r) => ({ ...r!, state: "running" }));
+    const held = await pass();
+    expect(engine.requests).toHaveLength(0);
+    expect(held.run.budget.narrationCharacters).toBe(37);
+    const finding = held.report.findings.find((f) => f.code === "narration_take_failed");
+    expect(finding).toMatchObject({ severity: "material", message: expect.stringContaining("not bought again until the scene's lines, its delivery or the voice change") });
+    const d = await doc();
+    expect(track(d, STUDIO_TRACKS.narration)).toBeUndefined();
+    expect(d.stage).not.toBe("review");
+
+    // The person rewrites the scene's line: its take is bought again, once, and the video is narrated.
+    const scene = speakingScenes(d)[0];
+    await personChange([{ op: "editScriptLine", lineId: scene.scriptLineIds[0], text: "Most of us blame the night itself for a bad night." }]);
+    const { run } = await pass();
+    expect(run.state).toBe("idle");
+    expect(engine.requests[0].text).toContain("Most of us blame the night itself");
+    expect(engine.requests).toHaveLength(speakingScenes(await doc()).length);
+  });
+
+  it("tries a take that failed without a charge again when the person presses Resume", { timeout: 60_000 }, async () => {
+    await ws.create();
     engine = new (class extends StandInNarrationEngine {
       override async narrate(): Promise<never> {
         throw new NarrationError("user-correctable", "out_of_credits", "ElevenLabs has no credits left on this account: add credits, then press Resume");
       }
     })();
-    await ledger().updateRun((r) => ({ ...r!, state: "running" }));
     const refused = await pass();
     expect(refused.run.state).toBe("failed");
     expect(refused.run.reason).toContain("ElevenLabs has no credits left");
-    expect(refused.run.budget.narrationCharacters).toBe(37);
+    expect(refused.run.budget.narrationCharacters).toBe(0);
+    engine = new StandInNarrationEngine({ plan: "creator" });
+    await ledger().updateRun((r) => ({ ...r!, state: "running" }));
+    const { run } = await pass();
+    expect(run.state).toBe("idle");
+    expect(engine.requests).toHaveLength(speakingScenes(await doc()).length);
   });
 
   it("reports the narration as not checked when whisper.cpp cannot run here, never as passed", { timeout: 60_000 }, async () => {
@@ -646,6 +689,271 @@ describe("a narrated run", () => {
     const { report } = await pass({ narration: { transcriber: { ready: async () => ({ ok: true, identity: "deaf" }), transcribe: async () => "something else entirely" } } });
     expect(report.findings.filter((f) => f.code === "narration_mismatch").length).toBe(speakingScenes(await doc()).length);
     expect((await doc()).stage).not.toBe("review");
+  });
+});
+
+describe("narration within the format, the money and the person's edits (#348)", () => {
+  /** A stand-in that speaks far slower than the script's estimate of 150 words a minute. */
+  class Slow extends StandInNarrationEngine {
+    override narrate(request: NarrationRequest): Promise<NarrationTake> {
+      return super.narrate({ ...request, direction: { ...request.direction, rate: 0.15 } });
+    }
+  }
+  const createReel = async () => expect((await ws.store.create(newAutopilotProduction({ id: ID, name: "Sleep", at: AT, format: "instagram-reel", instruction: "Explain three habits for better sleep" }))).status).toBe("applied");
+
+  it("places nothing longer than the format exports, says by how much and what to shorten, and stops buying once it cannot fit", { timeout: 60_000 }, async () => {
+    await createReel();
+    engine = new Slow({ plan: "creator" });
+    const { report, run } = await pass();
+    const d = await doc();
+    const scenes = speakingScenes(d);
+    const finding = report.findings.find((f) => f.code === "narration_too_long");
+    expect(finding).toMatchObject({ severity: "material", message: expect.stringMatching(/seconds long, [\d.]+ more than the 90 seconds this format exports; the brief asks for [\d.]+ to [\d.]+ seconds/) });
+    expect(finding!.message).toMatch(/longest scenes in the Outline: scene \d+ \([\d.]+ s\)/);
+    // Buying stopped once the takes made already could not fit; every one bought was charged and is kept.
+    expect(engine.requests.length).toBeGreaterThan(0);
+    expect(engine.requests.length).toBeLessThan(scenes.length);
+    expect(run.budget.narrationCharacters).toBe(charactersFor(d, scenes.slice(0, engine.requests.length)));
+    // Nothing that cannot export was placed: the silent version, held from review.
+    expect(track(d, STUDIO_TRACKS.narration)).toBeUndefined();
+    expect(d.stage).not.toBe("review");
+    const compiled = await service.preview(d);
+    expect(compiled.ok).toBe(true);
+
+    // Unchanged, the next pass buys nothing more and says the same.
+    const bought = engine.requests.length;
+    const again = await pass();
+    expect(engine.requests).toHaveLength(bought);
+    expect(again.report.findings).toContainEqual(expect.objectContaining({ code: "narration_too_long", severity: "material" }));
+    expect(again.report.committedChangeSets).toBe(0);
+  });
+
+  it("measures a narrated video by its takes, and says when it fits the format but not the brief's target", { timeout: 60_000 }, async () => {
+    await ws.create();
+    const { report } = await pass();
+    const d = await doc();
+    const target = d.brief.targetDurationMs!;
+    const end = Math.max(...d.timeline.tracks.flatMap((t) => (t.clips as Clip[]).map((c) => c.start + c.duration)));
+    const ms = (end * 1000) / d.format.fps;
+    const off = report.findings.find((f) => f.code === "narration_off_target");
+    if (ms < target.min || ms > target.max) expect(off).toMatchObject({ severity: "info", message: expect.stringContaining(`${Math.round(ms / 100) / 10} seconds long`) });
+    else expect(off).toBeUndefined();
+  });
+
+  it("keeps a person's re-timing of a narrated caption, in the production and in what is previewed and rendered", { timeout: 60_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const scene = speakingScenes(d).find((s) => cuesOf(captionClip(d, s)).length >= 2)!;
+    const clip = captionClip(d, scene)!;
+    const retimed = cuesOf(clip).map((c, i, all) => ({ ...c, start: i === 0 ? 0 : c.start + 2, end: i === all.length - 1 ? c.end : c.end + 2 }));
+    await personChange([{ op: "setGraphicParams", clipId: clip.id, params: { ...(clip.capability.params as object), cues: retimed } }]);
+    const shownAt = async () => (await compiledCaptions(await doc(), scene)).plan.captions.filter((c) => c.clipId === clip.id).map((c) => [c.startFrame - clip.start, c.endFrame - clip.start]);
+    expect(await shownAt()).toEqual(retimed.map((c) => [c.start, c.end]));
+
+    const { report } = await pass();
+    expect(cuesOf(captionClip(await doc(), scene))).toEqual(retimed);
+    expect(await shownAt()).toEqual(retimed.map((c) => [c.start, c.end]));
+    // A held scene that changed in nothing else has nothing to decide.
+    expect(report.findings.filter((f) => f.sceneId === scene.id && f.severity === "material")).toEqual([]);
+    const again = await pass();
+    expect(again.report.findings.filter((f) => f.sceneId === scene.id && f.severity === "material")).toEqual([]);
+    expect(again.report.committedChangeSets).toBe(0);
+  });
+
+  it("says nothing about a narrated scene the person holds while nothing it depends on changed", { timeout: 60_000 }, async () => {
+    await ws.create();
+    await pass();
+    const scene = speakingScenes(await doc())[0];
+    await personChange([{ op: "setSceneStatus", sceneId: scene.id, status: "final" }]);
+    const { report } = await pass();
+    expect(report.findings.filter((f) => f.sceneId === scene.id)).toEqual([]);
+    expect((await doc()).stage).toBe("review");
+  });
+
+  it("buys nothing again for direction the engine never sends", { timeout: 60_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const bought = engine.requests.length;
+    // ElevenLabs is sent no pitch shift, and an energy of neutral is what it is sent when none is set.
+    await personChange([{ op: "setVoice", voice: { ...d.voice!, defaultDirection: { ...d.voice!.defaultDirection, pitchShift: 2, energy: "neutral" } } }]);
+    const { report } = await pass();
+    expect(engine.requests).toHaveLength(bought);
+    expect(steps(report, "narrate").map((s) => s.outcome)).toEqual(speakingScenes(d).map(() => "reused"));
+  });
+
+  it("re-narrates every scene when the narration engine changes, and keeps research, verification and script", { timeout: 60_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const scenes = speakingScenes(d);
+    const models = (await roles()).length;
+    const bought = engine.requests.length;
+    await personChange([{ op: "setVoice", voice: { ...d.voice!, engine: "local" } }]);
+    const { report } = await pass({ narration: { installation: { elevenlabs: { configured: true }, local: { configured: true } } } });
+    expect(engine.requests.length - bought).toBe(scenes.length);
+    expect(ran(report, "narrate")).toEqual(scenes.map((s) => s.id));
+    expect((await roles()).length).toBe(models);
+    for (const kind of ["research", "verify-claim", "script", "revise-line"]) expect(ran(report, kind), kind).toEqual([]);
+  });
+
+  it("keeps what a take whose outcome is unknown reserved, says it may have been charged, and lets Resume try again", { timeout: 60_000 }, async () => {
+    await ws.create();
+    engine = new (class extends StandInNarrationEngine {
+      override async narrate(request: NarrationRequest): Promise<NarrationTake> {
+        this.requests.push(request);
+        throw new NarrationError("transient", "no_answer", "ElevenLabs did not answer this narration in time", 0, { possiblyCharged: true });
+      }
+    })();
+    const { run } = await pass();
+    const d = await doc();
+    const first = speakingScenes(d)[0];
+    expect(run.state).toBe("failed");
+    expect(run.budget.narrationCharacters).toBe(charactersFor(d, [first]));
+    expect(run.budget.narrationReservations).toBeUndefined();
+    expect(run.reason).toContain("it may have been charged");
+    expect(run.reason).toContain("Resume tries again");
+    engine = new StandInNarrationEngine({ plan: "creator" });
+    await ledger().updateRun((r) => ({ ...r!, state: "running" }));
+    const again = await pass();
+    expect(again.run.state).toBe("idle");
+    expect(engine.requests).toHaveLength(speakingScenes(await doc()).length);
+  });
+
+  it("settles a take kept before the server stopped from what was kept, and never buys it again", { timeout: 60_000 }, async () => {
+    await ws.create();
+    // The take is kept, and the server stops before its reservation is settled.
+    const keep = Ledger.prototype.writeTake;
+    const spy = vi.spyOn(Ledger.prototype, "writeTake").mockImplementationOnce(async function (this: Ledger, fp, take) {
+      await keep.call(this, fp, take);
+      throw new Error("the server stopped");
+    });
+    const failed = await pass();
+    spy.mockRestore();
+    expect(failed.run.state).toBe("failed");
+    expect(engine.requests).toHaveLength(1);
+    expect(Object.keys((await ledger().readRun())!.budget.narrationReservations ?? {})).toHaveLength(1);
+
+    await ledger().updateRun((r) => ({ ...r!, state: "running" }));
+    const { run, report } = await pass();
+    const d = await doc();
+    expect(run.state).toBe("idle");
+    expect(engine.requests).toHaveLength(speakingScenes(d).length);
+    expect(run.budget.narrationReservations).toBeUndefined();
+    expect(run.budget.narrationCharacters).toBe(charactersFor(d, speakingScenes(d)));
+    expect(report.findings.map((f) => f.code)).not.toContain("narration_outcome_unknown");
+  });
+
+  it("keeps a reservation whose take was never kept as charged, and says the outcome is not known", { timeout: 60_000 }, async () => {
+    await ws.create();
+    await pass({ cap: null });
+    await ledger().updateRun((r) => ({ ...r!, budget: { ...r!.budget, narrationCapCharacters: 100_000, narrationCharacters: 50, narrationReservations: { ["f".repeat(64)]: 50 } } }));
+    const { run, report } = await pass();
+    const d = await doc();
+    expect(run.budget.narrationReservations).toBeUndefined();
+    expect(run.budget.narrationCharacters).toBe(50 + charactersFor(d, speakingScenes(d)));
+    expect(report.findings).toContainEqual(expect.objectContaining({ code: "narration_outcome_unknown", severity: "info" }));
+  });
+
+  it("names the production in a kept take's file, so two productions never share one", { timeout: 60_000 }, async () => {
+    await ws.create();
+    await pass();
+    const names = (await readdir(service.generatedDir)).filter((n) => n.startsWith("narration-"));
+    expect(names.length).toBe(speakingScenes(await doc()).length);
+    for (const name of names) expect(name).toMatch(new RegExp(`^narration-${ID}-[0-9a-f]{24}\\.wav$`));
+  });
+
+  it("buys nothing for a scene whose title cannot be shown, and narrates the others", { timeout: 60_000 }, async () => {
+    await ws.create();
+    await pass({ cap: null });
+    const scenes = speakingScenes(await doc());
+    await personChange([{ op: "editScene", sceneId: scenes[0].id, patch: { title: "A title\twith a tab" } }]);
+    await ledger().updateRun((r) => ({ ...r!, budget: { ...r!.budget, narrationCapCharacters: 100_000 } }));
+    const { report } = await pass();
+    const d = await doc();
+    expect(engine.requests.map((r) => r.text)).not.toContain(said(d, scenes[0]));
+    expect(engine.requests).toHaveLength(scenes.length - 1);
+    expect(report.findings).toContainEqual(expect.objectContaining({ code: "narration_waits_for_text", severity: "info" }));
+    expect(report.findings).toContainEqual(expect.objectContaining({ code: "unusable_text", severity: "material", sceneId: scenes[0].id }));
+    for (const s of scenes.slice(1)) expect(voiceClip(d, s), s.id).toBeDefined();
+  });
+
+  it("fixes the voice again when an undo took it out, before placing takes on it", { timeout: 60_000 }, async () => {
+    await ws.create();
+    await pass();
+    const voice = (await doc()).voice;
+    const bought = engine.requests.length;
+    let n = 0;
+    while ((await doc()).voice !== null) expect((await ws.store.undo(ID, { changeSetId: `u${++n}`, at: AT })).status).toBe("applied");
+    await pressContinue();
+    const { run } = await pass();
+    expect(run.state).toBe("idle");
+    expect(engine.requests).toHaveLength(bought);
+    const d = await doc();
+    expect(d.voice).toEqual(voice);
+    for (const s of speakingScenes(d)) expect(voiceClip(d, s), s.id).toBeDefined();
+  });
+
+  it("narrates a chapter whose only open editorial finding is about a title, which is never narrated", { timeout: 60_000 }, async () => {
+    await ws.create();
+    const finding = { findings: [{ line: "T1", rubric: "factual-accuracy", severity: "material", problem: "The title states a fact.", fix: "Name the habit instead." }] };
+    for (const nth of [1, 2, 3]) await writeFile(path.join(ws.fakeDir, `output-critic.${nth}.json`), JSON.stringify(finding));
+    const { report } = await pass();
+    expect(report.findings).toContainEqual(expect.objectContaining({ code: "editorial_open", severity: "material" }));
+    expect(report.findings.map((f) => f.code)).not.toContain("narration_waits_for_editorial");
+    const d = await doc();
+    expect(engine.requests).toHaveLength(speakingScenes(d).length);
+    for (const s of speakingScenes(d)) expect(voiceClip(d, s), s.id).toBeDefined();
+    expect(d.stage).not.toBe("review");
+  });
+
+  it("keeps the narration of the chapters not held when an editorial finding opens in a narrated production", { timeout: 60_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const chapterScenes = (doc: Production, c: number) => {
+      const ids = new Set(doc.script!.chapters![c].sectionIds.flatMap((id) => doc.script!.sections.find((s) => s.id === id)!.lines.map((l) => l.id)));
+      return speakingScenes(doc).filter((s) => s.scriptLineIds.some((id) => ids.has(id)));
+    };
+    // A claim correction rewrites a line of one chapter, whose review now keeps a finding open; the other chapter is clean.
+    const cited = lines(d).find((l) => l.claimIds.includes(claimByText(d, "People who saw").id))!;
+    const held = d.script!.chapters!.findIndex((c) => c.sectionIds.some((id) => d.script!.sections.find((s) => s.id === id)!.lines.some((l) => l.id === cited.id)));
+    const clean = new Map(chapterScenes(d, 1 - held).map((s) => [s.id, voiceClip(d, s)!.source.mediaId]));
+    expect(clean.size).toBeGreaterThan(0);
+    await writeFile(path.join(ws.fakeDir, "output-critic.json"), JSON.stringify({ findings: [{ line: "L1", rubric: "repetition", severity: "material", problem: "The line restates the hook.", fix: "Say what changes in the evening instead." }] }));
+    await writeFile(path.join(ws.fakeDir, "output-repairer.json"), JSON.stringify({ lines: [] }));
+    await personChange([{ op: "upsertClaim", claim: sent(claimByText(d, "People who saw"), { text: "In one study of 40 adults, people who saw morning light soon after waking fell asleep earlier that night." }) }]);
+    const bought = engine.requests.length;
+    const { report } = await pass();
+    expect(report.findings).toContainEqual(expect.objectContaining({ code: "editorial_open", severity: "material" }));
+    expect(report.findings).toContainEqual(expect.objectContaining({ code: "narration_waits_for_editorial", severity: "info", message: expect.stringContaining("keep their narration") }));
+    expect(engine.requests).toHaveLength(bought);
+    const after = await doc();
+    for (const [sceneId, mediaId] of clean) expect(voiceClip(after, after.storyboard!.scenes.find((s) => s.id === sceneId)!)?.source.mediaId, sceneId).toBe(mediaId);
+    for (const s of chapterScenes(after, held)) expect(voiceClip(after, s), s.id).toBeUndefined();
+  });
+
+  it("checks a take against what it was asked to say, respellings and all", { timeout: 60_000 }, async () => {
+    await ws.create();
+    await pass({ cap: null });
+    const d = await doc();
+    const scene = speakingScenes(d)[0];
+    const word = said(d, scene).split(/\s+/).map((w) => w.replace(/^\p{P}+|\p{P}+$/gu, "")).find((w) => w.length > 3)!;
+    const respelled = "ex-am-pul-la-ti-ra-do";
+    await personChange([{ op: "setVoice", voice: { ...voiceSnapshot(NARRATION)!, engine: "elevenlabs", model: DEFAULT_NARRATION_MODELS.elevenlabs, defaultDirection: { rate: 1, pronunciations: { [word]: respelled } } } }]);
+    await ledger().updateRun((r) => ({ ...r!, budget: { ...r!.budget, narrationCapCharacters: 100_000 } }));
+    // The transcriber hears the respelling where the word was written.
+    const respells: Transcriber = {
+      ready: async () => ({ ok: true, identity: "respelling-transcriber" }),
+      transcribe: async (file) => (await readTranscript(ws.store.root, ID, path.basename(path.dirname(file))))!.words.map((w) => (w.text.replace(/^\p{P}+|\p{P}+$/gu, "") === word ? respelled : w.text)).join(" "),
+    };
+    const { report } = await pass({ narration: { transcriber: respells } });
+    const take = voiceClip(await doc(), scene)!.source.mediaId;
+    const text = (await transcriptOf(take)).words.map((w) => (w.text.replace(/^\p{P}+|\p{P}+$/gu, "") === word ? respelled : w.text)).join(" ");
+    // Against the words as written the take would count as a mismatch; against what was sent it is exact.
+    expect(wordDifference(said(d, scene), text)).toBeGreaterThan(MAX_WORD_DIFFERENCE);
+    expect(report.findings.filter((f) => f.code === "narration_mismatch" && f.sceneId === scene.id)).toEqual([]);
   });
 });
 

@@ -38,6 +38,13 @@ export interface Budget {
   narrationCharacters: number;
   /** The person's cap on narration characters (#348); absent means none was set, and nothing is narrated. */
   narrationCapCharacters?: number;
+  /**
+   * The characters reserved for each take not yet settled, by its narrate
+   * fingerprint (#348). Settling removes the entry in the same write that
+   * corrects `narrationCharacters`, so a take is settled exactly once: from
+   * the take kept for it, or, when none was kept, at what was reserved.
+   */
+  narrationReservations?: Record<string, number>;
   /** Other paid media; always zero so far. */
   otherPaidUsd: number;
 }

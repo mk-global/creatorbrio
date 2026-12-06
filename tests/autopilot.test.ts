@@ -7,7 +7,7 @@ import path from "node:path";
 // (helpers/autopilot-fixtures.ts). The model is a subprocess standing in for
 // the Claude CLI and the render pipeline is the test fake, so no network and
 // no model are needed. Where FFmpeg is missing (CI, #142), ffprobe is stood in
-// for on the generated PNG stills only (helpers/probe-stand-in.ts).
+// for on the generated PNG stills and narration takes only (helpers/probe-stand-in.ts).
 
 const cli = vi.hoisted(() => ({ path: "" }));
 vi.mock("@/lib/claude-path", () => ({ isClaudeAvailable: () => true, getClaudePath: () => cli.path }));
@@ -29,8 +29,8 @@ vi.mock("@/lib/video/media/facts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/video/media/facts")>();
   const { toolPath } = await vi.importActual<typeof import("@/lib/video/media/tools")>("@/lib/video/media/tools");
   if (toolPath("ffprobe")) return actual;
-  const { probePngStill } = await import("./helpers/probe-stand-in");
-  return { ...actual, probeFile: (file: string) => probePngStill(file, actual.UnsupportedMedia) };
+  const { probeGenerated } = await import("./helpers/probe-stand-in");
+  return { ...actual, probeFile: (file: string) => probeGenerated(file, actual.UnsupportedMedia) };
 });
 
 import { AutopilotController, planTimer } from "@/lib/video/autopilot/controller";
@@ -38,6 +38,7 @@ import { DEFAULT_ROUTES } from "@/lib/video/autopilot/runtime";
 import { Ledger } from "@/lib/video/autopilot/ledger";
 import { productionSlice } from "@/lib/video/autopilot/fingerprint";
 import { RenderJobs } from "@/lib/video/render/jobs";
+import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
 import { FFMPEG_MISSING } from "./helpers/media-fixtures";
 import { chromiumPath } from "./helpers/native-pdf";
 import type { Production } from "@/types/production";
@@ -683,6 +684,74 @@ describe("a narrated run through the controller", () => {
     expect(status.report!.steps.filter((s) => s.kind === "research" || s.kind === "script").map((s) => s.outcome)).toEqual(["reused", "reused"]);
     expect(providers.calls).toHaveLength(2);
     expect(await modelCalls()).toBe(calls);
+  });
+});
+
+describe("the narration budget through the controller (#348)", () => {
+  const narratedPage = async (urls: string[]) => urls.map((url) => ({ url, host: NARRATED_PAGE.host, ok: true as const, title: NARRATED_PAGE.title, text: NARRATED_PAGE.text, truncated: false }));
+  const voiced = async () => ({ ...BRAND, narration: { engine: "elevenlabs" as const, voiceId: "voice-1" } });
+  const narrating = (engine: StandInNarrationEngine) => () => ({
+    installation: { elevenlabs: { configured: true }, local: { configured: false } },
+    engine: () => engine,
+    transcriber: { ready: async () => ({ ok: false as const, reason: "no check in this test" }), transcribe: async () => "" },
+  });
+  const narrated = (status: Awaited<ReturnType<AutopilotController["status"]>>) => status!.report!.steps.filter((s) => s.kind === "narrate").map((s) => s.outcome);
+  const settled = async (c: AutopilotController) => {
+    await c.idle(ID);
+    await new Promise((r) => setTimeout(r, 50));
+    await c.idle(ID);
+    return (await c.status(ID))!;
+  };
+
+  beforeEach(async () => {
+    await writeFile(path.join(fakeDir, "output-researcher.json"), JSON.stringify(NARRATED_RESEARCH));
+    providers.urls = [NARRATED_PAGE.url];
+    await create("Explain why morning light helps you sleep");
+  });
+
+  it("narrates at once when the person sets a cap on a run that made the silent version", { timeout: 120_000 }, async () => {
+    const engine = new StandInNarrationEngine({ plan: "creator" });
+    const c = controller({ retrieve: narratedPage, brand: voiced, narration: narrating(engine) });
+    await c.start(ID, 5, { pipeline: "narrated" });
+    const silent = await settled(c);
+    expect(silent.run.state, silent.run.reason ?? "").toBe("idle");
+    expect(engine.requests).toHaveLength(0);
+
+    const set = await c.setNarrationBudget(ID, 100_000);
+    expect(set.ok).toBe(true);
+    const status = await settled(c);
+    expect(status.run.state).toBe("idle");
+    expect(engine.requests.length).toBeGreaterThan(0);
+    expect(narrated(status).every((o) => o === "ran")).toBe(true);
+    expect(status.run.budget.narrationCapCharacters).toBe(100_000);
+  });
+
+  it("acts on a cap set while a pass runs, with one more pass after it", { timeout: 120_000 }, async () => {
+    const engine = new StandInNarrationEngine({ plan: "creator" });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let reached!: () => void;
+    const rendering = new Promise<void>((r) => (reached = r));
+    const c = controller({
+      retrieve: narratedPage,
+      brand: voiced,
+      narration: narrating(engine),
+      checkRender: async () => {
+        reached();
+        await gate;
+        return [];
+      },
+    });
+    await c.start(ID, 5, { pipeline: "narrated" });
+    // The pass made the silent version and is checking its render when the person sets the cap.
+    await rendering;
+    expect((await c.status(ID))!.run.state).toBe("running");
+    expect((await c.setNarrationBudget(ID, 100_000)).ok).toBe(true);
+    release();
+    const status = await settled(c);
+    expect(engine.requests.length).toBeGreaterThan(0);
+    expect(narrated(status).every((o) => o === "ran")).toBe(true);
+    expect(status.run.state).toBe("idle");
   });
 });
 

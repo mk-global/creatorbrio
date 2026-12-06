@@ -335,8 +335,10 @@ export class AutopilotController {
   /**
    * Sets the run's narration cap, in characters (#348). A run that is idle
    * or waiting narrates at once (with no cap it made the silent version, the
-   * person's choice until now); one stopped at the cap, or for any other
-   * reason, goes on when the person presses Resume, as for the dollar cap.
+   * person's choice until now); a pass running now reads the cap from disk
+   * before each take and is followed by one more pass, so a cap set while it
+   * ran is acted on; one stopped at the cap, or for any other reason, goes on
+   * when the person presses Resume, as for the dollar cap.
    */
   async setNarrationBudget(productionId: string, characters: number): Promise<ControlResult> {
     if (!validNarrationCap(characters)) return { ok: false, code: "invalid_budget", message: NARRATION_CAP_RULE };
@@ -348,7 +350,9 @@ export class AutopilotController {
       return { ...latest, budget: { ...latest.budget, narrationCapCharacters: characters }, updatedAt: this.now() };
     });
     log("narration_budget_changed", { productionId, narrationCapCharacters: characters });
-    if (saved.state === "idle" || saved.state === "waiting") this.schedule(productionId, "narration_budget", 0);
+    // A record that says running with no pass in this process is an interrupted run, which only Resume continues.
+    const running = saved.state === "running" && this.entries.get(productionId)?.running;
+    if (saved.state === "idle" || saved.state === "waiting" || running) this.schedule(productionId, "narration_budget", 0);
     return { ok: true, status: (await this.status(productionId))! };
   }
 

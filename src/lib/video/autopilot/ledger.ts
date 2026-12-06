@@ -22,6 +22,8 @@ import { Mutex } from "async-mutex";
 import { currentProcess, ownerAlive, type ProcessOwner } from "@/lib/video/process-owner";
 import { ID_PATTERN } from "@/lib/video/production/primitives";
 import type { NarrationProvenance } from "@/lib/video/narration/types";
+import { isTranscript } from "@/lib/video/narration/transcripts";
+import type { Transcript } from "@/types/production";
 import type { AttemptRecord, Budget, ReconcileReport, RunRecord, StepRecord } from "./types";
 import { RUN_RECORD_VERSION } from "./types";
 
@@ -114,19 +116,22 @@ export function remainingNarrationCharacters(budget: Budget): number {
 
 /**
  * A narration take kept the moment it is paid for (#348), before it is
- * registered: its media id (the SHA-256 of its audio, written beside the
- * registry's generated media) and what the engine reported. A pass that stops
- * before the take's step record registers it from these and never buys it again.
+ * settled or registered: its media id (the SHA-256 of its audio, written
+ * first in the registry's generated folder), its word timings and what the
+ * engine reported, in this one record, written after the audio. A pass that
+ * stops before the take's step record settles and registers it from these
+ * and never buys it again.
  */
 export interface KeptTake {
   mediaId: string;
   provenance: NarrationProvenance;
+  transcript: Transcript;
 }
 
 function isKeptTake(value: unknown): value is KeptTake {
   if (typeof value !== "object" || value === null) return false;
   const t = value as Record<string, unknown>;
-  if (typeof t.mediaId !== "string" || !FINGERPRINT.test(t.mediaId)) return false;
+  if (typeof t.mediaId !== "string" || !FINGERPRINT.test(t.mediaId) || !isTranscript(t.transcript, t.mediaId)) return false;
   const p = t.provenance as Record<string, unknown> | null;
   if (typeof p !== "object" || p === null) return false;
   if (typeof p.engine !== "string" || typeof p.model !== "string" || typeof p.voiceId !== "string") return false;

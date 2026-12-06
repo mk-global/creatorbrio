@@ -21,7 +21,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { DEFAULT_NARRATION_MODELS, NARRATION_ENGINE_VERSIONS, voiceSnapshot } from "@/lib/video/narration/config";
+import { DEFAULT_NARRATION_MODELS, deliverySent, NARRATION_ENGINE_VERSIONS, voiceSnapshot } from "@/lib/video/narration/config";
 import { normalizedText, pronunciationsUsed, spokenText } from "@/lib/video/narration/words";
 import type { NarrationTake } from "@/lib/video/narration/types";
 import { LIMITS } from "@/lib/video/production/limits";
@@ -108,15 +108,25 @@ export function sectionDirection(voice: VoiceSettings, doc: Production, scene: S
   };
 }
 
-/** The inputs a scene's take depends on, by name: never its neighbours, never the plan or the usage intent. */
+/**
+ * The inputs a scene's take depends on, by name: never its neighbours, never
+ * the plan or the usage intent. The direction is what the engine sends of it
+ * (`deliverySent`), so a change the engine never sends (emphasis, pauses or a
+ * pitch shift for ElevenLabs, a rate past its clamp) buys nothing again.
+ */
 export function narrateInputs(engine: NarrationEngineName, voice: VoiceSettings, direction: NarrationDirection, text: string): Record<string, unknown> {
-  return { generator: NARRATION_GENERATOR, engine, engineVersion: NARRATION_ENGINE_VERSIONS[engine], model: voice.model ?? null, voiceId: voice.voiceId, direction, text };
+  return { generator: NARRATION_GENERATOR, engine, engineVersion: NARRATION_ENGINE_VERSIONS[engine], model: voice.model ?? null, voiceId: voice.voiceId, direction: deliverySent(engine, direction), text };
+}
+
+/** What a take was asked to say: the scene's text with its respellings applied, as the engine sends it. */
+export function textSent(text: string, direction: NarrationDirection): string {
+  const sent = normalizedText(text, direction.pronunciations);
+  return spokenText(sent.text, sent.pronunciations).text;
 }
 
 /** The characters a take of `text` is expected to cost: the text sent, respellings applied, as providers count it. */
 export function expectedCharacters(text: string, direction: NarrationDirection): number {
-  const sent = normalizedText(text, direction.pronunciations);
-  return [...spokenText(sent.text, sent.pronunciations).text].length;
+  return [...textSent(text, direction)].length;
 }
 
 /**
@@ -146,15 +156,20 @@ export function voiceToFix(doc: Production, brand: BrandNarration | undefined, e
   };
 }
 
-/** Where a narrate fingerprint's take is written in the registry's generated folder. */
-export function narrationFile(generatedDir: string, fingerprint: string): string {
-  return path.join(/*turbopackIgnore: true*/ generatedDir, `narration-${fingerprint.slice(0, 24)}.wav`);
+/**
+ * Where a production's take for a narrate fingerprint is written in the
+ * registry's generated folder. The production is named, because the same
+ * scene text and voice in two productions has the same fingerprint, and one
+ * production's take must never replace another's kept take.
+ */
+export function narrationFile(generatedDir: string, productionId: string, fingerprint: string): string {
+  return path.join(/*turbopackIgnore: true*/ generatedDir, `narration-${productionId}-${fingerprint.slice(0, 24)}.wav`);
 }
 
 /** Writes a take's audio where `narrationFile` names it, atomically, and returns its path. */
-export async function writeNarration(generatedDir: string, fingerprint: string, wav: Buffer): Promise<string> {
+export async function writeNarration(generatedDir: string, productionId: string, fingerprint: string, wav: Buffer): Promise<string> {
   await mkdir(generatedDir, { recursive: true });
-  const file = narrationFile(generatedDir, fingerprint);
+  const file = narrationFile(generatedDir, productionId, fingerprint);
   const tmp = `${file}.${randomUUID()}.tmp`;
   try {
     await writeFile(tmp, wav, { mode: 0o600 });
@@ -166,8 +181,12 @@ export async function writeNarration(generatedDir: string, fingerprint: string, 
   return file;
 }
 
-/** A take's media label: its scene, within the label limit, so a person can tell the takes apart. */
-export function narrationLabel(scene: Scene, number: number): string {
-  const label = `Narration, scene ${number}: ${scene.title}`;
+/**
+ * A take's media label: the words it says, within the label limit, so a
+ * person can tell the takes apart. Never the scene's title or number, which a
+ * retitle or a reorder would leave out of date; a take's words never change.
+ */
+export function narrationLabel(text: string): string {
+  const label = `Narration: ${text}`;
   return [...label].length > LIMITS.text.label ? `${[...label].slice(0, LIMITS.text.label - 1).join("")}…` : label;
 }

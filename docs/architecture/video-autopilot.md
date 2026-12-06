@@ -253,7 +253,7 @@ That is decided clip by clip, from the words alone, and the same way for trims a
 - A clip that cannot be written again shows nothing, never its stored words, and one whose made-again cues equal its stored cues (a long text `cuesOfText` cut short) is shown as stored.
 
 That is the rule for a scene with no narration take heard.
-In a scene with one, the take decides instead: its automatic captions show exactly the words it plays, at the frames it says them, and a take that would say a line held, deleted or rewritten since is not heard at all ([video-rendering.md](video-rendering.md), [Narration](#narration)).
+In a scene with one, the take decides instead: its automatic captions show exactly the words it plays, as stored while their cues hold those words in any timing (so a person's re-timing is kept), and otherwise made again at the frames it says them, every word kept within its clip; a take that would say a line held, deleted or rewritten since is not heard at all ([video-rendering.md](video-rendering.md), [Narration](#narration)).
 
 Any other captions clip (words a person or an agent wrote or edited) shows what it holds, except that while its scene has a held line it shows what the scene's lines that may be narrated say, like an automatic one, when it is the scene's only captions clip, and nothing when the scene has several, so the text is never repeated; and no captions at all when no line may be narrated.
 Once no line of the scene is held that clip shows its own words again; rewriting a line never changes such a caption, so the person edits it in the Inspector.
@@ -398,48 +398,67 @@ The code is `src/lib/video/autopilot/narration.ts` and `narration-check.ts`, and
 - **No budget, no narration.**
   A run without a narration cap makes the silent version, with an information finding (`narration_budget_not_set`): narration spends the person's provider credits, so silence is their choice, and the production reaches `review` with estimated timings.
   The cap is set when the run starts (`narrationCharacters`) or later through the budget route, and setting one on an idle or waiting run narrates at once.
+  One set while a pass runs is acted on by one more pass after it, and a pass reads the caps from disk again before each take's cap check.
 - **Narration asked for and not made holds review.**
   With a cap set, no voice (`narration_no_voice`), no engine set up (`narration_engine_not_set_up`), or an engine whose plan refuses the production (`narration_<code>`, with the engine's own words) makes the silent version with a material finding.
   Every material finding whose code starts with `narration_` holds `review`.
 - **The voice is fixed before the first take.**
   The production's own voice, or else its brand's default, is written into the production with `setVoice`, naming the engine (the installation's when the voice names none) and the model (the engine's default when it names none), so a later change to the brand or to an engine's default model never changes a production already narrated ([video-narration.md](video-narration.md#configuration)).
+  It is written whenever takes are placed on a production without a fixed voice, so an undo past the fix is followed by the fix again, never by takes on a voice that can still change.
   A pronunciation entry the entry rule refuses is dropped from it, with an information finding (`narration_pronunciations_dropped`), because the engine could never apply it.
   One engine is built per pass, for the fixed voice's engine, and its plan check runs once.
 - **What a take depends on.**
-  Its fingerprint names the generator and its version, the engine and its adapter version, the model, the voice id, the delivery and the scene's text.
+  Its fingerprint names the generator and its version, the engine and its adapter version, the model, the voice id, what the engine is sent of the delivery (`deliverySent`) and the scene's text.
   The delivery is the voice's default rate, energy and pitch with the scene's own over them, and only the pronunciations of the voice, the scene and its spoken lines (a line's over the scene's over the voice's) that the text uses (`pronunciationsUsed`).
+  ElevenLabs is sent only its speed (the rate, clamped to 0.7 to 1.2), its stability (from the energy, neutral when none is set) and the pronunciations, so a pitch shift, a pause, an emphasis or a rate past the clamp buys no new take; a local engine is named by the whole delivery ([video-narration.md](video-narration.md#the-engine-contract)).
   A spoken line's pauses and emphasis name words of that line, so they are moved to the take's word positions, and any past the line's end are dropped; a line's own rate, energy and pitch cannot apply inside one take of the whole scene, and a scene's own pauses and emphasis name words of no single line, so neither is sent.
   The neighbouring scenes' text is sent for continuity and recorded with the take (as digests), never fingerprinted, and neither the provider plan nor the usage intent is fingerprinted.
   So correcting a claim re-narrates and re-times only the scenes whose lines changed, a pronunciation change re-narrates only the scenes that say the word, and a change of voice, engine or model re-narrates every scene; none of them runs research, verification or the script again.
+  A scene the person holds is compared with the take its narration clip plays, as its narrate record names it, so a held scene nothing changed in gets no finding, and one whose narration would now be made otherwise is reported, never re-narrated.
 - **A scene the person holds is never narrated.**
   Nothing is bought for a scene `heldBy` names (decided, locked, edited or made by hand).
   When the rest of the video is narrated and such a scene has no take of its own, a material `held_scene_not_narrated` finding names it; it is the person's decision, so it never holds `review`.
-- **Editorial findings gate narration, not the person's render.**
-  A chapter whose review has an `editorial_open` finding is not narrated, because its lines are expected to change.
-  The other chapters' takes are bought and kept, but nothing is placed until every chapter is clear: the video stays silent, with an information finding (`narration_waits_for_editorial`), and the run does not reach `review`.
+- **Editorial findings about lines gate narration, not the person's render.**
+  A chapter whose review has an `editorial_open` finding about one of its lines or about the chapter as a whole is not narrated, because its lines are expected to change; a finding about a title on screen holds `review` but not narration, since a title is never narrated.
+  Its scenes stay silent with an information finding (`narration_waits_for_editorial`), and the run does not reach `review`.
+  The other chapters' takes are bought and kept, and no take is placed anew until every chapter is clear; a take already placed in a chapter not held stays as it is, so the chapters narrated before keep their narration while the person settles the finding.
   The compiler reads no editorial finding, so the person may preview and render the production meanwhile, and the Studio shows the finding.
+- **A scene whose text cannot be shown waits alone.**
+  Nothing is bought for a scene whose title or lines realization would refuse (`title_too_long`, `caption_too_long`, `unusable_text`, which need only text), with an information finding (`narration_waits_for_text`); the other scenes are narrated, and the realize step reports the scene's own finding.
+- **Never longer than the format.**
+  A narrated scene runs as long as its take and 400 ms, so a script whose estimate fit can still run past what its format exports.
+  After the takes are made and before any is placed, the narrated length (each narrated scene as its take, every other scene as it is now) is checked against `format.maxDurationMs`.
+  When it is longer, nothing is narrated: the video is made silent with a material `narration_too_long` finding giving its length, the seconds over, the brief's target and its three longest narrated scenes to shorten, and the takes bought are kept.
+  Buying stops as soon as the takes made already and the least the remaining scenes can add (400 ms each) pass the limit, and the finding then says "at least".
+  A narrated length within the format but outside the brief's `targetDurationMs` is an information finding (`narration_off_target`).
 - **Metering.**
   Before each take, the characters it is expected to cost (the text sent, respellings applied, in code points) are checked against what is left of the cap, and when they would pass it the run stops as `budget_exhausted` before that take, naming the scene.
-  The expected characters are then reserved and saved, and settled to what the engine reports it was charged: `provenance.characters` on success, `charactersCharged` on a failure, never what was expected.
-  A take whose outcome is never known (a crash during the call) keeps its reservation.
-  A failed take is never asked for again in the pass: the run stops as `failed`, and when the provider charged for it the reason says how many characters and that Resume pays for it again.
+  The expected characters are then reserved under the take's fingerprint (`budget.narrationReservations`) and saved, and settled exactly once, in the same write that removes the reservation, to what the engine reports it was charged: `provenance.characters` on success and `charactersCharged` on a failure.
+  A take that may have been charged without an answer (`possiblyCharged`: a timeout or a stop while its request was out) is settled to all it reserved, and the run's reason says it may have been charged.
+  A pass after a crash settles each reservation left from the take kept for it, or, when none was kept, at what was reserved, with an information finding (`narration_outcome_unknown`), since whether it was made and charged is not known.
+- **A failed take.**
+  It is never asked for again in the pass: the run stops as `failed` with a material `narration_take_failed` finding, the failure is recorded against the take's fingerprint (code, class, characters, whether it may have been charged and the provider's request id) and logged as a structured `narration_failed` event with the same fields and no text or key.
+  A take the engine charged for and could not deliver is not bought again until the scene's lines, its delivery or the voice change, and the finding says so; a failure that charged nothing, or whose outcome is unknown, is tried again when the person presses Resume.
 - **A take paid for is never paid for again.**
-  The moment it is paid for it is kept: its audio in the registry's generated folder (`narration-<fingerprint prefix>.wav`), its word timings beside the production (`transcripts/<mediaId>.json`, written only by the production-service) and which take it is (`autopilot/takes/<fingerprint>.json`).
-  Then it is registered as generated media (`creatorbrio.narration`, whose rights stay unknown until a rights policy decides, #275) and recorded as the step.
-  A pass that stopped in between registers what was kept, without calling the engine.
+  The moment it is paid for it is kept, before it is settled: its audio in the registry's generated folder (`narration-<productionId>-<fingerprint prefix>.wav`, the production named because two productions can make the same take), then one atomic record of which take it is, with its word timings and what the engine reported (`autopilot/takes/<fingerprint>.json`).
+  Then it is registered as generated media (`creatorbrio.narration`, whose rights stay unknown until a rights policy decides, #275), its word timings are written beside the production (`transcripts/<mediaId>.json`, only by the production-service) and it is recorded as the step.
+  A pass that stopped in between settles and registers what was kept, without calling the engine.
   A take an undo took out of the production is added again from the registry and the ledger, and nothing is bought.
 - **Placing.**
-  The service adds the narration track (`t-narration`, an audio track of role `voice`) when it is missing, and each take's media with role `narration`, in one change set.
+  The service adds the narration track (`t-narration`, an audio track of role `voice`) when it is missing, and each take's media with role `narration`, labelled with the words it says (never the scene's title or number, which a retitle or reorder would leave stale), in one change set.
   Realization then places the whole take at the scene's start, makes the scene's clips as long as the take and 400 ms of silence, and times its captions from the take's words exactly as the compiler does (`wordCues`), so every word is shown whole and exactly as said; a scene whose words cannot all be captioned within the captions limits is reported (`captions_unfit`) and not realized.
-  The scene's planned length (`durationTargetMs`) is left as the script made it; the realized clips carry the narrated length, and later scenes ripple as for any change of length.
+  The scene's planned length (`durationTargetMs`) is left as the script made it, an estimate at 150 words a minute; the realized clips carry the narrated length, later scenes ripple as for any change of length, and the length check uses the narrated lengths.
 - **Never half spoken.**
-  When a scene that needs a new take cannot get one, the whole video is made silent this pass, with the finding that says why; the takes already bought are kept for the next pass.
+  When a scene that needs a new take cannot get one (no engine, a take the engine charged for and could not deliver, a video longer than the format), the whole video is made silent this pass, with the finding that says why; the takes already bought are kept for the next pass.
+  A scene whose text cannot be shown, and the chapters an editorial finding holds, wait on their own, as above.
 - **Unchanged, nothing is spent.**
   A pass over an unchanged narrated production reuses every take and check, calls no engine and commits nothing.
 - **The narration check (`check-narration`).**
   Each placed take is transcribed again with whisper.cpp (`whisper-cli`, found as FFmpeg is, or at `CREATORBRIO_WHISPER_CLI`; the model is the ggml file at `CREATORBRIO_WHISPER_MODEL`), after FFmpeg resamples it to 16 kHz mono.
-  The words heard are compared with the scene's words by word edit distance, ignoring case, punctuation and hyphens, and a take whose words differ by more than a fifth is a material `narration_mismatch`, which holds `review`.
-  Its fingerprint is the check's id and version, the transcriber (tool, model file name and size), the take's media id, the scene's text and the threshold.
+  The words heard are compared by word edit distance, ignoring case, punctuation and hyphens, with what the take was asked to say: the scene's words with their respellings applied, and the scene's words as written, the closer of the two counting, so a respelled name heard either way is not a mismatch.
+  A take whose words differ by more than a fifth is a material `narration_mismatch`, which holds `review`.
+  Numerals are compared as written, so a take that says "thirteen" for "13" differs by that word; the threshold absorbs a few such words in a scene.
+  Its fingerprint is the check's id and version, the transcriber (tool, model file name and size), the take's media id, the scene's text, the text sent and the threshold.
   Where whisper.cpp, its model or FFmpeg is missing, each take is reported as not run, with the reason and an information finding (`narration_not_checked`), and nothing is recorded, so it is never counted as passed and runs once the tools are there; a take whisper.cpp could not transcribe is reported the same way.
 - **The provider key stays in the server.**
   It is read only by the engine, never put in a model's environment, a log, a finding, a document or the client's state ([video-narration.md](video-narration.md#no-provider-key-is-in-any-models-environment)); findings carry CreatorBrio's own words, and a provider's error code only quoted as data.
@@ -488,7 +507,7 @@ data/video/<productionId>/autopilot/
                             (id and start time), host and controller instance running passes, or a release
   steps/<fingerprint>.json  one record per step fingerprint: inputs, outputs, findings, proposal, cost
   attempts/<attemptId>.json one record per model call: reservation, outcome, cost
-  takes/<fingerprint>.json  a narration take paid for, kept before it is registered: media id and provenance
+  takes/<fingerprint>.json  a narration take paid for, kept before it is settled: media id, word timings, provenance
   reports/<n>.json          the newest 50 reconcile reports
 ```
 
@@ -506,7 +525,8 @@ Files are written atomically; a succeeded step record is replaced only by newer 
   A claim's verification is the exception: after its three attempts the run does not fail, the claim is left unassessed with an information finding naming it, and the pass goes on ([Claim verification](#claim-verification)).
   Change the claim's text or evidence through the Production API to verify it again; the Studio does not edit claims.
   A failed render costs no model spend and is tried again on every Resume.
-- **The server stopped during a take.** A take whose outcome is unknown keeps its reserved characters. One paid for and kept but not registered is registered on Resume without calling the engine again ([Narration](#narration)).
+- **The server stopped during a take.** A take whose outcome is unknown keeps its reserved characters, settled at what was reserved with a `narration_outcome_unknown` finding. One paid for and kept but not settled or registered is settled from what was kept and registered on Resume without calling the engine again ([Narration](#narration)).
+- **A take failed after a charge.** The video is silent with a `narration_take_failed` finding until the scene's lines, its delivery or the voice change; the failure's code, class, characters and the provider's request id are in the take's step record (`autopilot/steps/`) and the `narration_failed` log event.
 - **The ledger is lost.** Delete nothing else: the next pass verifies and records what the production already holds, and makes only what is missing.
   A script is not made again, but which lines automatic production wrote is lost with its records.
   Each line is then looked at once as it is, as a person's, and is never revised; a claim corrected afterwards is reported against the lines that cite it, with a material finding that says to check them, instead of revising them.
