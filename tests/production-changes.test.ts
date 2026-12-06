@@ -192,6 +192,20 @@ describe("timeline operations keep source and frames consistent", () => {
     expect(clip(next, "clip-a2").start).toBe(0);
   });
 
+  it("stamps the clips a ripple moves as a move does, and leaves the clips it does not move alone (#366)", () => {
+    const doc = footageProduction();
+    const before = clip(doc, "clip-a2").provenance;
+    const next = applied(apply(doc, changeSet(doc, [
+      { op: "setSceneRealization", sceneId: "scene-hook", realization: { clipIds: ["clip-v1"] } },
+      { op: "removeClip", clipId: "clip-a1", ripple: true },
+    ], { id: "cs-ripple" })));
+    // Moved earlier by the ripple: whoever rippled moved it, so what follows a moved clip (its captions) follows it.
+    expect(clip(next, "clip-a2").provenance).toEqual({ by: "user", changeSetId: "cs-ripple" });
+    expect(before).not.toEqual(clip(next, "clip-a2").provenance);
+    // Not on the track, or not moved: untouched.
+    for (const other of allClips(next).filter((c) => c.id !== "clip-a2")) expect(other.provenance, other.id).toEqual(clip(doc, other.id).provenance);
+  });
+
   it("sets keyframes, fades, transitions and graphic parameters on the right clip kinds only", () => {
     const doc = footageProduction();
     const next = applied(apply(doc, changeSet(doc, [

@@ -792,6 +792,22 @@ describe("narration within the format, the money and the person's edits (#348)",
     expect((await compiledCaptions(await doc(), scene)).text).toBe(cuesOf(clip).map((c) => c.text).join(" "));
   });
 
+  it("times a narrated caption from where its take is said after a removal with ripple moves the take (#366)", { timeout: 60_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const index = speakingScenes(d).findIndex((s, i) => i > 0 && cuesOf(captionClip(d, s)).length >= 2 && cuesOf(captionClip(d, s))[1].start > 6);
+    const [before, scene] = [speakingScenes(d)[index - 1], speakingScenes(d)[index]];
+    const [clip, previous] = [captionClip(d, scene)!, voiceClip(d, before)!];
+    const end = previous.start + previous.duration;
+    // Through the API: the earlier take's last six frames are cut off and removed with ripple, so every later take moves six frames earlier.
+    await personChange([{ op: "splitClip", clipId: previous.id, atFrame: end - 6, newClipId: `${previous.id}-tail` }]);
+    await personChange([{ op: "removeClip", clipId: `${previous.id}-tail`, ripple: true }]);
+    expect(voiceClip(await doc(), scene)!.start).toBe(voiceClip(d, scene)!.start - 6);
+    const shown = (await compiledCaptions(await doc(), scene)).plan.captions.filter((c) => c.clipId === clip.id).map((c) => [c.startFrame - clip.start, c.endFrame - clip.start]);
+    expect(shown).toEqual(cuesOf(clip).map((c, i, all) => [i === 0 ? 0 : c.start - 6, i === all.length - 1 ? c.end : c.end - 6]));
+  });
+
   it("says nothing about a narrated scene the person holds while nothing it depends on changed", { timeout: 60_000 }, async () => {
     await ws.create();
     await pass();

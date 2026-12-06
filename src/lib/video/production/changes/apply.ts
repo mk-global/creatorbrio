@@ -394,7 +394,12 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
       (track.clips as Clip[]).splice(index, 1);
       if (op.ripple) {
         const end = clip.start + clip.duration;
-        for (const other of track.clips as Clip[]) if (other.start >= end) other.start -= clip.duration;
+        for (const other of track.clips as Clip[]) {
+          if (other.start < end) continue;
+          other.start -= clip.duration;
+          // A clip a ripple moves is stamped as a move stamps it, so what follows a moved clip (a take's captions) follows it too (#366).
+          if (state.changeSet.by !== "system" || other.provenance.by === "system") other.provenance = stamp(state);
+        }
       }
       return;
     }
