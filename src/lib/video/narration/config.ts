@@ -14,7 +14,7 @@
  */
 import type { BrandNarration } from "@/types/brand";
 import type { NarrationDirection, NarrationEngineName, VoiceSettings } from "@/types/production";
-import { ElevenLabsEngine, ELEVENLABS_ADAPTER_VERSION, ELEVENLABS_DEFAULT_MODEL, ELEVENLABS_KEY_ENV, elevenLabsDelivery, type ElevenLabsDeps } from "./elevenlabs";
+import { ElevenLabsEngine, ELEVENLABS_ADAPTER_VERSION, ELEVENLABS_DEFAULT_MODEL, ELEVENLABS_KEY_ENV, ELEVENLABS_SPEED, elevenLabsDelivery, type ElevenLabsDeps } from "./elevenlabs";
 import { NarrationError, type NarrationEngine } from "./types";
 
 /** Each engine's adapter version (#348), named in every narration fingerprint so a new adapter narrates again. */
@@ -31,6 +31,11 @@ export const NARRATION_ENGINE_VERSIONS: Readonly<Record<NarrationEngineName, str
 export function deliverySent(engine: NarrationEngineName, direction: NarrationDirection): Record<string, unknown> {
   if (engine !== "elevenlabs") return { ...direction };
   return { ...elevenLabsDelivery(direction), ...(direction.pronunciations && Object.keys(direction.pronunciations).length > 0 ? { pronunciations: direction.pronunciations } : {}) };
+}
+
+/** What a person can change so an engine is sent another request (#348): for ElevenLabs only what `deliverySent` sends of a delivery. */
+export function requestChanges(engine: NarrationEngineName): string {
+  return engine === "elevenlabs" ? `the scene's lines, its rate (within ${ELEVENLABS_SPEED.min} to ${ELEVENLABS_SPEED.max}) or energy, or the voice` : "the scene's lines, its delivery or the voice";
 }
 
 /**

@@ -73,7 +73,7 @@ const ledger = () => new Ledger(path.join(ws.workdir, "video"), ID, "test-instan
 
 const retrieve = async (urls: string[]): Promise<SourceOutcome[]> => urls.map((url) => ({ url, host: NARRATED_PAGE.host, ok: true, title: NARRATED_PAGE.title, text: NARRATED_PAGE.text, truncated: false }));
 
-async function pass(options: { cap?: number | null; narration?: Partial<NonNullable<PassDeps["narration"]>> | null; brand?: BrandNarration | null; log?: PassDeps["log"] } = {}) {
+async function pass(options: { cap?: number | null; narration?: Partial<NonNullable<PassDeps["narration"]>> | null; brand?: BrandNarration | null; log?: PassDeps["log"]; signal?: AbortSignal } = {}) {
   const l = ledger();
   let run: RunRecord | null = await l.readRun();
   if (!run) {
@@ -86,7 +86,7 @@ async function pass(options: { cap?: number | null; narration?: Partial<NonNulla
     ledger: l,
     runtime: new ModelRuntime(DEFAULT_ROUTES),
     brand: { ...BRAND, ...(options.brand === null ? {} : { narration: options.brand ?? NARRATION }) },
-    signal: new AbortController().signal,
+    signal: options.signal ?? new AbortController().signal,
     now: () => new Date().toISOString(),
     log: options.log ?? (() => undefined),
     pollMs: 10,
@@ -643,7 +643,9 @@ describe("a narrated run", () => {
     expect(engine.requests).toHaveLength(0);
     expect(held.run.budget.narrationCharacters).toBe(37);
     const finding = held.report.findings.find((f) => f.code === "narration_take_failed");
-    expect(finding).toMatchObject({ severity: "material", message: expect.stringContaining("not bought again until the scene's lines, its delivery or the voice change") });
+    // Only what changes the request ElevenLabs is sent: never a pitch, pause or emphasis, which would leave it blocked.
+    expect(finding).toMatchObject({ severity: "material", message: expect.stringContaining("even when only the download broke. Change the scene's lines, its rate (within 0.7 to 1.2) or energy, or the voice, then press Resume") });
+    expect(finding!.message).not.toMatch(/delivery|pitch|pause|emphasis/);
     const d = await doc();
     expect(track(d, STUDIO_TRACKS.narration)).toBeUndefined();
     expect(d.stage).not.toBe("review");
@@ -655,6 +657,25 @@ describe("a narrated run", () => {
     expect(run.state).toBe("idle");
     expect(engine.requests[0].text).toContain("Most of us blame the night itself");
     expect(engine.requests).toHaveLength(speakingScenes(await doc()).length);
+  });
+
+  it("keeps the record of a take charged and not delivered when the person stops the run during its download, and says it was charged", { timeout: 60_000 }, async () => {
+    // Before the fix the stop came first: no record of the charge, and a reason that did not mention it.
+    await ws.create();
+    const stop = new AbortController();
+    engine = new (class extends StandInNarrationEngine {
+      override async narrate(request: NarrationRequest): Promise<NarrationTake> {
+        this.requests.push(request);
+        stop.abort();
+        throw new NarrationError("transient", "interrupted", "The connection to ElevenLabs broke while it was answering", 37, { requestId: "req_cut" });
+      }
+    })();
+    const { run } = await pass({ signal: stop.signal });
+    expect(run).toMatchObject({ state: "stopped", reason: expect.stringContaining("charged 37 characters for it") });
+    expect(run.reason).toContain("not sent again until you change");
+    expect(run.budget.narrationCharacters).toBe(37);
+    const scene = speakingScenes(await doc())[0];
+    expect((await ledger().listSteps()).find((r) => r.kind === "narrate" && r.unit === scene.id)).toMatchObject({ status: "failed", outputs: { charged: "37", requestId: "req_cut" } });
   });
 
   it("tries a take that failed without a charge again when the person presses Resume", { timeout: 60_000 }, async () => {
@@ -876,19 +897,20 @@ describe("narration within the format, the money and the person's edits (#348)",
     for (const name of names) expect(name).toMatch(new RegExp(`^narration-${ID}-[0-9a-f]{24}\\.wav$`));
   });
 
-  it("buys nothing for a scene whose title cannot be shown, and narrates the others", { timeout: 60_000 }, async () => {
+  it("narrates nothing while a scene's title cannot be shown, and every scene once it can", { timeout: 60_000 }, async () => {
     await ws.create();
     await pass({ cap: null });
     const scenes = speakingScenes(await doc());
     await personChange([{ op: "editScene", sceneId: scenes[0].id, patch: { title: "A title\twith a tab" } }]);
     await ledger().updateRun((r) => ({ ...r!, budget: { ...r!.budget, narrationCapCharacters: 100_000 } }));
     const { report } = await pass();
-    const d = await doc();
-    expect(engine.requests.map((r) => r.text)).not.toContain(said(d, scenes[0]));
-    expect(engine.requests).toHaveLength(scenes.length - 1);
+    expect(engine.requests).toHaveLength(0);
     expect(report.findings).toContainEqual(expect.objectContaining({ code: "narration_waits_for_text", severity: "info" }));
     expect(report.findings).toContainEqual(expect.objectContaining({ code: "unusable_text", severity: "material", sceneId: scenes[0].id }));
-    for (const s of scenes.slice(1)) expect(voiceClip(d, s), s.id).toBeDefined();
+    expect(track(await doc(), STUDIO_TRACKS.narration)).toBeUndefined();
+    await personChange([{ op: "editScene", sceneId: scenes[0].id, patch: { title: "A title" } }]);
+    await pass();
+    expect(engine.requests).toHaveLength(scenes.length);
   });
 
   it("fixes the voice again when an undo took it out, before placing takes on it", { timeout: 60_000 }, async () => {

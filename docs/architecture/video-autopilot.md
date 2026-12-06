@@ -425,22 +425,24 @@ The code is `src/lib/video/autopilot/narration.ts` and `narration-check.ts`, and
   Its scenes stay silent with an information finding (`narration_waits_for_editorial`), and the run does not reach `review`.
   The other chapters' takes are bought and kept, and no take is placed anew until every chapter is clear; a take already placed in a chapter not held stays as it is, so the chapters narrated before keep their narration while the person settles the finding.
   The compiler reads no editorial finding, so the person may preview and render the production meanwhile, and the Studio shows the finding.
-- **A scene whose text cannot be shown waits alone.**
-  Nothing is bought for a scene whose title or lines realization would refuse (`title_too_long`, `caption_too_long`, `unusable_text`, which need only text), with an information finding (`narration_waits_for_text`); the other scenes are narrated, and the realize step reports the scene's own finding.
+- **A scene whose text cannot be shown holds all narration.**
+  While a scene's title or lines are ones realization would refuse (`title_too_long`, `caption_too_long`, `unusable_text`, which need only text), nothing is bought and the video is made silent, with an information finding (`narration_waits_for_text`) naming the scenes; the realize step reports each scene's own finding, which holds review, and the takes already bought are kept for when it is fixed.
 - **Never longer than the format.**
   A narrated scene runs as long as its take and 400 ms, so a script whose estimate fit can still run past what its format exports.
   After the takes are made and before any is placed, the narrated length (each narrated scene as its take, every other scene as it is now) is checked against `format.maxDurationMs`.
   When it is longer, nothing is narrated: the video is made silent with a material `narration_too_long` finding giving its length, the seconds over, the brief's target and its three longest narrated scenes to shorten, and the takes bought are kept.
-  Buying stops as soon as the takes made already and the least the remaining scenes can add (400 ms each) pass the limit, and the finding then says "at least".
+  Buying stops as soon as the takes made already and the least the remaining scenes can add (400 ms each) pass the limit, and the finding then says "at least"; a scene an editorial finding holds counts as it is laid out, silent.
   A narrated length within the format but outside the brief's `targetDurationMs` is an information finding (`narration_off_target`).
 - **Metering.**
   Before each take, the characters it is expected to cost (the text sent, respellings applied, in code points) are checked against what is left of the cap, and when they would pass it the run stops as `budget_exhausted` before that take, naming the scene.
   The expected characters are then reserved under the take's fingerprint (`budget.narrationReservations`) and saved, and settled exactly once, in the same write that removes the reservation, to what the engine reports it was charged: `provenance.characters` on success and `charactersCharged` on a failure.
   A take that may have been charged without an answer (`possiblyCharged`: a timeout or a stop while its request was out) is settled to all it reserved, and the run's reason says it may have been charged.
+  A stop after the engine charged for a take it could not deliver records the failure (characters charged, request id) before the run stops, and the stop's reason says what was charged.
   A pass after a crash settles each reservation left from the take kept for it, or, when none was kept, at what was reserved, with an information finding (`narration_outcome_unknown`), since whether it was made and charged is not known.
 - **A failed take.**
   It is never asked for again in the pass: the run stops as `failed` with a material `narration_take_failed` finding, the failure is recorded against the take's fingerprint (code, class, characters, whether it may have been charged and the provider's request id) and logged as a structured `narration_failed` event with the same fields and no text or key.
-  A take the engine charged for and could not deliver is not bought again until the scene's lines, its delivery or the voice change, and the finding says so; a failure that charged nothing, or whose outcome is unknown, is tried again when the person presses Resume.
+  A take the engine charged for and could not deliver is not sent again until what the engine is sent changes, since the same request would be charged again, even when only its download broke; the finding names what to change for the engine in use (for ElevenLabs the scene's lines, its rate within 0.7 to 1.2, its energy or the voice, never a pitch, pause or emphasis, which it is not sent; for a local engine its delivery too).
+  A failure that charged nothing, or whose outcome is unknown, is tried again when the person presses Resume.
 - **A take paid for is never paid for again.**
   The moment it is paid for it is kept, before it is settled: its audio in the registry's generated folder (`narration-<productionId>-<fingerprint prefix>.wav`, the production named because two productions can make the same take), then one atomic record of which take it is, with its word timings and what the engine reported (`autopilot/takes/<fingerprint>.json`).
   Then it is registered as generated media (`creatorbrio.narration`, whose rights stay unknown until a rights policy decides, #275), its word timings are written beside the production (`transcripts/<mediaId>.json`, only by the production-service) and it is recorded as the step.
@@ -451,8 +453,8 @@ The code is `src/lib/video/autopilot/narration.ts` and `narration-check.ts`, and
   Realization then places the whole take at the scene's start, makes the scene's clips as long as the take and 400 ms of silence, and times its captions from the take's words exactly as the compiler does (`wordCues`), so every word is shown whole and exactly as said; a scene whose words cannot all be captioned within the captions limits is reported (`captions_unfit`) and not realized.
   The scene's planned length (`durationTargetMs`) is left as the script made it, an estimate at 150 words a minute; the realized clips carry the narrated length, later scenes ripple as for any change of length, and the length check uses the narrated lengths.
 - **Never half spoken.**
-  When a scene that needs a new take cannot get one (no engine, a take the engine charged for and could not deliver, a video longer than the format), the whole video is made silent this pass, with the finding that says why; the takes already bought are kept for the next pass.
-  A scene whose text cannot be shown, and the chapters an editorial finding holds, wait on their own, as above.
+  When a scene that needs a new take cannot get one (no engine, a take the engine charged for and could not deliver, a video longer than the format, a scene whose text cannot be shown), the whole video is made silent this pass, with the finding that says why; the takes already bought are kept for the next pass.
+  The chapters an editorial finding holds wait on their own, as above.
 - **Unchanged, nothing is spent.**
   A pass over an unchanged narrated production reuses every take and check, calls no engine and commits nothing.
 - **The narration check (`check-narration`).**
@@ -528,7 +530,7 @@ Files are written atomically; a succeeded step record is replaced only by newer 
   Change the claim's text or evidence through the Production API to verify it again; the Studio does not edit claims.
   A failed render costs no model spend and is tried again on every Resume.
 - **The server stopped during a take.** A take whose outcome is unknown keeps its reserved characters, settled at what was reserved with a `narration_outcome_unknown` finding. One paid for and kept but not settled or registered is settled from what was kept and registered on Resume without calling the engine again ([Narration](#narration)).
-- **A take failed after a charge.** The video is silent with a `narration_take_failed` finding until the scene's lines, its delivery or the voice change; the failure's code, class, characters and the provider's request id are in the take's step record (`autopilot/steps/`) and the `narration_failed` log event.
+- **A take failed after a charge.** The video is silent with a `narration_take_failed` finding until what the engine is sent changes, as the finding names; the failure's code, class, characters and the provider's request id are in the take's step record (`autopilot/steps/`) and the `narration_failed` log event.
 - **The ledger is lost.** Delete nothing else: the next pass verifies and records what the production already holds, and makes only what is missing.
   A script is not made again, but which lines automatic production wrote is lost with its records.
   Each line is then looked at once as it is, as a person's, and is never revised; a claim corrected afterwards is reported against the lines that cite it, with a material finding that says to check them, instead of revising them.
