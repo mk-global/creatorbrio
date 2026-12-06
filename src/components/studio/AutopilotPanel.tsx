@@ -2,7 +2,9 @@
 
 /**
  * The automatic run's panel in the workspace (#284), shown only for a
- * production made from one instruction. A summary line says what the run is
+ * production made from one instruction. A production with no automatic run
+ * gets the held lines panel instead, which shows the same Outline when a line
+ * is held from narration (#357). A summary line says what the run is
  * doing, what it has spent (an estimate, never a bill) and offers the one
  * control that fits: Stop while it works; Resume after a stop, failure,
  * restart, reached budget or a pass that left a decision; Continue after the
@@ -18,6 +20,7 @@ import { MAX_BUDGET_USD } from "@/lib/video/autopilot/budget-limits";
 import { editorialLineMarks, panelView } from "@/lib/video/studio/autopilot-status";
 import { cn } from "@/lib/utils";
 import { AutopilotReport } from "./AutopilotReport";
+import { HeldLinesPanel } from "./HeldLinesPanel";
 import { NarrationBudgetForm, narrationSummary } from "./NarrationBudgetForm";
 import { OutlinePanel } from "./OutlinePanel";
 import { useAutopilotRun } from "./useAutopilotRun";
@@ -35,7 +38,8 @@ export function AutopilotPanel() {
   const [cap, setCap] = useState("");
   const id = useId();
 
-  if (state.status === "none" || state.status === "loading") return null;
+  if (state.status === "none") return <HeldLinesPanel />;
+  if (state.status === "loading") return null;
   if (state.status === "error") {
     return (
       <div role="alert" className="flex shrink-0 items-center gap-2 border-b border-border bg-surface px-4 py-2 text-sm text-muted-foreground">

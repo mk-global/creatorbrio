@@ -15,8 +15,11 @@
  * held from narration (one the production's view names in `heldLineIds`, which
  * the server decides from this document by the compiler's rule, so whatever
  * state a run is in and whatever its latest pass reported, #356) is marked
- * beside its field, in words and in the field's border, and the field is
- * described by the mark; a rewritten line cites nothing, so it is never held.
+ * beside its field, in words and in the field's border, in the Warning tone
+ * (it needs attention; nothing failed), and the field is described by the
+ * mark; a rewritten line cites nothing, so it is never held. **Make this line
+ * mine** beside the mark releases a line that is right as it is: the same
+ * edit, with its words unchanged (#357).
  * The mark says what rewriting does to the scene's caption, by the same rule
  * the compiler uses (`sceneCaptionSource`): an automatic caption follows the
  * script, so it shows the rewritten line while the scene is as the pass made
@@ -38,6 +41,7 @@
 import { useRef, useState } from "react";
 import { AlertTriangle, MessageSquare } from "lucide-react";
 
+import { Button } from "@/components/ui/button";
 import { CAPTION_LIMITS } from "@/lib/video/capabilities/captions";
 import { isCaptionsClip } from "@/lib/video/capabilities/catalog";
 import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
@@ -62,6 +66,9 @@ const REWRITING: Record<CaptionSource | "edited", string> = {
 };
 
 const NEUTRAL = { box: "border-border bg-muted/40", icon: "text-muted-foreground", Icon: MessageSquare } as const;
+
+/** A held line needs the person's attention and nothing failed, so its mark is in the Warning tone, as an open finding's is. */
+const HELD = { box: "border-warning/40 bg-warning-surface", icon: "text-warning" } as const;
 
 /**
  * An editorial finding's mark, by its code, and by whether the line has changed since the review judged it, when the
@@ -140,19 +147,21 @@ function Field({ label, value, max, disabled, describedBy, held, onCommit }: { l
           setDraft(value);
         }
       }}
-      className={cn("h-8 w-full rounded-md border bg-surface px-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring read-only:opacity-60", held ? "border-destructive" : "border-border")}
+      className={cn("h-8 w-full rounded-md border bg-surface px-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring read-only:opacity-60", held ? "border-warning" : "border-border")}
     />
   );
 }
 
-export function OutlinePanel({ editorial = new Map() }: { editorial?: ReadonlyMap<string, readonly EditorialLineMark[]> }) {
+/** `spoken`: the script's lines are spoken lines whether or not it has chapters, as in a production with no automatic run (#357). */
+export function OutlinePanel({ editorial = new Map(), spoken = false }: { editorial?: ReadonlyMap<string, readonly EditorialLineMark[]>; spoken?: boolean }) {
   const { session, state } = useWorkspace();
   const production = state.view.production;
   const held = new Set(state.view.heldLineIds);
   const scenes = production.storyboard?.scenes ?? [];
   if (scenes.length === 0) return <p className="text-xs text-muted-foreground">The outline appears here once it is written.</p>;
   // A narrated script (it has chapters) has spoken lines of up to 300 characters; a one-cue caption is shorter.
-  const narrated = production.script?.chapters !== undefined;
+  // Only automatic production's silent outline writes a script whose lines are captions, so one with no run is spoken (#357).
+  const narrated = spoken || production.script?.chapters !== undefined;
   const cites = narrated && scenes.some((scene) => sceneLines(production, scene).some((line) => line.claimIds.length > 0));
   return (
     <div className="min-w-0">
@@ -201,9 +210,26 @@ export function OutlinePanel({ editorial = new Map() }: { editorial?: ReadonlyMa
                       onCommit={(text) => session.apply(narrated ? `Line ${k + 1} of scene ${i + 1}` : `Caption of scene ${i + 1}`, [{ op: "editScriptLine", lineId: line.id, text, ...(line.claimIds.length > 0 ? { claimIds: [] } : {}) }])}
                     />
                     {isHeld ? (
-                      <p id={heldId} className="col-start-2 text-[11px] text-destructive">
-                        <span className="font-medium">Held from narration.</span> It cites a claim not assessed as supported, so previews and renders leave it out. {REWRITING[source]}
-                      </p>
+                      <div className="col-start-2 flex flex-wrap items-start gap-1.5">
+                        <p id={heldId} className={cn("flex min-w-0 flex-1 basis-64 items-start gap-1.5 rounded-md border px-2 py-1 text-[11px] leading-relaxed text-foreground", HELD.box)}>
+                          <AlertTriangle aria-hidden className={cn("mt-0.5 h-3 w-3 shrink-0", HELD.icon)} />
+                          <span className="min-w-0 break-words">
+                            <span className="font-medium">Held from narration.</span> It cites a claim not assessed as supported, so previews and renders leave it out. {REWRITING[source]}
+                          </span>
+                        </p>
+                        {/* The release for a line that is right as it is: the same edit as a rewrite, with its words unchanged (#357). */}
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 px-2 text-[11px]"
+                          disabled={state.busy}
+                          aria-describedby={heldId}
+                          onClick={() => void session.apply(`Make line ${k + 1} of scene ${i + 1} yours`, [{ op: "editScriptLine", lineId: line.id, text: line.text, claimIds: [] }])}
+                        >
+                          Make this line mine
+                        </Button>
+                      </div>
                     ) : null}
                     {marks.length > 0 ? <EditorialMarks id={editorialId} marks={marks} /> : null}
                   </div>

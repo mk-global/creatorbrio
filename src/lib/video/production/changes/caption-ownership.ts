@@ -21,8 +21,12 @@
  * - its cue texts, in order, are the same, or the change set trimmed or split
  *   it and what is left is an unchanged run of them (a trim or a split cuts
  *   cues away without writing any);
- * - no operation of the change set inserted or removed it: a clip made again
- *   is a new one.
+ * - no operation of the change set inserted it, or the clip it was split
+ *   from: a clip made again is a new one. Removing a clip alone makes nothing
+ *   new, so a change set that splits a clip and removes the original keeps the
+ *   surviving half automatic, as two change sets do (#357);
+ * - the change set did not say its words are the person's (`keepCaptionWords`,
+ *   naming it or the clip it was split from, #357).
  *
  * Any other change to its words stamps it with the actor, as before. A change
  * set made by `system` stamps the clips it changes with `system` already.
@@ -31,7 +35,8 @@
  * the script's words cannot be moved out of its scene (to no scene or to
  * another), because the compiler would no longer show the script in it, and a
  * line held or deleted since could stay in a render. Writing its own words
- * first, or removing it, is how a person makes a caption their own.
+ * first, keeping the words it holds as theirs (`keepCaptionWords`), or
+ * removing it, is how a person makes a caption their own.
  */
 import type { Clip, GraphicsClip, Production } from "@/types/production";
 import { captionTexts } from "../caption-source";
@@ -49,20 +54,23 @@ function inside(whole: readonly string[], part: readonly string[]): boolean {
  * What a change set did to the clips it names: the clip each split half came
  * from (`origin`, followed through any number of splits in the change set, so
  * a half of a half is traced to the clip that was there before), the clips it
- * inserted or removed (`remade`) and those it trimmed or split (`cut`).
+ * inserted (`remade`, so an id removed and inserted again is caught, and so
+ * are its halves), those it trimmed or split (`cut`) and those whose words it
+ * made the actor's (`kept`).
  */
 function lineage(ops: readonly ProductionOp[]) {
   const from = new Map<string, string>();
   const remade = new Set<string>();
   const cut = new Set<string>();
+  const kept = new Set<string>();
   for (const op of ops) {
     if (op.op === "splitClip") {
       from.set(op.newClipId, op.clipId);
       cut.add(op.clipId);
       cut.add(op.newClipId);
     } else if (op.op === "insertClip") remade.add(op.clip.id);
-    else if (op.op === "removeClip") remade.add(op.clipId);
     else if (op.op === "trimClip") cut.add(op.clipId);
+    else if (op.op === "keepCaptionWords") kept.add(op.clipId);
   }
   const origin = (id: string) => {
     let root = id;
@@ -70,7 +78,9 @@ function lineage(ops: readonly ProductionOp[]) {
     for (let steps = 0; from.has(root) && steps <= ops.length; steps++) root = from.get(root)!;
     return root;
   };
-  return { origin, remade, cut };
+  // A clip made again, or one whose words the actor kept, is not automatic production's, nor is a half split from it.
+  const theirs = (id: string, source: string) => remade.has(id) || remade.has(source) || kept.has(id) || kept.has(source);
+  return { origin, cut, theirs };
 }
 
 /** The captions clips that were stamped `system` before a change set. */
@@ -87,12 +97,12 @@ export function keepAutomaticCaptions(before: Production, draft: Production, ops
   if (by === "system") return;
   const was = automatic(before);
   if (was.size === 0) return;
-  const { origin, remade, cut } = lineage(ops);
+  const { origin, cut, theirs } = lineage(ops);
   for (const track of draft.timeline.tracks) {
     for (const clip of track.clips as Clip[]) {
       const source = origin(clip.id);
       const earlier = was.get(source);
-      if (!earlier || remade.has(clip.id) || remade.has(source) || clip.kind !== "graphics" || clip.provenance.by === "system") continue;
+      if (!earlier || theirs(clip.id, source) || clip.kind !== "graphics" || clip.provenance.by === "system") continue;
       if (clip.sceneId === undefined || clip.sceneId !== earlier.sceneId) continue;
       if (clip.capability.id !== earlier.capability.id || clip.capability.version !== earlier.capability.version) continue;
       const texts = captionTexts(clip);
@@ -108,13 +118,13 @@ export function detachedCaptionIssues(before: Production, draft: Production, ops
   if (by === "system" || !before.script) return [];
   const was = automatic(before);
   if (was.size === 0) return [];
-  const { origin, remade } = lineage(ops);
+  const { origin, theirs } = lineage(ops);
   const issues: ChangeIssue[] = [];
   for (const track of draft.timeline.tracks) {
     for (const clip of track.clips as Clip[]) {
       const source = origin(clip.id);
-      // A clip removed and inserted again, whatever scene it is inserted in, is a new clip, not the one that was there.
-      const earlier = remade.has(clip.id) || remade.has(source) ? undefined : was.get(source);
+      // A clip removed and inserted again, whatever scene it is inserted in, is a new clip, not the one that was there; one whose words the actor kept is theirs.
+      const earlier = theirs(clip.id, source) ? undefined : was.get(source);
       if (!earlier || earlier.sceneId === undefined || clip.kind !== "graphics" || clip.sceneId === earlier.sceneId) continue;
       const texts = captionTexts(clip);
       const wasTexts = captionTexts(earlier);
@@ -123,7 +133,7 @@ export function detachedCaptionIssues(before: Production, draft: Production, ops
         opIndex: null,
         path: `timeline.clips.${clip.id}.sceneId`,
         code: "forbidden",
-        message: "an automatic caption belongs to its scene's script: write its words first, or remove the clip, before moving it out of the scene",
+        message: "an automatic caption belongs to its scene's script: write its words first, keep the words it holds as yours, or remove the clip, before moving it out of the scene",
       });
     }
   }

@@ -6,6 +6,7 @@
  */
 import type { ChangeIssue, ProductionOp } from "@/lib/video/production/changes/types";
 import type { AdmissionIssue } from "@/lib/video/production/primitives";
+import type { HeldLine } from "@/lib/video/production/claims";
 import type { ProductionSummary } from "@/lib/video/production/store/store";
 import type { MediaFacts } from "@/lib/video/media/facts";
 import type { MediaProvenance } from "@/lib/video/media/registry";
@@ -40,6 +41,8 @@ export interface ProductionView {
   production: Production;
   /** The script lines `production` holds from narration, by id: what the compiler leaves out of captions and what the Outline marks (#356). */
   heldLineIds: string[];
+  /** The same lines, each with the claims that hold it and why (#357). */
+  heldLines: HeldLine[];
   history: { undo: HistoryStepView[]; redo: HistoryStepView[]; labels: { name: string; revision: number }[] };
   run: { runId: string; interrupted: boolean } | null;
   recoveryRequired: boolean;
