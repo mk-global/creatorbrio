@@ -18,6 +18,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Finding } from "@/lib/video/autopilot/types";
 import type { AutopilotRunView } from "@/lib/video/studio/types";
 import type { Production } from "@/types/production";
+import { DEFAULT_CATALOG } from "@/lib/video/capabilities/catalog";
+import { applyChangeSet } from "@/lib/video/production/changes";
+import { heldLineIds, heldLines } from "@/lib/video/production/claims";
+import { compile } from "@/lib/video/render/compile";
+import { INSTAGRAM_PROFILE } from "@/lib/video/render/profile";
+import { handBuiltProduction } from "./helpers/production-fixtures";
 
 const workspace = vi.hoisted(() => ({
   applied: [] as Array<{ label: string; ops: unknown[] }>,
@@ -38,11 +44,18 @@ vi.mock("@/components/studio/workspace", () => ({
   }),
 }));
 
-// The automatic run the panel reads, as `useAutopilotRun` last read it.
+// The automatic run the panel reads, as `useAutopilotRun` last read it: none for a production made by hand.
 const autopilot = vi.hoisted(() => ({ run: null as unknown }));
 
 vi.mock("@/components/studio/useAutopilotRun", () => ({
-  useAutopilotRun: () => ({ state: { status: "ready", run: autopilot.run, problem: null }, busy: false, stop: async () => null, resume: async () => null, setBudget: async () => null, setNarrationBudget: async () => null }),
+  useAutopilotRun: () => ({
+    state: autopilot.run ? { status: "ready", run: autopilot.run, problem: null } : { status: "none" },
+    busy: false,
+    stop: async () => null,
+    resume: async () => null,
+    setBudget: async () => null,
+    setNarrationBudget: async () => null,
+  }),
 }));
 
 const { OutlinePanel } = await import("@/components/studio/OutlinePanel");
@@ -102,6 +115,7 @@ beforeEach(() => {
   workspace.busy = false;
   workspace.production = narrated();
   workspace.heldLineIds = [];
+  autopilot.run = null;
 });
 
 describe("rewriting a line in the Outline", () => {
@@ -412,3 +426,63 @@ describe("the automatic production panel's Outline (#356)", () => {
     expect(mark(panel(runOf(state, [OPEN])), "line-2")).toContain("rewriting the line here makes it yours and settles it");
   });
 });
+
+describe("held lines in a production with no automatic run (#357)", () => {
+  /** A production built by hand through the API, with the lines its view names as held. */
+  const handBuilt = () => {
+    const doc = handBuiltProduction();
+    workspace.production = doc;
+    workspace.heldLineIds = heldLineIds(doc);
+    return doc;
+  };
+  const text = (markup: string) => markup.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
+
+  it("shows the Outline under the header with the held line marked, and says why only a rewrite releases it here", () => {
+    handBuilt();
+    expect(workspace.heldLineIds).toEqual(["line-2"]);
+    const markup = renderToStaticMarkup(createElement(AutopilotPanel));
+    expect(markup).toContain('<section aria-label="Held lines"');
+    expect(markup).not.toContain("Automatic production");
+    const said = text(markup);
+    expect(said).toContain("1 line");
+    expect(said).toContain("Only automatic production assesses claims, and this production has no automatic run, so rewrite each held line in your own words to release it.");
+    // The Outline itself, with the held line's mark describing its field; its lines are spoken lines, named by scene and place.
+    expect(markup).toMatch(/<input aria-label="Scene 2 line 1"[^>]*aria-describedby="outline-lines-note outline-held-scene-2:line-2"/);
+    expect(said).toContain("Held from narration.");
+    expect(said).toContain("A line you rewrite here is your own words");
+    // The toggle names what it opens, and the status is in words and in the Danger tone's tokens, never a raw colour.
+    expect(markup).toMatch(/<button[^>]*aria-expanded="true"[^>]*aria-controls="[^"]+-outline"/);
+    expect(markup).toContain("bg-destructive/10 text-destructive");
+    expect(markup).not.toMatch(/#[0-9a-f]{3,6}\b|rgb\(/i);
+  });
+
+  it("shows nothing for a production with no run and no held line", () => {
+    handBuilt();
+    workspace.heldLineIds = [];
+    expect(renderToStaticMarkup(createElement(AutopilotPanel))).toBe("");
+    workspace.production = { ...narrated(), storyboard: { scenes: [] } };
+    workspace.heldLineIds = ["line-1"];
+    // A held line no scene shows is in no caption, so there is nothing to show.
+    expect(renderToStaticMarkup(createElement(AutopilotPanel))).toBe("");
+  });
+
+  it("releases the line: the rewrite it sends, applied by the engine, leaves no line held and the scene's caption shown again", async () => {
+    const doc = handBuilt();
+    const words = (p: Production, clipId: string) => {
+      const result = compile(p, new Map(), { profile: INSTAGRAM_PROFILE, catalog: DEFAULT_CATALOG });
+      if (!result.ok) throw new Error(JSON.stringify(result.issues));
+      return result.plan.captions.filter((c) => c.clipId === clipId).map((c) => c.text).join(" ");
+    };
+    // Held, the line keeps the scene's caption out of the picture.
+    expect(words(doc, "scene-2-cap")).toBe("");
+    // The panel's Outline is the one the automatic production panel shows, for spoken lines (the first case shows the label).
+    await field(OutlinePanel({ spoken: true }), "Scene 2 line 1")!.props.onCommit("A walk in the morning helps me sleep.");
+    expect(workspace.applied).toEqual([{ label: "Line 1 of scene 2", ops: [{ op: "editScriptLine", lineId: "line-2", text: "A walk in the morning helps me sleep.", claimIds: [] }] }]);
+    const result = applyChangeSet(doc, { id: "cs-release", baseRevision: doc.revision, at: "2026-12-07T10:00:00.000Z", by: "user", summary: workspace.applied[0].label, ops: workspace.applied[0].ops });
+    if (result.status !== "applied") throw new Error(JSON.stringify(result));
+    expect(heldLines(result.production)).toEqual([]);
+    // The scene's caption is the person's, so it shows its own words again once no line of the scene is held.
+    expect(words(result.production, "scene-2-cap")).toBe("Light in the morning.");
+  });
+});
+

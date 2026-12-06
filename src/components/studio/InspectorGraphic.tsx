@@ -4,7 +4,8 @@
  * A graphics clip's parameter form (#150). The form shows the person's draft
  * while there is one, and the stored parameters otherwise. Save commits the
  * draft as one `setGraphicParams` change set; a refusal keeps the draft and
- * shows each issue at its field; Revert discards the draft.
+ * shows each issue at its field; Revert discards the draft. Automatic captions
+ * whose stored words the preview does not show offer to keep them (#357).
  */
 import { useEffect, useRef } from "react";
 import { Save, Undo2 } from "lucide-react";
@@ -22,6 +23,7 @@ import {
 import { isAutomaticCaption } from "@/lib/video/production/caption-source";
 import type { Refusal } from "@/lib/video/studio/production-session";
 import type { GraphicsClip } from "@/types/production";
+import { CaptionWordsOffer } from "./CaptionWordsOffer";
 import { InspectorCaptions } from "./InspectorCaptions";
 import { ReadOnlyParams } from "./InspectorClip";
 import { LowerThirdFields, TitleCardFields } from "./InspectorGraphicFields";
@@ -125,7 +127,12 @@ export function InspectorGraphic({ clip, info, entry, update }: Props) {
       <div className="space-y-4 px-4 py-4">
         {draft.kind === "title-card" && <TitleCardFields {...(fields as FieldsProps<typeof draft>)} />}
         {draft.kind === "lower-third" && <LowerThirdFields {...(fields as FieldsProps<typeof draft>)} />}
-        {draft.kind === "captions" && <InspectorCaptions {...(fields as FieldsProps<typeof draft>)} durationFrames={clip.duration} automatic={isAutomaticCaption(state.view.production, clip)} />}
+        {draft.kind === "captions" && (
+          <InspectorCaptions {...(fields as FieldsProps<typeof draft>)} durationFrames={clip.duration} automatic={isAutomaticCaption(state.view.production, clip)}>
+            {/* Typing words makes the captions yours on Save, so the offer waits while there is a draft (#357). */}
+            {!dirty && <CaptionWordsOffer clip={clip} />}
+          </InspectorCaptions>
+        )}
       </div>
       <div className="sticky bottom-0 border-t border-border bg-surface px-4 py-3">
         {issues && issues.general.length > 0 && (

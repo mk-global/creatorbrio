@@ -145,14 +145,16 @@ function Field({ label, value, max, disabled, describedBy, held, onCommit }: { l
   );
 }
 
-export function OutlinePanel({ editorial = new Map() }: { editorial?: ReadonlyMap<string, readonly EditorialLineMark[]> }) {
+/** `spoken`: the script's lines are spoken lines whether or not it has chapters, as in a production with no automatic run (#357). */
+export function OutlinePanel({ editorial = new Map(), spoken = false }: { editorial?: ReadonlyMap<string, readonly EditorialLineMark[]>; spoken?: boolean }) {
   const { session, state } = useWorkspace();
   const production = state.view.production;
   const held = new Set(state.view.heldLineIds);
   const scenes = production.storyboard?.scenes ?? [];
   if (scenes.length === 0) return <p className="text-xs text-muted-foreground">The outline appears here once it is written.</p>;
   // A narrated script (it has chapters) has spoken lines of up to 300 characters; a one-cue caption is shorter.
-  const narrated = production.script?.chapters !== undefined;
+  // Only automatic production's silent outline writes a script whose lines are captions, so one with no run is spoken (#357).
+  const narrated = spoken || production.script?.chapters !== undefined;
   const cites = narrated && scenes.some((scene) => sceneLines(production, scene).some((line) => line.claimIds.length > 0));
   return (
     <div className="min-w-0">

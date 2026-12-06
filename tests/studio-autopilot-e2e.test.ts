@@ -9,7 +9,9 @@
  * Outline sends an edit once, nothing for a field left as it was, and resets
  * one the store refused. A claim corrected while the run is stopped holds the
  * lines citing it, and the Outline marks them though no pass reported them
- * (#356). The model is a Node script standing in for the Claude CLI, so
+ * (#356). A production built through the API with no run shows its held line
+ * in the Outline, which releases it, and the Inspector keeps a caption's own
+ * words in one step (#357). The model is a Node script standing in for the Claude CLI, so
  * nothing is spent; the render is real.
  * What the store and the run hold is checked through the API, so a page that
  * merely looks right cannot pass.
@@ -27,6 +29,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { newEditProduction } from "@/lib/video/production/new-production";
 
 import { NARRATED_PAGE, NARRATED_RESEARCH, NO_FINDINGS, SCRIPT, VERDICT } from "./helpers/autopilot-fixtures";
+import { handBuiltProduction, TYPED_CAPTION } from "./helpers/production-fixtures";
 import { FFMPEG_MISSING } from "./helpers/media-fixtures";
 import { chromiumPath } from "./helpers/native-pdf";
 import { builtAppMissing, startBuiltApp, type BuiltApp } from "./helpers/studio-app";
@@ -352,5 +355,51 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     await page.waitForFunction(() => document.body.innerText.includes("Hand made reel"), { timeout: 30_000 });
     await sleep(2_000);
     expect(await page.$('::-p-aria([name="Automatic production"][role="region"])')).toBeNull();
+    // With no line held there is nothing to say about held lines either.
+    expect(await page.$('::-p-aria([name="Held lines"][role="region"])')).toBeNull();
+  });
+
+  it("shows a production built through the API its held line and releases it from the Outline, and keeps a caption's own words in one step (#357)", { timeout: 120_000 }, async () => {
+    const hand = "hand-built-reel";
+    type View = { revision: number; heldLineIds: string[]; heldLines: unknown[]; production: { timeline: { tracks: { clips: { id: string; provenance: { by: string } }[] }[] } } };
+    type Preview = { preview: { ok: boolean; plan: { captions: { clipId: string; text: string }[] } } };
+    const view = () => api<View>(`/api/video/productions/${hand}`);
+    const shown = async (clipId: string) => (await api<Preview>(`/api/video/productions/${hand}/preview`)).preview.plan.captions.filter((c) => c.clipId === clipId).map((c) => c.text).join(" ");
+    await api(`/api/video/productions`, { production: handBuiltProduction(hand, new Date().toISOString()) });
+    expect((await api<{ run: unknown }>(`/api/video/productions/${hand}/autopilot`)).run).toBeNull();
+    expect((await view()).heldLines).toEqual([{ lineId: "line-2", claims: [{ claimId: "claim-1", reason: "not_assessed" }] }]);
+    // Held, the line keeps scene 2's caption out; scene 1's caption, stamped automatic over typed words, shows the script's line.
+    expect(await shown("scene-2-cap")).toBe("");
+    expect(await shown("scene-1-cap")).toBe("Start the evening an hour earlier.");
+
+    await page.goto(`${app.url}/studio?production=${hand}`, { waitUntil: "networkidle0" });
+    const panel = await byName('[name="Held lines"][role="region"]');
+    expect(await panel.evaluate((el) => (el as HTMLElement).innerText)).toContain("this production has no automatic run, so rewrite each held line in your own words to release it");
+    const line = await byName("Scene 2 line 1");
+    expect((await line.evaluate((el) => el.getAttribute("aria-describedby") ?? "")).split(" ")).toContain("outline-held-scene-2:line-2");
+
+    // The person rewrites the line in the Outline: it is theirs, cites nothing, and is released.
+    await line.click({ count: 3 });
+    await line.type("A walk in the morning helps me sleep.");
+    await page.keyboard.press("Enter");
+    await until("the line to be released", async () => ((await view()).heldLineIds.length === 0 ? true : null));
+    expect((await view()).heldLines).toEqual([]);
+    await page.waitForFunction(() => !document.querySelector('[id^="outline-held-"]') && document.body.innerText.includes("None now"), { timeout: 30_000 });
+    // Scene 2's caption is the person's, and shows its own words again now that no line of its scene is held.
+    expect(await shown("scene-2-cap")).toBe("Light in the morning.");
+
+    // Scene 1's caption: the Inspector quotes its stored words and keeps them in one step.
+    await (await page.waitForSelector('[aria-label^="Captions: Start the evening"]'))!.click();
+    const offer = await byName('[name="These words are not shown"][role="group"]');
+    expect(await offer.evaluate((el) => (el as HTMLElement).innerText)).toContain(TYPED_CAPTION);
+    await (await byName('[name="Use these words"][role="button"]')).click();
+    await until("the caption to be the person's", async () => ((await view()).production.timeline.tracks.flatMap((t) => t.clips).find((c) => c.id === "scene-1-cap")!.provenance.by === "user" ? true : null));
+    expect(await shown("scene-1-cap")).toBe(TYPED_CAPTION);
+    await page.waitForFunction(() => !document.body.innerText.includes("These words are not shown"), { timeout: 30_000 });
+    // Undo, named for the step, takes it back.
+    const before = (await view()).revision;
+    await (await page.waitForSelector(`[aria-label="Undo Use the caption's words"]:not([disabled])`, { timeout: 30_000 }))!.click();
+    await until("the undo", async () => ((await view()).revision > before ? true : null));
+    expect(await shown("scene-1-cap")).toBe("Start the evening an hour earlier.");
   });
 });
