@@ -992,17 +992,29 @@ describe("narration configuration", () => {
 
 /**
  * The settings a source file reads or declares that are named like a secret:
- * `env.NAME` and `env["NAME"]` (so `process.env.NAME` too), and a quoted
+ * `env.NAME`, `env?.NAME`, `env["NAME"]` and `env?.["NAME"]` (so
+ * `process.env.NAME` too), a destructuring of an environment
+ * (`const { NAME, OTHER: alias = "x" } = process.env`), and a quoted
  * UPPER_SNAKE_CASE name, which is how the code declares the names it reads
  * through a constant. A name is secret-like when KEY, TOKEN, SECRET, PASSWORD,
- * PASSPHRASE or CREDENTIAL(S) is one of its words.
+ * PASSPHRASE or CREDENTIAL(S) is one of its words, or ends a word that a
+ * qualifier such as API or ACCESS runs together with it (`X_APIKEY`,
+ * `XAPITOKEN`); a word that merely ends so (`MONKEY`) is not.
  */
 function secretSettingNames(source: string): string[] {
-  const secretLike = /(?:^|_)(?:KEY|TOKEN|SECRET|PASSWORD|PASSPHRASE|CREDENTIALS?)(?:_|$)/;
+  const secretWord = "(?:KEY|TOKEN|SECRET|PASSWORD|PASSPHRASE|CREDENTIALS?)";
+  const qualifier = "(?:API|ACCESS|AUTH|OAUTH|PRIVATE|SECRET|SIGNING|SESSION|BEARER|CLIENT|MASTER|ADMIN|SERVICE)";
+  const secretLike = new RegExp(`(?:^|_)(?:${secretWord}|[A-Z0-9]*${qualifier}${secretWord})(?:_|$)`);
   const names = new Set<string>();
-  for (const match of source.matchAll(/\benv\.([A-Z][A-Z0-9_]*)\b|\benv\[\s*["'`]([A-Z][A-Z0-9_]*)["'`]\s*\]|["'`]([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)["'`]/g)) {
-    const name = match[1] ?? match[2] ?? match[3];
-    if (secretLike.test(name)) names.add(name);
+  const note = (name: string | undefined) => {
+    if (name !== undefined && secretLike.test(name)) names.add(name);
+  };
+  for (const match of source.matchAll(/\benv(?:\?\.|\.)([A-Z][A-Z0-9_]*)\b|\benv(?:\?\.)?\[\s*["'`]([A-Z][A-Z0-9_]*)["'`]\s*\]|["'`]([A-Z][A-Z0-9]{3,}(?:_[A-Z0-9]+)*)["'`]/g)) {
+    note(match[1] ?? match[2] ?? match[3]);
+  }
+  // `const { NAME, "OTHER": alias, THIRD = fallback } = process.env`: the names before any `:` or `=` of each entry.
+  for (const match of source.matchAll(/\{([^{}]*)\}\s*(?::[^=;{}]*)?=\s*(?:[\w$]+(?:\?\.|\.))*env\b(?!\s*(?:\.|\[|\?\.))/g)) {
+    for (const entry of match[1].matchAll(/(?:^|,)\s*["'`]?([A-Z][A-Z0-9_]*)\b/g)) note(entry[1]);
   }
   return [...names];
 }
@@ -1025,6 +1037,23 @@ describe("the provider secret list", () => {
     expect(secretSettingNames('env["STRIPE_SECRET"] ?? env[ \'GH_TOKEN\' ]')).toEqual(["STRIPE_SECRET", "GH_TOKEN"]);
     expect(secretSettingNames('export const KEY_ENV = "REPLICATE_API_TOKEN";')).toEqual(["REPLICATE_API_TOKEN"]);
     expect(secretSettingNames("process.env.PATH; env.HOME; \"CREATORBRIO_AGENT_GRANT\"; \"MONKEY_BUSINESS\"; \"max_key\"; env.TOKENIZER_URL")).toEqual([]);
+  });
+
+  it("recognises a setting read through destructuring, optional chaining or a name run together", () => {
+    // Destructuring of an environment, in every shape: plain, renamed, with a default, quoted, typed, multi-line, from a parameter or an option.
+    expect(secretSettingNames("const { NEW_API_KEY } = process.env;")).toEqual(["NEW_API_KEY"]);
+    expect(secretSettingNames('const { PATH, OTHER_TOKEN: token, THIRD_SECRET = "x", ...rest } = env;')).toEqual(["OTHER_TOKEN", "THIRD_SECRET"]);
+    expect(secretSettingNames('let a; ({ "QUOTED_API_KEY": a } = process.env);')).toEqual(["QUOTED_API_KEY"]);
+    expect(secretSettingNames("const {\n  HOME,\n  MULTI_LINE_PASSWORD,\n}: NodeJS.ProcessEnv = process.env;")).toEqual(["MULTI_LINE_PASSWORD"]);
+    expect(secretSettingNames("const { OPTION_API_KEY } = options.env;")).toEqual(["OPTION_API_KEY"]);
+    // Optional chaining.
+    expect(secretSettingNames("process.env?.CHAINED_API_KEY; env?.OTHER_CHAINED_TOKEN")).toEqual(["CHAINED_API_KEY", "OTHER_CHAINED_TOKEN"]);
+    expect(secretSettingNames('env?.["BRACKET_CHAINED_SECRET"]')).toEqual(["BRACKET_CHAINED_SECRET"]);
+    // A name whose qualifier and its word are run together.
+    expect(secretSettingNames("process.env.VENDOR_APIKEY; env.XAPITOKEN; x('ACCESSKEY'); const { CLIENTSECRET } = env;")).toEqual(["VENDOR_APIKEY", "XAPITOKEN", "ACCESSKEY", "CLIENTSECRET"]);
+    // Not an environment, and not secret-like.
+    expect(secretSettingNames("const { A_KEY } = config; const { PATH, HOME } = process.env; const { X_API_KEY } = process.env.NESTED; const { Y_KEY } = env ?? {};")).toEqual(["Y_KEY"]);
+    expect(secretSettingNames("env.MONKEY; env.MONKEYBUSINESS; \"TURKEY\"; \"SESSION_COUNT\"; \"TOKENS\"; env?.KEYBOARD")).toEqual([]);
   });
 
   it("fails for a provider key the list does not hold, and passes for one it does", () => {
