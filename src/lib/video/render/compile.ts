@@ -147,7 +147,8 @@ function inTimelineOrder<C extends { start: number }>(clips: readonly C[]): { cl
 
 /** What a narrated scene's heard takes say (#348): their words at the frames they are said, the scene's take as made, and whether a person moved a take. */
 interface SceneSpeech {
-  words: TimedWord[];
+  /** The words the scene's heard takes play, by frame, each with the word of its take it plays. */
+  words: Array<TimedWord & { from: TakeWord }>;
   take: readonly TakeWord[];
   moved: boolean;
 }
@@ -367,12 +368,15 @@ class Compilation {
     const end = clip.start + clip.duration;
     // Realization's cues for this window: of the whole take laid from the clip's start, or, for the later half of a
     // clip split where a cue began, of the take laid so that half's first word is said at its start (#366).
-    const origins = [clip.start, ...startsIn(said.take).filter((i) => i > 0).map((i) => clip.start - Math.round((said.take[i].startUs * this.fps) / 1_000_000))];
+    // Each layout names the take's word its window begins with.
+    const origins = [{ origin: clip.start, first: 0 }, ...startsIn(said.take).filter((i) => i > 0).map((i) => ({ origin: clip.start - Math.round((said.take[i].startUs * this.fps) / 1_000_000), first: i }))];
     const own = JSON.stringify(cues.map((c) => ({ start: c.startFrame, end: c.endFrame, text: c.text })));
-    const realized = origins.some((origin) => JSON.stringify(wordCues(playedWords({ start: origin, source: { inUs: 0, outUs: Number.POSITIVE_INFINITY } }, said.take, this.fps), clip.start, end)) === own);
+    const realized = origins.find(({ origin }) => JSON.stringify(wordCues(playedWords({ start: origin, source: { inUs: 0, outUs: Number.POSITIVE_INFINITY } }, said.take, this.fps), clip.start, end)) === own);
     if (!realized) return null;
-    // Of the places its words are played, the one said nearest the clip's start is this clip's.
-    const at = played.reduce((best, i) => (Math.abs(said.words[i].frame - clip.start) < Math.abs(said.words[best].frame - clip.start) ? i : best));
+    // This clip's words are where that word is played now; when it no longer begins them, the place said nearest the clip's start.
+    const at =
+      played.find((i) => said.words[i].from === said.take[realized.first]) ??
+      played.reduce((best, i) => (Math.abs(said.words[i].frame - clip.start) < Math.abs(said.words[best].frame - clip.start) ? i : best));
     return said.words.slice(at, at + stored.length).map((w) => ({ text: w.text, frame: Math.min(Math.max(w.frame, clip.start), end - 1) }));
   }
 
@@ -403,7 +407,7 @@ class Compilation {
         }
         if (track.muted) return;
         const speech: SceneSpeech = heard.get(scene!.id) ?? { words: [], take: words!, moved: false };
-        speech.words.push(...playedWords(clip, words!, this.fps));
+        speech.words.push(...words!.flatMap((from: TakeWord) => playedWords(clip, [from], this.fps).map((w) => ({ ...w, from }))));
         // A person moved it if its words are no longer said from where its scene's other clips begin.
         const begins = Math.min(...this.production.timeline.tracks.flatMap((t) => t.clips.filter((c) => c.sceneId === scene!.id && c !== clip).map((c) => c.start)));
         speech.moved ||= clip.provenance.by !== "system" && clip.start - Math.round((clip.source.inUs * this.fps) / 1_000_000) !== begins;

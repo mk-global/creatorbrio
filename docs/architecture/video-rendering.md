@@ -53,7 +53,8 @@ In a scene with a take heard, its automatic captions clips show the words the ta
 A clip whose words are a run of those words is compiled as stored when its cues are not what realization writes for its window (a person re-timed it, or trimmed or split it inside a cue), or while no take of the scene was moved by a person (said from elsewhere than the scene's other clips begin; a fade, trim or split is no move, and a removal with ripple that shifts a take is one, since the engine stamps each clip a ripple moves as a move does, #366), so a caption clip moved alone carries its words.
 Otherwise it is made again by `wordCues` from its own words where the takes say them now, never dropping a word heard while it covers its scene nor showing one the person removed: one said outside its window is shown from its first frame or to its last.
 A clip a person split, or trimmed from the left, exactly where a cue began holds what realization writes for its window with the take laid so that its first word is said at its start, so it follows a moved take and the word at the cut stays shown (#366).
-When the take says that clip's words more than once, each place they are said is tried, and the words shown are those said nearest the clip's start.
+When the take says that clip's words more than once, each place they are said is tried, and the words shown are where the take now plays the place its cues were made from, however far the take moved (#366).
+Only when that place is no longer played whole are they the words said nearest the clip's start.
 A clip whose words are not such a run is made again from the words said inside its window.
 Every word is shown whole and exactly as said, so a clip whose words cannot all be shown within the captions limits shows nothing; realization makes the same cues with the same function, and captions clips a person or an agent wrote keep the rule below.
 

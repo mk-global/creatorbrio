@@ -1567,19 +1567,26 @@ export class Pass {
    * text cannot be shown, the video is made silent with a finding. A chapter
    * with an open editorial finding stays silent, a held scene is never
    * narrated, and the cap is checked before each take. The person's presses
-   * of "Try once more" are read once: one this narration does not use is
-   * cleared, unless the cap stopped it before that request (#366).
+   * of "Try once more" are read once: one is cleared when this narration
+   * reaches its scene and sends that request or passes it over; one for a
+   * scene it stopped before, at the cap or otherwise, stands (#366).
    */
   private async narrate(): Promise<void> {
     const granted = { ...(await this.deps.ledger.readRun())?.narrationRetries };
+    const passed = new Set<string>();
     try {
-      await this.narrateScenes(granted);
+      await this.narrateScenes(granted, passed);
     } finally {
-      for (const [sceneId, fp] of Object.entries(granted)) this.spentRetries.set(sceneId, fp);
+      for (const sceneId of passed) if (granted[sceneId]) this.spentRetries.set(sceneId, granted[sceneId]);
     }
   }
 
-  private async narrateScenes(granted: Record<string, string>): Promise<void> {
+  /**
+   * Narrates, adding to `passed` each scene it goes past, sending or passing
+   * over its request. A scene it stops at before sending (the cap, the
+   * engine) and every scene after it are not added.
+   */
+  private async narrateScenes(granted: Readonly<Record<string, string>>, passed: Set<string>): Promise<void> {
     this.narration.clear();
     const started = Date.now();
     const scenes = this.doc.storyboard?.scenes ?? [];
@@ -1604,6 +1611,8 @@ export class Pass {
     const waits = (scene: Scene) => open.some((c) => scene.scriptLineIds.some((id) => c.lines.has(id)));
     // The scenes automatic production narrates: they say something and the person does not hold them.
     const speaking = order.filter((o) => o.text !== "" && !heldBy(this.doc, o.scene));
+    // Going past a scene passes over its request, and the scenes before it, held or waiting ones included.
+    const goPast = (index: number) => scenes.slice(0, index + 1).forEach((s) => passed.add(s.id));
     for (const { scene, text } of order) {
       if (text !== "" && heldBy(this.doc, scene)) this.heldNarrate.set(scene.id, fingerprint({ kind: "narrate", unit: scene.id, inputs: narrateInputs(engineName, voice, sectionDirection(voice, this.doc, scene, ok), text) }).fingerprint);
     }
@@ -1615,17 +1624,20 @@ export class Pass {
     // Scenes an editorial finding holds are laid out silent, so they count as they are.
     const pending = new Set(speaking.filter((o) => !waits(o.scene)).map((o) => o.scene.id));
     let engine: NarrationEngine | null = null;
+    let stoppedBuying = false;
     for (const { scene, text } of speaking) {
       if (waits(scene)) continue;
       this.checkAbort();
       const at = Date.now();
       const index = scenes.indexOf(scene);
+      goPast(index - 1);
       const direction = sectionDirection(voice, this.doc, scene, ok);
       const inputs = narrateInputs(engineName, voice, direction, text);
       const fp = fingerprint({ kind: "narrate", unit: scene.id, inputs });
       const record = await this.deps.ledger.readStep(fp.fingerprint);
       const reused = record?.status === "succeeded" ? await this.recordedTake(record) : null;
       if (reused) {
+        goPast(index);
         takes.set(scene.id, reused);
         pending.delete(scene.id);
         this.report("narrate", scene.id, "reused", "unchanged", at);
@@ -1636,6 +1648,7 @@ export class Pass {
       // A take bought before the pass stopped is registered from what was kept, never bought again.
       const kept = await this.keptTake(fp.fingerprint);
       if (kept) {
+        goPast(index);
         fix = await this.fixVoice(fix);
         takes.set(scene.id, await this.registerTake(scene, fp, inputs, kept, context));
         pending.delete(scene.id);
@@ -1644,6 +1657,7 @@ export class Pass {
       }
       // A request tried once more is never sent again, whatever came of it, until what it sends changes (#366).
       if (record?.status === "failed" && record.outputs.retried === "true") {
+        goPast(index);
         this.report("narrate", scene.id, "skipped", "tried once more before, so it is not sent again", at);
         return this.silent("narration_take_failed", `${retriedOutcome(record.outputs)}. The same request is not sent again: change ${requestChanges(engineName)}, then press Resume. The video is silent until then`, started, "material", { sceneId: scene.id });
       }
@@ -1652,12 +1666,16 @@ export class Pass {
       const chargedFailure = record?.status === "failed" && record.outputs.possiblyCharged !== "true" && Number(record.outputs.charged ?? "0") > 0;
       const retrying = chargedFailure && granted[scene.id] === fp.fingerprint;
       if (chargedFailure && !retrying) {
+        goPast(index);
         this.report("narrate", scene.id, "skipped", `failed before (${record!.outputs.code ?? "unknown"}) after it was charged`, at);
         const expected = expectedCharacters(text, direction);
         return this.silent("narration_take_failed", `this scene's narration failed (${record!.outputs.code ?? "unknown"}) after the narration engine charged ${record!.outputs.charged} characters for it, so the same request is not sent again unless you ask: it would be charged again, even when only the download broke. Change ${requestChanges(engineName)}, then press Resume, or ${TRY_ONCE_MORE} (about ${expected} characters, charged again). The video is silent until then`, started, "material", { sceneId: scene.id, retryCharacters: expected });
       }
       // Buying stops once the takes made certainly pass the format.
-      if (lengthFinding(this.doc, takes, pending)?.severity === "material") break;
+      if (lengthFinding(this.doc, takes, pending)?.severity === "material") {
+        stoppedBuying = true;
+        break;
+      }
       if (!installation[engineName].configured || !this.deps.narration) {
         return this.silent("narration_engine_not_set_up", engineName === "elevenlabs" ? "This voice uses ElevenLabs, which is not set up, so the video is silent: add ELEVENLABS_API_KEY to .env.local, restart CreatorBrio and press Resume" : "This voice uses a local engine, which is not set up, so the video is silent", started);
       }
@@ -1672,15 +1690,15 @@ export class Pass {
       const left = remainingNarrationCharacters(this.run.budget);
       if (expected > left) {
         this.report("narrate", scene.id, "skipped", "the narration cap would be passed", at);
-        // A press the cap stopped stands for the Resume after the person raises it.
-        if (retrying) delete granted[scene.id];
         throw new Stop("budget_exhausted", `narrating scene ${index + 1} takes about ${expected} characters, more than the ${left} left of the narration budget; raise it to continue`);
       }
       fix = await this.fixVoice(fix);
+      goPast(index);
       if (retrying) {
-        // Marked tried once more before it is sent, so no second press, restart or later pass sends it again, whatever comes of it;
-        // `retryOutcome` stays "unknown" until the engine answers.
+        // Marked tried once more, and the press used up, before it is sent, so no second press, restart or later pass sends it again,
+        // whatever comes of it; `retryOutcome` stays "unknown" until the engine answers, so a crash before the send reads as not known.
         await this.deps.ledger.writeStep({ ...record!, outputs: { ...record!.outputs, retried: "true", retryOutcome: "unknown" }, at: this.deps.now() });
+        this.spentRetries.set(scene.id, fp.fingerprint);
         await this.save();
         this.deps.log("narration_retry_sent", { productionId: this.productionId, sceneId: scene.id });
       }
@@ -1689,6 +1707,7 @@ export class Pass {
       pending.delete(scene.id);
       this.report("narrate", scene.id, "ran", retrying ? "tried once more, as you asked" : last ? `changed: ${changedInputs(last.inputs, fp.inputs).join(", ") || "take"}` : "not narrated yet", at);
     }
+    if (!stoppedBuying) goPast(scenes.length - 1);
     // Nothing is placed that cannot export.
     const length = lengthFinding(this.doc, takes, pending);
     if (length?.severity === "material") return this.silent(length.code, length.message, started);
