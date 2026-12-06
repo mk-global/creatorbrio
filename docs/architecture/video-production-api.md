@@ -78,7 +78,7 @@ Two rules apply, and they differ on purpose (#342):
   - U+061C, U+180E, U+200B, U+200E, U+200F, U+202A to U+202E, U+2060 to U+2064, U+2066 to U+206F, U+FEFF and U+FFF9 to U+FFFB, which are invisible or change the direction text is shown in;
   - U+2028 and U+2029, the line and paragraph separators.
 
-  A word, the key, may hold no whitespace at all (#347): narration matches a script's words split on whitespace, so a key with a space in it could never match.
+  A word, the key, may hold no whitespace at all and no punctuation at either end (#347): narration matches a script's words split on whitespace, with the punctuation around each set aside, so a key with a space in it, or one such as `Dr.` or `U.S.`, could never match (write `Dr` and `U.S`).
   A respelling may hold spaces.
 
   Zero-width non-joiner and joiner (U+200C, U+200D) and the soft hyphen (U+00AD) are allowed, because Persian, the Indic scripts and emoji sequences are spelled with them.
@@ -86,7 +86,8 @@ Two rules apply, and they differ on purpose (#342):
 Entry means three things.
 A change-set operation that sets a direction (`setVoice`, `addScriptSection`, `insertScriptLine`, `editScriptLine` with a `delivery`, `addScene`, and `editScene` with an `audio.voiceDirection`) is refused with 422 `rejected`, stage `change_set`, and an `invalid_op` issue with the operation's index and the path of the `pronunciations`.
 A whole document created through `POST /api/video/productions` is refused with 422 `rejected`, stage `admission`, and an `invalid_value` issue with that path.
-A brand's narration default is refused with 400 (`PUT /api/brands/[id]`, `POST /api/brands`).
+A brand's narration default is refused with 400 (`PUT /api/brands/[id]`, `PUT /api/brand`, `POST /api/brands`), naming the word.
+A brand update that carries the narration the brand already stores, unchanged, is not an entry of it and is not checked again, so the Brands screen, which posts the whole brand back, can still save a brand that stored a word a stricter rule has since refused.
 Undo, redo and restoring a version put back what was stored, so they are not entries.
 
 ### What this does and does not protect against
