@@ -374,7 +374,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
 
     await page.goto(`${app.url}/studio?production=${hand}`, { waitUntil: "networkidle0" });
     const panel = await byName('[name="Held lines"][role="region"]');
-    expect(await panel.evaluate((el) => (el as HTMLElement).innerText)).toContain("this production has no automatic run, so rewrite each held line in your own words to release it");
+    expect(await panel.evaluate((el) => (el as HTMLElement).innerText)).toContain("this production has no automatic run: rewrite a held line in your own words, or make it yours as it is, to release it");
     const line = await byName("Scene 2 line 1");
     expect((await line.evaluate((el) => el.getAttribute("aria-describedby") ?? "")).split(" ")).toContain("outline-held-scene-2:line-2");
 

@@ -77,6 +77,20 @@ function field(node: ReactNode, label: string): ReactElement<FieldProps> | null 
   return field(node.props.children, label);
 }
 
+/** The element with a click handler whose children are exactly `text`: a button. */
+function button(node: ReactNode, text: string): ReactElement<{ onClick: () => void }> | null {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = button(child, text);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (!isValidElement<{ onClick?: () => void; children?: ReactNode }>(node)) return null;
+  if (node.props.onClick && node.props.children === text) return node as ReactElement<{ onClick: () => void }>;
+  return button(node.props.children, text);
+}
+
 /** A narrated script: one scene with a line that cites a claim and a line that cites none. */
 function narrated(): Production {
   return {
@@ -194,7 +208,9 @@ describe("a line held from narration, in the Outline", () => {
     workspace.production = two;
     const markup = html(["line-1", "line-2"]);
     expect([...markup.matchAll(/id="(outline-held-[^"]*)"/g)].map((m) => m[1])).toEqual(["outline-held-scene-1:line-1", "outline-held-scene-1:line-2"]);
-    expect([...markup.matchAll(/aria-describedby="([^"]*)"/g)].map((m) => m[1])).toEqual(["outline-lines-note outline-held-scene-1:line-1", "outline-lines-note outline-held-scene-1:line-2"]);
+    expect([...markup.matchAll(/<input[^>]*aria-describedby="([^"]*)"/g)].map((m) => m[1])).toEqual(["outline-lines-note outline-held-scene-1:line-1", "outline-lines-note outline-held-scene-1:line-2"]);
+    // Each line's own release is described by that line's mark.
+    expect([...markup.matchAll(/<button[^>]*aria-describedby="([^"]*)"[^>]*>Make this line mine/g)].map((m) => m[1])).toEqual(["outline-held-scene-1:line-1", "outline-held-scene-1:line-2"]);
   });
 
   it("is not shown when the view names no held line", () => {
@@ -202,13 +218,14 @@ describe("a line held from narration, in the Outline", () => {
     expect(html([])).not.toContain("outline-held-");
   });
 
-  it("uses the app's colour tokens and no colour of its own", () => {
+  it("uses the Warning tone's tokens, since a held line needs attention and nothing failed, and no colour of its own", () => {
     const markup = html(["line-1"]);
     const note = /<p id="outline-held-scene-1:line-1" class="([^"]*)"/.exec(markup)![1];
-    expect(note).toBe("col-start-2 text-[11px] text-destructive");
+    expect(note).toContain("text-foreground border-warning/40 bg-warning-surface");
+    expect(markup).toMatch(/<svg[^>]*class="[^"]*text-warning"/);
     const input = /<input aria-label="Scene 1 line 1" class="([^"]*)"/.exec(markup) ?? /<input[^>]*aria-label="Scene 1 line 1"[^>]*class="([^"]*)"/.exec(markup);
-    expect(input![1]).toContain("border-destructive");
-    expect(`${note} ${input![1]}`).not.toMatch(/#[0-9a-f]{3,6}|rgb/i);
+    expect(input![1]).toContain("border-warning");
+    expect(`${note} ${input![1]}`).not.toMatch(/destructive|#[0-9a-f]{3,6}|rgb/i);
   });
 });
 
@@ -278,7 +295,7 @@ describe("what the mark says rewriting a held line does to the scene's caption",
       workspace.production = production;
       workspace.heldLineIds = ["line-1"];
       const markup = renderToStaticMarkup(createElement(OutlinePanel));
-      expect(/<p id="outline-held-scene-1:line-1" class="([^"]*)"/.exec(markup)![1]).toBe("col-start-2 text-[11px] text-destructive");
+      expect(/<p id="outline-held-scene-1:line-1" class="([^"]*)"/.exec(markup)![1]).toContain("border-warning/40 bg-warning-surface");
       expect(markup).toMatch(/aria-describedby="outline-lines-note outline-held-scene-1:line-1"/);
     }
   });
@@ -445,15 +462,17 @@ describe("held lines in a production with no automatic run (#357)", () => {
     expect(markup).not.toContain("Automatic production");
     const said = text(markup);
     expect(said).toContain("1 line");
-    expect(said).toContain("Only automatic production assesses claims, and this production has no automatic run, so rewrite each held line in your own words to release it.");
+    expect(said).toContain("Only automatic production assesses claims, and this production has no automatic run: rewrite a held line in your own words, or make it yours as it is, to release it.");
     // The Outline itself, with the held line's mark describing its field; its lines are spoken lines, named by scene and place.
     expect(markup).toMatch(/<input aria-label="Scene 2 line 1"[^>]*aria-describedby="outline-lines-note outline-held-scene-2:line-2"/);
     expect(said).toContain("Held from narration.");
     expect(said).toContain("A line you rewrite here is your own words");
-    // The toggle names what it opens, and the status is in words and in the Danger tone's tokens, never a raw colour.
-    expect(markup).toMatch(/<button[^>]*aria-expanded="true"[^>]*aria-controls="[^"]+-outline"/);
-    expect(markup).toContain("bg-destructive/10 text-destructive");
-    expect(markup).not.toMatch(/#[0-9a-f]{3,6}\b|rgb\(/i);
+    // The toggle names what it opens, which holds the explanation, and the status is in words and in the Warning tone's tokens (a held line
+    // needs attention; nothing failed), never a raw colour.
+    const controls = /<button[^>]*aria-expanded="true"[^>]*aria-controls="([^"]+-outline)"/.exec(markup)![1];
+    expect(markup.indexOf(`id="${controls}"`)).toBeLessThan(markup.indexOf("A held line cites a research claim"));
+    expect(markup).toContain("border-warning/40 bg-warning-surface");
+    expect(markup).not.toMatch(/destructive|#[0-9a-f]{3,6}\b|rgb\(/i);
   });
 
   it("shows nothing for a production with no run and no held line", () => {
@@ -484,5 +503,20 @@ describe("held lines in a production with no automatic run (#357)", () => {
     // The scene's caption is the person's, so it shows its own words again once no line of the scene is held.
     expect(words(result.production, "scene-2-cap")).toBe("Light in the morning.");
   });
-});
 
+  it("releases a line that is right as it is: Make this line mine sends it unchanged, citing nothing, and the caption shows again", () => {
+    const doc = handBuilt();
+    const markup = renderToStaticMarkup(createElement(OutlinePanel, { spoken: true }));
+    // One action per held line, described by the line's mark.
+    expect(markup.match(/>Make this line mine</g)).toHaveLength(1);
+    expect(markup).toMatch(/<button[^>]*aria-describedby="outline-held-scene-2:line-2"[^>]*>Make this line mine<\/button>/);
+    button(OutlinePanel({ spoken: true }), "Make this line mine")!.props.onClick();
+    expect(workspace.applied).toEqual([{ label: "Make line 1 of scene 2 yours", ops: [{ op: "editScriptLine", lineId: "line-2", text: "Morning light helps you fall asleep sooner.", claimIds: [] }] }]);
+    const result = applyChangeSet(doc, { id: "cs-mine", baseRevision: doc.revision, at: "2026-12-07T10:00:00.000Z", by: "user", summary: workspace.applied[0].label, ops: workspace.applied[0].ops });
+    if (result.status !== "applied") throw new Error(JSON.stringify(result));
+    expect(heldLines(result.production)).toEqual([]);
+    const compiled = compile(result.production, new Map(), { profile: INSTAGRAM_PROFILE, catalog: DEFAULT_CATALOG });
+    if (!compiled.ok) throw new Error(JSON.stringify(compiled.issues));
+    expect(compiled.plan.captions.filter((c) => c.clipId === "scene-2-cap").map((c) => c.text)).toEqual(["Light in the morning."]);
+  });
+});
