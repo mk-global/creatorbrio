@@ -167,11 +167,11 @@ describe("a line held from narration, in the Outline", () => {
   it("is marked in words beside its field, which the field is described by, and in no other line", () => {
     // The view names the lines the compiler holds in this production, whatever a pass last reported, so the panel needs nothing else.
     const markup = html(["line-1"]);
-    expect([...markup.matchAll(/id="(outline-held-[^"]*)"/g)].map((m) => m[1])).toEqual(["outline-held-line-1"]);
+    expect([...markup.matchAll(/id="(outline-held-[^"]*)"/g)].map((m) => m[1])).toEqual(["outline-held-scene-1:line-1"]);
     expect(markup).toContain("Held from narration.");
     expect(markup).toContain("Rewrite it here to release it");
     const described = [...markup.matchAll(/<input aria-label="([^"]*)"[^>]*aria-describedby="([^"]*)"/g)].map((m) => [m[1], m[2]]);
-    expect(described).toEqual([["Scene 1 line 1", "outline-lines-note outline-held-line-1"]]);
+    expect(described).toEqual([["Scene 1 line 1", "outline-lines-note outline-held-scene-1:line-1"]]);
   });
 
   it("marks every held line the view names, each described by its own mark", () => {
@@ -179,8 +179,8 @@ describe("a line held from narration, in the Outline", () => {
     two.script.sections[0].lines[1].claimIds = ["claim-2"];
     workspace.production = two;
     const markup = html(["line-1", "line-2"]);
-    expect([...markup.matchAll(/id="(outline-held-[^"]*)"/g)].map((m) => m[1])).toEqual(["outline-held-line-1", "outline-held-line-2"]);
-    expect([...markup.matchAll(/aria-describedby="([^"]*)"/g)].map((m) => m[1])).toEqual(["outline-lines-note outline-held-line-1", "outline-lines-note outline-held-line-2"]);
+    expect([...markup.matchAll(/id="(outline-held-[^"]*)"/g)].map((m) => m[1])).toEqual(["outline-held-scene-1:line-1", "outline-held-scene-1:line-2"]);
+    expect([...markup.matchAll(/aria-describedby="([^"]*)"/g)].map((m) => m[1])).toEqual(["outline-lines-note outline-held-scene-1:line-1", "outline-lines-note outline-held-scene-1:line-2"]);
   });
 
   it("is not shown when the view names no held line", () => {
@@ -190,7 +190,7 @@ describe("a line held from narration, in the Outline", () => {
 
   it("uses the app's colour tokens and no colour of its own", () => {
     const markup = html(["line-1"]);
-    const note = /<p id="outline-held-line-1" class="([^"]*)"/.exec(markup)![1];
+    const note = /<p id="outline-held-scene-1:line-1" class="([^"]*)"/.exec(markup)![1];
     expect(note).toBe("col-start-2 text-[11px] text-destructive");
     const input = /<input aria-label="Scene 1 line 1" class="([^"]*)"/.exec(markup) ?? /<input[^>]*aria-label="Scene 1 line 1"[^>]*class="([^"]*)"/.exec(markup);
     expect(input![1]).toContain("border-destructive");
@@ -204,7 +204,7 @@ describe("what the mark says rewriting a held line does to the scene's caption",
     workspace.production = production;
     workspace.heldLineIds = ["line-1"];
     const html = renderToStaticMarkup(createElement(OutlinePanel));
-    return /<p id="outline-held-line-1"[^>]*>([\s\S]*?)<\/p>/.exec(html)![1].replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'");
+    return /<p id="outline-held-scene-1:line-1"[^>]*>([\s\S]*?)<\/p>/.exec(html)![1].replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'");
   };
   const WARNING = "does not change this scene's caption";
 
@@ -264,8 +264,8 @@ describe("what the mark says rewriting a held line does to the scene's caption",
       workspace.production = production;
       workspace.heldLineIds = ["line-1"];
       const markup = renderToStaticMarkup(createElement(OutlinePanel));
-      expect(/<p id="outline-held-line-1" class="([^"]*)"/.exec(markup)![1]).toBe("col-start-2 text-[11px] text-destructive");
-      expect(markup).toMatch(/aria-describedby="outline-lines-note outline-held-line-1"/);
+      expect(/<p id="outline-held-scene-1:line-1" class="([^"]*)"/.exec(markup)![1]).toBe("col-start-2 text-[11px] text-destructive");
+      expect(markup).toMatch(/aria-describedby="outline-lines-note outline-held-scene-1:line-1"/);
     }
   });
 });
@@ -275,21 +275,21 @@ describe("an editorial finding about a line, in the Outline (#356)", () => {
   const OPEN: Mark = { code: "editorial_open", message: 'Why evenings matter, repetition: Repeats the hook. ("That is a habit you can start tomorrow.", still open after 2 repair rounds; suggested: Say what changes in the evening instead.)', changed: false };
   const YOURS: Mark = { code: "editorial_on_your_line", message: 'Why evenings matter, clarity: Two ideas in one line. ("People who saw morning light", in a scene you marked final; suggested: Keep one idea.)', changed: false };
   /** The classes of the first finding in a line's editorial mark. */
-  const classes = (markup: string, lineId: string) => /<p class="([^"]*)"/.exec(markup.slice(markup.indexOf(`id="outline-editorial-${lineId}"`)))![1];
+  const classes = (markup: string, lineId: string) => /<p class="([^"]*)"/.exec(markup.slice(markup.indexOf(`id="outline-editorial-scene-1:${lineId}"`)))![1];
   const html = (editorial: Record<string, Mark[]>, held: string[] = []) => {
     workspace.heldLineIds = held;
     return renderToStaticMarkup(createElement(OutlinePanel, { editorial: new Map(Object.entries(editorial)) }));
   };
   /** The words of a line's editorial mark, as a reader gets them. */
   const words = (markup: string, lineId: string) =>
-    /<div id="outline-editorial-([^"]*)"[^>]*>([\s\S]*?)<\/div>/.exec(markup.slice(markup.indexOf(`id="outline-editorial-${lineId}"`) - 5))![2].replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&#x27;/g, "'");
+    /<div id="outline-editorial-([^"]*)"[^>]*>([\s\S]*?)<\/div>/.exec(markup.slice(markup.indexOf(`id="outline-editorial-scene-1:${lineId}"`) - 5))![2].replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&#x27;/g, "'");
   const described = (markup: string) => Object.fromEntries([...markup.matchAll(/<input aria-label="([^"]*)"[^>]*aria-describedby="([^"]*)"/g)].map((m) => [m[1], m[2]]));
 
   it("shows each finding's whole message beside the line it names, which the field is described by", () => {
     const markup = html({ "line-2": [OPEN] });
     expect(words(markup, "line-2")).toContain(OPEN.message);
-    expect(described(markup)).toEqual({ "Scene 1 line 1": "outline-lines-note", "Scene 1 line 2": "outline-editorial-line-2" });
-    expect(markup).not.toContain("outline-editorial-line-1");
+    expect(described(markup)).toEqual({ "Scene 1 line 1": "outline-lines-note", "Scene 1 line 2": "outline-editorial-scene-1:line-2" });
+    expect(markup).not.toContain("outline-editorial-scene-1:line-1");
   });
 
   it("tells an open finding, which holds the video from review, from one on the person's own line, in words and in the design system's tones", () => {
@@ -319,13 +319,13 @@ describe("an editorial finding about a line, in the Outline (#356)", () => {
       expect(classes(markup, lineId)).toContain("border-border");
       expect(classes(markup, lineId)).not.toContain("warning");
     }
-    expect(described(markup)["Scene 1 line 2"]).toBe("outline-editorial-line-2");
+    expect(described(markup)["Scene 1 line 2"]).toBe("outline-editorial-scene-1:line-2");
   });
 
   it("shows a line both held and flagged with both marks, held first, and the field is described by both in that order", () => {
     const markup = html({ "line-1": [OPEN, YOURS] }, ["line-1"]);
-    expect(markup.indexOf('id="outline-held-line-1"')).toBeLessThan(markup.indexOf('id="outline-editorial-line-1"'));
-    expect(described(markup)["Scene 1 line 1"]).toBe("outline-lines-note outline-held-line-1 outline-editorial-line-1");
+    expect(markup.indexOf('id="outline-held-scene-1:line-1"')).toBeLessThan(markup.indexOf('id="outline-editorial-scene-1:line-1"'));
+    expect(described(markup)["Scene 1 line 1"]).toBe("outline-lines-note outline-held-scene-1:line-1 outline-editorial-scene-1:line-1");
     // Each finding is shown whole, open first.
     const both = words(markup, "line-1");
     expect(both.indexOf(OPEN.message)).toBeGreaterThanOrEqual(0);
@@ -335,6 +335,29 @@ describe("an editorial finding about a line, in the Outline (#356)", () => {
   it("is not shown when the latest pass named no line", () => {
     expect(html({})).not.toContain("outline-editorial-");
     expect(renderToStaticMarkup(createElement(OutlinePanel))).not.toContain("outline-editorial-");
+  });
+});
+
+describe("a line shown in several scenes, in the Outline (#356)", () => {
+  it("has its own marks in each scene's row, and each field is described by its own scene's marks, every id once", () => {
+    const shared = narrated() as unknown as { storyboard: { scenes: unknown[] } };
+    shared.storyboard.scenes.push({ id: "scene-2", title: "Again in the evening", scriptLineIds: ["line-1"] });
+    workspace.production = shared;
+    workspace.heldLineIds = ["line-1"];
+    const editorial = new Map([["line-1", [{ code: "editorial_open" as const, message: "Why evenings matter, clarity: Two ideas in one line.", changed: false }]]]);
+    const markup = renderToStaticMarkup(createElement(OutlinePanel, { editorial }));
+    const ids = [...markup.matchAll(/ id="([^"]*)"/g)].map((m) => m[1]);
+    expect(ids.length).toBeGreaterThan(0);
+    expect(new Set(ids).size, ids.join(" ")).toBe(ids.length);
+    const described = Object.fromEntries([...markup.matchAll(/<input aria-label="([^"]*)"[^>]*aria-describedby="([^"]*)"/g)].map((m) => [m[1], m[2].split(" ")]));
+    expect(described["Scene 1 line 1"]).toEqual(["outline-lines-note", "outline-held-scene-1:line-1", "outline-editorial-scene-1:line-1"]);
+    expect(described["Scene 2 line 1"]).toEqual(["outline-lines-note", "outline-held-scene-2:line-1", "outline-editorial-scene-2:line-1"]);
+    // Each mark follows its own scene's field.
+    for (const scene of ["scene-1", "scene-2"]) {
+      const field = markup.indexOf(`aria-label="Scene ${scene.slice(-1)} line 1"`);
+      expect(markup.indexOf(`id="outline-held-${scene}:line-1"`)).toBeGreaterThan(field);
+      expect(markup.indexOf(`id="outline-editorial-${scene}:line-1"`)).toBeGreaterThan(field);
+    }
   });
 });
 
@@ -368,14 +391,14 @@ describe("the automatic production panel's Outline (#356)", () => {
   };
   /** The words of the Outline's editorial mark beside a line, as a reader gets them. */
   const mark = (markup: string, lineId: string) => {
-    const at = markup.indexOf(`<div id="outline-editorial-${lineId}"`);
+    const at = markup.indexOf(`<div id="outline-editorial-scene-1:${lineId}"`);
     return at < 0 ? null : /<div[^>]*>([\s\S]*?)<\/div>/.exec(markup.slice(at))![1].replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&#x27;/g, "'");
   };
 
   it("passes the latest pass's editorial findings to its Outline, which marks the line they name and describes its field by the mark", () => {
     const markup = panel(runOf("idle", [OPEN]));
     expect(mark(markup, "line-2")).toContain(`Editorial finding, open. ${OPEN.message} It holds the video from review`);
-    expect(markup).toMatch(/<input aria-label="Scene 1 line 2"[^>]*aria-describedby="outline-editorial-line-2"/);
+    expect(markup).toMatch(/<input aria-label="Scene 1 line 2"[^>]*aria-describedby="outline-editorial-scene-1:line-2"/);
     expect(mark(markup, "line-1")).toBeNull();
     expect(mark(panel(runOf("idle", [])), "line-2")).toBeNull();
   });

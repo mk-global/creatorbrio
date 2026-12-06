@@ -817,8 +817,8 @@ async function outlineHtml() {
   outline.heldLineIds = view.heldLineIds;
   return renderToStaticMarkup(createElement(OutlinePanel));
 }
-/** The lines the Outline marks as held, by id. */
-const markedLines = (html: string) => [...html.matchAll(/<p id="outline-held-([^"]*)"/g)].map((m) => m[1]);
+/** The lines the Outline marks as held, by id: a mark's id is its scene's id and its line's, joined by a colon. */
+const markedLines = (html: string) => [...html.matchAll(/<p id="outline-held-[^":]*:([^"]*)"/g)].map((m) => m[1]);
 /** The caption clip a scene's realization made. */
 const captionClip = (d: Production, sceneId: string) => ownedClips(d, sceneId).find((o) => o.clip.id === `${sceneId}-cap`)!.clip as GraphicsClip;
 /** Every captions clip a scene owns, in timeline order: more than one after a split. */
@@ -1219,7 +1219,7 @@ describe("a held line in a preview, a render and an export", () => {
   /** The Outline's mark beside a held line, as the Studio renders it for the stored production. */
   async function markOf(lineId: string) {
     const html = await outlineHtml();
-    return new RegExp(`<p id="outline-held-${lineId}"[^>]*>([\\s\\S]*?)</p>`).exec(html)?.[1].replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'") ?? null;
+    return new RegExp(`<p id="outline-held-[^":]*:${lineId}"[^>]*>([\\s\\S]*?)</p>`).exec(html)?.[1].replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'") ?? null;
   }
 
   it("shows a line the person rewrote in the Outline, never the words the scene's caption still holds, though no pass ran since its claim was corrected", { timeout: 90_000 }, async () => {

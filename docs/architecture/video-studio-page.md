@@ -109,6 +109,7 @@ These marks come from the latest pass's report, unlike the held marks, because t
 Each such finding records what the line said when it was reviewed, its text and claim links (`lineContents`).
 Once the line differs from that, edited by the person in a stopped, failed or budget-stopped run as in any other, or gone, its mark says the finding is from before the line changed, in the neutral tone, and that the next pass reviews the line as it is now and leaves out a line the person rewrote; it no longer says that rewriting the line settles it.
 A report from before #356 recorded no line's words, so its marks read as current.
+A line shown in several scenes has its marks in each scene's row, and each row's field is described by that row's marks: a mark's id names its scene and its line.
 `tests/studio-outline.test.ts` covers the marks, the fields they describe, their tokens, the automatic production panel handing its editorial findings to the Outline, and the held mark's wording for a scene whose captions are automatic, edited by hand, written by a person or an agent, mixed, absent, or not captions at all.
 The mark says what rewriting the line does to the scene's caption, by the compiler's own rule (`sceneCaptionSource` in `src/lib/video/production/caption-source.ts`, [video-autopilot.md](video-autopilot.md#script)), in words and not by colour.
 When automatic production made every captions clip of the scene, the caption follows the script, and it stays automatic through a trim, a nudge, a split or a re-timing, which write no words.

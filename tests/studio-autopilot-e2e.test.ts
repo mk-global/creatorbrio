@@ -301,7 +301,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
   it("marks the lines held from narration in the Outline after a claim is corrected while the run is stopped, though no pass reported them (#356)", { timeout: 120_000 }, async () => {
     expect(id).not.toBe("");
     type Line = { id: string; claimIds: string[] };
-    type Doc = { revision: number; heldLineIds: string[]; production: { research: { claims: { id: string; text: string; verification?: unknown }[] }; script: { sections: { lines: Line[] }[] }; storyboard: { scenes: { scriptLineIds: string[] }[] } } };
+    type Doc = { revision: number; heldLineIds: string[]; production: { research: { claims: { id: string; text: string; verification?: unknown }[] }; script: { sections: { lines: Line[] }[] }; storyboard: { scenes: { id: string; scriptLineIds: string[] }[] } } };
     const production = () => api<Doc>(`/api/video/productions/${id}`);
     await api(`/api/video/productions/${id}/autopilot/stop`, {});
     await until("the stopped run", async () => {
@@ -324,6 +324,8 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
       const i = scenes.findIndex((s) => s.scriptLineIds.includes(lineId));
       return `Scene ${i + 1} line ${scenes[i].scriptLineIds.filter((l) => byLine.has(l)).indexOf(lineId) + 1}`;
     };
+    // A mark's id names its scene and its line, so a line shown in several scenes has a mark in each.
+    const markId = (lineId: string) => `outline-held-${after.production.storyboard.scenes.find((s) => s.scriptLineIds.includes(lineId))!.id}:${lineId}`;
     // The run stays stopped, and its latest pass reported nothing about these lines.
     const stopped = await run();
     expect(stopped.state).toBe("stopped");
@@ -334,10 +336,10 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     await page.waitForFunction(() => document.body.innerText.includes("Stopped"), { timeout: 30_000 });
     for (const lineId of held) {
       const describedBy = await (await byName(label(lineId))).evaluate((el) => el.getAttribute("aria-describedby") ?? "");
-      expect(describedBy.split(" "), label(lineId)).toContain(`outline-held-${lineId}`);
-      expect(await page.$eval(`#outline-held-${lineId}`, (el) => el.textContent)).toContain("Held from narration.");
+      expect(describedBy.split(" "), label(lineId)).toContain(markId(lineId));
+      expect(await page.$eval(`[id="${markId(lineId)}"]`, (el) => el.textContent)).toContain("Held from narration.");
     }
-    expect((await page.$$eval('[id^="outline-held-"]', (els) => els.map((el) => el.id.slice("outline-held-".length)))).sort()).toEqual([...held].sort());
+    expect((await page.$$eval('[id^="outline-held-"]', (els) => els.map((el) => el.id))).sort()).toEqual(held.map(markId).sort());
     // The production's view names exactly those lines, as the compiler holds them.
     expect(after.heldLineIds).toEqual(held);
   });

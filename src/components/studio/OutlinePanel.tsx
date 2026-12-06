@@ -92,6 +92,9 @@ function EditorialMarks({ id, marks }: { id: string; marks: readonly EditorialLi
   );
 }
 
+/** A mark's id, by its scene and its line: ids hold no `:`, so no two pairs give one id. */
+const markId = (kind: "held" | "editorial", scene: Scene, lineId: string) => `outline-${kind}-${scene.id}:${lineId}`;
+
 function sceneLines(production: Production, scene: Scene) {
   const lines = new Map((production.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
   return scene.scriptLineIds.flatMap((id) => lines.get(id) ?? []);
@@ -179,9 +182,10 @@ export function OutlinePanel({ editorial = new Map() }: { editorial?: ReadonlyMa
               />
               {lines.map((line, k) => {
                 const isHeld = held.has(line.id);
-                const heldId = `outline-held-${line.id}`;
+                // A line may be shown in several scenes: each row's marks are its own, so its field is described by them and every id is used once.
+                const heldId = markId("held", scene, line.id);
                 const marks = editorial.get(line.id) ?? [];
-                const editorialId = `outline-editorial-${line.id}`;
+                const editorialId = markId("editorial", scene, line.id);
                 const describedBy = [cites && line.claimIds.length > 0 ? NOTE_ID : null, isHeld ? heldId : null, marks.length > 0 ? editorialId : null].filter(Boolean).join(" ");
                 return (
                   <div key={`line-${line.id}`} className="contents">
