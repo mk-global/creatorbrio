@@ -515,7 +515,6 @@ describe("the ElevenLabs engine", () => {
   });
 
   it("keeps a take paid for: a stop while its audio downloads waits for it, and sends nothing more (#348)", async () => {
-    // Before #348 the stop ended the download and the paid take was lost; a 200 means it was made and charged, so it is read to the end.
     const sent = "Lovell flew Apollo 13.";
     const controller = new AbortController();
     const api = await localApi((req, res) => {
@@ -567,7 +566,6 @@ describe("the ElevenLabs engine", () => {
   });
 
   it("never sends again a narration answered by a 5xx without ElevenLabs' own error, whatever its body does (#348)", async () => {
-    // Before the fix a 502 whose body broke, or an edge's error page, was sent three times as charging nothing.
     const plan = json(200, { tier: "pro", status: "active" });
     const body = (signal?: AbortSignal) => new ReadableStream<Uint8Array>({ start(c) { c.enqueue(new TextEncoder().encode("<html>")); if (signal) signal.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError"))); else c.error(new TypeError("terminated")); } });
     const page = (status: number) => () => new Response("<html>cloud error</html>", { status, headers: { "content-type": "text/html" } });
@@ -641,7 +639,6 @@ describe("the ElevenLabs engine", () => {
   });
 
   it("never retries a narration that timed out with no answer: it may have been made and charged (#348)", async () => {
-    // Before #348 a timeout with no answer was retried up to three times, each possibly charged; now it is sent once and kept as possibly charged.
     const silent = await localApi((req, res) => {
       if (req.url === "/v1/user/subscription") return void res.writeHead(200, { "content-type": "application/json" }).end(PLAN);
     });

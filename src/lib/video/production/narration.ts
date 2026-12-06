@@ -138,12 +138,10 @@ export function spokenWords(text: string): string[] {
 }
 
 /**
- * Whether a take says only what its scene's lines that may be narrated say
- * now (`lines`, the scene's shown lines in order): its words are whole lines
- * of them, in the scene's order, each as it reads now. A line the take does
- * not say (one released or added since it was made) is passed over; a word of
- * a line held, deleted or rewritten since makes it false, and so does a take
- * with no words. This is what decides whether a take is heard.
+ * Whether a take is heard: its words are whole lines of `lines` (the scene's
+ * lines that may be narrated now), in order. A line it does not say is passed
+ * over; a word of a line held, deleted or rewritten since, or no words, makes
+ * it false.
  */
 export function takeSaysOnly(take: readonly TakeWord[], lines: readonly string[]): boolean {
   const said = take.map((w) => w.text.normalize("NFC"));
@@ -159,17 +157,12 @@ export function takeSaysOnly(take: readonly TakeWord[], lines: readonly string[]
 const SENTENCE_END = /[.!?…]["'”’)\]]*$/u;
 
 /**
- * Caption cues from words said at timeline frames, inside the window from
- * `start` to `end`, with cue frames relative to the window: phrases of at most
- * PHRASE_CHARS characters that never cross a sentence, each shown from the
- * frame its first word is said (at least a frame after the one before) until
- * the next starts, the first from the window's start and the last to its end.
- * Words said outside the window are not in it. Every word is shown whole and
- * as the take says it, so null when that cannot be done within the captions
- * capability's limits (a word longer than a cue, more phrases than frames or
- * cues, too many words), and the caller shows nothing rather than cut a word.
- * Realization and the compiler both make a narrated scene's cues here, so a
- * scene as realization left it compiles exactly as stored.
+ * Caption cues, relative to the window `start` to `end`, from the words said
+ * inside it: phrases of at most PHRASE_CHARS characters that never cross a
+ * sentence, each from the frame its first word is said, the first from the
+ * window's start and the last to its end. Null when every word cannot be
+ * shown whole within the captions limits. Realization and the compiler both
+ * use it, so a scene as realization left it compiles exactly as stored.
  */
 export function wordCues(words: readonly TimedWord[], start: number, end: number): Array<{ start: number; end: number; text: string }> | null {
   const length = end - start;

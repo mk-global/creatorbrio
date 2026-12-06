@@ -5,12 +5,8 @@
  *
  *   data/video/<productionId>/transcripts/<mediaId>.json
  *
- * The same audio always has the same words, so an undo that brings a take
- * back brings back exactly its timings, and a file is written once and never
- * changed. Only the production-service writes them; the compiler's callers
- * read them (`takeWordsOf`), so the compiler knows what each take says. The
- * production store's collection does not touch this folder, and nothing here
- * is served over HTTP.
+ * Written once by the production-service and never changed, read for the
+ * compiler (`takeWordsOf`), never collected and never served over HTTP.
  */
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -85,12 +81,7 @@ export function wordsOf(transcript: Transcript): TakeWord[] {
   return transcript.words.map((w) => ({ text: w.text, startUs: w.startUs, endUs: w.endUs }));
 }
 
-/**
- * The words of every take the production's audio clips use, by media id: what
- * the compiler is given to decide what each take says (#348). A clip whose
- * media has no transcript here is simply absent, and the compiler treats a
- * narration take it has no words for as one it cannot vouch for.
- */
+/** The words of every take the production's audio clips use, by media id, for the compiler (#348); a take with no transcript is absent. */
 export async function takeWordsOf(storeRoot: string, production: Production): Promise<TakeWords> {
   const ids = new Set<string>();
   for (const track of production.timeline.tracks) if (track.kind === "audio") for (const clip of track.clips) ids.add(clip.source.mediaId);

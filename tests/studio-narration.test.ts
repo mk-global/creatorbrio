@@ -1,11 +1,7 @@
 /**
- * Narration in the Studio (#348): the automatic run's narration budget, whose
- * summary says how many characters narration has used of the cap, or that no
- * cap is set, and whose form sets a cap within the rule the server enforces,
- * refusing anything else before it is sent; and the preview's note on a
- * narration take it does not play. Rendered and driven without a browser:
- * React's state is stood in for, as in tests/studio-picker-render.test.ts, so
- * the form's own handlers can be called one render after another.
+ * Narration in the Studio (#348): the narration budget's summary and form,
+ * and the preview's note on a take it does not play. Rendered without a
+ * browser, React's state stood in for as in tests/studio-picker-render.test.ts.
  */
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";

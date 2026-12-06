@@ -1,10 +1,7 @@
 /**
- * How long a narrated video runs (#348, under #274). A narrated scene lasts
- * as long as its take and a short silence, which is measured speech, not the
- * script's estimate at 150 words a minute, so a video the script check let
- * through can run past what its format exports. Nothing is placed that
- * cannot export: the pass checks the narrated length before placing takes,
- * and stops buying them once the video certainly cannot fit.
+ * How long a narrated video runs (#348, under #274): a narrated scene lasts as
+ * long as its take and a short silence, so a video whose estimate fit can run
+ * past its format, and the pass checks before placing takes.
  */
 import type { Production, Scene } from "@/types/production";
 import { framesFor, ownedClips, sceneMs } from "./materialize";
@@ -37,11 +34,9 @@ export function narratedFrames(doc: Production, takes: ReadonlyMap<string, Scene
 const seconds = (ms: number) => String(Math.round(ms / 100) / 10);
 
 /**
- * The finding about the narrated length, or null when there is nothing to
- * say: material when the video would run past `format.maxDurationMs`, naming
- * how far over it is and its longest narrated scenes; information when it
- * fits but runs outside the brief's target. `exact` is false while some
- * scenes have no take yet, when the length is the least it can be.
+ * The finding about the narrated length, or null: material past
+ * `format.maxDurationMs`, information outside the brief's target. `exact` is
+ * false while some scenes have no take yet.
  */
 export function lengthFinding(doc: Production, takes: ReadonlyMap<string, SceneNarration>, pending: ReadonlySet<string>): Finding | null {
   const ms = (narratedFrames(doc, takes, pending) * 1000) / doc.format.fps;

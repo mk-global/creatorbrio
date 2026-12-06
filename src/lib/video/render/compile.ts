@@ -46,27 +46,11 @@
  *   a held line it shows what the lines that may be narrated say if it is the
  *   scene's only captions clip, and nothing if there are several. Picture,
  *   sidecars and overlay alike. The production is not changed.
- * - Narration (#348): an audio clip whose media the registry records as made
- *   by automatic production's narration (`creatorbrio.narration`) is a take.
- *   It is heard only when it is in a scene and `takeSaysOnly` holds: every
- *   word it says (from `options.narration`, the transcripts kept beside the
- *   production) is a word of the scene's lines that may be narrated now,
- *   whole lines in order. Otherwise it is left out of the mix, so a held,
- *   deleted or rewritten line is never heard, in any run state; a take the
- *   compiler has no words for is left out too; each take left out is named,
- *   with why, in the result's `notices` (`narration_not_heard`), which never
- *   stop an export. In a scene with a take heard, an automatic captions clip
- *   shows what the scene's heard takes play (each word whose start lies in
- *   its clip's source range) instead of the script rule above (`keepsCues`):
- *   as stored when its words are a run of those words and either its cues
- *   are not what realization writes for its window (a person re-timed,
- *   trimmed or split it) or no take clip was changed by anyone but automatic
- *   production (the caption clip alone was moved, and its words move with
- *   it); otherwise made again by `wordCues` from the words said inside its
- *   window, at the frames they are said now, so it follows a take the person
- *   moved or trimmed. A word said outside every automatic clip's window is
- *   shown by none, and a clip whose words cannot all be shown within the
- *   captions limits shows nothing. Other captions clips keep the rule above.
+ * - Narration (#348): a `creatorbrio.narration` take is heard only in a
+ *   scene whose lines that may be narrated now it says whole and in order
+ *   (`takeSaysOnly`); any other is left out of the mix and named in the
+ *   result's `notices`. In a scene with a take heard, an automatic captions
+ *   clip shows what the takes play instead of the script rule (`keepsCues`).
  * - Features with no export semantics yet are refused with
  *   `unsupported_feature` naming the clip, never ignored: `transitionIn`,
  *   clips on an `overlay` video track, non-empty `framing`, `speed` other
@@ -319,7 +303,6 @@ class Compilation {
       // A narrated scene's automatic captions are what its takes say (#348).
       if (!definition.captionCues || !definition.retime) return;
       if (!this.keepsCues(clip, definition.captionCues(value), said)) {
-        // Made again from the takes where they are now: the words said inside the clip's window, at the frames they are said.
         const timed = wordCues(said.words, clip.start, clip.start + clip.duration);
         if (timed === null || timed.length === 0) return;
         const again = { ...clip.capability, params: definition.retime(value, timed) };
@@ -375,10 +358,10 @@ class Compilation {
   /**
    * Whether a narrated scene's automatic caption is compiled as stored (#348):
    * its words are a run of what the takes say, and either its cues are not
-   * those realization writes for its window (a person re-timed, trimmed or
-   * split it) or no take clip was changed by anyone but automatic production,
-   * so the caption clip alone was moved and its words move with it. Otherwise
-   * it follows the takes as they are placed now.
+   * what realization writes for its window (a person re-timed, trimmed or
+   * split it) or no take clip was changed by anyone but automatic production
+   * (the caption clip alone moved). Otherwise it is made again from the takes
+   * where they are now, showing only the words said inside its window.
    */
   private keepsCues(clip: GraphicsClip, cues: ReadonlyArray<{ startFrame: number; endFrame: number; text: string }>, said: SceneSpeech): boolean {
     const stored = cues.flatMap((c) => c.text.normalize("NFC").split(/\s+/).filter(Boolean)).join(" ");

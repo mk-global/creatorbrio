@@ -51,12 +51,7 @@ const MAX_RETRIES = 3;
 
 /** States in which a forward edit schedules a pass. */
 const LISTENING = new Set<RunRecord["state"]>(["idle", "waiting", "paused_for_history", "running"]);
-/**
- * What may run a pass on a run that is not listening (failed or out of
- * budget): only the person's Start and Resume. A pass an edit, a cap change or
- * a follow-up asked for never does (#348), so a take whose outcome is unknown
- * is never sent again unasked.
- */
+/** Only the person's Start and Resume run a pass on a run that is not listening, so a take whose outcome is unknown is never sent again unasked (#348). */
 const REVIVES = new Set(["start", "resume"]);
 
 export interface BrandFacts {
@@ -123,7 +118,7 @@ interface Entry {
   abort: AbortController | null;
   /** What asked for the pending timer; the pass is labelled with it. */
   trigger: string;
-  /** What asked for the pass that follows the running one; Resume outranks the rest, which outrank an edit. */
+  /** What asked for the pass that follows the running one; anything but an edit outranks an edit. */
   followUp: string | null;
   /** Stops in progress: until each has written `stopped`, nothing schedules a pass. */
   stopping: number;
@@ -403,7 +398,6 @@ export class AutopilotController {
     e.deadline ??= now + (this.#tuning.maxWaitMs ?? NOTIFY_MAX_WAIT_MS);
     const plan = planTimer(e.timer && e.fireAt !== null ? { fireAt: e.fireAt, urgent: e.urgent } : null, now, delayMs, e.deadline);
     if (plan === "keep") {
-      // A Resume relabels the pass already due, so that pass may run the run again.
       if (REVIVES.has(trigger)) e.trigger = trigger;
       return;
     }
@@ -450,7 +444,7 @@ export class AutopilotController {
       for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
         const onDisk = await ledger.readRun();
         if (!onDisk || signal.aborted) return;
-        // Stop is checked inside the record's own update, so a Stop written in between is never overwritten; a failed or budget-stopped run waits for Resume.
+        // Stop is checked inside the record's own update, so a Stop written in between is never overwritten.
         const run = await ledger.updateRun((r) => (r!.state === "stopped" || (!REVIVES.has(trigger) && !LISTENING.has(r!.state)) ? r! : { ...r!, state: "running", reason: null }));
         if (run.state !== "running") return;
         const routes = await this.routes();

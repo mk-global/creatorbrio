@@ -82,12 +82,7 @@ export function backgroundMediaId(doc: Production): string | null {
 
 export const framesFor = (doc: Production, ms: number) => Math.max(1, Math.round((ms * doc.format.fps) / 1000));
 
-/**
- * The length a scene is realized at, in milliseconds: a narrated scene's
- * take and a short silence after it (#348), else its planned length. The
- * plan's own target is left as it is, so a scene's title and plan stay the
- * person's or the script's; the realized clips carry the narrated length.
- */
+/** The length a scene is realized at, in milliseconds: a narrated scene's take and a short silence (#348), else its planned length, which is left as it is. */
 export function sceneMs(scene: Scene, narration: SceneNarration | null): number {
   return narration ? Math.ceil(narration.durationUs / 1000) + NARRATION_TAIL_MS : scene.durationTargetMs.max;
 }

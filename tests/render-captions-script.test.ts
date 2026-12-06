@@ -314,10 +314,7 @@ describe("where a scene's caption comes from", () => {
   });
 });
 
-// A narrated scene (#348): its automatic captions are what its take says. Kept
-// as stored while they hold a run of the words played and a person re-timed,
-// trimmed or split them, or only the caption clip moved; made again from the
-// take where it is now otherwise, showing the words said inside the clip.
+// A narrated scene (#348): its automatic captions are what its take says (`keepsCues`).
 describe("an automatic caption in a narrated scene", () => {
   const TAKE = "take-1".padEnd(64, "0");
   const words = (text: string) => text.split(" ").map((w, i) => ({ text: w, startUs: i * 300_000, endUs: i * 300_000 + 250_000 }));
@@ -373,7 +370,6 @@ describe("an automatic caption in a narrated scene", () => {
   });
 
   it("follows the take a person moved: each phrase from the frame it is said now", () => {
-    // Before the fix the captions stayed where the take had been.
     const at0 = realized(TWO);
     expect(at0.map((c) => c.start)).toEqual([0, 27]);
     expect(cuesAt(two(at0, 6))).toEqual([{ start: 0, end: 33, text: "First thing here." }, { start: 33, end: FRAMES, text: "Then the second thing comes." }]);
@@ -388,7 +384,6 @@ describe("an automatic caption in a narrated scene", () => {
   });
 
   it("shows only the words said inside a trimmed automatic clip, and none of a person's half of a split", () => {
-    // Before the fix every word went to the nearest automatic clip, crammed at its edge.
     const trimmed = two([{ start: 0, end: 27, text: "First thing here." }], 0, "system");
     clipOf(trimmed.p).duration = 27;
     expect(cuesAt(trimmed).map((c) => c.text)).toEqual(["First thing here."]);

@@ -2,20 +2,7 @@
  * Narration in automatic production (#348, under #274): what a scene says,
  * the direction it is narrated with, what its take depends on, the voice
  * fixed into the production before its first take, the take's audio file and
- * its transcript.
- *
- * In automatic production a scene is a script section (one scene per
- * section), so a scene's take is its section's narration. A scene says its
- * lines that may be narrated now (`sceneLines`), in order and in Unicode NFC;
- * a held line is neither spoken nor captioned. What a narrated scene captions
- * is always exactly what its take says (`wordCues` in the production module).
- *
- * A take depends on the scene's text, the voice (engine and adapter version,
- * model, voice id), the delivery and only the pronunciations of words the
- * text contains, so a pronunciation fix re-narrates only the scenes that say
- * the word. The neighbouring scenes' text is sent for continuity and
- * recorded with the take, but never fingerprinted: a change to one scene
- * never makes its neighbours' takes stale.
+ * its transcript. See docs/architecture/video-autopilot.md#narration.
  */
 import { randomUUID } from "node:crypto";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
@@ -71,14 +58,11 @@ function safePronunciations(entries: Readonly<Record<string, string>> | undefine
 }
 
 /**
- * The delivery a scene is narrated with: the voice's default, with the
- * scene's own rate, energy and pitch over it; the pronunciations of the
- * voice, the scene and its spoken lines (a line's over the scene's over the
- * voice's) that the text uses; and each spoken line's pauses and emphasis
- * moved from the line's word positions to the take's, dropping any past the
- * line's end. A line's rate, energy and pitch cannot apply inside one take of
- * the whole scene, and a scene's own pauses and emphasis name words of no
- * single line, so neither is sent.
+ * The delivery a scene is narrated with: the voice's default under the
+ * scene's own, the pronunciations the text uses (a line's over the scene's
+ * over the voice's), and each spoken line's pauses and emphasis moved to the
+ * take's word positions. A line's rate, energy and pitch and a scene's own
+ * pauses and emphasis cannot apply to one take of the scene, so are not sent.
  */
 export function sectionDirection(voice: VoiceSettings, doc: Production, scene: Scene, ok: ReadonlySet<string>): NarrationDirection {
   const own = scene.audio.voiceDirection;
@@ -131,14 +115,9 @@ export function expectedCharacters(text: string, direction: NarrationDirection):
 
 /**
  * The voice to fix into a production before its first take (#348), or null
- * when its voice is already complete. The production's own voice, else its
- * brand's default, named with the engine (`engine`, the installation's when
- * the voice names none) and the model (the engine's default when it names
- * none), so neither a later brand change nor a release that changes an
- * engine's default model changes a production already narrated. A
- * pronunciation entry the entry rule refuses (one stored before it existed)
- * is dropped, since the engine never accepts it and it could never match a
- * word; the caller reports how many.
+ * when it is already complete: its own voice, else its brand's default, with
+ * the engine and model named, so no later default changes it. Pronunciation
+ * entries the entry rule refuses are dropped; the caller reports how many.
  */
 export function voiceToFix(doc: Production, brand: BrandNarration | undefined, engine: NarrationEngineName): { voice: VoiceSettings; dropped: number } | null {
   const current = doc.voice ?? voiceSnapshot(brand);
@@ -156,12 +135,7 @@ export function voiceToFix(doc: Production, brand: BrandNarration | undefined, e
   };
 }
 
-/**
- * Where a production's take for a narrate fingerprint is written in the
- * registry's generated folder. The production is named, because the same
- * scene text and voice in two productions has the same fingerprint, and one
- * production's take must never replace another's kept take.
- */
+/** Where a production's take for a narrate fingerprint is written; the production is named because two can share a fingerprint. */
 export function narrationFile(generatedDir: string, productionId: string, fingerprint: string): string {
   return path.join(/*turbopackIgnore: true*/ generatedDir, `narration-${productionId}-${fingerprint.slice(0, 24)}.wav`);
 }
@@ -181,11 +155,7 @@ export async function writeNarration(generatedDir: string, productionId: string,
   return file;
 }
 
-/**
- * A take's media label: the words it says, within the label limit, so a
- * person can tell the takes apart. Never the scene's title or number, which a
- * retitle or a reorder would leave out of date; a take's words never change.
- */
+/** A take's media label: the words it says, which never change, unlike a scene's title or number. */
 export function narrationLabel(text: string): string {
   const label = `Narration: ${text}`;
   return [...label].length > LIMITS.text.label ? `${[...label].slice(0, LIMITS.text.label - 1).join("")}…` : label;

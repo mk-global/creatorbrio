@@ -4,12 +4,8 @@
  * the words its scene says. A check this environment cannot run (no
  * whisper-cli, no model, no FFmpeg to resample the take) is reported as not
  * run, never as passed.
- *
- * The comparison is word edit distance over the scene's words, after both
- * sides are reduced to lowercase letters and digits. Speech recognition hears
- * numerals, hyphenation and respelled names differently from how they are
- * written, so a take is reported only when more than MAX_WORD_DIFFERENCE of
- * its words differ; the measured share is kept as the step's evidence.
+ * A take is reported only when more than MAX_WORD_DIFFERENCE of its words
+ * differ, since recognition hears numerals and names differently.
  */
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";

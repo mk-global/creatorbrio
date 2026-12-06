@@ -755,7 +755,6 @@ describe("the narration budget through the controller (#348)", () => {
     expect(status.run.state).toBe("idle");
   });
 
-  // Before the fix, the pass that followed turned the failed run back into a running one and sent the take again, unasked.
   for (const trigger of ["cap", "edit"] as const) {
     it(`never sends a take whose outcome is unknown again on the pass a ${trigger} asked for, only on Resume`, { timeout: 120_000 }, async () => {
       let reached!: () => void;

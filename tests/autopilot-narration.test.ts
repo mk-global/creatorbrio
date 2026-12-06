@@ -2,16 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-// Narration in automatic production (#348, under #274): each scene that says
-// something is narrated once per content by the stand-in engine, placed on the
-// narration track with the scene as long as its take, and captioned from its
-// word timings, by the compiler as by realization; a claim correction, a
-// pronunciation fix and a voice change re-narrate only what depends on them;
-// the narration cap stops the run before a scene that would pass it; a take
-// paid for is never paid for again. The models are the stand-in CLI and the
-// engine is the stand-in engine: no network. ffprobe is stood in for on the
-// generated PNG stills and WAV takes where FFmpeg is missing (CI, #142), and
-// pinned against it where it is not.
+// Narration in automatic production (#348, under #274), with the stand-in CLI
+// and the stand-in engine: no network. ffprobe is stood in for on the PNG
+// stills and WAV takes where FFmpeg is missing (CI, #142).
 const cli = vi.hoisted(() => ({ path: "" }));
 vi.mock("@/lib/claude-path", () => ({ isClaudeAvailable: () => true, getClaudePath: () => cli.path }));
 vi.mock("@/lib/video/media/facts", async (importOriginal) => {
@@ -628,7 +621,6 @@ describe("a narrated run", () => {
   });
 
   it("never buys a take the engine charged for and could not deliver again until what it depends on changes (#348)", { timeout: 60_000 }, async () => {
-    // Before #348 every Resume bought the failing take again, and paid again.
     await ws.create();
     engine = new (class extends StandInNarrationEngine {
       override async narrate(request: NarrationRequest): Promise<NarrationTake> {
@@ -660,7 +652,6 @@ describe("a narrated run", () => {
   });
 
   it("keeps the record of a take charged and not delivered when the person stops the run during its download, and says it was charged", { timeout: 60_000 }, async () => {
-    // Before the fix the stop came first: no record of the charge, and a reason that did not mention it.
     await ws.create();
     const stop = new AbortController();
     engine = new (class extends StandInNarrationEngine {
@@ -783,7 +774,6 @@ describe("narration within the format, the money and the person's edits (#348)",
   });
 
   it("times a narrated caption from where its take is said after the person moves the take", { timeout: 60_000 }, async () => {
-    // Before the fix the captions stayed where the take had been.
     await ws.create();
     await pass();
     const d = await doc();

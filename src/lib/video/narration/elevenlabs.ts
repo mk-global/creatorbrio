@@ -17,12 +17,7 @@ import { readWav } from "./wav";
 import { normalizedText, spokenContext, spokenText, wordTimings } from "./words";
 
 export const ELEVENLABS_KEY_ENV = "ELEVENLABS_API_KEY";
-/**
- * The adapter's version (#348), part of every narration fingerprint: raised
- * whenever the same request would be sent differently (the body, its fixed
- * settings, the seed, the output format) or its answer read differently, so
- * takes made by an earlier adapter are narrated again.
- */
+/** The adapter's version (#348), in every narration fingerprint: raised whenever the same request would be sent or read differently. */
 export const ELEVENLABS_ADAPTER_VERSION = "1";
 const API = "https://api.elevenlabs.io";
 /** The API's default, documented as the most stable on long-form generation. */
@@ -82,20 +77,14 @@ export interface ElevenLabsDeps {
 /** A stop; `possiblyCharged` when it came while a narration request was out with no answer yet. */
 const stopped = (possiblyCharged = false) => new NarrationError("cancelled", "cancelled", "the narration was stopped", 0, { possiblyCharged });
 
-/** A narration request that may have reached ElevenLabs and has no answer of its own (a timeout, a lost connection, a gateway's or an edge's error): whether it was made and charged is unknown (#348). */
+/** A narration that may have reached ElevenLabs with no answer of its own: whether it was charged is unknown (#348). */
 const noAnswer = (requestId: string | null) =>
   new NarrationError("transient", "no_answer", "ElevenLabs gave no answer of its own to this narration, so CreatorBrio cannot tell whether it was made and charged; it is not asked for again automatically", 0, { possiblyCharged: true, requestId });
 
 /** A gateway's answer: the provider behind it may still have made the narration. */
 const GATEWAY_STATUSES: ReadonlySet<number> = new Set([502, 504]);
 
-/**
- * Whether a billed request's error answer may stand for a narration made and
- * charged (#348): a gateway's 502 or 504, or any 5xx whose body is not
- * ElevenLabs' own `{"detail":{...}}` error (an edge's page, or a body that
- * could not be read). Only ElevenLabs' own 5xx is taken to have charged
- * nothing, an assumption #274's real run is to confirm.
- */
+/** Whether a billed request's error answer may have been charged (#348): a 502 or 504, or a 5xx without ElevenLabs' own `{"detail":{...}}` body, which alone is assumed to charge nothing (#274 is to confirm). */
 function unknownOutcome(status: number, body: string | null): boolean {
   if (status < 500) return false;
   const detail = body === null ? null : (parseJson(body) as { detail?: unknown } | null)?.detail;
@@ -298,22 +287,15 @@ export class ElevenLabsEngine implements NarrationEngine {
    * failure is transient and, for a billed request (a narration), only while
    * it is known that nothing was made (#348):
    *
-   * - An error answer (a status other than 2xx) says the provider made
-   *   nothing, so it charged nothing; 429 and 5xx are retried. For a billed
-   *   request a 502 or 504 (a gateway's), or a 5xx without ElevenLabs' own
-   *   error body, whatever becomes of that body, is an unknown outcome
-   *   (`unknownOutcome`), and so is a stop while its body is read.
-   * - No answer at all: a connection that could not be made (refused, no
-   *   such host, no route, a connect timeout) sent nothing and is retried.
-   *   Anything else (a timeout or a stop while the request was out, a
-   *   connection lost) may have reached the provider: a billed request is
-   *   then never sent again, and its failure is `possiblyCharged`, so the
-   *   caller keeps what it reserved. A plan read is not billed and is retried.
-   * - A success answer to a billed request was made and charged: a stop no
-   *   longer ends its download, which the timeout alone bounds, so the take
-   *   paid for is kept; a body that then breaks, stalls, is too large or
-   *   cannot be used is never asked for again. `billed.answered` hears of the
-   *   answer at once, before its body is read, so what was charged is known.
+   * - An error answer made nothing and is retried on 429 and 5xx, except
+   *   that for a billed request one `unknownOutcome` names (and a stop while
+   *   its body is read) is possibly charged and never sent again.
+   * - No answer: a connection never made sent nothing and is retried; any
+   *   other (a timeout, a stop while the request was out, a lost connection)
+   *   is, for a billed request, possibly charged and never sent again.
+   * - A success answer to a billed request was charged: a stop no longer ends
+   *   its download (the timeout alone does), and a body that then breaks is
+   *   never asked for again. `billed.answered` hears of the answer at once.
    *
    * Whatever is read is bounded in bytes: `maxBytes` for a success answer, a
    * small fixed limit for an error answer, which is classified by its status
@@ -380,13 +362,7 @@ export class ElevenLabsEngine implements NarrationEngine {
     throw failure!;
   }
 
-  /**
-   * The plan is read once per usage and remembered; a failed read is not, so
-   * a later call tries again. The read is shared by every caller waiting for
-   * it, so it runs under no caller's signal (bounded by the request timeout
-   * and the attempts): one caller's stop ends only that caller's wait, never
-   * the read another caller is waiting for (#348).
-   */
+  /** The plan, read once per usage under no caller's signal and shared, so one caller's stop ends only its own wait (#348); a failed read is forgotten. */
   async preflight(usage: UsageIntent, signal?: AbortSignal): Promise<{ plan: string | null }> {
     if (signal?.aborted) throw stopped();
     let read = this.plans.get(usage);
