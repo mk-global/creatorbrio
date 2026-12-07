@@ -31,7 +31,7 @@ import { remainingNarrationCharacters, remainingUsd, type KeptTake, type Ledger 
 import { expectedCharacters, narrateInputs, narrationFile, narrationLabel, narrationText, NARRATION_GENERATOR, sectionDirection, takeTranscript, textSent, voiceToFix, writeNarration, type SceneNarration } from "./narration";
 import { lengthFinding } from "./narration-length";
 import { MAX_WORD_DIFFERENCE, NARRATION_CHECK, wordDifference, type Transcriber } from "./narration-check";
-import { defaultEngine, LOCAL_ENGINE_ENV, requestChanges, voiceSnapshot, type NarrationInstallation } from "@/lib/video/narration/config";
+import { defaultEngine, LOCAL_ENGINE_ENV, NARRATION_ENGINE_CHARGES, requestChanges, voiceSnapshot, type NarrationInstallation } from "@/lib/video/narration/config";
 import { NarrationError, type NarrationEngine, type NarrationTake } from "@/lib/video/narration/types";
 import { wordsOf } from "@/lib/video/narration/transcripts";
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
@@ -1888,12 +1888,13 @@ export class Pass {
 
   /**
    * Calls the engine for one take, reserved first and settled to what it
-   * charged, or all it reserved when that is unknown. A failure is recorded,
-   * logged and never retried by the pass; one that charged is not bought
-   * again until its inputs change.
+   * charged, or all it reserved when that is unknown; an engine that charges
+   * nothing (the local engine) reserves nothing, so it is never possibly
+   * charged (#349). A failure is recorded, logged and never retried by the
+   * pass; one that charged is not bought again until its inputs change.
    */
   private async buyTake(engine: NarrationEngine, t: { scene: Scene; index: number; text: string; direction: NarrationDirection; voice: VoiceSettings; engineName: NarrationEngineName; expected: number; context: { previous: string | null; next: string | null }; at: number; fp: ReturnType<typeof fingerprint>; retried?: boolean }): Promise<KeptTake> {
-    this.reserveNarration(t.fp.fingerprint, t.expected);
+    this.reserveNarration(t.fp.fingerprint, NARRATION_ENGINE_CHARGES[t.engineName] ? t.expected : 0);
     await this.save();
     let take: NarrationTake;
     try {

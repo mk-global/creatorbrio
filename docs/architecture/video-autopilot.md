@@ -435,7 +435,7 @@ A scene is a script section, so its take is its section's narration; the engines
   A narrated length within the format but outside the brief's `targetDurationMs` is an information finding (`narration_off_target`).
 - **Metering.**
   Before each take, its expected characters (the text sent, respellings applied, in code points) are checked against what is left of the cap, and the run stops as `budget_exhausted` before a take that would pass it, naming the scene.
-  They are then reserved under the take's fingerprint (`budget.narrationReservations`) and settled exactly once, in the write that removes the reservation, to what the engine reports: `provenance.characters`, `charactersCharged` on a failure, or all that was reserved when it may have been charged without an answer (`possiblyCharged`), which the run's reason then says.
+  They are then reserved under the take's fingerprint (`budget.narrationReservations`), none for an engine that charges nothing (the local engine, `NARRATION_ENGINE_CHARGES`), and settled exactly once, in the write that removes the reservation, to what the engine reports: `provenance.characters`, `charactersCharged` on a failure, or all that was reserved when it may have been charged without an answer (`possiblyCharged`), which the run's reason then says.
   Possibly charged characters are kept apart from those charged, in `budget.narrationUncertainCharacters` (#366), as `uncertainUsd` is for model calls: both count against the cap, and the Studio shows them separately.
   Characters a run counted as possibly charged before #366 stay in `narrationCharacters`, so they are shown as charged: never less than may have been billed.
   Rolling back to code before #366 leaves `narrationUncertainCharacters` uncounted, so such a run has that many more characters left of its cap than it should; lower its narration cap by them before resuming it.
@@ -532,6 +532,7 @@ Files are written atomically; a succeeded step record is replaced only by newer 
   Change the claim's text or evidence through the Production API to verify it again; the Studio does not edit claims.
   A failed render costs no model spend and is tried again on every Resume.
 - **The server stopped during a take.** A take whose outcome is unknown keeps its reserved characters, settled at what was reserved as possibly charged with a `narration_outcome_unknown` finding.
+  A local take reserves none, so it is never counted as possibly charged and gets no such finding (#349).
   One paid for and kept but not settled or registered is settled from what was kept and registered on Resume without calling the engine again ([Narration](#narration)).
 - **A take failed after a charge.** The video is silent with a `narration_take_failed` finding until what the engine is sent changes, as the finding names, or the person presses "Try once more and resume" once for that request; the failure's code, class, characters and the provider's request id are in the take's step record (`autopilot/steps/`) and the `narration_failed` log event.
   A request tried once more that still did not deliver, or whose outcome is unknown, can only be narrated again by changing its lines, voice or delivery, as the finding names.

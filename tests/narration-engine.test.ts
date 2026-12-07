@@ -371,6 +371,9 @@ describe("the ElevenLabs engine", () => {
         expect(refused.message).toContain(`this production is ${usage}`);
         expect(refused.message).toContain("Upgrade your ElevenLabs plan");
         expect(refused.message).toContain("local narration engine");
+        // The local engine exists (#349), so it is advised as something to set up, never as one still to come.
+        expect(refused.message).toContain("with a speech server set up on this computer");
+        expect(refused.message).not.toContain("when it is available");
         // No route changes a production's usage intent, so the message must not tell a person to.
         expect(refused.message).not.toMatch(/mark the production|personal/i);
       }

@@ -357,10 +357,10 @@ export class ElevenLabsEngine implements NarrationEngine {
     // The terms (1(c)) allow a free plan only non-commercial use, and a paid plan's licence only holds while it is in good standing.
     if (usage !== "personal") {
       if (tier === "free" || FREE_STATUSES.has(status)) {
-        throw new NarrationError("user-correctable", "free_plan", `Your ElevenLabs plan (tier ${tier}, status ${status}) is a free plan, and its terms allow free plans only non-commercial use; this production is ${usage}. Upgrade your ElevenLabs plan, or use the local narration engine when it is available`);
+        throw new NarrationError("user-correctable", "free_plan", `Your ElevenLabs plan (tier ${tier}, status ${status}) is a free plan, and its terms allow free plans only non-commercial use; this production is ${usage}. Upgrade your ElevenLabs plan, or use the local narration engine with a speech server set up on this computer`);
       }
       if (!PAID_STATUSES.has(status)) {
-        throw new NarrationError("user-correctable", "subscription_not_active", `Your ElevenLabs subscription (tier ${tier}) is ${status}, and ElevenLabs may suspend it, so CreatorBrio does not narrate a ${usage} production under it. Settle the payment with ElevenLabs, or use the local narration engine when it is available`);
+        throw new NarrationError("user-correctable", "subscription_not_active", `Your ElevenLabs subscription (tier ${tier}) is ${status}, and ElevenLabs may suspend it, so CreatorBrio does not narrate a ${usage} production under it. Settle the payment with ElevenLabs, or use the local narration engine with a speech server set up on this computer`);
       }
     }
     return { plan: tier };

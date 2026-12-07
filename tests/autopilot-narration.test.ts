@@ -1482,6 +1482,35 @@ describe("narration with the local engine (#349)", () => {
       await new Promise((resolve) => server.close(resolve));
     }
   });
+
+  it("holds nothing of the cap for a local take and never counts one the server stopped during as possibly charged, since the engine charges nothing (#366)", { timeout: 60_000 }, async () => {
+    await ws.create();
+    // The speech server never answers the first take, and CreatorBrio stops with it out.
+    const held = new (class extends StandInNarrationEngine {
+      override async narrate(request: NarrationRequest): Promise<NarrationTake> {
+        this.requests.push(request);
+        return new Promise<NarrationTake>(() => undefined);
+      }
+    })();
+    engine = held;
+    const local = { brand: { engine: "local" as const, voiceId: "af_heart" }, narration: { installation: { elevenlabs: { configured: true }, local: { configured: true } } } };
+    void pass(local);
+    for (let i = 0; i < 1000 && held.requests.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(held.requests).toHaveLength(1);
+    const out = (await ledger().readRun())!.budget;
+    expect(Object.values(out.narrationReservations ?? {})).toEqual([0]);
+    expect(remainingNarrationCharacters(out)).toBe(100_000);
+    // Restarted, the person presses Resume: the take is narrated again, and nothing says it may have been charged.
+    engine = new StandInNarrationEngine({ plan: "creator" });
+    await ledger().updateRun((r) => ({ ...r!, state: "running" }));
+    const { run, report } = await pass(local);
+    expect(run.state).toBe("idle");
+    expect((await doc()).voice).toMatchObject({ engine: "local" });
+    expect(run.budget.narrationReservations).toBeUndefined();
+    expect(run.budget.narrationUncertainCharacters ?? 0).toBe(0);
+    expect(report.findings.map((f) => f.code)).not.toContain("narration_outcome_unknown");
+    expect(JSON.stringify(report.findings)).not.toMatch(/possibly charged|Try once more/i);
+  });
 });
 
 describe.skipIf(FFMPEG_MISSING)(`the WAV probe stand-in${FFMPEG_MISSING ? ` (skipped: ${FFMPEG_MISSING})` : ""}`, () => {

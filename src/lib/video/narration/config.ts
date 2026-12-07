@@ -30,6 +30,15 @@ export const NARRATION_ENGINE_VERSIONS: Readonly<Record<NarrationEngineName, str
 export const NARRATION_CAPABILITIES: Readonly<Record<NarrationEngineName, Readonly<NarrationCapabilities>>> = { elevenlabs: ELEVENLABS_CAPABILITIES, local: LOCAL_CAPABILITIES };
 
 /**
+ * Whether an engine's takes may be charged: ElevenLabs bills the characters
+ * sent; the local engine (#349) charges nothing. Automatic production reserves
+ * a take's expected characters against the cap only for an engine that may
+ * charge, so a take the server stopped during is never counted as possibly
+ * charged (#366) when nothing could have been.
+ */
+export const NARRATION_ENGINE_CHARGES: Readonly<Record<NarrationEngineName, boolean>> = { elevenlabs: true, local: false };
+
+/**
  * The delivery an engine actually sends for a direction (#348), which a take's
  * fingerprint names, so two directions that make the same request are the
  * same take and nothing is bought again for a change the engine never sends.

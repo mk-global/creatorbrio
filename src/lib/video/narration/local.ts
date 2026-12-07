@@ -28,6 +28,7 @@ import type { UsageIntent } from "@/types/production";
 import { alignedWordTimings, type HeardWord } from "./alignment";
 import { notAppliedBy, speedSent } from "./capabilities";
 import { neverConnected } from "./http";
+import { LOCAL_DEFAULT_MODEL } from "./models";
 import { NarrationError, type NarrationCapabilities, type NarrationEngine, type NarrationRequest, type NarrationTake } from "./types";
 import { canonicalWav, readWav } from "./wav";
 import type { WordTranscriber } from "./whisper";
@@ -37,8 +38,8 @@ import { normalizedText, spokenText } from "./words";
 export const LOCAL_ENGINE_ENV = "CREATORBRIO_LOCAL_NARRATION_URL";
 /** The adapter's version, in every narration fingerprint: raised whenever the same request would be sent or read differently. */
 export const LOCAL_ADAPTER_VERSION = "1";
-/** The model asked for when a voice names none: Kokoro-FastAPI's own name for its model. */
-export const LOCAL_DEFAULT_MODEL = "kokoro";
+/** The model asked for when a voice names none (in `models.ts`, which the Brands screen reads). */
+export { LOCAL_DEFAULT_MODEL };
 /** Speed as the OpenAI speech contract defines it, which Kokoro-FastAPI follows: 0.25 to 4. */
 export const LOCAL_SPEED = { min: 0.25, max: 4 } as const;
 /** The contract has a rate and nothing else of a direction; the timings come from aligning the text to the audio. */

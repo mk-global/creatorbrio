@@ -9,7 +9,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { BrandVoiceFields } from "@/components/brands/BrandVoiceFields";
-import { narrationFromForm, voiceFormOf, voiceProblems, type VoiceForm } from "@/lib/brand-voice";
+import { defaultModelOf, narrationFromForm, voiceFormOf, voiceProblems, type VoiceForm } from "@/lib/brand-voice";
+import { DEFAULT_NARRATION_MODELS } from "@/lib/video/narration/config";
 import type { BrandNarration } from "@/types/brand";
 
 const empty: VoiceForm = { engine: "elevenlabs", voiceId: "", model: "", rate: "", energy: "" };
@@ -73,18 +74,38 @@ describe("the narration voice fields", () => {
     expect(html).toContain('placeholder="eleven_multilingual_v2"');
     expect(html).toContain("Empty uses eleven_multilingual_v2.");
     expect(html).toContain("The ID ElevenLabs shows for a voice in your voice library.");
-    expect(html).toContain("Local engine (not available yet)");
+    expect(html).toContain("Local engine (needs setup)");
     expect(html).not.toContain("elevenlabs.io");
+    // What the local engine needs is said only once it is chosen.
+    expect(html).not.toContain("voice-engine-hint");
   });
 
-  it("shows the local engine but never lets it be chosen, so no brand is saved with a voice no run can use", () => {
+  // Changed with #349: until the local engine shipped, #366 showed it but never let it be chosen; now it exists, so it can be.
+  it("lets the local engine be chosen, says what it needs on this computer, and names its default model (#349)", () => {
     const options = (form: VoiceForm) => {
       const select = find(render(form), (p) => p.id === "voice-engine")!;
       return (select.props.children as ReactElement<{ value: string; disabled?: boolean }>[]).map((o) => [o.props.value, !!o.props.disabled]);
     };
-    expect(options(empty)).toEqual([["elevenlabs", false], ["local", true]]);
-    // A brand stored with it (through the API) still shows it, and can be moved to ElevenLabs.
-    expect(options({ ...empty, engine: "local" })).toEqual([["elevenlabs", false], ["local", true]]);
+    expect(options(empty)).toEqual([["elevenlabs", false], ["local", false]]);
+    expect(options({ ...empty, engine: "local" })).toEqual([["elevenlabs", false], ["local", false]]);
+    changes.length = 0;
+    (find(render(empty), (p) => p.id === "voice-engine")!.props.onChange as (e: unknown) => void)({ target: { value: "local" } });
+    expect(changes).toEqual([{ ...empty, engine: "local" }]);
+
+    const local = { ...empty, engine: "local" as const, voiceId: "af_heart" };
+    const tree = render(local);
+    expect(find(tree, (p) => p.id === "voice-engine")!.props["aria-describedby"]).toBe("voice-engine-hint");
+    const html = renderToStaticMarkup(tree as ReactElement);
+    expect(html).toContain("Needs a speech server and whisper.cpp set up on this computer.");
+    expect(html).toContain("The name your speech server gives a voice, such as af_heart.");
+    // The model the form names is the one the server fixes into a voice with none.
+    for (const engine of ["elevenlabs", "local"] as const) expect(defaultModelOf(engine), engine).toBe(DEFAULT_NARRATION_MODELS[engine]);
+    expect(html).toContain('placeholder="kokoro"');
+    expect(html).toContain("Empty uses kokoro.");
+    expect(html).not.toContain("ElevenLabs shows");
+    // No qualification is claimed for it.
+    expect(html).not.toMatch(/qualified|recommended/i);
+    expect(narrationFromForm({ ...local, rate: "1.1" }, undefined)).toEqual({ ok: true, narration: { engine: "local", voiceId: "af_heart", direction: { rate: 1.1 } } });
   });
 
   it("marks a field that cannot be saved and says why in its hint", () => {

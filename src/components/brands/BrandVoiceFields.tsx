@@ -12,8 +12,9 @@ const ENERGIES: ReadonlyArray<{ value: VoiceEnergy | ""; label: string }> = [
 
 /**
  * The brand's narration voice (#366): the voice automatic production narrates
- * the brand's videos with. The voice ID is typed as the provider shows it;
- * nothing here calls the provider, so no key reaches the browser. A video
+ * the brand's videos with, through ElevenLabs or the local engine (#349). The
+ * voice ID is typed as the provider shows it; nothing here calls the provider
+ * or the local speech server, so no key reaches the browser. A video
  * takes the voice when it is made, or when it is first narrated if it had
  * none, and keeps it. Pronunciations and a pitch shift the brand already
  * stores are kept as they are.
@@ -34,14 +35,25 @@ export function BrandVoiceFields({ form, onChange, keptPronunciations }: { form:
           <label htmlFor="voice-engine" className="mb-1.5 block text-[14px] font-semibold">
             Engine
           </label>
-          <select id="voice-engine" className="field" value={form.engine} onChange={(e) => set({ engine: e.target.value as NarrationEngineName })}>
-            {/* The local engine is shown but cannot be chosen until it ships (#349): no run could narrate with it. */}
+          <select
+            id="voice-engine"
+            className="field"
+            value={form.engine}
+            aria-describedby={form.engine === "local" ? "voice-engine-hint" : undefined}
+            onChange={(e) => set({ engine: e.target.value as NarrationEngineName })}
+          >
             {NARRATION_ENGINES.map((engine) => (
-              <option key={engine} value={engine} disabled={engine === "local"}>
+              <option key={engine} value={engine}>
                 {ENGINE_LABELS[engine]}
               </option>
             ))}
           </select>
+          {/* Whether it is set up is the installation's question (#349): a video with this voice says what is missing. */}
+          {form.engine === "local" && (
+            <p id="voice-engine-hint" className="mt-1.5 text-[13px] text-graphite">
+              Needs a speech server and whisper.cpp set up on this computer. Until they are, this brand&apos;s videos are made without narration and say what is missing.
+            </p>
+          )}
         </div>
         <div>
           <label htmlFor="voice-voiceId" className="mb-1.5 block text-[14px] font-semibold">
@@ -59,7 +71,7 @@ export function BrandVoiceFields({ form, onChange, keptPronunciations }: { form:
             aria-describedby="voice-voiceId-hint"
             onChange={(e) => set({ voiceId: e.target.value })}
           />
-          {hint("voiceId", form.engine === "elevenlabs" ? "The ID ElevenLabs shows for a voice in your voice library. Empty means no narration voice." : "Empty means no narration voice.")}
+          {hint("voiceId", form.engine === "elevenlabs" ? "The ID ElevenLabs shows for a voice in your voice library. Empty means no narration voice." : "The name your speech server gives a voice, such as af_heart. Empty means no narration voice.")}
         </div>
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
@@ -74,12 +86,12 @@ export function BrandVoiceFields({ form, onChange, keptPronunciations }: { form:
             maxLength={64}
             spellCheck={false}
             autoComplete="off"
-            placeholder={defaultModel ?? "The engine's default"}
+            placeholder={defaultModel}
             aria-invalid={problems.model !== undefined}
             aria-describedby="voice-model-hint"
             onChange={(e) => set({ model: e.target.value })}
           />
-          {hint("model", defaultModel ? `Empty uses ${defaultModel}.` : "Empty uses the engine's default.")}
+          {hint("model", `Empty uses ${defaultModel}.`)}
         </div>
         <div>
           <label htmlFor="voice-rate" className="mb-1.5 block text-[14px] font-semibold">
