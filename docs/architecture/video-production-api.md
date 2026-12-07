@@ -62,6 +62,8 @@ A verdict is model-assessed evidence, never proof: CreatorBrio calls a claim "su
 
 A realization's `fingerprint`, `materializedAtRevision` and `diverged` belong to the engine: `setSceneRealization` states only `clipIds`.
 The fingerprint is the digest of the scene's clips taken relative to the scene's earliest clip and without provenance, so moving a whole scene changes nothing.
+A captions clip whose words are a person's or an agent's (not stamped `system`) is marked as theirs in it, so a scene whose caption a person made their own, even with the words realization made, is held as edited by hand and automatic production never realizes it over their caption (#357); a person's own `setSceneRealization` can still record the scene as realized again, with that caption in it.
+Automatic production realizes only clips stamped `system`, so the fingerprints it records are unchanged by this.
 `diverged` is recomputed from content at every commit, and is true while the scene's clips differ from what was realized.
 
 ### Narration pronunciations
@@ -164,7 +166,7 @@ Each body may carry only the fields listed for its endpoint.
 |---|---|---|---|
 | `GET /api/video/productions` | human | — | 200 `{ productions }`: summaries; damaged productions are listed with their status |
 | `POST /api/video/productions` | human | `{ production }`: a whole document, admitted, and without any record only automatic production writes (a claim's verdict, an automatic advance) | 201 `{ productionId, revision, generation }` |
-| `GET /api/video/productions/:id` | human, or the agent of this production's run | — | 200: the document, the history as revisions, labels, the run and `recoveryRequired` |
+| `GET /api/video/productions/:id` | human, or the agent of this production's run | none | 200: the document, the history as revisions, labels, the run, `recoveryRequired`, `heldLineIds`, the script lines the document holds from narration now by the compiler's rule (#356), and `heldLines`, the same lines each with the claims that hold it and why (`heldLines` in `src/lib/video/production/claims.ts`, #357; see [Held lines](#held-lines-and-caption-words)) |
 | `POST /api/video/productions/:id/changes` | human, agent | `{ baseRevision, summary, ops, scope? }` | 200 `{ changeSetId, fromRevision, revision, generation }` |
 | `POST /api/video/productions/:id/undo`, `…/redo` | human | `{ expectedGeneration }` | 200 |
 | `POST /api/video/productions/:id/labels` | human | `{ name, expectedGeneration? }` | 200; names starting with `auto-` are kept for automatic production and refused with `reserved_label` |
@@ -229,9 +231,10 @@ A render's lifecycle, failure codes and recovery are in [video-rendering.md](vid
 | Method and path | Who | Body | Success |
 |---|---|---|---|
 | `POST /api/video/autopilot` | human | `{ instruction, format, brandId?, budgetUsd?, durationSeconds?, narrationCharacters? }`: the instruction (line breaks and runs of spaces become single spaces; 1 to 300 characters), `youtube` or `instagram-reel`, one of the person's brands (the default brand when absent), the cap on estimated model spend (more than 0, at most 50; 8 when absent), the intended length in whole seconds inside the format's range (15 to 90 for a Reel, 30 to 600 for YouTube), which sets the brief's target to that length give or take 15%, kept inside the format's range (a 90 second Reel targets 77 to 90 seconds), and the narration cap in characters (a whole number from 1 to 200,000; absent, nothing is narrated and the video is silent, #348); the run is narrated (#345) | 201 `{ status: "started", productionId, run }` |
-| `GET /api/video/productions/:id/autopilot` | human | none | 200 `{ run }`: state, reason, passes, whether a pass is running, the budget with `estimate: true` (with the narration characters charged, `narrationCharacters`, and the narration cap, `narrationCapCharacters`, null when none is set), and the latest report's steps and findings; `{ run: null }` for a production made by hand, which has none; 404 `not_found` for a production that does not exist |
+| `GET /api/video/productions/:id/autopilot` | human | none | 200 `{ run }`: state, reason, passes, whether a pass is running, the budget with `estimate: true` (with the narration characters charged, `narrationCharacters`, those possibly charged by takes whose outcome is unknown, `narrationUncertainCharacters` (#366), and the narration cap, `narrationCapCharacters`, null when none is set), and the latest report's steps and findings; `{ run: null }` for a production made by hand, which has none; 404 `not_found` for a production that does not exist |
 | `POST /api/video/productions/:id/autopilot/stop` | human | `{}` | 200 `{ run }`; the pass in flight, its model call and its render are stopped; 404 `no_run` for a production without a run, or one that does not exist |
 | `POST /api/video/productions/:id/autopilot/resume` | human | `{}` | 200 `{ run }`: starts a pass from the production as it is now, from any state: it resumes a stopped, failed, interrupted or budget-stopped run, continues one paused after an undo, redo or restored version, and runs a pass on an idle or waiting run; 404 `no_run` as for stop |
+| `POST /api/video/productions/:id/autopilot/retry-narration` | human | `{ sceneId }` | 200 `{ run }`: "Try once more" (#366) for the scene's latest take, which the narration engine charged for and did not deliver: the press is kept beside any other scene's and the run resumes as for resume, so the next pass that narrates sends that exact request once more, charged again, within the narration budget, and may narrate other scenes waiting; a request is sent once more at most once, whatever comes of it, and a press is cleared once a pass that narrates reaches its scene and sends that request or passes it over, but stands while a pass stops before that scene, at the narration cap or otherwise; 409 `nothing_to_retry` when the scene's latest take did not fail that way or was already tried once more, including while it is being sent; 400 `invalid_field` for a `sceneId` that is not an id; 404 `no_run` as for stop |
 | `PUT /api/video/productions/:id/autopilot/budget` | human | `{ capUsd?, narrationCharacters? }`, at least one: the cap on estimated model spend, and the narration cap in characters (#348), each checked before either is changed; a narration cap set on an idle or waiting run narrates at once | 200 `{ run }`; 400 `missing_field` with neither, `invalid_budget` for a `capUsd` outside more than 0 to 50 or a `narrationCharacters` that is not a whole number from 1 to 200,000; 404 `no_run` as for stop |
 
 Starting a run spends the person's model budget through their Claude CLI, so these routes are a person's only; agents get 403 on every one.
@@ -269,6 +272,27 @@ The verdict on a claim is described under [Automatic production](#automatic-prod
 **Voices.**
 A voice may name its `engine` (`elevenlabs` or `local`) and a `model` (letters, digits, `.`, `-` and `_`, at most 64 characters).
 Both are absent on a voice set before narration existed, which the installation's narration engine then speaks (#347).
+
+## Held lines and caption words
+
+**Held lines (#357).**
+A script line is held from narration while it cites a claim that may not be narrated now, and the compiler leaves it out of every caption, preview, render and export ([video-autopilot.md](video-autopilot.md#script)).
+`heldLines` in the production view lists each held line in script order as `{ lineId, claims: [{ claimId, reason }] }`, naming only the claims it cites that hold it, in the order it cites them.
+`reason` is `not_assessed` when no verdict describes the claim as it is now (none was recorded, or the one recorded is about other content), and `not_supported` when the current verdict is `partial`, `unsupported` or `contradicted`.
+Only automatic production records verdicts, so in a production made by hand, or built through this API, nothing assesses a claim, and a held line is released in one of two ways:
+
+- an `editScriptLine` whose `claimIds` leaves the holding claims out, which is what the Studio's Outline sends (`claimIds: []`) when the person rewrites the line, so the line is their own words;
+- the person marking each holding claim their own assertion with `upsertClaim` (`status: "user-asserted"` and no evidence), which only a person may do.
+
+In a production with an automatic run, the run also assesses a `not_assessed` claim (a claim corrected with `upsertClaim` is assessed again) and revises a held line it wrote itself ([video-autopilot.md](video-autopilot.md#script)).
+
+**Caption words (#357).**
+`keepCaptionWords` (`{ op, clipId }`) makes a captions clip the sender's with the words it holds, and changes nothing else.
+It is a person's statement about words they typed, so only a person may send it: from an agent it is refused (`forbidden`), and automatic production may not send it either.
+A clip that is not a captions clip, one whose parameters hold no cues of text, is refused (`invalid_op`).
+It is for a caption a person typed before automatic production stopped taking clips over (#345) and that an earlier pass's move stamped `system`, whose words the compiler would otherwise replace with the script's ([video-autopilot.md](video-autopilot.md#script)); the Studio offers it as **Use these words**.
+A clip it names, and a half split from that clip in the same change set, is the sender's: the engine gives it no `system` stamp back, and it may leave its scene in the same change set.
+Whose words a caption holds decides what it shows, so the guards count it as the clip's content: in a locked scene it is refused (`forbidden`), and a change set with a scope keeps only captions inside it (`out_of_scope`).
 
 ## Errors
 

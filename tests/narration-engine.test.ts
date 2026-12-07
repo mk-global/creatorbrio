@@ -584,6 +584,11 @@ describe("the ElevenLabs engine", () => {
       const refused = stubFetch([plan, json(400, { detail: { code: "text_too_long", request_id: id } })]);
       expect(await new ElevenLabsEngine({ key: KEY, fetch: refused.fetch, sleep: noSleep }).narrate(request()).catch((e) => e)).toMatchObject({ code: "text_too_long", requestId: named });
     }
+    // A header that names no plain id is no id at all: the body's is read then too, and a plain header still wins (#366).
+    for (const [header, inBody, named] of [["not an id!", "req_body", "req_body"], ["", "req_body", "req_body"], ["req_header", "req_body", "req_header"], ["not an id!", "also not!", null]] as const) {
+      const refused = stubFetch([plan, json(400, { detail: { code: "text_too_long", request_id: inBody } }, { "request-id": header })]);
+      expect(await new ElevenLabsEngine({ key: KEY, fetch: refused.fetch, sleep: noSleep }).narrate(request()).catch((e) => e), header).toMatchObject({ code: "text_too_long", requestId: named });
+    }
   });
 
   it("retries a narration whose connection was never made, and an error answer, which charge nothing (#348)", async () => {
@@ -1122,7 +1127,7 @@ describe("narration configuration", () => {
 
   it("refuses in words a person can act on", () => {
     const none = { elevenlabs: { configured: false }, local: { configured: false } };
-    expect(() => resolveVoice({ voice: null }, undefined, none)).toThrow(expect.objectContaining({ failure: "user-correctable", code: "no_voice", message: expect.stringContaining("narration settings") }));
+    expect(() => resolveVoice({ voice: null }, undefined, none)).toThrow(expect.objectContaining({ failure: "user-correctable", code: "no_voice", message: expect.stringContaining("on the Brands screen (Edit brand, then Narration voice)") }));
     // The Brands screen has no narration control, so the message must not send a person there to choose a voice.
     expect(() => resolveVoice({ voice: null }, undefined, none)).toThrow(expect.objectContaining({ message: expect.not.stringMatching(/Choose one for the brand in Brands/) }));
     expect(() => resolveVoice({ voice: null }, { engine: "elevenlabs", voiceId: "v" }, none)).toThrow(expect.objectContaining({ failure: "configuration", code: "engine_not_configured", message: expect.stringContaining("ELEVENLABS_API_KEY") }));

@@ -21,7 +21,7 @@ vi.mock("@/lib/video/media/facts", async (importOriginal) => {
 import { Pass, type PassDeps } from "@/lib/video/autopilot/pass";
 import { ProductionService } from "@/lib/video/autopilot/service";
 import { DEFAULT_ROUTES, ModelRuntime } from "@/lib/video/autopilot/runtime";
-import { Ledger } from "@/lib/video/autopilot/ledger";
+import { Ledger, remainingNarrationCharacters } from "@/lib/video/autopilot/ledger";
 import { framesFor, ownedClips, sceneMs } from "@/lib/video/autopilot/materialize";
 import { expectedCharacters, narrationText, sectionDirection, voiceToFix } from "@/lib/video/autopilot/narration";
 import { comparableWords, MAX_WORD_DIFFERENCE, wordDifference, whisperTranscriber, type Transcriber } from "@/lib/video/autopilot/narration-check";
@@ -35,8 +35,10 @@ import { narratableClaimIds } from "@/lib/video/production/claims";
 import { takeSaysOnly, wordCues } from "@/lib/video/production/narration";
 import { newAutopilotProduction, STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import { CAPTION_LIMITS } from "@/lib/video/capabilities/captions";
+import { planReorder, planSplit } from "@/lib/video/studio/edits";
 import type { SourceOutcome } from "@/lib/source-retrieval";
-import type { ReconcileReport, RunRecord } from "@/lib/video/autopilot/types";
+import type { RenderEvidence } from "@/lib/video/autopilot/checks";
+import type { Finding, ReconcileReport, RunRecord } from "@/lib/video/autopilot/types";
 import type { AudioClip, Claim, Clip, GraphicsClip, Production, Scene, VoiceSettings } from "@/types/production";
 import type { BrandNarration } from "@/types/brand";
 import { FFMPEG_MISSING } from "./helpers/media-fixtures";
@@ -72,7 +74,7 @@ const ledger = () => new Ledger(path.join(ws.workdir, "video"), ID, "test-instan
 
 const retrieve = async (urls: string[]): Promise<SourceOutcome[]> => urls.map((url) => ({ url, host: NARRATED_PAGE.host, ok: true, title: NARRATED_PAGE.title, text: NARRATED_PAGE.text, truncated: false }));
 
-async function pass(options: { cap?: number | null; narration?: Partial<NonNullable<PassDeps["narration"]>> | null; brand?: BrandNarration | null; log?: PassDeps["log"]; signal?: AbortSignal; realRenderCheck?: boolean } = {}) {
+async function pass(options: { cap?: number | null; narration?: Partial<NonNullable<PassDeps["narration"]>> | null; brand?: BrandNarration | null; log?: PassDeps["log"]; signal?: AbortSignal; realRenderCheck?: boolean; checkRender?: PassDeps["checkRender"] } = {}) {
   const l = ledger();
   let run: RunRecord | null = await l.readRun();
   if (!run) {
@@ -89,7 +91,7 @@ async function pass(options: { cap?: number | null; narration?: Partial<NonNulla
     now: () => new Date().toISOString(),
     log: options.log ?? (() => undefined),
     pollMs: 10,
-    checkRender: options.realRenderCheck ? undefined : async () => [],
+    checkRender: options.checkRender ?? (options.realRenderCheck ? undefined : async () => []),
     search: () => [{ name: "brave" as const, search: async () => ({ ok: true as const, urls: [NARRATED_PAGE.url] }) }],
     retrieve,
     narration,
@@ -413,7 +415,9 @@ describe("a narrated run", () => {
   it("holds the video from review, and says why, when narration was asked for and has no voice or engine", { timeout: 60_000 }, async () => {
     await ws.create();
     const noVoice = await pass({ brand: null });
-    expect(noVoice.report.findings).toContainEqual(expect.objectContaining({ code: "narration_no_voice", severity: "material" }));
+    // It sends the person to the screen that sets the voice (#366), not an API.
+    expect(noVoice.report.findings).toContainEqual(expect.objectContaining({ code: "narration_no_voice", severity: "material", message: expect.stringContaining("on the Brands screen (Edit brand, then Narration voice), then press Resume") }));
+    expect(noVoice.report.findings.find((f) => f.code === "narration_no_voice")!.message).not.toMatch(/api\/brands|PUT/);
     expect((await doc()).stage).not.toBe("review");
     const noEngine = await pass({ narration: null });
     expect(noEngine.report.findings).toContainEqual(expect.objectContaining({ code: "narration_engine_not_set_up", severity: "material" }));
@@ -659,6 +663,266 @@ describe("a narrated run", () => {
     expect(engine.requests).toHaveLength(speakingScenes(await doc()).length);
   });
 
+  it("checks the sound only where a narration take plays, expecting it quieter by its gain, and checks again when it could not be read (#366)", { timeout: 60_000 }, async () => {
+    await ws.create();
+    const seen: RenderEvidence[] = [];
+    let answer: Finding[] = [];
+    const checkRender = async (evidence: RenderEvidence) => {
+      seen.push(evidence);
+      return answer;
+    };
+    await pass({ checkRender });
+    const d = await doc();
+    const speaking = speakingScenes(d);
+    const where = (now: Production, s: Scene, gainDb = 0) => ({ sceneId: s.id, startFrame: voiceClip(now, s)!.start, durationFrames: voiceClip(now, s)!.duration, gainDb });
+    expect(seen.at(-1)!.narration).toEqual(speaking.map((s) => where(d, s)));
+
+    // The person turns one take down to -35 dB and another to -20 dB, and lays a copy of a take on the music lane.
+    const [quiet, lower] = speaking;
+    await personChange([
+      { op: "setClipKeyframes", clipId: voiceClip(d, quiet)!.id, property: "gainDb", keyframes: [{ frame: 0, value: -35 }] },
+      { op: "setClipKeyframes", clipId: voiceClip(d, lower)!.id, property: "gainDb", keyframes: [{ frame: 0, value: -20 }] },
+      { op: "insertClip", trackId: STUDIO_TRACKS.music, clip: { kind: "audio", id: "music-copy", start: 0, duration: 30, source: { mediaId: voiceClip(d, quiet)!.source.mediaId, inUs: 0, outUs: 1_000_000 }, gainDb: [], sceneId: lower.id } },
+    ]);
+    // Its sound cannot be read this time.
+    answer = [{ code: "narration_unmeasured", severity: "material", sceneId: lower.id, message: "the sound where this scene's narration is placed could not be read from the video" }];
+    const unread = await pass({ checkRender });
+    const now = await doc();
+    // A take turned down past -30 dB is hardly heard, so it is not checked; one turned down less is expected that much quieter; another lane is not narration.
+    expect(seen.at(-1)!.narration).toEqual(speaking.filter((s) => s !== quiet).map((s) => where(now, s, s === lower ? -20 : 0)));
+    // Unread is not evidence about the video: the next pass checks it again.
+    expect(steps(unread.report, "check-render")).toMatchObject([{ outcome: "failed" }]);
+    answer = [];
+    const checks = seen.length;
+    const again = await pass({ checkRender });
+    expect(seen).toHaveLength(checks + 1);
+    expect(ran(again.report, "check-render")).toEqual([ID]);
+  });
+
+  describe("Try once more, for a take charged and not delivered (#366)", () => {
+    /** Fails every take with a charge while `failing`, and narrates as the stand-in does otherwise. */
+    class ChargedThenFine extends StandInNarrationEngine {
+      failing = true;
+      override async narrate(request: NarrationRequest): Promise<NarrationTake> {
+        if (!this.failing) return super.narrate(request);
+        this.requests.push(request);
+        throw new NarrationError("permanent", "audio_invalid", "the narration engine's audio could not be read", 37);
+      }
+    }
+    const failedRecord = async (sceneId: string) => (await ledger().listSteps()).find((r) => r.kind === "narrate" && r.unit === sceneId && r.status === "failed")!;
+    /** What the controller records when the person presses Try once more, and its Resume. */
+    const pressTryOnceMore = async (sceneId: string) => {
+      const { fingerprint } = await failedRecord(sceneId);
+      await ledger().updateRun((r) => ({ ...r!, state: "running", reason: null, narrationRetries: { ...r!.narrationRetries, [sceneId]: fingerprint } }));
+    };
+
+    it("offers it, sends nothing without it, and sends the request exactly once when pressed, then narrates", { timeout: 60_000 }, async () => {
+      await ws.create();
+      const failing = new ChargedThenFine();
+      engine = failing;
+      const first = await pass();
+      const scene = speakingScenes(await doc())[0];
+      const expected = expectedCharacters(said(await doc(), scene), sectionDirection((await doc()).voice!, await doc(), scene, narratableClaimIds(await doc())));
+      expect(first.run.state).toBe("failed");
+      expect(first.report.findings).toContainEqual(expect.objectContaining({ code: "narration_take_failed", sceneId: scene.id, retryCharacters: expected, message: expect.stringContaining(`press Try once more and resume to send the same request once more (about ${expected} characters, charged again)`) }));
+      // The scene is named once: the Studio puts it before a finding about it, and the run's reason names it by its place.
+      expect(first.report.findings.find((f) => f.code === "narration_take_failed")!.message).toMatch(/^this scene could not be narrated: /);
+      expect(first.run.reason).toMatch(/^scene \d+ could not be narrated: /);
+
+      // Resume alone never sends it: the offer stands, the video is silent.
+      await ledger().updateRun((r) => ({ ...r!, state: "running" }));
+      const resumed = await pass();
+      expect(failing.requests).toHaveLength(1);
+      expect(resumed.report.findings).toContainEqual(expect.objectContaining({ code: "narration_take_failed", sceneId: scene.id, retryCharacters: expected }));
+      expect(resumed.report.findings.find((f) => f.code === "narration_take_failed")!.message).toMatch(/^this scene's narration failed \(audio_invalid\) after the narration engine charged 37 characters for it/);
+
+      // Pressed with too little narration budget left: the budget stops it first, and the press still stands.
+      await pressTryOnceMore(scene.id);
+      await ledger().updateRun((r) => ({ ...r!, budget: { ...r!.budget, narrationCapCharacters: 37 + expected - 1 } }));
+      const short = await pass();
+      expect(short.run.state).toBe("budget_exhausted");
+      expect(failing.requests).toHaveLength(1);
+      expect((await ledger().readRun())!.narrationRetries).toEqual({ [scene.id]: (await failedRecord(scene.id)).fingerprint });
+
+      // With the budget raised and Resume, the request is sent once more, and the press is used up before it is.
+      await ledger().updateRun((r) => ({ ...r!, state: "running", budget: { ...r!.budget, narrationCapCharacters: 100_000 } }));
+      failing.failing = false;
+      const sent: string[] = [];
+      const { run, report } = await pass({ log: (event) => void sent.push(event) });
+      expect(failing.requests.filter((r) => r.text === failing.requests[0].text)).toHaveLength(2);
+      expect(failing.requests).toHaveLength(1 + speakingScenes(await doc()).length);
+      expect(sent.filter((e) => e === "narration_retry_sent")).toHaveLength(1);
+      expect(steps(report, "narrate").find((s) => s.unit === scene.id)).toMatchObject({ outcome: "ran", why: "tried once more, as you asked" });
+      expect(run.state).toBe("idle");
+      expect((await ledger().readRun())!.narrationRetries).toBeUndefined();
+      expect(voiceClip(await doc(), scene)).toBeDefined();
+    });
+
+    it("is offered once per request: a take that fails again after it is never sent again, pressed or not", { timeout: 60_000 }, async () => {
+      await ws.create();
+      const failing = new ChargedThenFine();
+      engine = failing;
+      await pass();
+      const scene = speakingScenes(await doc())[0];
+      await pressTryOnceMore(scene.id);
+      const again = await pass();
+      expect(failing.requests).toHaveLength(2);
+      expect(again.run.state).toBe("failed");
+      expect(again.run.budget.narrationCharacters).toBe(74);
+      expect(await failedRecord(scene.id)).toMatchObject({ outputs: { charged: "37", retried: "true" } });
+      const finding = again.report.findings.find((f) => f.code === "narration_take_failed")!;
+      expect(finding.retryCharacters).toBeUndefined();
+      expect(finding.message).not.toContain("Try once more");
+
+      // A press recorded anyway (a stale page) sends nothing: the request was already tried once more.
+      await pressTryOnceMore(scene.id);
+      const refused = await pass();
+      expect(failing.requests).toHaveLength(2);
+      const held = refused.report.findings.find((f) => f.code === "narration_take_failed")!;
+      expect(held).toMatchObject({ sceneId: scene.id, message: expect.stringContaining("tried once more, as you asked, and it failed again (audio_invalid) after the narration engine charged 37 characters for it. The same request is not sent again: change the scene's lines") });
+      expect(held.retryCharacters).toBeUndefined();
+    });
+
+    /**
+     * Fails the first take with a charge, then holds the second: never
+     * answered (the server stops while it is out), or until the run is
+     * stopped, when it may have been charged. Any later take is delivered.
+     */
+    class ChargedThenHeld extends StandInNarrationEngine {
+      hold: "forever" | "until-stopped" = "forever";
+      private calls = 0;
+      override async narrate(request: NarrationRequest): Promise<NarrationTake> {
+        if (++this.calls > 2) return super.narrate(request);
+        this.requests.push(request);
+        if (this.calls === 1) throw new NarrationError("permanent", "audio_invalid", "the narration engine's audio could not be read", 37);
+        if (this.hold === "forever") return new Promise<NarrationTake>(() => undefined);
+        return new Promise<NarrationTake>((_, reject) => request.signal?.addEventListener("abort", () => reject(new NarrationError("cancelled", "cancelled", "the narration was stopped", 0, { possiblyCharged: true }))));
+      }
+    }
+    const waitFor = async (done: () => boolean) => {
+      for (let i = 0; i < 1000 && !done(); i++) await new Promise((r) => setTimeout(r, 10));
+      expect(done()).toBe(true);
+    };
+    /** The first take fails after a charge, the person presses Try once more, and its pass is left with the request out. */
+    const retryOut = async (held: ChargedThenHeld, signal?: AbortSignal) => {
+      await ws.create();
+      engine = held;
+      await pass();
+      const scene = speakingScenes(await doc())[0];
+      await pressTryOnceMore(scene.id);
+      const running = pass({ signal });
+      await waitFor(() => held.requests.length === 2);
+      return { scene, running };
+    };
+
+    it("is never offered again once sent, even when the server stopped before its answer came", { timeout: 60_000 }, async () => {
+      const held = new ChargedThenHeld();
+      const { scene } = await retryOut(held);
+      const expected = expectedCharacters(said(await doc(), scene), sectionDirection((await doc()).voice!, await doc(), scene, narratableClaimIds(await doc())));
+      // Marked and the press used up before it was sent.
+      expect(await failedRecord(scene.id)).toMatchObject({ outputs: { retried: "true", retryOutcome: "unknown" } });
+      expect((await ledger().readRun())!.narrationRetries).toBeUndefined();
+      // The server stopped with the request out; restarted, the person presses Resume.
+      await ledger().updateRun((r) => ({ ...r!, state: "running" }));
+      const after = await pass();
+      expect(held.requests).toHaveLength(2);
+      const finding = after.report.findings.find((f) => f.code === "narration_take_failed")!;
+      expect(finding).toMatchObject({ sceneId: scene.id, message: expect.stringContaining("whether it was charged again is not known") });
+      expect(finding.retryCharacters).toBeUndefined();
+      expect(after.report.findings).toContainEqual(expect.objectContaining({ code: "narration_outcome_unknown" }));
+      expect(after.run.budget.narrationUncertainCharacters).toBe(expected);
+      // Its record says it was tried once more, so the controller refuses another press.
+      expect(await failedRecord(scene.id)).toMatchObject({ outputs: { retried: "true" } });
+    });
+
+    it("never sends a request a third time, even when pressed again while it was out and the server stopped then", { timeout: 60_000 }, async () => {
+      const held = new ChargedThenHeld();
+      const { scene } = await retryOut(held);
+      // A second press recorded while the request is out (another tab, or a press racing the pass).
+      await pressTryOnceMore(scene.id);
+      await ledger().updateRun((r) => ({ ...r!, state: "running" }));
+      const after = await pass();
+      expect(held.requests).toHaveLength(2);
+      expect(after.report.findings.find((f) => f.code === "narration_take_failed")!.retryCharacters).toBeUndefined();
+      expect((await ledger().readRun())!.narrationRetries).toBeUndefined();
+    });
+
+    it("never sends a request again once sent, when the person stopped the run while it was out and it may have been charged", { timeout: 60_000 }, async () => {
+      const held = new ChargedThenHeld();
+      held.hold = "until-stopped";
+      const stop = new AbortController();
+      const { scene, running } = await retryOut(held, stop.signal);
+      stop.abort();
+      const stopped = await running;
+      expect(stopped.run.state).toBe("stopped");
+      expect(await failedRecord(scene.id)).toMatchObject({ outputs: { possiblyCharged: "true", retried: "true" } });
+      await ledger().updateRun((r) => ({ ...r!, state: "running" }));
+      const resumed = await pass();
+      expect(held.requests).toHaveLength(2);
+      expect(stopped.run.reason).toContain("it was tried once more, so it is not sent again");
+      const finding = resumed.report.findings.find((f) => f.code === "narration_take_failed")!;
+      expect(finding).toMatchObject({ sceneId: scene.id, message: expect.stringContaining("without an answer: it may have been charged again") });
+      expect(finding.retryCharacters).toBeUndefined();
+    });
+
+    it("clears a press the next narrating pass did not use, so that request is never sent on it later", { timeout: 60_000 }, async () => {
+      await ws.create();
+      const failing = new ChargedThenFine();
+      engine = failing;
+      await pass();
+      const d = await doc();
+      const scene = speakingScenes(d)[0];
+      const lineId = scene.scriptLineIds[0];
+      const original = lines(d).find((l) => l.id === lineId)!.text;
+      await pressTryOnceMore(scene.id);
+      // Before the press is acted on, the person rewrites the line: the pass narrates the new words, not that request.
+      failing.failing = false;
+      await personChange([{ op: "editScriptLine", lineId, text: "Most of us blame the night itself for a bad night." }]);
+      expect((await pass()).run.state).toBe("idle");
+      expect((await ledger().readRun())!.narrationRetries).toBeUndefined();
+      const sent = failing.requests.length;
+      // The person puts the line back: that request is offered again, and not sent on the old press.
+      await personChange([{ op: "editScriptLine", lineId, text: original }]);
+      const back = await pass();
+      expect(failing.requests).toHaveLength(sent);
+      expect(back.report.findings).toContainEqual(expect.objectContaining({ code: "narration_take_failed", sceneId: scene.id, retryCharacters: expect.any(Number) }));
+    });
+
+    it("keeps a press for a later scene when the narration cap stops the pass at an earlier one, and sends it once on the Resume after the cap is raised", { timeout: 60_000 }, async () => {
+      await ws.create();
+      // Only the second take requested fails, after a charge.
+      const failing = new (class extends StandInNarrationEngine {
+        private calls = 0;
+        override async narrate(request: NarrationRequest): Promise<NarrationTake> {
+          if (++this.calls !== 2) return super.narrate(request);
+          this.requests.push(request);
+          throw new NarrationError("permanent", "audio_invalid", "the narration engine's audio could not be read", 37);
+        }
+      })();
+      engine = failing;
+      expect((await pass()).run.state).toBe("failed");
+      const d = await doc();
+      const [first, second] = speakingScenes(d);
+      const secondSays = said(d, second);
+      // The person rewrites the first scene's line, presses Try once more for the second, and leaves too little budget for the first.
+      await personChange([{ op: "editScriptLine", lineId: first.scriptLineIds[0], text: "Most of us blame the night itself for a bad night." }]);
+      await pressTryOnceMore(second.id);
+      const pressed = (await ledger().readRun())!.narrationRetries;
+      await ledger().updateRun((r) => ({ ...r!, budget: { ...r!.budget, narrationCapCharacters: r!.budget.narrationCharacters + 1 } }));
+      const short = await pass();
+      expect(short.run).toMatchObject({ state: "budget_exhausted", reason: expect.stringMatching(new RegExp(`^narrating scene ${d.storyboard!.scenes.indexOf(first) + 1} `)) });
+      expect((await ledger().readRun())!.narrationRetries).toEqual(pressed);
+
+      // Raised, and Resume: the first scene is narrated, and the second's request is sent once more, as pressed.
+      await ledger().updateRun((r) => ({ ...r!, state: "running", budget: { ...r!.budget, narrationCapCharacters: 100_000 } }));
+      const resumed = await pass();
+      expect(failing.requests.filter((r) => r.text === secondSays)).toHaveLength(2);
+      expect(steps(resumed.report, "narrate").find((s) => s.unit === second.id)).toMatchObject({ outcome: "ran", why: "tried once more, as you asked" });
+      expect(resumed.run.state).toBe("idle");
+      expect((await ledger().readRun())!.narrationRetries).toBeUndefined();
+    });
+  });
+
   it("keeps the record of a take charged and not delivered when the person stops the run during its download, and says it was charged", { timeout: 60_000 }, async () => {
     await ws.create();
     const stop = new AbortController();
@@ -795,6 +1059,76 @@ describe("narration within the format, the money and the person's edits (#348)",
     expect((await compiledCaptions(await doc(), scene)).text).toBe(cuesOf(clip).map((c) => c.text).join(" "));
   });
 
+  it("times a narrated caption from where its take is said after a removal with ripple moves the take (#366)", { timeout: 60_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const index = speakingScenes(d).findIndex((s, i) => i > 0 && cuesOf(captionClip(d, s)).length >= 2 && cuesOf(captionClip(d, s))[1].start > 6);
+    const [before, scene] = [speakingScenes(d)[index - 1], speakingScenes(d)[index]];
+    const [clip, previous] = [captionClip(d, scene)!, voiceClip(d, before)!];
+    const end = previous.start + previous.duration;
+    // Through the API: the earlier take's last six frames are cut off and removed with ripple, so every later take moves six frames earlier.
+    await personChange([{ op: "splitClip", clipId: previous.id, atFrame: end - 6, newClipId: `${previous.id}-tail` }]);
+    await personChange([{ op: "removeClip", clipId: `${previous.id}-tail`, ripple: true }]);
+    expect(voiceClip(await doc(), scene)!.start).toBe(voiceClip(d, scene)!.start - 6);
+    const shown = (await compiledCaptions(await doc(), scene)).plan.captions.filter((c) => c.clipId === clip.id).map((c) => [c.startFrame - clip.start, c.endFrame - clip.start]);
+    expect(shown).toEqual(cuesOf(clip).map((c, i, all) => [i === 0 ? 0 : c.start - 6, i === all.length - 1 ? c.end : c.end - 6]));
+  });
+
+  it("keeps every word of a caption split exactly at a cue boundary, each half following its take when it moves (#366)", { timeout: 60_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const scene = speakingScenes(d).find((s) => cuesOf(captionClip(d, s)).length >= 3)!;
+    const clip = captionClip(d, scene)!;
+    const cues = cuesOf(clip);
+    const words = cues.map((c) => c.text).join(" ");
+    // The Studio's own split at the playhead, placed exactly where the second cue begins: each half holds whole cues.
+    const boundary = cues[1].start;
+    await personChange(planSplit(d, clip.id, clip.start + boundary)!.ops);
+    const halves = (now: Production) => (track(now, STUDIO_TRACKS.captions)!.clips as GraphicsClip[]).filter((c) => c.sceneId === scene.id).sort((x, y) => x.start - y.start);
+    expect(halves(await doc()).map((h) => cuesOf(h).map((c) => c.text))).toEqual([[cues[0].text], cues.slice(1).map((c) => c.text)]);
+    const voice = voiceClip(d, scene)!;
+    for (const by of [6, -3]) {
+      await personChange([{ op: "moveClip", clipId: voice.id, start: voice.start + by }]);
+      const now = await doc();
+      const compiled = await service.preview(now);
+      if (!compiled.ok) throw new Error(compiled.issues.map((i) => i.code).join(", "));
+      const shown = (h: GraphicsClip) => compiled.plan.captions.filter((c) => c.clipId === h.id).map((c) => [c.startFrame - clip.start, c.endFrame - clip.start, c.text]);
+      const [left, right] = halves(now);
+      // No word is lost between the halves, and each half's cues are where its words are now said: a half's first cue begins with the half.
+      expect([...shown(left), ...shown(right)].map((c) => c[2]).join(" "), `the take moved by ${by} frames`).toBe(words);
+      expect(shown(left), `the take moved by ${by} frames`).toEqual([[0, boundary, cues[0].text]]);
+      expect(shown(right), `the take moved by ${by} frames`).toEqual(cues.slice(1).map((c, i, all) => [i === 0 ? boundary : c.start + by, i === all.length - 1 ? c.end : all[i + 1].start + by, c.text]));
+      await personChange([{ op: "moveClip", clipId: voice.id, start: voice.start }]);
+    }
+  });
+
+  it("keeps both scenes' captions with their takes when two takes swap places with Move clip earlier or later (#366)", { timeout: 60_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const speaking = speakingScenes(d);
+    const at = speaking.findIndex((s, i) => i + 1 < speaking.length && voiceClip(d, s)!.start + voiceClip(d, s)!.duration <= voiceClip(d, speaking[i + 1])!.start);
+    const [first, second] = [speaking[at], speaking[at + 1]];
+    const shown = async (now: Production, scene: Scene) => {
+      const compiled = await service.preview(now);
+      if (!compiled.ok) throw new Error(compiled.issues.map((i) => i.code).join(", "));
+      return compiled.plan.captions.filter((c) => c.clipId === captionClip(now, scene)!.id).map((c) => [c.startFrame - voiceClip(now, scene)!.start, c.endFrame - voiceClip(now, scene)!.start, c.text]);
+    };
+    const before = [await shown(d, first), await shown(d, second)];
+    expect(before.every((cues) => cues.length > 0)).toBe(true);
+    // The Studio's own command, on the later take, then back again.
+    await personChange(planReorder(d, voiceClip(d, second)!.id, "earlier")!.ops);
+    const now = await doc();
+    expect(voiceClip(now, second)!.start).toBe(voiceClip(d, first)!.start);
+    expect(voiceClip(now, first)!.start).toBeGreaterThan(voiceClip(now, second)!.start);
+    // Each scene's caption goes with its take: every cue still shows its own words, from where its take says them.
+    expect([await shown(now, first), await shown(now, second)]).toEqual(before);
+    await personChange(planReorder(now, voiceClip(now, second)!.id, "later")!.ops);
+    expect([await shown(await doc(), first), await shown(await doc(), second)]).toEqual(before);
+  });
+
   it("says nothing about a narrated scene the person holds while nothing it depends on changed", { timeout: 60_000 }, async () => {
     await ws.create();
     await pass();
@@ -844,7 +1178,10 @@ describe("narration within the format, the money and the person's edits (#348)",
     const d = await doc();
     const first = speakingScenes(d)[0];
     expect(run.state).toBe("failed");
-    expect(run.budget.narrationCharacters).toBe(charactersFor(d, [first]));
+    // Possibly charged, apart from what was charged, and counted against the cap all the same (#366).
+    expect(run.budget.narrationCharacters).toBe(0);
+    expect(run.budget.narrationUncertainCharacters).toBe(charactersFor(d, [first]));
+    expect(remainingNarrationCharacters(run.budget)).toBe(100_000 - charactersFor(d, [first]));
     expect(run.budget.narrationReservations).toBeUndefined();
     expect(run.reason).toContain("it may have been charged");
     expect(run.reason).toContain("Resume tries again");
@@ -886,8 +1223,10 @@ describe("narration within the format, the money and the person's edits (#348)",
     const { run, report } = await pass();
     const d = await doc();
     expect(run.budget.narrationReservations).toBeUndefined();
-    expect(run.budget.narrationCharacters).toBe(50 + charactersFor(d, speakingScenes(d)));
-    expect(report.findings).toContainEqual(expect.objectContaining({ code: "narration_outcome_unknown", severity: "info" }));
+    // The reservation whose take was never kept is possibly charged, never folded into what was charged (#366).
+    expect(run.budget.narrationCharacters).toBe(charactersFor(d, speakingScenes(d)));
+    expect(run.budget.narrationUncertainCharacters).toBe(50);
+    expect(report.findings).toContainEqual(expect.objectContaining({ code: "narration_outcome_unknown", severity: "info", message: expect.stringContaining("counted as possibly charged") }));
   });
 
   it("names the production in a kept take's file, so two productions never share one", { timeout: 60_000 }, async () => {
@@ -912,6 +1251,28 @@ describe("narration within the format, the money and the person's edits (#348)",
     await personChange([{ op: "editScene", sceneId: scenes[0].id, patch: { title: "A title" } }]);
     await pass();
     expect(engine.requests).toHaveLength(scenes.length);
+  });
+
+  it("keeps the other scenes narrated while one scene's title cannot be shown, and lays out nothing again once it can (#366)", { timeout: 60_000 }, async () => {
+    await ws.create();
+    await pass();
+    const scenes = speakingScenes(await doc());
+    const bought = engine.requests.length;
+    const placed = () => doc().then((now) => (track(now, STUDIO_TRACKS.narration)?.clips ?? []).map((c) => [c.sceneId, (c as AudioClip).source.mediaId, c.start]));
+    const before = await placed();
+    await personChange([{ op: "editScene", sceneId: scenes[0].id, patch: { title: "A title\twith a tab" } }]);
+    const held = await pass();
+    expect(engine.requests).toHaveLength(bought);
+    // No other scene is laid out again, silent or otherwise, and every take stays where it was.
+    expect(steps(held.report, "realize").filter((s) => s.outcome === "ran").map((s) => s.unit)).toEqual([]);
+    expect(await placed()).toEqual(before);
+    expect(held.report.findings).toContainEqual(expect.objectContaining({ code: "narration_waits_for_text", severity: "info", message: expect.stringContaining("the scenes already narrated keep their narration") }));
+    expect(held.report.findings).toContainEqual(expect.objectContaining({ code: "unusable_text", severity: "material", sceneId: scenes[0].id }));
+    await personChange([{ op: "editScene", sceneId: scenes[0].id, patch: { title: "A title" } }]);
+    const fixed = await pass();
+    expect(engine.requests).toHaveLength(bought);
+    expect(steps(fixed.report, "realize").filter((s) => s.outcome === "ran").map((s) => s.unit)).toEqual([scenes[0].id]);
+    expect(await placed()).toEqual(before);
   });
 
   it("fixes the voice again when an undo took it out, before placing takes on it", { timeout: 60_000 }, async () => {
@@ -1026,6 +1387,32 @@ describe.skipIf(E2E_MISSING)(`a real narrated render${E2E_MISSING ? ` (skipped: 
       const { stderr } = await promisify(execFile)(toolPath("ffmpeg")!, ["-hide_banner", "-i", path.join(ws.workdir, "video-renders-real", String(videos[0])), "-af", "volumedetect", "-vn", "-f", "null", "-"]);
       const max = Number(/max_volume: (-?[\d.]+) dB/.exec(stderr)?.[1]);
       expect(max).toBeGreaterThan(-40);
+    } finally {
+      process.chdir(cwd);
+      renders.stop();
+      await renders.idle();
+    }
+  });
+
+  it("fails the render check where a placed take is not heard in the export (#366)", { timeout: 300_000 }, async () => {
+    const { symlink } = await import("node:fs/promises");
+    const { createRenderPipeline } = await import("@/lib/video/render/pipeline");
+    const { RenderJobs } = await import("@/lib/video/render/jobs");
+    const cwd = process.cwd();
+    await symlink(path.join(cwd, "node_modules"), path.join(ws.workdir, "node_modules"));
+    process.chdir(ws.workdir);
+    // A pipeline built without the store folder reads no transcripts, so it leaves every take out of the mix: the export is silent.
+    const renders = new RenderJobs({ root: path.join(ws.workdir, "video-renders-real"), pipeline: createRenderPipeline({ media: ws.media }), backoff: () => 0 });
+    await renders.start();
+    try {
+      service = new ProductionService(ws.store, ws.media, renders);
+      await ws.create();
+      const { report } = await pass({ realRenderCheck: true });
+      expect(ran(report, "check-render")).toEqual([ID]);
+      const d = await doc();
+      const silent = report.findings.filter((f) => f.code === "narration_silent");
+      expect(silent.map((f) => [f.sceneId, f.severity])).toEqual(speakingScenes(d).map((s) => [s.id, "material"]));
+      expect(d.stage).not.toBe("review");
     } finally {
       process.chdir(cwd);
       renders.stop();

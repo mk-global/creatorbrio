@@ -122,7 +122,7 @@ export interface ResolvedVoice {
 /** The voice a production is narrated with: its own, else its brand's; refused in words a person can act on. */
 export function resolveVoice(production: { voice: VoiceSettings | null }, brand: BrandNarration | undefined, installation: NarrationInstallation): ResolvedVoice {
   const voice = production.voice ?? voiceSnapshot(brand);
-  if (!voice) throw new NarrationError("user-correctable", "no_voice", "No narration voice is chosen. Set the brand's narration voice in its narration settings (the brands API, PUT /api/brands/<id>; the Brands screen has no control for it yet), or give the production a voice, then make the video again");
+  if (!voice) throw new NarrationError("user-correctable", "no_voice", "No narration voice is chosen. Set the brand's narration voice on the Brands screen (Edit brand, then Narration voice), or give the production a voice, then make the video again");
   const engine = voice.engine ?? defaultEngine(installation);
   if (!engine) throw new NarrationError("configuration", "engine_not_configured", `No narration engine is set up. Add ${ELEVENLABS_KEY_ENV} to .env.local, or set up a local engine, and restart CreatorBrio`);
   if (!installation[engine].configured) {

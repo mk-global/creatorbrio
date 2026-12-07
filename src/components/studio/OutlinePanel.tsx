@@ -12,25 +12,43 @@
  * line's claim links, so it is no longer held from narration or checked
  * against research claims, and a claim that changes later does not touch it.
  * This is how a held line is released from the Studio; a note says so. A line
- * the latest pass held from narration (`held`, the ids its finding names) is
- * marked beside its field, in words and in the field's border, and the field
- * is described by the mark; one the person has already rewritten (it cites
- * nothing now) is not, whatever the last pass saw. The mark says what
- * rewriting does to the scene's caption, by the same rule the compiler uses
- * (`sceneCaptionSource`): an automatic caption follows the script, so it shows
- * the rewritten line while the scene is as the pass made it, and may not once
- * the scene was edited by hand, until the person undoes that edit or edits the
- * caption in the Inspector; a caption a person or an agent wrote or edited in
- * the Inspector is left as it is, and the Inspector is where it is edited.
+ * held from narration (one the production's view names in `heldLineIds`, which
+ * the server decides from this document by the compiler's rule, so whatever
+ * state a run is in and whatever its latest pass reported, #356) is marked
+ * beside its field, in words and in the field's border, in the Warning tone
+ * (it needs attention; nothing failed), and the field is described by the
+ * mark; a rewritten line cites nothing, so it is never held. **Make this line
+ * mine** beside the mark releases a line that is right as it is: the same
+ * edit, with its words unchanged (#357).
+ * The mark says what rewriting does to the scene's caption, by the same rule
+ * the compiler uses (`sceneCaptionSource`): an automatic caption follows the
+ * script, so it shows the rewritten line while the scene is as the pass made
+ * it, and may not once the scene was edited by hand, until the person undoes
+ * that edit or edits the caption in the Inspector; a caption a person or an
+ * agent wrote or edited in the Inspector is left as it is, and the Inspector
+ * is where it is edited.
+ *
+ * A line the latest pass's editorial review named in a material finding has a
+ * mark of its own after any held mark (`editorial`, from the run's report:
+ * the review is a pass's judgement, not a rule of the document, #356). It
+ * shows the finding's whole message: an open one, which holds the video from
+ * review, in the Warning tone; one on a line that is the person's, never
+ * rewritten automatically, in a neutral one. Once the line's text or claim
+ * links are no longer what the review judged, the mark says the finding is
+ * from before the line changed, in the neutral tone, and that the next pass
+ * reviews the line as it is (and leaves out a line the person rewrote).
  */
 import { useRef, useState } from "react";
+import { AlertTriangle, MessageSquare } from "lucide-react";
 
+import { Button } from "@/components/ui/button";
 import { CAPTION_LIMITS } from "@/lib/video/capabilities/captions";
 import { isCaptionsClip } from "@/lib/video/capabilities/catalog";
 import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
 import { SCRIPT_LIMITS } from "@/lib/video/autopilot/script-limits";
 import { sceneCaptionSource, type CaptionSource } from "@/lib/video/production/caption-source";
 
+import type { EditorialLineMark } from "@/lib/video/studio/autopilot-status";
 import type { CommandOutcome } from "@/lib/video/studio/production-session";
 import { cn } from "@/lib/utils";
 import type { Production, Scene } from "@/types/production";
@@ -46,6 +64,43 @@ const REWRITING: Record<CaptionSource | "edited", string> = {
   own: "Rewriting it here releases it but does not change this scene's caption, which you or an agent wrote or edited: it shows its own words again once no line of the scene is held, and the Inspector is where to edit it.",
   none: "Rewrite it here to release it.",
 };
+
+const NEUTRAL = { box: "border-border bg-muted/40", icon: "text-muted-foreground", Icon: MessageSquare } as const;
+
+/** A held line needs the person's attention and nothing failed, so its mark is in the Warning tone, as an open finding's is. */
+const HELD = { box: "border-warning/40 bg-warning-surface", icon: "text-warning" } as const;
+
+/**
+ * An editorial finding's mark, by its code, and by whether the line has changed since the review judged it, when the
+ * finding is about words the line no longer has and asks nothing more of it. The Warning tone is `Notice`'s
+ * (`src/components/ui/notice.tsx`), text in the foreground colour.
+ */
+const EDITORIAL = {
+  editorial_open: { label: "Editorial finding, open.", says: "It holds the video from review; rewriting the line here makes it yours and settles it.", box: "border-warning/40 bg-warning-surface", icon: "text-warning", Icon: AlertTriangle },
+  editorial_on_your_line: { label: "Editorial finding on your line.", says: "Automatic production never rewrites it.", ...NEUTRAL },
+  changed: { label: "Editorial finding, from before this line changed.", says: "The latest pass reviewed the line as it was; the next pass reviews it as it is now, and leaves out a line you rewrote, which is yours.", ...NEUTRAL },
+} as const;
+
+function EditorialMarks({ id, marks }: { id: string; marks: readonly EditorialLineMark[] }) {
+  return (
+    <div id={id} className="col-start-2 space-y-1">
+      {marks.map((mark, i) => {
+        const { label, says, box, icon, Icon } = EDITORIAL[mark.changed ? "changed" : mark.code];
+        return (
+          <p key={i} className={cn("flex items-start gap-1.5 rounded-md border px-2 py-1 text-[11px] leading-relaxed text-foreground", box)}>
+            <Icon aria-hidden className={cn("mt-0.5 h-3 w-3 shrink-0", icon)} />
+            <span className="min-w-0 break-words">
+              <span className="font-medium">{label}</span> {mark.message} {says}
+            </span>
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
+/** A mark's id, by its scene and its line: ids hold no `:`, so no two pairs give one id. */
+const markId = (kind: "held" | "editorial", scene: Scene, lineId: string) => `outline-${kind}-${scene.id}:${lineId}`;
 
 function sceneLines(production: Production, scene: Scene) {
   const lines = new Map((production.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
@@ -92,18 +147,21 @@ function Field({ label, value, max, disabled, describedBy, held, onCommit }: { l
           setDraft(value);
         }
       }}
-      className={cn("h-8 w-full rounded-md border bg-surface px-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring read-only:opacity-60", held ? "border-destructive" : "border-border")}
+      className={cn("h-8 w-full rounded-md border bg-surface px-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring read-only:opacity-60", held ? "border-warning" : "border-border")}
     />
   );
 }
 
-export function OutlinePanel({ held = [] }: { held?: readonly string[] }) {
+/** `spoken`: the script's lines are spoken lines whether or not it has chapters, as in a production with no automatic run (#357). */
+export function OutlinePanel({ editorial = new Map(), spoken = false }: { editorial?: ReadonlyMap<string, readonly EditorialLineMark[]>; spoken?: boolean }) {
   const { session, state } = useWorkspace();
   const production = state.view.production;
+  const held = new Set(state.view.heldLineIds);
   const scenes = production.storyboard?.scenes ?? [];
   if (scenes.length === 0) return <p className="text-xs text-muted-foreground">The outline appears here once it is written.</p>;
   // A narrated script (it has chapters) has spoken lines of up to 300 characters; a one-cue caption is shorter.
-  const narrated = production.script?.chapters !== undefined;
+  // Only automatic production's silent outline writes a script whose lines are captions, so one with no run is spoken (#357).
+  const narrated = spoken || production.script?.chapters !== undefined;
   const cites = narrated && scenes.some((scene) => sceneLines(production, scene).some((line) => line.claimIds.length > 0));
   return (
     <div className="min-w-0">
@@ -116,7 +174,7 @@ export function OutlinePanel({ held = [] }: { held?: readonly string[] }) {
       <ol className="mt-1.5 space-y-2">
         {scenes.map((scene, i) => {
           const lines = sceneLines(production, scene);
-          const anyHeld = lines.some((line) => line.claimIds.length > 0 && held.includes(line.id));
+          const anyHeld = lines.some((line) => held.has(line.id));
           const caption = anyHeld ? sceneCaptionSource(production, scene, isCaptionsClip) : "none";
           // The engine records whether the scene's clips are still what the pass made (`diverged`), from their content.
           const source = caption === "script" && scene.realization?.diverged !== false ? "edited" : caption;
@@ -132,9 +190,12 @@ export function OutlinePanel({ held = [] }: { held?: readonly string[] }) {
                 onCommit={(title) => session.apply(`Title of scene ${i + 1}`, [{ op: "editScene", sceneId: scene.id, patch: { title } }])}
               />
               {lines.map((line, k) => {
-                const isHeld = line.claimIds.length > 0 && held.includes(line.id);
-                const heldId = `outline-held-${line.id}`;
-                const describedBy = [cites && line.claimIds.length > 0 ? NOTE_ID : null, isHeld ? heldId : null].filter(Boolean).join(" ");
+                const isHeld = held.has(line.id);
+                // A line may be shown in several scenes: each row's marks are its own, so its field is described by them and every id is used once.
+                const heldId = markId("held", scene, line.id);
+                const marks = editorial.get(line.id) ?? [];
+                const editorialId = markId("editorial", scene, line.id);
+                const describedBy = [cites && line.claimIds.length > 0 ? NOTE_ID : null, isHeld ? heldId : null, marks.length > 0 ? editorialId : null].filter(Boolean).join(" ");
                 return (
                   <div key={`line-${line.id}`} className="contents">
                     <span />
@@ -149,10 +210,28 @@ export function OutlinePanel({ held = [] }: { held?: readonly string[] }) {
                       onCommit={(text) => session.apply(narrated ? `Line ${k + 1} of scene ${i + 1}` : `Caption of scene ${i + 1}`, [{ op: "editScriptLine", lineId: line.id, text, ...(line.claimIds.length > 0 ? { claimIds: [] } : {}) }])}
                     />
                     {isHeld ? (
-                      <p id={heldId} className="col-start-2 text-[11px] text-destructive">
-                        <span className="font-medium">Held from narration.</span> It cites a claim not assessed as supported, so previews and renders leave it out. {REWRITING[source]}
-                      </p>
+                      <div className="col-start-2 flex flex-wrap items-start gap-1.5">
+                        <p id={heldId} className={cn("flex min-w-0 flex-1 basis-64 items-start gap-1.5 rounded-md border px-2 py-1 text-[11px] leading-relaxed text-foreground", HELD.box)}>
+                          <AlertTriangle aria-hidden className={cn("mt-0.5 h-3 w-3 shrink-0", HELD.icon)} />
+                          <span className="min-w-0 break-words">
+                            <span className="font-medium">Held from narration.</span> It cites a claim not assessed as supported, so previews and renders leave it out. {REWRITING[source]}
+                          </span>
+                        </p>
+                        {/* The release for a line that is right as it is: the same edit as a rewrite, with its words unchanged (#357). */}
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 px-2 text-[11px]"
+                          disabled={state.busy}
+                          aria-describedby={heldId}
+                          onClick={() => void session.apply(`Make line ${k + 1} of scene ${i + 1} yours`, [{ op: "editScriptLine", lineId: line.id, text: line.text, claimIds: [] }])}
+                        >
+                          Make this line mine
+                        </Button>
+                      </div>
                     ) : null}
+                    {marks.length > 0 ? <EditorialMarks id={editorialId} marks={marks} /> : null}
                   </div>
                 );
               })}

@@ -12,6 +12,7 @@
  */
 
 import type { HistoryResult } from "../changes";
+import { heldLines } from "../claims";
 import type { LoadedProduction, MutationResult, StoreFailure } from "../store";
 
 export const MAX_BODY_BYTES = 2 * 1024 * 1024;
@@ -163,15 +164,23 @@ export function failureResponse(result: Failure | (HistoryResult & { status: "co
 // ---------------------------------------------------------------------------
 // Serialising state
 
-/** What a caller sees of a production: the document, history as revisions, labels and the run. Never documents of every step, owner process details or paths. */
+/**
+ * What a caller sees of a production: the document, history as revisions, labels and the run. Never documents of every step,
+ * owner process details or paths. `heldLineIds` names the script lines the document holds from narration now (`heldLines`
+ * in `../claims`, the compiler's rule), which the Studio's Outline marks whatever state a run is in (#356), and `heldLines`
+ * gives each with the claims that hold it and why, so a client can release it (#357).
+ */
 export function productionView(state: LoadedProduction) {
   const h = state.history;
+  const held = heldLines(h.current);
   const step = (s: (typeof h.undo)[number]) => ({ label: s.label, changeSetIds: s.changeSetIds, runId: s.runId, fromRevision: s.before.revision, toRevision: s.after.revision });
   return {
     productionId: state.productionId,
     generation: state.generation,
     revision: h.current.revision,
     production: h.current,
+    heldLineIds: held.map((l) => l.lineId),
+    heldLines: held,
     history: {
       undo: h.undo.map(step),
       redo: h.redo.map(step),

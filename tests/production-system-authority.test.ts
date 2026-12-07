@@ -14,6 +14,7 @@ import {
   applyChangeSet,
   applyToHistory,
   createHistory,
+  heldBy,
   realizationDigest,
   SYSTEM_OPS,
   undo,
@@ -525,6 +526,88 @@ describe("a captions clip automatic production made stays its own through change
     const made = edit(doc, [clear, { op: "removeClip", clipId: "svc-cap", ripple: false }, { op: "insertClip", trackId: "hx-gfx", clip: { ...again, sceneId: "scene-h2" } }]);
     expect(stamp(made, "svc-cap")).toEqual({ by: "user", changeSetId: "cs-user-edit" });
     expect(clipOf(made, "svc-cap")!.sceneId).toBe("scene-h2");
+  });
+
+  it("keeps the surviving half automatic when one change set splits a caption and removes the original, as two change sets do (#357)", () => {
+    const doc = captioned();
+    const split = [
+      { op: "splitClip", clipId: "svc-cap", atFrame: 30, newClipId: "svc-cap-2" },
+      { op: "setGraphicParams", clipId: "svc-cap", params: CUES([0, 30, "One two."]) },
+      { op: "setGraphicParams", clipId: "svc-cap-2", params: CUES([0, 30, "Three four."]) },
+    ];
+    // The scene's realization names the clip, so the person clears it to remove the clip, as the Studio's delete would have to.
+    const clear = { op: "setSceneRealization", sceneId: "scene-h1", realization: null };
+    const remove = { op: "removeClip", clipId: "svc-cap", ripple: false };
+    const together = edit(doc, [clear, ...split, remove]);
+    expect(clipOf(together, "svc-cap")).toBeUndefined();
+    expect(stamp(together, "svc-cap-2")).toEqual(SYSTEM);
+    // The Studio's way, in two change sets, gives the same.
+    expect(stamp(edit(edit(doc, [clear, ...split]), [remove]), "svc-cap-2")).toEqual(SYSTEM);
+    // A clip removed and inserted again under its id is a new clip, and so is a half split from it after.
+    const again = serviceCaptions().clip as Record<string, unknown>;
+    const remade = edit(doc, [remove, { op: "insertClip", trackId: "hx-gfx", clip: again }, ...split]);
+    expect(stamp(remade, "svc-cap")).toEqual({ by: "user", changeSetId: "cs-user-edit" });
+    expect(stamp(remade, "svc-cap-2")).toEqual({ by: "user", changeSetId: "cs-user-edit" });
+  });
+
+  it("makes an automatic caption the person's, with the words it holds, in one step that undo takes back (#357)", () => {
+    const doc = captioned();
+    const created = createHistory(doc);
+    if (!created.ok) throw new Error("fixture not admitted");
+    const kept = applyToHistory(created.history, person(doc, [{ op: "keepCaptionWords", clipId: "svc-cap" }]));
+    if (kept.result.status !== "applied") throw new Error(JSON.stringify(kept.result));
+    const now = kept.history.current;
+    expect(stamp(now, "svc-cap")).toEqual({ by: "user", changeSetId: "cs-user" });
+    // Nothing but whose words they are changes.
+    expect(clipOf(now, "svc-cap")!.capability).toEqual(clipOf(doc, "svc-cap")!.capability);
+    // A scene whose caption is the person's is theirs: automatic production never realizes it again over their words.
+    expect(heldBy(now, sceneOf(now, "scene-h1"))).toBe("edited by hand");
+    expect(sceneOf(now, "scene-h1").realization!.diverged).toBe(true);
+    const again = applyChangeSet(now, svc(now, [{ op: "removeClip", clipId: "svc-cap", ripple: false }, serviceCaptions(), { op: "setSceneRealization", sceneId: "scene-h1", realization: { clipIds: ["svc-cap"] } }]), scopedTo("scene-h1"));
+    refused(again, "operations", "forbidden");
+    // Undo gives the caption back to automatic production, and the scene is as the pass made it again.
+    const undone = undo(kept.history, { changeSetId: "cs-undo", at: AT });
+    expect(stamp(undone.history.current, "svc-cap")).toEqual(SYSTEM);
+    expect(heldBy(undone.history.current, sceneOf(undone.history.current, "scene-h1"))).toBeNull();
+  });
+
+  it("lets only a person keep a caption's words, only on a captions clip, and refuses any other field", () => {
+    const doc = captioned();
+    const keep = { op: "keepCaptionWords", clipId: "svc-cap" };
+    refused(applyChangeSet(doc, cs(doc, [keep], "agent"), RUN), "operations", "forbidden");
+    refused(applyChangeSet(doc, svc(doc, [keep]), RUN), "operations", "forbidden");
+    expect(SYSTEM_OPS.has("keepCaptionWords" as never)).toBe(false);
+    refused(applyChangeSet(doc, person(doc, [{ op: "keepCaptionWords", clipId: "hx-diagram" }])), "operations", "invalid_op");
+    refused(applyChangeSet(doc, person(doc, [{ op: "keepCaptionWords", clipId: "no-such-clip" }])), "operations", "not_found");
+    refused(applyChangeSet(doc, person(doc, [{ ...keep, words: ["Other words."] }])), "change_set", "invalid_op");
+  });
+
+  it("never keeps a caption's words in a locked scene, nor outside the scope a person's change set names (#357)", () => {
+    let locked = captioned();
+    for (const status of ["approved", "producing", "realized", "final", "locked"]) locked = edit(locked, [{ op: "setSceneStatus", sceneId: "scene-h1", status }]);
+    // Whose words a caption holds decides what it shows, so a locked scene's caption stays automatic production's, as its words stay.
+    refused(applyChangeSet(locked, person(locked, [{ op: "keepCaptionWords", clipId: "svc-cap" }])), "operations", "forbidden");
+    const doc = captioned();
+    const keep = (sceneId: string) => applyChangeSet(doc, cs(doc, [{ op: "keepCaptionWords", clipId: "svc-cap" }], "user", { scope: { sceneIds: [sceneId] } }));
+    refused(keep("scene-h2"), "scope", "out_of_scope");
+    expect(stamp(applied(keep("scene-h1")), "svc-cap").by).toBe("user");
+  });
+
+  it("lets a caption whose words the person kept leave its scene in the same change set, as writing words does", () => {
+    const doc = captioned();
+    const clear = { op: "setSceneRealization", sceneId: "scene-h1", realization: null };
+    const moved = edit(doc, [clear, { op: "keepCaptionWords", clipId: "svc-cap" }, { op: "setClipScene", clipId: "svc-cap", sceneId: null }]);
+    expect(stamp(moved, "svc-cap").by).toBe("user");
+    expect(clipOf(moved, "svc-cap")!.sceneId).toBeUndefined();
+  });
+
+  it("treats a realized scene whose caption a person made again, with the same words, as theirs (#357)", () => {
+    const doc = captioned();
+    const again = edit(doc, [{ op: "removeClip", clipId: "svc-cap", ripple: false }, serviceCaptions()]);
+    expect(stamp(again, "svc-cap").by).toBe("user");
+    expect(heldBy(again, sceneOf(again, "scene-h1"))).toBe("edited by hand");
+    // A trim, which leaves the caption automatic, leaves a scene whose clips are otherwise as realized to automatic production as before.
+    expect(heldBy(doc, sceneOf(doc, "scene-h1"))).toBeNull();
   });
 
   it("is undone with the change: an undo brings the stamp of the content it restores", () => {

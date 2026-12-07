@@ -5,17 +5,32 @@
  * separately; these tests hold each guarantee it relies on, directly.
  */
 import { spawn, spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** A seam on the ledger's file system: a test may hold one hard link until it lets it go. */
 const linkHook = vi.hoisted(() => ({ pause: null as null | { target: string; reached: () => void; release: Promise<void> } }));
+/** While `events` is set, the files synced and renamed, in order. */
+const fsTrace = vi.hoisted(() => ({ events: null as null | Array<["sync", string] | ["rename", string, string]> }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
   return {
     ...actual,
+    open: async (...args: Parameters<typeof actual.open>) => {
+      const handle = await actual.open(...args);
+      const sync = handle.sync.bind(handle);
+      handle.sync = async () => {
+        fsTrace.events?.push(["sync", String(args[0])]);
+        return sync();
+      };
+      return handle;
+    },
+    rename: async (from: string, to: string) => {
+      fsTrace.events?.push(["rename", from, to]);
+      return actual.rename(from, to);
+    },
     link: async (existing: string, target: string) => {
       const pause = linkHook.pause;
       if (pause && target.endsWith(pause.target)) {
@@ -29,7 +44,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 
 import { changedInputs, clipSlice, digest, fingerprint, productionSlice, sceneSlice } from "@/lib/video/autopilot/fingerprint";
-import { Ledger, newBudget, remainingUsd, REPORTS_RETAINED } from "@/lib/video/autopilot/ledger";
+import { Ledger, newBudget, remainingNarrationCharacters, remainingUsd, REPORTS_RETAINED } from "@/lib/video/autopilot/ledger";
 import type { AttemptRecord, ReconcileReport, StepRecord } from "@/lib/video/autopilot/types";
 import type { Clip, Production, Scene } from "@/types/production";
 
@@ -90,6 +105,14 @@ describe("the budget", () => {
     expect(remainingUsd({ ...newBudget(Infinity) })).toBe(0);
     expect(remainingUsd({ ...newBudget(2), spentUsd: -100 })).toBe(0);
     expect(remainingUsd({ ...newBudget(-1) })).toBe(0);
+  });
+
+  it("counts narration characters possibly charged against the narration cap with those charged, failing closed (#366)", () => {
+    expect(remainingNarrationCharacters(newBudget(1, 1000))).toBe(1000);
+    expect(remainingNarrationCharacters({ ...newBudget(1, 1000), narrationCharacters: 300, narrationUncertainCharacters: 200 })).toBe(500);
+    expect(remainingNarrationCharacters({ ...newBudget(1, 1000), narrationUncertainCharacters: 2000 })).toBe(0);
+    expect(remainingNarrationCharacters({ ...newBudget(1, 1000), narrationUncertainCharacters: -5 })).toBe(0);
+    expect(remainingNarrationCharacters({ ...newBudget(1, 1000), narrationUncertainCharacters: 1.5 })).toBe(0);
   });
 });
 
@@ -342,6 +365,31 @@ describe("step records", () => {
     await writeFile(path.join(ledger.dir, "steps", `${FP(4)}.json`), JSON.stringify(step({ fingerprint: FP(3) })));
     expect(await ledger.readStep(FP(4))).toBeNull();
     expect((await ledger.listSteps()).map((s) => s.fingerprint)).toEqual([FP(3)]);
+  });
+});
+
+describe("durability", () => {
+  it("syncs a record before it replaces the one on disk and its folder after, privately, so a power loss never undoes a record already acted on (#366)", async () => {
+    const ledger = new Ledger(root, "prod-a", "i1");
+    await ledger.writeRun(ledger.newRun(2, AT));
+    fsTrace.events = [];
+    try {
+      // The mark a narration request carries before it is sent once more, and the run record beside it.
+      await ledger.writeStep(step({ status: "failed", outputs: { retried: "true", retryOutcome: "unknown" } }));
+      await ledger.updateRun((run) => ({ ...run!, state: "running" }));
+      const events = fsTrace.events;
+      for (const file of [path.join(ledger.dir, "steps", `${FP(1)}.json`), path.join(ledger.dir, "run.json")]) {
+        const renamed = events.findIndex((e) => e[0] === "rename" && e[2] === file);
+        expect(renamed, file).toBeGreaterThan(-1);
+        const synced = events.findIndex((e) => e[0] === "sync" && e[1] === events[renamed][1]);
+        expect(synced, file).toBeGreaterThan(-1);
+        expect(synced, file).toBeLessThan(renamed);
+        expect(events.findIndex((e, i) => i > renamed && e[0] === "sync" && e[1] === path.dirname(file)), file).toBeGreaterThan(renamed);
+        expect((await stat(file)).mode & 0o777, file).toBe(0o600);
+      }
+    } finally {
+      fsTrace.events = null;
+    }
   });
 });
 

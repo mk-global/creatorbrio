@@ -7,6 +7,8 @@ import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { Finding } from "@/lib/video/autopilot/types";
+
 const hooks = vi.hoisted(() => ({ values: [] as unknown[], next: 0 }));
 vi.mock("react", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react")>();
@@ -21,12 +23,12 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 
-const { NarrationBudgetForm, narrationSummary } = await import("@/components/studio/NarrationBudgetForm");
+const { NarrationBudgetForm, narrationSummary, possiblyChargedSummary } = await import("@/components/studio/NarrationBudgetForm");
 const { MAX_NARRATION_CHARACTERS } = await import("@/lib/video/autopilot/budget-limits");
 const { PreviewNotices } = await import("@/components/studio/PreviewNotices");
 
 type Budget = Parameters<typeof narrationSummary>[0];
-const budget = (narrationCharacters: number, narrationCapCharacters: number | null): Budget => ({ capUsd: 5, spentUsd: 0, uncertainUsd: 0, narrationCharacters, narrationCapCharacters, otherPaidUsd: 0, estimate: true });
+const budget = (narrationCharacters: number, narrationCapCharacters: number | null, narrationUncertainCharacters = 0): Budget => ({ capUsd: 5, spentUsd: 0, uncertainUsd: 0, narrationCharacters, narrationUncertainCharacters, narrationCapCharacters, otherPaidUsd: 0, estimate: true });
 
 function find(node: ReactNode, accept: (props: Record<string, unknown>, type: unknown) => boolean): ReactElement<Record<string, unknown>> | null {
   if (Array.isArray(node)) {
@@ -46,6 +48,15 @@ describe("the narration summary", () => {
     expect(narrationSummary(budget(0, null))).toBe("No narration budget");
     expect(narrationSummary(budget(1234, null))).toBe("Narration 1,234 characters, no cap");
     expect(narrationSummary(budget(1234, 20_000))).toBe("Narration 1,234 of 20,000 characters");
+  });
+
+  it("says the characters that may have been charged apart from those charged, never folded into them (#366)", () => {
+    expect(narrationSummary(budget(1234, 20_000, 300))).toBe("Narration 1,234 of 20,000 characters");
+    expect(possiblyChargedSummary(budget(1234, 20_000, 300))).toBe("300 possibly charged");
+    expect(possiblyChargedSummary(budget(1234, 20_000, 1_500))).toBe("1,500 possibly charged");
+    expect(possiblyChargedSummary(budget(1234, 20_000))).toBeNull();
+    // A run the API read before the field existed has none.
+    expect(possiblyChargedSummary({} as Budget)).toBeNull();
   });
 });
 
@@ -118,6 +129,19 @@ describe("the narration budget form", () => {
     expect(said).toHaveLength(5);
   });
 
+  it("refuses a cap below the characters charged and possibly charged together (#366)", async () => {
+    const b = budget(1000, 5000, 500);
+    type(b, "1499");
+    submit(b);
+    await settle();
+    expect(sent).toEqual([]);
+    expect(said).toEqual([`Choose a whole number of characters from 1,500 to ${MAX_NARRATION_CHARACTERS.toLocaleString("en-US")}.`]);
+    type(b, "1500");
+    submit(b);
+    await settle();
+    expect(sent).toEqual([1500]);
+  });
+
   it("can be used only while the run's controls are", () => {
     expect(find(render(budget(0, null), false), (p) => p.id === "nb-narration")!.props.disabled).toBe(true);
     expect(find(render(budget(0, null), false), (p) => p.type === "submit")!.props.disabled).toBe(true);
@@ -135,5 +159,65 @@ describe("the preview's note on narration it does not play", () => {
     (find(tree, (p) => typeof p.onClick === "function")!.props.onClick as () => void)();
     expect(selected).toEqual(["scene-1-voice"]);
     expect(PreviewNotices({ notices: [], onSelectClip: () => {} })).toBeNull();
+  });
+});
+
+describe("the run's finding that no narration voice is chosen (#366)", () => {
+  it("links to the brand's screen, where the voice is set, and only for that finding", async () => {
+    const { AutopilotReport } = await import("@/components/studio/AutopilotReport");
+    const run = (findings: Array<{ code: string; severity: "material" | "info"; message: string }>) => ({
+      state: "idle" as const,
+      reason: null,
+      active: false,
+      passes: 1,
+      budget: budget(0, 5000),
+      report: { pass: 1, startedAt: "", endedAt: "", trigger: "start", state: "idle" as const, committedChangeSets: 0, costUsd: 0, steps: [], findings },
+    });
+    const noVoice = renderToStaticMarkup(AutopilotReport({ run: run([{ code: "narration_no_voice", severity: "material", message: "No narration voice is chosen, so the video is silent" }]), brandId: "brand one" }) as ReactElement);
+    // Straight to the brand's Narration voice section.
+    expect(noVoice).toMatch(/<a [^>]*href="\/brands\/brand%20one#voice"[^>]*>Set the brand(&#x27;|')s voice<\/a>/);
+    const other = renderToStaticMarkup(AutopilotReport({ run: run([{ code: "narration_engine_not_set_up", severity: "material", message: "No narration engine is set up" }]), brandId: "default" }) as ReactElement);
+    expect(other).not.toContain("/brands/");
+  });
+});
+
+describe("Try once more, for a take charged and not delivered (#366)", () => {
+  const run = (findings: Finding[]) => ({
+    state: "failed" as const,
+    reason: "scene 2 could not be narrated",
+    active: false,
+    passes: 1,
+    budget: budget(37, 5000),
+    report: { pass: 1, startedAt: "", endedAt: "", trigger: "start", state: "failed" as const, committedChangeSets: 0, costUsd: 0, steps: [], findings },
+  });
+  const failed: Finding = { code: "narration_take_failed", severity: "material", sceneId: "scene-2", message: "this scene's narration failed", retryCharacters: 1234 };
+
+  it("offers the button only while the finding offers it, saying it resumes the run and what it may spend", async () => {
+    const { AutopilotReport } = await import("@/components/studio/AutopilotReport");
+    const sent: string[] = [];
+    const tree = AutopilotReport({ run: run([failed]), brandId: "default", retry: { busy: false, send: (sceneId) => void sent.push(sceneId) } }) as ReactNode;
+    const button = find(tree, (p) => typeof p.onClick === "function")!;
+    expect(button.props.disabled).toBe(false);
+    expect(renderToStaticMarkup(button as ReactElement)).toContain("Try once more and resume");
+    // Described: this request's characters, charged again, and the resumed run, which may narrate other scenes too.
+    const html = renderToStaticMarkup(tree as ReactElement);
+    const described = new RegExp(`id="${button.props["aria-describedby"] as string}"[^>]*>([^<]*)<`).exec(html)?.[1] ?? "";
+    expect(described).toContain("About 1,234 characters for this scene, charged again");
+    expect(described).toContain("the resumed run may also narrate other scenes still waiting, within the narration budget");
+    // The scene is named once, by the finding's own prefix.
+    expect(html).toContain("Scene 2: </span>this scene&#x27;s narration failed");
+    (button.props.onClick as () => void)();
+    expect(sent).toEqual(["scene-2"]);
+    // Busy, or while a pass runs (the report shown is the one before it): shown but not pressable.
+    const pressable = (over: Partial<ReturnType<typeof run>>, busy = false) => !find(AutopilotReport({ run: { ...run([failed]), ...over }, brandId: "default", retry: { busy, send: () => undefined } }) as ReactNode, (p) => typeof p.onClick === "function")!.props.disabled;
+    expect(pressable({}, true)).toBe(false);
+    expect(pressable({ state: "running" as never })).toBe(false);
+    expect(pressable({ active: true })).toBe(false);
+    expect(pressable({})).toBe(true);
+    // Already tried once more, or another finding: no button.
+    const tried: Finding = { ...failed, retryCharacters: undefined };
+    for (const findings of [[tried], [{ ...failed, code: "narration_no_voice" }]]) {
+      expect(renderToStaticMarkup(AutopilotReport({ run: run(findings), brandId: "default", retry: { busy: false, send: () => undefined } }) as ReactElement)).not.toContain("Try once more");
+    }
   });
 });

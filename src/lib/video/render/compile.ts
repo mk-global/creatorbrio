@@ -147,7 +147,8 @@ function inTimelineOrder<C extends { start: number }>(clips: readonly C[]): { cl
 
 /** What a narrated scene's heard takes say (#348): their words at the frames they are said, the scene's take as made, and whether a person moved a take. */
 interface SceneSpeech {
-  words: TimedWord[];
+  /** The words the scene's heard takes play, by frame, each with the word of its take it plays. */
+  words: Array<TimedWord & { from: TakeWord }>;
   take: readonly TakeWord[];
   moved: boolean;
 }
@@ -359,12 +360,23 @@ class Compilation {
   /** The words a narrated scene's automatic caption is made again from, or null when it is compiled as stored (#348; `docs/architecture/video-rendering.md`). */
   private remadeFrom(clip: GraphicsClip, cues: ReadonlyArray<{ startFrame: number; endFrame: number; text: string }>, said: SceneSpeech): readonly TimedWord[] | null {
     const stored = cues.flatMap((c) => c.text.normalize("NFC").split(/\s+/).filter(Boolean));
-    const at = said.words.findIndex((_, i) => stored.every((w, j) => said.words[i + j]?.text === w));
-    if (at < 0) return said.words;
+    // Where the clip's words begin in a list of words, at every place a take says them more than once.
+    const startsIn = (words: ReadonlyArray<{ text: string }>) => words.flatMap((_, i) => (stored.every((w, j) => words[i + j]?.text === w) ? [i] : []));
+    const played = startsIn(said.words);
+    if (played.length === 0) return said.words;
     if (!said.moved) return null;
     const end = clip.start + clip.duration;
-    const realized = wordCues(playedWords({ start: clip.start, source: { inUs: 0, outUs: Number.POSITIVE_INFINITY } }, said.take, this.fps), clip.start, end);
-    if (realized === null || JSON.stringify(realized) !== JSON.stringify(cues.map((c) => ({ start: c.startFrame, end: c.endFrame, text: c.text })))) return null;
+    // Realization's cues for this window: of the whole take laid from the clip's start, or, for the later half of a
+    // clip split where a cue began, of the take laid so that half's first word is said at its start (#366).
+    // Each layout names the take's word its window begins with.
+    const origins = [{ origin: clip.start, first: 0 }, ...startsIn(said.take).filter((i) => i > 0).map((i) => ({ origin: clip.start - Math.round((said.take[i].startUs * this.fps) / 1_000_000), first: i }))];
+    const own = JSON.stringify(cues.map((c) => ({ start: c.startFrame, end: c.endFrame, text: c.text })));
+    const realized = origins.find(({ origin }) => JSON.stringify(wordCues(playedWords({ start: origin, source: { inUs: 0, outUs: Number.POSITIVE_INFINITY } }, said.take, this.fps), clip.start, end)) === own);
+    if (!realized) return null;
+    // This clip's words are where that word is played now; when it no longer begins them, the place said nearest the clip's start.
+    const at =
+      played.find((i) => said.words[i].from === said.take[realized.first]) ??
+      played.reduce((best, i) => (Math.abs(said.words[i].frame - clip.start) < Math.abs(said.words[best].frame - clip.start) ? i : best));
     return said.words.slice(at, at + stored.length).map((w) => ({ text: w.text, frame: Math.min(Math.max(w.frame, clip.start), end - 1) }));
   }
 
@@ -395,7 +407,7 @@ class Compilation {
         }
         if (track.muted) return;
         const speech: SceneSpeech = heard.get(scene!.id) ?? { words: [], take: words!, moved: false };
-        speech.words.push(...playedWords(clip, words!, this.fps));
+        speech.words.push(...words!.flatMap((from: TakeWord) => playedWords(clip, [from], this.fps).map((w) => ({ ...w, from }))));
         // A person moved it if its words are no longer said from where its scene's other clips begin.
         const begins = Math.min(...this.production.timeline.tracks.flatMap((t) => t.clips.filter((c) => c.sceneId === scene!.id && c !== clip).map((c) => c.start)));
         speech.moved ||= clip.provenance.by !== "system" && clip.start - Math.round((clip.source.inUs * this.fps) / 1_000_000) !== begins;

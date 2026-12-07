@@ -22,6 +22,7 @@ import { GET as listCarouselsRoute, POST as postCarouselRoute } from "@/app/api/
 import { PUT as putCarouselRoute } from "@/app/api/carousels/[id]/route";
 import { GET as listTemplatesRoute, POST as saveTemplateRoute } from "@/app/api/templates/route";
 import { POST as useTemplateRoute } from "@/app/api/templates/[id]/use/route";
+import { narrationFromForm, voiceFormOf } from "@/lib/brand-voice";
 import type { BrandConfig, BrandNarration } from "@/types/brand";
 import { NARRATION_ENGINES, type NarrationEngineName } from "@/types/production";
 import type { Carousel, CarouselsData } from "@/types/carousel";
@@ -477,6 +478,63 @@ describe("a brand's narration through the Brands screen's whole-brand save (#347
     const fixed: BrandNarration = { engine: "elevenlabs", voiceId: "voice-abc", pronunciations: { Apollo: "apollo", Dr: "Doctor", Swigert: "SWY-gurt" } };
     expect((await put({ narration: fixed })).status).toBe(200);
     expect((await stored()).narration).toEqual(fixed);
+  });
+});
+
+describe("a brand's narration voice set on the Brands screen (#366)", () => {
+  /** What the Brands screen sends: the whole stored brand through JSON, with the narration its voice form makes. */
+  const screenSave = (brand: unknown, narration: BrandNarration | null | undefined) => JSON.parse(JSON.stringify({ ...(brand as object), narration }));
+
+  it("stores the voice, model and delivery typed, keeps what the form does not show, and removes the voice when it is cleared", async () => {
+    const north = await createBrand({ name: "Northwind Labs" });
+    const put = (body: unknown) => putBrandRoute(json(`http://localhost:3000/api/brands/${north.id}`, "PUT", body), idParams(north.id));
+    const stored = async () => (await listBrands()).brands.find((b) => b.id === north.id)!;
+
+    // No voice yet, and none typed: the save says nothing about narration.
+    const untouched = narrationFromForm(voiceFormOf(undefined), undefined);
+    expect(untouched).toEqual({ ok: true, narration: undefined });
+    expect(screenSave(await stored(), undefined)).not.toHaveProperty("narration");
+
+    const typed = narrationFromForm({ engine: "elevenlabs", voiceId: " 21m00Tcm4TlvDq8ikWAM ", model: "eleven_turbo_v2_5", rate: "1.1", energy: "calm" }, undefined);
+    if (!typed.ok) throw new Error("the form refused a valid voice");
+    expect((await put(screenSave(await stored(), typed.narration))).status).toBe(200);
+    expect((await stored()).narration).toEqual({ engine: "elevenlabs", voiceId: "21m00Tcm4TlvDq8ikWAM", model: "eleven_turbo_v2_5", direction: { rate: 1.1, energy: "calm" } });
+
+    // Pronunciations and a pitch shift stored through the API are kept when the screen changes the voice.
+    await put({ narration: { engine: "elevenlabs", voiceId: "voice-abc", pronunciations: { Lovell: "LUV-ul" }, direction: { pitchShift: 2 } } });
+    const withExtras = (await stored()).narration!;
+    const changed = narrationFromForm({ ...voiceFormOf(withExtras), voiceId: "voice-xyz" }, withExtras);
+    if (!changed.ok) throw new Error("the form refused a valid voice");
+    expect((await put(screenSave(await stored(), changed.narration))).status).toBe(200);
+    expect((await stored()).narration).toEqual({ engine: "elevenlabs", voiceId: "voice-xyz", pronunciations: { Lovell: "LUV-ul" }, direction: { pitchShift: 2 } });
+
+    // Saving the brand with the form as it was is no change to its narration.
+    const same = narrationFromForm(voiceFormOf((await stored()).narration), (await stored()).narration);
+    expect(same.ok && same.narration).toEqual((await stored()).narration);
+    expect((await put(screenSave({ ...(await stored()), styleKeywords: ["calm"] }, same.ok ? same.narration : undefined))).status).toBe(200);
+    expect((await stored()).narration?.voiceId).toBe("voice-xyz");
+
+    // A cleared voice ID removes the narration default.
+    const cleared = narrationFromForm({ ...voiceFormOf((await stored()).narration), voiceId: "", model: "", rate: "", energy: "" }, (await stored()).narration);
+    expect(cleared).toEqual({ ok: true, narration: null });
+    expect((await put(screenSave(await stored(), null))).status).toBe(200);
+    expect((await stored()).narration).toBeUndefined();
+  });
+
+  it("creates a brand with the voice typed, and the server still refuses a voice the screen would not send", async () => {
+    const typed = narrationFromForm({ engine: "elevenlabs", voiceId: "voice-abc", model: "", rate: "", energy: "" }, undefined);
+    if (!typed.ok) throw new Error("the form refused a valid voice");
+    const created = await postBrandsRoute(json("http://localhost:3000/api/brands", "POST", screenSave({ name: "Voiced" }, typed.narration)));
+    expect(created.status).toBe(201);
+    expect((await created.json()).narration).toEqual({ engine: "elevenlabs", voiceId: "voice-abc" });
+    // Typed past the form, a bad voice ID or model is refused with a reason, and nothing is stored.
+    const north = await createBrand({ name: "Northwind Labs" });
+    for (const narration of [{ engine: "elevenlabs", voiceId: "not a voice" }, { engine: "elevenlabs", voiceId: "voice-abc", model: "bad model" }, { engine: "elevenlabs", voiceId: "voice-abc", direction: { rate: 2 } }]) {
+      const res = await putBrandRoute(json(`http://localhost:3000/api/brands/${north.id}`, "PUT", { narration }), idParams(north.id));
+      expect(res.status, JSON.stringify(narration)).toBe(400);
+      expect((await res.json()).error).toMatch(/^narration\./);
+    }
+    expect((await listBrands()).brands.find((b) => b.id === north.id)!.narration).toBeUndefined();
   });
 });
 

@@ -377,6 +377,26 @@ describe("an automatic caption in a narrated scene", () => {
     expect(cuesAt(two(at0, 0, "system"))).toEqual(at0);
   });
 
+  it("follows a moved take in the later half of a split at a cue boundary, even when that half's words are said twice (#366)", () => {
+    const TWICE = "Sleep well. Wake up. Sleep well. Wake up.";
+    const cues = realized(TWICE);
+    expect(cues.map((c) => c.text)).toEqual(["Sleep well.", "Wake up.", "Sleep well.", "Wake up."]);
+    // Split where the third cue begins: the later half holds the last two cues, whose words the take also says first.
+    const at = cues[2].start;
+    // The person moves the take later, by less or more than half the gap between where it says them: each half's words follow it,
+    // said where that half was made from, even when the take's first saying of them is now nearer its start.
+    for (const move of [6, 19, 24]) {
+      const n = narrated({ lines: [["line-1", TWICE, []]], says: TWICE, params: { preset: "sentence", position: "lower", cues: cues.slice(0, 2) }, second: "Sleep well. Wake up." });
+      clipOf(n.p).duration = at;
+      Object.assign(n.p.timeline.tracks[0].clips[1], { start: at, duration: FRAMES - at, capability: { ...clipOf(n.p).capability, params: { preset: "sentence", position: "lower", cues: cues.slice(2).map((c) => ({ ...c, start: c.start - at, end: c.end - at })) } } });
+      Object.assign(n.p.timeline.tracks[1].clips[0], { start: move, provenance: { by: "user", changeSetId: "cs-move" } });
+      const shown = (clipId: string) => compiled(n).plan.captions.filter((c) => c.clipId === clipId).map((c) => [c.startFrame, c.endFrame, c.text]);
+      const wakes = Math.min(cues[1].start + move, at - 1);
+      expect(shown("scene-1-cap"), `moved ${move}`).toEqual([[0, wakes, "Sleep well."], [wakes, at, "Wake up."]]);
+      expect(shown("scene-1-cap-2"), `moved ${move}`).toEqual([[at, cues[3].start + move, "Sleep well."], [cues[3].start + move, FRAMES, "Wake up."]]);
+    }
+  });
+
   it("shows a word said just outside its window at its edge when a person moves the take", () => {
     for (const [voiceAt, at] of [[0, 6], [5, 6], [30, 0]]) {
       const n = two(realized(TWO, FRAMES - at), voiceAt);

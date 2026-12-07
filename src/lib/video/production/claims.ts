@@ -69,3 +69,41 @@ export function narratableClaimIds(doc: Pick<Production, "research">): Set<strin
 export function lineNarratable(doc: Pick<Production, "research">, claimIds: readonly string[], ok: ReadonlySet<string> = narratableClaimIds(doc)): boolean {
   return claimIds.every((id) => ok.has(id));
 }
+
+/**
+ * Why a claim holds the lines that cite it (#357): no verdict describes it as
+ * it is now (`not_assessed`: none, or one about other content), or the one
+ * that does is not `supported` (`not_supported`).
+ */
+export type HeldClaimReason = "not_assessed" | "not_supported";
+
+/** A script line held from narration, with the claims it cites that hold it, in the order it cites them, and why. */
+export interface HeldLine {
+  lineId: string;
+  claims: Array<{ claimId: string; reason: HeldClaimReason }>;
+}
+
+/**
+ * The script lines held from narration now, in script order: those
+ * `lineNarratable` refuses, which the compiler leaves out of every caption,
+ * preview, render and export, each with the claims that hold it (#356, #357).
+ * Decided from the document alone, so the Studio's Outline marks exactly these
+ * whatever state a run is in, or with no run at all.
+ */
+export function heldLines(doc: Pick<Production, "research" | "script">): HeldLine[] {
+  const ok = narratableClaimIds(doc);
+  const claims = new Map((doc.research?.claims ?? []).map((c) => [c.id, c]));
+  const reason = (id: string): HeldClaimReason => {
+    const claim = claims.get(id);
+    return claim && currentVerification(doc, claim) ? "not_supported" : "not_assessed";
+  };
+  return (doc.script?.sections ?? [])
+    .flatMap((s) => s.lines)
+    .filter((l) => !lineNarratable(doc, l.claimIds, ok))
+    .map((l) => ({ lineId: l.id, claims: [...new Set(l.claimIds)].filter((id) => !ok.has(id)).map((claimId) => ({ claimId, reason: reason(claimId) })) }));
+}
+
+/** The ids of `heldLines`, in script order (#356). */
+export function heldLineIds(doc: Pick<Production, "research" | "script">): string[] {
+  return heldLines(doc).map((l) => l.lineId);
+}

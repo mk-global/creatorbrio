@@ -38,7 +38,7 @@ Research (#343) runs first in a `narrated` run, and within a narration budget th
 | `check-scene` (per scene) | verification | the scene, its clips relative to the scene's first frame, the validator, policy, profile and usage intent | findings; a ripple that only moves the scene keeps this evidence |
 | `check-narration` (per narrated scene) | verification | the take, the scene's text, the check's version, the transcriber and the threshold | a finding when whisper.cpp hears words that differ by more than a fifth; not run, never passed, where whisper.cpp cannot run |
 | `render` | render job | the compiled plan without its revision, the profile | the MP4, through the render jobs of [video-rendering.md](video-rendering.md) |
-| `check-render` | verification | the video's own bytes, the plan, the validator and policy | findings from the render's profile verification, ffprobe's canvas and duration, and one non-black frame in the middle of each scene's clips as the production holds them |
+| `check-render` | verification | the video's own bytes, the plan, the validator and policy | findings from the render's profile verification, ffprobe's canvas and duration, one non-black frame in the middle of each scene's clips as the production holds them, and sound heard wherever the plan mixes a narration take in at -30 dB or louder (a peak of at least -50 dBFS, lowered by as much as the person turned the take down), or a material `narration_silent` for that scene (#366; any sound passes, so music under a missing take would hide it); sound FFmpeg cannot measure there (`narration_unmeasured`), like missing tools, is checked again on the next pass |
 
 When every scene is realized, the render passes its checks with no material finding, no editorial finding is open on what automatic production wrote (`editorial_open`) and no material narration finding stands (narration asked for and not made, or a take that does not say its words, [Narration](#narration)), the production advances to `review`.
 A scene the person keeps against changed inputs is reported on every pass but does not hold `review`: only the person can settle it, and they may choose to keep it.
@@ -209,6 +209,8 @@ What changes afterwards is handled line by line:
   When a claim it cites changes, a material finding names the line and says to check it and to rewrite it in the Outline to settle it.
   The finding stands on every pass until the person edits the line, and is not raised again for the same claim content.
   A person who changes only which claims the line links to has edited it: that is settled for the claims as they are, and never reported as a claim that changed.
+  A claim the line cites both before and after that change is still compared by its content, so a correction to it in the same interval is reported exactly as after an edit of the line's words (#356).
+  To tell, every memory of a line keeps what each claim it cites said (`bases` in `src/lib/video/autopilot/line-memory.ts`); a memory recorded before that was kept settles such a change as before.
   A line a person inserted, which nothing recorded, is looked at once as it is, and a later change to its claims is reported the same way.
 - **The scene is one the person decided** (approved, locked, final, rejected, sent back, or edited by hand).
   A line in it is never rewritten, and a material finding says to rewrite the line in the Outline.
@@ -218,7 +220,8 @@ What changes afterwards is handled line by line:
   If automatic production wrote the line it is revised as above.
   One it may not revise stays held from narration, with a material finding, so the run shows it as needing the person's decision until the claim is assessed as supported again or the line no longer cites it.
   Only automatic production records a claim's verdict (a person's or an agent's `setClaimVerification` is refused), so in a production built by hand, or by an agent through the API, a line citing a claim stays held until automatic production verifies the claim or the person marks it their own assertion.
-  The finding quotes the first five held lines, in about 80 characters each, says how many more there are, and names every held line by id, which is how the Outline marks them.
+  Such a production has no run to verify anything, so the Studio shows its held lines under the header in the Outline, run or no run, and says that rewriting a line there, or making it the person's as it is, releases it ([video-studio-page.md](video-studio-page.md#automatic-production), #357); the production view names each held line with the claims that hold it and why, and the API's ways to release it are in [video-production-api.md](video-production-api.md#held-lines-and-caption-words).
+  The finding quotes the first five held lines, in about 80 characters each, says how many more there are, and names every held line by id.
   A held line stays in the script, is never narrated, and is left out of its scene's captions, previews, renders and exports; a scene whose every line is held keeps its title card and has no caption clip.
   The compiler enforces that, as the next paragraph says, so it holds whatever state the run is in.
   A scene the person decided is never realized again, but an automatic caption in it still follows the script when the scene is exactly as the pass made it (the next paragraph), so a held line is out of it and a rewritten line is in it.
@@ -228,7 +231,8 @@ What changes afterwards is handled line by line:
   The Studio cannot edit claims.
   When a person rewrites a line in the Outline the edit also clears the line's claim links, so it is their own words: it is no longer held, revised or reported, and the scene's caption shows it if automatic production made that caption, as the next paragraph says.
   The Outline says so beside the lines, and a rewrite made only to fix a typo drops the links too.
-  The Outline also marks each line the latest pass held, in words and in its field's border, and the field is described by the mark; a line the person has already rewritten is not marked.
+  The Outline also marks each held line, in words and in its field's border, and the field is described by the mark; a line the person has already rewritten is not marked.
+  The marks come from the document by `lineNarratable`, never from a pass's finding, so they are exactly the lines the compiler leaves out whatever state the run is in, after a stopped, failed or budget-stopped pass that never reached the narration gate too ([video-studio-page.md](video-studio-page.md#automatic-production), #356).
   The mark says what rewriting the line does to the scene's caption, by the same rule the compiler uses: the caption follows the script when automatic production made it and the scene is as the pass made it, may not show the rewritten words until the person undoes their edit or edits the caption in the Inspector when the scene was edited by hand, and is left as it is, to be edited in the Inspector, when a person or an agent wrote or edited its words; a trim, a split, a nudge or a re-timing leaves a caption automatic.
   Through the Production API an edit keeps the links unless it sends `claimIds`.
 
@@ -240,9 +244,10 @@ Only automatic production makes a clip with the `system` stamp, and it makes a s
 The engine keeps the stamp through any change that writes no words (`keepAutomaticCaptions` in `src/lib/video/production/changes/caption-ownership.ts`, run once after every operation of a change set has applied).
 A captions clip that was stamped `system` before the change set, in the same scene and capability, gets its stamp back when its cue texts in order are unchanged, or when the change set trimmed or split it and what is left is an unchanged run of them; a half of a split counts as the clip it was split from.
 So a person's or an agent's trim, nudge, drag, re-timing or split (what the Studio sends) leaves the caption automatic.
-A change to any word, a cue added or removed with no trim or split, or a clip inserted or removed stamps the clip with whoever made it, and no clip a person or an agent made is ever turned into an automatic one, since only clips stamped `system` before the change set qualify.
+A change to any word, a cue added or removed with no trim or split, or a clip inserted (an id removed and inserted again, and any half split from it, included) stamps the clip with whoever made it, and no clip a person or an agent made is ever turned into an automatic one, since only clips stamped `system` before the change set qualify.
+Removing a clip makes nothing new, so a change set that splits a caption and removes the original keeps the surviving half automatic, as the Studio's split and delete in two change sets do (#357).
 A change set may not move such a clip out of its scene (to no scene or to another) while its words are still the script's (`detachedCaptionIssues`): the compiler would no longer show the script in it, and a line held or deleted since could stay in a render.
-The person writes words of their own first, in the same change set or before, or removes the clip.
+The person writes words of their own first, in the same change set or before, keeps the words it holds as theirs (`keepCaptionWords`, below), or removes the clip.
 The move automatic production makes to keep scenes contiguous leaves a person's or an agent's stamp as it is.
 An automatic caption shows what the scene's script lines that may be narrated say now, and nothing when none may be, in every run state (stopped, failed or out of budget as well as running), and for a scene the person decided, without any pass.
 That is decided clip by clip, from the words alone, and the same way for trims and splits:
@@ -262,7 +267,11 @@ The picture, the overlay, the `.srt`, the `.vtt` and the render's snapshot (comp
 The stored clips are not changed, so the compiled plan can differ from the clips of a scene the person decided or cut.
 A scene realized with every line held has no caption clip, so a line released there appears once the scene is realized again, unless the person decided or edited it, which automatic production never realizes again; nothing leaks in the meantime, there is only no caption.
 So in a decided or hand-edited scene whose every line was held a released line has no caption until the person reopens the scene or adds a caption in the Inspector.
-A captions clip a person typed before a move by automatic production stopped taking clips over, and that a pass has moved since, may carry a `system` stamp from the earlier engine; it is treated as automatic, and the script's words replace its words.
+A captions clip a person typed before a move by automatic production stopped taking clips over, and that a pass has moved since, may carry a `system` stamp from the earlier engine; it is treated as automatic, and the script's words replace its words until the person keeps them (#357).
+Nothing reads the journal to tell such a clip from one automatic production wrote, and no authorship is rewritten automatically: on an automatic caption whose stored words differ from what the preview shows, the Studio's Inspector quotes them and offers **Use these words** ([video-studio-page.md](video-studio-page.md#inspector)), one undoable change set of the person-only `keepCaptionWords` ([video-production-api.md](video-production-api.md#held-lines-and-caption-words)).
+The clip is then the person's, and a scene with a caption that is a person's or an agent's reads as edited by hand even when the clip holds the words realization made (the realization digest marks it, `realizationDigest` in `src/lib/video/production/changes/realization.ts`), so a pass never realizes it over their caption.
+That holds for productions stored before #357 too: a realized scene that the earlier digest found unchanged, and that owns a captions clip stamped by a person or an agent, reads as edited by hand once this engine reads it, so a pass refuses to realize it again, narration and line revision leave it out, and a change to its inputs is reported as `hand_edit_kept`; its stored `diverged` turns true at the next commit.
+That is the protective direction: the earlier engine could realize such a scene again over the person's caption.
 Removing a captions clip and inserting a new one with the same words is authoring, not a change of the clip, and the engine cannot tell it from a person writing a caption of their own.
 
 The reviser of a line reads the same way: the line, the lines before and after it, the claims the line cited when it was written (each marked as still citable or not) and the claims it may cite are each inside an untrusted block, because the lines restate the claims one step on; only the labels and the markers are outside.
@@ -367,6 +376,9 @@ They are committed in a change set scoped to those lines and their scenes, and t
   A chapter in which the person has rewritten every line is asked only to retitle its scenes, and one whose scenes they have retitled only to rewrite its lines, so the message always names an action that settles the finding.
 - **A finding about a line names it.**
   Every finding about a line carries its id (`lineIds`, as the narration gate's findings do), so the pass headline counts a material one as a line that needs the person's decision instead of saying nothing needed doing.
+  The Outline marks each line a material editorial finding names (`editorial_open` or `editorial_on_your_line`) with the finding's message, from the latest pass's report ([video-studio-page.md](video-studio-page.md#automatic-production), #356).
+  Such a finding also records what the line said when it was reviewed, its text and claim links (`lineContents`), so the mark can say when the line has changed since.
+  The other findings that name a line, such as a claim changed under it (`claim_changed_*`), are counted by the headline but not marked in the Outline; a line held from narration is marked from the document itself.
   A material finding about a chapter as a whole or a title on screen names no line, and the headline counts it as a finding that needs the person's decision, so a pass that made nothing never says nothing needed doing while the production is held for one.
 - **Minor findings** are reported as information.
 
@@ -397,6 +409,7 @@ A scene is a script section, so its take is its section's narration; the engines
   A run without a narration cap makes the silent version with an information finding (`narration_budget_not_set`), since narration spends the person's provider credits, and reaches `review` with estimated timings.
   The cap is set at start (`narrationCharacters`) or through the budget route; one set on an idle or waiting run narrates at once, one set while a pass runs is acted on by one more pass unless that pass failed or stopped at a cap, and each take's cap check reads the caps from disk.
   A raised cap never continues a failed or budget-stopped run by itself: the person presses Resume, as the run states say.
+  Nor does a Resume pressed while a pass is still running (through the API, or a panel that has not caught up): it is followed by one more pass, which goes on only if the running pass left the run listening, so a take whose outcome is unknown when that pass fails is sent again only on a Resume pressed after the failure (#366).
 - **Narration asked for and not made holds review.**
   With a cap set, no voice (`narration_no_voice`), no engine set up (`narration_engine_not_set_up`; for a voice on the local engine, the finding says what is missing, #349) or an engine whose plan refuses the production (`narration_<code>`, in the engine's words) makes the silent version with a material finding, and every material finding whose code starts with `narration_` holds `review`.
   The local engine charges nothing, so its takes settle to no characters, but a run still narrates only with a cap set.
@@ -413,8 +426,9 @@ A scene is a script section, so its take is its section's narration; the engines
 - **Editorial findings about lines gate narration, not the person's render.**
   A chapter whose review has an `editorial_open` finding about one of its lines or the chapter as a whole is not narrated (one about a title holds `review` but not narration): its scenes stay silent with an information finding (`narration_waits_for_editorial`), and the run does not reach `review`.
   The other chapters' takes are bought and kept, and no take is placed anew until every chapter is clear, while a take already placed stays as it is; the compiler reads no editorial finding, so the person may preview and render meanwhile.
-- **A scene whose text cannot be shown holds all narration.**
-  While a scene's title or lines are ones realization would refuse (`title_too_long`, `caption_too_long`, `unusable_text`), nothing is bought and the video is silent with an information finding (`narration_waits_for_text`) naming the scenes; the realize step's own finding holds review, and the takes already bought are kept.
+- **A scene whose text cannot be shown holds all new narration.**
+  While a scene's title or lines are ones realization would refuse (`title_too_long`, `caption_too_long`, `unusable_text`), nothing is bought or placed, with an information finding (`narration_waits_for_text`) naming the scenes; the realize step's own finding holds review, and the takes already bought are kept.
+  Every other scene whose current take is already placed keeps it, as with an editorial finding, so no scene is laid out silent and narrated again while the text waits, and fixing it lays out only that scene (#366); with no take placed yet, the video is silent until then.
 - **Never longer than the format.**
   A narrated scene runs as long as its take and 400 ms, so after the takes are made and before any is placed the narrated length (narrated scenes as their takes, every other scene as laid out) is checked against `format.maxDurationMs`.
   When it is longer, the video is made silent with a material `narration_too_long` finding giving the seconds over, the brief's target and the three longest narrated scenes, and the takes bought are kept; buying stops once the takes made and 400 ms for each remaining scene pass the limit, and the finding then says "at least".
@@ -422,11 +436,20 @@ A scene is a script section, so its take is its section's narration; the engines
 - **Metering.**
   Before each take, its expected characters (the text sent, respellings applied, in code points) are checked against what is left of the cap, and the run stops as `budget_exhausted` before a take that would pass it, naming the scene.
   They are then reserved under the take's fingerprint (`budget.narrationReservations`) and settled exactly once, in the write that removes the reservation, to what the engine reports: `provenance.characters`, `charactersCharged` on a failure, or all that was reserved when it may have been charged without an answer (`possiblyCharged`), which the run's reason then says.
+  Possibly charged characters are kept apart from those charged, in `budget.narrationUncertainCharacters` (#366), as `uncertainUsd` is for model calls: both count against the cap, and the Studio shows them separately.
+  Characters a run counted as possibly charged before #366 stay in `narrationCharacters`, so they are shown as charged: never less than may have been billed.
+  Rolling back to code before #366 leaves `narrationUncertainCharacters` uncounted, so such a run has that many more characters left of its cap than it should; lower its narration cap by them before resuming it.
   A stop after the engine charged for a take it could not deliver records the failure first, and the stop's reason says what was charged.
-  A pass after a crash settles each reservation left from the take kept for it, or else at what was reserved, with an information finding (`narration_outcome_unknown`).
+  A pass after a crash settles each reservation left from the take kept for it, or else at what was reserved as possibly charged, with an information finding (`narration_outcome_unknown`).
 - **A failed take.**
   It is never retried in the pass: the run stops as `failed` with a material `narration_take_failed` finding, and the failure (code, class, characters, whether it may have been charged, the provider's request id) is recorded against the take's fingerprint and logged as a `narration_failed` event, with no text or key.
   A take the engine charged for and could not deliver is not sent again until what the engine is sent changes, even when only its download broke, and the finding names what to change for the engine in use (for ElevenLabs the lines, the rate within 0.7 to 1.2, the energy or the voice); any other failure is tried again when the person presses Resume.
+  Its finding also offers "Try once more and resume" (`retryCharacters`, the characters it is expected to cost again; #366): pressed, the person's grant names that exact request (`narrationRetries` on the run, by scene, to its narrate fingerprint), kept beside any other scene's, and the run resumes, so that pass may also narrate other scenes waiting, within the narration budget.
+  The next pass that narrates checks the narration budget as for any take, then marks the request's record `retried` (its `retryOutcome` "unknown" until the engine answers) and clears the grant before it sends the request.
+  A request so marked is never offered, granted or sent again, whatever came of it (charged, possibly charged, unknown after a crash or a stop, or not charged), until what it sends changes; a second press while it is out is refused, and a grant written anyway is ignored and cleared.
+  A crash after the mark and before the request left reads as a request whose charge is not known, and is blocked like any other, so it fails safe.
+  The mark, the grant and every other file the ledger replaces are synced to disk before they replace the old one, and their folder after, so a power loss cannot undo a mark already acted on.
+  A grant is cleared once a pass that narrates reaches its scene and sends that request or passes it over (a scene held, waiting or narrated differently); a pass that stops before the scene, at the narration cap or otherwise, leaves it standing for the Resume that goes on; an agent can never grant one.
 - **A take paid for is never paid for again.**
   The moment it is paid for, before it is settled, its audio is kept in the registry's generated folder (`narration-<productionId>-<fingerprint prefix>.wav`) with one atomic record of it, its word timings and what the engine reported (`autopilot/takes/<fingerprint>.json`).
   Then it is registered as generated media (`creatorbrio.narration`, whose rights stay unknown until a rights policy decides, #275), its word timings are written to `transcripts/<mediaId>.json` by the production-service, and it is recorded as the step; a pass that stopped in between, or a take an undo removed, is restored from what was kept without calling the engine.
@@ -435,7 +458,7 @@ A scene is a script section, so its take is its section's narration; the engines
   Realization places the whole take at the scene's start, makes the scene's clips as long as the take and 400 ms of silence, and times its captions from the take's words as the compiler does (`wordCues`); a scene whose words cannot all be captioned is reported (`captions_unfit`) and not realized.
   The planned length (`durationTargetMs`) stays the script's estimate at 150 words a minute, and later scenes ripple as for any change of length.
 - **Never half spoken.**
-  When a scene that needs a new take cannot get one (no engine, a take charged and not delivered, a video longer than the format, a scene whose text cannot be shown), the whole video is silent this pass with the finding that says why, and the takes bought are kept; only the chapters an editorial finding holds wait on their own.
+  When a scene that needs a new take cannot get one (no engine, a take charged and not delivered, a video longer than the format), the whole video is silent this pass with the finding that says why, and the takes bought are kept; a scene whose text cannot be shown, and the chapters an editorial finding holds, wait while the takes already placed stay.
 - **Unchanged, nothing is spent.**
   A pass over an unchanged narrated production reuses every take and check, calls no engine and commits nothing.
 - **The narration check (`check-narration`).**
@@ -449,7 +472,7 @@ A scene is a script section, so its take is its section's narration; the engines
 ## Budget and model spend
 
 Each production has a cap on estimated model spend, $8 unless the person chooses another (at most $50): a narrated run reserves each call's whole cap before it starts.
-The meters are the spend the Claude CLI reports (`total_cost_usd`), narration characters against their own cap (`narrationCapCharacters`, metered as [Narration](#narration) says) and other paid media, which is zero so far.
+The meters are the spend the Claude CLI reports (`total_cost_usd`), narration characters charged and possibly charged against their own cap (`narrationCapCharacters`, metered as [Narration](#narration) says) and other paid media, which is zero so far.
 The figure is an estimate from the CLI, not a bill.
 
 Before every call the pass writes an attempt record reserving the role's whole per-call cap.
@@ -508,8 +531,10 @@ Files are written atomically; a succeeded step record is replaced only by newer 
   A claim's verification is the exception: after its three attempts the run does not fail, the claim is left unassessed with an information finding naming it, and the pass goes on ([Claim verification](#claim-verification)).
   Change the claim's text or evidence through the Production API to verify it again; the Studio does not edit claims.
   A failed render costs no model spend and is tried again on every Resume.
-- **The server stopped during a take.** A take whose outcome is unknown keeps its reserved characters, settled at what was reserved with a `narration_outcome_unknown` finding. One paid for and kept but not settled or registered is settled from what was kept and registered on Resume without calling the engine again ([Narration](#narration)).
-- **A take failed after a charge.** The video is silent with a `narration_take_failed` finding until what the engine is sent changes, as the finding names; the failure's code, class, characters and the provider's request id are in the take's step record (`autopilot/steps/`) and the `narration_failed` log event.
+- **The server stopped during a take.** A take whose outcome is unknown keeps its reserved characters, settled at what was reserved as possibly charged with a `narration_outcome_unknown` finding.
+  One paid for and kept but not settled or registered is settled from what was kept and registered on Resume without calling the engine again ([Narration](#narration)).
+- **A take failed after a charge.** The video is silent with a `narration_take_failed` finding until what the engine is sent changes, as the finding names, or the person presses "Try once more and resume" once for that request; the failure's code, class, characters and the provider's request id are in the take's step record (`autopilot/steps/`) and the `narration_failed` log event.
+  A request tried once more that still did not deliver, or whose outcome is unknown, can only be narrated again by changing its lines, voice or delivery, as the finding names.
 - **The ledger is lost.** Delete nothing else: the next pass verifies and records what the production already holds, and makes only what is missing.
   A script is not made again, but which lines automatic production wrote is lost with its records.
   Each line is then looked at once as it is, as a person's, and is never revised; a claim corrected afterwards is reported against the lines that cite it, with a material finding that says to check them, instead of revising them.

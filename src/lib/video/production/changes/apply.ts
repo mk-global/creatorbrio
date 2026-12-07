@@ -26,6 +26,7 @@ import type {
   VideoClip,
 } from "@/types/production";
 import { framesToSourceSpanUs } from "../time";
+import { captionTexts } from "../caption-source";
 import { claimBasis, sameClaimContent } from "../claims";
 import type { Actor, AdvanceRequest, ChangeIssueCode, ChangeSet, ProductionOp } from "./types";
 
@@ -393,7 +394,12 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
       (track.clips as Clip[]).splice(index, 1);
       if (op.ripple) {
         const end = clip.start + clip.duration;
-        for (const other of track.clips as Clip[]) if (other.start >= end) other.start -= clip.duration;
+        for (const other of track.clips as Clip[]) {
+          if (other.start < end) continue;
+          other.start -= clip.duration;
+          // A clip a ripple moves is stamped as a move stamps it, so what follows a moved clip (a take's captions) follows it too (#366).
+          if (state.changeSet.by !== "system" || other.provenance.by === "system") other.provenance = stamp(state);
+        }
       }
       return;
     }
@@ -465,6 +471,15 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
       const { clip } = findClip(doc, op.clipId, `${path}.clipId`);
       if (op.sceneId === null) delete clip.sceneId;
       else clip.sceneId = op.sceneId;
+      clip.provenance = stamp(state);
+      return;
+    }
+    case "keepCaptionWords": {
+      // Whose words a caption holds is its stamp: this one is the person's from now on, with the words it has.
+      const { clip } = findClip(doc, op.clipId, `${path}.clipId`);
+      if (clip.kind !== "graphics" || captionTexts(clip) === null) fail("invalid_op", `${path}.clipId`, "only a captions clip holds words to keep");
+      // What a locked scene's caption shows never changes, and keeping its words would show them instead of the script.
+      if (doc.storyboard?.scenes.find((s) => s.id === clip.sceneId)?.status === "locked") fail("forbidden", `${path}.clipId`, "a locked scene's caption cannot change");
       clip.provenance = stamp(state);
       return;
     }

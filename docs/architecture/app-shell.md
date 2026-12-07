@@ -12,7 +12,7 @@ The visual language they follow is in [../design/design-c.md](../design/design-c
 | `/create` | New project: format, brand, size, a description, research or a template, and an optional name | The choices until **Create and open editor** or **Create and research** |
 | `/projects` | Every project, with search, this brand or all brands, a format filter, sorting, and sheet or list view | Its filters and view |
 | `/templates` | Every template, with **Use template** and delete | Nothing |
-| `/brands`, `/brands/new`, `/brands/[id]` | Brand cards, and the brand editor | The draft being edited |
+| `/brands`, `/brands/new`, `/brands/[id]` | Brand cards, and the brand editor, with the brand's narration voice (#366) | The draft being edited |
 | `/settings` | Whether Claude Code, image generation and web search for research are set up, Video Studio pairing, where your data is and what leaves this computer | Nothing |
 | `/carousel/[id]` | The editor | The editor's view state; the project lives on the server |
 | `/carousel/[id]/research` | A project's research ([research.md](research.md#the-research-screen)) | The direction being edited; the research lives on the server |

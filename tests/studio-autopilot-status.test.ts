@@ -5,8 +5,9 @@
 import { describe, expect, it } from "vitest";
 
 import type { Finding, ReportStep } from "@/lib/video/autopilot/types";
-import { autopilotStatus, heldLineIds, panelView, passToReload, reasonSentence, reportHeadline, stageLabel, stepName } from "@/lib/video/studio/autopilot-status";
+import { autopilotStatus, editorialLineMarks, panelView, passToReload, reasonSentence, reportHeadline, stageLabel, stepName } from "@/lib/video/studio/autopilot-status";
 import type { AutopilotRunView } from "@/lib/video/studio/types";
+import type { Production } from "@/types/production";
 
 function report(steps: Partial<ReportStep>[], findings: Partial<Finding>[] = []): NonNullable<AutopilotRunView["report"]> {
   return {
@@ -159,13 +160,53 @@ describe("the latest pass's headline, beside findings that name no line", () => 
   });
 });
 
-describe("the lines the latest pass held", () => {
-  it("are the ones the held-from-narration finding names, and none from another finding or no report (#345)", () => {
-    const held: Partial<Finding> = { code: "lines_held_from_narration", severity: "material", lineIds: ["line-1", "line-3"], message: "2 lines cite a claim not assessed as supported" };
-    const changed: Partial<Finding> = { code: "claim_changed_under_edited_line", severity: "material", lineIds: ["line-2"], message: "a claim changed" };
-    expect(heldLineIds(report([reused], [changed, held]))).toEqual(["line-1", "line-3"]);
-    expect(heldLineIds(report([reused], [changed]))).toEqual([]);
-    expect(heldLineIds(null)).toEqual([]);
+describe("the editorial findings the Outline marks beside a line (#356)", () => {
+  /** The production's script as the Outline has it now, with these lines. */
+  const production = (...lines: { id: string; text: string; claimIds: string[] }[]) => ({ script: { origin: "generated", sections: [{ id: "sec-1", role: "point", lines: lines.map((l) => ({ speaker: "narrator", ...l })) }] } }) as unknown as Pick<Production, "script">;
+  const open: Partial<Finding> = { code: "editorial_open", severity: "material", lineIds: ["line-2"], message: 'Why evenings matter, repetition: Repeats the hook. ("Most of us blame a bad night", still open after 2 repair rounds; suggested: Say what changes in the evening instead.)' };
+  const yours: Partial<Finding> = { code: "editorial_on_your_line", severity: "material", lineIds: ["line-2"], message: 'Why evenings matter, clarity: Two ideas in one line. ("Most of us blame a bad night", in a scene you marked final; suggested: Keep one idea.)' };
+
+  it("are the open and on-your-line findings that name a line, by line, open first, each with its whole message", () => {
+    const wholeChapter: Partial<Finding> = { code: "editorial_open", severity: "material", message: "Why evenings matter, factual-accuracy: States a fact no cited claim supports. (the chapter as a whole, still open after 2 repair rounds)" };
+    const note: Partial<Finding> = { code: "editorial_note", severity: "info", lineIds: ["line-3"], message: "a minor note" };
+    const held: Partial<Finding> = { code: "lines_held_from_narration", severity: "material", lineIds: ["line-1"], message: "1 line cites a claim not assessed as supported" };
+    const marks = editorialLineMarks(report([reused], [yours, wholeChapter, note, held, open, { ...yours, lineIds: ["line-4", "line-5"] }]), production());
+    expect([...marks.keys()].sort()).toEqual(["line-2", "line-4", "line-5"]);
+    expect(marks.get("line-2")).toEqual([
+      { code: "editorial_open", message: open.message, changed: false },
+      { code: "editorial_on_your_line", message: yours.message, changed: false },
+    ]);
+    expect(marks.get("line-4")).toEqual([{ code: "editorial_on_your_line", message: yours.message, changed: false }]);
+  });
+
+  it("are none without a report", () => {
+    expect(editorialLineMarks(null, production()).size).toBe(0);
+    expect(editorialLineMarks(report([reused]), production()).size).toBe(0);
+  });
+
+  it("say a line changed since the pass reviewed it, by its text or its claim links, and only then", () => {
+    const reviewed = { text: "Most of us blame a bad night on the coffee.", claimIds: ["claim-1"] };
+    for (const finding of [open, yours]) {
+      const recorded = { ...finding, lineContents: { "line-2": reviewed } };
+      const changed = (line: { text: string; claimIds: string[] } | null) => editorialLineMarks(report([reused], [recorded]), production(...(line ? [{ id: "line-2", ...line }] : []))).get("line-2")![0].changed;
+      expect(changed(reviewed)).toBe(false);
+      // Rewritten in the Outline: new words, and the links cleared.
+      expect(changed({ text: "My own words about coffee.", claimIds: [] })).toBe(true);
+      expect(changed({ ...reviewed, text: "My own words about coffee." })).toBe(true);
+      // Only the links changed, as an agent or an API client may: the line is the person's then too.
+      expect(changed({ ...reviewed, claimIds: [] })).toBe(true);
+      expect(changed({ ...reviewed, claimIds: ["claim-1", "claim-2"] })).toBe(true);
+      // Deleted from the script.
+      expect(changed(null)).toBe(true);
+    }
+  });
+
+  it("read as current when the report did not record what the line said, as a report from before #356 did not", () => {
+    const now = production({ id: "line-2", text: "Words written since.", claimIds: [] }, { id: "constructor", text: "A line with an awkward id.", claimIds: [] });
+    expect(editorialLineMarks(report([reused], [open]), now).get("line-2")).toEqual([{ code: "editorial_open", message: open.message, changed: false }]);
+    // What was recorded for one line says nothing about another, whatever its id.
+    const other = { ...open, lineIds: ["line-2", "constructor"], lineContents: { "line-2": { text: "Words written since.", claimIds: [] } } };
+    expect(editorialLineMarks(report([reused], [other]), now).get("constructor")).toEqual([{ code: "editorial_open", message: open.message, changed: false }]);
   });
 });
 

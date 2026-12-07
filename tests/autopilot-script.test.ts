@@ -15,10 +15,10 @@ vi.mock("@/lib/claude-path", () => ({
   getClaudePath: () => cli.path,
 }));
 
-// The Outline reads the production from the workspace; here it is given the real one a pass made.
-const outline = vi.hoisted(() => ({ production: null as unknown }));
+// The Outline reads the production's view from the workspace; here it is given the real one the Production API answers for what a pass made.
+const outline = vi.hoisted(() => ({ production: null as unknown, heldLineIds: [] as string[] }));
 vi.mock("@/components/studio/workspace", () => ({
-  useWorkspace: () => ({ session: { apply: async () => "applied" }, state: { busy: false, view: { production: outline.production } } }),
+  useWorkspace: () => ({ session: { apply: async () => "applied" }, state: { busy: false, view: { production: outline.production, heldLineIds: outline.heldLineIds } } }),
 }));
 
 // Where FFmpeg is missing (CI, #142), ffprobe is stood in for on the generated PNG stills only, as in the other pass tests.
@@ -36,7 +36,7 @@ import { DEFAULT_ROUTES, ModelRuntime } from "@/lib/video/autopilot/runtime";
 import { Ledger } from "@/lib/video/autopilot/ledger";
 import { fingerprint } from "@/lib/video/autopilot/fingerprint";
 import { VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION } from "@/lib/video/autopilot/verification";
-import { claimBasis, lineNarratable } from "@/lib/video/production/claims";
+import { claimBasis, heldLineIds, lineNarratable } from "@/lib/video/production/claims";
 import { ownedClips } from "@/lib/video/autopilot/materialize";
 import { DEFAULT_CATALOG, isCaptionsClip } from "@/lib/video/capabilities/catalog";
 import { isAutomaticCaption, sceneCaptionSource } from "@/lib/video/production/narration";
@@ -63,6 +63,7 @@ import {
   reviseInput,
 } from "@/lib/video/autopilot/revise";
 import { applyChangeSet } from "@/lib/video/production/changes";
+import { productionView } from "@/lib/video/production/api/http";
 import { CAPTION_LIMITS, cuesOfText, PHRASE_CHARS } from "@/lib/video/capabilities/captions";
 import type { SourceOutcome } from "@/lib/source-retrieval";
 import type { ReconcileReport, RunRecord } from "@/lib/video/autopilot/types";
@@ -806,6 +807,18 @@ const cuesOf = (d: Production, sceneId: string) => {
   return clip ? clip.capability.params.cues.map((c) => c.text).join(" ") : null;
 };
 const sceneOf = (d: Production, lineId: string) => d.storyboard!.scenes.find((s) => s.scriptLineIds.includes(lineId))!;
+/** The Outline as the Studio renders the stored production: its document and the held lines its view names, as `GET /api/video/productions/:id` answers them. */
+async function outlineHtml() {
+  const { OutlinePanel } = await import("@/components/studio/OutlinePanel");
+  const loaded = await ws.store.load(ID);
+  if (loaded.status !== "ok") throw new Error(loaded.status);
+  const view = productionView(loaded.state);
+  outline.production = view.production;
+  outline.heldLineIds = view.heldLineIds;
+  return renderToStaticMarkup(createElement(OutlinePanel));
+}
+/** The lines the Outline marks as held, by id: a mark's id is its scene's id and its line's, joined by a colon. */
+const markedLines = (html: string) => [...html.matchAll(/<p id="outline-held-[^":]*:([^"]*)"/g)].map((m) => m[1]);
 /** The caption clip a scene's realization made. */
 const captionClip = (d: Production, sceneId: string) => ownedClips(d, sceneId).find((o) => o.clip.id === `${sceneId}-cap`)!.clip as GraphicsClip;
 /** Every captions clip a scene owns, in timeline order: more than one after a split. */
@@ -1046,14 +1059,33 @@ describe("a held line in the captions", () => {
 });
 
 describe("a held line in a preview, a render and an export", () => {
-  /** A first pass, then the cited claim corrected by the person: its verdict is gone, and no pass has run since. */
-  async function correctedWithNoPassAfter() {
+  let runs = 0;
+  /** Applies `ops` as automatic production does: as `system`, in a run of its own, kept. */
+  async function asSystem(ops: unknown[]) {
+    const runId = `svc-${String(++runs).padStart(8, "0")}-0000-4000-8000-000000000356`;
+    expect((await ws.store.beginRun(ID, { runId })).status).toBe("applied");
+    const d = await doc();
+    const result = await ws.store.apply(ID, { id: `cs-system-${runs}`, baseRevision: d.revision, at: AT, by: "system", runId, summary: "Automatic", ops } as never);
+    expect(result.status).toBe("applied");
+    expect((await ws.store.endRun(ID, { runId, decision: "keep", changeSetId: `keep-${runs}`, at: AT })).status).toBe("applied");
+  }
+
+  /**
+   * A first pass, then the cited claim left without a supported verdict, and no pass since. By default (`missing`) the
+   * person corrects the claim, so its verdict is gone; any other verdict is one automatic production records for the
+   * claim as it is, as a verifier that judged it again would.
+   */
+  async function correctedWithNoPassAfter(verdict: "missing" | "unsupported" | "partial" | "contradicted" = "missing") {
     await ws.create();
     await pass();
     const d = await doc();
     const cited = lines(d).find((l) => l.claimIds.length > 0)!;
     const scene = sceneOf(d, cited.id);
-    await personChange([corrected(claimByText(d, "People who saw"), "People who saw bright morning light fell asleep earlier that night.")]);
+    const claim = claimByText(d, "People who saw");
+    expect(cited.claimIds).toContain(claim.id);
+    if (verdict === "missing") await personChange([corrected(claim, "People who saw bright morning light fell asleep earlier that night.")]);
+    else await asSystem([{ op: "setClaimVerification", claimId: claim.id, verification: { ...claim.verification!, verdict } }]);
+    expect((await doc()).research!.claims.find((c) => c.id === claim.id)!.verification?.verdict).toBe(verdict === "missing" ? undefined : verdict);
     const others = scene.scriptLineIds.filter((id) => id !== cited.id).map((id) => lines(d).find((l) => l.id === id)!.text);
     expect(others.length).toBeGreaterThan(0);
     return { cited, scene, others };
@@ -1080,10 +1112,17 @@ describe("a held line in a preview, a render and an export", () => {
   };
   const surfaces = (shown: Awaited<ReturnType<typeof shownBy>>) => ({ captions: spoken.captions(shown.captions), overlay: spoken.overlay(shown.overlay), srt: spoken.srt(shown.srt), vtt: spoken.vtt(shown.vtt) });
 
-  it("leaves the line out of the plan, the overlay and both sidecars, for a scene nothing has realized since its claim was corrected, and lets the stored caption be", { timeout: 90_000 }, async () => {
-    const { cited, scene, others } = await correctedWithNoPassAfter();
+  it.each([
+    ["missing, the person having corrected it", "missing"],
+    ["unsupported", "unsupported"],
+    ["partial", "partial"],
+    ["contradicted", "contradicted"],
+  ] as const)("leaves the line out of the plan, the overlay, both sidecars and a render, and marks it in the Outline, for a scene nothing has realized since its claim's verdict became %s, and lets the stored caption be", { timeout: 90_000 }, async (_, verdict) => {
+    const { cited, scene, others } = await correctedWithNoPassAfter(verdict);
     const d = await doc();
     expect(lineNarratable(d, cited.claimIds)).toBe(false);
+    // The Outline marks it, and only it, from the production's view.
+    expect(markedLines(await outlineHtml())).toEqual([cited.id]);
     // Nothing realized the scene again, so the clip the pass made still holds the line.
     expect(cuesOf(d, scene.id)).toContain(cited.text);
 
@@ -1105,10 +1144,11 @@ describe("a held line in a preview, a render and an export", () => {
       for (const other of others) expect(text, name).toContain(other);
     }
 
-    // Making the line the person's own words, with the same words, releases it: every surface shows it again.
+    // Making the line the person's own words, with the same words, releases it: every surface shows it again, and the Outline no longer marks it.
     await personChange([{ op: "editScriptLine", lineId: cited.id, text: cited.text, claimIds: [] }]);
     const released = await shownBy(await doc());
     for (const [name, text] of Object.entries(surfaces(released))) expect(text, name).toContain(cited.text);
+    expect(markedLines(await outlineHtml())).toEqual([]);
   });
 
   it("shows no caption at all for a scene whose every line is held", { timeout: 90_000 }, async () => {
@@ -1140,6 +1180,28 @@ describe("a held line in a preview, a render and an export", () => {
       expect(text, name).not.toContain(cited.text);
       for (const other of others) expect(text, name).toContain(other);
     }
+  });
+
+  // The latest pass never reached the narration gate, so no finding names the line; the Outline marks it all the same (#356).
+  const spent = () => ledger().updateRun((onDisk) => ({ ...onDisk!, budget: { ...onDisk!.budget, capUsd: onDisk!.budget.spentUsd + onDisk!.budget.uncertainUsd } }));
+  it.each([
+    ["stopped by the person", "stopped", () => pass(AbortSignal.abort())],
+    ["stopped at its budget before the claim is verified again", "budget_exhausted", async () => (await spent(), pass())],
+    ["failed, the verifier's answer not usable", "failed", async () => (await writeVerifier({ verdict: "maybe" }), pass())],
+  ] as const)("is marked in the Outline, and only it, when the pass after the correction %s", { timeout: 90_000 }, async (_, state, after) => {
+    const { cited, others } = await correctedWithNoPassAfter();
+    const { run, report } = await after();
+    expect(run.state).toBe(state);
+    expect(report.findings.filter((f) => f.lineIds?.includes(cited.id))).toEqual([]);
+    expect(markedLines(await outlineHtml())).toEqual([cited.id]);
+    // It is exactly the line the compiler leaves out.
+    for (const [name, text] of Object.entries(surfaces(await shownBy(await doc())))) {
+      expect(text, name).not.toContain(cited.text);
+      for (const other of others) expect(text, name).toContain(other);
+    }
+    // Rewritten in the Outline, it is released and no longer marked.
+    await personChange([{ op: "editScriptLine", lineId: cited.id, text: cited.text, claimIds: [] }]);
+    expect(markedLines(await outlineHtml())).toEqual([]);
   });
 
   it("leaves a held line out of a scene the person decided too, though its stored caption keeps the words", { timeout: 90_000 }, async () => {
@@ -1181,12 +1243,10 @@ describe("a held line in a preview, a render and an export", () => {
     expect(now.srt).toBe(stored.srt);
     expect(now.vtt).toBe(stored.vtt);
   }
-  /** The Outline's mark beside a held line, as the Studio renders it for this production. */
-  async function markOf(d: Production, lineId: string) {
-    const { OutlinePanel } = await import("@/components/studio/OutlinePanel");
-    outline.production = d;
-    const html = renderToStaticMarkup(createElement(OutlinePanel, { held: [lineId] }));
-    return new RegExp(`<p id="outline-held-${lineId}"[^>]*>([\\s\\S]*?)</p>`).exec(html)?.[1].replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'") ?? null;
+  /** The Outline's mark beside a held line, as the Studio renders it for the stored production. */
+  async function markOf(lineId: string) {
+    const html = await outlineHtml();
+    return new RegExp(`<p id="outline-held-[^":]*:${lineId}"[^>]*>([\\s\\S]*?)</p>`).exec(html)?.[1].replace(/<[^>]+>/g, "").replace(/&#x27;/g, "'") ?? null;
   }
 
   it("shows a line the person rewrote in the Outline, never the words the scene's caption still holds, though no pass ran since its claim was corrected", { timeout: 90_000 }, async () => {
@@ -1293,7 +1353,7 @@ describe("a held line in a preview, a render and an export", () => {
     expect(sceneCaptionSource(d, scene, isCaptionsClip)).toBe("script");
     await expectShown(d, { absent: [cited.text], present: others });
     // The scene's clips are no longer what the pass made, so the Outline says the caption may not show a rewritten line until the edit is undone.
-    const mark = await markOf(d, cited.id);
+    const mark = await markOf(cited.id);
     expect(mark).toContain("You edited this scene by hand, so its caption may not show your words until you undo that edit or edit the caption in the Inspector.");
     // The person rewrites the line: the clip still holds the old one, and it is never shown, in the plan, the overlay, the sidecars or a render.
     await rewrite(cited.id);
@@ -1925,6 +1985,60 @@ describe("a person changing only which claims a line links to", () => {
     await personChange([corrected(claimByText(await doc(), "Evening screens"), "Evening screens delay melatonin release in some adults.")]);
     expect(noticed((await pass()).report)).toHaveLength(1);
   });
+
+  it("settles in silence when the person adds a link and keeps the claim the line cited, which nothing corrected (#356)", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const cited = lines(d).find((l) => l.claimIds.length > 0)!;
+    const second = claimByText(d, "Evening screens");
+    expect(cited.claimIds).not.toContain(second.id);
+    const noticed = (report: ReconcileReport) => report.findings.filter((f) => f.code === "claim_changed_under_edited_line");
+
+    // Only a link is added: the claim the line kept citing says what it said, and the new one is the person's choice, not a change under the line.
+    await personChange([{ op: "editScriptLine", lineId: cited.id, claimIds: [...cited.claimIds, second.id] }]);
+    const first = await pass();
+    expect(noticed(first.report)).toEqual([]);
+    expect(first.run.state).toBe("idle");
+    expect(lines(await doc()).find((l) => l.id === cited.id)).toMatchObject({ text: cited.text, claimIds: [...cited.claimIds, second.id] });
+    expect(noticed((await pass()).report)).toEqual([]);
+  });
+
+  it("still reports a claim it keeps citing that was corrected in the same interval, exactly as for an edit of its words (#356)", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const cited = lines(d).find((l) => l.claimIds.length > 0)!;
+    const kept = d.research!.claims.find((c) => c.id === cited.claimIds[0])!;
+    const second = claimByText(d, "Evening screens");
+    expect(cited.claimIds).not.toContain(second.id);
+    const noticed = (report: ReconcileReport) => report.findings.filter((f) => f.code === "claim_changed_under_edited_line");
+
+    // Between two passes the person adds a link, and the claim the line already cited is corrected.
+    await personChange([{ op: "editScriptLine", lineId: cited.id, claimIds: [...cited.claimIds, second.id] }]);
+    await personChange([corrected(kept, `${kept.text} In adults.`)]);
+    const first = await pass();
+    expect(noticed(first.report)).toEqual([expect.objectContaining({ severity: "material", lineIds: [cited.id] })]);
+    // The line is theirs: never rewritten.
+    expect(lines(await doc()).find((l) => l.id === cited.id)).toMatchObject({ text: cited.text, claimIds: [...cited.claimIds, second.id] });
+    // Nothing the person did since settled it, so it stands on every pass.
+    expect(noticed((await pass()).report)).toHaveLength(1);
+    // Their edit of the line settles it.
+    await personChange([{ op: "editScriptLine", lineId: cited.id, text: "My own words about morning light, checked." }]);
+    expect(noticed((await pass()).report)).toEqual([]);
+  });
+
+  it("does not report a claim the line no longer cites, though it was corrected in the same interval", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const cited = lines(d).find((l) => l.claimIds.length > 0)!;
+    const dropped = d.research!.claims.find((c) => c.id === cited.claimIds[0])!;
+    const second = claimByText(d, "Evening screens");
+    await personChange([{ op: "editScriptLine", lineId: cited.id, claimIds: [second.id] }]);
+    await personChange([corrected(dropped, `${dropped.text} In adults.`)]);
+    expect((await pass()).report.findings.filter((f) => f.code === "claim_changed_under_edited_line")).toEqual([]);
+  });
 });
 
 describe("a person's edit while the reviser is called", () => {
@@ -2413,7 +2527,7 @@ describe("a script that cites what it may not", () => {
     expect(d.stage).not.toBe("storyboard");
   });
 
-  it("holds a line that cites a claim whose verdict is partial, stale or missing, and never one that cites a person's own claim", async () => {
+  it("holds a line that cites a claim whose verdict is not supported, stale or missing, and never one that cites a person's own claim", async () => {
     await ws.create();
     await pass();
     const d = await doc();
@@ -2427,12 +2541,21 @@ describe("a script that cites what it may not", () => {
     expect(lineNarratable(d, cited.claimIds)).toBe(true);
     // Partial: the verdict is current but not supported.
     expect(lineNarratable(variant((c) => (c.verification = { ...c.verification!, verdict: "partial" })), cited.claimIds)).toBe(false);
+    // So are unsupported and contradicted.
+    for (const verdict of ["unsupported", "contradicted"] as const) expect(lineNarratable(variant((c) => (c.verification = { ...c.verification!, verdict })), cited.claimIds), verdict).toBe(false);
     // Stale: the verdict describes other content than the claim holds now.
     expect(lineNarratable(variant((c) => (c.text = `${c.text} (corrected)`)), cited.claimIds)).toBe(false);
     // Missing: the claim has no verdict.
     expect(lineNarratable(variant((c) => delete c.verification), cited.claimIds)).toBe(false);
     // The person's own assertion is theirs and needs none.
     expect(lineNarratable(variant((c) => { c.status = "user-asserted"; delete c.evidence; delete c.verification; }), cited.claimIds)).toBe(true);
+    // One that cites a passage is verified like any claim (`needsVerification`): held without a current supported verdict.
+    expect(d.research!.claims.find((c) => c.id === claimId)!.evidence?.length).toBeGreaterThan(0);
+    expect(lineNarratable(variant((c) => { c.status = "user-asserted"; delete c.verification; }), cited.claimIds)).toBe(false);
+    expect(lineNarratable(variant((c) => (c.status = "user-asserted")), cited.claimIds)).toBe(true);
+    // The production's view names the line as held for the Outline by the same rule (#356).
+    expect(heldLineIds(d)).not.toContain(cited.id);
+    expect(heldLineIds(variant((c) => (c.verification = { ...c.verification!, verdict: "contradicted" })))).toContain(cited.id);
     // A claim that is not in the dossier at all is not narratable either.
     expect(lineNarratable(d, ["claim-not-here"])).toBe(false);
   });

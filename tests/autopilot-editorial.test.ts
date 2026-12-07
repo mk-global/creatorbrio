@@ -426,6 +426,7 @@ describe("what an editorial repair may change", () => {
     expect(lines(await doc()).find((l) => l.id === line.id)!.text).toBe(line.text);
     const finding = report.findings.find((f) => f.code === "editorial_on_your_line")!;
     expect(finding).toMatchObject({ severity: "material", sceneId: scene.id });
+    expect(finding.lineContents).toEqual({ [line.id]: { text: line.text, claimIds: line.claimIds } });
     expect(finding.message).toContain("in a scene marked final by the person");
     expect(report.findings.filter((f) => f.code === "editorial_open")).toEqual([]);
   });
@@ -1085,6 +1086,8 @@ describe("a finding about a line", () => {
     const line = chapterLines(await doc(), 0)[1];
     const open = first.report.findings.filter((f) => f.code === "editorial_open");
     expect(open).toEqual([expect.objectContaining({ severity: "material", lineIds: [line.id] })]);
+    // With what the line said when it was reviewed, so the Outline can tell when it has changed since (#356).
+    expect(open[0].lineContents).toEqual({ [line.id]: { text: line.text, claimIds: line.claimIds } });
     expect(reportHeadline(first.report)).toContain("1 line needs your decision");
 
     // A pass that makes nothing says so only for what needs no decision: the open finding still names its line.

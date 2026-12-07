@@ -11,10 +11,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { proxy } from "@/proxy";
 import { admitProduction } from "@/lib/video/production";
-import { claimBasis } from "@/lib/video/production/claims";
+import { claimBasis, heldLines } from "@/lib/video/production/claims";
 import type { Production } from "@/types/production";
 import { registerFixtureMedia } from "./helpers/media-fixtures";
-import { footageProduction, hybridProduction, scriptProduction } from "./helpers/production-fixtures";
+import { footageProduction, handBuiltProduction, hybridProduction, scriptProduction } from "./helpers/production-fixtures";
 import { restartApi } from "./helpers/api-contexts";
 
 type Handler = (request: Request, context: { params: Promise<Record<string, string>> }) => Promise<Response>;
@@ -316,6 +316,47 @@ describe("a created document carries nothing only automatic production records (
     const stored = (await read("prod-script")).body.production;
     expect(stored.research.claims[0].evidence).toEqual([{ sourceId: "src-1", quote: QUOTE }]);
     expect(stored.research.claims[0].verification).toBeUndefined();
+  });
+});
+
+describe("the lines a production made by hand holds from narration (#357)", () => {
+  const HAND = "hand-built";
+  const change = async (ops: unknown[]) => {
+    const { revision } = (await read(HAND)).body;
+    const res = await human("changes", { body: { baseRevision: revision, summary: "Release a held line", ops }, ...id(HAND) });
+    expect(res.status, res.text).toBe(200);
+    return (await read(HAND)).body;
+  };
+
+  it("names each held line with the claims that hold it and why, where only automatic production could assess them", async () => {
+    await create(handBuiltProduction(HAND));
+    const view = (await read(HAND)).body;
+    expect(view.heldLineIds).toEqual(["line-2"]);
+    expect(view.heldLines).toEqual([{ lineId: "line-2", claims: [{ claimId: "claim-1", reason: "not_assessed" }] }]);
+  });
+
+  it("releases a line when an edit leaves its claims out, as the Studio's Outline sends a rewrite", async () => {
+    await create(handBuiltProduction(HAND));
+    const view = await change([{ op: "editScriptLine", lineId: "line-2", text: "I sleep better after a walk in the morning.", claimIds: [] }]);
+    expect([view.heldLineIds, view.heldLines]).toEqual([[], []]);
+  });
+
+  it("releases a line when the person marks the claim their own assertion", async () => {
+    await create(handBuiltProduction(HAND));
+    const { production } = (await read(HAND)).body as { production: Production };
+    const claim = production.research!.claims[0];
+    const view = await change([{ op: "upsertClaim", claim: { ...claim, status: "user-asserted" } }]);
+    expect([view.heldLineIds, view.heldLines]).toEqual([[], []]);
+  });
+
+  it("says a claim whose current verdict is not supported holds a line for that reason, apart from one with no current verdict", () => {
+    const doc = handBuiltProduction(HAND);
+    const [claim] = doc.research!.claims;
+    const verification = { verdict: "contradicted", reason: "The passage says the opposite.", quoteCheck: "found", basis: claimBasis(doc, claim) } as const;
+    const other = { ...claim, id: "claim-2", text: "Another claim, judged for other words.", verification: { ...verification, verdict: "supported", basis: "0".repeat(64) } } as const;
+    doc.research!.claims = [{ ...claim, verification }, other];
+    doc.script!.sections[0].lines[1].claimIds = ["claim-1", "claim-2"];
+    expect(heldLines(doc)).toEqual([{ lineId: "line-2", claims: [{ claimId: "claim-1", reason: "not_supported" }, { claimId: "claim-2", reason: "not_assessed" }] }]);
   });
 });
 

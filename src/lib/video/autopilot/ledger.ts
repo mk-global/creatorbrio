@@ -15,12 +15,13 @@
  * HTTP; only the controller reads and writes it.
  */
 import { randomUUID } from "node:crypto";
-import { link, mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { link, mkdir, open, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Mutex } from "async-mutex";
 
 import { currentProcess, ownerAlive, type ProcessOwner } from "@/lib/video/process-owner";
 import { ID_PATTERN } from "@/lib/video/production/primitives";
+import { nodeFs } from "@/lib/video/production/store/fs";
 import type { NarrationProvenance } from "@/lib/video/narration/types";
 import { isTranscript } from "@/lib/video/narration/transcripts";
 import type { Transcript } from "@/types/production";
@@ -41,11 +42,25 @@ async function readJson<T>(file: string): Promise<T | null> {
   }
 }
 
+/**
+ * Replaces `file` with `value` durably: the new content is synced before it
+ * replaces the old, and the folder after, as the production store writes, so
+ * a record acted on (a request marked before it is sent) survives a power
+ * loss (#366).
+ */
 async function writeJsonAtomic(file: string, value: unknown): Promise<void> {
-  await mkdir(path.dirname(file), { recursive: true });
+  const dir = path.dirname(file);
+  await mkdir(dir, { recursive: true });
   const tmp = `${file}.${randomUUID()}.tmp`;
-  await writeFile(tmp, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
+  const handle = await open(tmp, "wx", 0o600);
+  try {
+    await handle.writeFile(JSON.stringify(value, null, 2) + "\n", "utf-8");
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
   await rename(tmp, file);
+  await nodeFs.syncDir(dir);
 }
 
 interface LeaseOwner extends ProcessOwner {
@@ -107,11 +122,12 @@ export function newBudget(capUsd: number, narrationCapCharacters = 0): Budget {
   return { capUsd, spentUsd: 0, uncertainUsd: 0, narrationCharacters: 0, ...(narrationCapCharacters > 0 ? { narrationCapCharacters } : {}), otherPaidUsd: 0 };
 }
 
-/** Narration characters still allowed (#348): none when no cap was set, or when an amount is not a whole number of at least zero. */
+/** Narration characters still allowed (#348): the cap less those charged and those possibly charged (#366); none when no cap was set, or when an amount is not a whole number of at least zero. */
 export function remainingNarrationCharacters(budget: Budget): number {
-  const cap = budget.narrationCapCharacters ?? 0;
-  if (!Number.isSafeInteger(cap) || !Number.isSafeInteger(budget.narrationCharacters) || cap < 0 || budget.narrationCharacters < 0) return 0;
-  return Math.max(0, cap - budget.narrationCharacters);
+  const amounts = [budget.narrationCapCharacters ?? 0, budget.narrationCharacters, budget.narrationUncertainCharacters ?? 0];
+  if (!amounts.every((n) => Number.isSafeInteger(n) && n >= 0)) return 0;
+  const [cap, charged, uncertain] = amounts;
+  return Math.max(0, cap - charged - uncertain);
 }
 
 /**
