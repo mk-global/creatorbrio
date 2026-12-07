@@ -1,6 +1,6 @@
 "use client";
 
-import { ENGINE_LABELS, RATE_RANGE, defaultModelOf, voiceProblems, type VoiceEnergy, type VoiceForm } from "@/lib/brand-voice";
+import { APPLIES_ENERGY, ENGINE_LABELS, RATE_RANGE, defaultModelOf, voiceProblems, type VoiceEnergy, type VoiceForm } from "@/lib/brand-voice";
 import { NARRATION_ENGINES, type NarrationEngineName } from "@/types/production";
 
 const ENERGIES: ReadonlyArray<{ value: VoiceEnergy | ""; label: string }> = [
@@ -51,7 +51,7 @@ export function BrandVoiceFields({ form, onChange, keptPronunciations }: { form:
           {/* Whether it is set up is the installation's question (#349): a video with this voice says what is missing. */}
           {form.engine === "local" && (
             <p id="voice-engine-hint" className="mt-1.5 text-[13px] text-graphite">
-              Needs a speech server and whisper.cpp set up on this computer. Until they are, this brand&apos;s videos are made without narration and say what is missing.
+              Needs a speech server and whisper.cpp set up on this computer; until they are, this brand&apos;s videos are made without narration and say what is missing.
             </p>
           )}
         </div>
@@ -115,13 +115,25 @@ export function BrandVoiceFields({ form, onChange, keptPronunciations }: { form:
         <label htmlFor="voice-energy" className="mb-1.5 block text-[14px] font-semibold">
           Energy
         </label>
-        <select id="voice-energy" className="field" value={form.energy} onChange={(e) => set({ energy: e.target.value as VoiceEnergy | "" })}>
+        <select
+          id="voice-energy"
+          className="field"
+          value={form.energy}
+          aria-describedby={APPLIES_ENERGY[form.engine] ? undefined : "voice-energy-hint"}
+          onChange={(e) => set({ energy: e.target.value as VoiceEnergy | "" })}
+        >
           {ENERGIES.map((e) => (
             <option key={e.value} value={e.value}>
               {e.label}
             </option>
           ))}
         </select>
+        {/* Kept, not cleared: it applies again if the brand moves to an engine that has it. */}
+        {!APPLIES_ENERGY[form.engine] && (
+          <p id="voice-energy-hint" className="mt-1.5 text-[13px] text-graphite">
+            The local engine does not apply energy; its voice keeps its normal delivery.
+          </p>
+        )}
       </div>
       {keptPronunciations > 0 && (
         <p className="text-[13px] text-graphite">

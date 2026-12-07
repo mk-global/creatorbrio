@@ -1691,7 +1691,8 @@ export class Pass {
       // Saving adopts the caps on disk, which the person may have changed.
       await this.save();
       const left = remainingNarrationCharacters(this.run.budget);
-      if (expected > left) {
+      // The cap bounds what an engine may charge, so a take from one that charges nothing (the local engine) is never held to it (#349).
+      if (NARRATION_ENGINE_CHARGES[engineName] && expected > left) {
         this.report("narrate", scene.id, "skipped", "the narration cap would be passed", at);
         throw new Stop("budget_exhausted", `narrating scene ${index + 1} takes about ${expected} characters, more than the ${left} left of the narration budget; raise it to continue`);
       }

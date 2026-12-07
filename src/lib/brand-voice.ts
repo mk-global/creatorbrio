@@ -44,11 +44,14 @@ export function voiceFormOf(stored: BrandNarration | undefined): VoiceForm {
   };
 }
 
-/** Short enough for the half-width select; the form says below it what the local engine needs (`BrandVoiceFields`). */
+/** Short enough for the half-width select, and true whether or not it is set up; the form says below it what the local engine needs (`BrandVoiceFields`). */
 export const ENGINE_LABELS: Record<NarrationEngineName, string> = {
   elevenlabs: "ElevenLabs",
-  local: "Local engine (needs setup)",
+  local: "Local engine (on this computer)",
 };
+
+/** Whether an engine applies a delivery's energy, as its declared capabilities say (`NARRATION_CAPABILITIES` on the server, #349). */
+export const APPLIES_ENERGY: Record<NarrationEngineName, boolean> = { elevenlabs: true, local: false };
 
 const DEFAULT_MODELS: Record<NarrationEngineName, string> = { elevenlabs: ELEVENLABS_DEFAULT_MODEL, local: LOCAL_DEFAULT_MODEL };
 

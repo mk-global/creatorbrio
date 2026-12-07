@@ -9,8 +9,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { BrandVoiceFields } from "@/components/brands/BrandVoiceFields";
-import { defaultModelOf, narrationFromForm, voiceFormOf, voiceProblems, type VoiceForm } from "@/lib/brand-voice";
-import { DEFAULT_NARRATION_MODELS } from "@/lib/video/narration/config";
+import { APPLIES_ENERGY, defaultModelOf, narrationFromForm, voiceFormOf, voiceProblems, type VoiceForm } from "@/lib/brand-voice";
+import { DEFAULT_NARRATION_MODELS, NARRATION_CAPABILITIES } from "@/lib/video/narration/config";
 import type { BrandNarration } from "@/types/brand";
 
 const empty: VoiceForm = { engine: "elevenlabs", voiceId: "", model: "", rate: "", energy: "" };
@@ -74,7 +74,10 @@ describe("the narration voice fields", () => {
     expect(html).toContain('placeholder="eleven_multilingual_v2"');
     expect(html).toContain("Empty uses eleven_multilingual_v2.");
     expect(html).toContain("The ID ElevenLabs shows for a voice in your voice library.");
-    expect(html).toContain("Local engine (needs setup)");
+    // A plain name, true whether or not it is set up here; what it needs is said beside it.
+    expect(html).toContain("Local engine (on this computer)");
+    expect(html).not.toMatch(/needs setup|not available/);
+    expect(html).not.toContain("voice-energy-hint");
     expect(html).not.toContain("elevenlabs.io");
     // What the local engine needs is said only once it is chosen.
     expect(html).not.toContain("voice-engine-hint");
@@ -96,7 +99,7 @@ describe("the narration voice fields", () => {
     const tree = render(local);
     expect(find(tree, (p) => p.id === "voice-engine")!.props["aria-describedby"]).toBe("voice-engine-hint");
     const html = renderToStaticMarkup(tree as ReactElement);
-    expect(html).toContain("Needs a speech server and whisper.cpp set up on this computer.");
+    expect(html).toContain("Needs a speech server and whisper.cpp set up on this computer; until they are, this brand&#x27;s videos are made without narration and say what is missing.");
     expect(html).toContain("The name your speech server gives a voice, such as af_heart.");
     // The model the form names is the one the server fixes into a voice with none.
     for (const engine of ["elevenlabs", "local"] as const) expect(defaultModelOf(engine), engine).toBe(DEFAULT_NARRATION_MODELS[engine]);
@@ -106,6 +109,21 @@ describe("the narration voice fields", () => {
     // No qualification is claimed for it.
     expect(html).not.toMatch(/qualified|recommended/i);
     expect(narrationFromForm({ ...local, rate: "1.1" }, undefined)).toEqual({ ok: true, narration: { engine: "local", voiceId: "af_heart", direction: { rate: 1.1 } } });
+  });
+
+  it("says the local engine does not apply energy, and keeps the energy chosen (#349)", () => {
+    // The form says what each engine's declared capabilities say.
+    for (const engine of ["elevenlabs", "local"] as const) expect(APPLIES_ENERGY[engine], engine).toBe(NARRATION_CAPABILITIES[engine].energy);
+    const local: VoiceForm = { ...empty, engine: "local", voiceId: "af_heart", energy: "calm" };
+    const tree = render(local);
+    const energy = find(tree, (p) => p.id === "voice-energy")!;
+    expect(energy.props.value).toBe("calm");
+    expect(energy.props["aria-describedby"]).toBe("voice-energy-hint");
+    expect(renderToStaticMarkup(tree as ReactElement)).toContain("The local engine does not apply energy; its voice keeps its normal delivery.");
+    expect(narrationFromForm(local, undefined)).toEqual({ ok: true, narration: { engine: "local", voiceId: "af_heart", direction: { energy: "calm" } } });
+    const eleven = render({ ...local, engine: "elevenlabs" });
+    expect(find(eleven, (p) => p.id === "voice-energy")!.props["aria-describedby"]).toBeUndefined();
+    expect(renderToStaticMarkup(eleven as ReactElement)).not.toContain("does not apply energy");
   });
 
   it("marks a field that cannot be saved and says why in its hint", () => {

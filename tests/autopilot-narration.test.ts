@@ -1483,6 +1483,36 @@ describe("narration with the local engine (#349)", () => {
     }
   });
 
+  it("never stops a local take at the narration cap, which bounds only what an engine may charge, and still stops ElevenLabs at it (#349)", { timeout: 60_000 }, async () => {
+    await ws.create();
+    // Charges nothing, as the local engine does.
+    engine = new (class extends StandInNarrationEngine {
+      override async narrate(request: NarrationRequest): Promise<NarrationTake> {
+        const take = await super.narrate(request);
+        return { ...take, provenance: { ...take.provenance, characters: 0 } };
+      }
+    })({ plan: "creator" });
+    const installation = { elevenlabs: { configured: true }, local: { configured: true } };
+    const local = { cap: 5, brand: { engine: "local" as const, voiceId: "af_heart" }, narration: { installation } };
+    // A cap far below one scene's characters.
+    const first = await pass(local);
+    const scenes = speakingScenes(await doc());
+    expect(first.run.state).toBe("idle");
+    expect(engine.requests).toHaveLength(scenes.length);
+    expect(first.run.budget.narrationCharacters).toBe(0);
+    // The whole cap already charged (by ElevenLabs, say): another local voice is narrated all the same.
+    await ledger().updateRun((r) => ({ ...r!, budget: { ...r!.budget, narrationCharacters: 5 } }));
+    await personChange([{ op: "setVoice", voice: { ...(await doc()).voice!, voiceId: "af_bella" } }]);
+    const again = await pass(local);
+    expect(again.run.state).toBe("idle");
+    expect(engine.requests).toHaveLength(scenes.length * 2);
+    // An ElevenLabs voice is held to the same cap, as before: nothing is sent.
+    await personChange([{ op: "setVoice", voice: { ...(await doc()).voice!, engine: "elevenlabs", voiceId: "voice-1", model: DEFAULT_NARRATION_MODELS.elevenlabs! } }]);
+    const paid = await pass(local);
+    expect(paid.run).toMatchObject({ state: "budget_exhausted", reason: expect.stringMatching(/^narrating scene \d+ takes about \d+ characters, more than the 0 left of the narration budget/) });
+    expect(engine.requests).toHaveLength(scenes.length * 2);
+  });
+
   it("holds nothing of the cap for a local take and never counts one the server stopped during as possibly charged, since the engine charges nothing (#366)", { timeout: 60_000 }, async () => {
     await ws.create();
     // The speech server never answers the first take, and CreatorBrio stops with it out.
