@@ -16,7 +16,9 @@
  * they sit with the others at the top. The button cannot be pressed while the
  * report shown is not the latest pass's: while a pass runs, after an
  * interrupted pass, or when a pass left no report, the request it names and
- * the characters it states may no longer be the scene's.
+ * the characters it states may no longer be the scene's. After an interrupted
+ * pass or a missing report, the button says to press Resume first, which
+ * reports the finding again with the scene's current request.
  */
 import Link from "next/link";
 import { AlertTriangle, CheckCircle2, CircleDot, RefreshCw, SkipForward, XCircle } from "lucide-react";
@@ -44,10 +46,11 @@ interface Retry {
 
 /**
  * A finding's whole text, wrapped and never cut (a narration finding runs to several sentences), with the link or the
- * Try once more button its code offers (#366). `canRetry` is false while the report shown is not the latest pass's.
+ * Try once more button its code offers (#366). `retryBlocked` says why it cannot be pressed: a pass is working, or the
+ * report shown is an earlier pass's.
  * Called in place rather than mounted as a component, so the report's own tree holds the button.
  */
-function findingText(f: Finding, brandId: string, retry: Retry | undefined, canRetry: boolean) {
+function findingText(f: Finding, brandId: string, retry: Retry | undefined, retryBlocked: "working" | "earlier" | null) {
   return (
     <span className="min-w-0 break-words text-foreground">
       {f.sceneId && <span className="text-muted-foreground">Scene {f.sceneId.replace(/^scene-/, "")}: </span>}
@@ -62,11 +65,13 @@ function findingText(f: Finding, brandId: string, retry: Retry | undefined, canR
       )}
       {retry && f.code === "narration_take_failed" && f.sceneId && f.retryCharacters !== undefined && (
         <span className="mt-1.5 block">
-          <Button variant="outline" size="sm" className="h-7" disabled={retry.busy || !canRetry} aria-describedby={`autopilot-retry-${f.sceneId}`} onClick={() => retry.send(f.sceneId!)}>
+          <Button variant="outline" size="sm" className="h-7" disabled={retry.busy || retryBlocked !== null} aria-describedby={`autopilot-retry-${f.sceneId}`} onClick={() => retry.send(f.sceneId!)}>
             Try once more and resume
           </Button>
           <span id={`autopilot-retry-${f.sceneId}`} className="mt-1 block text-muted-foreground">
-            About {f.retryCharacters.toLocaleString("en-US")} characters for this scene, charged again; the resumed run may also narrate other scenes still waiting, within the narration budget.
+            {retryBlocked === "earlier"
+              ? "Press Resume first: this report is an earlier pass's, so this scene's request and its characters may have changed since."
+              : `About ${f.retryCharacters.toLocaleString("en-US")} characters for this scene, charged again; the resumed run may also narrate other scenes still waiting, within the narration budget.`}
           </span>
         </span>
       )}
@@ -80,7 +85,7 @@ export function AutopilotReport({ run, brandId, retry }: { run: AutopilotRunView
   const decisions = report?.findings.filter((f) => f.severity === "material") ?? [];
   const notes = report?.findings.filter((f) => f.severity !== "material") ?? [];
   // The report shown is the latest pass's only while no pass works and none went unreported (#335).
-  const canRetry = !run.active && run.state !== "running" && note === null;
+  const retryBlocked = run.active || run.state === "running" ? "working" : note !== null ? "earlier" : null;
   return (
     <div>
       {report ? (
@@ -97,7 +102,7 @@ export function AutopilotReport({ run, brandId, retry }: { run: AutopilotRunView
           {decisions.map((f, i) => (
             <li key={i} className="flex items-start gap-1.5 text-xs">
               <AlertTriangle className={cn("mt-0.5 h-3 w-3 shrink-0", NOTICE_TONES.warning.icon)} aria-hidden />
-              {findingText(f, brandId, retry, canRetry)}
+              {findingText(f, brandId, retry, retryBlocked)}
             </li>
           ))}
         </ul>
@@ -125,7 +130,7 @@ export function AutopilotReport({ run, brandId, retry }: { run: AutopilotRunView
             {notes.map((f, i) => (
               <li key={i} className="flex items-start gap-1.5 text-xs">
                 <CircleDot className="mt-0.5 h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
-                {findingText(f, brandId, retry, canRetry)}
+                {findingText(f, brandId, retry, retryBlocked)}
               </li>
             ))}
           </ul>

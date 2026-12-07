@@ -446,7 +446,13 @@ describe("the report in the panel (#335)", () => {
     // After an interrupted pass, or a pass that left no report: the request the finding names may no longer be the scene's.
     expect(pressable({ state: "interrupted" })).toBe(false);
     expect(pressable({ state: "failed", passes: 4 })).toBe(false);
-    // Shown all the same, with what it would spend.
-    expect(decoded(panel({ state: "interrupted" }))).toContain("About 1,234 characters for this scene, charged again");
+    // Shown all the same, saying why: Resume reports the finding again with the scene's current request.
+    for (const over of [{ state: "interrupted" as const }, { state: "failed" as const, passes: 4 }]) {
+      const text = decoded(panel(over));
+      expect(text).toContain("Press Resume first: this report is an earlier pass's, so this scene's request and its characters may have changed since.");
+      expect(text).not.toContain("About 1,234 characters for this scene");
+    }
+    // While a pass works the button is disabled and states what it would spend, as #366 had it.
+    expect(decoded(panel({ state: "running", active: true }))).toContain("About 1,234 characters for this scene, charged again");
   });
 });
