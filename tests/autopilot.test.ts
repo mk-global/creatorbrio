@@ -755,8 +755,10 @@ describe("the narration budget through the controller (#348)", () => {
     expect(status.run.state).toBe("idle");
   });
 
-  for (const trigger of ["cap", "edit"] as const) {
-    it(`never sends a take whose outcome is unknown again on the pass a ${trigger} asked for, only on Resume`, { timeout: 120_000 }, async () => {
+  // A Resume pressed while the take is still out (through the API, or a panel that has not caught up) is the person's
+  // Resume of the run as it was then, not of the failure that follows: only a Resume pressed after it sends the take again (#366).
+  for (const trigger of ["cap", "edit", "resume"] as const) {
+    it(`never sends a take whose outcome is unknown again on the pass a ${trigger} asked for, only on a Resume pressed after it failed`, { timeout: 120_000 }, async () => {
       let reached!: () => void;
       const out = new Promise<void>((r) => (reached = r));
       let release!: () => void;
@@ -774,6 +776,7 @@ describe("the narration budget through the controller (#348)", () => {
       await c.start(ID, 5, { pipeline: "narrated", narrationCapCharacters: 100_000 });
       await out;
       if (trigger === "cap") expect((await c.setNarrationBudget(ID, 200_000)).ok).toBe(true);
+      else if (trigger === "resume") expect((await c.resume(ID)).ok).toBe(true);
       else c.notify(ID);
       await new Promise((r) => setTimeout(r, 50));
       release();
@@ -788,6 +791,40 @@ describe("the narration budget through the controller (#348)", () => {
       expect(resumed.run.state).toBe("idle");
     });
   }
+
+  it("refuses a second Try once more while the first is out, and sends that request no more after a Stop and Resume (#366)", { timeout: 120_000 }, async () => {
+    let reached!: () => void;
+    const out = new Promise<void>((r) => (reached = r));
+    // The first take fails after a charge; the second is out until the run is stopped, when it may have been charged.
+    const engine = new (class extends StandInNarrationEngine {
+      calls = 0;
+      override async narrate(request: NarrationRequest): Promise<NarrationTake> {
+        if (++this.calls > 2) return super.narrate(request);
+        this.requests.push(request);
+        if (this.calls === 1) throw new NarrationError("permanent", "audio_invalid", "the narration engine's audio could not be read", 37);
+        reached();
+        return new Promise<NarrationTake>((_, reject) => request.signal?.addEventListener("abort", () => reject(new NarrationError("cancelled", "cancelled", "the narration was stopped", 0, { possiblyCharged: true }))));
+      }
+    })({ plan: "creator" });
+    const c = controller({ retrieve: narratedPage, brand: voiced, narration: narrating(engine) });
+    await c.start(ID, 5, { pipeline: "narrated", narrationCapCharacters: 100_000 });
+    const failed = await settled(c);
+    expect(failed.run.state).toBe("failed");
+    const sceneId = failed.report!.findings.find((f) => f.code === "narration_take_failed" && f.retryCharacters !== undefined)!.sceneId!;
+
+    expect((await c.retryNarration(ID, sceneId)).ok).toBe(true);
+    await out;
+    // Pressed again while that request is out (another tab, or the API): refused, so it is never sent a third time.
+    expect(await c.retryNarration(ID, sceneId)).toMatchObject({ ok: false, code: "nothing_to_retry" });
+    expect((await c.stop(ID)).ok).toBe(true);
+    expect((await settled(c)).run.state).toBe("stopped");
+    expect(await c.retryNarration(ID, sceneId)).toMatchObject({ ok: false, code: "nothing_to_retry" });
+    expect((await c.resume(ID)).ok).toBe(true);
+    const resumed = await settled(c);
+    expect(engine.requests).toHaveLength(2);
+    expect(resumed.report!.findings.find((f) => f.code === "narration_take_failed")).toMatchObject({ sceneId });
+    expect(resumed.report!.findings.find((f) => f.code === "narration_take_failed")!.retryCharacters).toBeUndefined();
+  });
 });
 
 describe("decisions after a restore", () => {

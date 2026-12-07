@@ -55,6 +55,7 @@ A conflict (another window, an agent run, contention) is explained in plain word
 One command runs at a time: a second one while the first is in flight is declined rather than queued, because it would be computed on a state about to change.
 Undo and redo send `expectedGeneration`, so they never undo something the person has not seen.
 Reordering is one change set of several `moveClip` operations, because overlap is checked on the final state.
+When two takes of different scenes swap places, each scene's automatic captions clip swaps along with them, when each scene has exactly one and the two are neighbours, so the captions stay with the words they show (`planReorder`, #366); a caption the person wrote, and every other clip, stays where it is.
 
 The session is framework-free and read through `useSyncExternalStore`.
 It is never disposed: React's development mode mounts, unmounts and mounts again with the same instance.
@@ -108,6 +109,9 @@ It never calls the video current when it is not: **Waiting** while an agent run 
 The latest pass's headline counts the same findings, a material narration finding among them, so it never says nothing needed doing beside **Needs your decision** (#348).
 The summary row wraps onto a second line in a narrow window.
 Its summary line also says how many narration characters the run has used of its narration budget, or that it has none (#348).
+Characters of takes whose outcome is unknown, which the provider may have billed, are said beside them as "N possibly charged", never folded into the characters charged; they count against the narration budget all the same, so the narration budget field refuses a cap below the two together (#366).
+A finding for a take the narration engine charged for and did not deliver carries a "Try once more and resume" button, shown only while the run offers it, and described by the characters that scene is charged again and that the resumed run may also narrate other scenes waiting, within the narration budget; pressing it is the only way that request is sent again unchanged (`retry-narration`, #366).
+It cannot be pressed while a pass runs, because the findings shown then are those of the pass before.
 Opened, it lists the latest pass (each step made, reused, skipped or failed, and why), the findings, a budget field, a narration budget field in characters (`NarrationBudgetForm.tsx`; setting one on a silent run narrates it, one set while a pass works is acted on by one more pass after it, and a failed or budget-stopped run goes on only when the person presses Resume), and the **Outline**: each scene's title and caption (for a narrated script, each of the scene's spoken lines, up to 300 characters), edited in place with `editScene` and `editScriptLine` through the session like any other edit.
 A spoken line that cites research claims is released by rewriting it there: the edit also sends `claimIds: []`, so the line becomes the person's own words, no longer held from narration or revised when a claim changes (the Studio cannot edit claims), and a note beside the lines says so (`tests/studio-outline.test.ts`).
 The Outline marks each spoken line held from narration, beside its field and in the field's border, in the Warning tone (it needs attention; nothing failed), and the field is described by the mark.

@@ -3,10 +3,17 @@
 /**
  * The latest pass of an automatic run (#284): each step as made, reused,
  * skipped or failed, with the reason the server gave, and the findings that
- * need the person, material ones first.
+ * need the person, material ones first. A finding that no narration voice is
+ * chosen links to the brand's Narration voice section, and a take the engine
+ * charged for and did not deliver offers "Try once more and resume", which
+ * sends that request once more, charged again, only when pressed, and resumes
+ * the run (#366). It cannot be pressed while a pass runs: the report shown is
+ * then the one before it.
  */
+import Link from "next/link";
 import { AlertTriangle, CheckCircle2, CircleDot, RefreshCw, SkipForward, XCircle } from "lucide-react";
 
+import { Button } from "@/components/ui/button";
 import { reportHeadline, stepName } from "@/lib/video/studio/autopilot-status";
 import type { AutopilotRunView } from "@/lib/video/studio/types";
 
@@ -17,7 +24,7 @@ const OUTCOME = {
   failed: { icon: XCircle, label: "failed" },
 } as const;
 
-export function AutopilotReport({ run }: { run: AutopilotRunView }) {
+export function AutopilotReport({ run, brandId, retry }: { run: AutopilotRunView; brandId: string; retry?: { busy: boolean; send: (sceneId: string) => void } }) {
   const report = run.report;
   if (!report) return <p className="text-xs text-muted-foreground">The first pass is starting.</p>;
   const findings = [...report.findings].sort((a, b) => (a.severity === b.severity ? 0 : a.severity === "material" ? -1 : 1));
@@ -51,6 +58,24 @@ export function AutopilotReport({ run }: { run: AutopilotRunView }) {
                 <span className="text-foreground">
                   {f.sceneId && <span className="text-muted-foreground">Scene {f.sceneId.replace(/^scene-/, "")}: </span>}
                   {f.message}
+                  {f.code === "narration_no_voice" && (
+                    <>
+                      {" "}
+                      <Link href={`/brands/${encodeURIComponent(brandId)}#voice`} className="font-medium underline underline-offset-2">
+                        Set the brand&apos;s voice
+                      </Link>
+                    </>
+                  )}
+                  {retry && f.code === "narration_take_failed" && f.sceneId && f.retryCharacters !== undefined && (
+                    <span className="mt-1.5 block">
+                      <Button variant="outline" size="sm" className="h-7" disabled={retry.busy || run.active || run.state === "running"} aria-describedby={`autopilot-retry-${f.sceneId}`} onClick={() => retry.send(f.sceneId!)}>
+                        Try once more and resume
+                      </Button>
+                      <span id={`autopilot-retry-${f.sceneId}`} className="mt-1 block text-muted-foreground">
+                        About {f.retryCharacters.toLocaleString("en-US")} characters for this scene, charged again; the resumed run may also narrate other scenes still waiting, within the narration budget.
+                      </span>
+                    </span>
+                  )}
                 </span>
               </li>
             ))}

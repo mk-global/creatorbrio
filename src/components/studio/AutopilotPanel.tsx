@@ -21,7 +21,7 @@ import { editorialLineMarks, panelView } from "@/lib/video/studio/autopilot-stat
 import { cn } from "@/lib/utils";
 import { AutopilotReport } from "./AutopilotReport";
 import { HeldLinesPanel } from "./HeldLinesPanel";
-import { NarrationBudgetForm, narrationSummary } from "./NarrationBudgetForm";
+import { NarrationBudgetForm, narrationSummary, possiblyChargedSummary } from "./NarrationBudgetForm";
 import { OutlinePanel } from "./OutlinePanel";
 import { useAutopilotRun } from "./useAutopilotRun";
 import { useWorkspace } from "./workspace";
@@ -31,7 +31,7 @@ const usd = (n: number) => `$${n.toFixed(2)}`;
 export function AutopilotPanel() {
   const { api, session, state: ws } = useWorkspace();
   const production = ws.view.production;
-  const { state, busy, stop, resume, setBudget, setNarrationBudget } = useAutopilotRun(api, session, production.id);
+  const { state, busy, stop, resume, retryNarration, setBudget, setNarrationBudget } = useAutopilotRun(api, session, production.id);
   const [open, setOpen] = useState(true);
   // A control's answer, shown only while the run is as it was then, so a later reason is never hidden.
   const [message, setMessage] = useState<{ text: string; of: string } | null>(null);
@@ -53,6 +53,7 @@ export function AutopilotPanel() {
   const now = `${run.state}|${run.reason}|${run.passes}`;
   const { status, working, stage, control, controlsEnabled, line: shown } = panelView(run, production.stage, state.problem, message && message.of === now ? message.text : null);
   const spent = run.budget.spentUsd + run.budget.uncertainUsd;
+  const possibly = possiblyChargedSummary(run.budget);
   const say = (text: string | null) => setMessage(text ? { text, of: now } : null);
   const act = async (send: () => Promise<string | null>) => say(await send());
 
@@ -93,6 +94,11 @@ export function AutopilotPanel() {
         <span className="text-xs text-muted-foreground tabular-nums" title="Characters the narration engine reports it was charged; your provider bills them">
           {narrationSummary(run.budget)}
         </span>
+        {possibly && (
+          <span className="text-xs text-foreground tabular-nums" title="Narration that got no answer, so whether your provider charged it is not known: these characters count against the narration budget, and your provider's usage records say whether they were billed">
+            {possibly}
+          </span>
+        )}
         {control === "stop" ? (
           <Button variant="outline" size="sm" disabled={busy} onClick={() => void act(stop)}>
             <Pause className="h-3.5 w-3.5" aria-hidden />
@@ -112,7 +118,7 @@ export function AutopilotPanel() {
       {open && (
         <div id={`${id}-details`} className="grid max-h-72 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-4 overflow-y-auto border-t border-border px-4 py-3">
           <div className="min-w-0">
-            <AutopilotReport run={run} />
+            <AutopilotReport run={run} brandId={production.brandId} retry={{ busy, send: (sceneId) => void act(() => retryNarration(sceneId)) }} />
             <form
               className="mt-3 flex flex-wrap items-center gap-2"
               onSubmit={(e) => {

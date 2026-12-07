@@ -33,9 +33,17 @@ export interface Budget {
    * characters it is expected to cost before the engine is called, and is
    * settled to what the engine reports it was charged (`provenance.characters`,
    * or `charactersCharged` on a failure); a take whose outcome is never known
-   * keeps its reservation.
+   * moves its reservation to `narrationUncertainCharacters`.
    */
   narrationCharacters: number;
+  /**
+   * Narration characters that may have been charged (#366): a take whose
+   * outcome is never known (it may have reached the provider and has no
+   * answer, or the server stopped while it was out) is settled here, at all
+   * it reserved, instead of in `narrationCharacters`, as `uncertainUsd` is
+   * for model calls. It counts against the cap all the same. Absent means none.
+   */
+  narrationUncertainCharacters?: number;
   /** The person's cap on narration characters (#348); absent means none was set, and nothing is narrated. */
   narrationCapCharacters?: number;
   /**
@@ -79,6 +87,17 @@ export interface RunRecord {
    * started with.
    */
   pipeline?: "narrated";
+  /**
+   * The person's "Try once more" presses (#366), by scene id: each names the
+   * exact request (its narrate fingerprint) of a take the narration engine
+   * charged for and did not deliver. The next pass that narrates sends it once
+   * more, within the narration budget, after marking its record `retried`. A
+   * press is cleared once a pass that narrates reaches its scene and sends that
+   * request or passes it over; it stands while a pass stops before its scene,
+   * at the narration cap or otherwise. A request marked `retried` is never offered,
+   * granted or sent again, whatever came of it, until what it sends changes.
+   */
+  narrationRetries?: Record<string, string>;
   createdAt: string;
   updatedAt: string;
 }
@@ -105,6 +124,12 @@ export interface Finding {
    * it whether a line has changed since the finding was made (#356). Set on the editorial review's findings only.
    */
   lineContents?: Record<string, { text: string; claimIds: string[] }>;
+  /**
+   * On a `narration_take_failed` finding for a take charged and not delivered
+   * that has not been tried once more: the characters sending it once more is
+   * expected to cost, charged again. The Studio offers "Try once more" (#366).
+   */
+  retryCharacters?: number;
 }
 
 export interface StepRecord {

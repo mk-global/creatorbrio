@@ -29,7 +29,7 @@ import {
   sourceLimits,
   trimRange,
 } from "@/lib/video/studio/edits";
-import type { AudioClip, Clip, GraphicsClip, Production, StillClip, VideoClip } from "@/types/production";
+import type { AudioClip, Clip, GraphicsClip, Production, StillClip, Track, VideoClip } from "@/types/production";
 
 const prov = { by: "user", changeSetId: "cs-0" } as const;
 const MEDIA_V = "a".repeat(64);
@@ -345,6 +345,32 @@ describe("delete and reorder", () => {
       { op: "moveClip", clipId: "b", start: 0 },
       { op: "moveClip", clipId: "a", start: 20 },
     ]);
+  });
+
+  it("carries two scenes' automatic captions along when their takes swap, and nothing else (#366)", () => {
+    const take = (id: string, start: number, duration: number, sceneId: string): AudioClip => ({ ...audio(id, start, duration), sceneId });
+    const caption = (id: string, start: number, duration: number, sceneId: string, by: "system" | "user" = "system"): GraphicsClip => ({ ...captions(id, start, duration, [{ start: 0, end: duration, text: id }]), sceneId, provenance: { by, changeSetId: "cs-0" } });
+    // Only what the rule reads: a script, and the scenes the clips belong to.
+    const scripted = (p: Production): Production => ({ ...p, script: {} as never, storyboard: { scenes: [{ id: "s1" }, { id: "s2" }] } as never });
+    // Only the narration lane holds takes; automatic production adds it when it first places one.
+    const narrated = (p: Production, takes: Clip[]): Production => ({ ...p, timeline: { ...p.timeline, tracks: [...p.timeline.tracks, { id: STUDIO_TRACKS.narration, kind: "audio", role: "voice", muted: false, clips: takes } as Track] } });
+    const takes = () => [take("t1", 0, 124, "s1"), take("t2", 136, 247, "s2")];
+    const p = scripted(narrated(production({ captions: [caption("c1", 0, 136, "s1"), caption("c2", 136, 259, "s2")] }), takes()));
+    expect(planReorder(p, "t2", "earlier")!.ops).toEqual([
+      { op: "moveClip", clipId: "t2", start: 0 },
+      { op: "moveClip", clipId: "t1", start: 259 },
+      { op: "moveClip", clipId: "c2", start: 0 },
+      { op: "moveClip", clipId: "c1", start: 259 },
+    ]);
+    // A caption the person wrote, a scene with no caption, a picture clip or another audio lane's clips swapping: only the two clips move.
+    const own = scripted(narrated(production({ captions: [caption("c1", 0, 136, "s1"), caption("c2", 136, 259, "s2", "user")] }), takes()));
+    expect(planReorder(own, "t2", "earlier")!.ops).toHaveLength(2);
+    const none = scripted(narrated(production({ captions: [caption("c1", 0, 136, "s1")] }), takes()));
+    expect(planReorder(none, "t2", "earlier")!.ops).toHaveLength(2);
+    const music = scripted(production({ music: takes(), captions: [caption("c1", 0, 136, "s1"), caption("c2", 136, 259, "s2")] }));
+    expect(planReorder(music, "t2", "earlier")!.ops).toHaveLength(2);
+    const pictures = scripted(production({ footage: [{ ...video("v1", 0, 136), sceneId: "s1" }, { ...video("v2", 136, 259), sceneId: "s2" }], captions: [caption("c1", 0, 136, "s1"), caption("c2", 136, 259, "s2")] }));
+    expect(planReorder(pictures, "v2", "earlier")!.ops).toHaveLength(2);
   });
 
   it("has nothing to swap with at either end of the lane", () => {

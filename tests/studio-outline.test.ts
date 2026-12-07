@@ -409,7 +409,7 @@ describe("the automatic production panel's Outline (#356)", () => {
     reason: null,
     active: false,
     passes: 2,
-    budget: { capUsd: 5, spentUsd: 1, uncertainUsd: 0, narrationCharacters: 0, narrationCapCharacters: null, otherPaidUsd: 0, estimate: true },
+    budget: { capUsd: 5, spentUsd: 1, uncertainUsd: 0, narrationCharacters: 0, narrationUncertainCharacters: 0, narrationCapCharacters: null, otherPaidUsd: 0, estimate: true },
     report: { pass: 2, startedAt: AT, endedAt: AT, trigger: "resume", state, committedChangeSets: 0, costUsd: 0, steps: [], findings },
   });
   /** The panel for the workspace's production, with line 2 as given. */

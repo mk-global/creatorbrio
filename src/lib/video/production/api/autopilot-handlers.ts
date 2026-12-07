@@ -7,6 +7,7 @@
  * | `GET .../productions/[id]/autopilot`: the run, its budget and latest report | yes | no |
  * | `POST .../autopilot/stop`, `.../autopilot/resume` (also Continue)             | yes | no |
  * | `PUT .../autopilot/budget`                                                    | yes | no |
+ * | `POST .../autopilot/retry-narration`: "Try once more" for a take charged and not delivered (#366) | yes | no |
  *
  * Starting a run spends the person's model budget, so only a person may do
  * it. The production is created as the person: their instruction is the
@@ -18,6 +19,7 @@ import { voiceSnapshot } from "@/lib/video/narration/config";
 import { BRIEF_LIMITS } from "@/lib/creative-brief";
 import { autopilotController, MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS, type ControlResult, type RunStatus } from "../../autopilot/controller";
 import { durationRange, NEW_PRODUCTION_FORMATS, newAutopilotProduction, type NewProductionFormat } from "../new-production";
+import { ID_PATTERN } from "../primitives";
 import type { ApiContext } from "./handlers";
 import { authorize, run } from "./handlers";
 import { errorResponse, failureResponse, HttpFailure, okResponse, readJsonObject, selectFields } from "./http";
@@ -48,6 +50,7 @@ export function runView(status: RunStatus) {
       spentUsd: round(r.budget.spentUsd),
       uncertainUsd: round(r.budget.uncertainUsd),
       narrationCharacters: r.budget.narrationCharacters,
+      narrationUncertainCharacters: r.budget.narrationUncertainCharacters ?? 0,
       // The person's narration cap in characters, or null when none is set and nothing is narrated (#348).
       narrationCapCharacters: r.budget.narrationCapCharacters !== undefined && r.budget.narrationCapCharacters > 0 ? r.budget.narrationCapCharacters : null,
       otherPaidUsd: round(r.budget.otherPaidUsd),
@@ -71,7 +74,7 @@ const round = (usd: number) => Math.round(usd * 1e6) / 1e6;
 
 function controlResponse(result: ControlResult, status = 200): Response {
   if (result.ok) return okResponse({ run: runView(result.status) }, status);
-  const http = { not_found: 404, no_run: 404, already_started: 409, invalid_budget: 400 }[result.code];
+  const http = { not_found: 404, no_run: 404, already_started: 409, invalid_budget: 400, nothing_to_retry: 409 }[result.code];
   return errorResponse(http, { code: result.code, message: result.message });
 }
 
@@ -169,6 +172,16 @@ export function resumeAutopilot(request: Request, productionId: string): Promise
     const { ctx } = await authorize(request, productionId, { human: true });
     selectFields(await readJsonObject(request), []);
     return controlResponse(await autopilotFor(ctx).resume(productionId));
+  });
+}
+
+/** Sends a scene's take the engine charged for and did not deliver once more, on the person's word only, and resumes the run (#366). */
+export function retryAutopilotNarration(request: Request, productionId: string): Promise<Response> {
+  return run(async () => {
+    const { ctx } = await authorize(request, productionId, { human: true });
+    const { sceneId } = selectFields(await readJsonObject(request), ["sceneId"]);
+    if (typeof sceneId !== "string" || !ID_PATTERN.test(sceneId)) throw invalid("sceneId must be a scene's id");
+    return controlResponse(await autopilotFor(ctx).retryNarration(productionId, sceneId));
   });
 }
 
