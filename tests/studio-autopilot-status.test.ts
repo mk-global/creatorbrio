@@ -9,8 +9,9 @@ import { describe, expect, it } from "vitest";
 
 import { AutopilotReport } from "@/components/studio/AutopilotReport";
 import type { Finding, ReportStep } from "@/lib/video/autopilot/types";
-import { autopilotStatus, heldLineIds, panelView, passToReload, reasonSentence, reportHeading, reportHeadline, stageLabel, stepName } from "@/lib/video/studio/autopilot-status";
+import { autopilotStatus, editorialLineMarks, panelView, passToReload, reasonSentence, reportHeading, reportHeadline, stageLabel, stepName } from "@/lib/video/studio/autopilot-status";
 import type { AutopilotRunView } from "@/lib/video/studio/types";
+import type { Production } from "@/types/production";
 
 function report(steps: Partial<ReportStep>[], findings: Partial<Finding>[] = []): NonNullable<AutopilotRunView["report"]> {
   return {
@@ -164,13 +165,53 @@ describe("the latest pass's headline, beside findings that name no line", () => 
   });
 });
 
-describe("the lines the latest pass held", () => {
-  it("are the ones the held-from-narration finding names, and none from another finding or no report (#345)", () => {
-    const held: Partial<Finding> = { code: "lines_held_from_narration", severity: "material", lineIds: ["line-1", "line-3"], message: "2 lines cite a claim not assessed as supported" };
-    const changed: Partial<Finding> = { code: "claim_changed_under_edited_line", severity: "material", lineIds: ["line-2"], message: "a claim changed" };
-    expect(heldLineIds(report([reused], [changed, held]))).toEqual(["line-1", "line-3"]);
-    expect(heldLineIds(report([reused], [changed]))).toEqual([]);
-    expect(heldLineIds(null)).toEqual([]);
+describe("the editorial findings the Outline marks beside a line (#356)", () => {
+  /** The production's script as the Outline has it now, with these lines. */
+  const production = (...lines: { id: string; text: string; claimIds: string[] }[]) => ({ script: { origin: "generated", sections: [{ id: "sec-1", role: "point", lines: lines.map((l) => ({ speaker: "narrator", ...l })) }] } }) as unknown as Pick<Production, "script">;
+  const open: Partial<Finding> = { code: "editorial_open", severity: "material", lineIds: ["line-2"], message: 'Why evenings matter, repetition: Repeats the hook. ("Most of us blame a bad night", still open after 2 repair rounds; suggested: Say what changes in the evening instead.)' };
+  const yours: Partial<Finding> = { code: "editorial_on_your_line", severity: "material", lineIds: ["line-2"], message: 'Why evenings matter, clarity: Two ideas in one line. ("Most of us blame a bad night", in a scene you marked final; suggested: Keep one idea.)' };
+
+  it("are the open and on-your-line findings that name a line, by line, open first, each with its whole message", () => {
+    const wholeChapter: Partial<Finding> = { code: "editorial_open", severity: "material", message: "Why evenings matter, factual-accuracy: States a fact no cited claim supports. (the chapter as a whole, still open after 2 repair rounds)" };
+    const note: Partial<Finding> = { code: "editorial_note", severity: "info", lineIds: ["line-3"], message: "a minor note" };
+    const held: Partial<Finding> = { code: "lines_held_from_narration", severity: "material", lineIds: ["line-1"], message: "1 line cites a claim not assessed as supported" };
+    const marks = editorialLineMarks(report([reused], [yours, wholeChapter, note, held, open, { ...yours, lineIds: ["line-4", "line-5"] }]), production());
+    expect([...marks.keys()].sort()).toEqual(["line-2", "line-4", "line-5"]);
+    expect(marks.get("line-2")).toEqual([
+      { code: "editorial_open", message: open.message, changed: false },
+      { code: "editorial_on_your_line", message: yours.message, changed: false },
+    ]);
+    expect(marks.get("line-4")).toEqual([{ code: "editorial_on_your_line", message: yours.message, changed: false }]);
+  });
+
+  it("are none without a report", () => {
+    expect(editorialLineMarks(null, production()).size).toBe(0);
+    expect(editorialLineMarks(report([reused]), production()).size).toBe(0);
+  });
+
+  it("say a line changed since the pass reviewed it, by its text or its claim links, and only then", () => {
+    const reviewed = { text: "Most of us blame a bad night on the coffee.", claimIds: ["claim-1"] };
+    for (const finding of [open, yours]) {
+      const recorded = { ...finding, lineContents: { "line-2": reviewed } };
+      const changed = (line: { text: string; claimIds: string[] } | null) => editorialLineMarks(report([reused], [recorded]), production(...(line ? [{ id: "line-2", ...line }] : []))).get("line-2")![0].changed;
+      expect(changed(reviewed)).toBe(false);
+      // Rewritten in the Outline: new words, and the links cleared.
+      expect(changed({ text: "My own words about coffee.", claimIds: [] })).toBe(true);
+      expect(changed({ ...reviewed, text: "My own words about coffee." })).toBe(true);
+      // Only the links changed, as an agent or an API client may: the line is the person's then too.
+      expect(changed({ ...reviewed, claimIds: [] })).toBe(true);
+      expect(changed({ ...reviewed, claimIds: ["claim-1", "claim-2"] })).toBe(true);
+      // Deleted from the script.
+      expect(changed(null)).toBe(true);
+    }
+  });
+
+  it("read as current when the report did not record what the line said, as a report from before #356 did not", () => {
+    const now = production({ id: "line-2", text: "Words written since.", claimIds: [] }, { id: "constructor", text: "A line with an awkward id.", claimIds: [] });
+    expect(editorialLineMarks(report([reused], [open]), now).get("line-2")).toEqual([{ code: "editorial_open", message: open.message, changed: false }]);
+    // What was recorded for one line says nothing about another, whatever its id.
+    const other = { ...open, lineIds: ["line-2", "constructor"], lineContents: { "line-2": { text: "Words written since.", claimIds: [] } } };
+    expect(editorialLineMarks(report([reused], [other]), now).get("constructor")).toEqual([{ code: "editorial_open", message: open.message, changed: false }]);
   });
 });
 
@@ -342,7 +383,7 @@ describe("the report in the panel (#335)", () => {
     reason: null,
     active: false,
     passes: 3,
-    budget: { capUsd: 5, spentUsd: 0, uncertainUsd: 0, narrationCharacters: 0, narrationCapCharacters: null, otherPaidUsd: 0, estimate: true },
+    budget: { capUsd: 5, spentUsd: 0, uncertainUsd: 0, narrationCharacters: 0, narrationUncertainCharacters: 0, narrationCapCharacters: null, otherPaidUsd: 0, estimate: true },
     report: report([reused]),
     ...over,
   });
@@ -355,12 +396,12 @@ describe("the report in the panel (#335)", () => {
     { kind: "render", unit: "p", outcome: "reused", why: "unchanged" },
     { kind: "check-render", unit: "p", outcome: "reused", why: "unchanged" },
   ]) as ReportStep[];
-  const noVoice = { code: "narration_no_voice", severity: "material", message: "No narration voice is chosen, so the video is silent. Set the brand's narration voice in its narration settings (the brands API, PUT /api/brands/<id>), then press Resume" } as const;
+  const noVoice = { code: "narration_no_voice", severity: "material", message: "No narration voice is chosen, so the video is silent. Set this video's brand's voice on the Brands screen (Edit brand, then Narration voice), then press Resume" } as const;
   const handEdit = { code: "hand_edit_kept", severity: "material", sceneId: "scene-2", message: "this scene's clips were edited by hand, and its title changed since; automatic production will not overwrite your edit" } as const;
   const note = { code: "narration_budget_not_set", severity: "info", message: "No narration budget is set" } as const;
 
   it("lists every finding that asks for a decision, whole, before the steps, and notes after them", () => {
-    const text = decoded(renderToStaticMarkup(createElement(AutopilotReport, { run: runView({ report: report(steps, [note, noVoice, handEdit]) }) })));
+    const text = decoded(renderToStaticMarkup(createElement(AutopilotReport, { run: runView({ report: report(steps, [note, noVoice, handEdit]) }), brandId: "default" })));
     expect(text).toContain(noVoice.message);
     expect(text).toContain(`Scene 2: ${handEdit.message}`);
     const firstStep = text.indexOf("Scene 1 reused");
@@ -371,8 +412,41 @@ describe("the report in the panel (#335)", () => {
   });
 
   it("names an earlier pass's report as such after an interruption", () => {
-    const text = decoded(renderToStaticMarkup(createElement(AutopilotReport, { run: runView({ state: "interrupted", passes: 1, report: { ...report([]), pass: 1 } }) })));
+    const text = decoded(renderToStaticMarkup(createElement(AutopilotReport, { run: runView({ state: "interrupted", passes: 1, report: { ...report([]), pass: 1 } }), brandId: "default" })));
     expect(text).toContain("Pass 1, the last to finish: no steps run");
     expect(text).toContain("Pass 2 did not finish, or never started; nothing it did is listed here.");
+  });
+
+  // #366's controls belong to decisions: the person chooses between paying for a take again and changing what it asks for, or sets a voice.
+  const takeFailed = { code: "narration_take_failed", severity: "material", sceneId: "scene-2", retryCharacters: 1234, message: "this scene's narration failed (download_failed) after the narration engine charged 1234 characters for it" } as const;
+  const panel = (over: Partial<AutopilotRunView>) =>
+    renderToStaticMarkup(createElement(AutopilotReport, { run: runView({ report: report(steps, [note, noVoice, takeFailed]), ...over }), brandId: "brand one", retry: { busy: false, send: () => undefined } }));
+  const decisionList = (html: string) => /<ul aria-label="Needs your decision"[^>]*>([\s\S]*?)<\/ul>/.exec(html)?.[1] ?? "";
+
+  it("keeps the voice link and Try once more with the decisions, in the Warning tone, before the steps (#366)", () => {
+    const html = panel({ state: "failed" });
+    const decisions = decisionList(html);
+    expect(decisions).toMatch(/<a [^>]*href="\/brands\/brand%20one#voice"[^>]*>Set the brand(&#x27;|')s voice<\/a>/);
+    expect(decisions).toContain("Try once more and resume");
+    expect(decisions).toContain("About 1,234 characters for this scene, charged again");
+    expect(html).toMatch(/<ul aria-label="Needs your decision" class="[^"]*border-warning\/40 bg-warning-surface/);
+    const text = decoded(html);
+    expect(text.indexOf("Try once more and resume")).toBeLessThan(text.indexOf("Scene 1 reused"));
+    expect(text.indexOf("Set the brand's voice")).toBeLessThan(text.indexOf("Scene 1 reused"));
+    // A note offers neither.
+    expect(decoded(/<h3[^>]*>Notes<\/h3>([\s\S]*)$/.exec(html)![1])).not.toMatch(/Try once more|Set the brand/);
+  });
+
+  it("does not let Try once more be pressed on a report that is not the latest pass's (#335, #366)", () => {
+    const pressable = (over: Partial<AutopilotRunView>) => /<button(?![^>]* disabled="")[^>]*>Try once more and resume<\/button>/.test(panel(over));
+    expect(pressable({ state: "failed" })).toBe(true);
+    expect(pressable({ state: "idle" })).toBe(true);
+    // While a pass works, as #366 had it.
+    expect(pressable({ state: "running", active: true })).toBe(false);
+    // After an interrupted pass, or a pass that left no report: the request the finding names may no longer be the scene's.
+    expect(pressable({ state: "interrupted" })).toBe(false);
+    expect(pressable({ state: "failed", passes: 4 })).toBe(false);
+    // Shown all the same, with what it would spend.
+    expect(decoded(panel({ state: "interrupted" }))).toContain("About 1,234 characters for this scene, charged again");
   });
 });

@@ -65,10 +65,13 @@ Narration is configured at three levels, and resolved in this order (`config.ts`
    Before a production's first take, automatic production fixes its voice into it with the engine and the model named (`DEFAULT_NARRATION_MODELS` when it names none), so no later change to the brand or to an engine's default model changes its takes (#348).
 2. **The brand's narration default** (`narration` on the brand: engine, voice, model, pronunciations and a default delivery of rate, energy and pitch shift; `/api/brands`), for a production with no voice of its own.
    The delivery is held to the production's own direction rule, so a brand default always becomes a valid voice; pauses and emphasis name words of one line, so a brand never sets them.
+   The Brands screen sets it (#366): **Narration voice** in the brand editor takes the engine, the voice ID as the provider shows it, an optional model, the speaking rate and the energy (`src/components/brands/BrandVoiceFields.tsx`, with its rules in `src/lib/brand-voice.ts`, the same as the route's).
+   The local engine is listed there but cannot be chosen until it ships (#349), since no run could narrate with it.
+   Nothing there calls a provider, so no key reaches the browser; the pronunciations and pitch shift a brand stores are kept as they are, and a cleared voice ID removes the default.
 3. **The installation**, which says which engines are set up: ElevenLabs when its key is set, the local engine when its loopback address is.
    A voice set before narration existed names no engine, and gets the installation's: ElevenLabs first, then the local engine.
 
-A production with no voice and a brand with no default is refused as user-correctable, naming the brand's narration settings (the brands API; the Brands screen has no narration control yet) and the production's own voice as the places to set one.
+A production with no voice and a brand with no default is refused as user-correctable, naming the Brands screen's **Narration voice** and the production's own voice as the places to set one; automatic production's `narration_no_voice` finding names the screen too, and the Studio links it to the brand editor's **Narration voice** section (`#voice`).
 A voice that names an engine the installation has not set up is a configuration failure, never a switch to another engine.
 `GET /api/status` reports `narration.engines`, whether each engine is set up, and never the key, the address or anything derived from them.
 
@@ -132,7 +135,7 @@ The adapter (`elevenlabs.ts`) follows the API as documented on 2026-12-04:
 - **Characters charged.**
   Every request in a `narrate` call that reached a success answer is counted: from its `character-cost` header when that is a whole number, otherwise from the text sent.
   The count is the take's `provenance.characters`, and `NarrationError.charactersCharged` on every failure after a success answer; a failure before any answer reports 0, and one with `possiblyCharged` reports 0 too, since what it cost is unknown.
-  The take's provenance names the success answer's `request-id`, and every failure the request id its answer named, in that header or else in its error body's `detail.request_id`, only when it is a plain id.
+  The take's provenance names the success answer's `request-id`, and every failure the request id its answer named, in that header or else in its error body's `detail.request_id`, only when it is a plain id; a header that names no plain id counts as none, so the body's is read then too (#366).
   Automatic production meters it against the production's narration cap (#348, [video-autopilot.md](video-autopilot.md#narration)).
 - **Byte limits.**
   Every provider body is read as it arrives and counted in bytes after any decompression, and its stream is cancelled the moment the limit is passed, whatever length the answer declares or whether it declares none: a narration answer at most 128 MiB (twice the 64 MiB of audio the engine accepts, for the base64 and the timings), a plan answer at most 1 MiB, and an error answer at most 16 KiB (`ELEVENLABS_LIMITS`).

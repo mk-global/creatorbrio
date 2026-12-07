@@ -10,14 +10,17 @@ import { sampleSlideHtml } from "@/lib/format-samples";
 import type { Brand, BrandConfig } from "@/types/brand";
 import { DEFAULT_BRAND } from "@/types/brand";
 import { brandSaveTarget } from "@/lib/brand-save-target";
+import { narrationFromForm, voiceFormOf, type VoiceForm } from "@/lib/brand-voice";
 import { cn } from "@/lib/utils";
 import { ColorFields, FontField, LogoField, StyleWords } from "./BrandFields";
+import { BrandVoiceFields } from "./BrandVoiceFields";
 
 /**
- * One brand's colours, fonts, logo and style words (#175), replacing the
- * five-step brand dialog. It saves the whole brand, as that dialog did, to
- * the brand's own route; the server keeps only the fields a person may set.
- * Every design made after saving uses it; existing slides are not redrawn.
+ * One brand's colours, fonts, logo, style words (#175) and narration voice
+ * (#366), replacing the five-step brand dialog. It saves the whole brand, as
+ * that dialog did, to the brand's own route; the server keeps only the fields
+ * a person may set. Every design made after saving uses it; existing slides
+ * are not redrawn, and a video keeps the voice it started with.
  */
 export function BrandEditor({ existing }: { existing: Brand | null }) {
   const { reload, toast } = useApp();
@@ -26,21 +29,24 @@ export function BrandEditor({ existing }: { existing: Brand | null }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [badColors, setBadColors] = useState<string[]>([]);
+  const [voice, setVoice] = useState<VoiceForm>(() => voiceFormOf(existing?.narration));
   const isNew = existing === null;
-  const canSave = draft.name.trim().length > 0 && badColors.length === 0 && !saving;
+  const narration = narrationFromForm(voice, existing?.narration);
+  const canSave = draft.name.trim().length > 0 && badColors.length === 0 && narration.ok && !saving;
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canSave) return;
     const target = brandSaveTarget(isNew ? "create" : "edit", existing?.id);
-    if (!target) return;
+    if (!target || !narration.ok) return;
     setSaving(true);
     setError(null);
     try {
       const res = await fetch(target.url, {
         method: target.method,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(draft),
+        // No narration key at all when nothing is stored and none is set; null removes the stored one.
+        body: JSON.stringify({ ...draft, narration: narration.narration }),
       });
       const body = (await res.json().catch(() => ({}))) as Brand & { error?: string };
       if (!res.ok) throw new Error(body.error || `Saving failed with status ${res.status}.`);
@@ -119,6 +125,16 @@ export function BrandEditor({ existing }: { existing: Brand | null }) {
             <StyleWords words={draft.styleKeywords} onChange={(styleKeywords) => setDraft((d) => ({ ...d, styleKeywords }))} />
           </section>
 
+          <section aria-labelledby="voice">
+            <h2 id="voice" className="type-section">
+              Narration voice
+            </h2>
+            <p className="mt-1 max-w-[62ch] text-[14px] text-graphite">
+              The voice automatic production narrates this brand&apos;s videos with. A video keeps the voice it started with; one that started without a voice takes this one when it is next narrated.
+            </p>
+            <BrandVoiceFields form={voice} onChange={setVoice} keptPronunciations={Object.keys(existing?.narration?.pronunciations ?? {}).length} />
+          </section>
+
           {error && (
             <p role="alert" className="rounded-lg bg-alert-bg px-4 py-3 text-[14px]">
               The brand wasn&apos;t saved: {error}
@@ -136,6 +152,8 @@ export function BrandEditor({ existing }: { existing: Brand | null }) {
               <span className="text-[13px] text-graphite">Give the brand a name to save it.</span>
             ) : badColors.length > 0 ? (
               <span className="text-[13px] text-alert">Fix the {badColors.join(", ").toLowerCase()} colour to save it.</span>
+            ) : !narration.ok ? (
+              <span className="text-[13px] text-alert">Fix the narration voice to save it.</span>
             ) : null}
           </div>
         </form>

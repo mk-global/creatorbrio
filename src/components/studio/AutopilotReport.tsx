@@ -8,9 +8,20 @@
  * step as made, reused, skipped or failed, with the reason the server gave;
  * then the notes. After an interrupted pass the heading names the report as an
  * earlier pass's and says which pass is not listed.
+ *
+ * A finding that no narration voice is chosen links to the brand's Narration
+ * voice section, and a take the engine charged for and did not deliver offers
+ * "Try once more and resume", which sends that request once more, charged
+ * again, only when pressed, and resumes the run (#366). Both are decisions, so
+ * they sit with the others at the top. The button cannot be pressed while the
+ * report shown is not the latest pass's: while a pass runs, after an
+ * interrupted pass, or when a pass left no report, the request it names and
+ * the characters it states may no longer be the scene's.
  */
+import Link from "next/link";
 import { AlertTriangle, CheckCircle2, CircleDot, RefreshCw, SkipForward, XCircle } from "lucide-react";
 
+import { Button } from "@/components/ui/button";
 import { NOTICE_TONES } from "@/components/ui/notice";
 import { reportHeading, stepName } from "@/lib/video/studio/autopilot-status";
 import type { AutopilotRunView } from "@/lib/video/studio/types";
@@ -25,21 +36,51 @@ const OUTCOME = {
 
 type Finding = NonNullable<AutopilotRunView["report"]>["findings"][number];
 
-/** A finding's whole text, wrapped and never cut: a narration finding can name an API route. */
-function FindingText({ finding }: { finding: Finding }) {
+/** What the run panel lets the person do about a finding (#366). */
+interface Retry {
+  busy: boolean;
+  send: (sceneId: string) => void;
+}
+
+/**
+ * A finding's whole text, wrapped and never cut (a narration finding runs to several sentences), with the link or the
+ * Try once more button its code offers (#366). `canRetry` is false while the report shown is not the latest pass's.
+ * Called in place rather than mounted as a component, so the report's own tree holds the button.
+ */
+function findingText(f: Finding, brandId: string, retry: Retry | undefined, canRetry: boolean) {
   return (
     <span className="min-w-0 break-words text-foreground">
-      {finding.sceneId && <span className="text-muted-foreground">Scene {finding.sceneId.replace(/^scene-/, "")}: </span>}
-      {finding.message}
+      {f.sceneId && <span className="text-muted-foreground">Scene {f.sceneId.replace(/^scene-/, "")}: </span>}
+      {f.message}
+      {f.code === "narration_no_voice" && (
+        <>
+          {" "}
+          <Link href={`/brands/${encodeURIComponent(brandId)}#voice`} className="font-medium underline underline-offset-2">
+            Set the brand&apos;s voice
+          </Link>
+        </>
+      )}
+      {retry && f.code === "narration_take_failed" && f.sceneId && f.retryCharacters !== undefined && (
+        <span className="mt-1.5 block">
+          <Button variant="outline" size="sm" className="h-7" disabled={retry.busy || !canRetry} aria-describedby={`autopilot-retry-${f.sceneId}`} onClick={() => retry.send(f.sceneId!)}>
+            Try once more and resume
+          </Button>
+          <span id={`autopilot-retry-${f.sceneId}`} className="mt-1 block text-muted-foreground">
+            About {f.retryCharacters.toLocaleString("en-US")} characters for this scene, charged again; the resumed run may also narrate other scenes still waiting, within the narration budget.
+          </span>
+        </span>
+      )}
     </span>
   );
 }
 
-export function AutopilotReport({ run }: { run: AutopilotRunView }) {
+export function AutopilotReport({ run, brandId, retry }: { run: AutopilotRunView; brandId: string; retry?: Retry }) {
   const report = run.report;
   const { headline, note } = reportHeading(run);
   const decisions = report?.findings.filter((f) => f.severity === "material") ?? [];
   const notes = report?.findings.filter((f) => f.severity !== "material") ?? [];
+  // The report shown is the latest pass's only while no pass works and none went unreported (#335).
+  const canRetry = !run.active && run.state !== "running" && note === null;
   return (
     <div>
       {report ? (
@@ -56,7 +97,7 @@ export function AutopilotReport({ run }: { run: AutopilotRunView }) {
           {decisions.map((f, i) => (
             <li key={i} className="flex items-start gap-1.5 text-xs">
               <AlertTriangle className={cn("mt-0.5 h-3 w-3 shrink-0", NOTICE_TONES.warning.icon)} aria-hidden />
-              <FindingText finding={f} />
+              {findingText(f, brandId, retry, canRetry)}
             </li>
           ))}
         </ul>
@@ -84,7 +125,7 @@ export function AutopilotReport({ run }: { run: AutopilotRunView }) {
             {notes.map((f, i) => (
               <li key={i} className="flex items-start gap-1.5 text-xs">
                 <CircleDot className="mt-0.5 h-3 w-3 shrink-0 text-muted-foreground" aria-hidden />
-                <FindingText finding={f} />
+                {findingText(f, brandId, retry, canRetry)}
               </li>
             ))}
           </ul>

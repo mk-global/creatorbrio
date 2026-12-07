@@ -4,7 +4,8 @@
  * never calls a video current when it is not, or quiet when a person has to
  * decide, is unit-tested.
  */
-import type { ReportStep, RunState } from "@/lib/video/autopilot/types";
+import type { Finding, ReportStep, RunState } from "@/lib/video/autopilot/types";
+import type { Production } from "@/types/production";
 import type { AutopilotRunView } from "./types";
 
 const STATE_LABEL: Record<RunState, string> = {
@@ -238,9 +239,38 @@ export function reportHeading(run: Pick<AutopilotRunView, "state" | "active" | "
   return { headline: `Pass ${run.report.pass}, ${missing.unfinished ? "the last to finish" : "the last reported"}: ${passSummary(run.report)}`, note };
 }
 
-/** The script lines the latest pass held from narration, by id: what the Outline marks (#345). */
-export function heldLineIds(report: AutopilotRunView["report"]): string[] {
-  return (report?.findings ?? []).filter((f) => f.code === "lines_held_from_narration").flatMap((f) => f.lineIds ?? []);
+/** An editorial finding about a line, as the Outline shows it beside the line (#356). */
+export interface EditorialLineMark {
+  /** `editorial_open` holds the video from review; `editorial_on_your_line` is on a line that is the person's, never rewritten. */
+  code: "editorial_open" | "editorial_on_your_line";
+  message: string;
+  /** The line's text or claim links are no longer what the review judged, so the finding is about words it no longer has. */
+  changed: boolean;
+}
+
+/**
+ * The latest pass's material editorial findings about a line, by each line they name (#356), open ones first: what the
+ * Outline marks beside the line. They come from the report, unlike the held marks: the editorial review is a pass's
+ * judgement of the lines, not a rule of the document. A finding records what each line it names said when it was
+ * reviewed (`lineContents`), so a line whose text or claim links differ from that in `production` now, or that is gone,
+ * is `changed`: the finding is about words it no longer has until the next pass reports on it again. A finding that
+ * recorded nothing for the line (a report from before #356) is taken as current.
+ */
+export function editorialLineMarks(report: AutopilotRunView["report"], production: Pick<Production, "script">): Map<string, EditorialLineMark[]> {
+  const lines = new Map((production.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
+  const changed = (f: Finding, id: string) => {
+    const was = f.lineContents && Object.hasOwn(f.lineContents, id) ? f.lineContents[id] : undefined;
+    if (!was) return false;
+    const now = lines.get(id);
+    return !now || now.text !== was.text || now.claimIds.length !== was.claimIds.length || now.claimIds.some((c, i) => c !== was.claimIds[i]);
+  };
+  const out = new Map<string, EditorialLineMark[]>();
+  for (const f of report?.findings ?? []) {
+    if (f.code !== "editorial_open" && f.code !== "editorial_on_your_line") continue;
+    for (const id of f.lineIds ?? []) out.set(id, [...(out.get(id) ?? []), { code: f.code, message: f.message, changed: changed(f, id) }]);
+  }
+  for (const marks of out.values()) marks.sort((a, b) => Number(a.code !== "editorial_open") - Number(b.code !== "editorial_open"));
+  return out;
 }
 
 /** The server words reasons as clauses; the panel shows them as sentences. */

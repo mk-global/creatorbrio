@@ -61,6 +61,8 @@ export interface RenderJob {
    * SHA-256 of the snapshot's production document (its JSON), so a request
    * for the same content finds this render even when a store recovery has
    * given other content the same revision number. Absent on older records.
+   * It is the hash in the schema the snapshot was taken in; a request after a
+   * schema upgrade compares an older snapshot once migrated instead (#351).
    */
   snapshotSha256?: string;
   state: RenderState;

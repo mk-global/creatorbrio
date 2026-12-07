@@ -17,13 +17,22 @@
  *   never reported for that line again. A line first seen with no record is
  *   remembered as it is, so a later change to its claims is reported too. A
  *   change of the claims the line links to is the person's edit of it, never
- *   a claim that changed under it.
+ *   a claim that changed under it; but a claim it cites before and after
+ *   that change whose content changed since is reported just as after an edit
+ *   of the line's words, from what each claim said (`bases`, kept with every
+ *   memory, #356).
  */
 import { digest } from "./fingerprint";
 import type { StepRecord } from "./types";
 
 /** The claims a line links to, as one digest: what changes when a person adds, removes or swaps a link, whatever the claims say. */
 export const linksDigest = (claimIds: readonly string[]): string => digest([...claimIds]);
+
+/** What each claim a line cites says (its content basis, null when it is missing), by claim id. */
+export type ClaimBases = ReadonlyMap<string, string | null>;
+
+/** What the claims a line cites say, as one digest, from what each says: what changes when any of them is corrected. */
+export const citesOf = (claimIds: readonly string[], bases: ClaimBases): string => digest(claimIds.map((id) => bases.get(id) ?? null));
 
 /** One thing remembered about a line, from a script, revision or editorial repair record (`written`) or a `line-seen` record (`seen`). */
 export interface LineMemory {
@@ -34,6 +43,8 @@ export interface LineMemory {
   cites: string;
   /** The digest of the claims it links to (`linksDigest`); null for a record made before it was kept. */
   links: string | null;
+  /** What each claim it cites said; null for a record made before it was kept (#356). */
+  bases: ClaimBases | null;
   /** The digest of whether each of them could be narrated; null for a seen line, which is never revised. */
   ok: string | null;
   /** Whether the pass reported a change under this line when it remembered it, so an edit since settles it. */
@@ -57,7 +68,7 @@ export function lineMemories(records: readonly StepRecord[]): Map<string, LineMe
       const id = key.slice("line:".length);
       const cites = record.outputs[`cites:${id}`];
       if (!cites) continue;
-      const memory: LineMemory = { origin: record.kind === "line-seen" ? "seen" : "written", line, cites, links: record.outputs[`links:${id}`] ?? null, ok: record.outputs[`ok:${id}`] ?? null, noticed: record.outputs[`noticed:${id}`] === "1", at: record.at };
+      const memory: LineMemory = { origin: record.kind === "line-seen" ? "seen" : "written", line, cites, links: record.outputs[`links:${id}`] ?? null, bases: parseBases(record.outputs[`bases:${id}`]), ok: record.outputs[`ok:${id}`] ?? null, noticed: record.outputs[`noticed:${id}`] === "1", at: record.at };
       out.set(id, [...(out.get(id) ?? []), memory]);
     }
   }
@@ -65,16 +76,33 @@ export function lineMemories(records: readonly StepRecord[]): Map<string, LineMe
   return out;
 }
 
+/** A line's `bases:` output as `memoryOutputs` writes it (its claims' ids and bases in link order), or null when it is absent or damaged. */
+function parseBases(value: string | undefined): ClaimBases | null {
+  if (value === undefined) return null;
+  try {
+    const pairs: unknown = JSON.parse(value);
+    const valid = Array.isArray(pairs) && pairs.every((p) => Array.isArray(p) && p.length === 2 && typeof p[0] === "string" && (typeof p[1] === "string" || p[1] === null));
+    return valid ? new Map(pairs as [string, string | null][]) : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The record outputs that say a line was written, or looked at (`kind: "line-seen"`), with these digests. */
-export function memoryOutputs(id: string, memory: { line: string; cites: string; links: string; ok: string | null; noticed?: boolean }): Record<string, string> {
-  return { [`line:${id}`]: memory.line, [`cites:${id}`]: memory.cites, [`links:${id}`]: memory.links, ...(memory.ok !== null ? { [`ok:${id}`]: memory.ok } : {}), ...(memory.noticed ? { [`noticed:${id}`]: "1" } : {}) };
+export function memoryOutputs(id: string, memory: { line: string; cites: string; links: string; bases: ClaimBases | null; ok: string | null; noticed?: boolean }): Record<string, string> {
+  return { [`line:${id}`]: memory.line, [`cites:${id}`]: memory.cites, [`links:${id}`]: memory.links, ...(memory.bases !== null ? { [`bases:${id}`]: JSON.stringify([...memory.bases]) } : {}), ...(memory.ok !== null ? { [`ok:${id}`]: memory.ok } : {}), ...(memory.noticed ? { [`noticed:${id}`]: "1" } : {}) };
 }
 
 export interface LineNow {
   line: string;
+  /** `citesOf` the claims the line links to, from `bases`. */
   cites: string;
   /** `linksDigest` of the claims the line links to. */
   links: string;
+  /** The claims the line links to, in order. */
+  claimIds: readonly string[];
+  /** What each of them says now. */
+  bases: ClaimBases;
   ok: string;
   /** Whether the line cites any claim. */
   cited: boolean;
@@ -85,10 +113,10 @@ export type LineJudgement =
   | { act: "none" }
   /** Automatic production wrote this line and the claims under it changed: revise it. */
   | { act: "revise" }
-  /** A person's line whose claims changed since the pass last looked: report it; remember the line as it is now, unless that is already remembered. */
-  | { act: "notice"; remember: { cites: string; noticed: true } | null }
+  /** A person's line whose claims changed since the pass last looked: report it; remember the line as it is now, with its claims as they were, unless that is already remembered. */
+  | { act: "notice"; remember: { cites: string; bases: ClaimBases | null; noticed: true } | null }
   /** Remember the line as it is, without a finding. */
-  | { act: "remember"; remember: { cites: string; noticed: false } };
+  | { act: "remember"; remember: { cites: string; bases: ClaimBases; noticed: false } };
 
 const newest = (memories: readonly LineMemory[], where: (m: LineMemory) => boolean): LineMemory | undefined => {
   for (let i = memories.length - 1; i >= 0; i--) if (where(memories[i])) return memories[i];
@@ -112,14 +140,21 @@ export function judgeLine(memories: readonly LineMemory[], now: LineNow): LineJu
   const seen = newest(memories, (m) => m.origin === "seen" && m.line === now.line);
   if (seen) {
     if (seen.cites === now.cites) return { act: "none" };
-    return { act: "notice", remember: seen.noticed ? null : { cites: seen.cites, noticed: true } };
+    return { act: "notice", remember: seen.noticed ? null : { cites: seen.cites, bases: seen.bases, noticed: true } };
   }
+  const settled = { act: "remember", remember: { cites: now.cites, bases: now.bases, noticed: false } } as const;
   const previous = memories.at(-1);
-  if (!previous) return { act: "remember", remember: { cites: now.cites, noticed: false } };
+  if (!previous) return settled;
   // The person edited the line after the pass reported a change under it: settled for the claims as they are.
-  if (previous.origin === "seen" && previous.noticed) return { act: "remember", remember: { cites: now.cites, noticed: false } };
-  // The person changed which claims the line links to: that is their edit of the line, settled for the claims as they are, not a claim that changed under it.
-  if (previous.links !== null && previous.links !== now.links) return { act: "remember", remember: { cites: now.cites, noticed: false } };
-  if (previous.cites !== now.cites) return { act: "notice", remember: { cites: previous.cites, noticed: true } };
-  return { act: "remember", remember: { cites: now.cites, noticed: false } };
+  if (previous.origin === "seen" && previous.noticed) return settled;
+  // The person changed which claims the line links to: that is their edit of the line, settled for the claims it now links to as they are, not a claim that changed under it.
+  // A claim it cites before and after whose content changed since is reported as for an edit of its words (#356), remembering what that claim said.
+  if (previous.links !== null && previous.links !== now.links) {
+    const before = previous.bases;
+    if (before === null || !now.claimIds.some((id) => before.has(id) && before.get(id) !== now.bases.get(id))) return settled;
+    const was: ClaimBases = new Map(now.claimIds.map((id) => [id, (before.has(id) ? before.get(id) : now.bases.get(id)) ?? null]));
+    return { act: "notice", remember: { cites: citesOf(now.claimIds, was), bases: was, noticed: true } };
+  }
+  if (previous.cites !== now.cites) return { act: "notice", remember: { cites: previous.cites, bases: previous.bases, noticed: true } };
+  return settled;
 }

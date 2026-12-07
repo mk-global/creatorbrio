@@ -8,9 +8,10 @@
  * show what the narration says (#348), or the script's lines in a scene that
  * is not narrated, which can differ from the stored cue text shown here; a
  * re-timing of cues that hold those words is kept; and writing or editing
- * words here makes the caption the person's.
+ * words here makes the caption the person's. `children`, after the note, is
+ * the offer to keep the stored words when the preview shows others (#357).
  */
-import { useId, type KeyboardEvent } from "react";
+import { useId, type KeyboardEvent, type ReactNode } from "react";
 import { Plus, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -23,7 +24,7 @@ import { ChoiceField, ColorField, FieldErrors } from "./InspectorFields";
 import type { FieldsProps } from "./InspectorGraphic";
 import { useWorkspace } from "./workspace";
 
-export function InspectorCaptions({ draft, change, submit, errors, durationFrames, automatic = false }: FieldsProps<CaptionsDraft> & { durationFrames: number; automatic?: boolean }) {
+export function InspectorCaptions({ draft, change, submit, errors, durationFrames, automatic = false, children }: FieldsProps<CaptionsDraft> & { durationFrames: number; automatic?: boolean; children?: ReactNode }) {
   const { state } = useWorkspace();
   const fps = state.view.production.format.fps;
   const listId = useId();
@@ -38,6 +39,7 @@ export function InspectorCaptions({ draft, change, submit, errors, durationFrame
           Automatic captions. The preview and the render show what the narration says, or the script&apos;s lines in a scene without narration, which can differ from the cue text below. Re-timing cues that hold those words is kept. Writing or editing words here makes the captions yours.
         </p>
       )}
+      {children}
       <ChoiceField
         label="Style"
         value={draft.preset}

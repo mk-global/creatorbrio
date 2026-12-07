@@ -36,7 +36,8 @@ export function Inspector() {
   }, []);
 
   return (
-    <section aria-label="Inspector" className="min-h-0 overflow-y-auto border-l border-border bg-surface">
+    // Positioned, so its visually hidden inputs (absolutely placed) scroll and clip with it instead of making the page scroll.
+    <section aria-label="Inspector" className="relative min-h-0 overflow-y-auto border-l border-border bg-surface">
       {facts ? <InspectorClip facts={facts} draft={drafts[facts.clip.id] ?? null} updateDraft={updateDraft} /> : <InspectorAdd />}
     </section>
   );
