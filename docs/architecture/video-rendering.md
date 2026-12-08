@@ -14,6 +14,8 @@ It is the single renderer of ADR decision 3: the Studio preview follows the same
 3. The exact document that compiled is written to the render's `request.json` as its snapshot, and the render is queued.
    Later edits to the production never change what a queued render produces.
 4. A worker compiles the snapshot again, builds the overlay document, captures its frames in hardened Chromium, cuts, composites and mixes the originals in FFmpeg, and masters the loudness.
+   Before compiling, it admits the snapshot with `admitProduction()`, as the store reads a stored document, so a snapshot taken before a [schema upgrade](video-production-store.md#schema-upgrades-and-rollback) is compiled migrated to the current schema (#374).
+   A snapshot that cannot be admitted, for example one written by a newer CreatorBrio, fails the render as `snapshot_invalid` and is never compiled.
 5. The file is verified against the profile with ffprobe and a loudness measurement.
 6. The video, captions, manifest and verification report are published together, and only then is the render `succeeded` and its files served.
 
@@ -228,7 +230,7 @@ failed, cancelled ──retry──▶ queued
 | Failure class | Codes | What happens |
 |---|---|---|
 | Transient | `timeout`, `interrupted`, `io_error` (disk full or busy) | Retried up to three attempts in all, then `failed`; an `io_error` writing the job record fails at once |
-| Permanent | `tool_failed`, `overlay_navigation`, `overlay_request_blocked`, `overlay_font_failed`, `verification_failed`, `snapshot_invalid` (the snapshot is missing or damaged, its media is no longer registered, or it no longer compiles), `internal_error` | `failed` at once |
+| Permanent | `tool_failed`, `overlay_navigation`, `overlay_request_blocked`, `overlay_font_failed`, `verification_failed`, `snapshot_invalid` (the snapshot is missing or damaged, cannot be admitted in the current schema, its media is no longer registered, or it no longer compiles), `internal_error` | `failed` at once |
 | Configuration | `tool_missing`, `ffmpeg_too_old`, `encoder_missing`, `browser_missing`, `browser_sandbox_disabled`, `hdr_conversion_unavailable`, `font_bundle_missing`, `font_bundle_mismatch` | `failed` at once; fix the installation, then retry |
 
 Failure messages never contain paths, tool output or production text.

@@ -31,6 +31,9 @@ export interface ProductionMigration {
  * Registered migrations, oldest first. Version 1 was the merged research's
  * design sketch (`VideoProject`) and was never persisted, so no stored
  * document can be at version 1. Version 3 (#281) only adds optional fields.
+ * Render snapshots are migrated too: the render pipeline admits a render's
+ * stored snapshot before compiling it (#374), so a migration that reshapes
+ * content reaches renders requested before the upgrade as well.
  */
 export const PRODUCTION_MIGRATIONS: readonly ProductionMigration[] = [
   { from: 2, to: 3, migrate: (doc) => ({ ...doc, schemaVersion: 3 }) },
