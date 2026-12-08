@@ -481,6 +481,13 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     } finally {
       await page.setViewport({ width: 1440, height: 900 });
     }
+    // At 1440 the transport is one row, as before: 16 px from the last button to the timecode, all of it 44 px high.
+    const wide = await page.$eval('[role="toolbar"][aria-label="Playback"]', (toolbar) => {
+      const buttons = [...toolbar.querySelectorAll("button")].map((b) => b.getBoundingClientRect());
+      const timecode = toolbar.querySelector('[aria-label="Timecode"]')!.getBoundingClientRect();
+      return { gap: Math.round(timecode.left - buttons.at(-1)!.right), height: Math.round(toolbar.getBoundingClientRect().height), rows: new Set([...buttons, timecode].map((r) => Math.round(r.top + r.height / 2))).size };
+    });
+    expect(wide).toEqual({ gap: 16, height: 44, rows: 1 });
   });
 
   it("shows no automatic panel on a production made by hand", { timeout: 120_000 }, async () => {

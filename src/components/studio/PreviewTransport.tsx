@@ -32,7 +32,7 @@ export function PreviewTransport({ playhead, state, fps, durationFrames, canPlay
   };
   const button = "h-8 w-8 text-foreground disabled:opacity-40";
   return (
-    <div role="toolbar" aria-label="Playback" className="flex min-h-11 shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-0.5 border-t border-border bg-surface px-3 py-[5px]">
+    <div role="toolbar" aria-label="Playback" className="flex min-h-11 shrink-0 flex-wrap items-center justify-center gap-x-4 gap-y-0.5 border-t border-border bg-surface px-3 py-[5px]">
       <div className="flex shrink-0 items-center gap-1">
         <Button variant="ghost" size="icon" className={button} aria-label="Go to start" disabled={empty} onClick={() => go(0)}>
           <SkipBack className="h-4 w-4" aria-hidden />
