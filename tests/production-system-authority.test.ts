@@ -593,6 +593,22 @@ describe("a captions clip automatic production made stays its own through change
     expect(stamp(applied(keep("scene-h1")), "svc-cap").by).toBe("user");
   });
 
+  it("lets an agent's scoped change set move or edit a caption with no scene when what it shows stays the same, and refuses a change to its words (#372)", () => {
+    // A captions clip with no scene, stamped automatic: it shows its own words whoever's they are.
+    const base = serviceProduction();
+    const { sceneId: _sceneId, ...clip }: Record<string, unknown> = { ...(serviceCaptions().clip as Record<string, unknown>), id: "free-cap" };
+    void _sceneId;
+    const doc = applied(applyChangeSet(base, svc(base, [{ op: "insertClip", trackId: "hx-gfx", clip }]), RUN));
+    expect(stamp(doc, "free-cap").by).toBe("system");
+    const agent = (ops: unknown[]) => applyChangeSet(doc, cs(doc, ops, "agent"), scopedTo("scene-h2"));
+    const params = clipOf(doc, "free-cap")!.capability.params;
+    // A move to where it is, or its parameters sent as they are: the agent's stamp, nothing it shows changed.
+    expect(stamp(applied(agent([{ op: "moveClip", clipId: "free-cap", start: 0 }])), "free-cap").by).toBe("agent");
+    expect(stamp(applied(agent([{ op: "setGraphicParams", clipId: "free-cap", params }])), "free-cap").by).toBe("agent");
+    // Other words outside the scope are a change to what it shows.
+    refused(agent([{ op: "setGraphicParams", clipId: "free-cap", params: CUES([0, 60, "Other words."]) }]), "scope", "out_of_scope");
+  });
+
   it("lets a caption whose words the person kept leave its scene in the same change set, as writing words does", () => {
     const doc = captioned();
     const clear = { op: "setSceneRealization", sceneId: "scene-h1", realization: null };

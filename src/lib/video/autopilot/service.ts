@@ -4,7 +4,7 @@
  * credential; the controller is its only caller.
  *
  * It may only:
- * - read a production;
+ * - read a production, and its journal (#372);
  * - begin its own short run (ids `svc-…`, which the person's run route never
  *   issues), commit change sets in it as the engine's `system` actor, and keep
  *   it; or keep one of its own runs a stopped process left open;
@@ -71,6 +71,11 @@ export class ProductionService {
   /** The newest history command after a generation and whether content moved since (read-only). */
   historySince(productionId: string, afterGeneration: number) {
     return this.#store.historySince(productionId, afterGeneration);
+  }
+
+  /** The journal up to a generation, newest first, within the store's read bound (read-only, #372). */
+  journal(productionId: string, through: number) {
+    return this.#store.journal(productionId, { through });
   }
 
   newRunId(): string {

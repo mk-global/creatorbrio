@@ -118,6 +118,16 @@ If the original owner tries to continue after someone else ended its run, the en
 It changes nothing and takes no lock, so a commit may delete an old record while it reads: it then lists the journal again, a bounded number of times.
 A production folder whose journal holds no record is reported as not found.
 
+## Reading the journal
+
+`journal(productionId, { through })` is a read-only query for who made what (#372): the records from generation `through` (the current one by default) back, newest first, each with its event, the run open after it and its document.
+The production view asks it who wrote an automatic caption's stored words, and automatic production asks it who made a script line what it is ([video-autopilot.md](video-autopilot.md#script)).
+It changes nothing, takes no lock and adds no write path.
+It reads only consecutive generations, and stops, answering with the records it has, at a gap, at the first record or document it cannot read (collected while it reads, damaged, or from a newer CreatorBrio), after 79 records (`JOURNAL_READ_BOUND.records`: the 64 collection keeps and the 15 more it may hold before it next runs) or after two seconds (`JOURNAL_READ_BOUND.ms`).
+Only a first record that cannot be read is reported as a failure.
+A caller that finds no answer in the records it got says it cannot tell, never guesses: what was collected, quarantined or recovered over is history it does not have.
+Documents are read through the store's cache by content hash, so a repeated read costs the records only.
+
 ## Disk use
 
 Every 16 generations the store deletes journal records outside the newest 64.

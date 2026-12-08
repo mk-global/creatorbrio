@@ -7,6 +7,7 @@
 import type { ChangeIssue, ProductionOp } from "@/lib/video/production/changes/types";
 import type { AdmissionIssue } from "@/lib/video/production/primitives";
 import type { HeldLine } from "@/lib/video/production/claims";
+import type { CaptionAuthor } from "@/lib/video/production/authorship";
 import type { ProductionSummary } from "@/lib/video/production/store/store";
 import type { MediaFacts } from "@/lib/video/media/facts";
 import type { MediaProvenance } from "@/lib/video/media/registry";
@@ -43,6 +44,8 @@ export interface ProductionView {
   heldLineIds: string[];
   /** The same lines, each with the claims that hold it and why (#357). */
   heldLines: HeldLine[];
+  /** Who wrote the stored words of each automatic caption its scene's script does not say, from the journal (#372). */
+  captionAuthors: CaptionAuthor[];
   history: { undo: HistoryStepView[]; redo: HistoryStepView[]; labels: { name: string; revision: number }[] };
   run: { runId: string; interrupted: boolean } | null;
   recoveryRequired: boolean;

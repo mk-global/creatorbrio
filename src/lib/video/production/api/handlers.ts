@@ -37,7 +37,8 @@ import type { RenderPipeline } from "../../render/render-record";
 import { AUTO_LABEL_PREFIX, automaticRecordIssues, checkTargetList, type ScopeTarget } from "../changes";
 import { ID_PATTERN, Issues } from "../primitives";
 import { narrationEntryIssues } from "../shape-narration";
-import { ProductionStore, type MutationResult } from "../store";
+import { captionWordsAuthor, offScriptCaptions, type CaptionAuthor } from "../authorship";
+import { ProductionStore, type LoadedProduction, type MutationResult } from "../store";
 import { AuthorityRegistry, type Authority, type ResolveOptions } from "./authority";
 import { confirmedGeneration, errorResponse, failureResponse, HttpFailure, okResponse, productionView, readJsonObject, selectFields } from "./http";
 
@@ -178,8 +179,21 @@ export function getProduction(request: Request, productionId: string): Promise<R
     const { ctx } = await authorize(request, productionId, { human: true, agent: true });
     const loaded = await ctx.store.load(productionId);
     if (loaded.status !== "ok") return failureResponse(loaded);
-    return okResponse(productionView(loaded.state));
+    return okResponse(productionView(loaded.state, await captionAuthorsOf(ctx.store, loaded.state)));
   });
+}
+
+/**
+ * Who wrote the stored words of each automatic caption its scene's script does not say (`offScriptCaptions`), from the
+ * journal up to the generation loaded, within the store's read bound (#372). The journal is read only when there is such a
+ * caption, and a journal that cannot be read says `unknown`, never fails the read of the production.
+ */
+async function captionAuthorsOf(store: ProductionStore, state: LoadedProduction): Promise<CaptionAuthor[]> {
+  const clips = offScriptCaptions(state.history.current);
+  if (clips.length === 0) return [];
+  const journal = await store.journal(state.productionId, { through: state.generation });
+  const entries = journal.status === "ok" && journal.entries[0]?.generation === state.generation ? journal.entries : [];
+  return clips.map((clip) => ({ clipId: clip.id, writtenBy: captionWordsAuthor(entries, clip.id) }));
 }
 
 /**

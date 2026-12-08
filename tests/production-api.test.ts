@@ -3,6 +3,7 @@
  * isolated storage: authority and forgery, request validation, typed errors,
  * revision conflicts, agent runs, confirmation gates, recovery and restart.
  */
+import { randomUUID } from "node:crypto";
 import { mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -12,6 +13,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { proxy } from "@/proxy";
 import { admitProduction } from "@/lib/video/production";
 import { claimBasis, heldLines } from "@/lib/video/production/claims";
+import { planTrim } from "@/lib/video/studio/edits";
 import type { Production } from "@/types/production";
 import { registerFixtureMedia } from "./helpers/media-fixtures";
 import { footageProduction, handBuiltProduction, hybridProduction, scriptProduction } from "./helpers/production-fixtures";
@@ -357,6 +359,53 @@ describe("the lines a production made by hand holds from narration (#357)", () =
     doc.research!.claims = [{ ...claim, verification }, other];
     doc.script!.sections[0].lines[1].claimIds = ["claim-1", "claim-2"];
     expect(heldLines(doc)).toEqual([{ lineId: "line-2", claims: [{ claimId: "claim-1", reason: "not_supported" }, { claimId: "claim-2", reason: "not_assessed" }] }]);
+  });
+});
+
+describe("who wrote each automatic caption's stored words, from the journal (#372)", () => {
+  const AUTO = "auto-captions";
+  const LINE_1 = "Start the evening an hour earlier.";
+
+  /** Automatic production writes scene 1's caption from line 1 in its own run; the person then trims it and rewrites line 1. */
+  async function automaticCaptionRewritten(): Promise<void> {
+    const doc = handBuiltProduction(AUTO);
+    doc.timeline.tracks[0].clips = [];
+    await create(doc);
+    const { apiContext } = await import("@/lib/video/production/api/handlers");
+    const store = apiContext().store;
+    const runId = `svc-${randomUUID()}`;
+    const at = new Date().toISOString();
+    expect((await store.beginRun(AUTO, { runId })).status).toBe("applied");
+    const clip = { kind: "graphics", id: "scene-1-cap", start: 0, duration: 90, layer: "front", sceneId: "scene-1", capability: { id: "captions.timed", version: "1.0.0", params: { preset: "sentence", position: "lower", cues: [{ start: 0, end: 90, text: LINE_1 }] } } };
+    const realized = await store.apply(AUTO, { id: "cs-realize", baseRevision: (await read(AUTO)).body.revision, at, by: "system", runId, summary: "Realize scene 1", ops: [{ op: "insertClip", trackId: "t-captions", clip }] });
+    expect(realized.status, JSON.stringify(realized)).toBe("applied");
+    expect((await store.endRun(AUTO, { runId, decision: "keep", changeSetId: "cs-keep", at })).status).toBe("applied");
+    for (const ops of [planTrim((await read(AUTO)).body.production, "scene-1-cap", "out", 80)!.ops, [{ op: "editScriptLine", lineId: "line-1", text: "Start the evening two hours earlier." }]]) {
+      const res = await human("changes", { body: { baseRevision: (await read(AUTO)).body.revision, summary: "Edit", ops }, ...id(AUTO) });
+      expect(res.status, res.text).toBe(200);
+    }
+  }
+
+  it("says automatic production wrote words a rewritten line no longer says, and that the journal cannot say for words a production made by hand came with", async () => {
+    await automaticCaptionRewritten();
+    const view = (await read(AUTO)).body;
+    expect(view.production.timeline.tracks[0].clips[0].provenance.by).toBe("system");
+    expect(view.captionAuthors).toEqual([{ clipId: "scene-1-cap", writtenBy: "system" }]);
+    await create(handBuiltProduction("hand-built"));
+    expect((await read("hand-built")).body.captionAuthors).toEqual([{ clipId: "scene-1-cap", writtenBy: "unknown" }]);
+    // A production with no such caption names none, and its journal is not read.
+    await create();
+    expect((await read()).body.captionAuthors).toEqual([]);
+  });
+
+  it("answers unknown, and still serves the production, when an older record cannot be read", async () => {
+    await automaticCaptionRewritten();
+    const journal = path.join(workdir, "data", "video", AUTO, "journal");
+    const names = (await readdir(journal)).sort();
+    for (const name of names.slice(0, -1)) await writeFile(path.join(journal, name), "{ damaged");
+    const res = await read(AUTO);
+    expect(res.status, res.text).toBe(200);
+    expect(res.body.captionAuthors).toEqual([{ clipId: "scene-1-cap", writtenBy: "unknown" }]);
   });
 });
 

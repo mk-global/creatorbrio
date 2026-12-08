@@ -166,7 +166,7 @@ Each body may carry only the fields listed for its endpoint.
 |---|---|---|---|
 | `GET /api/video/productions` | human | — | 200 `{ productions }`: summaries; damaged productions are listed with their status |
 | `POST /api/video/productions` | human | `{ production }`: a whole document, admitted, and without any record only automatic production writes (a claim's verdict, an automatic advance) | 201 `{ productionId, revision, generation }` |
-| `GET /api/video/productions/:id` | human, or the agent of this production's run | none | 200: the document, the history as revisions, labels, the run, `recoveryRequired`, `heldLineIds`, the script lines the document holds from narration now by the compiler's rule (#356), and `heldLines`, the same lines each with the claims that hold it and why (`heldLines` in `src/lib/video/production/claims.ts`, #357; see [Held lines](#held-lines-and-caption-words)) |
+| `GET /api/video/productions/:id` | human, or the agent of this production's run | none | 200: the document, the history as revisions, labels, the run, `recoveryRequired`, `heldLineIds`, the script lines the document holds from narration now by the compiler's rule (#356), `heldLines`, the same lines each with the claims that hold it and why (`heldLines` in `src/lib/video/production/claims.ts`, #357; see [Held lines](#held-lines-and-caption-words)), and `captionAuthors`, who wrote the stored words of each automatic caption whose script no longer says them, from the journal (#372) |
 | `POST /api/video/productions/:id/changes` | human, agent | `{ baseRevision, summary, ops, scope? }` | 200 `{ changeSetId, fromRevision, revision, generation }` |
 | `POST /api/video/productions/:id/undo`, `…/redo` | human | `{ expectedGeneration }` | 200 |
 | `POST /api/video/productions/:id/labels` | human | `{ name, expectedGeneration? }` | 200; names starting with `auto-` are kept for automatic production and refused with `reserved_label` |
@@ -293,6 +293,13 @@ A clip that is not a captions clip, one whose parameters hold no cues of text, i
 It is for a caption a person typed before automatic production stopped taking clips over (#345) and that an earlier pass's move stamped `system`, whose words the compiler would otherwise replace with the script's ([video-autopilot.md](video-autopilot.md#script)); the Studio offers it as **Use these words**.
 A clip it names, and a half split from that clip in the same change set, is the sender's: the engine gives it no `system` stamp back, and it may leave its scene in the same change set.
 Whose words a caption holds decides what it shows, so the guards count it as the clip's content: in a locked scene it is refused (`forbidden`), and a change set with a scope keeps only captions inside it (`out_of_scope`).
+A caption with no scene shows its own words whoever's they are, so outside a scope only a change to what it shows counts: a move of it to where it is, or its parameters sent as they are, is applied whatever stamp it gets (#372).
+
+**Who wrote a caption's words (#372).**
+`captionAuthors` in the production view names, for each automatic caption whose stored words its scene's script does not say (outside a locked scene, and in a scene not still as its realization made it), who wrote those words: `{ clipId, writtenBy }`, with `writtenBy` one of `user`, `agent`, `system` or `unknown`.
+The server reads it from the production's journal (`captionWordsAuthor` in `src/lib/video/production/authorship.ts`, [video-autopilot.md](video-autopilot.md#script)), read-only and within the bound in [video-production-store.md](video-production-store.md#reading-the-journal); it is `unknown` when the records kept do not reach the change that wrote the words, or one cannot be read, and the production is still served.
+A production with no such caption names none, and its journal is not read.
+The Studio offers **Use these words** for `user` and `agent`, never for `system`, and with a hedge for `unknown`.
 
 ## Errors
 

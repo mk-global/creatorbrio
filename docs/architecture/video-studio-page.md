@@ -97,8 +97,10 @@ Its form, while it has no draft, quotes those words under the automatic note, sa
 That commits one change set of `keepCaptionWords`: the captions become the person's and show the words quoted, and Undo takes it back.
 While a line of the scene is held from narration, the offer says what they show meanwhile, by the compiler's rule for a person's caption: the scene's other lines, or nothing.
 The offer is not made in a scene still as its realization made it, nor for words that are a run of the scene's lines, a held line's included.
-The Studio cannot tell every caption a person typed from one automatic production wrote: in a scene a person edited by hand (a trimmed caption, for example), a caption may still hold a line's earlier words after the line is rewritten, and those are offered too.
-So the offer says "if you typed these words", quotes what the preview shows instead, and Undo takes it back.
+In a scene a person edited by hand (a trimmed caption, for example), a caption automatic production wrote may still hold a line's earlier words after the line is rewritten, so whose words they are is not in the document.
+The production view says who wrote each such caption's stored words, from the production's journal (`captionAuthors`, [video-autopilot.md](video-autopilot.md#script), #372).
+Words a person or an agent wrote are offered, and the offer says who wrote them; words automatic production wrote are never offered.
+When the journal cannot say (its history collected, or words that came with the production when it was made), the offer says so, says "if you typed these words", quotes what the preview shows instead, and Undo takes it back.
 Nothing is offered in a locked scene, on a hidden track, with captions hidden, or while the preview is of another revision.
 
 ### Automatic production
@@ -124,6 +126,9 @@ While more of the opened panel lies below what it shows, a fade at its foot says
 A spoken line that cites research claims is released by rewriting it there: the edit also sends `claimIds: []`, so the line becomes the person's own words, no longer held from narration or revised when a claim changes (the Studio cannot edit claims), and a note beside the lines says so (`tests/studio-outline.test.ts`).
 The Outline marks each spoken line held from narration, beside its field and in the field's border, in the Warning tone (it needs attention; nothing failed), and the field is described by the mark.
 Beside the mark, **Make this line mine** releases a line that is right as it is: the same `editScriptLine`, with the line's words unchanged and `claimIds: []`, described by the mark (#357).
+A locked scene's lines cannot change, as the engine refuses it, so their fields are read-only and described by a note saying so, the same for a line a locked scene shows in another scene's row (#372).
+Its title field still sends an edit, which the engine refuses and the field resets.
+A held line in a locked scene stays held: its mark says it cannot be rewritten or made the person's, and no **Make this line mine** is offered.
 The held lines come from the production document, not from a pass's findings: `GET /api/video/productions/:id` answers them as `heldLineIds`, decided by `heldLineIds` in `src/lib/video/production/claims.ts` with the compiler's rule (`lineNarratable`), so the marks are exactly the lines the preview leaves out whether the run is idle, working, stopped, failed or interrupted, and a line the person has rewritten is no longer marked (#356).
 A spoken line that a material editorial finding of the latest pass names (an `editorial_open` or `editorial_on_your_line` finding's `lineIds`) has a mark of its own, after any held mark, with the finding's whole message, and the field is described by it too (`editorialLineMarks` in `src/lib/video/studio/autopilot-status.ts`, #356).
 An open finding, which holds the video from review, is shown in the Warning tone and says that rewriting the line there settles it; one on a line that is the person's, which automatic production never rewrites, is shown in a neutral tone.
@@ -152,7 +157,8 @@ When loads overlap, the session shows an answer only if its load started after t
 The panel's decisions are pure functions in `autopilot-status.ts`.
 A production made by hand answers `{ run: null }` once and is not asked again, and shows no automatic production panel.
 When a line some scene shows is held from narration, it shows the **Held lines** panel there instead (`HeldLinesPanel.tsx`, #357): how many lines are held, in the Warning tone, and, in a region it opens and closes, why previews and renders leave them out, that only automatic production assesses claims and this production has no run, so rewriting a held line or making it the person's as it is releases it, and the same Outline, its lines labelled as spoken lines.
-The open region scrolls within a bounded height, so the editor below keeps its height, and each time it opens it scrolls to the first held line and its release.
+Only the Outline scrolls, within a bounded height, so the editor below keeps its height and the explanation above it stays in view; each time the region opens the Outline scrolls to the first held line and its release (#372).
+When a held line is in a locked scene, the explanation adds that it cannot change and stays held.
 It stays while the production is open, so the field being edited is not taken away when the last held line is released, and then says none is held now.
 An Outline edit that is not applied (a pass committed first, say) returns its field to the stored text.
 

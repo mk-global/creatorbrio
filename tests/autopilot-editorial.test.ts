@@ -281,6 +281,36 @@ describe("what a person owns in a chapter", () => {
     expect(report.findings.filter((f) => f.code.startsWith("editorial_"))).toEqual([]);
   });
 
+  it("includes a line the person made theirs with words automatic production once wrote citing nothing, and keeps it theirs once the journal cannot say (#372)", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const [, mine] = chapterLines(d, 0);
+    expect(mine.claimIds).toEqual([]);
+    // Someone links a claim not assessed as supported to the line through the API, which holds it; the person makes it theirs as it is,
+    // as Make this line mine sends: the words automatic production wrote, citing nothing.
+    await personChange([{ op: "editScriptLine", lineId: mine.id, claimIds: [claimByText(d, "Morning light cures").id] }]);
+    await personChange([{ op: "editScriptLine", lineId: mine.id, text: mine.text, claimIds: [] }]);
+    // A new rubric reviews chapter 1 again with a whole-chapter finding about a fact, so every line it may change is offered to the repairer.
+    rubric.version = 3;
+    await answer("critic", factual(null), 1 + (await roles()).filter((r) => r === "critic").length);
+    await answer("repairer", { lines: [{ line: "L1", text: "Your evening sets up your morning.", claims: [] }, { line: "L2", text: "The hours before bed matter most.", claims: [] }] });
+    expect((await pass()).run.state).toBe("idle");
+    const critic = (await inputsOf("critic")).at(-3)!;
+    expect(critic).not.toContain(mine.text);
+    expect(JSON.parse(critic.split("\n")[1])).toMatchObject({ personsOwnLinesLeftOut: 1 });
+    expect((await inputsOf("repairer")).at(-1)).not.toContain(mine.text);
+    expect(lines(await doc()).find((l) => l.id === mine.id)).toMatchObject({ text: mine.text, claimIds: [] });
+    // The pass remembered the line as the person's, so it stays theirs when the journal can no longer say who made it.
+    expect((await ledger().listSteps()).some((r) => r.kind === "line-seen" && r.unit === mine.id && r.outputs[`mine:${mine.id}`] === "1")).toBe(true);
+    vi.spyOn(ProductionService.prototype, "journal").mockResolvedValue({ status: "io_error", productionId: ID, operation: "read", code: "EIO", message: "unreadable" });
+    rubric.version = 4;
+    await answer("critic", factual(null), 1 + (await roles()).filter((r) => r === "critic").length);
+    await pass();
+    expect((await inputsOf("critic")).at(-3)).not.toContain(mine.text);
+    expect(lines(await doc()).find((l) => l.id === mine.id)!.text).toBe(mine.text);
+  });
+
   it("is told to the critic and the repairer as left out, so a chapter that reads short is not judged for it", () => {
     expect(CRITIC_SYSTEM_PROMPT).toMatch(/Lines and titles the person wrote or edited are left out of what you read/);
     expect(CRITIC_SYSTEM_PROMPT).toMatch(/do not report structure, pacing, repetition or storytelling on that account/);

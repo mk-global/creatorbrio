@@ -5,9 +5,10 @@
  * change-set engine and `admitProduction()`.
  */
 
-export { ProductionStore } from "./store";
+export { JOURNAL_READ_BOUND, ProductionStore } from "./store";
 export type {
   GcOptions,
+  JournalEntry,
   ListResult,
   LoadedProduction,
   LoadResult,

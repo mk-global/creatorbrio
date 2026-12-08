@@ -80,11 +80,14 @@ export function checkProtectedScenes(before: Production, after: Production, by: 
  * The production as seen from outside the targets. Clip starts are held aside
  * for the ripple check, and clip provenance is left out because a ripple move
  * stamps it without changing what the clip shows, all but whether a caption's
- * words are theirs (#357). A scene named only by a
- * slot or music-cue target is edited through its plan, which stamps its
- * provenance and may return it to `proposed`: its provenance and status are
- * left out here, and `checkScope` allows its status only to stay or become
- * `proposed`. Every other scene outside the targets is compared whole.
+ * words are theirs (#357), which decides what a caption in a scene shows. A
+ * caption with no scene shows its own words whoever's they are, so for it
+ * that is left out too, and only a change to what it shows counts (#372). A
+ * scene named only by a slot or music-cue target is edited through its plan,
+ * which stamps its provenance and may return it to `proposed`: its provenance
+ * and status are left out here, and `checkScope` allows its status only to
+ * stay or become `proposed`. Every other scene outside the targets is
+ * compared whole.
  */
 function outside(doc: Production, targets: readonly ScopeTarget[]) {
   const of = <K extends ScopeTarget["kind"]>(kind: K) => targets.filter((t): t is Extract<ScopeTarget, { kind: K }> => t.kind === kind);
@@ -137,7 +140,7 @@ function outside(doc: Production, targets: readonly ScopeTarget[]) {
           .filter((c) => !inScope(c))
           .map((c) => {
             starts.set(c.id, c.start);
-            return { ...c, start: undefined, provenance: undefined, theirs: captionIsTheirs(c) || undefined };
+            return { ...c, start: undefined, provenance: undefined, theirs: (c.sceneId !== undefined && captionIsTheirs(c)) || undefined };
           })
           .sort((a, b) => (a.id < b.id ? -1 : 1)),
       })),

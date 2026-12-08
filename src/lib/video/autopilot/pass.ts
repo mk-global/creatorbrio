@@ -57,6 +57,7 @@ import { LIMITS } from "@/lib/video/production/limits";
 import { CLAIM_VERDICTS, PRODUCTION_STAGES, type Claim, type ClaimVerification, type NarrationDirection, type NarrationEngineName, type Production, type ProductionStage, type Scene, type VoiceSettings } from "@/types/production";
 import type { BrandNarration } from "@/types/brand";
 import type { LoadedProduction } from "@/lib/video/production/store/store";
+import { lineAuthor } from "@/lib/video/production/authorship";
 
 /** Model attempts allowed per step fingerprint, uncertain ones included. */
 export const MAX_ATTEMPTS = 3;
@@ -991,7 +992,29 @@ export class Pass {
       }
       records.push(record);
     }
-    return { memories: lineMemories(records), lost: this.doc.script?.origin === "generated" && !scripted };
+    const memories = lineMemories(records);
+    await this.rememberMadeLines(memories);
+    return { memories, lost: this.doc.script?.origin === "generated" && !scripted };
+  }
+
+  /**
+   * Remembers as the person's (`mine`) each line that matches a record of automatic production but that a person or an
+   * agent made what it is, as the journal up to the generation the pass read says (#372): a rewrite, or Make this line
+   * mine, that brings back the text and claims automatic production once wrote. Remembered, it stays theirs once the
+   * journal no longer reaches back that far. A line the journal cannot place, or one an undo or a restore brought back,
+   * keeps the record it matches.
+   */
+  private async rememberMadeLines(memories: Map<string, LineMemory[]>): Promise<void> {
+    const candidates = this.scriptLines().filter((l) => isWrittenLine(memories.get(l.id) ?? [], lineDigest(l)));
+    if (candidates.length === 0) return;
+    const journal = await this.deps.service.journal(this.productionId, this.state.generation);
+    if (journal.status !== "ok" || journal.entries[0]?.generation !== this.state.generation) return;
+    for (const line of candidates) {
+      const by = lineAuthor(journal.entries, line.id, lineDigest);
+      if (by !== "user" && by !== "agent") continue;
+      const bases = this.claimBases(line.claimIds);
+      await this.rememberLine(memories, line.id, lineDigest(line), linksDigest(line.claimIds), { cites: citesOf(line.claimIds, bases), bases, noticed: false, mine: true });
+    }
   }
 
   /**
@@ -1013,11 +1036,12 @@ export class Pass {
   }
 
   /** Remembers a line the pass did not write, as it is now. */
-  private async rememberLine(memories: Map<string, LineMemory[]>, lineId: string, line: string, links: string, remember: { cites: string; bases: ClaimBases | null; noticed: boolean }): Promise<void> {
-    const fp = fingerprint({ kind: "line-seen", unit: lineId, inputs: { line, cites: remember.cites, noticed: remember.noticed } });
-    const record = this.record("line-seen", lineId, fp, { outputs: memoryOutputs(lineId, { line, cites: remember.cites, links, bases: remember.bases, ok: null, noticed: remember.noticed }) });
+  private async rememberLine(memories: Map<string, LineMemory[]>, lineId: string, line: string, links: string, remember: { cites: string; bases: ClaimBases | null; noticed: boolean; mine?: boolean }): Promise<void> {
+    const mine = remember.mine === true;
+    const fp = fingerprint({ kind: "line-seen", unit: lineId, inputs: { line, cites: remember.cites, noticed: remember.noticed, ...(mine ? { mine } : {}) } });
+    const record = this.record("line-seen", lineId, fp, { outputs: memoryOutputs(lineId, { line, cites: remember.cites, links, bases: remember.bases, ok: null, noticed: remember.noticed, mine }) });
     await this.deps.ledger.writeStep(record);
-    memories.set(lineId, [...(memories.get(lineId) ?? []), { origin: "seen", line, cites: remember.cites, links, bases: remember.bases, ok: null, noticed: remember.noticed, at: record.at }]);
+    memories.set(lineId, [...(memories.get(lineId) ?? []), { origin: "seen", line, cites: remember.cites, links, bases: remember.bases, ok: null, noticed: remember.noticed, mine, at: record.at }]);
   }
 
   /** The brief as the script reads it. */

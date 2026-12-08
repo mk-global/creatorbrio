@@ -26,6 +26,8 @@ const workspace = vi.hoisted(() => ({
   // The preview the server compiled, of the revision it names; none by default.
   preview: { revision: 0, preview: { ok: false } } as unknown,
   heldLineIds: [] as string[],
+  // Who wrote each automatic caption's stored words, as the production view says from the journal (#372).
+  captionAuthors: [] as Array<{ clipId: string; writtenBy: string }>,
   applied: [] as Array<{ label: string; ops: unknown[] }>,
   busy: false,
 }));
@@ -40,7 +42,7 @@ vi.mock("@/components/studio/workspace", () => ({
       getSnapshot: () => ({}),
       dismissRefusal: () => undefined,
     },
-    state: { busy: workspace.busy, refusal: null, preview: workspace.preview, view: { production: workspace.production, heldLineIds: workspace.heldLineIds } },
+    state: { busy: workspace.busy, refusal: null, preview: workspace.preview, view: { production: workspace.production, heldLineIds: workspace.heldLineIds, captionAuthors: workspace.captionAuthors } },
   }),
 }));
 
@@ -80,6 +82,7 @@ beforeEach(() => {
   workspace.production = production();
   workspace.preview = { revision: 0, preview: { ok: false } };
   workspace.heldLineIds = [];
+  workspace.captionAuthors = [];
   workspace.applied = [];
   workspace.busy = false;
 });
@@ -197,6 +200,31 @@ describe("the offer to keep a caption's words", () => {
     expect(form(typed())).not.toContain("These words are not shown");
   });
 
+  it("says who wrote the words when the journal says a person or an agent did, and offers them without the hedge (#372)", () => {
+    previewing("The line now.");
+    workspace.captionAuthors = [{ clipId: "scene-1-cap", writtenBy: "user" }];
+    const said = words(offer(form(typed()))![2]);
+    expect(said).toContain("You wrote these words. The preview and the render show \u201cThe line now.\u201d in these captions instead. Use them, and the captions become yours and show them, and stop following the script. Undo takes it back.");
+    expect(said).not.toContain("If you typed");
+    workspace.captionAuthors = [{ clipId: "scene-1-cap", writtenBy: "agent" }];
+    expect(words(offer(form(typed()))![2])).toContain("An agent wrote these words. The preview");
+  });
+
+  it("is never offered for words automatic production wrote, as the journal says (#372)", () => {
+    previewing("The line now.");
+    workspace.captionAuthors = [{ clipId: "scene-1-cap", writtenBy: "system" }];
+    expect(form(typed())).not.toContain("These words are not shown");
+    // Another clip's answer says nothing about this one.
+    workspace.captionAuthors = [{ clipId: "scene-2-cap", writtenBy: "system" }];
+    expect(form(typed())).toContain("These words are not shown");
+  });
+
+  it("says the history does not say who wrote the words, and keeps the hedge, when the journal cannot say (#372)", () => {
+    previewing("The line now.");
+    workspace.captionAuthors = [{ clipId: "scene-1-cap", writtenBy: "unknown" }];
+    expect(words(offer(form(typed()))![2])).toContain("The history kept of this production does not say who wrote these words. The preview and the render show \u201cThe line now.\u201d in these captions instead. If you typed these words, use them:");
+  });
+
   it("waits while the person has a draft of these captions, since saving typed words makes them theirs", () => {
     previewing("The line now.");
     const draft = { draft: { kind: "captions", preset: "sentence", position: "lower", accent: "", cues: [{ start: "0", end: "90", text: "Something else." }] }, base: "{}", issues: null };
@@ -224,7 +252,7 @@ describe("which captions the offer is for", () => {
 
   it("offers typed words with what the preview shows instead", () => {
     const doc = handBuiltProduction();
-    expect(offer(doc, "scene-1-cap")).toEqual({ words: TYPED_CAPTION, shown: "Start the evening an hour earlier.", whileHeld: null });
+    expect(offer(doc, "scene-1-cap")).toEqual({ words: TYPED_CAPTION, shown: "Start the evening an hour earlier.", whileHeld: null, writtenBy: "unknown" });
   });
 
   it("offers nothing in a scene as its realization made it, whose words were the script's when realized", () => {
@@ -254,7 +282,7 @@ describe("which captions the offer is for", () => {
     cap.provenance = { by: "system", changeSetId: "cs-1" };
     cap.capability.params = cues("Light in the morning.");
     // Held, the scene's only line leaves nothing to show, before keeping or after.
-    expect(offer(doc, "scene-2-cap")).toEqual({ words: "Light in the morning.", shown: "", whileHeld: "nothing" });
+    expect(offer(doc, "scene-2-cap")).toEqual({ words: "Light in the morning.", shown: "", whileHeld: "nothing", writtenBy: "unknown" });
     expect(shown(person(doc, [{ op: "keepCaptionWords", clipId: "scene-2-cap" }]), "scene-2-cap")).toBe("");
     // With a line that may be shown, the person's caption shows it while the other is held.
     doc.storyboard!.scenes[1].scriptLineIds = ["line-1", "line-2"];
