@@ -158,6 +158,44 @@ function listed(names: string[]): string {
   return names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
+const OUTCOME_LABEL: Record<ReportStep["outcome"], string> = { ran: "made", reused: "reused", skipped: "skipped", failed: "failed" };
+
+/**
+ * A step's outcome and reason as the report shows them after the step's name (#368). The ledger words a made step's
+ * reason as the state that made it run ("not realized yet", "changed: title"); the report says what the step did
+ * instead, made for the first time or made again because its inputs changed. Only the wording shown changes: the
+ * ledger's reasons are kept as recorded, and one this does not know is shown as recorded.
+ */
+export function stepOutcome(step: Pick<ReportStep, "outcome" | "why">): string {
+  const label = OUTCOME_LABEL[step.outcome] ?? step.outcome;
+  if (step.outcome !== "ran") return `${label}: ${step.why}`;
+  const first = /^(?:not|no) \w+ yet(?:; (.+))?$/.exec(step.why);
+  if (first) return `made for the first time${first[1] ? `; ${first[1]}` : ""}`;
+  const inputs = /^changed: (.+)$/.exec(step.why);
+  if (inputs) {
+    const names = inputs[1].split(", ");
+    return `made again: ${names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`} changed`;
+  }
+  // Said only when the step had run before: a chapter's review whose inputs changed, a claim checked against other words.
+  if (/^its .+ changed$|changed since it was verified$/.test(step.why)) return `made again: ${step.why}`;
+  if (step.why === "the plan changed or no video yet") return "made: a new video, since the plan changed or there was none";
+  return `made: ${step.why}`;
+}
+
+/**
+ * Notes that only repeat a decision about the same scene (#368): a scene whose clips were edited by hand is kept as the
+ * person left it, which the decision about that scene already says.
+ */
+const REPEATS_DECISION: Readonly<Record<string, ReadonlySet<string>>> = { hand_edited: new Set(["hand_edit_kept", "hand_made_kept"]) };
+
+/** The pass's findings as the report lists them: the decisions, then the notes, none repeating a decision. */
+export function reportFindings(report: AutopilotRunView["report"]): { decisions: Finding[]; notes: Finding[] } {
+  const findings = report?.findings ?? [];
+  const decisions = findings.filter((f) => f.severity === "material");
+  const repeats = (f: Finding) => f.sceneId !== undefined && decisions.some((d) => d.sceneId === f.sceneId && REPEATS_DECISION[f.code]?.has(d.code));
+  return { decisions, notes: findings.filter((f) => f.severity !== "material" && !repeats(f)) };
+}
+
 /**
  * The latest pass in a few words. A pass that stopped before any step did not
  * find that nothing needed doing, and neither did one where a step failed or
@@ -173,11 +211,17 @@ function listed(names: string[]): string {
  * is a material finding that names no line but asks for a decision: the
  * editorial review's about a chapter as a whole or a title on screen.
  */
-export function reportHeadline(report: NonNullable<AutopilotRunView["report"]>): string {
-  return `Pass ${report.pass}: ${passSummary(report)}`;
+export function reportHeadline(report: NonNullable<AutopilotRunView["report"]>, production?: Pick<Production, "script">): string {
+  return `Pass ${report.pass}: ${passSummary(report, production)}`;
 }
 
-function passSummary(report: NonNullable<AutopilotRunView["report"]>): string {
+/**
+ * `production`, the production as the editor shows it, tells an editorial finding whose line changed since the review
+ * judged it (#368): the person rewrote it, or it is gone, so it asks nothing more of them, and the line is said to have
+ * changed instead of needing their decision, as its mark in the Outline says. A line another material finding still
+ * names needs their decision all the same. Without it, every finding is taken as current.
+ */
+function passSummary(report: NonNullable<AutopilotRunView["report"]>, production?: Pick<Production, "script">): string {
   if (report.steps.length === 0) return "no steps run";
   const count = (n: number) => `${n} ${n === 1 ? "step" : "steps"}`;
   const ran = report.steps.filter((s) => s.outcome === "ran").length;
@@ -190,7 +234,11 @@ function passSummary(report: NonNullable<AutopilotRunView["report"]>): string {
         SCENE_STEPS.has(s.kind) ? f.sceneId === s.unit : HELD_PRODUCTION_STEPS.has(s.kind) && !f.sceneId
       )
   );
-  const lines = new Set(material.flatMap((f) => f.lineIds ?? [])).size;
+  const now = production ? scriptLines(production) : null;
+  const stale = (f: Finding, id: string) => now !== null && isEditorialLine(f.code) && lineChanged(f, id, now);
+  const named = new Set(material.flatMap((f) => (f.lineIds ?? []).filter((id) => !stale(f, id))));
+  const lines = named.size;
+  const changedLines = new Set(material.flatMap((f) => (f.lineIds ?? []).filter((id) => stale(f, id) && !named.has(id)))).size;
   const others = material.filter((f) => isDecision(f.code) && (f.lineIds ?? []).length === 0).length;
   const asks = [...(lines > 0 ? [`${lines} ${lines === 1 ? "line" : "lines"}`] : []), ...(others > 0 ? [`${others}${lines > 0 ? " other" : ""} ${others === 1 ? "finding" : "findings"}`] : [])];
   const parts = [
@@ -198,6 +246,7 @@ function passSummary(report: NonNullable<AutopilotRunView["report"]>): string {
     ...(heldBack.length > 0 ? [`${listed([...new Set(heldBack.map(stepName))])} skipped`] : []),
     ...(failed > 0 ? [`${count(failed)} failed`] : []),
     ...(asks.length > 0 ? [`${asks.join(" and ")} ${lines + others === 1 ? "needs" : "need"} your decision`] : []),
+    ...(changedLines > 0 ? [`${changedLines} ${changedLines === 1 ? "line changed since it was" : "lines changed since they were"} reviewed`] : []),
   ];
   return parts.length > 0 ? parts.join(", ") : "nothing needed doing";
 }
@@ -227,7 +276,7 @@ export interface ReportHeading {
 }
 
 /** The report's heading, which never presents an earlier pass's report as the latest (#335). */
-export function reportHeading(run: Pick<AutopilotRunView, "state" | "active" | "passes" | "report">): ReportHeading {
+export function reportHeading(run: Pick<AutopilotRunView, "state" | "active" | "passes" | "report">, production?: Pick<Production, "script">): ReportHeading {
   const missing = unreportedPass(run);
   const note = missing && (missing.unfinished ? `Pass ${missing.pass} did not finish, or never started; nothing it did is listed here.` : `Pass ${missing.pass} left no report, so its steps are not listed here.`);
   if (!run.report) {
@@ -235,8 +284,8 @@ export function reportHeading(run: Pick<AutopilotRunView, "state" | "active" | "
     const headline = run.passes > 0 ? "No pass report to show yet." : run.active || run.state === "running" ? "The first pass is starting." : "No pass has finished yet.";
     return { headline, note };
   }
-  if (!missing) return { headline: reportHeadline(run.report), note: null };
-  return { headline: `Pass ${run.report.pass}, ${missing.unfinished ? "the last to finish" : "the last reported"}: ${passSummary(run.report)}`, note };
+  if (!missing) return { headline: reportHeadline(run.report, production), note: null };
+  return { headline: `Pass ${run.report.pass}, ${missing.unfinished ? "the last to finish" : "the last reported"}: ${passSummary(run.report, production)}`, note };
 }
 
 /** An editorial finding about a line, as the Outline shows it beside the line (#356). */
@@ -254,23 +303,45 @@ export interface EditorialLineMark {
  * judgement of the lines, not a rule of the document. A finding records what each line it names said when it was
  * reviewed (`lineContents`), so a line whose text or claim links differ from that in `production` now, or that is gone,
  * is `changed`: the finding is about words it no longer has until the next pass reports on it again. A finding that
- * recorded nothing for the line (a report from before #356) is taken as current.
+ * recorded nothing for the line (a report from before #356), or whose record of it is malformed (#368), is taken as
+ * current.
  */
 export function editorialLineMarks(report: AutopilotRunView["report"], production: Pick<Production, "script">): Map<string, EditorialLineMark[]> {
-  const lines = new Map((production.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
-  const changed = (f: Finding, id: string) => {
-    const was = f.lineContents && Object.hasOwn(f.lineContents, id) ? f.lineContents[id] : undefined;
-    if (!was) return false;
-    const now = lines.get(id);
-    return !now || now.text !== was.text || now.claimIds.length !== was.claimIds.length || now.claimIds.some((c, i) => c !== was.claimIds[i]);
-  };
+  const lines = scriptLines(production);
   const out = new Map<string, EditorialLineMark[]>();
   for (const f of report?.findings ?? []) {
-    if (f.code !== "editorial_open" && f.code !== "editorial_on_your_line") continue;
-    for (const id of f.lineIds ?? []) out.set(id, [...(out.get(id) ?? []), { code: f.code, message: f.message, changed: changed(f, id) }]);
+    if (!isEditorialLine(f.code)) continue;
+    for (const id of f.lineIds ?? []) out.set(id, [...(out.get(id) ?? []), { code: f.code, message: f.message, changed: lineChanged(f, id, lines) }]);
   }
   for (const marks of out.values()) marks.sort((a, b) => Number(a.code !== "editorial_open") - Number(b.code !== "editorial_open"));
   return out;
+}
+
+const isEditorialLine = (code: string): code is EditorialLineMark["code"] => code === "editorial_open" || code === "editorial_on_your_line";
+
+function scriptLines(production: Pick<Production, "script">): Map<string, { text: string; claimIds: string[] }> {
+  return new Map((production.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
+}
+
+/**
+ * What a finding recorded a line said when it was reviewed (#356), or undefined when it recorded nothing for it. The
+ * server always records text and claim links; an entry without them is from a damaged or hand-edited report and is
+ * taken as no record (#368), so it never throws while the panel draws.
+ */
+function recordedLine(f: Finding, id: string): { text: string; claimIds: string[] } | undefined {
+  const contents: unknown = f.lineContents;
+  if (typeof contents !== "object" || contents === null || Array.isArray(contents) || !Object.hasOwn(contents, id)) return undefined;
+  const was = (contents as Record<string, unknown>)[id] as { text?: unknown; claimIds?: unknown } | null;
+  if (typeof was !== "object" || was === null || typeof was.text !== "string" || !Array.isArray(was.claimIds)) return undefined;
+  return { text: was.text, claimIds: was.claimIds as string[] };
+}
+
+/** Whether the line is no longer what the finding recorded (its text or claim links differ, or it is gone). */
+function lineChanged(f: Finding, id: string, lines: ReadonlyMap<string, { text: string; claimIds: string[] }>): boolean {
+  const was = recordedLine(f, id);
+  if (!was) return false;
+  const now = lines.get(id);
+  return !now || now.text !== was.text || now.claimIds.length !== was.claimIds.length || now.claimIds.some((c, i) => c !== was.claimIds[i]);
 }
 
 /** The server words reasons as clauses; the panel shows them as sentences. */

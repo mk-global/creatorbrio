@@ -5,9 +5,11 @@
  * person's decision come first, whole, in the notices' Warning tone (nothing
  * failed, and the brand keeps Alert for errors), so one is in view without
  * scrolling however many steps the pass reports (#335); then each
- * step as made, reused, skipped or failed, with the reason the server gave;
- * then the notes. After an interrupted pass the heading names the report as an
- * earlier pass's and says which pass is not listed.
+ * step as made, reused, skipped or failed, with the reason the server gave,
+ * a made step's worded as what it did (#368); then the notes, leaving out one
+ * that only repeats a decision about its scene. After an interrupted pass the
+ * heading names the report as an earlier pass's and says which pass is not
+ * listed.
  *
  * A finding that no narration voice is chosen links to the brand's Narration
  * voice section, and a take the engine charged for and did not deliver offers
@@ -25,16 +27,12 @@ import { AlertTriangle, CheckCircle2, CircleDot, RefreshCw, SkipForward, XCircle
 
 import { Button } from "@/components/ui/button";
 import { NOTICE_TONES } from "@/components/ui/notice";
-import { reportHeading, stepName } from "@/lib/video/studio/autopilot-status";
+import { reportFindings, reportHeading, stepName, stepOutcome } from "@/lib/video/studio/autopilot-status";
 import type { AutopilotRunView } from "@/lib/video/studio/types";
 import { cn } from "@/lib/utils";
+import type { Production } from "@/types/production";
 
-const OUTCOME = {
-  ran: { icon: RefreshCw, label: "made" },
-  reused: { icon: CheckCircle2, label: "reused" },
-  skipped: { icon: SkipForward, label: "skipped" },
-  failed: { icon: XCircle, label: "failed" },
-} as const;
+const OUTCOME_ICON = { ran: RefreshCw, reused: CheckCircle2, skipped: SkipForward, failed: XCircle } as const;
 
 type Finding = NonNullable<AutopilotRunView["report"]>["findings"][number];
 
@@ -79,11 +77,11 @@ function findingText(f: Finding, brandId: string, retry: Retry | undefined, retr
   );
 }
 
-export function AutopilotReport({ run, brandId, retry }: { run: AutopilotRunView; brandId: string; retry?: Retry }) {
+/** `production` is the production the editor shows, against which the headline tells a finding whose line changed since (#368). */
+export function AutopilotReport({ run, brandId, retry, production }: { run: AutopilotRunView; brandId: string; retry?: Retry; production?: Pick<Production, "script"> }) {
   const report = run.report;
-  const { headline, note } = reportHeading(run);
-  const decisions = report?.findings.filter((f) => f.severity === "material") ?? [];
-  const notes = report?.findings.filter((f) => f.severity !== "material") ?? [];
+  const { headline, note } = reportHeading(run, production);
+  const { decisions, notes } = reportFindings(report);
   // The report shown is the latest pass's only while no pass works and none went unreported (#335).
   const retryBlocked = run.active || run.state === "running" ? "working" : note !== null ? "earlier" : null;
   return (
@@ -110,13 +108,13 @@ export function AutopilotReport({ run, brandId, retry }: { run: AutopilotRunView
       {report && report.steps.length > 0 && (
         <ul className="mt-2 space-y-0.5">
           {report.steps.map((step, i) => {
-            const { icon: Icon, label } = OUTCOME[step.outcome];
+            const Icon = OUTCOME_ICON[step.outcome];
             return (
               <li key={i} className="flex items-start gap-1.5 text-xs">
                 <Icon className={step.outcome === "failed" ? "mt-0.5 h-3 w-3 shrink-0 text-destructive" : "mt-0.5 h-3 w-3 shrink-0 text-muted-foreground"} aria-hidden />
                 <span className="min-w-0">
                   <span className="text-foreground">{stepName(step)}</span>
-                  <span className="text-muted-foreground"> {label}: {step.why}</span>
+                  <span className="text-muted-foreground"> {stepOutcome(step)}</span>
                 </span>
               </li>
             );

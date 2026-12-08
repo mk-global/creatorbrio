@@ -456,3 +456,121 @@ describe("the report in the panel (#335)", () => {
     expect(decoded(panel({ state: "running", active: true }))).toContain("About 1,234 characters for this scene, charged again");
   });
 });
+
+describe("the report's steps, notes and headline as the person reads them (#368)", () => {
+  const decoded = (html: string) =>
+    html.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, "&");
+  /** The text of each list item, as it reads. */
+  const items = (html: string) => [...html.matchAll(/<li[^>]*>([\s\S]*?)<\/li>/g)].map((m) => decoded(m[1]).trim());
+  const runView = (report: AutopilotRunView["report"]): AutopilotRunView => ({
+    state: "idle",
+    reason: null,
+    active: false,
+    passes: 3,
+    budget: { capUsd: 5, spentUsd: 0, uncertainUsd: 0, narrationCharacters: 0, narrationUncertainCharacters: 0, narrationCapCharacters: null, otherPaidUsd: 0, estimate: true },
+    report,
+  });
+  const rendered = (r: AutopilotRunView["report"], production?: Pick<Production, "script">) =>
+    renderToStaticMarkup(createElement(AutopilotReport, { run: runView(r), brandId: "default", ...(production ? { production } : {}) } as Parameters<typeof AutopilotReport>[0]));
+
+  it("says what a made step did, never the state before it (the ledger's reasons are unchanged)", () => {
+    const steps = [
+      { kind: "realize", unit: "scene-2", outcome: "ran", why: "not realized yet" },
+      { kind: "verify-claim", unit: "claim-1", outcome: "ran", why: "not verified yet" },
+      { kind: "review-chapter", unit: "chapter-1", outcome: "ran", why: "not reviewed yet" },
+      { kind: "narrate", unit: "scene-4", outcome: "ran", why: "not narrated yet" },
+      { kind: "research", unit: "p", outcome: "ran", why: "no research yet" },
+      { kind: "outline", unit: "p", outcome: "ran", why: "no outline yet" },
+      { kind: "background", unit: "p", outcome: "ran", why: "no background yet" },
+      { kind: "script", unit: "p", outcome: "ran", why: "no script yet; no claim may be narrated, so it states no facts" },
+      { kind: "realize", unit: "scene-3", outcome: "ran", why: "changed: durationMs, title" },
+      { kind: "narrate", unit: "scene-1", outcome: "ran", why: "changed: lines" },
+      { kind: "review-chapter", unit: "chapter-2", outcome: "ran", why: "its chapter and title changed" },
+      { kind: "verify-claim", unit: "claim-2", outcome: "ran", why: "the claim changed since it was verified" },
+      { kind: "render", unit: "p", outcome: "ran", why: "the plan changed or no video yet" },
+      // Reasons that already say what was done, and other outcomes, read as the ledger has them.
+      { kind: "layout", unit: "p", outcome: "ran", why: "moved scene-2" },
+      { kind: "check-render", unit: "p", outcome: "ran", why: "a new video" },
+      { kind: "realize", unit: "scene-1", outcome: "reused", why: "unchanged" },
+      { kind: "realize", unit: "scene-5", outcome: "skipped", why: "edited by hand; never regenerated" },
+      { kind: "render", unit: "p", outcome: "failed", why: "failed" },
+    ] as ReportStep[];
+    const lines = items(rendered(report(steps)));
+    expect(lines).toEqual([
+      "Scene 2 made for the first time",
+      "Check claim made for the first time",
+      "Review chapter made for the first time",
+      "Narrate 4 made for the first time",
+      "Research made for the first time",
+      "Outline made for the first time",
+      "Brand background made for the first time",
+      "Script made for the first time; no claim may be narrated, so it states no facts",
+      "Scene 3 made again: durationMs and title changed",
+      "Narrate 1 made again: lines changed",
+      "Review chapter made again: its chapter and title changed",
+      "Check claim made again: the claim changed since it was verified",
+      "Render made: a new video, since the plan changed or there was none",
+      "Scene order made: moved scene-2",
+      "Check video made: a new video",
+      "Scene 1 reused: unchanged",
+      "Scene 5 skipped: edited by hand; never regenerated",
+      "Render failed: failed",
+    ]);
+    // The report is read, never rewritten.
+    expect(steps[0].why).toBe("not realized yet");
+  });
+
+  it("does not repeat a scene's decision as a note, and keeps every other note", () => {
+    const handEditKept = { code: "hand_edit_kept", severity: "material", sceneId: "scene-2", message: "this scene's clips were edited by hand, and its title changed since; automatic production will not overwrite your edit" } as const;
+    const handMadeKept = { code: "hand_made_kept", severity: "material", sceneId: "scene-4", message: "this scene was made by hand; automatic production leaves it as it is, so its changed inputs are not applied" } as const;
+    const handEdited = (sceneId: string) => ({ code: "hand_edited", severity: "info", sceneId, message: "the scene's clips were edited by hand; automatic production leaves them as they are" }) as const;
+    const editorialNote = { code: "editorial_note", severity: "info", sceneId: "scene-2", message: "Why evenings matter, clarity: a long line (suggested: split it)" } as const;
+    const html = rendered(report([{ kind: "realize", unit: "scene-2", outcome: "skipped", why: "edited by hand; never regenerated" }], [handEditKept, handEdited("scene-2"), handMadeKept, handEdited("scene-4"), handEdited("scene-3"), editorialNote]));
+    const notes = decoded(/<h3[^>]*>Notes<\/h3>([\s\S]*)$/.exec(html)![1]);
+    // Scene 3 has no decision, so its note stays; a scene's other notes stay beside its decision.
+    expect(notes.match(/the scene's clips were edited by hand/g)).toHaveLength(1);
+    expect(items(/<h3[^>]*>Notes<\/h3>([\s\S]*)$/.exec(html)![1])).toEqual([`Scene 3: ${handEdited("scene-3").message}`, `Scene 2: ${editorialNote.message}`]);
+    // The decisions themselves are all there.
+    expect(decoded(html)).toContain(handEditKept.message);
+    expect(decoded(html)).toContain(handMadeKept.message);
+  });
+
+  /** The production's script as the Outline has it now. */
+  const production = (...lines: { id: string; text: string; claimIds: string[] }[]) => ({ script: { origin: "generated", sections: [{ id: "sec-1", role: "point", lines: lines.map((l) => ({ speaker: "narrator", ...l })) }] } }) as unknown as Pick<Production, "script">;
+  const reviewed = { text: "Most of us blame a bad night on the coffee.", claimIds: ["claim-1"] };
+  const open: Partial<Finding> = { code: "editorial_open", severity: "material", lineIds: ["line-2"], lineContents: { "line-2": reviewed }, message: "Why evenings matter, repetition: Repeats the hook." };
+
+  it("counts an editorial finding as needing a decision only while its line is as the review judged it", () => {
+    const now = production({ id: "line-2", ...reviewed });
+    const rewritten = production({ id: "line-2", text: "My own words about coffee.", claimIds: [] });
+    expect(reportHeadline(report([reused], [open]), now)).toBe("Pass 3: 1 line needs your decision");
+    // The person rewrote the line since: the finding is about words it no longer has, as its mark in the Outline says.
+    expect(reportHeadline(report([reused], [open]), rewritten)).toBe("Pass 3: 1 line changed since it was reviewed");
+    expect(reportHeadline(report([reused], [open]), production())).toBe("Pass 3: 1 line changed since it was reviewed");
+    const two = { ...open, lineIds: ["line-2", "line-3"], lineContents: { "line-2": reviewed, "line-3": { text: "A second line.", claimIds: [] } } };
+    const both = production({ id: "line-2", text: "My own words.", claimIds: [] }, { id: "line-3", text: "A second line.", claimIds: [] });
+    expect(reportHeadline(report([ran], [two]), both)).toBe("Pass 3: 1 step made, 1 line needs your decision, 1 line changed since it was reviewed");
+    expect(reportHeadline(report([reused], [two]), production())).toBe("Pass 3: 2 lines changed since they were reviewed");
+    // A line another, standing finding still names waits for the person whatever the editorial finding recorded.
+    const held: Partial<Finding> = { code: "lines_held_from_narration", severity: "material", lineIds: ["line-2"], message: "1 line cites a claim not assessed as supported" };
+    expect(reportHeadline(report([reused], [open, held]), rewritten)).toBe("Pass 3: 1 line needs your decision");
+    // The heading, and so the panel, reads the same.
+    expect(reportHeading({ state: "stopped", active: false, passes: 3, report: report([reused], [open]) }, rewritten).headline).toBe("Pass 3: 1 line changed since it was reviewed");
+    expect(decoded(rendered(report([reused], [open]), rewritten))).toContain("Pass 3: 1 line changed since it was reviewed");
+  });
+
+  it("treats a damaged report's record of a line as no record, and never throws on it", () => {
+    const now = production({ id: "line-2", text: "Words written since.", claimIds: [] });
+    // The first is the case that threw: the words match, and the links were never recorded.
+    const damaged: unknown[] = [{ text: "Words written since." }, { text: "Most of us blame a bad night." }, { claimIds: ["claim-1"] }, null, "words", { text: 4, claimIds: [] }, { text: "x", claimIds: "claim-1" }];
+    for (const entry of damaged) {
+      const finding = { ...open, lineContents: { "line-2": entry } } as unknown as Partial<Finding>;
+      expect(editorialLineMarks(report([reused], [finding]), now).get("line-2"), JSON.stringify(entry)).toEqual([{ code: "editorial_open", message: open.message, changed: false }]);
+      expect(reportHeadline(report([reused], [finding]), now)).toBe("Pass 3: 1 line needs your decision");
+    }
+    for (const lineContents of [null, "line-2", ["line-2"]]) {
+      const finding = { ...open, lineContents } as unknown as Partial<Finding>;
+      expect(editorialLineMarks(report([reused], [finding]), now).get("line-2")![0].changed, JSON.stringify(lineContents)).toBe(false);
+    }
+  });
+});

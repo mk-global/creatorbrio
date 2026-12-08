@@ -126,7 +126,7 @@ export function AutopilotPanel() {
         <div id={`${id}-details`} ref={attach} onScroll={onScroll} className="max-h-72 scroll-pb-8 overflow-y-auto border-t border-border">
           <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-4 px-4 py-3">
             <div className="min-w-0">
-              <AutopilotReport run={run} brandId={production.brandId} retry={{ busy, send: (sceneId) => void act(() => retryNarration(sceneId)) }} />
+              <AutopilotReport run={run} brandId={production.brandId} production={production} retry={{ busy, send: (sceneId) => void act(() => retryNarration(sceneId)) }} />
               <form
                 className="mt-3 flex flex-wrap items-center gap-2"
                 onSubmit={(e) => {
