@@ -107,3 +107,37 @@ describe("overlapping loads", () => {
     expect(session.getSnapshot().view?.revision).toBe(3);
   });
 });
+
+describe("showing something together with a load's answer (#368)", () => {
+  it("hands the caller the update that shows the answer, so the run's report and the production it committed appear at once", async () => {
+    const { api, answer } = slowApi();
+    const session = new ProductionSession(api, "p");
+    const seen: string[] = [];
+    session.subscribe(() => seen.push(`production ${session.getSnapshot().view?.revision}`));
+    const load = session.load((show) => {
+      seen.push("report");
+      show();
+    });
+    await answer(0, 4);
+    expect(await load).toBe(true);
+    expect(seen).toEqual(["report", "production 4"]);
+  });
+
+  it("does not call it, and says so, when the answer is not shown: a newer one was, or the read failed", async () => {
+    const { api, reads, answer } = slowApi();
+    const session = new ProductionSession(api, "p");
+    let called = 0;
+    const older = session.load(() => void (called += 1));
+    const newer = session.load();
+    await answer(1, 8);
+    expect(await newer).toBe(true);
+    await answer(0, 7);
+    expect(await older).toBe(false);
+    const failed = session.load(() => void (called += 1));
+    reads[2].production.reject(new Error("network"));
+    reads[2].preview.resolve(preview(9));
+    expect(await failed).toBe(false);
+    expect(called).toBe(0);
+    expect(session.getSnapshot().view?.revision).toBe(8);
+  });
+});

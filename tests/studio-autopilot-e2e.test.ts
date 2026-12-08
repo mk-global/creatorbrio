@@ -75,7 +75,7 @@ async function until<T>(what: string, check: () => Promise<T | null | undefined 
 }
 
 type Step = { kind: string; unit: string; outcome: string };
-type Run = { state: string; active: boolean; passes: number; budget: { spentUsd: number }; report: { steps: Step[]; findings: { code: string; severity: string; message: string }[] } | null };
+type Run = { state: string; active: boolean; passes: number; budget: { spentUsd: number }; report: { pass: number; steps: Step[]; findings: { code: string; severity: string; message: string }[] } | null };
 
 describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (skipped: ${MISSING})` : ""}`, () => {
   let app: BuiltApp;
@@ -166,12 +166,32 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     expect(await page.$('::-p-aria([name="Automatic production"][role="region"])')).not.toBeNull();
     // The panel says so, and the Outline lists the scenes.
     await page.waitForFunction(() => document.body.innerText.includes("Up to date") && document.body.innerText.includes("Ready for your review"), { timeout: 30_000 });
+    // Every state the page draws from here on, as the pass's headline and the editor's revision (#368).
+    await page.evaluate(() => {
+      const drawn: [string, string][] = [];
+      (window as unknown as { drawn: typeof drawn }).drawn = drawn;
+      const read = () => {
+        const headline = [...document.querySelectorAll('section[aria-label="Automatic production"] h3')].map((h) => h.textContent ?? "").find((t) => t.startsWith("Pass ")) ?? "";
+        const revision = [...document.querySelectorAll("span")].map((el) => el.textContent ?? "").find((t) => /^Revision \d+$/.test(t)) ?? "";
+        drawn.push([headline, revision]);
+      };
+      new MutationObserver(read).observe(document.body, { subtree: true, childList: true, characterData: true });
+    });
     const title = await byName("Scene 2 title");
     await title.click({ clickCount: 3 });
     await title.type("Sunlight first");
     await page.keyboard.press("Enter");
 
     const second = await settled(first.passes);
+    // The pass's report is drawn together with the production it committed, never over the revision before it, so a line
+    // the pass rewrote is never marked as changed since its review while the editor reloads (#368).
+    const committed = `Revision ${(await production()).revision}`;
+    const heading = `Pass ${second.report!.pass}:`;
+    await page.waitForFunction((h, r) => [...document.querySelectorAll("h3")].some((el) => el.textContent?.startsWith(h)) && document.body.innerText.includes(r), { timeout: 30_000 }, heading, committed);
+    const drawn = await page.evaluate(() => (window as unknown as { drawn: [string, string][] }).drawn);
+    const withReport = drawn.filter(([headline]) => headline.startsWith(heading));
+    expect(withReport.length).toBeGreaterThan(0);
+    expect([...new Set(withReport.map(([, revision]) => revision))]).toEqual([committed]);
     // Exactly that scene's realization and check, and the video's render and check: nothing else ran.
     const ran = second.report!.steps.filter((s) => s.outcome === "ran").map((s) => `${s.kind}:${s.unit}`);
     expect(ran.sort()).toEqual(["check-render:" + id, "check-scene:scene-2", "realize:scene-2", "render:" + id].sort());

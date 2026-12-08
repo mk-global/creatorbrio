@@ -74,18 +74,28 @@ export class ProductionSession {
    * revision at least as new, so an older revision never replaces a newer one,
    * and every answer that is newer is shown at once, never held for a load
    * still pending.
+   *
+   * `together`, when given, is called with what shows the answer, at the
+   * moment it is shown, so a caller can show something of its own in the same
+   * update: the automatic run's report with the production its pass committed
+   * (#368). Resolves true when this load's answer was shown, false when it was
+   * not (a newer one was shown first, or the read failed).
    */
-  async load(): Promise<void> {
+  async load(together?: (show: () => void) => void): Promise<boolean> {
     const load = ++this.loads;
     try {
       const [view, preview] = await Promise.all([this.api.production(this.productionId), this.api.preview(this.productionId)]);
       if (load > this.shown) {
         this.shown = load;
-        this.set({ status: "ready", view, preview, error: null });
+        const show = () => this.set({ status: "ready", view, preview, error: null });
+        if (together) together(show);
+        else show();
+        return true;
       }
     } catch (error) {
       if (load > this.shown) this.set({ status: this.state.view ? "ready" : "error", error: asApiError(error) });
     }
+    return false;
   }
 
   /** Commits `ops` as one change set against the revision last read. */

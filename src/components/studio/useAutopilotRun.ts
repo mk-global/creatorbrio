@@ -5,9 +5,12 @@
  * while a pass works and slowly otherwise, because an edit starts a pass a
  * few seconds later. When a pass ends, or the run reports a pass the page has
  * not seen, the production session reloads so the editor shows what the run
- * committed. The page owns no run state: the server's answer is the truth.
+ * committed, and the run's answer is shown in the same render as the
+ * reloaded production, never before it (#368). The page owns no run state:
+ * the server's answer is the truth.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { StudioApiError, type StudioApi } from "@/lib/video/studio/api";
 import { passToReload } from "@/lib/video/studio/autopilot-status";
@@ -29,22 +32,38 @@ export function useAutopilotRun(api: StudioApi, session: ProductionSession, prod
   const [busy, setBusy] = useState(false);
   // The last pass the page has shown; undefined until the first read.
   const seen = useRef<string | null | undefined>(undefined);
+  // Answers are applied one at a time, in the order they came, so one is never shown while an earlier one waits for its reload.
+  const applying = useRef<Promise<void>>(Promise.resolve());
 
   const apply = useCallback(
-    (run: AutopilotRunView | null) => {
-      if (!run) return setState({ status: "none" });
-      setState({ status: "ready", run, problem: null });
-      const { mark, reload } = passToReload(seen.current, run);
-      seen.current = mark;
-      // The session never shows an older revision over a newer one, so an extra reload is harmless.
-      if (reload) void session.load();
+    (run: AutopilotRunView | null): Promise<void> => {
+      const next = applying.current.then(async () => {
+        if (!run) return setState({ status: "none" });
+        const show = () => setState({ status: "ready", run, problem: null });
+        const { mark, reload } = passToReload(seen.current, run);
+        seen.current = mark;
+        if (!reload) return show();
+        // A pass's report beside the revision before it marks a line the pass rewrote as changed since its review,
+        // and the report before it beside the new revision can too: both are shown in one render (#368). The session
+        // never shows an older revision over a newer one, so an extra reload is harmless; when this one's answer is not
+        // shown (a newer load's was, or the read failed), the run is shown on its own.
+        const shown = await session.load((showProduction) =>
+          flushSync(() => {
+            show();
+            showProduction();
+          })
+        );
+        if (!shown) show();
+      });
+      applying.current = next.catch(() => undefined);
+      return next;
     },
     [session]
   );
 
   const read = useCallback(async () => {
     try {
-      apply(await api.autopilot(productionId));
+      await apply(await api.autopilot(productionId));
     } catch (e) {
       const message = e instanceof StudioApiError ? e.message : "The automatic run could not be read.";
       setState((s) => (s.status === "ready" ? { ...s, problem: message } : { status: "error", message }));
@@ -76,7 +95,7 @@ export function useAutopilotRun(api: StudioApi, session: ProductionSession, prod
       setBusy(true);
       try {
         const run = await send();
-        apply(run);
+        await apply(run);
         return null;
       } catch (e) {
         return e instanceof StudioApiError ? e.message : "The request did not reach CreatorBrio.";
