@@ -1,11 +1,15 @@
 /**
  * The automatic-production panel's wording (#284): it never calls a video
  * current while it is not, and never quiet while a person has to decide.
+ * The report itself is rendered to HTML as the server renders it (#335).
  */
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { AutopilotReport } from "@/components/studio/AutopilotReport";
 import type { Finding, ReportStep } from "@/lib/video/autopilot/types";
-import { autopilotStatus, editorialLineMarks, panelView, passToReload, reasonSentence, reportHeadline, stageLabel, stepName } from "@/lib/video/studio/autopilot-status";
+import { autopilotStatus, editorialLineMarks, panelView, passToReload, reasonSentence, reportHeading, reportHeadline, stageLabel, stepName } from "@/lib/video/studio/autopilot-status";
 import type { AutopilotRunView } from "@/lib/video/studio/types";
 import type { Production } from "@/types/production";
 
@@ -35,7 +39,8 @@ describe("the panel's state", () => {
 
   it("asks for a decision when an idle run's latest pass left a material finding", () => {
     const status = autopilotStatus({ state: "idle", active: false, report: report([reused], [{ code: "hand_edit_kept", severity: "material", message: "will not overwrite your edit", sceneId: "scene-2" }]) });
-    expect(status).toEqual({ label: "Needs your decision", tone: "attention" });
+    // Nothing failed, so it is the brand's Warning, not an Alert (#335).
+    expect(status).toEqual({ label: "Needs your decision", tone: "decision" });
   });
 
   it("says working, never up to date, while a pass runs or an edit's pass is due", () => {
@@ -321,5 +326,133 @@ describe("the latest pass's headline, beside narration findings (#348)", () => {
   it("names the narration steps in plain words", () => {
     expect(stepName({ kind: "narrate", unit: "scene-2" })).toBe("Narrate 2");
     expect(stepName({ kind: "check-narration", unit: "scene-3" })).toBe("Check narration 3");
+  });
+});
+
+describe("the report after a pass that left none (#335)", () => {
+  const view = (over: Partial<Pick<AutopilotRunView, "state" | "active" | "passes" | "report">>) =>
+    ({ state: "idle", active: false, passes: 3, report: report([reused]), ...over }) as Pick<AutopilotRunView, "state" | "active" | "passes" | "report">;
+
+  it("names the report shown as the last pass to finish when the run is interrupted, and says the next pass is not listed", () => {
+    // The real run's case: a pass the budget stopped, then one the server stopped after it had made the outline and scenes.
+    const budgetStopped = { ...report([]), pass: 1, state: "budget_exhausted" as const };
+    const interrupted = view({ state: "interrupted", passes: 1, report: budgetStopped });
+    expect(reportHeading(interrupted)).toEqual({
+      headline: "Pass 1, the last to finish: no steps run",
+      note: "Pass 2 did not finish, or never started; nothing it did is listed here.",
+    });
+    // The run view looks the same when that pass never began (a Resume marked the run as running, then the server stopped
+    // first or another process held the run's lease), so the note is true either way.
+    expect(reportHeading(interrupted).note).toMatch(/did not finish, or never started/);
+  });
+
+  it("names it as the last reported when a later pass ended without writing its report", () => {
+    expect(reportHeading(view({ passes: 4 }))).toEqual({ headline: "Pass 3, the last reported: nothing needed doing", note: "Pass 4 left no report, so its steps are not listed here." });
+    // An interrupted run after an earlier pass's report went missing: the counted pass without a report is named, not the next.
+    expect(reportHeading(view({ state: "interrupted", passes: 4 })).note).toBe("Pass 4 left no report, so its steps are not listed here.");
+  });
+
+  it("says nothing more when the report is the latest pass's, or while a pass works and the report is plainly the one before it", () => {
+    expect(reportHeading(view({}))).toEqual({ headline: "Pass 3: nothing needed doing", note: null });
+    expect(reportHeading(view({ state: "stopped" }))).toEqual({ headline: "Pass 3: nothing needed doing", note: null });
+    expect(reportHeading(view({ state: "running", active: true }))).toEqual({ headline: "Pass 3: nothing needed doing", note: null });
+    expect(reportHeading(view({ active: true }))).toEqual({ headline: "Pass 3: nothing needed doing", note: null });
+  });
+
+  it("says the first pass is starting only while it is", () => {
+    expect(reportHeading(view({ state: "running", active: true, passes: 0, report: null }))).toEqual({ headline: "The first pass is starting.", note: null });
+    expect(reportHeading(view({ state: "interrupted", passes: 0, report: null }))).toEqual({ headline: "No pass has finished yet.", note: "Pass 1 did not finish, or never started; nothing it did is listed here." });
+    // A run that failed or was stopped before its first pass ran.
+    expect(reportHeading(view({ state: "failed", passes: 0, report: null }))).toEqual({ headline: "No pass has finished yet.", note: null });
+  });
+
+  it("never says no pass has finished when one did and its report is missing", () => {
+    // The first pass ended (the run counted it) but its report was never written: the server stopped between the two.
+    expect(reportHeading(view({ passes: 1, report: null }))).toEqual({ headline: "No pass report to show yet.", note: "Pass 1 left no report, so its steps are not listed here." });
+    expect(reportHeading(view({ state: "interrupted", passes: 1, report: null }))).toEqual({ headline: "No pass report to show yet.", note: "Pass 1 left no report, so its steps are not listed here." });
+    // And a later pass working meanwhile is not the first.
+    expect(reportHeading(view({ state: "running", active: true, passes: 1, report: null }))).toEqual({ headline: "No pass report to show yet.", note: null });
+  });
+});
+
+describe("the report in the panel (#335)", () => {
+  const decoded = (html: string) =>
+    html.replace(/<[^>]+>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, "&");
+  const runView = (over: Partial<AutopilotRunView>): AutopilotRunView => ({
+    state: "idle",
+    reason: null,
+    active: false,
+    passes: 3,
+    budget: { capUsd: 5, spentUsd: 0, uncertainUsd: 0, narrationCharacters: 0, narrationUncertainCharacters: 0, narrationCapCharacters: null, otherPaidUsd: 0, estimate: true },
+    report: report([reused]),
+    ...over,
+  });
+  // Eleven steps, as three scenes make: the decision used to come after all of them.
+  const steps = [1, 2, 3].flatMap((n) => [
+    { kind: "realize", unit: `scene-${n}`, outcome: "reused", why: "unchanged" },
+    { kind: "check-scene", unit: `scene-${n}`, outcome: "reused", why: "unchanged" },
+    { kind: "narrate", unit: `scene-${n}`, outcome: "skipped", why: "no narration budget" },
+  ]).concat([
+    { kind: "render", unit: "p", outcome: "reused", why: "unchanged" },
+    { kind: "check-render", unit: "p", outcome: "reused", why: "unchanged" },
+  ]) as ReportStep[];
+  const noVoice = { code: "narration_no_voice", severity: "material", message: "No narration voice is chosen, so the video is silent. Set this video's brand's voice on the Brands screen (Edit brand, then Narration voice), then press Resume" } as const;
+  const handEdit = { code: "hand_edit_kept", severity: "material", sceneId: "scene-2", message: "this scene's clips were edited by hand, and its title changed since; automatic production will not overwrite your edit" } as const;
+  const note = { code: "narration_budget_not_set", severity: "info", message: "No narration budget is set" } as const;
+
+  it("lists every finding that asks for a decision, whole, before the steps, and notes after them", () => {
+    const text = decoded(renderToStaticMarkup(createElement(AutopilotReport, { run: runView({ report: report(steps, [note, noVoice, handEdit]) }), brandId: "default" })));
+    expect(text).toContain(noVoice.message);
+    expect(text).toContain(`Scene 2: ${handEdit.message}`);
+    const firstStep = text.indexOf("Scene 1 reused");
+    expect(firstStep).toBeGreaterThan(-1);
+    expect(text.indexOf(noVoice.message)).toBeLessThan(firstStep);
+    expect(text.indexOf(handEdit.message)).toBeLessThan(firstStep);
+    expect(text.indexOf(note.message)).toBeGreaterThan(text.indexOf("Check video reused"));
+  });
+
+  it("names an earlier pass's report as such after an interruption", () => {
+    const text = decoded(renderToStaticMarkup(createElement(AutopilotReport, { run: runView({ state: "interrupted", passes: 1, report: { ...report([]), pass: 1 } }), brandId: "default" })));
+    expect(text).toContain("Pass 1, the last to finish: no steps run");
+    expect(text).toContain("Pass 2 did not finish, or never started; nothing it did is listed here.");
+  });
+
+  // #366's controls belong to decisions: the person chooses between paying for a take again and changing what it asks for, or sets a voice.
+  const takeFailed = { code: "narration_take_failed", severity: "material", sceneId: "scene-2", retryCharacters: 1234, message: "this scene's narration failed (download_failed) after the narration engine charged 1234 characters for it" } as const;
+  const panel = (over: Partial<AutopilotRunView>) =>
+    renderToStaticMarkup(createElement(AutopilotReport, { run: runView({ report: report(steps, [note, noVoice, takeFailed]), ...over }), brandId: "brand one", retry: { busy: false, send: () => undefined } }));
+  const decisionList = (html: string) => /<ul aria-label="Needs your decision"[^>]*>([\s\S]*?)<\/ul>/.exec(html)?.[1] ?? "";
+
+  it("keeps the voice link and Try once more with the decisions, in the Warning tone, before the steps (#366)", () => {
+    const html = panel({ state: "failed" });
+    const decisions = decisionList(html);
+    expect(decisions).toMatch(/<a [^>]*href="\/brands\/brand%20one#voice"[^>]*>Set the brand(&#x27;|')s voice<\/a>/);
+    expect(decisions).toContain("Try once more and resume");
+    expect(decisions).toContain("About 1,234 characters for this scene, charged again");
+    expect(html).toMatch(/<ul aria-label="Needs your decision" class="[^"]*border-warning\/40 bg-warning-surface/);
+    const text = decoded(html);
+    expect(text.indexOf("Try once more and resume")).toBeLessThan(text.indexOf("Scene 1 reused"));
+    expect(text.indexOf("Set the brand's voice")).toBeLessThan(text.indexOf("Scene 1 reused"));
+    // A note offers neither.
+    expect(decoded(/<h3[^>]*>Notes<\/h3>([\s\S]*)$/.exec(html)![1])).not.toMatch(/Try once more|Set the brand/);
+  });
+
+  it("does not let Try once more be pressed on a report that is not the latest pass's (#335, #366)", () => {
+    const pressable = (over: Partial<AutopilotRunView>) => /<button(?![^>]* disabled="")[^>]*>Try once more and resume<\/button>/.test(panel(over));
+    expect(pressable({ state: "failed" })).toBe(true);
+    expect(pressable({ state: "idle" })).toBe(true);
+    // While a pass works, as #366 had it.
+    expect(pressable({ state: "running", active: true })).toBe(false);
+    // After an interrupted pass, or a pass that left no report: the request the finding names may no longer be the scene's.
+    expect(pressable({ state: "interrupted" })).toBe(false);
+    expect(pressable({ state: "failed", passes: 4 })).toBe(false);
+    // Shown all the same, saying why: Resume reports the finding again with the scene's current request.
+    for (const over of [{ state: "interrupted" as const }, { state: "failed" as const, passes: 4 }]) {
+      const text = decoded(panel(over));
+      expect(text).toContain("Press Resume first: this report is an earlier pass's, so this scene's request and its characters may have changed since.");
+      expect(text).not.toContain("About 1,234 characters for this scene");
+    }
+    // While a pass works the button is disabled and states what it would spend, as #366 had it.
+    expect(decoded(panel({ state: "running", active: true }))).toContain("About 1,234 characters for this scene, charged again");
   });
 });

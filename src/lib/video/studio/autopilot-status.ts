@@ -21,15 +21,18 @@ const STATE_LABEL: Record<RunState, string> = {
 
 export interface AutopilotStatus {
   label: string;
-  /** `attention` when the person has something to do or decide. */
-  tone: "neutral" | "attention";
+  /**
+   * `decision` when the person has to decide and nothing failed (the brand's Warning, #335); `attention` when the run
+   * failed, reached its budget or cannot be read (Alert).
+   */
+  tone: "neutral" | "decision" | "attention";
 }
 
 /** The panel's one-word state. A pass running or due is "Working"; an idle run whose latest pass left a material finding needs the person's decision, so it is not "Up to date". */
 export function autopilotStatus(run: Pick<AutopilotRunView, "state" | "active" | "report">): AutopilotStatus {
   // A pass is running or due (an edit's debounce): the video is about to change.
   if (run.active || run.state === "running") return { label: "Working", tone: "neutral" };
-  if (run.state === "idle" && run.report?.findings.some((f) => f.severity === "material")) return { label: "Needs your decision", tone: "attention" };
+  if (run.state === "idle" && run.report?.findings.some((f) => f.severity === "material")) return { label: "Needs your decision", tone: "decision" };
   return { label: STATE_LABEL[run.state], tone: run.state === "failed" || run.state === "budget_exhausted" ? "attention" : "neutral" };
 }
 
@@ -171,7 +174,11 @@ function listed(names: string[]): string {
  * editorial review's about a chapter as a whole or a title on screen.
  */
 export function reportHeadline(report: NonNullable<AutopilotRunView["report"]>): string {
-  if (report.steps.length === 0) return `Pass ${report.pass}: no steps run`;
+  return `Pass ${report.pass}: ${passSummary(report)}`;
+}
+
+function passSummary(report: NonNullable<AutopilotRunView["report"]>): string {
+  if (report.steps.length === 0) return "no steps run";
   const count = (n: number) => `${n} ${n === 1 ? "step" : "steps"}`;
   const ran = report.steps.filter((s) => s.outcome === "ran").length;
   const failed = report.steps.filter((s) => s.outcome === "failed").length;
@@ -192,7 +199,44 @@ export function reportHeadline(report: NonNullable<AutopilotRunView["report"]>):
     ...(failed > 0 ? [`${count(failed)} failed`] : []),
     ...(asks.length > 0 ? [`${asks.join(" and ")} ${lines + others === 1 ? "needs" : "need"} your decision`] : []),
   ];
-  return `Pass ${report.pass}: ${parts.length > 0 ? parts.join(", ") : "nothing needed doing"}`;
+  return parts.length > 0 ? parts.join(", ") : "nothing needed doing";
+}
+
+/**
+ * The pass the run has no report of (#335): the next one when the run reads as
+ * interrupted, or one the run counted whose report was never written. An
+ * interrupted run's record says `running` with no pass in this process, which
+ * is a pass the server stopped in the middle of, or one a Resume marked as
+ * running that never began (the server stopped first, or another process held
+ * the run's lease). A pass adds to the run's count only as it ends, so the report
+ * shown is then an earlier pass's. Only the run view is read: the steps an
+ * unfinished pass recorded stay in the step ledger, which its route does not
+ * read. Null while a pass works, when the report is plainly the one before it.
+ */
+function unreportedPass(run: Pick<AutopilotRunView, "state" | "active" | "passes" | "report">): { pass: number; unfinished: boolean } | null {
+  if (run.active || run.state === "running") return null;
+  if (run.passes > (run.report?.pass ?? 0)) return { pass: run.passes, unfinished: false };
+  return run.state === "interrupted" ? { pass: run.passes + 1, unfinished: true } : null;
+}
+
+export interface ReportHeading {
+  /** The report's headline; an earlier pass's says so. */
+  headline: string;
+  /** Which pass is not listed and why, when the report shown is not the latest pass's. */
+  note: string | null;
+}
+
+/** The report's heading, which never presents an earlier pass's report as the latest (#335). */
+export function reportHeading(run: Pick<AutopilotRunView, "state" | "active" | "passes" | "report">): ReportHeading {
+  const missing = unreportedPass(run);
+  const note = missing && (missing.unfinished ? `Pass ${missing.pass} did not finish, or never started; nothing it did is listed here.` : `Pass ${missing.pass} left no report, so its steps are not listed here.`);
+  if (!run.report) {
+    // A pass the run counted ended, so "no pass has finished" would contradict the note naming its missing report.
+    const headline = run.passes > 0 ? "No pass report to show yet." : run.active || run.state === "running" ? "The first pass is starting." : "No pass has finished yet.";
+    return { headline, note };
+  }
+  if (!missing) return { headline: reportHeadline(run.report), note: null };
+  return { headline: `Pass ${run.report.pass}, ${missing.unfinished ? "the last to finish" : "the last reported"}: ${passSummary(run.report)}`, note };
 }
 
 /** An editorial finding about a line, as the Outline shows it beside the line (#356). */
