@@ -6,8 +6,9 @@
  * few seconds later. When a pass ends, or the run reports a pass the page has
  * not seen, the production session reloads so the editor shows what the run
  * committed, and the run's answer is shown in the same render as the
- * reloaded production, never before it (#368). The page owns no run state:
- * the server's answer is the truth.
+ * reloaded production, never before it (#368). A reload that fails or takes
+ * longer than ten seconds lets the run be shown on its own, and the next read
+ * reloads again. The page owns no run state: the server's answer is the truth.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -19,6 +20,8 @@ import type { AutopilotRunView } from "@/lib/video/studio/types";
 
 const FAST_MS = 1_500;
 const SLOW_MS = 5_000;
+/** How long a pass's report waits for the production its pass committed before it is shown on its own. */
+const RELOAD_MS = 10_000;
 
 /** `problem` is set when the latest read failed after a good one: `run` is then the last known state, not the current one. */
 export type AutopilotRunState =
@@ -32,43 +35,57 @@ export function useAutopilotRun(api: StudioApi, session: ProductionSession, prod
   const [busy, setBusy] = useState(false);
   // The last pass the page has shown; undefined until the first read.
   const seen = useRef<string | null | undefined>(undefined);
-  // Answers are applied one at a time, in the order they came, so one is never shown while an earlier one waits for its reload.
+  // Answers, and failures to read, are applied one at a time in the order they came, so none is shown while an
+  // earlier one waits for its reload, and an earlier answer never clears a later failure.
   const applying = useRef<Promise<void>>(Promise.resolve());
+  const inOrder = useCallback((step: () => Promise<void> | void): Promise<void> => {
+    const next = applying.current.then(step);
+    applying.current = next.catch(() => undefined);
+    return next;
+  }, []);
 
   const apply = useCallback(
-    (run: AutopilotRunView | null): Promise<void> => {
-      const next = applying.current.then(async () => {
+    (run: AutopilotRunView | null): Promise<void> =>
+      inOrder(async () => {
         if (!run) return setState({ status: "none" });
         const show = () => setState({ status: "ready", run, problem: null });
-        const { mark, reload } = passToReload(seen.current, run);
+        const before = seen.current;
+        const { mark, reload } = passToReload(before, run);
         seen.current = mark;
         if (!reload) return show();
         // A pass's report beside the revision before it marks a line the pass rewrote as changed since its review,
-        // and the report before it beside the new revision can too: both are shown in one render (#368). The session
-        // never shows an older revision over a newer one, so an extra reload is harmless; when this one's answer is not
-        // shown (a newer load's was, or the read failed), the run is shown on its own.
-        const shown = await session.load((showProduction) =>
+        // and the report before it beside the new revision can too: both are shown in one render (#368), with this
+        // reload's answer or that of a load started after it which answers first.
+        let abandoned = false;
+        const paired = session.load((showProduction) =>
           flushSync(() => {
-            show();
+            if (!abandoned) show();
             showProduction();
           })
         );
-        if (!shown) show();
-      });
-      applying.current = next.catch(() => undefined);
-      return next;
-    },
-    [session]
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const outcome = await Promise.race([paired, new Promise<"late">((resolve) => (timer = setTimeout(() => resolve("late"), RELOAD_MS)))]);
+        clearTimeout(timer);
+        if (outcome === true) return;
+        // The reload failed, or has not answered in time: the run is shown on its own so the panel and its controls go
+        // on, and the pass counts as unseen, so the next read reloads again. A late answer shows its production only.
+        abandoned = true;
+        seen.current = before;
+        show();
+      }),
+    [inOrder, session]
   );
 
   const read = useCallback(async () => {
+    let run: AutopilotRunView | null;
     try {
-      await apply(await api.autopilot(productionId));
+      run = await api.autopilot(productionId);
     } catch (e) {
       const message = e instanceof StudioApiError ? e.message : "The automatic run could not be read.";
-      setState((s) => (s.status === "ready" ? { ...s, problem: message } : { status: "error", message }));
+      return inOrder(() => setState((s) => (s.status === "ready" ? { ...s, problem: message } : { status: "error", message })));
     }
-  }, [api, apply, productionId]);
+    return apply(run);
+  }, [api, apply, inOrder, productionId]);
 
   const working = state.status === "ready" && state.problem === null && (state.run.active || state.run.state === "running");
   useEffect(() => {
