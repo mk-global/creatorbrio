@@ -181,7 +181,10 @@ export function stepOutcome(step: Pick<ReportStep, "outcome" | "why">): string {
   if (step.why === "the plan changed or no video yet") return "made: a new video, since the plan changed or there was none";
   // Recorded on a scene's first check as on a later one.
   if (step.why === "scene or check changed") return "made: the scene checked as it is now";
-  if (step.why === "a claim this line cites changed") return "made: the line rewritten, since a claim it cites changed";
+  // A revision may keep the line's words, changing only its claim links, when every claim it cites can still be narrated.
+  if (step.why === "a claim this line cites changed") return "made: the line brought up to date with a changed claim it cites";
+  // The video's check checks a video; it makes none.
+  if (step.why === "a new video") return "made: the new video checked";
   const round = /^round (\d+ of \d+): (\d+ material findings?)$/.exec(step.why);
   if (round) return `made: repair round ${round[1]}, for ${round[2]}`;
   return `made: ${step.why}`;
@@ -241,10 +244,10 @@ function passSummary(report: NonNullable<AutopilotRunView["report"]>, production
   );
   const now = production ? scriptLines(production) : null;
   const stale = (f: Finding, id: string) => now !== null && isEditorialLine(f.code) && lineChanged(f, id, now);
-  const named = new Set(material.flatMap((f) => (f.lineIds ?? []).filter((id) => !stale(f, id))));
+  const named = new Set(material.flatMap((f) => lineIdsOf(f).filter((id) => !stale(f, id))));
   const lines = named.size;
-  const changedLines = new Set(material.flatMap((f) => (f.lineIds ?? []).filter((id) => stale(f, id) && !named.has(id)))).size;
-  const others = material.filter((f) => isDecision(f.code) && (f.lineIds ?? []).length === 0).length;
+  const changedLines = new Set(material.flatMap((f) => lineIdsOf(f).filter((id) => stale(f, id) && !named.has(id)))).size;
+  const others = material.filter((f) => isDecision(f.code) && lineIdsOf(f).length === 0).length;
   const asks = [...(lines > 0 ? [`${lines} ${lines === 1 ? "line" : "lines"}`] : []), ...(others > 0 ? [`${others}${lines > 0 ? " other" : ""} ${others === 1 ? "finding" : "findings"}`] : [])];
   const parts = [
     ...(ran > 0 ? [`${count(ran)} made`] : []),
@@ -316,10 +319,16 @@ export function editorialLineMarks(report: AutopilotRunView["report"], productio
   const out = new Map<string, EditorialLineMark[]>();
   for (const f of report?.findings ?? []) {
     if (!isEditorialLine(f.code)) continue;
-    for (const id of f.lineIds ?? []) out.set(id, [...(out.get(id) ?? []), { code: f.code, message: f.message, changed: lineChanged(f, id, lines) }]);
+    for (const id of lineIdsOf(f)) out.set(id, [...(out.get(id) ?? []), { code: f.code, message: f.message, changed: lineChanged(f, id, lines) }]);
   }
   for (const marks of out.values()) marks.sort((a, b) => Number(a.code !== "editorial_open") - Number(b.code !== "editorial_open"));
   return out;
+}
+
+/** The lines a finding names. The server always writes a list of ids; anything else, from a damaged or hand-edited report, names none (#368). */
+function lineIdsOf(f: Finding): string[] {
+  const ids: unknown = f.lineIds;
+  return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : [];
 }
 
 const isEditorialLine = (code: string): code is EditorialLineMark["code"] => code === "editorial_open" || code === "editorial_on_your_line";

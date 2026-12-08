@@ -492,9 +492,10 @@ describe("the report's steps, notes and headline as the person reads them (#368)
       { kind: "revise-line", unit: "line-3", outcome: "ran", why: "a claim this line cites changed" },
       { kind: "repair-chapter", unit: "chapter-1", outcome: "ran", why: "round 1 of 2: 1 material finding" },
       { kind: "repair-chapter", unit: "chapter-2", outcome: "ran", why: "round 2 of 2: 3 material findings" },
+      // The video's check checked a video, it made none.
+      { kind: "check-render", unit: "p", outcome: "ran", why: "a new video" },
       // Reasons that already say what was done, and other outcomes, read as the ledger has them.
       { kind: "layout", unit: "p", outcome: "ran", why: "moved scene-2" },
-      { kind: "check-render", unit: "p", outcome: "ran", why: "a new video" },
       { kind: "realize", unit: "scene-1", outcome: "reused", why: "unchanged" },
       { kind: "realize", unit: "scene-5", outcome: "skipped", why: "edited by hand; never regenerated" },
       { kind: "render", unit: "p", outcome: "failed", why: "failed" },
@@ -515,11 +516,12 @@ describe("the report's steps, notes and headline as the person reads them (#368)
       "Check claim made again: the claim changed since it was verified",
       "Render made: a new video, since the plan changed or there was none",
       "Check scene 2 made: the scene checked as it is now",
-      "Revise line made: the line rewritten, since a claim it cites changed",
+      // A revision may keep the line's words when every claim it cites can still be narrated, changing only its links.
+      "Revise line made: the line brought up to date with a changed claim it cites",
       "Repair chapter made: repair round 1 of 2, for 1 material finding",
       "Repair chapter made: repair round 2 of 2, for 3 material findings",
+      "Check video made: the new video checked",
       "Scene order made: moved scene-2",
-      "Check video made: a new video",
       "Scene 1 reused: unchanged",
       "Scene 5 skipped: edited by hand; never regenerated",
       "Render failed: failed",
@@ -575,6 +577,15 @@ describe("the report's steps, notes and headline as the person reads them (#368)
       const finding = { ...open, lineContents: { "line-2": entry } } as unknown as Partial<Finding>;
       expect(editorialLineMarks(report([reused], [finding]), now).get("line-2"), JSON.stringify(entry)).toEqual([{ code: "editorial_open", message: open.message, changed: false }]);
       expect(reportHeadline(report([reused], [finding]), now)).toBe("Pass 3: 1 line needs your decision");
+    }
+    // Line ids that are not a list name no line, and nothing reading the report throws on them.
+    for (const lineIds of ["line-2", { 0: "line-2" }, 2, null]) {
+      const finding = { ...open, lineIds } as unknown as Partial<Finding>;
+      const r = report([{ kind: "realize", unit: "scene-2", outcome: "skipped", why: "edited by hand; never regenerated" }], [finding, { ...finding, code: "hand_edit_kept", sceneId: "scene-2" }]);
+      expect(reportHeadline(r, now), JSON.stringify(lineIds)).toBe("Pass 3: Scene 2 skipped, 1 finding needs your decision");
+      expect(reportHeadline(r), JSON.stringify(lineIds)).toBe("Pass 3: Scene 2 skipped, 1 finding needs your decision");
+      expect(editorialLineMarks(r, now).size, JSON.stringify(lineIds)).toBe(0);
+      expect(() => renderToStaticMarkup(createElement(AutopilotReport, { run: { ...runView(r), state: "stopped" }, brandId: "default", production: now } as Parameters<typeof AutopilotReport>[0]))).not.toThrow();
     }
     for (const lineContents of [null, "line-2", ["line-2"]]) {
       const finding = { ...open, lineContents } as unknown as Partial<Finding>;
