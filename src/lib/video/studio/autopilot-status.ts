@@ -179,6 +179,11 @@ export function stepOutcome(step: Pick<ReportStep, "outcome" | "why">): string {
   // Said only when the step had run before: a chapter's review whose inputs changed, a claim checked against other words.
   if (/^its .+ changed$|changed since it was verified$/.test(step.why)) return `made again: ${step.why}`;
   if (step.why === "the plan changed or no video yet") return "made: a new video, since the plan changed or there was none";
+  // Recorded on a scene's first check as on a later one.
+  if (step.why === "scene or check changed") return "made: the scene checked as it is now";
+  if (step.why === "a claim this line cites changed") return "made: the line rewritten, since a claim it cites changed";
+  const round = /^round (\d+ of \d+): (\d+ material findings?)$/.exec(step.why);
+  if (round) return `made: repair round ${round[1]}, for ${round[2]}`;
   return `made: ${step.why}`;
 }
 

@@ -192,6 +192,8 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     const withReport = drawn.filter(([headline]) => headline.startsWith(heading));
     expect(withReport.length).toBeGreaterThan(0);
     expect([...new Set(withReport.map(([, revision]) => revision))]).toEqual([committed]);
+    // Nor is the production the pass committed drawn under the report before it.
+    expect([...new Set(drawn.filter(([, revision]) => revision === committed).map(([headline]) => headline.startsWith(heading)))]).toEqual([true]);
     // Exactly that scene's realization and check, and the video's render and check: nothing else ran.
     const ran = second.report!.steps.filter((s) => s.outcome === "ran").map((s) => `${s.kind}:${s.unit}`);
     expect(ran.sort()).toEqual(["check-render:" + id, "check-scene:scene-2", "realize:scene-2", "render:" + id].sort());
