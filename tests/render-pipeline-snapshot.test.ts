@@ -185,7 +185,7 @@ describe("the render pipeline's snapshot (#374)", () => {
   it.each([
     ["is newer than this CreatorBrio", () => ({ ...renderable(), schemaVersion: CURRENT + 1 }) as unknown as Production, /newer CreatorBrio/],
     ["is not an admissible production", () => ({ ...renderable(), timeline: { ...renderable().timeline, tracks: "none" } }) as unknown as Production, /not an admissible production \(/],
-    ["is of an older schema that does not migrate", () => ({ ...renderable(), schemaVersion: OLDER }) as unknown as Production, /not an admissible production \(/],
+    ["is of an older schema whose migration does not yield an admissible production", () => ({ ...renderable(), schemaVersion: OLDER }) as unknown as Production, /not an admissible production \(/],
   ])("fails a snapshot that %s as snapshot_invalid without compiling it", async (_, snapshot, message) => {
     seen.migrations = RESHAPING;
     const failure = await run(snapshot());
