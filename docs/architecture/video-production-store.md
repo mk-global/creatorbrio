@@ -123,7 +123,8 @@ A production folder whose journal holds no record is reported as not found.
 `journal(productionId, { through })` is a read-only query for who made what (#372): the records from generation `through` (the current one by default) back, newest first, each with its event, the run open after it and its document.
 The production view asks it who wrote an automatic caption's stored words, and automatic production asks it who made a script line what it is ([video-autopilot.md](video-autopilot.md#script)).
 It changes nothing, takes no lock and adds no write path.
-It reads only consecutive generations, and stops, answering with the records it has, at a gap, at the first record or document it cannot read (collected while it reads, damaged, or from a newer CreatorBrio), after 79 records (`JOURNAL_READ_BOUND.records`: the 64 collection keeps and the 15 more it may hold before it next runs) or after two seconds (`JOURNAL_READ_BOUND.ms`).
+It reads only consecutive generations, and stops, answering with the records it has, at a gap, at the first record or document it cannot read (collected while it reads, damaged, or from a newer CreatorBrio), after 80 records (`JOURNAL_READ_BOUND.records`: the 64 collection keeps and the 16 written before it next runs) or after two seconds (`JOURNAL_READ_BOUND.ms`).
+Only the newest 64 generations are always there, so an answer is guaranteed only for what happened within them.
 Only a first record that cannot be read is reported as a failure.
 A caller that finds no answer in the records it got says it cannot tell, never guesses: what was collected, quarantined or recovered over is history it does not have.
 Documents are read through the store's cache by content hash, so a repeated read costs the records only.

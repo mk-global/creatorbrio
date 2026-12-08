@@ -16,6 +16,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { restartApi } from "./helpers/api-contexts";
 import { FAKE_CLAUDE, NARRATED_RESEARCH, NO_FINDINGS, OUTLINE, SCRIPT, VERDICT, resetCalls } from "./helpers/autopilot-fixtures";
 import { DEFAULT_BUDGET_USD } from "@/lib/video/autopilot/budget-limits";
+import { isCaptionsClip } from "@/lib/video/capabilities/catalog";
+import { planTrim } from "@/lib/video/studio/edits";
+import type { Clip, Production } from "@/types/production";
 import { registerFixtureMedia } from "./helpers/media-fixtures";
 import { fakePipeline } from "./helpers/render-fixtures";
 
@@ -561,6 +564,32 @@ describe("edits through the changes route", () => {
       notify.mockRestore();
       logged.mockRestore();
     }
+  });
+});
+
+describe("who wrote an automatic caption's words, once the journal no longer reaches them (#372)", () => {
+  it("is automatic production for words a pass realized, after more edits than the journal keeps, so nothing is offered", { timeout: 120_000 }, async () => {
+    const id = await start();
+    await controller().idle(id);
+    // The run is stopped, so the edits below start no pass.
+    expect((await human("stop", { ...of(id), body: {} })).status).toBe(200);
+    const view = async () => (await human("production", of(id))).body as { revision: number; production: Production; captionAuthors: unknown[] };
+    const edit = async (ops: unknown[]) => {
+      const res = await human("changes", { ...of(id), body: { baseRevision: (await view()).revision, summary: "Edit", ops } });
+      expect(res.status, res.text).toBe(200);
+    };
+    const production = (await view()).production;
+    const caption = production.timeline.tracks.flatMap((t) => t.clips as Clip[]).find((c) => c.kind === "graphics" && isCaptionsClip(c) && c.sceneId !== undefined)!;
+    expect(caption.provenance.by).toBe("system");
+    const scene = production.storyboard!.scenes.find((s) => s.id === caption.sceneId)!;
+    // The person trims the caption a frame, which keeps its words and its stamp, then rewrites the scene's lines: the caption's words are no line's now.
+    await edit(planTrim(production, caption.id, "out", caption.start + caption.duration - 1)!.ops);
+    await edit(scene.scriptLineIds.map((lineId, k) => ({ op: "editScriptLine", lineId, text: `Rewritten in my own words, part ${k + 1}.`, claimIds: [] })));
+    const authors = [{ clipId: caption.id, writtenBy: "system" }];
+    expect((await view()).captionAuthors).toEqual(authors);
+    for (let k = 1; k <= 100; k++) await edit([{ op: "renameProduction", name: `Sleep, take ${k}` }]);
+    // The journal no longer reaches the realization; what the pass kept of the words it realized still says whose they are.
+    expect((await view()).captionAuthors).toEqual(authors);
   });
 });
 

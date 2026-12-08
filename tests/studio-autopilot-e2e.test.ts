@@ -292,17 +292,38 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
       expect(posts).toBe(2);
       const edited = await settled(first.passes);
 
-      // A refused edit does not look saved: the field goes back to the stored title.
+      // A refused edit does not look saved: the field goes back to the stored title. The engine refuses this one as
+      // stale, because another change was committed while it was in flight.
+      held.hold = true;
+      held.release = undefined;
+      const stale = await byName("Scene 1 title");
+      await stale.click({ clickCount: 3 });
+      await stale.type("Typed here");
+      await page.keyboard.press("Enter");
+      await until("the held edit", async () => held.release !== undefined);
+      await change("Renamed meanwhile", [{ op: "renameProduction", name: "Sleep better tonight" }]);
+      held.hold = false;
+      held.release!();
+      await until("the refused edit to reset", async () => (await field("Scene 1 title")).value === "Wind down by ten");
+      expect(posts).toBe(3);
+      expect((await production()).production.storyboard.scenes[0].title).toBe("Wind down by ten");
+      const renamed = await settled(edited.passes);
+
+      // A locked scene's title cannot change: its field is read-only and says why, and typing in it sends nothing.
       await change("Final", [{ op: "setSceneStatus", sceneId: "scene-1", status: "final" }]);
       await change("Locked", [{ op: "setSceneStatus", sceneId: "scene-1", status: "locked" }]);
-      await settled(edited.passes);
+      await settled(renamed.passes);
       await page.reload({ waitUntil: "networkidle0" });
       await until("the locked scene's title", async () => (await field("Scene 1 title")).value === "Wind down by ten");
+      expect(await field("Scene 1 title")).toMatchObject({ readOnly: true });
+      const note = await (await byName("Scene 1 title")).evaluate((el) => document.getElementById(el.getAttribute("aria-describedby") ?? "")?.textContent);
+      expect(note).toBe("This scene is locked, so it cannot change.");
       const locked = await byName("Scene 1 title");
       await locked.click({ clickCount: 3 });
       await locked.type("Typed here");
       await page.keyboard.press("Enter");
-      await until("the refused edit to reset", async () => (await field("Scene 1 title")).value === "Wind down by ten");
+      await sleep(500);
+      expect(await field("Scene 1 title")).toMatchObject({ value: "Wind down by ten" });
       expect(posts).toBe(3);
       expect((await production()).production.storyboard.scenes[0]).toMatchObject({ title: "Wind down by ten", status: "locked" });
     } finally {
@@ -317,6 +338,8 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     const production = () => api<Doc>(`/api/video/productions/${id}`);
     const change = async (summary: string, ops: unknown[]) => api(`/api/video/productions/${id}/changes`, { baseRevision: (await production()).revision, summary, ops });
 
+    // From the page as a person opens it: the earlier tests' clicks in the Outline leave its panel scrolled.
+    await page.reload({ waitUntil: "networkidle0" });
     // The real run's case: a scene edited by hand whose title then changes, which automatic production will not overwrite.
     const quiet = await run();
     const params = (await production()).production.timeline.tracks.flatMap((t) => t.clips).find((c) => c.id === "scene-2-title")!.capability!.params;
@@ -438,13 +461,16 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     await page.goto(`${app.url}/studio?production=${hand}`, { waitUntil: "networkidle0" });
     const panel = await byName('[name="Held lines"][role="region"]');
     expect(await panel.evaluate((el) => (el as HTMLElement).innerText)).toContain("this production has no automatic run: rewrite a held line in your own words, or make it yours as it is, to release it");
-    // The panel's bounded region opens on the held line's release, wherever the line is in the outline.
+    // The panel's bounded region opens on the held line's release, wherever the line is in the outline: measured
+    // against the region that scrolls, not the panel around it, which also holds the explanation.
     const inView = await page.evaluate(() => {
-      const box = document.querySelector('section[aria-label="Held lines"] [id$="-outline"]')!.getBoundingClientRect();
-      const mine = [...document.querySelectorAll("button")].find((b) => b.textContent === "Make this line mine")!.getBoundingClientRect();
-      return mine.top >= box.top && mine.bottom <= box.bottom;
+      const outline = document.querySelector('section[aria-label="Held lines"] [id$="-outline"]')!;
+      const region = [...outline.querySelectorAll("div")].find((d) => getComputedStyle(d).overflowY === "auto")!;
+      const box = region.getBoundingClientRect();
+      const mine = [...region.querySelectorAll("button")].find((b) => b.textContent === "Make this line mine")!.getBoundingClientRect();
+      return { bounded: region.scrollHeight > 0 && box.height > 0, shown: mine.top >= box.top && mine.bottom <= box.bottom };
     });
-    expect(inView).toBe(true);
+    expect(inView).toEqual({ bounded: true, shown: true });
     // Only the Outline scrolled: the explanation stays in view above it (#372).
     const explained = await page.evaluate(() => {
       const box = document.querySelector('section[aria-label="Held lines"] [id$="-outline"]')!;
@@ -565,8 +591,11 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
       expect((await line.evaluate((el) => el.getAttribute("aria-describedby") ?? "")).split(" ")).toEqual(expect.arrayContaining(["outline-locked-scene-2", "outline-held-scene-2:line-2"]));
       const said = await panel.evaluate((el) => (el as HTMLElement).innerText);
       expect(said).toContain("A held line in a locked scene cannot change, so it stays held.");
-      expect(said).toContain("This scene is locked, so its lines cannot change.");
+      expect(said).toContain("This scene is locked, so it cannot change.");
       expect(said).toContain("It is in a locked scene, so it cannot be rewritten or made yours, and it stays held.");
+      // Its title cannot change either: read-only, described by the same note.
+      const title = await byName("Scene 2 title");
+      expect(await title.evaluate((el) => [(el as HTMLInputElement).readOnly, el.getAttribute("aria-describedby")])).toEqual([true, "outline-locked-scene-2"]);
       // Typing in the line sends nothing, so nothing is refused.
       const before = (await view(pid)).revision;
       await line.click();
@@ -582,6 +611,8 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
         return text.height > 0 && text.top >= 0 && text.bottom <= innerHeight;
       });
       expect(explained).toBe(true);
+      const keep = process.env.STUDIO_E2E_ARTIFACTS;
+      if (keep) await page.screenshot({ path: path.join(keep, "locked-scene-held-line.png") as `${string}.png` });
     });
   });
 });

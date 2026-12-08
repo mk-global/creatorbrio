@@ -28,6 +28,7 @@ import { randomBytes } from "node:crypto";
 import path from "node:path";
 
 import { checkApiRequest } from "@/lib/request-guard";
+import { readRealizedCaptions } from "../../autopilot/realized-captions";
 import { isServiceRunId } from "../../autopilot/run-ids";
 import { DEFAULT_CATALOG } from "../../capabilities/catalog";
 import { MediaJobs } from "../../media/jobs";
@@ -37,7 +38,7 @@ import type { RenderPipeline } from "../../render/render-record";
 import { AUTO_LABEL_PREFIX, automaticRecordIssues, checkTargetList, type ScopeTarget } from "../changes";
 import { ID_PATTERN, Issues } from "../primitives";
 import { narrationEntryIssues } from "../shape-narration";
-import { captionWordsAuthor, offScriptCaptions, type CaptionAuthor } from "../authorship";
+import { captionWordsAuthor, offScriptCaptions, realizedWords, type CaptionAuthor } from "../authorship";
 import { ProductionStore, type LoadedProduction, type MutationResult } from "../store";
 import { AuthorityRegistry, type Authority, type ResolveOptions } from "./authority";
 import { confirmedGeneration, errorResponse, failureResponse, HttpFailure, okResponse, productionView, readJsonObject, selectFields } from "./http";
@@ -185,15 +186,23 @@ export function getProduction(request: Request, productionId: string): Promise<R
 
 /**
  * Who wrote the stored words of each automatic caption its scene's script does not say (`offScriptCaptions`), from the
- * journal up to the generation loaded, within the store's read bound (#372). The journal is read only when there is such a
- * caption, and a journal that cannot be read says `unknown`, never fails the read of the production.
+ * journal up to the generation loaded, within the store's read bound (#372). Where the journal cannot say, words
+ * automatic production kept as realized for that clip are its own (`realizedWords`), however long ago; anything else
+ * stays `unknown`. The journal is read only when there is such a caption, the kept words only for a caption the journal
+ * cannot place (one small file each), and neither read failing ever fails the read of the production.
  */
 async function captionAuthorsOf(store: ProductionStore, state: LoadedProduction): Promise<CaptionAuthor[]> {
   const clips = offScriptCaptions(state.history.current);
   if (clips.length === 0) return [];
   const journal = await store.journal(state.productionId, { through: state.generation });
   const entries = journal.status === "ok" && journal.entries[0]?.generation === state.generation ? journal.entries : [];
-  return clips.map((clip) => ({ clipId: clip.id, writtenBy: captionWordsAuthor(entries, clip.id) }));
+  return Promise.all(
+    clips.map(async (clip) => {
+      const by = captionWordsAuthor(entries, clip.id);
+      const realized = by === "unknown" && realizedWords(await readRealizedCaptions(store.root, state.productionId, clip.id), clip);
+      return { clipId: clip.id, writtenBy: realized ? "system" : by };
+    }),
+  );
 }
 
 /**

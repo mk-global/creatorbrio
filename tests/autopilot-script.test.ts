@@ -1022,6 +1022,20 @@ describe("a held line in the captions", () => {
     if (compiled.ok) expect(toSrt(compiled.plan.captions, compiled.plan.canvas.fps)).not.toContain("My own closing words");
   });
 
+  it("says a held line a locked scene shows stays held, and never to rewrite it, since the engine refuses any change to it (#372)", { timeout: 90_000 }, async () => {
+    const { scene } = await holdTheCitedLine();
+    await personChange([{ op: "setSceneStatus", sceneId: scene.id, status: "final" }]);
+    await personChange([{ op: "setSceneStatus", sceneId: scene.id, status: "locked" }]);
+    const { report } = await pass();
+    const held = report.findings.find((f) => f.code === "lines_held_from_narration")!.message;
+    expect(held).toContain("; it is in a locked scene, which cannot change, so that line stays held unless you undo the lock or restore a version from before it");
+    expect(held).not.toContain("rewrite");
+    // The person's line whose claim changed is told the same.
+    const edited = report.findings.find((f) => f.code === "claim_changed_under_edited_line")!.message;
+    expect(edited).toContain("check that line: the line stays as it is: a locked scene shows it, which cannot change unless you undo the lock or restore a version from before it");
+    expect(edited).not.toContain("rewrite");
+  });
+
   it("says nothing more of a scene the person decided while its caption is the pass's own, since the caption follows the script", { timeout: 90_000 }, async () => {
     const { cited, scene } = await holdTheCitedLine();
     await personChange([{ op: "setSceneStatus", sceneId: scene.id, status: "final" }]);
@@ -2221,6 +2235,25 @@ describe("a scene the person decided", () => {
     const finding = report.findings.find((f) => f.code === "claim_changed_in_held_scene")!;
     expect(finding).toMatchObject({ severity: "material", sceneId: scene.id });
     expect(finding.message).toContain("rewrite the line in the Outline");
+  });
+});
+
+describe("a line a locked scene shows (#372)", () => {
+  it("is never revised when a claim under it changes, and the finding says it stays as it is, never to rewrite it", { timeout: 90_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const cited = lines(d).find((l) => l.claimIds.length > 0)!;
+    const scene = sceneOf(d, cited.id);
+    await personChange([{ op: "setSceneStatus", sceneId: scene.id, status: "final" }]);
+    await personChange([{ op: "setSceneStatus", sceneId: scene.id, status: "locked" }]);
+    await personChange([corrected(claimByText(await doc(), "People who saw"), "People who saw bright morning light fell asleep earlier that night.")]);
+    const { report } = await pass();
+    expect(lines(await doc()).find((l) => l.id === cited.id)!.text).toBe(cited.text);
+    const finding = report.findings.find((f) => f.code === "claim_changed_in_held_scene")!;
+    expect(finding).toMatchObject({ severity: "material", sceneId: scene.id });
+    expect(finding.message).toContain("so the line stays as it is: a locked scene shows it, which cannot change unless you undo the lock or restore a version from before it");
+    expect(finding.message).not.toContain("rewrite");
   });
 });
 

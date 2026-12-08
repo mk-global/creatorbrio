@@ -297,7 +297,8 @@ A caption with no scene shows its own words whoever's they are, so outside a sco
 
 **Who wrote a caption's words (#372).**
 `captionAuthors` in the production view names, for each automatic caption whose stored words its scene's script does not say (outside a locked scene, and in a scene not still as its realization made it), who wrote those words: `{ clipId, writtenBy }`, with `writtenBy` one of `user`, `agent`, `system` or `unknown`.
-The server reads it from the production's journal (`captionWordsAuthor` in `src/lib/video/production/authorship.ts`, [video-autopilot.md](video-autopilot.md#script)), read-only and within the bound in [video-production-store.md](video-production-store.md#reading-the-journal); it is `unknown` when the records kept do not reach the change that wrote the words, or one cannot be read, and the production is still served.
+The server reads it from the production's journal (`captionWordsAuthor` in `src/lib/video/production/authorship.ts`, [video-autopilot.md](video-autopilot.md#script)), read-only and within the bound in [video-production-store.md](video-production-store.md#reading-the-journal).
+When the records kept do not reach the change that wrote the words, or one cannot be read, it is `system` for words automatic production kept as realized for that clip, and otherwise `unknown`; the production is still served.
 A production with no such caption names none, and its journal is not read.
 The Studio offers **Use these words** for `user` and `agent`, never for `system`, and with a hedge for `unknown`.
 

@@ -214,6 +214,7 @@ What changes afterwards is handled line by line:
   A line a person inserted, which nothing recorded, is looked at once as it is, and a later change to its claims is reported the same way.
 - **The scene is one the person decided** (approved, locked, final, rejected, sent back, or edited by hand).
   A line in it is never rewritten, and a material finding says to rewrite the line in the Outline.
+  A line a locked scene shows cannot change at all, so for it every such finding, and the held-lines finding, says instead that it stays as it is unless the person undoes the lock or restores a version from before it (#372).
 - **The script is one the person approved** (`setScriptStatus` `approved`).
   It is treated like a decided scene: no line of it is rewritten, and a material finding names the line and says to rewrite it in the Outline to settle it.
 - **A line cites a claim that may not be narrated now** (its verdict changed, or it lost its verdict).
@@ -272,7 +273,10 @@ No authorship is rewritten automatically.
 The server tells such a clip from one automatic production wrote by reading the production's journal, read-only and bounded (`ProductionStore.journal()`, [video-production-store.md](video-production-store.md#reading-the-journal)), and the production view says who wrote each automatic caption's stored words (`captionAuthors`, `captionWordsAuthor` in `src/lib/video/production/authorship.ts`, #372).
 It follows the clip back through the consecutive records to the change set that gave it words that are not a run of the words it had (a trim or a split only cuts cues away, and a half of a split is followed to the clip it was cut from), past any undo, redo, restored label, discarded run or recovery to the change that made the content it brings back.
 That change set's actor is the run open after it: automatic production's own runs are `system`, any other run an agent's, and no run the person's; the clip's stamp after it must name that change set and agree, or nothing is said.
-When the records run out first (history collected, a record that cannot be read, the read's bound, or words that came with the production when it was created) the answer is `unknown`.
+When the records run out first (history collected, a record that cannot be read, the read's bound, or words that came with the production when it was created) the journal cannot say.
+Automatic production's own words outlast the journal: when it commits a realization, or finds a scene already as it would realize it, it keeps each captions clip's cue texts in its ledger (`autopilot/captions/<clipId>.json`, the newest eight realizations of a clip, `src/lib/video/autopilot/realized-captions.ts`).
+Where the journal cannot say, a caption whose cue texts are those of one realization kept for its id, or a run of them, is `system`; anything else is `unknown`.
+The view reads that one small file only for a caption the journal cannot place, and never writes it.
 On an automatic caption whose stored words differ from what the preview shows, the Studio's Inspector quotes them and offers **Use these words** ([video-studio-page.md](video-studio-page.md#inspector)), one undoable change set of the person-only `keepCaptionWords` ([video-production-api.md](video-production-api.md#held-lines-and-caption-words)), when a person or an agent wrote them, saying who; never when automatic production did; and with "if you typed these words" when the journal cannot say.
 The clip is then the person's, and a scene with a caption that is a person's or an agent's reads as edited by hand even when the clip holds the words realization made (the realization digest marks it, `realizationDigest` in `src/lib/video/production/changes/realization.ts`), so a pass never realizes it over their caption.
 That holds for productions stored before #357 too: a realized scene that the earlier digest found unchanged, and that owns a captions clip stamped by a person or an agent, reads as edited by hand once this engine reads it, so a pass refuses to realize it again, narration and line revision leave it out, and a change to its inputs is reported as `hand_edit_kept`; its stored `diverged` turns true at the next commit.
@@ -291,11 +295,17 @@ The parsers refuse a line citing more than six claims, as the stored shape does.
 
 What automatic production wrote is recorded per line in the step ledger, by its three writers (the script, a revision, and an editorial repair): the line's text and claims, the content basis of the claims it cited, and whether each could be narrated.
 The record is made from what was proposed, before it is committed, and kept on the step's record, so a crash between the commit and the record, or a person's edit made between the commit and the pass's reload, never changes what was written; a recovered record keeps it, and one that lacks it has it rebuilt from its proposal, with the claims as they are at that moment (a claim corrected before the rebuild is not seen as a change).
-A line is the one automatic production wrote when its text matches any record of it, not only the newest, so an undo or a restore that brings an earlier line back is treated as the generated line, with the claims that record holds.
+A line is the one automatic production wrote when its text and claims are what the newest record of its id holds and that record is one of automatic production's, with the claims that record holds (#372).
 Any other line is the person's.
 A line the person made theirs with words and claims automatic production once wrote (**Make this line mine**, or a rewrite back to them) is the person's too (#372).
-Before it looks at the lines, a pass asks the journal who made each line that matches a record what it is now (`lineAuthor`, from the same bounded read); a line a person or an agent made so is remembered with a `line-seen` record marked as theirs, and a line with such a record is never treated as automatic production's again, so it is never reviewed, repaired or revised, also once the journal has been collected.
-A line the journal cannot place keeps the rule above.
+Before it looks at the lines, a pass settles each line some record of automatic production holds, asking the journal who made it what it is now (`lineAuthor`, from the same bounded read, once per generation).
+A line that is what the newest record holds is automatic production's unless the journal says a person or an agent made it so, and then it is remembered with a `line-seen` record marked as theirs.
+A line that differs from the newest record of its id but that an older record of automatic production holds came back to earlier words.
+It is remembered as automatic production's again only when the journal says automatic production made it so, as an undo or a restore of its own line does; otherwise, and when the journal no longer reaches back that far, it is remembered as the person's, since leaving automatic production's line alone is the lesser harm.
+Either mark is durable, so a line marked as the person's is never reviewed, repaired or revised, also once the journal has been collected.
+The journal is certain to hold only the newest 64 generations, so an undo or a restore back to automatic production's line is its line only when a pass sees it within them; one a pass first sees later is the person's.
+A pass also records a line that no longer cites anything when it differs from the newest record of its id, so a later change back to automatic production's words differs from the newest record too.
+What no pass saw is not recorded: a line that a person changed and then brought back to exactly what the newest record of automatic production holds while no pass looked (the run stopped or out of budget), with more than 64 generations made before the next pass, is still automatic production's.
 What was last seen of such a line (its text, which claims it links to, and what those claims said) is kept as a `line-seen` record.
 That is how a change under it is reported once, and settled by the person's next edit.
 A lost ledger leaves every line looked at once, as it is, before a change to its claims is reported.
@@ -522,6 +532,7 @@ data/video/<productionId>/autopilot/
   steps/<fingerprint>.json  one record per step fingerprint: inputs, outputs, findings, proposal, cost
   attempts/<attemptId>.json one record per model call: reservation, outcome, cost
   takes/<fingerprint>.json  a narration take paid for, kept before it is settled: media id, word timings, provenance
+  captions/<clipId>.json    the cue texts of a captions clip's newest eight realizations, which the production view reads (#372)
   reports/<n>.json          the newest 50 reconcile reports
 ```
 

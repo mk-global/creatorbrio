@@ -28,7 +28,9 @@
  *
  * When the records run out first (history pruned, a record that cannot be
  * read, the read's bound, or words that came with the production when it was
- * created), the answer is `unknown`: nothing is ever guessed.
+ * created), the answer is `unknown`: nothing is ever guessed. For a caption,
+ * the production view then asks what automatic production kept of the words
+ * it realized (`realizedWords`), which outlasts the journal.
  *
  * Pure, and free of server code, so the Studio can import the shared caption
  * predicate below.
@@ -145,6 +147,16 @@ export function captionWordsAuthor(entries: readonly JournalEntry[], clipId: str
     return stamp.changeSetId === step.event.id && stamp.by === changeActor(step) ? stamp.by : "unknown";
   }
   return "unknown";
+}
+
+/**
+ * Whether a caption holds words automatic production realized for it (#372): its cue texts are all of, or a run of, the
+ * cue texts of one realization of this clip it kept (`realized`), as a trim or the half of a split that keeps the clip's
+ * id leaves them.
+ */
+export function realizedWords(realized: readonly (readonly string[])[], clip: GraphicsClip): boolean {
+  const texts = captionTexts(clip);
+  return texts !== null && texts.length > 0 && realized.some((r) => runOf(r, texts));
 }
 
 /**

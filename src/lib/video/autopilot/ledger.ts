@@ -8,11 +8,13 @@
  *   attempts/<id>.json       AttemptRecord; reserved before a model call
  *   takes/<fingerprint>.json KeptTake; a narration take paid for, before it is registered (#348)
  *   reports/<pass>.json      ReconcileReport
+ *   captions/<clipId>.json   the caption words realized for a clip (#372, `realized-captions.ts`)
  *
  * Like the production store and the media registry, it writes its own files
  * (atomically, by write-and-rename) instead of going through `src/lib/data.ts`,
  * because it lives inside a production's folder. Nothing here is served over
- * HTTP; only the controller reads and writes it.
+ * HTTP; only the controller reads and writes it, except that the production
+ * view reads the caption words realized for a clip to say who wrote them.
  */
 import { randomUUID } from "node:crypto";
 import { link, mkdir, open, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
@@ -25,6 +27,7 @@ import { nodeFs } from "@/lib/video/production/store/fs";
 import type { NarrationProvenance } from "@/lib/video/narration/types";
 import { isTranscript } from "@/lib/video/narration/transcripts";
 import type { Transcript } from "@/types/production";
+import { parseRealizedCaptions, REALIZED_CAPTIONS_RETAINED, realizedCaptionsFile, type RealizedCaptions } from "./realized-captions";
 import type { AttemptRecord, Budget, ReconcileReport, RunRecord, StepRecord } from "./types";
 import { RUN_RECORD_VERSION } from "./types";
 
@@ -329,6 +332,25 @@ export class Ledger {
       if (record) records.push(record);
     }
     return records;
+  }
+
+  // -- realized captions --------------------------------------------------------
+
+  /**
+   * Keeps the cue texts automatic production realized for a captions clip
+   * (#372), unless they are kept already: the newest `REALIZED_CAPTIONS_RETAINED`
+   * realizations of the clip, newest last.
+   */
+  async keepRealizedCaptions(clipId: string, texts: readonly string[]): Promise<void> {
+    const file = realizedCaptionsFile(this.dir, clipId);
+    if (!file || texts.length === 0) return;
+    await lockFor(`${this.dir}#captions`).runExclusive(async () => {
+      const kept = parseRealizedCaptions(await readFile(file, "utf-8").catch(() => ""), clipId);
+      const key = JSON.stringify(texts);
+      if (kept.some((r) => JSON.stringify(r) === key)) return;
+      const record: RealizedCaptions = { version: 1, clipId, realized: [...kept, [...texts]].slice(-REALIZED_CAPTIONS_RETAINED) };
+      await writeJsonAtomic(file, record);
+    });
   }
 
   // -- attempts ----------------------------------------------------------------

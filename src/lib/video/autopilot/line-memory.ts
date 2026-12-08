@@ -5,11 +5,12 @@
  * recorded), what it last looked at. Pure; the pass reads the step ledger,
  * asks `judgeLine` what a line needs and writes what is to be remembered.
  *
- * - A line whose text is one automatic production wrote (any script, revision
- *   or editorial repair record of it, not only the newest, so an undo or a
- *   restore that brings an earlier line back still counts as written) is revised when
- *   what its claims say, or whether each may be narrated, differs from what
- *   that record holds.
+ * - A line is the one automatic production wrote when its text and claims are
+ *   what the newest record of that line id holds and that record is one of
+ *   automatic production's (a script, revision or editorial repair), or a note
+ *   that the journal found automatic production made the line so (`auto`). It
+ *   is revised when what its claims say, or whether each may be narrated,
+ *   differs from what the record it matches holds (#372).
  * - Any other line with claims is the person's. It is never rewritten. A claim
  *   it cites changing is reported once as a finding that stays until the
  *   person edits the line, and the pass remembers the line as it was then, so
@@ -21,14 +22,22 @@
  *   that change whose content changed since is reported just as after an edit
  *   of the line's words, from what each claim said (`bases`, kept with every
  *   memory, #356).
- * - A line a person or an agent made what it is (a rewrite, or **Make this
- *   line mine**, which clears its claims) is theirs even when automatic
- *   production once wrote the same text and claims: the pass asks the journal
- *   who made each line that matches a record of automatic production, and
- *   remembers one a person or an agent made as `mine`, which outweighs any
- *   record of automatic production with the same text and claims (#372). An
- *   undo or a restore that brings back a line automatic production wrote is
- *   still its line.
+ * - Before it judges the lines, the pass settles each line whose text and
+ *   claims some record of automatic production holds (`attributeLines` in
+ *   the pass, #372). One that differs from the newest record of its id came
+ *   back to earlier words: it is automatic production's again (`auto`) only
+ *   when the production's journal says automatic production made it so, as
+ *   an undo of a person's edit does, and the person's (`mine`) otherwise,
+ *   when a person or an agent made it so (a rewrite, or **Make this line
+ *   mine**, which clears its claims) or when the journal no longer reaches
+ *   back that far: the lesser harm is leaving automatic production's line
+ *   alone. One that is what the newest record holds is automatic
+ *   production's, unless the journal says a person or an agent made it so.
+ *   Either note is durable, so the answer outlives the journal. The journal
+ *   is read only as far as the store keeps it: at least the newest 64
+ *   generations. So an undo or a restore that brings back automatic
+ *   production's own line is its line only while a pass sees it within those
+ *   generations; one first seen later is the person's.
  */
 import { digest } from "./fingerprint";
 import type { StepRecord } from "./types";
@@ -57,8 +66,9 @@ export interface LineMemory {
   ok: string | null;
   /** Whether the pass reported a change under this line when it remembered it, so an edit since settles it. */
   noticed: boolean;
-  /** Whether the journal said a person or an agent made the line this, so it is theirs whatever automatic production once wrote (#372). */
+  /** A seen line noted as the person's (`mine`), or as automatic production's own line brought back (`auto`), from the journal or its absence (#372). */
   mine: boolean;
+  auto: boolean;
   at: string;
 }
 
@@ -78,7 +88,7 @@ export function lineMemories(records: readonly StepRecord[]): Map<string, LineMe
       const id = key.slice("line:".length);
       const cites = record.outputs[`cites:${id}`];
       if (!cites) continue;
-      const memory: LineMemory = { origin: record.kind === "line-seen" ? "seen" : "written", line, cites, links: record.outputs[`links:${id}`] ?? null, bases: parseBases(record.outputs[`bases:${id}`]), ok: record.outputs[`ok:${id}`] ?? null, noticed: record.outputs[`noticed:${id}`] === "1", mine: record.kind === "line-seen" && record.outputs[`mine:${id}`] === "1", at: record.at };
+      const memory: LineMemory = { origin: record.kind === "line-seen" ? "seen" : "written", line, cites, links: record.outputs[`links:${id}`] ?? null, bases: parseBases(record.outputs[`bases:${id}`]), ok: record.outputs[`ok:${id}`] ?? null, noticed: record.outputs[`noticed:${id}`] === "1", mine: record.kind === "line-seen" && record.outputs[`mine:${id}`] === "1", auto: record.kind === "line-seen" && record.outputs[`auto:${id}`] === "1", at: record.at };
       out.set(id, [...(out.get(id) ?? []), memory]);
     }
   }
@@ -99,8 +109,8 @@ function parseBases(value: string | undefined): ClaimBases | null {
 }
 
 /** The record outputs that say a line was written, or looked at (`kind: "line-seen"`), with these digests. */
-export function memoryOutputs(id: string, memory: { line: string; cites: string; links: string; bases: ClaimBases | null; ok: string | null; noticed?: boolean; mine?: boolean }): Record<string, string> {
-  return { [`line:${id}`]: memory.line, [`cites:${id}`]: memory.cites, [`links:${id}`]: memory.links, ...(memory.bases !== null ? { [`bases:${id}`]: JSON.stringify([...memory.bases]) } : {}), ...(memory.ok !== null ? { [`ok:${id}`]: memory.ok } : {}), ...(memory.noticed ? { [`noticed:${id}`]: "1" } : {}), ...(memory.mine ? { [`mine:${id}`]: "1" } : {}) };
+export function memoryOutputs(id: string, memory: { line: string; cites: string; links: string; bases: ClaimBases | null; ok: string | null; noticed?: boolean; mine?: boolean; auto?: boolean }): Record<string, string> {
+  return { [`line:${id}`]: memory.line, [`cites:${id}`]: memory.cites, [`links:${id}`]: memory.links, ...(memory.bases !== null ? { [`bases:${id}`]: JSON.stringify([...memory.bases]) } : {}), ...(memory.ok !== null ? { [`ok:${id}`]: memory.ok } : {}), ...(memory.noticed ? { [`noticed:${id}`]: "1" } : {}), ...(memory.mine ? { [`mine:${id}`]: "1" } : {}), ...(memory.auto ? { [`auto:${id}`]: "1" } : {}) };
 }
 
 export interface LineNow {
@@ -133,19 +143,40 @@ const newest = (memories: readonly LineMemory[], where: (m: LineMemory) => boole
   return undefined;
 };
 
-/** The newest record of automatic production holding exactly this line, unless a person or an agent made the line this (`mine`). */
+/**
+ * The record of automatic production this line is, or undefined: the newest record of the line's id holds exactly it and
+ * is automatic production's, or a note that the journal found automatic production brought it back (`auto`), which
+ * stands for the newest of its records holding the line (#372). A line the newest record does not hold is not
+ * automatic production's, whatever an older record holds, until the pass settles it (`attributeLines`).
+ */
 function writtenAs(memories: readonly LineMemory[], line: string): LineMemory | undefined {
-  if (newest(memories, (m) => m.mine && m.line === line)) return undefined;
-  return newest(memories, (m) => m.origin === "written" && m.line === line);
+  const last = memories.at(-1);
+  if (!last || last.line !== line || last.mine) return undefined;
+  if (last.origin === "written") return last;
+  return last.auto ? newest(memories, (m) => m.origin === "written" && m.line === line) : undefined;
 }
 
 /**
- * Whether the line as it stands now (its digest) is one automatic production wrote: a script, revision or repair record
- * holds exactly it, and the journal did not say a person or an agent made it this (#372). The only lines an editorial
- * repair may change; every other line is a person's.
+ * Whether the line as it stands now (its digest) is one automatic production wrote: the newest record of its id is a
+ * script, revision or repair record holding exactly it, or a note that automatic production brought it back (#372). The
+ * only lines an editorial repair may change; every other line is a person's.
  */
 export function isWrittenLine(memories: readonly LineMemory[], line: string): boolean {
   return writtenAs(memories, line) !== undefined;
+}
+
+/**
+ * What the pass must settle about a line from the journal before judging it (#372), or null when nothing: `newest` when
+ * the newest record of its id is automatic production's and holds exactly it (a person or an agent may have made it so
+ * again), `older` when only an older record of automatic production holds it (earlier words brought back, by whom the
+ * journal says). A line the newest record holds as the person's, or that no record of automatic production holds, is
+ * settled already.
+ */
+export function lineToAttribute(memories: readonly LineMemory[], line: string): "newest" | "older" | null {
+  if (!memories.some((m) => m.origin === "written" && m.line === line)) return null;
+  const last = memories.at(-1)!;
+  if (last.line === line) return last.origin === "written" || last.auto ? "newest" : null;
+  return "older";
 }
 
 /** What a line needs, from what is remembered about it (oldest first) and what it and its claims are now. */

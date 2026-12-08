@@ -178,8 +178,9 @@ const DEFAULT_GC: GcOptions = { interval: 16, journalRetain: 64, graceMs: 10 * 6
 
 /**
  * How much of the journal `journal()` reads by default: every record the
- * default collection keeps (64 after collecting, up to 15 more before the
- * next collection), and no longer than two seconds, documents included.
+ * default collection leaves (the newest 64 after collecting, and the 16
+ * written before it next runs, 80 in all), and no longer than two seconds,
+ * documents included. Only the newest 64 are always there.
  */
 export const JOURNAL_READ_BOUND = { records: DEFAULT_GC.journalRetain + DEFAULT_GC.interval, ms: 2_000 } as const;
 

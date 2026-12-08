@@ -311,6 +311,104 @@ describe("what a person owns in a chapter", () => {
     expect(lines(await doc()).find((l) => l.id === mine.id)!.text).toBe(mine.text);
   });
 
+  /** Ordinary edits, more than the journal keeps (#372): none touches a line. */
+  const editMany = async (count: number) => {
+    for (let k = 1; k <= count; k++) await personChange([{ op: "renameProduction", name: `Sleep, take ${k}` }]);
+  };
+  const markedAs = async (lineId: string, mark: "mine" | "auto") => (await ledger().listSteps()).some((r) => r.kind === "line-seen" && r.unit === lineId && r.outputs[`${mark}:${lineId}`] === "1");
+  const REPAIRED = "Most of us blame a bad night on the night, not on the evening that came before it.";
+  /** A first pass writes the script; a second, with a new rubric, repairs line 2 of chapter 1. Returns that line as the script wrote it. */
+  async function repairedOnce() {
+    await ws.create();
+    await pass();
+    const [, line] = chapterLines(await doc(), 0);
+    expect(line.claimIds).toEqual([]);
+    rubric.version = 2;
+    await answer("critic", material("L2"), 1 + (await roles()).filter((r) => r === "critic").length);
+    await answer("repairer", repaired(REPAIRED));
+    await pass();
+    expect(lines(await doc()).find((l) => l.id === line.id)!.text).toBe(REPAIRED);
+    return line;
+  }
+  /** Resumes with a new rubric and a whole-chapter finding about a fact, so every line automatic production may change is offered to the repairer. */
+  async function reviewAgain(version: number): Promise<string[]> {
+    rubric.version = version;
+    const before = (await inputsOf("critic")).length;
+    await answer("critic", factual(null), 1 + before);
+    await answer("repairer", { lines: [{ line: "L1", text: "Your evening sets up your morning.", claims: [] }, { line: "L2", text: "The hours before bed matter most.", claims: [] }] });
+    expect((await pass()).run.state).toBe("idle");
+    // What the critic read in this pass: chapter 1, chapter 1 again after its repair, chapter 2.
+    return (await inputsOf("critic")).slice(before);
+  }
+
+  it("keeps a line the person made theirs while the run was stopped as theirs, after more edits than the journal keeps (#372)", { timeout: 240_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const [, mine] = chapterLines(d, 0);
+    expect(mine.claimIds).toEqual([]);
+    // Someone links a claim not assessed as supported to the line, which holds it, and a pass sees that.
+    await personChange([{ op: "editScriptLine", lineId: mine.id, claimIds: [claimByText(d, "Morning light cures").id] }]);
+    await pass();
+    // With the run stopped, the person makes the line theirs as it is (the words automatic production wrote, citing nothing) and edits on.
+    await personChange([{ op: "editScriptLine", lineId: mine.id, text: mine.text, claimIds: [] }]);
+    await editMany(100);
+    const reads = vi.spyOn(ProductionService.prototype, "journal");
+    const [critic] = await reviewAgain(3);
+    expect(critic).not.toContain(mine.text);
+    expect(JSON.parse(critic.split("\n")[1])).toMatchObject({ personsOwnLinesLeftOut: 1 });
+    expect((await inputsOf("repairer")).at(-1)).not.toContain(mine.text);
+    expect(lines(await doc()).find((l) => l.id === mine.id)).toMatchObject({ text: mine.text, claimIds: [] });
+    expect(await markedAs(mine.id, "mine")).toBe(true);
+    // The pass builds the line memory several times, and reads the journal once for each generation it works on.
+    const generations = reads.mock.calls.map((call) => call[1]);
+    expect(generations.length).toBeGreaterThan(0);
+    expect(new Set(generations).size).toBe(generations.length);
+  });
+
+  it("keeps a line the person rewrote back to words automatic production wrote before a repair as theirs, after more edits than the journal keeps (#372)", { timeout: 240_000 }, async () => {
+    const line = await repairedOnce();
+    // The person rewrites the repaired line back to the script's words, citing nothing as the script did, and edits on.
+    await personChange([{ op: "editScriptLine", lineId: line.id, text: line.text }]);
+    await editMany(100);
+    const [critic] = await reviewAgain(3);
+    expect(critic).not.toContain(line.text);
+    expect(JSON.parse(critic.split("\n")[1])).toMatchObject({ personsOwnLinesLeftOut: 1 });
+    expect(lines(await doc()).find((l) => l.id === line.id)).toMatchObject({ text: line.text, claimIds: [] });
+    expect(await markedAs(line.id, "mine")).toBe(true);
+  });
+
+  it("treats a line an undo brought back as the person's when no pass saw the undo within what the journal keeps (#372)", { timeout: 240_000 }, async () => {
+    const line = await repairedOnce();
+    // The person undoes the pass that repaired the line: it is the script's line again. No pass sees it before more edits than the journal keeps.
+    for (let n = 1; n <= 6 && lines(await doc()).find((l) => l.id === line.id)!.text !== line.text; n++) expect((await ws.store.undo(ID, { changeSetId: `u${n}`, at: AT })).status).toBe("applied");
+    expect(lines(await doc()).find((l) => l.id === line.id)!.text).toBe(line.text);
+    await editMany(100);
+    const [critic] = await reviewAgain(3);
+    expect(critic).not.toContain(line.text);
+    expect(lines(await doc()).find((l) => l.id === line.id)!.text).toBe(line.text);
+    expect(await markedAs(line.id, "mine")).toBe(true);
+  });
+
+  it("keeps a line an undo brought back as automatic production's when a pass saw the undo within what the journal keeps, also after more edits (#372)", { timeout: 240_000 }, async () => {
+    const line = await repairedOnce();
+    for (let n = 1; n <= 6 && lines(await doc()).find((l) => l.id === line.id)!.text !== line.text; n++) expect((await ws.store.undo(ID, { changeSetId: `u${n}`, at: AT })).status).toBe("applied");
+    // The run pauses on the undo; the person's next edit lets it go on, and that pass sees the line within the journal.
+    // The chapter's stored review is used again, and its repair this time changes nothing, so the line stays as the undo left it.
+    expect((await pass()).run.state).toBe("paused_for_history");
+    await editMany(1);
+    await answer("repairer", { lines: [] });
+    expect((await pass()).run.state).toBe("idle");
+    expect(lines(await doc()).find((l) => l.id === line.id)!.text).toBe(line.text);
+    expect(await markedAs(line.id, "auto")).toBe(true);
+    await editMany(100);
+    const [critic] = await reviewAgain(4);
+    // Automatic production's line is reviewed and repaired: it is never the person's.
+    expect(critic).toContain(line.text);
+    expect(lines(await doc()).find((l) => l.id === line.id)!.text).toBe("The hours before bed matter most.");
+    expect(await markedAs(line.id, "mine")).toBe(false);
+  });
+
   it("is told to the critic and the repairer as left out, so a chapter that reads short is not judged for it", () => {
     expect(CRITIC_SYSTEM_PROMPT).toMatch(/Lines and titles the person wrote or edited are left out of what you read/);
     expect(CRITIC_SYSTEM_PROMPT).toMatch(/do not report structure, pacing, repetition or storytelling on that account/);

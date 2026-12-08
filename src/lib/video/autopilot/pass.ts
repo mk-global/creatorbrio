@@ -48,7 +48,7 @@ import { claimBasis, currentVerification, lineNarratable, narratableClaimIds, ne
 import { isCaptionsClip } from "@/lib/video/capabilities/catalog";
 import { sceneCaption, sceneCaptionSource } from "@/lib/video/production/narration";
 import { estimateMs, isLineRevision, isScriptProposal, lineDigest, narratableClaims, NARRATION_WPM, parseScript, proposedLines, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, scriptInput, scriptOps, wordRange } from "./script";
-import { citesOf, isWrittenLine, judgeLine, LINE_WRITERS, lineMemories, linksDigest, memoryOutputs, type ClaimBases, type LineMemory } from "./line-memory";
+import { citesOf, isWrittenLine, judgeLine, LINE_WRITERS, lineMemories, lineToAttribute, linksDigest, memoryOutputs, type ClaimBases, type LineMemory } from "./line-memory";
 import { parseRevision, REVISE_PROMPT_VERSION, REVISE_SCHEMA, REVISE_SYSTEM_PROMPT, reviseInput } from "./revise";
 import { chapterViews, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORIAL_PROMPT_VERSION, EDITORIAL_RUBRIC_VERSION, isChapterRepair, isStoredFindings, keepsOrder, MAX_REPAIR_ROUNDS, parseFindings, parseRepair, REPAIR_SCHEMA, REPAIR_SYSTEM_PROMPT, repairInput, takenOn, type ChapterView, type EditorialFinding } from "./editorial";
 import { contextAround, isStoredVerification, locateQuote, parseVerdict, sameVerification, unsupportedWithoutPassages, verificationOf, VERIFIER_SYSTEM_PROMPT, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, VERIFY_SCHEMA, verifyInput, type LocatedPassage } from "./verification";
@@ -56,8 +56,19 @@ import { fit, hasResearch, isResearchProposal, parseResearch, RESEARCH_PROMPT_VE
 import { LIMITS } from "@/lib/video/production/limits";
 import { CLAIM_VERDICTS, PRODUCTION_STAGES, type Claim, type ClaimVerification, type NarrationDirection, type NarrationEngineName, type Production, type ProductionStage, type Scene, type VoiceSettings } from "@/types/production";
 import type { BrandNarration } from "@/types/brand";
-import type { LoadedProduction } from "@/lib/video/production/store/store";
-import { lineAuthor } from "@/lib/video/production/authorship";
+import type { JournalEntry, LoadedProduction } from "@/lib/video/production/store/store";
+import { lineAuthor, type Authorship } from "@/lib/video/production/authorship";
+import { captionTexts } from "@/lib/video/production/caption-source";
+
+/** Whether a locked scene shows this script line, which then cannot change (the engine refuses it, #372). */
+function lockedScriptLine(doc: Production, lineId: string): boolean {
+  return (doc.storyboard?.scenes ?? []).some((s) => s.status === "locked" && s.scriptLineIds.includes(lineId));
+}
+
+/** How the person settles a change under a line automatic production leaves alone: rewrite it, unless a locked scene shows it. */
+function settleAdvice(doc: Production, lineId: string): string {
+  return lockedScriptLine(doc, lineId) ? "the line stays as it is: a locked scene shows it, which cannot change unless you undo the lock or restore a version from before it" : "rewrite the line in the Outline to settle this";
+}
 
 /** Model attempts allowed per step fingerprint, uncertain ones included. */
 export const MAX_ATTEMPTS = 3;
@@ -176,6 +187,8 @@ export class Pass {
   private readonly spentRetries = new Map<string, string>();
   private readonly startedAt: string;
   private state!: LoadedProduction;
+  /** The journal as of one generation, read at most once for it (#372); `entries` null when it could not be read. */
+  private journalRead: { generation: number; entries: JournalEntry[] | null } | null = null;
 
   constructor(
     private readonly deps: PassDeps,
@@ -993,28 +1006,59 @@ export class Pass {
       records.push(record);
     }
     const memories = lineMemories(records);
-    await this.rememberMadeLines(memories);
+    await this.attributeLines(memories);
     return { memories, lost: this.doc.script?.origin === "generated" && !scripted };
   }
 
   /**
-   * Remembers as the person's (`mine`) each line that matches a record of automatic production but that a person or an
-   * agent made what it is, as the journal up to the generation the pass read says (#372): a rewrite, or Make this line
-   * mine, that brings back the text and claims automatic production once wrote. Remembered, it stays theirs once the
-   * journal no longer reaches back that far. A line the journal cannot place, or one an undo or a restore brought back,
-   * keeps the record it matches.
+   * Settles, before any line is judged, each line that the newest record of its id does not say whose it is (#372).
+   * The newest record of a line's id is the last state of it automatic production wrote or a pass looked at, so:
+   *
+   * - A line that is what the newest record holds, and that record is automatic production's, is its line, unless the
+   *   journal says a person or an agent made it so again (a rewrite, or Make this line mine, bringing back the text and
+   *   claims automatic production once wrote): remembered as theirs (`mine`).
+   * - A line that differs from the newest record but that an older record of automatic production holds came back to
+   *   earlier words. It is automatic production's again (`auto`) only when the journal says automatic production made it
+   *   so (an undo or a restore that brings back its line); otherwise it is the person's (`mine`), and when the journal no
+   *   longer reaches back that far too: the lesser harm is leaving automatic production's line alone.
+   * - A line no record of automatic production holds, citing nothing, that differs from its newest record, is remembered
+   *   as it is, so a later change back to automatic production's words differs from the newest record too.
+   *
+   * Each note is durable, so the answer outlives the journal, which the store keeps for at least 64 generations. When the
+   * journal cannot be read at all, nothing is noted: a line the newest record does not hold is the person's in this pass.
    */
-  private async rememberMadeLines(memories: Map<string, LineMemory[]>): Promise<void> {
-    const candidates = this.scriptLines().filter((l) => isWrittenLine(memories.get(l.id) ?? [], lineDigest(l)));
-    if (candidates.length === 0) return;
-    const journal = await this.deps.service.journal(this.productionId, this.state.generation);
-    if (journal.status !== "ok" || journal.entries[0]?.generation !== this.state.generation) return;
-    for (const line of candidates) {
-      const by = lineAuthor(journal.entries, line.id, lineDigest);
-      if (by !== "user" && by !== "agent") continue;
+  private async attributeLines(memories: Map<string, LineMemory[]>): Promise<void> {
+    for (const line of this.scriptLines()) {
+      const seen = memories.get(line.id) ?? [];
+      const now = lineDigest(line);
+      const need = lineToAttribute(seen, now);
       const bases = this.claimBases(line.claimIds);
-      await this.rememberLine(memories, line.id, lineDigest(line), linksDigest(line.claimIds), { cites: citesOf(line.claimIds, bases), bases, noticed: false, mine: true });
+      const remember = { cites: citesOf(line.claimIds, bases), bases, noticed: false };
+      if (need === null) {
+        // A line judged later (one citing a claim) is remembered there, with what changed under it.
+        const last = seen.at(-1);
+        if (last && last.line !== now && line.claimIds.length === 0 && seen.some((m) => m.origin === "written")) await this.rememberLine(memories, line.id, now, linksDigest(line.claimIds), remember);
+        continue;
+      }
+      const by = await this.lineAuthorNow(line.id);
+      if (by === null) continue;
+      if (by === "user" || by === "agent" || (need === "older" && by === "unknown")) await this.rememberLine(memories, line.id, now, linksDigest(line.claimIds), { ...remember, mine: true });
+      else if (need === "older" && by === "system") await this.rememberLine(memories, line.id, now, linksDigest(line.claimIds), { ...remember, auto: true });
     }
+  }
+
+  /**
+   * Who made a line what it is in the generation this pass read, from the journal (#372), or null when the journal cannot
+   * be read for it. Read once for each generation the pass works on, however many times the line memory is built.
+   */
+  private async lineAuthorNow(lineId: string): Promise<Authorship | null> {
+    const generation = this.state.generation;
+    if (this.journalRead?.generation !== generation) {
+      const read = await this.deps.service.journal(this.productionId, generation);
+      this.journalRead = { generation, entries: read.status === "ok" && read.entries[0]?.generation === generation ? read.entries : null };
+    }
+    const entries = this.journalRead.entries;
+    return entries === null ? null : lineAuthor(entries, lineId, lineDigest);
   }
 
   /**
@@ -1036,12 +1080,13 @@ export class Pass {
   }
 
   /** Remembers a line the pass did not write, as it is now. */
-  private async rememberLine(memories: Map<string, LineMemory[]>, lineId: string, line: string, links: string, remember: { cites: string; bases: ClaimBases | null; noticed: boolean; mine?: boolean }): Promise<void> {
+  private async rememberLine(memories: Map<string, LineMemory[]>, lineId: string, line: string, links: string, remember: { cites: string; bases: ClaimBases | null; noticed: boolean; mine?: boolean; auto?: boolean }): Promise<void> {
     const mine = remember.mine === true;
-    const fp = fingerprint({ kind: "line-seen", unit: lineId, inputs: { line, cites: remember.cites, noticed: remember.noticed, ...(mine ? { mine } : {}) } });
-    const record = this.record("line-seen", lineId, fp, { outputs: memoryOutputs(lineId, { line, cites: remember.cites, links, bases: remember.bases, ok: null, noticed: remember.noticed, mine }) });
+    const auto = remember.auto === true;
+    const fp = fingerprint({ kind: "line-seen", unit: lineId, inputs: { line, cites: remember.cites, noticed: remember.noticed, ...(mine ? { mine } : {}), ...(auto ? { auto } : {}) } });
+    const record = this.record("line-seen", lineId, fp, { outputs: memoryOutputs(lineId, { line, cites: remember.cites, links, bases: remember.bases, ok: null, noticed: remember.noticed, mine, auto }) });
     await this.deps.ledger.writeStep(record);
-    memories.set(lineId, [...(memories.get(lineId) ?? []), { origin: "seen", line, cites: remember.cites, links, bases: remember.bases, ok: null, noticed: remember.noticed, mine, at: record.at }]);
+    memories.set(lineId, [...(memories.get(lineId) ?? []), { origin: "seen", line, cites: remember.cites, links, bases: remember.bases, ok: null, noticed: remember.noticed, mine, auto, at: record.at }]);
   }
 
   /** The brief as the script reads it. */
@@ -1083,7 +1128,7 @@ export class Pass {
         continue;
       }
       if (judged.act === "notice") {
-        this.findings.push({ code: "claim_changed_under_edited_line", severity: "material", lineIds: [line.id], message: `a claim cited by a line you wrote or edited changed: "${excerpt(line.text)}"; check that line, and rewrite it in the Outline to settle this` });
+        this.findings.push({ code: "claim_changed_under_edited_line", severity: "material", lineIds: [line.id], message: `a claim cited by a line you wrote or edited changed: "${excerpt(line.text)}"; ${lockedScriptLine(this.doc, line.id) ? `check that line: ${settleAdvice(this.doc, line.id)}` : "check that line, and rewrite it in the Outline to settle this"}` });
         this.report("revise-line", line.id, "skipped", "this line is yours; it is never rewritten", started);
       }
       if (judged.remember) await this.rememberLine(memories, id, digestNow, links, judged.remember);
@@ -1096,7 +1141,7 @@ export class Pass {
     const { section, index, line } = found;
     // A script the person approved is theirs, as a scene they decided is: none of its lines is rewritten.
     if (this.doc.script?.status === "approved") {
-      this.findings.push({ code: "claim_changed_in_approved_script", severity: "material", lineIds: [line.id], message: `a claim cited by a line of the script you approved changed: "${excerpt(line.text)}"; automatic production leaves an approved script as it is, so rewrite the line in the Outline to settle this` });
+      this.findings.push({ code: "claim_changed_in_approved_script", severity: "material", lineIds: [line.id], message: `a claim cited by a line of the script you approved changed: "${excerpt(line.text)}"; automatic production leaves an approved script as it is, so ${settleAdvice(this.doc, line.id)}` });
       this.report("revise-line", line.id, "skipped", "the script was approved", started);
       return;
     }
@@ -1105,7 +1150,7 @@ export class Pass {
     const scene = holders.find((x) => heldBy(this.doc, x) !== null) ?? null;
     const heldScene = scene ? heldBy(this.doc, scene) : null;
     if (scene && heldScene) {
-      this.findings.push({ code: "claim_changed_in_held_scene", severity: "material", sceneId: scene.id, lineIds: [line.id], message: `a claim cited by a line in a scene ${heldScene} changed: "${excerpt(line.text)}"; automatic production leaves that scene as it is, so rewrite the line in the Outline to settle this` });
+      this.findings.push({ code: "claim_changed_in_held_scene", severity: "material", sceneId: scene.id, lineIds: [line.id], message: `a claim cited by a line in a scene ${heldScene} changed: "${excerpt(line.text)}"; automatic production leaves that scene as it is, so ${settleAdvice(this.doc, line.id)}` });
       this.report("revise-line", line.id, "skipped", `its scene was ${heldScene}`, started);
       return;
     }
@@ -1541,19 +1586,24 @@ export class Pass {
     const held = this.scriptLines().filter((l) => !lineNarratable(this.doc, l.claimIds, ok));
     if (held.length === 0) return;
     const scenes = this.doc.storyboard?.scenes ?? [];
+    // A line a locked scene shows cannot change, nor can that scene's caption: rewriting is not advice for it.
+    const lockedLines = held.filter((l) => lockedScriptLine(this.doc, l.id)).length;
     const own = held.filter((l) => {
       const scene = scenes.find((s) => s.scriptLineIds.includes(l.id));
-      return scene !== undefined && sceneCaptionSource(this.doc, scene, isCaptionsClip) === "own";
+      return scene !== undefined && !lockedScriptLine(this.doc, l.id) && sceneCaptionSource(this.doc, scene, isCaptionsClip) === "own";
     }).length;
     const one = held.length === 1;
     const quoted = held.slice(0, HELD_LINES_NAMED).map((l) => `"${excerpt(l.text)}"`);
     const more = held.length - quoted.length;
     const them = one ? "it" : "them";
+    const free = held.length - lockedLines;
+    const rewrite = free === 0 ? "" : `; rewrite ${free === held.length ? (one ? "it" : "each") : `each of the other ${free}`} in the Outline to release ${free === held.length ? them : free === 1 ? "it" : "them"}`;
+    const locked = lockedLines === 0 ? "" : `; ${lockedLines === held.length ? (one ? "it is" : "they are") : `${lockedLines} ${lockedLines === 1 ? "is" : "are"}`} in a locked scene, which cannot change, so ${lockedLines === 1 ? "that line stays" : "those lines stay"} held unless you undo the lock or restore a version from before it`;
     this.findings.push({
       code: "lines_held_from_narration",
       severity: "material",
       lineIds: held.map((l) => l.id),
-      message: `${held.length} line${one ? " cites" : "s cite"} a claim not assessed as supported, so ${one ? "it is" : "they are"} held from narration and left out of the captions, previews and renders: ${quoted.join(", ")}${more > 0 ? ` and ${more} more` : ""}; rewrite ${one ? "it" : "each"} in the Outline to release ${them}${own > 0 ? `. ${own} ${own === 1 ? "is" : "are"} in a scene whose caption you or an agent wrote or edited: while a line of the scene is held that caption shows only what the scene's other lines say, if any (nothing when the scene has several captions), and once no line of the scene is held (rewritten, or its claim supported again) it shows its own words again, so rewriting ${own === 1 ? "that line" : "those lines"} in the Outline does not change that caption; edit the caption in the Inspector` : ""}`,
+      message: `${held.length} line${one ? " cites" : "s cite"} a claim not assessed as supported, so ${one ? "it is" : "they are"} held from narration and left out of the captions, previews and renders: ${quoted.join(", ")}${more > 0 ? ` and ${more} more` : ""}${locked}${rewrite}${own > 0 ? `. ${own} ${own === 1 ? "is" : "are"} in a scene whose caption you or an agent wrote or edited: while a line of the scene is held that caption shows only what the scene's other lines say, if any (nothing when the scene has several captions), and once no line of the scene is held (rewritten, or its claim supported again) it shows its own words again, so rewriting ${own === 1 ? "that line" : "those lines"} in the Outline does not change that caption; edit the caption in the Inspector` : ""}`,
     });
   }
 
@@ -2197,6 +2247,7 @@ export class Pass {
       }
       const record = await this.deps.ledger.readStep(fp.fingerprint);
       if (realizedAsDesired(this.doc, scene, backgroundId, narration)) {
+        await this.keepRealizedCaptions(scene.id);
         if (record?.status !== "succeeded") await this.deps.ledger.writeStep(this.record("realize", scene.id, fp, { outputs: { realization: scene.realization!.fingerprint } }));
         this.report("realize", scene.id, "reused", record?.status === "succeeded" ? "unchanged" : "already as it would be made; recorded", started);
         continue;
@@ -2215,12 +2266,25 @@ export class Pass {
     await this.commit("Realize scenes", batches);
     for (const p of pending) {
       const scene = this.doc.storyboard!.scenes.find((s) => s.id === p.sceneId);
+      await this.keepRealizedCaptions(p.sceneId);
       await this.deps.ledger.writeStep(this.record("realize", p.sceneId, p.fp, { outputs: { realization: scene?.realization?.fingerprint ?? "" }, changeSetId: p.changeSetId }));
       this.report("realize", p.sceneId, "ran", p.why, p.started);
     }
     await this.layout();
     const all = (this.doc.storyboard?.scenes ?? []).every((s) => s.realization);
     if (all) await this.advanceStage("assembly", (this.doc.storyboard?.scenes ?? []).map((s) => s.realization!.fingerprint));
+  }
+
+  /**
+   * Keeps the words of the captions a scene's realization holds as automatic production's (#372), so the production
+   * view can say who wrote them once the journal no longer reaches their realization. Kept before the realize record,
+   * so a scene recorded as realized has its words kept.
+   */
+  private async keepRealizedCaptions(sceneId: string): Promise<void> {
+    for (const { clip } of ownedClips(this.doc, sceneId)) {
+      const texts = clip.kind === "graphics" && isCaptionsClip(clip) ? captionTexts(clip) : null;
+      if (texts) await this.deps.ledger.keepRealizedCaptions(clip.id, texts);
+    }
   }
 
   private async layout(): Promise<void> {

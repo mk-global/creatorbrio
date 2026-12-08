@@ -20,11 +20,10 @@
  * mark; a rewritten line cites nothing, so it is never held. **Make this line
  * mine** beside the mark releases a line that is right as it is: the same
  * edit, with its words unchanged (#357).
- * A locked scene never changes, and the engine refuses any edit of a line it
- * shows, so those lines' fields are read-only and described by a note saying
- * why, and a held line in it has no **Make this line mine**: its mark says it
- * stays held (#372). Its title field still sends an edit, which the engine
- * refuses and the field resets.
+ * A locked scene never changes, and the engine refuses any edit of its title
+ * or of a line it shows, so those fields are read-only and described by a note
+ * saying why, and a held line in it has no **Make this line mine**: its mark
+ * says it stays held (#372).
  * The mark says what rewriting does to the scene's caption, by the same rule
  * the compiler uses (`sceneCaptionSource`): an automatic caption follows the
  * script, so it shows the rewritten line while the scene is as the pass made
@@ -199,12 +198,13 @@ export function OutlinePanel({ editorial = new Map(), spoken = false }: { editor
                 label={`Scene ${i + 1} title`}
                 value={scene.title}
                 max={TITLE_CARD_LIMITS.title}
-                disabled={state.busy}
+                disabled={state.busy || locked}
+                describedBy={locked ? lockedId : undefined}
                 onCommit={(title) => session.apply(`Title of scene ${i + 1}`, [{ op: "editScene", sceneId: scene.id, patch: { title } }])}
               />
               {locked ? (
                 <p id={lockedId} className="col-start-2 text-[11px] text-muted-foreground">
-                  This scene is locked, so its lines cannot change.
+                  This scene is locked, so it cannot change.
                 </p>
               ) : null}
               {lines.map((line, k) => {
@@ -232,7 +232,7 @@ export function OutlinePanel({ editorial = new Map(), spoken = false }: { editor
                     />
                     {lineLocked && !locked ? (
                       <p id={lineLockedId} className="col-start-2 text-[11px] text-muted-foreground">
-                        A locked scene shows this line too, so it cannot change.
+                        A locked scene shows this {narrated ? "line" : "caption"} too, so it cannot change.
                       </p>
                     ) : null}
                     {isHeld ? (

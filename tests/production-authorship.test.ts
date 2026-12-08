@@ -13,7 +13,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { lineDigest } from "@/lib/video/autopilot/script";
 import { DEFAULT_CATALOG } from "@/lib/video/capabilities/catalog";
-import { captionWordsAuthor, lineAuthor, offScriptCaptions } from "@/lib/video/production/authorship";
+import { Ledger } from "@/lib/video/autopilot/ledger";
+import { readRealizedCaptions, REALIZED_CAPTIONS_RETAINED } from "@/lib/video/autopilot/realized-captions";
+import { captionWordsAuthor, lineAuthor, offScriptCaptions, realizedWords } from "@/lib/video/production/authorship";
 import { heldLineIds } from "@/lib/video/production/claims";
 import { generationFile, ProductionStore, type JournalEntry } from "@/lib/video/production/store";
 import { compile } from "@/lib/video/render/compile";
@@ -212,6 +214,38 @@ describe("who wrote a caption's stored words", () => {
     const read = await entries();
     expect(read.map((e) => e.generation)).toEqual(all.filter((g) => g > written));
     expect(captionWordsAuthor(read, "scene-1-cap")).toBe("unknown");
+  });
+});
+
+describe("what automatic production kept of the caption words it realized (#372)", () => {
+  it("says a caption holds them when its cue texts are one realization's or a run of them, and nothing for other words", () => {
+    const realized = [["Start the evening", "an hour earlier."], ["Dim the lights."]];
+    expect(realizedWords(realized, caption("c", ["Start the evening", "an hour earlier."]) as never)).toBe(true);
+    expect(realizedWords(realized, caption("c", ["an hour earlier."]) as never)).toBe(true);
+    expect(realizedWords(realized, caption("c", ["Dim the lights."]) as never)).toBe(true);
+    // Words of two realizations together, words cut inside a cue, and words never realized are not its.
+    expect(realizedWords(realized, caption("c", ["an hour earlier.", "Dim the lights."]) as never)).toBe(false);
+    expect(realizedWords(realized, caption("c", ["Start the"]) as never)).toBe(false);
+    expect(realizedWords(realized, caption("c", [TYPED]) as never)).toBe(false);
+    expect(realizedWords([], caption("c", [LINE_1]) as never)).toBe(false);
+  });
+
+  it("keeps each realization of a clip once, the newest eight, and reads nothing from a damaged or another clip's record", async () => {
+    const ledger = new Ledger(root, ID, "test-instance");
+    await ledger.keepRealizedCaptions("scene-1-cap", [LINE_1]);
+    await ledger.keepRealizedCaptions("scene-1-cap", [LINE_1]);
+    expect(await readRealizedCaptions(root, ID, "scene-1-cap")).toEqual([[LINE_1]]);
+    for (let k = 1; k <= REALIZED_CAPTIONS_RETAINED; k++) await ledger.keepRealizedCaptions("scene-1-cap", [`Take ${k}.`]);
+    const kept = await readRealizedCaptions(root, ID, "scene-1-cap");
+    expect(kept).toHaveLength(REALIZED_CAPTIONS_RETAINED);
+    expect(kept[0]).toEqual(["Take 1."]);
+    expect(await readRealizedCaptions(root, ID, "scene-2-cap")).toEqual([]);
+    const file = path.join(root, ID, "autopilot", "captions", "scene-1-cap.json");
+    await writeFile(file, JSON.stringify({ version: 1, clipId: "scene-2-cap", realized: [[LINE_1]] }));
+    expect(await readRealizedCaptions(root, ID, "scene-1-cap")).toEqual([]);
+    await writeFile(file, "{ damaged");
+    expect(await readRealizedCaptions(root, ID, "scene-1-cap")).toEqual([]);
+    expect(await readRealizedCaptions(root, ID, "../escape")).toEqual([]);
   });
 });
 
