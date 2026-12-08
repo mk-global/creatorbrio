@@ -422,6 +422,65 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     expect(after.heldLineIds).toEqual(held);
   });
 
+  it("reads cleanly at the Studio's 768 px minimum: the whole timecode, the revision on one line, the title and a long Outline line readable (#368)", { timeout: 120_000 }, async () => {
+    expect(id).not.toBe("");
+    type Doc = { revision: number; production: { name: string; script: { sections: { lines: { id: string; text: string }[] }[] }; storyboard: { scenes: { scriptLineIds: string[] }[] } } };
+    const production = () => api<Doc>(`/api/video/productions/${id}`);
+    const change = async (summary: string, ops: unknown[]) => api(`/api/video/productions/${id}/changes`, { baseRevision: (await production()).revision, summary, ops });
+    // The run is stopped, so these edits start no pass.
+    expect((await run()).state).toBe("stopped");
+    const name = "Why morning light helps you sleep better: a thirty second reel for the evening routine series";
+    const long =
+      "But the hours before bed set the stage, and light is the loudest signal of all, so dim the lamps after dinner, put the phone in another room, and let the evening wind down slowly enough that your body notices night is coming long before you climb into bed tonight.";
+    const lineId = (await production()).production.storyboard.scenes[2].scriptLineIds[0];
+    await change("Name", [{ op: "renameProduction", name }]);
+    await change("Long line", [{ op: "editScriptLine", lineId, text: long }]);
+    const revision = (await production()).revision;
+
+    await page.setViewport({ width: 768, height: 900 });
+    try {
+      await page.goto(`${app.url}/studio?production=${id}`, { waitUntil: "networkidle0" });
+      await page.waitForFunction(() => document.body.innerText.includes("Stopped"), { timeout: 30_000 });
+      const field = await byName("Scene 3 line 1");
+      expect(await field.evaluate((el) => (el as HTMLTextAreaElement).value)).toBe(long);
+      const seen = await page.evaluate(() => {
+        const box = (el: Element) => el.getBoundingClientRect();
+        const meets = (a: DOMRect, b: DOMRect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+        const toolbar = document.querySelector('[role="toolbar"][aria-label="Playback"]')!;
+        const timecode = toolbar.querySelector('[aria-label="Timecode"]')!;
+        const t = box(timecode);
+        const bar = box(toolbar);
+        const h1 = document.querySelector("h1")!;
+        const revision = [...document.querySelectorAll("span")].find((el) => /^Revision \d+$/.test(el.textContent ?? ""))!;
+        // How many lines of text the element takes, by its height (a range would count the screen reader's hidden words too).
+        const lineBoxes = (el: Element) => Math.round(box(el).height / parseFloat(getComputedStyle(el).lineHeight));
+        const line = document.querySelector('[aria-label="Scene 3 line 1"]')!;
+        return {
+          timecodeWhole: timecode.scrollWidth <= timecode.clientWidth && t.left >= bar.left && t.right <= bar.right,
+          timecodeLines: lineBoxes(timecode),
+          buttonsOverTimecode: [...toolbar.querySelectorAll("button")].filter((b) => meets(box(b), t)).length,
+          buttonsWhole: [...toolbar.querySelectorAll("button")].every((b) => box(b).width >= 28),
+          toolbarFits: toolbar.scrollWidth <= toolbar.clientWidth,
+          revisionLines: lineBoxes(revision),
+          title: h1.getAttribute("title"),
+          titleReadable: box(h1).width >= 120 && (h1.scrollWidth <= h1.clientWidth || getComputedStyle(h1).textOverflow === "ellipsis"),
+          lineWhole: line.scrollWidth <= line.clientWidth && line.scrollHeight <= line.clientHeight + 1,
+          pageFits: document.scrollingElement!.scrollWidth <= innerWidth,
+        };
+      });
+      expect(seen).toEqual({ timecodeWhole: true, timecodeLines: 1, buttonsOverTimecode: 0, buttonsWhole: true, toolbarFits: true, revisionLines: 1, title: name, titleReadable: true, lineWhole: true, pageFits: true });
+      const keep = process.env.STUDIO_E2E_ARTIFACTS;
+      if (keep) await page.screenshot({ path: path.join(keep, "studio-768.png") as `${string}.png` });
+      // Reading the line whole sends nothing: focused and left as it was, the field changes nothing.
+      await field.focus();
+      await page.keyboard.press("Tab");
+      await sleep(1_000);
+      expect((await production()).revision).toBe(revision);
+    } finally {
+      await page.setViewport({ width: 1440, height: 900 });
+    }
+  });
+
   it("shows no automatic panel on a production made by hand", { timeout: 120_000 }, async () => {
     const handMade = "hand-made-reel";
     await api(`/api/video/productions`, { production: newEditProduction({ id: handMade, name: "Hand made reel", at: new Date().toISOString() }) });

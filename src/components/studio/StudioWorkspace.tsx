@@ -99,9 +99,12 @@ export function StudioWorkspace({ productionId, onClose }: { productionId: strin
             Productions
           </Button>
           <span className="h-4 w-px bg-border" aria-hidden />
-          <h1 className="truncate text-sm font-semibold">{view.production.name}</h1>
-          <span className="text-xs text-muted-foreground tabular-nums">Revision {view.revision}</span>
-          <div className="ml-auto flex items-center gap-2">
+          {/* A long name is cut short with its whole text in a tooltip; the revision and the controls keep their size (#368). */}
+          <h1 className="min-w-0 truncate text-sm font-semibold" title={view.production.name}>
+            {view.production.name}
+          </h1>
+          <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground tabular-nums">Revision {view.revision}</span>
+          <div className="ml-auto flex shrink-0 items-center gap-2">
             <HistoryControls />
             <ExportPanel />
           </div>
@@ -124,7 +127,8 @@ export function StudioWorkspace({ productionId, onClose }: { productionId: strin
           </div>
         )}
         <AutopilotPanel />
-        <div className="grid min-h-0 flex-1 grid-cols-[260px_minmax(0,1fr)_320px]">
+        {/* The media bin and the Inspector give up width equally, only when the preview would be narrower than its transport (#368). */}
+        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,260px)_minmax(14.5rem,1fr)_minmax(0,320px)]">
           <MediaBin />
           <Preview />
           <Inspector />
