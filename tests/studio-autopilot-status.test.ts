@@ -492,7 +492,7 @@ describe("the report's steps, notes and headline as the person reads them (#368)
       { kind: "revise-line", unit: "line-3", outcome: "ran", why: "a claim this line cites changed" },
       { kind: "repair-chapter", unit: "chapter-1", outcome: "ran", why: "round 1 of 2: 1 material finding" },
       { kind: "repair-chapter", unit: "chapter-2", outcome: "ran", why: "round 2 of 2: 3 material findings" },
-      // The video's check checked a video, it made none.
+      // The video's check checked a video, it made none; the same reason is recorded when a video is checked again.
       { kind: "check-render", unit: "p", outcome: "ran", why: "a new video" },
       // Reasons that already say what was done, and other outcomes, read as the ledger has them.
       { kind: "layout", unit: "p", outcome: "ran", why: "moved scene-2" },
@@ -520,7 +520,7 @@ describe("the report's steps, notes and headline as the person reads them (#368)
       "Revise line made: the line brought up to date with a changed claim it cites",
       "Repair chapter made: repair round 1 of 2, for 1 material finding",
       "Repair chapter made: repair round 2 of 2, for 3 material findings",
-      "Check video made: the new video checked",
+      "Check video made: the video checked as it is now",
       "Scene order made: moved scene-2",
       "Scene 1 reused: unchanged",
       "Scene 5 skipped: edited by hand; never regenerated",

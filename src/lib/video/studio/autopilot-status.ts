@@ -183,8 +183,9 @@ export function stepOutcome(step: Pick<ReportStep, "outcome" | "why">): string {
   if (step.why === "scene or check changed") return "made: the scene checked as it is now";
   // A revision may keep the line's words, changing only its claim links, when every claim it cites can still be narrated.
   if (step.why === "a claim this line cites changed") return "made: the line brought up to date with a changed claim it cites";
-  // The video's check checks a video; it makes none.
-  if (step.why === "a new video") return "made: the new video checked";
+  // The video's check checks a video; it makes none. Its reason is recorded for a video checked again too (after a
+  // check that could not measure, or a newer validator), so it names no new video.
+  if (step.why === "a new video") return "made: the video checked as it is now";
   const round = /^round (\d+ of \d+): (\d+ material findings?)$/.exec(step.why);
   if (round) return `made: repair round ${round[1]}, for ${round[2]}`;
   return `made: ${step.why}`;

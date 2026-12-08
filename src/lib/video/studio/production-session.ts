@@ -82,9 +82,11 @@ export class ProductionSession {
    * update: the automatic run's report with the production its pass committed
    * (#368). The answer is this load's, or that of a load started after it
    * which answers first (a command's own reload), since that one read a
-   * revision at least as new. With `together`, resolves true once it was
-   * called, false when it never will be because this load's read failed
-   * first; without, whether this load's answer was shown.
+   * revision at least as new. Resolves once this load's own read has
+   * settled: with `together`, true when it was called (by this load's answer
+   * or by a later load's that answered first), false when it never will be
+   * because this load's read failed first; without, whether this load's
+   * answer was shown.
    */
   async load(together?: (show: () => void) => void): Promise<boolean> {
     const load = ++this.loads;
