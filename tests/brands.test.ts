@@ -23,6 +23,7 @@ import { PUT as putCarouselRoute } from "@/app/api/carousels/[id]/route";
 import { GET as listTemplatesRoute, POST as saveTemplateRoute } from "@/app/api/templates/route";
 import { POST as useTemplateRoute } from "@/app/api/templates/[id]/use/route";
 import { narrationFromForm, voiceFormOf } from "@/lib/brand-voice";
+import { narrationInstallation, resolveVoice, voiceSnapshot } from "@/lib/video/narration/config";
 import type { BrandConfig, BrandNarration } from "@/types/brand";
 import { NARRATION_ENGINES, type NarrationEngineName } from "@/types/production";
 import type { Carousel, CarouselsData } from "@/types/carousel";
@@ -535,6 +536,24 @@ describe("a brand's narration voice set on the Brands screen (#366)", () => {
       expect((await res.json()).error).toMatch(/^narration\./);
     }
     expect((await listBrands()).brands.find((b) => b.id === north.id)!.narration).toBeUndefined();
+  });
+
+  it("saves a local engine voice chosen on the screen as the local engine takes it, and a video names what the engine still needs (#349)", async () => {
+    const north = await createBrand({ name: "Northwind Labs" });
+    const stored = async () => (await listBrands()).brands.find((b) => b.id === north.id)!;
+    const typed = narrationFromForm({ engine: "local", voiceId: " af_heart ", model: "", rate: "0.9", energy: "" }, undefined);
+    if (!typed.ok) throw new Error("the form refused a valid local voice");
+    const res = await putBrandRoute(json(`http://localhost:3000/api/brands/${north.id}`, "PUT", screenSave(await stored(), typed.narration)), idParams(north.id));
+    expect(res.status).toBe(200);
+    const narration = (await stored()).narration;
+    expect(narration).toEqual({ engine: "local", voiceId: "af_heart", direction: { rate: 0.9 } });
+    // A video takes it on the local engine when the engine is set up here.
+    const voice = voiceSnapshot(narration)!;
+    expect(resolveVoice({ voice }, narration, { elevenlabs: { configured: true }, local: { configured: true } })).toMatchObject({ engine: "local", voice: { voiceId: "af_heart" } });
+    // Not set up: a configuration failure naming what is missing, never a switch to ElevenLabs.
+    const none = narrationInstallation({ ELEVENLABS_API_KEY: "a-key" });
+    expect(none.local.configured).toBe(false);
+    expect(() => resolveVoice({ voice }, narration, none)).toThrow(expect.objectContaining({ failure: "configuration", code: "engine_not_configured", message: expect.stringContaining("CREATORBRIO_LOCAL_NARRATION_URL is not set") }));
   });
 });
 

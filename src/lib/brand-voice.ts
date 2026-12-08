@@ -2,14 +2,17 @@ import type { BrandNarration, BrandNarrationDirection } from "@/types/brand";
 import { NARRATION_ENGINES, type NarrationEngineName } from "@/types/production";
 import { ID_PATTERN } from "@/lib/video/production/primitives";
 import { NARRATION_MODEL_PATTERN } from "@/lib/video/production/shape-narration";
-import { ELEVENLABS_DEFAULT_MODEL } from "@/lib/video/narration/models";
+import { ELEVENLABS_DEFAULT_MODEL, LOCAL_DEFAULT_MODEL } from "@/lib/video/narration/models";
 
 /**
  * The Brands screen's narration voice (#366): a brand's narration default as
  * the form shows it, and the narration the form saves. The server holds the
  * same rules (`pickBrandNarration`); this says what is wrong before saving and
  * never sends a voice that would not save. No provider is asked: the voice id
- * is typed, as ElevenLabs shows it, so no key ever reaches the browser.
+ * is typed, as ElevenLabs or the local speech server names it, so no key ever
+ * reaches the browser. Either engine can be chosen; whether it is set up on
+ * this computer is the installation's question, answered when a video is
+ * narrated (#349).
  *
  * What the form does not show (pronunciations, pitch shift) is kept as the
  * brand stores it. A form that changed nothing gives back the stored
@@ -41,14 +44,20 @@ export function voiceFormOf(stored: BrandNarration | undefined): VoiceForm {
   };
 }
 
+/** Short enough for the half-width select, and true whether or not it is set up; the form says below it what the local engine needs (`BrandVoiceFields`). */
 export const ENGINE_LABELS: Record<NarrationEngineName, string> = {
   elevenlabs: "ElevenLabs",
-  local: "Local engine (not available yet)",
+  local: "Local engine (on this computer)",
 };
 
-/** The model a voice with none uses, for the engine named, or null when the engine has none. */
-export function defaultModelOf(engine: NarrationEngineName): string | null {
-  return engine === "elevenlabs" ? ELEVENLABS_DEFAULT_MODEL : null;
+/** Whether an engine applies a delivery's energy, as its declared capabilities say (`NARRATION_CAPABILITIES` on the server, #349). */
+export const APPLIES_ENERGY: Record<NarrationEngineName, boolean> = { elevenlabs: true, local: false };
+
+const DEFAULT_MODELS: Record<NarrationEngineName, string> = { elevenlabs: ELEVENLABS_DEFAULT_MODEL, local: LOCAL_DEFAULT_MODEL };
+
+/** The model a voice with none uses, for the engine named (`DEFAULT_NARRATION_MODELS` on the server). */
+export function defaultModelOf(engine: NarrationEngineName): string {
+  return DEFAULT_MODELS[engine];
 }
 
 export const RATE_RANGE = { min: 0.8, max: 1.25 } as const;

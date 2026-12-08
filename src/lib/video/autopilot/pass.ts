@@ -31,7 +31,7 @@ import { remainingNarrationCharacters, remainingUsd, type KeptTake, type Ledger 
 import { expectedCharacters, narrateInputs, narrationFile, narrationLabel, narrationText, NARRATION_GENERATOR, sectionDirection, takeTranscript, textSent, voiceToFix, writeNarration, type SceneNarration } from "./narration";
 import { lengthFinding } from "./narration-length";
 import { MAX_WORD_DIFFERENCE, NARRATION_CHECK, wordDifference, type Transcriber } from "./narration-check";
-import { defaultEngine, requestChanges, voiceSnapshot, type NarrationInstallation } from "@/lib/video/narration/config";
+import { defaultEngine, LOCAL_ENGINE_ENV, NARRATION_ENGINE_CHARGES, requestChanges, voiceSnapshot, type NarrationInstallation } from "@/lib/video/narration/config";
 import { NarrationError, type NarrationEngine, type NarrationTake } from "@/lib/video/narration/types";
 import { wordsOf } from "@/lib/video/narration/transcripts";
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
@@ -1600,7 +1600,9 @@ export class Pass {
     const current = this.doc.voice ?? voiceSnapshot(this.deps.brand.narration);
     if (!current) return this.silent("narration_no_voice", "No narration voice is chosen, so the video is silent. Set this video's brand's voice on the Brands screen (Edit brand, then Narration voice), then press Resume", started);
     const engineName = current.engine ?? defaultEngine(installation);
-    if (!engineName) return this.silent("narration_engine_not_set_up", "No narration engine is set up, so the video is silent. Add ELEVENLABS_API_KEY to .env.local and restart CreatorBrio, then press Resume", started);
+    if (!engineName) {
+      return this.silent("narration_engine_not_set_up", `No narration engine is set up, so the video is silent. Add ELEVENLABS_API_KEY to .env.local, or set up a local engine (${LOCAL_ENGINE_ENV}), restart CreatorBrio, then press Resume`, started);
+    }
     let fix = voiceToFix(this.doc, this.deps.brand.narration, engineName);
     const voice = fix?.voice ?? this.doc.voice!;
     const ok = this.narratableIds();
@@ -1677,7 +1679,8 @@ export class Pass {
         break;
       }
       if (!installation[engineName].configured || !this.deps.narration) {
-        return this.silent("narration_engine_not_set_up", engineName === "elevenlabs" ? "This voice uses ElevenLabs, which is not set up, so the video is silent: add ELEVENLABS_API_KEY to .env.local, restart CreatorBrio and press Resume" : "This voice uses a local engine, which is not set up, so the video is silent", started);
+        const why = engineName === "elevenlabs" ? "add ELEVENLABS_API_KEY to .env.local, restart CreatorBrio and press Resume" : `${installation.local.reason ?? `set ${LOCAL_ENGINE_ENV}`}; then press Resume`;
+        return this.silent("narration_engine_not_set_up", `This voice uses ${engineName === "elevenlabs" ? "ElevenLabs" : "a local engine"}, which is not set up, so the video is silent: ${why}`, started);
       }
       if (!engine) {
         const ready = await this.narrationEngine(engineName);
@@ -1688,7 +1691,8 @@ export class Pass {
       // Saving adopts the caps on disk, which the person may have changed.
       await this.save();
       const left = remainingNarrationCharacters(this.run.budget);
-      if (expected > left) {
+      // The cap bounds what an engine may charge, so a take from one that charges nothing (the local engine) is never held to it (#349).
+      if (NARRATION_ENGINE_CHARGES[engineName] && expected > left) {
         this.report("narrate", scene.id, "skipped", "the narration cap would be passed", at);
         throw new Stop("budget_exhausted", `narrating scene ${index + 1} takes about ${expected} characters, more than the ${left} left of the narration budget; raise it to continue`);
       }
@@ -1885,12 +1889,13 @@ export class Pass {
 
   /**
    * Calls the engine for one take, reserved first and settled to what it
-   * charged, or all it reserved when that is unknown. A failure is recorded,
-   * logged and never retried by the pass; one that charged is not bought
-   * again until its inputs change.
+   * charged, or all it reserved when that is unknown; an engine that charges
+   * nothing (the local engine) reserves nothing, so it is never possibly
+   * charged (#349). A failure is recorded, logged and never retried by the
+   * pass; one that charged is not bought again until its inputs change.
    */
   private async buyTake(engine: NarrationEngine, t: { scene: Scene; index: number; text: string; direction: NarrationDirection; voice: VoiceSettings; engineName: NarrationEngineName; expected: number; context: { previous: string | null; next: string | null }; at: number; fp: ReturnType<typeof fingerprint>; retried?: boolean }): Promise<KeptTake> {
-    this.reserveNarration(t.fp.fingerprint, t.expected);
+    this.reserveNarration(t.fp.fingerprint, NARRATION_ENGINE_CHARGES[t.engineName] ? t.expected : 0);
     await this.save();
     let take: NarrationTake;
     try {

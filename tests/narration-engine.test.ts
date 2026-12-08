@@ -280,8 +280,9 @@ describe("the ElevenLabs engine", () => {
     expect(deliverySent("elevenlabs", unsent)).toEqual(deliverySent("elevenlabs", base));
     expect(deliverySent("elevenlabs", { rate: 1.25 })).toEqual(deliverySent("elevenlabs", { rate: 1.2 }));
     for (const sent of [{ rate: 1.1 }, { rate: 1, energy: "calm" as const }, { rate: 1, pronunciations: { Lovell: "LUV-ul" } }]) expect(deliverySent("elevenlabs", sent), JSON.stringify(sent)).not.toEqual(deliverySent("elevenlabs", base));
-    // A local engine is named by the whole direction.
-    expect(deliverySent("local", { rate: 1, emphasis: [0] })).not.toEqual(deliverySent("local", base));
+    // The local engine is named by what its capabilities say it is sent (#349): the rate, never emphasis.
+    expect(deliverySent("local", { rate: 1, emphasis: [0] })).toEqual(deliverySent("local", base));
+    expect(deliverySent("local", { rate: 1.1 })).not.toEqual(deliverySent("local", base));
     // The same key is the same request, byte for byte.
     const bodies: string[] = [];
     for (const direction of [base, unsent]) {
@@ -370,6 +371,9 @@ describe("the ElevenLabs engine", () => {
         expect(refused.message).toContain(`this production is ${usage}`);
         expect(refused.message).toContain("Upgrade your ElevenLabs plan");
         expect(refused.message).toContain("local narration engine");
+        // The local engine exists (#349), so it is advised as something to set up, never as one still to come.
+        expect(refused.message).toContain("with a speech server set up on this computer");
+        expect(refused.message).not.toContain("when it is available");
         // No route changes a production's usage intent, so the message must not tell a person to.
         expect(refused.message).not.toMatch(/mark the production|personal/i);
       }
@@ -1042,11 +1046,14 @@ describe("what a take is made from (#348)", () => {
 
 describe("narration configuration", () => {
   it("says which engines are set up, and accepts only a loopback http address for the local engine", () => {
-    expect(narrationInstallation({})).toEqual({ elevenlabs: { configured: false }, local: { configured: false } });
-    expect(narrationInstallation({ ELEVENLABS_API_KEY: KEY })).toEqual({ elevenlabs: { configured: true }, local: { configured: false } });
-    for (const url of ["http://127.0.0.1:8880", "http://localhost:8880/v1", "http://[::1]:8880"]) expect(narrationInstallation({ CREATORBRIO_LOCAL_NARRATION_URL: url }).local.configured).toBe(true);
+    // What times the local engine's words (#349), stood in for: here, it can run.
+    const aligned = { readiness: () => ({ ok: true as const, identity: "stand-in" }) };
+    const notSet = { configured: false, reason: expect.stringContaining("CREATORBRIO_LOCAL_NARRATION_URL is not set") };
+    expect(narrationInstallation({}, aligned)).toEqual({ elevenlabs: { configured: false }, local: notSet });
+    expect(narrationInstallation({ ELEVENLABS_API_KEY: KEY }, aligned)).toEqual({ elevenlabs: { configured: true }, local: notSet });
+    for (const url of ["http://127.0.0.1:8880", "http://localhost:8880/v1", "http://[::1]:8880"]) expect(narrationInstallation({ CREATORBRIO_LOCAL_NARRATION_URL: url }, aligned).local).toEqual({ configured: true });
     for (const url of ["https://127.0.0.1:8880", "http://192.168.1.4:8880", "http://user:pw@127.0.0.1:8880", "not a url", "http://example.com"]) {
-      expect(narrationInstallation({ CREATORBRIO_LOCAL_NARRATION_URL: url }).local.configured).toBe(false);
+      expect(narrationInstallation({ CREATORBRIO_LOCAL_NARRATION_URL: url }, aligned).local).toEqual({ configured: false, reason: expect.stringContaining("must be an http address on this computer") });
     }
     expect(defaultEngine({ elevenlabs: { configured: true }, local: { configured: true } })).toBe("elevenlabs");
     expect(defaultEngine({ elevenlabs: { configured: false }, local: { configured: true } })).toBe("local");
@@ -1127,7 +1134,7 @@ describe("narration configuration", () => {
     // The Brands screen has no narration control, so the message must not send a person there to choose a voice.
     expect(() => resolveVoice({ voice: null }, undefined, none)).toThrow(expect.objectContaining({ message: expect.not.stringMatching(/Choose one for the brand in Brands/) }));
     expect(() => resolveVoice({ voice: null }, { engine: "elevenlabs", voiceId: "v" }, none)).toThrow(expect.objectContaining({ failure: "configuration", code: "engine_not_configured", message: expect.stringContaining("ELEVENLABS_API_KEY") }));
-    expect(() => engineFor("local", {})).toThrow(expect.objectContaining({ failure: "configuration", code: "engine_unavailable" }));
+    expect(() => engineFor("local", {})).toThrow(expect.objectContaining({ failure: "configuration", code: "engine_not_configured", message: expect.stringContaining("CREATORBRIO_LOCAL_NARRATION_URL") }));
     expect(engineFor("elevenlabs", { ELEVENLABS_API_KEY: KEY }).name).toBe("elevenlabs");
   });
 });

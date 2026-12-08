@@ -174,7 +174,7 @@ export function ProductionPickerAutopilot({ onCreated }: { onCreated: (id: strin
               className={cn(field, "mt-1.5 h-10 tabular-nums")}
             />
             <p id={`${id}-narration-help`} className="mt-1 text-xs text-muted-foreground">
-              The most characters narration may use. ElevenLabs bills them as credits.
+              The most characters narration may use. ElevenLabs bills them as credits; a local engine uses none, but narrates only with a cap set.
             </p>
           </div>
         </div>

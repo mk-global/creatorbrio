@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readdir, readFile, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
 
 // Narration in automatic production (#348, under #274), with the stand-in CLI
@@ -22,10 +25,12 @@ import { Ledger, remainingNarrationCharacters } from "@/lib/video/autopilot/ledg
 import { framesFor, ownedClips, sceneMs } from "@/lib/video/autopilot/materialize";
 import { expectedCharacters, narrationText, sectionDirection, voiceToFix } from "@/lib/video/autopilot/narration";
 import { comparableWords, MAX_WORD_DIFFERENCE, wordDifference, whisperTranscriber, type Transcriber } from "@/lib/video/autopilot/narration-check";
-import { DEFAULT_NARRATION_MODELS, voiceSnapshot } from "@/lib/video/narration/config";
+import { DEFAULT_NARRATION_MODELS, engineFor, narrationInstallation, voiceSnapshot } from "@/lib/video/narration/config";
 import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
 import { readTranscript } from "@/lib/video/narration/transcripts";
 import { NarrationError, type NarrationRequest, type NarrationTake } from "@/lib/video/narration/types";
+import { writeWav } from "@/lib/video/narration/wav";
+import type { WordTranscriber } from "@/lib/video/narration/whisper";
 import { narratableClaimIds } from "@/lib/video/production/claims";
 import { takeSaysOnly, wordCues } from "@/lib/video/production/narration";
 import { newAutopilotProduction, STUDIO_TRACKS } from "@/lib/video/production/new-production";
@@ -1413,6 +1418,128 @@ describe.skipIf(E2E_MISSING)(`a real narrated render${E2E_MISSING ? ` (skipped: 
       renders.stop();
       await renders.idle();
     }
+  });
+});
+
+describe("narration with the local engine (#349)", () => {
+  it("narrates every scene through a loopback speech server, times its words by alignment, and reuses each take without recording it twice", { timeout: 60_000 }, async () => {
+    // A stand-in speech server on 127.0.0.1: 300 ms of tone a word, its pitch drawn from the text, so no two scenes share audio.
+    const inputs: string[] = [];
+    const server = createServer(async (req, res) => {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      const input = (JSON.parse(body) as { input: string }).input;
+      inputs.push(input);
+      const pitch = 180 + (createHash("sha256").update(input).digest().readUInt16BE(0) % 200);
+      const samples = new Int16Array(input.split(" ").length * 300 * 24);
+      for (let i = 0; i < samples.length; i++) samples[i] = Math.round(800 * Math.sin((2 * Math.PI * pitch * i) / 24_000));
+      res.writeHead(200, { "content-type": "audio/wav" }).end(writeWav(samples, 24_000));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      // whisper.cpp stood in for: it hears the last text sent in lowercase without punctuation, misses every seventh word and runs the third and fourth together.
+      const timing: WordTranscriber = {
+        readiness: () => ({ ok: true, identity: "stand-in-whisper" }),
+        words: async () => {
+          const heard = inputs.at(-1)!.split(" ").map((w, i) => ({ text: w.toLowerCase().replace(/[.,!?;:]/gu, ""), startMs: i * 300, endMs: i * 300 + 280 }));
+          if (heard.length > 4) heard.splice(2, 2, { text: `${heard[2].text}${heard[3].text}`, startMs: heard[2].startMs, endMs: heard[3].endMs });
+          return heard.filter((_, i) => i % 7 !== 6);
+        },
+      };
+      const env = { CREATORBRIO_LOCAL_NARRATION_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+      const local = { installation: narrationInstallation(env, timing), engine: (name: "elevenlabs" | "local") => engineFor(name, env, { transcriber: timing }) };
+      expect(local.installation.local).toEqual({ configured: true });
+      await ws.create("Explain why morning light helps you sleep");
+      const { run, report } = await pass({ brand: { engine: "local", voiceId: "af_heart" }, narration: local });
+      expect(run.state).toBe("idle");
+      const d = await doc();
+      expect(d.voice).toMatchObject({ engine: "local", model: DEFAULT_NARRATION_MODELS.local, voiceId: "af_heart" });
+      const scenes = speakingScenes(d);
+      expect(scenes.length).toBeGreaterThan(1);
+      expect(inputs).toEqual(scenes.map((s) => said(d, s)));
+      for (const scene of scenes) {
+        const clip = voiceClip(d, scene)!;
+        expect(clip, scene.id).toBeDefined();
+        // The alignment named exactly the scene's words, which the captions show.
+        expect((await transcriptOf(clip.source.mediaId)).words.map((w) => w.text)).toEqual(said(d, scene).split(" "));
+        expect(cuesOf(captionClip(d, scene)).map((c) => c.text).join(" ")).toBe(said(d, scene));
+      }
+      // A local engine charges nothing, and each take was checked against its words.
+      expect(run.budget.narrationCharacters).toBe(0);
+      expect(steps(report, "check-narration").map((s) => s.outcome)).toEqual(scenes.map(() => "ran"));
+      expect(report.findings.filter((f) => f.severity === "material")).toEqual([]);
+      expect(d.stage).toBe("review");
+
+      // Unchanged, the next pass asks the server for nothing, records nothing again and commits nothing.
+      const again = await pass({ brand: { engine: "local", voiceId: "af_heart" }, narration: local });
+      expect(inputs).toHaveLength(scenes.length);
+      expect(steps(again.report, "narrate").map((s) => s.outcome)).toEqual(scenes.map(() => "reused"));
+      expect(again.report.committedChangeSets).toBe(0);
+      const records = (await ledger().listSteps()).filter((r) => r.kind === "narrate");
+      expect(records.map((r) => r.unit).sort()).toEqual(scenes.map((s) => s.id).sort());
+      expect(records.every((r) => r.status === "succeeded" && r.model === `local:${DEFAULT_NARRATION_MODELS.local}`)).toBe(true);
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
+  it("never stops a local take at the narration cap, which bounds only what an engine may charge, and still stops ElevenLabs at it (#349)", { timeout: 60_000 }, async () => {
+    await ws.create();
+    // Charges nothing, as the local engine does.
+    engine = new (class extends StandInNarrationEngine {
+      override async narrate(request: NarrationRequest): Promise<NarrationTake> {
+        const take = await super.narrate(request);
+        return { ...take, provenance: { ...take.provenance, characters: 0 } };
+      }
+    })({ plan: "creator" });
+    const installation = { elevenlabs: { configured: true }, local: { configured: true } };
+    const local = { cap: 5, brand: { engine: "local" as const, voiceId: "af_heart" }, narration: { installation } };
+    // A cap far below one scene's characters.
+    const first = await pass(local);
+    const scenes = speakingScenes(await doc());
+    expect(first.run.state).toBe("idle");
+    expect(engine.requests).toHaveLength(scenes.length);
+    expect(first.run.budget.narrationCharacters).toBe(0);
+    // The whole cap already charged (by ElevenLabs, say): another local voice is narrated all the same.
+    await ledger().updateRun((r) => ({ ...r!, budget: { ...r!.budget, narrationCharacters: 5 } }));
+    await personChange([{ op: "setVoice", voice: { ...(await doc()).voice!, voiceId: "af_bella" } }]);
+    const again = await pass(local);
+    expect(again.run.state).toBe("idle");
+    expect(engine.requests).toHaveLength(scenes.length * 2);
+    // An ElevenLabs voice is held to the same cap, as before: nothing is sent.
+    await personChange([{ op: "setVoice", voice: { ...(await doc()).voice!, engine: "elevenlabs", voiceId: "voice-1", model: DEFAULT_NARRATION_MODELS.elevenlabs! } }]);
+    const paid = await pass(local);
+    expect(paid.run).toMatchObject({ state: "budget_exhausted", reason: expect.stringMatching(/^narrating scene \d+ takes about \d+ characters, more than the 0 left of the narration budget/) });
+    expect(engine.requests).toHaveLength(scenes.length * 2);
+  });
+
+  it("holds nothing of the cap for a local take and never counts one the server stopped during as possibly charged, since the engine charges nothing (#366)", { timeout: 60_000 }, async () => {
+    await ws.create();
+    // The speech server never answers the first take, and CreatorBrio stops with it out.
+    const held = new (class extends StandInNarrationEngine {
+      override async narrate(request: NarrationRequest): Promise<NarrationTake> {
+        this.requests.push(request);
+        return new Promise<NarrationTake>(() => undefined);
+      }
+    })();
+    engine = held;
+    const local = { brand: { engine: "local" as const, voiceId: "af_heart" }, narration: { installation: { elevenlabs: { configured: true }, local: { configured: true } } } };
+    void pass(local);
+    for (let i = 0; i < 1000 && held.requests.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(held.requests).toHaveLength(1);
+    const out = (await ledger().readRun())!.budget;
+    expect(Object.values(out.narrationReservations ?? {})).toEqual([0]);
+    expect(remainingNarrationCharacters(out)).toBe(100_000);
+    // Restarted, the person presses Resume: the take is narrated again, and nothing says it may have been charged.
+    engine = new StandInNarrationEngine({ plan: "creator" });
+    await ledger().updateRun((r) => ({ ...r!, state: "running" }));
+    const { run, report } = await pass(local);
+    expect(run.state).toBe("idle");
+    expect((await doc()).voice).toMatchObject({ engine: "local" });
+    expect(run.budget.narrationReservations).toBeUndefined();
+    expect(run.budget.narrationUncertainCharacters ?? 0).toBe(0);
+    expect(report.findings.map((f) => f.code)).not.toContain("narration_outcome_unknown");
+    expect(JSON.stringify(report.findings)).not.toMatch(/possibly charged|Try once more/i);
   });
 });
 
