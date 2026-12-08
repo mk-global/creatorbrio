@@ -2,7 +2,11 @@
  * The real render pipeline (#144): what one attempt of a render job does with
  * the request snapshot, in order:
  *
- *   1. read the media records the snapshot can reference from the registry;
+ *   1. admit the snapshot with `admitProduction()`, as the store reads a
+ *      stored document, which migrates one of an older schema to the current
+ *      schema (#374), and read the media records it can reference from the
+ *      registry; a snapshot that cannot be admitted fails permanently as
+ *      `snapshot_invalid` and is never compiled;
  *   2. `compile` the snapshot against them and the export profile; a snapshot
  *      that no longer compiles (a media record gone, a capability this build
  *      does not know) fails permanently as `snapshot_invalid`;
@@ -22,10 +26,12 @@
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import type { Production } from "@/types/production";
 import { DEFAULT_CATALOG } from "../capabilities/catalog";
 import type { CapabilityCatalog } from "../capabilities/types";
 import { hashFile, type MediaRecord, type MediaRegistry } from "../media/registry";
 import { takeWordsOf } from "../narration/transcripts";
+import { admitProduction } from "../production/admit";
 import { compile, COMPILER_VERSION } from "./compile";
 import { executeRender } from "./execute";
 import { RenderFailure, type ExecuteOptions } from "./execute-types";
@@ -54,6 +60,21 @@ async function registeredMedia(registry: MediaRegistry): Promise<Map<string, Med
   return new Map((await registry.list()).map((record) => [record.mediaId, record]));
 }
 
+/**
+ * The snapshot in the current schema: admitted as the store reads a stored
+ * document, so a snapshot of an older schema is migrated by the store's own
+ * migrations, and one that cannot be admitted is never compiled.
+ */
+function currentSnapshot(snapshot: Production): Production {
+  const admitted = admitProduction(snapshot);
+  if (admitted.ok) return admitted.production;
+  const codes = [...new Set(admitted.issues.map((issue) => issue.code))];
+  const message = codes.includes("schema_version_too_new")
+    ? "the production snapshot was written by a newer CreatorBrio"
+    : `the production snapshot is not an admissible production (${codes.join(", ")})`;
+  throw new RenderFailure("permanent", "snapshot_invalid", message);
+}
+
 export function createRenderPipeline(options: PipelineOptions): RenderPipeline {
   const catalog = options.catalog ?? DEFAULT_CATALOG;
   const workers = options.workers ?? OVERLAY_WORKERS;
@@ -61,7 +82,7 @@ export function createRenderPipeline(options: PipelineOptions): RenderPipeline {
   return {
     async run({ request, workDir, signal, onProgress }) {
       const profile = EXPORT_PROFILES[request.profileId];
-      const production = request.production;
+      const production = currentSnapshot(request.production);
       const records = await registeredMedia(options.media);
       const narration = options.storeRoot ? await takeWordsOf(options.storeRoot, production) : undefined;
       const compiled = compile(production, records, { profile, catalog, ...(narration ? { narration } : {}) });
