@@ -176,6 +176,7 @@ describe("slide-count helpers", () => {
   it.each([
     ["Create 9 numbered Instagram PNGs about morning routines", [9]],
     ["Make 9 Instagram slides", [9]],
+    ["Make 7 Instagram slides a beginner can follow", [7]],
     ["Make 3 Instagram-ready slides", [3]],
     ["nine images, one habit each", [9]],
     ["a 7-card carousel", [7]],
@@ -200,9 +201,35 @@ describe("slide-count helpers", () => {
     "ten\nInstagram slides",
     "9 tiles, 9 posts",
     "Use 4 photos from my 3 shoots",
+    "Make a carousel about morning routines, one image per slide",
+    "Use 3 images per slide",
+    "2 images on every slide",
+    "Put 2 images in each slide",
+    "Use 3 images for every slide",
+    "Split 12 tips across slides",
+    "Explain 5 ideas across slides",
+    "Make 2 not slides",
+    "Turn my one hundred page ebook into a carousel",
+    "twenty five pages",
+    "Make twenty five Instagram slides",
+    "two dozen pages",
   ])("finds no count in %j, where the number counts something else or is not a count (#382)", (message) => {
     expect(explicitUnitCounts(message)).toEqual([]);
     expect(explicitSlideCounts(message)).toEqual([]);
+  });
+
+  it("does not read the tail of a number written in words as a count of its own (#382)", () => {
+    // The binding slide reader still takes "five slides" out of "twenty five slides" (known, unchanged).
+    expect(explicitUnitCounts("Make twenty five slides")).toEqual([]);
+    expect(explicitSlideCounts("Make twenty five slides")).toEqual([5]);
+    expect(explicitUnitCounts("one hundred twenty pages")).toEqual([]);
+  });
+
+  it("still reads a count whose noun a later per-slide phrase does not follow (#382)", () => {
+    expect(explicitUnitCounts("9 PNGs about habits")).toEqual([9]);
+    expect(explicitUnitCounts("Create 9 numbered Instagram PNGs about morning routines")).toEqual([9]);
+    expect(explicitUnitCounts("Make 9 PNGs, one idea per slide")).toEqual([9]);
+    expect(explicitUnitCounts("Make 9 PNGs\nEach slide gets one habit")).toEqual([9]);
   });
 
   it("never refuses a new request before planning for a count it does not bind (#382)", () => {
@@ -458,6 +485,14 @@ describe("validatePlan: a length stated in pages (#124)", () => {
     expect(errorsOf(counts(3, "user-explicit"), context({ message: "3 tips per slide on morning routines" })).join()).toMatch(
       /user-explicit needs a new request that states a count/
     );
+  });
+
+  it("refuses a user-explicit count taken from images per slide, and still allows the baseline default (#382)", () => {
+    const message = "Make a carousel about morning routines, one image per slide";
+    expect(errorsOf(counts(1, "user-explicit"), context({ message })).join()).toMatch(
+      /user-explicit needs a new request that states a count/
+    );
+    accepted(counts(BASELINE_DEFAULT_SLIDES, "baseline-default"), context({ message }));
   });
 
   it("still refuses a user-explicit count the message never states", () => {

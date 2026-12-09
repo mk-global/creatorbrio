@@ -154,7 +154,9 @@ The first applicable rule wins, and the plan records which one it used:
    A count in slides always applies.
    A carousel exported as a document has one page per slide, so a length in pages ("10 pages", "a ten-page PDF") can also be planned as `user-explicit` (#124).
    So can a number of images (PNGs, images, pictures, graphics, cards, frames or panels: "9 PNGs", "a 7-card carousel"), since a carousel is posted as one image per slide, and a slide count with describing words ("9 Instagram slides") (#382).
-   Up to three describing words may stand between such a number and its noun ("9 ordered Instagram PNGs"), but never a word that ties the number to something else ("3 tips per slide", "3 of the slides", "3 more slides").
+   Up to three describing words may stand between such a number and its noun ("9 ordered Instagram PNGs").
+   Linking words from a fixed list (such as per, of, more and across) and number words (such as "hundred" or "dozen") never count as describing words, so "3 tips per slide", "3 of the slides", "3 more slides", "12 tips across slides" and "one hundred page ebook" are not counts.
+   A count in images followed by "per slide" or "on each slide" ("one image per slide", "2 images on every slide") is not a count either, because it gives each slide a number of images instead of stating how many slides there are.
    None of these counts is binding, because each can describe a source instead ("my 40-page ebook", "use my 3 images"): the Director decides, and the validator only checks that a `user-explicit` count is one the message states.
    A count is read only from a number on the same line as its noun, never from the end of a ratio, decimal or compound ("4:5", "2.5", "twenty-five").
    Only a slide count over the maximum is refused before planning.

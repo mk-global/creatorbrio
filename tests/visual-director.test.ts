@@ -403,7 +403,7 @@ describe("runDirector", () => {
   });
 
   it("tells the user the form a slide count always takes when a plan is refused for it (#382)", () => {
-    expect(directorFailureMessage("slide_count_mismatch")).toContain('"10 slides"');
+    expect(directorFailureMessage("slide_count_mismatch")).toContain('written as a number of slides such as "10 slides"');
   });
 
   it("accepts a one-word colour change that keeps an earlier edited photo, the plan refused in #168", async () => {

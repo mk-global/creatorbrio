@@ -188,9 +188,9 @@ const SLIDE_COUNT_PATTERN = countPattern("slide");
  */
 const UNIT_NOUNS = ["page", "png", "image", "picture", "graphic", "card", "frame", "panel"];
 /**
- * Words that tie a number to something other than the noun after them ("3
- * tips per slide", "3 of the slides", "3 more slides"), so they never stand
- * between a count and its noun.
+ * Linking words that tie a number to something other than the noun after them
+ * ("3 tips per slide", "3 of the slides", "3 more slides", "12 tips across
+ * slides"), so they never stand between a count and its noun.
  */
 const FUNCTION_WORDS = [
   "a", "an", "the", "of", "per", "each", "every", "on", "in", "into", "onto", "at", "to", "for", "from", "with",
@@ -198,15 +198,28 @@ const FUNCTION_WORDS = [
   "her", "its", "this", "that", "these", "those", "more", "fewer", "less", "extra", "additional", "another",
   "other", "others", "first", "last", "next", "previous", "remaining", "existing", "same", "is", "are", "was",
   "were", "be", "will", "should", "has", "have", "had", "can", "could", "would", "must", "may", "might",
+  "across", "over", "under", "between", "among", "within", "through", "throughout", "after", "before", "during",
+  "using", "via", "not", "no", "all", "some", "any", "both", "few", "many", "several", "only", "just",
 ];
+/** Number words past twenty and the words that scale a number: never a describing word ("one hundred page", "two dozen pages"). */
+const LARGER_NUMBER_WORDS = ["thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred", "thousand", "dozen"];
+const ALL_NUMBER_WORDS = [...NUMBER_WORDS, ...LARGER_NUMBER_WORDS];
 /** Up to three describing words, on the number's line, between a count and its noun ("9 ordered Instagram PNGs"). */
 const describingWords = (min: number) =>
-  `(?:(?!(?:${FUNCTION_WORDS.join("|")})\\b)[a-z][a-z'\u2019-]*${INLINE_SPACE}+){${min},3}`;
+  `(?:(?!(?:${FUNCTION_WORDS.join("|")}|${ALL_NUMBER_WORDS.join("|")})\\b)[a-z][a-z'\u2019-]*${INLINE_SPACE}+){${min},3}`;
+/**
+ * A count that gives a unit to each slide ("one image per slide", "2 images on
+ * every slide") is not a count of the carousel's images. A following "a" or
+ * "an" is not enough to tell: "7 Instagram slides a beginner can follow" is.
+ */
+const PER_SLIDE = `(?!${INLINE_SPACE}+(?:(?:on|in|for|to)${INLINE_SPACE}+)?(?:per|each|every)\\b)`;
+/** Not the tail of a longer number written in words ("twenty five", "one hundred twenty"). */
+const NOT_TAIL_OF_NUMBER = `(?<!(?:${[...LARGER_NUMBER_WORDS, "twenty"].join("|")})${INLINE_SPACE}+)`;
 const unitCountPattern = (nouns: readonly string[], minWords: number) => {
   // A compound ("a ten-page PDF") has no describing words, so it counts only where none are needed.
   const compound = minWords === 0 ? `${INLINE_SPACE}*-${INLINE_SPACE}*|` : "";
   return new RegExp(
-    `(?<![:.,/-])\\b(\\d{1,2}|${NUMBER_WORDS.join("|")})(?:${compound}${INLINE_SPACE}+${describingWords(minWords)})(?:${nouns.join("|")})s?\\b`,
+    `(?<![:.,/-])${NOT_TAIL_OF_NUMBER}\\b(\\d{1,2}|${NUMBER_WORDS.join("|")})(?:${compound}${INLINE_SPACE}+${describingWords(minWords)})(?:${nouns.join("|")})s?\\b${PER_SLIDE}`,
     "gi"
   );
 };
