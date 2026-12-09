@@ -190,7 +190,9 @@ const UNIT_NOUNS = ["page", "png", "image", "picture", "graphic", "card", "frame
 /**
  * Linking words that tie a number to something other than the noun after them
  * ("3 tips per slide", "3 of the slides", "3 more slides", "12 tips across
- * slides"), so they never stand between a count and its noun.
+ * slides"), so they never stand between a count and its noun. Only the whole
+ * word is excluded: the first part of a hyphenated word is not ("9 all-white
+ * PNGs", "9 over-the-top images").
  */
 const FUNCTION_WORDS = [
   "a", "an", "the", "of", "per", "each", "every", "on", "in", "into", "onto", "at", "to", "for", "from", "with",
@@ -204,22 +206,43 @@ const FUNCTION_WORDS = [
 /** Number words past twenty and the words that scale a number: never a describing word ("one hundred page", "two dozen pages"). */
 const LARGER_NUMBER_WORDS = ["thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred", "thousand", "dozen"];
 const ALL_NUMBER_WORDS = [...NUMBER_WORDS, ...LARGER_NUMBER_WORDS];
-/** Up to three describing words, on the number's line, between a count and its noun ("9 ordered Instagram PNGs"). */
-const describingWords = (min: number) =>
-  `(?:(?!(?:${FUNCTION_WORDS.join("|")}|${ALL_NUMBER_WORDS.join("|")})\\b)[a-z][a-z'\u2019-]*${INLINE_SPACE}+){${min},3}`;
 /**
- * A count that gives a unit to each slide ("one image per slide", "2 images on
- * every slide") is not a count of the carousel's images. A following "a" or
- * "an" is not enough to tell: "7 Instagram slides a beginner can follow" is.
+ * Up to three describing words, on the number's line, between a count and its
+ * noun ("9 ordered Instagram PNGs", "9 one-idea Instagram slides"). A linking
+ * or number word is excluded only when it is the whole word, so it must not be
+ * followed by a letter, digit, hyphen or apostrophe: "one-sentence" describes,
+ * "one" does not. "per" is excluded even before a hyphen, because "3 per-slide
+ * images" gives each slide its images, like "3 images per slide".
  */
-const PER_SLIDE = `(?!${INLINE_SPACE}+(?:(?:on|in|for|to)${INLINE_SPACE}+)?(?:per|each|every)\\b)`;
-/** Not the tail of a longer number written in words ("twenty five", "one hundred twenty"). */
+const describingWords = (min: number) =>
+  `(?:(?!per\\b|(?:${FUNCTION_WORDS.join("|")}|${ALL_NUMBER_WORDS.join("|")})(?![\\w'\u2019-]))[a-z][a-z'\u2019-]*${INLINE_SPACE}+){${min},3}`;
+/**
+ * A count that gives a unit to each slide or page ("one image per slide", "2
+ * images on every slide", "3 images for each of the slides") is not a count of
+ * the carousel's images. It is read only where, on the same line, per, each or
+ * every (after an optional on, in, for or to) is followed, through an optional
+ * "of" and "the", by slide, slides, page or pages. Anything else after them
+ * leaves the count alone: "9 PNGs each showing one habit", "9 PNGs every
+ * morning", "7 Instagram slides a beginner can follow".
+ */
+const PER_SLIDE =
+  `(?!${INLINE_SPACE}+(?:(?:on|in|for|to)${INLINE_SPACE}+)?(?:per|each|every)` +
+  `(?:${INLINE_SPACE}+(?:of${INLINE_SPACE}+)?(?:the${INLINE_SPACE}+)?|${INLINE_SPACE}*-${INLINE_SPACE}*)(?:slide|page)s?\\b)`;
+/**
+ * Not the tail of a longer number written in words ("twenty five", "one
+ * hundred twenty"). Its run of spaces is unbounded, so it must only be tried
+ * where a number can start (NUMBER_START): tried at every position of a long
+ * run of spaces it would read the run again from each one, a cost that grows
+ * with the square of the run.
+ */
 const NOT_TAIL_OF_NUMBER = `(?<!(?:${[...LARGER_NUMBER_WORDS, "twenty"].join("|")})${INLINE_SPACE}+)`;
+/** A number, as digits or as a word, starts with a digit or a letter. */
+const NUMBER_START = "(?=[\\da-z])";
 const unitCountPattern = (nouns: readonly string[], minWords: number) => {
   // A compound ("a ten-page PDF") has no describing words, so it counts only where none are needed.
   const compound = minWords === 0 ? `${INLINE_SPACE}*-${INLINE_SPACE}*|` : "";
   return new RegExp(
-    `(?<![:.,/-])${NOT_TAIL_OF_NUMBER}\\b(\\d{1,2}|${NUMBER_WORDS.join("|")})(?:${compound}${INLINE_SPACE}+${describingWords(minWords)})(?:${nouns.join("|")})s?\\b${PER_SLIDE}`,
+    `(?<![:.,/-])${NUMBER_START}${NOT_TAIL_OF_NUMBER}\\b(\\d{1,2}|${NUMBER_WORDS.join("|")})(?:${compound}${INLINE_SPACE}+${describingWords(minWords)})(?:${nouns.join("|")})s?\\b${PER_SLIDE}`,
     "gi"
   );
 };

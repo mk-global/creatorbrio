@@ -183,6 +183,25 @@ describe("slide-count helpers", () => {
     ["6 square graphics", [6]],
     ["Use 3 images", [3]],
     ["Ten portrait pictures; 4 panels", [4, 10]],
+    // A following per, each or every that is not followed by slide or page gives the unit nothing (#382).
+    ["Create 9 PNGs each showing one habit", [9]],
+    ["Make 9 Instagram slides each covering one habit", [9]],
+    ["Make 6 graphics each highlighting a feature", [6]],
+    ["Create 9 PNGs each 1080x1350", [9]],
+    ["Design 9 square images per the brand guide", [9]],
+    ["Make 9 PNGs every morning", [9]],
+    ["Make 10 pages each with one quote", [10]],
+    ["Write 8 pages every one a tip", [8]],
+    // A hyphenated describing word is not a number or linking word because it starts with one (#382).
+    ["Make 10 one-sentence slides", [10]],
+    ["Make 7 one-idea Instagram slides", [7]],
+    ["Make 12 two-column pages", [12]],
+    ["Create 9 two-tone images", [9]],
+    ["Make 9 three-step slides", [9]],
+    ["Make 9 all-white PNGs", [9]],
+    ["Make 9 over-the-top images", [9]],
+    ["Make 3 can't-miss slides", [3]],
+    ["Make 9 ALL-WHITE PNGs", [9]],
   ])("finds a count in images or described slides in %j, never binding (#382)", (message, counts) => {
     expect(explicitUnitCounts(message)).toEqual(counts);
     expect(explicitSlideCounts(message)).toEqual([]);
@@ -206,6 +225,11 @@ describe("slide-count helpers", () => {
     "2 images on every slide",
     "Put 2 images in each slide",
     "Use 3 images for every slide",
+    "3 images for each of the slides",
+    "one image per page",
+    "Use 3 images per-slide",
+    "Use 3 per-slide images",
+    "Use 3 images in each slide's background",
     "Split 12 tips across slides",
     "Explain 5 ideas across slides",
     "Make 2 not slides",
@@ -230,6 +254,26 @@ describe("slide-count helpers", () => {
     expect(explicitUnitCounts("Create 9 numbered Instagram PNGs about morning routines")).toEqual([9]);
     expect(explicitUnitCounts("Make 9 PNGs, one idea per slide")).toEqual([9]);
     expect(explicitUnitCounts("Make 9 PNGs\nEach slide gets one habit")).toEqual([9]);
+  });
+
+  it("reads each count in linear time, however long a run of spaces or tabs is (#382)", () => {
+    const inputs: [string, number[]][] = [
+      [" ".repeat(32_000), []],
+      ["a" + " ".repeat(31_999), []],
+      [" ".repeat(31_999) + "9", []],
+      ["\t".repeat(32_000), []],
+      ["Create 9 numbered Instagram PNGs " + " ".repeat(31_900), [9]],
+    ];
+    const started = performance.now();
+    for (const [message, counts] of inputs) expect(explicitUnitCounts(message)).toEqual(counts);
+    // Generous on purpose: a loaded CI machine is slower, but the quadratic reader took seconds per input.
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  it("keeps a number written in words whole however far apart its words are (#382)", () => {
+    expect(explicitUnitCounts("twenty     five pages")).toEqual([]);
+    expect(explicitUnitCounts("twenty" + " ".repeat(5000) + "five Instagram slides")).toEqual([]);
+    expect(explicitUnitCounts("one hundred" + " ".repeat(50) + "twenty pages")).toEqual([]);
   });
 
   it("never refuses a new request before planning for a count it does not bind (#382)", () => {
@@ -478,6 +522,12 @@ describe("validatePlan: a length stated in pages (#124)", () => {
   ])("accepts nine user-explicit slides for %j, and still allows the baseline default (#382)", (message) => {
     accepted(counts(9, "user-explicit"), context({ message }));
     accepted(counts(BASELINE_DEFAULT_SLIDES, "baseline-default"), context({ message }));
+    expect(errorsOf(counts(8, "user-explicit"), context({ message })).join()).toMatch(/must equal the count the message states/);
+  });
+
+  it("accepts ten user-explicit slides for pages that each have their own content, as #124 did (#382)", () => {
+    const message = "Make 10 pages each with one quote";
+    accepted(counts(10, "user-explicit"), context({ message }));
     expect(errorsOf(counts(8, "user-explicit"), context({ message })).join()).toMatch(/must equal the count the message states/);
   });
 
