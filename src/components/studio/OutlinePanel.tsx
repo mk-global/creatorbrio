@@ -42,7 +42,7 @@
  * from before the line changed, in the neutral tone, and that the next pass
  * reviews the line as it is (and leaves out a line the person rewrote).
  */
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { AlertTriangle, MessageSquare } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -126,6 +126,15 @@ function Field({ label, value, max, disabled, describedBy, held, onCommit }: { l
     setDraft(value);
   }
   const pending = useRef(false);
+  // The field wraps and grows to its words, so a long line reads whole (#368); where the browser cannot size it to
+  // its content (no `field-sizing`), it is sized here as its words change.
+  const box = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || CSS.supports("field-sizing", "content")) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
+  }, [draft]);
   const commit = () => {
     // A field left as it was sends nothing, even when the stored text has spacing the field would tidy.
     if (pending.current || draft === value) return;
@@ -139,11 +148,13 @@ function Field({ label, value, max, disabled, describedBy, held, onCommit }: { l
     });
   };
   return (
-    <input
+    <textarea
+      ref={box}
       aria-label={label}
       aria-describedby={describedBy}
       value={draft}
       maxLength={max}
+      rows={1}
       // Read-only rather than disabled while a command runs, so the field keeps keyboard focus.
       readOnly={disabled}
       onChange={(e) => setDraft(e.target.value)}
@@ -156,7 +167,7 @@ function Field({ label, value, max, disabled, describedBy, held, onCommit }: { l
           setDraft(value);
         }
       }}
-      className={cn("h-8 w-full rounded-md border bg-surface px-2 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring read-only:opacity-60", held ? "border-warning" : "border-border")}
+      className={cn("block min-h-8 w-full resize-none rounded-md border bg-surface px-2 pt-1.5 pb-1 text-xs leading-5 text-foreground field-sizing-content focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring read-only:opacity-60", held ? "border-warning" : "border-border")}
     />
   );
 }

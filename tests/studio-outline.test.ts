@@ -157,6 +157,22 @@ describe("rewriting a line in the Outline", () => {
   });
 });
 
+describe("a long line in the Outline (#368)", () => {
+  it("is shown whole: its field wraps and grows with its words, holding the stored text as it is", () => {
+    const long = "But the hours before bed set the stage, and light is the loudest signal of all, so dim the lamps after dinner, put the phone in another room, and let the evening wind down slowly enough that your body notices night is coming long before you climb into bed tonight.";
+    const production = narrated();
+    production.script!.sections[0].lines[1] = { ...production.script!.sections[0].lines[1], text: long };
+    workspace.production = production;
+    const markup = renderToStaticMarkup(createElement(OutlinePanel, {}));
+    const [, tag, attributes, text] = /<(input|textarea) aria-label="Scene 1 line 2"([^>]*)>([^<]*)/.exec(markup)!;
+    // A text field, unlike a one-line input, wraps its words; it is sized to its content, so none is hidden.
+    expect(tag).toBe("textarea");
+    expect(attributes).toContain("field-sizing-content");
+    expect(attributes).toMatch(/rows="1"/);
+    expect(text).toBe(long);
+  });
+});
+
 describe("the note about rewriting a line", () => {
   const html = () => renderToStaticMarkup(createElement(OutlinePanel, {}));
 
@@ -166,7 +182,7 @@ describe("the note about rewriting a line", () => {
     expect(markup).toContain("A line you rewrite here is your own words");
     expect(markup).toContain("never held from narration or revised when a claim changes");
     // Only the line that cites a claim is described by it.
-    const described = [...markup.matchAll(/<input aria-label="([^"]*)"[^>]*aria-describedby="outline-lines-note"/g)].map((m) => m[1]);
+    const described = [...markup.matchAll(/<textarea aria-label="([^"]*)"[^>]*aria-describedby="outline-lines-note"/g)].map((m) => m[1]);
     expect(described).toEqual(["Scene 1 line 1"]);
   });
 
@@ -198,7 +214,7 @@ describe("a line held from narration, in the Outline", () => {
     expect([...markup.matchAll(/id="(outline-held-[^"]*)"/g)].map((m) => m[1])).toEqual(["outline-held-scene-1:line-1"]);
     expect(markup).toContain("Held from narration.");
     expect(markup).toContain("Rewrite it here to release it");
-    const described = [...markup.matchAll(/<input aria-label="([^"]*)"[^>]*aria-describedby="([^"]*)"/g)].map((m) => [m[1], m[2]]);
+    const described = [...markup.matchAll(/<textarea aria-label="([^"]*)"[^>]*aria-describedby="([^"]*)"/g)].map((m) => [m[1], m[2]]);
     expect(described).toEqual([["Scene 1 line 1", "outline-lines-note outline-held-scene-1:line-1"]]);
   });
 
@@ -208,7 +224,7 @@ describe("a line held from narration, in the Outline", () => {
     workspace.production = two;
     const markup = html(["line-1", "line-2"]);
     expect([...markup.matchAll(/id="(outline-held-[^"]*)"/g)].map((m) => m[1])).toEqual(["outline-held-scene-1:line-1", "outline-held-scene-1:line-2"]);
-    expect([...markup.matchAll(/<input[^>]*aria-describedby="([^"]*)"/g)].map((m) => m[1])).toEqual(["outline-lines-note outline-held-scene-1:line-1", "outline-lines-note outline-held-scene-1:line-2"]);
+    expect([...markup.matchAll(/<textarea[^>]*aria-describedby="([^"]*)"/g)].map((m) => m[1])).toEqual(["outline-lines-note outline-held-scene-1:line-1", "outline-lines-note outline-held-scene-1:line-2"]);
     // Each line's own release is described by that line's mark.
     expect([...markup.matchAll(/<button[^>]*aria-describedby="([^"]*)"[^>]*>Make this line mine/g)].map((m) => m[1])).toEqual(["outline-held-scene-1:line-1", "outline-held-scene-1:line-2"]);
   });
@@ -223,7 +239,7 @@ describe("a line held from narration, in the Outline", () => {
     const note = /<p id="outline-held-scene-1:line-1" class="([^"]*)"/.exec(markup)![1];
     expect(note).toContain("text-foreground border-warning/40 bg-warning-surface");
     expect(markup).toMatch(/<svg[^>]*class="[^"]*text-warning"/);
-    const input = /<input aria-label="Scene 1 line 1" class="([^"]*)"/.exec(markup) ?? /<input[^>]*aria-label="Scene 1 line 1"[^>]*class="([^"]*)"/.exec(markup);
+    const input = /<textarea aria-label="Scene 1 line 1" class="([^"]*)"/.exec(markup) ?? /<textarea[^>]*aria-label="Scene 1 line 1"[^>]*class="([^"]*)"/.exec(markup);
     expect(input![1]).toContain("border-warning");
     expect(`${note} ${input![1]}`).not.toMatch(/destructive|#[0-9a-f]{3,6}|rgb/i);
   });
@@ -314,7 +330,7 @@ describe("an editorial finding about a line, in the Outline (#356)", () => {
   /** The words of a line's editorial mark, as a reader gets them. */
   const words = (markup: string, lineId: string) =>
     /<div id="outline-editorial-([^"]*)"[^>]*>([\s\S]*?)<\/div>/.exec(markup.slice(markup.indexOf(`id="outline-editorial-scene-1:${lineId}"`) - 5))![2].replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&#x27;/g, "'");
-  const described = (markup: string) => Object.fromEntries([...markup.matchAll(/<input aria-label="([^"]*)"[^>]*aria-describedby="([^"]*)"/g)].map((m) => [m[1], m[2]]));
+  const described = (markup: string) => Object.fromEntries([...markup.matchAll(/<textarea aria-label="([^"]*)"[^>]*aria-describedby="([^"]*)"/g)].map((m) => [m[1], m[2]]));
 
   it("shows each finding's whole message beside the line it names, which the field is described by", () => {
     const markup = html({ "line-2": [OPEN] });
@@ -380,7 +396,7 @@ describe("a line shown in several scenes, in the Outline (#356)", () => {
     const ids = [...markup.matchAll(/ id="([^"]*)"/g)].map((m) => m[1]);
     expect(ids.length).toBeGreaterThan(0);
     expect(new Set(ids).size, ids.join(" ")).toBe(ids.length);
-    const described = Object.fromEntries([...markup.matchAll(/<input aria-label="([^"]*)"[^>]*aria-describedby="([^"]*)"/g)].map((m) => [m[1], m[2].split(" ")]));
+    const described = Object.fromEntries([...markup.matchAll(/<textarea aria-label="([^"]*)"[^>]*aria-describedby="([^"]*)"/g)].map((m) => [m[1], m[2].split(" ")]));
     expect(described["Scene 1 line 1"]).toEqual(["outline-lines-note", "outline-held-scene-1:line-1", "outline-editorial-scene-1:line-1"]);
     expect(described["Scene 2 line 1"]).toEqual(["outline-lines-note", "outline-held-scene-2:line-1", "outline-editorial-scene-2:line-1"]);
     // Each mark follows its own scene's field.
@@ -429,7 +445,7 @@ describe("the automatic production panel's Outline (#356)", () => {
   it("passes the latest pass's editorial findings to its Outline, which marks the line they name and describes its field by the mark", () => {
     const markup = panel(runOf("idle", [OPEN]));
     expect(mark(markup, "line-2")).toContain(`Editorial finding, open. ${OPEN.message} It holds the video from review`);
-    expect(markup).toMatch(/<input aria-label="Scene 1 line 2"[^>]*aria-describedby="outline-editorial-scene-1:line-2"/);
+    expect(markup).toMatch(/<textarea aria-label="Scene 1 line 2"[^>]*aria-describedby="outline-editorial-scene-1:line-2"/);
     expect(mark(markup, "line-1")).toBeNull();
     expect(mark(panel(runOf("idle", [])), "line-2")).toBeNull();
   });
@@ -464,7 +480,7 @@ describe("held lines in a production with no automatic run (#357)", () => {
     expect(said).toContain("1 line");
     expect(said).toContain("Only automatic production assesses claims, and this production has no automatic run: rewrite a held line in your own words, or make it yours as it is, to release it.");
     // The Outline itself, with the held line's mark describing its field; its lines are spoken lines, named by scene and place.
-    expect(markup).toMatch(/<input aria-label="Scene 2 line 1"[^>]*aria-describedby="outline-lines-note outline-held-scene-2:line-2"/);
+    expect(markup).toMatch(/<textarea aria-label="Scene 2 line 1"[^>]*aria-describedby="outline-lines-note outline-held-scene-2:line-2"/);
     expect(said).toContain("Held from narration.");
     expect(said).toContain("A line you rewrite here is your own words");
     // The toggle names what it opens, which holds the explanation, and the status is in words and in the Warning tone's tokens (a held line
@@ -511,7 +527,7 @@ describe("held lines in a production with no automatic run (#357)", () => {
     doc.storyboard!.scenes[0].scriptLineIds = ["line-1", "line-2"];
     workspace.heldLineIds = heldLineIds(doc);
     const markup = renderToStaticMarkup(createElement(AutopilotPanel));
-    const input = (label: string) => new RegExp(`<input aria-label="${label}"[^>]*>`).exec(markup)![0];
+    const input = (label: string) => new RegExp(`<textarea aria-label="${label}"[^>]*>`).exec(markup)![0];
     expect(markup).not.toContain("Make this line mine");
     expect(input("Scene 2 line 1")).toContain('aria-describedby="outline-lines-note outline-locked-scene-2 outline-held-scene-2:line-2"');
     expect(input("Scene 1 line 2")).toContain('aria-describedby="outline-lines-note outline-locked-scene-1:line-2 outline-held-scene-1:line-2"');

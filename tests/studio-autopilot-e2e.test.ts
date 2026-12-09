@@ -83,7 +83,7 @@ async function until<T>(what: string, check: () => Promise<T | null | undefined 
 }
 
 type Step = { kind: string; unit: string; outcome: string };
-type Run = { state: string; active: boolean; passes: number; budget: { spentUsd: number }; report: { steps: Step[]; findings: { code: string; severity: string; message: string }[] } | null };
+type Run = { state: string; active: boolean; passes: number; budget: { spentUsd: number }; report: { pass: number; steps: Step[]; findings: { code: string; severity: string; message: string }[] } | null };
 
 describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (skipped: ${MISSING})` : ""}`, () => {
   let app: BuiltApp;
@@ -174,12 +174,34 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     expect(await page.$('::-p-aria([name="Automatic production"][role="region"])')).not.toBeNull();
     // The panel says so, and the Outline lists the scenes.
     await page.waitForFunction(() => document.body.innerText.includes("Up to date") && document.body.innerText.includes("Ready for your review"), { timeout: 30_000 });
+    // Every state the page draws from here on, as the pass's headline and the editor's revision (#368).
+    await page.evaluate(() => {
+      const drawn: [string, string][] = [];
+      (window as unknown as { drawn: typeof drawn }).drawn = drawn;
+      const read = () => {
+        const headline = [...document.querySelectorAll('section[aria-label="Automatic production"] h3')].map((h) => h.textContent ?? "").find((t) => t.startsWith("Pass ")) ?? "";
+        const revision = [...document.querySelectorAll("span")].map((el) => el.textContent ?? "").find((t) => /^Revision \d+$/.test(t)) ?? "";
+        drawn.push([headline, revision]);
+      };
+      new MutationObserver(read).observe(document.body, { subtree: true, childList: true, characterData: true });
+    });
     const title = await byName("Scene 2 title");
     await title.click({ clickCount: 3 });
     await title.type("Sunlight first");
     await page.keyboard.press("Enter");
 
     const second = await settled(first.passes);
+    // The pass's report is drawn together with the production it committed, never over the revision before it, so a line
+    // the pass rewrote is never marked as changed since its review while the editor reloads (#368).
+    const committed = `Revision ${(await production()).revision}`;
+    const heading = `Pass ${second.report!.pass}:`;
+    await page.waitForFunction((h, r) => [...document.querySelectorAll("h3")].some((el) => el.textContent?.startsWith(h)) && document.body.innerText.includes(r), { timeout: 30_000 }, heading, committed);
+    const drawn = await page.evaluate(() => (window as unknown as { drawn: [string, string][] }).drawn);
+    const withReport = drawn.filter(([headline]) => headline.startsWith(heading));
+    expect(withReport.length).toBeGreaterThan(0);
+    expect([...new Set(withReport.map(([, revision]) => revision))]).toEqual([committed]);
+    // Nor is the production the pass committed drawn under the report before it.
+    expect([...new Set(drawn.filter(([, revision]) => revision === committed).map(([headline]) => headline.startsWith(heading)))]).toEqual([true]);
     // Exactly that scene's realization and check, and the video's render and check: nothing else ran.
     const ran = second.report!.steps.filter((s) => s.outcome === "ran").map((s) => `${s.kind}:${s.unit}`);
     expect(ran.sort()).toEqual(["check-render:" + id, "check-scene:scene-2", "realize:scene-2", "render:" + id].sort());
@@ -433,6 +455,72 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     expect(after.heldLineIds).toEqual(held);
   });
 
+  it("reads cleanly at the Studio's 768 px minimum: the whole timecode, the revision on one line, the title and a long Outline line readable (#368)", { timeout: 120_000 }, async () => {
+    expect(id).not.toBe("");
+    type Doc = { revision: number; production: { name: string; script: { sections: { lines: { id: string; text: string }[] }[] }; storyboard: { scenes: { scriptLineIds: string[] }[] } } };
+    const production = () => api<Doc>(`/api/video/productions/${id}`);
+    const change = async (summary: string, ops: unknown[]) => api(`/api/video/productions/${id}/changes`, { baseRevision: (await production()).revision, summary, ops });
+    // The run is stopped, so these edits start no pass.
+    expect((await run()).state).toBe("stopped");
+    const name = "Why morning light helps you sleep better: a thirty second reel for the evening routine series";
+    const long =
+      "But the hours before bed set the stage, and light is the loudest signal of all, so dim the lamps after dinner, put the phone in another room, and let the evening wind down slowly enough that your body notices night is coming long before you climb into bed tonight.";
+    const lineId = (await production()).production.storyboard.scenes[2].scriptLineIds[0];
+    await change("Name", [{ op: "renameProduction", name }]);
+    await change("Long line", [{ op: "editScriptLine", lineId, text: long }]);
+    const revision = (await production()).revision;
+
+    await page.setViewport({ width: 768, height: 900 });
+    try {
+      await page.goto(`${app.url}/studio?production=${id}`, { waitUntil: "networkidle0" });
+      await page.waitForFunction(() => document.body.innerText.includes("Stopped"), { timeout: 30_000 });
+      const field = await byName("Scene 3 line 1");
+      expect(await field.evaluate((el) => (el as HTMLTextAreaElement).value)).toBe(long);
+      const seen = await page.evaluate(() => {
+        const box = (el: Element) => el.getBoundingClientRect();
+        const meets = (a: DOMRect, b: DOMRect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+        const toolbar = document.querySelector('[role="toolbar"][aria-label="Playback"]')!;
+        const timecode = toolbar.querySelector('[aria-label="Timecode"]')!;
+        const t = box(timecode);
+        const bar = box(toolbar);
+        const h1 = document.querySelector("h1")!;
+        const revision = [...document.querySelectorAll("span")].find((el) => /^Revision \d+$/.test(el.textContent ?? ""))!;
+        // How many lines of text the element takes, by its height (a range would count the screen reader's hidden words too).
+        const lineBoxes = (el: Element) => Math.round(box(el).height / parseFloat(getComputedStyle(el).lineHeight));
+        const line = document.querySelector('[aria-label="Scene 3 line 1"]')!;
+        return {
+          timecodeWhole: timecode.scrollWidth <= timecode.clientWidth && t.left >= bar.left && t.right <= bar.right,
+          timecodeLines: lineBoxes(timecode),
+          buttonsOverTimecode: [...toolbar.querySelectorAll("button")].filter((b) => meets(box(b), t)).length,
+          buttonsWhole: [...toolbar.querySelectorAll("button")].every((b) => box(b).width >= 28),
+          toolbarFits: toolbar.scrollWidth <= toolbar.clientWidth,
+          revisionLines: lineBoxes(revision),
+          title: h1.getAttribute("title"),
+          titleReadable: box(h1).width >= 120 && (h1.scrollWidth <= h1.clientWidth || getComputedStyle(h1).textOverflow === "ellipsis"),
+          lineWhole: line.scrollWidth <= line.clientWidth && line.scrollHeight <= line.clientHeight + 1,
+          pageFits: document.scrollingElement!.scrollWidth <= innerWidth,
+        };
+      });
+      expect(seen).toEqual({ timecodeWhole: true, timecodeLines: 1, buttonsOverTimecode: 0, buttonsWhole: true, toolbarFits: true, revisionLines: 1, title: name, titleReadable: true, lineWhole: true, pageFits: true });
+      const keep = process.env.STUDIO_E2E_ARTIFACTS;
+      if (keep) await page.screenshot({ path: path.join(keep, "studio-768.png") as `${string}.png` });
+      // Reading the line whole sends nothing: focused and left as it was, the field changes nothing.
+      await field.focus();
+      await page.keyboard.press("Tab");
+      await sleep(1_000);
+      expect((await production()).revision).toBe(revision);
+    } finally {
+      await page.setViewport({ width: 1440, height: 900 });
+    }
+    // At 1440 the transport is one row, as before: 16 px from the last button to the timecode, all of it 44 px high.
+    const wide = await page.$eval('[role="toolbar"][aria-label="Playback"]', (toolbar) => {
+      const buttons = [...toolbar.querySelectorAll("button")].map((b) => b.getBoundingClientRect());
+      const timecode = toolbar.querySelector('[aria-label="Timecode"]')!.getBoundingClientRect();
+      return { gap: Math.round(timecode.left - buttons.at(-1)!.right), height: Math.round(toolbar.getBoundingClientRect().height), rows: new Set([...buttons, timecode].map((r) => Math.round(r.top + r.height / 2))).size };
+    });
+    expect(wide).toEqual({ gap: 16, height: 44, rows: 1 });
+  });
+
   it("shows no automatic panel on a production made by hand", { timeout: 120_000 }, async () => {
     const handMade = "hand-made-reel";
     await api(`/api/video/productions`, { production: newEditProduction({ id: handMade, name: "Hand made reel", at: new Date().toISOString() }) });
@@ -587,7 +675,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
       const panel = await byName('[name="Held lines"][role="region"]');
       const line = await byName("Scene 2 line 1");
       expect(await page.$$eval("button", (buttons) => buttons.filter((b) => b.textContent === "Make this line mine").length)).toBe(0);
-      expect(await line.evaluate((el) => (el as HTMLInputElement).readOnly)).toBe(true);
+      expect(await line.evaluate((el) => (el as HTMLTextAreaElement).readOnly)).toBe(true);
       expect((await line.evaluate((el) => el.getAttribute("aria-describedby") ?? "")).split(" ")).toEqual(expect.arrayContaining(["outline-locked-scene-2", "outline-held-scene-2:line-2"]));
       const said = await panel.evaluate((el) => (el as HTMLElement).innerText);
       expect(said).toContain("A held line in a locked scene cannot change, so it stays held.");
@@ -595,7 +683,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
       expect(said).toContain("It is in a locked scene, so it cannot be rewritten or made yours, and it stays held.");
       // Its title cannot change either: read-only, described by the same note.
       const title = await byName("Scene 2 title");
-      expect(await title.evaluate((el) => [(el as HTMLInputElement).readOnly, el.getAttribute("aria-describedby")])).toEqual([true, "outline-locked-scene-2"]);
+      expect(await title.evaluate((el) => [(el as HTMLTextAreaElement).readOnly, el.getAttribute("aria-describedby")])).toEqual([true, "outline-locked-scene-2"]);
       // Typing in the line sends nothing, so nothing is refused.
       const before = (await view(pid)).revision;
       await line.click();
@@ -604,7 +692,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
       await sleep(1_000);
       expect((await view(pid)).revision).toBe(before);
       expect(await page.$('[role="alert"]')).toBeNull();
-      expect(await line.evaluate((el) => (el as HTMLInputElement).value)).toBe("Morning light helps you fall asleep sooner.");
+      expect(await line.evaluate((el) => (el as HTMLTextAreaElement).value)).toBe("Morning light helps you fall asleep sooner.");
       // The explanation is in view with the line.
       const explained = await page.evaluate(() => {
         const text = document.querySelector('section[aria-label="Held lines"] [id$="-outline"] p')!.getBoundingClientRect();
