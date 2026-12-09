@@ -295,17 +295,8 @@ The parsers refuse a line citing more than six claims, as the stored shape does.
 
 What automatic production wrote is recorded per line in the step ledger, by its three writers (the script, a revision, and an editorial repair): the line's text and claims, the content basis of the claims it cited, and whether each could be narrated.
 The record is made from what was proposed, before it is committed, and kept on the step's record, so a crash between the commit and the record, or a person's edit made between the commit and the pass's reload, never changes what was written; a recovered record keeps it, and one that lacks it has it rebuilt from its proposal, with the claims as they are at that moment (a claim corrected before the rebuild is not seen as a change).
-A line is the one automatic production wrote when its text and claims are what the newest record of its id holds and that record is one of automatic production's, with the claims that record holds (#372).
+A line is the one automatic production wrote when its text matches any record of it, not only the newest, so an undo or a restore that brings an earlier line back is treated as the generated line, with the claims that record holds.
 Any other line is the person's.
-A line the person made theirs with words and claims automatic production once wrote (**Make this line mine**, or a rewrite back to them) is the person's too (#372).
-Before it looks at the lines, a pass settles each line some record of automatic production holds, asking the journal who made it what it is now (`lineAuthor`, from the same bounded read, once per generation).
-A line that is what the newest record holds is automatic production's unless the journal says a person or an agent made it so, and then it is remembered with a `line-seen` record marked as theirs.
-A line that differs from the newest record of its id but that an older record of automatic production holds came back to earlier words.
-It is remembered as automatic production's again only when the journal says automatic production made it so, as an undo or a restore of its own line does; otherwise, and when the journal no longer reaches back that far, it is remembered as the person's, since leaving automatic production's line alone is the lesser harm.
-Either mark is durable, so a line marked as the person's is never reviewed, repaired or revised, also once the journal has been collected.
-The journal is certain to hold only the newest 64 generations, so an undo or a restore back to automatic production's line is its line only when a pass sees it within them; one a pass first sees later is the person's.
-A pass also records a line that no longer cites anything when it differs from the newest record of its id, so a later change back to automatic production's words differs from the newest record too.
-What no pass saw is not recorded: a line that a person changed and then brought back to exactly what the newest record of automatic production holds while no pass looked (the run stopped or out of budget), with more than 64 generations made before the next pass, is still automatic production's.
 What was last seen of such a line (its text, which claims it links to, and what those claims said) is kept as a `line-seen` record.
 That is how a change under it is reported once, and settled by the person's next edit.
 A lost ledger leaves every line looked at once, as it is, before a change to its claims is reported.

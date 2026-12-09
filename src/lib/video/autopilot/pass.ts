@@ -48,7 +48,7 @@ import { claimBasis, currentVerification, lineNarratable, narratableClaimIds, ne
 import { isCaptionsClip } from "@/lib/video/capabilities/catalog";
 import { sceneCaption, sceneCaptionSource } from "@/lib/video/production/narration";
 import { estimateMs, isLineRevision, isScriptProposal, lineDigest, narratableClaims, NARRATION_WPM, parseScript, proposedLines, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, scriptInput, scriptOps, wordRange } from "./script";
-import { citesOf, isWrittenLine, judgeLine, LINE_WRITERS, lineMemories, lineToAttribute, linksDigest, memoryOutputs, type ClaimBases, type LineMemory } from "./line-memory";
+import { citesOf, isWrittenLine, judgeLine, LINE_WRITERS, lineMemories, linksDigest, memoryOutputs, type ClaimBases, type LineMemory } from "./line-memory";
 import { parseRevision, REVISE_PROMPT_VERSION, REVISE_SCHEMA, REVISE_SYSTEM_PROMPT, reviseInput } from "./revise";
 import { chapterViews, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORIAL_PROMPT_VERSION, EDITORIAL_RUBRIC_VERSION, isChapterRepair, isStoredFindings, keepsOrder, MAX_REPAIR_ROUNDS, parseFindings, parseRepair, REPAIR_SCHEMA, REPAIR_SYSTEM_PROMPT, repairInput, takenOn, type ChapterView, type EditorialFinding } from "./editorial";
 import { contextAround, isStoredVerification, locateQuote, parseVerdict, sameVerification, unsupportedWithoutPassages, verificationOf, VERIFIER_SYSTEM_PROMPT, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, VERIFY_SCHEMA, verifyInput, type LocatedPassage } from "./verification";
@@ -56,8 +56,7 @@ import { fit, hasResearch, isResearchProposal, parseResearch, RESEARCH_PROMPT_VE
 import { LIMITS } from "@/lib/video/production/limits";
 import { CLAIM_VERDICTS, PRODUCTION_STAGES, type Claim, type ClaimVerification, type NarrationDirection, type NarrationEngineName, type Production, type ProductionStage, type Scene, type VoiceSettings } from "@/types/production";
 import type { BrandNarration } from "@/types/brand";
-import type { JournalEntry, LoadedProduction } from "@/lib/video/production/store/store";
-import { lineAuthor, type Authorship } from "@/lib/video/production/authorship";
+import type { LoadedProduction } from "@/lib/video/production/store/store";
 import { captionTexts } from "@/lib/video/production/caption-source";
 
 /** Whether a locked scene shows this script line, which then cannot change (the engine refuses it, #372). */
@@ -187,8 +186,6 @@ export class Pass {
   private readonly spentRetries = new Map<string, string>();
   private readonly startedAt: string;
   private state!: LoadedProduction;
-  /** The journal as of one generation, read at most once for it (#372); `entries` null when it could not be read. */
-  private journalRead: { generation: number; entries: JournalEntry[] | null } | null = null;
 
   constructor(
     private readonly deps: PassDeps,
@@ -1005,60 +1002,7 @@ export class Pass {
       }
       records.push(record);
     }
-    const memories = lineMemories(records);
-    await this.attributeLines(memories);
-    return { memories, lost: this.doc.script?.origin === "generated" && !scripted };
-  }
-
-  /**
-   * Settles, before any line is judged, each line that the newest record of its id does not say whose it is (#372).
-   * The newest record of a line's id is the last state of it automatic production wrote or a pass looked at, so:
-   *
-   * - A line that is what the newest record holds, and that record is automatic production's, is its line, unless the
-   *   journal says a person or an agent made it so again (a rewrite, or Make this line mine, bringing back the text and
-   *   claims automatic production once wrote): remembered as theirs (`mine`).
-   * - A line that differs from the newest record but that an older record of automatic production holds came back to
-   *   earlier words. It is automatic production's again (`auto`) only when the journal says automatic production made it
-   *   so (an undo or a restore that brings back its line); otherwise it is the person's (`mine`), and when the journal no
-   *   longer reaches back that far too: the lesser harm is leaving automatic production's line alone.
-   * - A line no record of automatic production holds, citing nothing, that differs from its newest record, is remembered
-   *   as it is, so a later change back to automatic production's words differs from the newest record too.
-   *
-   * Each note is durable, so the answer outlives the journal, which the store keeps for at least 64 generations. When the
-   * journal cannot be read at all, nothing is noted: a line the newest record does not hold is the person's in this pass.
-   */
-  private async attributeLines(memories: Map<string, LineMemory[]>): Promise<void> {
-    for (const line of this.scriptLines()) {
-      const seen = memories.get(line.id) ?? [];
-      const now = lineDigest(line);
-      const need = lineToAttribute(seen, now);
-      const bases = this.claimBases(line.claimIds);
-      const remember = { cites: citesOf(line.claimIds, bases), bases, noticed: false };
-      if (need === null) {
-        // A line judged later (one citing a claim) is remembered there, with what changed under it.
-        const last = seen.at(-1);
-        if (last && last.line !== now && line.claimIds.length === 0 && seen.some((m) => m.origin === "written")) await this.rememberLine(memories, line.id, now, linksDigest(line.claimIds), remember);
-        continue;
-      }
-      const by = await this.lineAuthorNow(line.id);
-      if (by === null) continue;
-      if (by === "user" || by === "agent" || (need === "older" && by === "unknown")) await this.rememberLine(memories, line.id, now, linksDigest(line.claimIds), { ...remember, mine: true });
-      else if (need === "older" && by === "system") await this.rememberLine(memories, line.id, now, linksDigest(line.claimIds), { ...remember, auto: true });
-    }
-  }
-
-  /**
-   * Who made a line what it is in the generation this pass read, from the journal (#372), or null when the journal cannot
-   * be read for it. Read once for each generation the pass works on, however many times the line memory is built.
-   */
-  private async lineAuthorNow(lineId: string): Promise<Authorship | null> {
-    const generation = this.state.generation;
-    if (this.journalRead?.generation !== generation) {
-      const read = await this.deps.service.journal(this.productionId, generation);
-      this.journalRead = { generation, entries: read.status === "ok" && read.entries[0]?.generation === generation ? read.entries : null };
-    }
-    const entries = this.journalRead.entries;
-    return entries === null ? null : lineAuthor(entries, lineId, lineDigest);
+    return { memories: lineMemories(records), lost: this.doc.script?.origin === "generated" && !scripted };
   }
 
   /**
@@ -1080,13 +1024,11 @@ export class Pass {
   }
 
   /** Remembers a line the pass did not write, as it is now. */
-  private async rememberLine(memories: Map<string, LineMemory[]>, lineId: string, line: string, links: string, remember: { cites: string; bases: ClaimBases | null; noticed: boolean; mine?: boolean; auto?: boolean }): Promise<void> {
-    const mine = remember.mine === true;
-    const auto = remember.auto === true;
-    const fp = fingerprint({ kind: "line-seen", unit: lineId, inputs: { line, cites: remember.cites, noticed: remember.noticed, ...(mine ? { mine } : {}), ...(auto ? { auto } : {}) } });
-    const record = this.record("line-seen", lineId, fp, { outputs: memoryOutputs(lineId, { line, cites: remember.cites, links, bases: remember.bases, ok: null, noticed: remember.noticed, mine, auto }) });
+  private async rememberLine(memories: Map<string, LineMemory[]>, lineId: string, line: string, links: string, remember: { cites: string; bases: ClaimBases | null; noticed: boolean }): Promise<void> {
+    const fp = fingerprint({ kind: "line-seen", unit: lineId, inputs: { line, cites: remember.cites, noticed: remember.noticed } });
+    const record = this.record("line-seen", lineId, fp, { outputs: memoryOutputs(lineId, { line, cites: remember.cites, links, bases: remember.bases, ok: null, noticed: remember.noticed }) });
     await this.deps.ledger.writeStep(record);
-    memories.set(lineId, [...(memories.get(lineId) ?? []), { origin: "seen", line, cites: remember.cites, links, bases: remember.bases, ok: null, noticed: remember.noticed, mine, auto, at: record.at }]);
+    memories.set(lineId, [...(memories.get(lineId) ?? []), { origin: "seen", line, cites: remember.cites, links, bases: remember.bases, ok: null, noticed: remember.noticed, at: record.at }]);
   }
 
   /** The brief as the script reads it. */

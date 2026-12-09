@@ -1,13 +1,13 @@
 /**
- * Who made a caption's stored words, or a script line as it is, read from the
- * production's journal (#372).
+ * Who made a caption's stored words, read from the production's journal
+ * (#372).
  *
  * The document records only who last changed a clip (its stamp), and a
  * caption a person typed may carry automatic production's `system` stamp from
  * a move by the engine before #345, while one automatic production wrote keeps
- * that stamp through a person's trim. Lines carry no stamp at all. The
- * journal holds each state the production went through, so these functions
- * find the change that made the current state, from the consecutive records
+ * that stamp through a person's trim. The journal holds each state the
+ * production went through, so these functions find the change that made the
+ * current state, from the consecutive records
  * `ProductionStore.journal()` reads (newest first):
  *
  * - A `change` record is one change set, applied to the record before it. Its
@@ -157,29 +157,6 @@ export function captionWordsAuthor(entries: readonly JournalEntry[], clipId: str
 export function realizedWords(realized: readonly (readonly string[])[], clip: GraphicsClip): boolean {
   const texts = captionTexts(clip);
   return texts !== null && texts.length > 0 && realized.some((r) => runOf(r, texts));
-}
-
-/**
- * Who made a script line what it is now (`entries[0]`): its text and the
- * claims it links to, as `digest` sees them. A change of only its delivery or
- * timing is not a change of the line.
- */
-export function lineAuthor(entries: readonly JournalEntry[], lineId: string, digest: (line: ScriptLine) => string): Authorship {
-  const of = (doc: Production) => {
-    for (const section of doc.script?.sections ?? []) {
-      const line = section.lines.find((l) => l.id === lineId);
-      if (line) return digest(line);
-    }
-    return null;
-  };
-  const now = entries.length > 0 ? of(entries[0].document) : null;
-  if (now === null) return "unknown";
-  for (let from = 0; ; ) {
-    const i = arrival(entries, from, (doc) => of(doc) === now);
-    if (i === null) return "unknown";
-    if (entries[i].event.kind === "change") return changeActor(entries[i]);
-    from = i + 1;
-  }
 }
 
 /**

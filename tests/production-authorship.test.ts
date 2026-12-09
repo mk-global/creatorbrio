@@ -1,6 +1,6 @@
 /**
- * Who wrote a caption's stored words, and who made a script line what it is,
- * read from the production's journal (#372): through the real store and the
+ * Who wrote a caption's stored words, read from the production's journal
+ * (#372): through the real store and the
  * engine, with records the engine before #345 wrote where only it could have
  * (a pass's move stamping a person's caption `system`). The journal is read
  * only, within its bound, and says `unknown` wherever its records run out.
@@ -11,11 +11,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { lineDigest } from "@/lib/video/autopilot/script";
 import { DEFAULT_CATALOG } from "@/lib/video/capabilities/catalog";
 import { Ledger } from "@/lib/video/autopilot/ledger";
 import { readRealizedCaptions, REALIZED_CAPTIONS_RETAINED } from "@/lib/video/autopilot/realized-captions";
-import { captionWordsAuthor, lineAuthor, offScriptCaptions, realizedWords } from "@/lib/video/production/authorship";
+import { captionWordsAuthor, offScriptCaptions, realizedWords } from "@/lib/video/production/authorship";
 import { heldLineIds } from "@/lib/video/production/claims";
 import { generationFile, ProductionStore, type JournalEntry } from "@/lib/video/production/store";
 import { compile } from "@/lib/video/render/compile";
@@ -259,37 +258,5 @@ describe("the journal as the store reads it", () => {
     const through = await entries({ through: read[1].generation });
     expect(through.map((e) => e.generation)).toEqual(read.slice(1).map((e) => e.generation));
     expect(through[0].document.revision).toBe(read[1].document.revision);
-  });
-});
-
-describe("who made a script line what it is", () => {
-  const AUTO = "Go to bed while the evening is still young.";
-  const line1 = (doc: Production) => doc.script!.sections[0].lines[0];
-  async function automaticLineThenCited(): Promise<void> {
-    expect((await store.create(bare())).status).toBe("applied");
-    await inRun("system", [{ op: "editScriptLine", lineId: "line-1", text: AUTO, claimIds: [] }]);
-    // A person links a claim to it through the API, so it is held.
-    await person([{ op: "editScriptLine", lineId: "line-1", claimIds: ["claim-1"] }]);
-  }
-
-  it("is the person who made it theirs with its words unchanged, though automatic production once wrote the same words citing nothing", async () => {
-    await automaticLineThenCited();
-    await person([{ op: "editScriptLine", lineId: "line-1", text: AUTO, claimIds: [] }]);
-    expect(line1(await current())).toMatchObject({ text: AUTO, claimIds: [] });
-    expect(lineAuthor(await entries(), "line-1", lineDigest)).toBe("user");
-  });
-
-  it("is automatic production when an undo brings back the line it wrote", async () => {
-    await automaticLineThenCited();
-    expect((await store.undo(ID, { changeSetId: `cs-undo-${++n}`, at: T })).status).toBe("applied");
-    expect(line1(await current())).toMatchObject({ text: AUTO, claimIds: [] });
-    expect(lineAuthor(await entries(), "line-1", lineDigest)).toBe("system");
-  });
-
-  it("is not changed by an edit of the line's delivery alone, and is unknown past the journal", async () => {
-    await automaticLineThenCited();
-    await person([{ op: "editScriptLine", lineId: "line-1", estimatedMs: 2_000 }]);
-    expect(lineAuthor(await entries(), "line-1", lineDigest)).toBe("user");
-    expect(lineAuthor(await entries({ maxRecords: 2 }), "line-1", lineDigest)).toBe("unknown");
   });
 });
