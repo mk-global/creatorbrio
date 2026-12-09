@@ -153,7 +153,9 @@ The first applicable rule wins, and the plan records which one it used:
 1. A new request that states a count uses it (`user-explicit`).
    A count in slides always applies.
    A carousel exported as a document has one page per slide, so a length in pages ("10 pages", "a ten-page PDF") can also be planned as `user-explicit` (#124).
-   A page count is never binding, because it can describe a source instead ("my 40-page ebook"): the Director decides, and the validator only checks that a `user-explicit` count is one the message states.
+   So can a number of images (PNGs, images, pictures, graphics, cards, frames or panels: "9 PNGs", "a 7-card carousel"), since a carousel is posted as one image per slide, and a slide count with describing words ("9 Instagram slides") (#382).
+   Up to three describing words may stand between such a number and its noun ("9 ordered Instagram PNGs"), but never a word that ties the number to something else ("3 tips per slide", "3 of the slides", "3 more slides").
+   None of these counts is binding, because each can describe a source instead ("my 40-page ebook", "use my 3 images"): the Director decides, and the validator only checks that a `user-explicit` count is one the message states.
    A count is read only from a number on the same line as its noun, never from the end of a ratio, decimal or compound ("4:5", "2.5", "twenty-five").
    Only a slide count over the maximum is refused before planning.
 2. A revision keeps its current count (`existing`), unless the user asks to add or remove slides (`user-change`).

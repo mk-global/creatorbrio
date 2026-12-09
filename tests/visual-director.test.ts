@@ -391,6 +391,21 @@ describe("runDirector", () => {
     expect(message).not.toContain("Lisbon");
   });
 
+  it("plans a count stated as Instagram PNGs instead of refusing it, the refusal seen in #382", async () => {
+    const nine = coverPlan();
+    nine.execution.slideCount = 9;
+    nine.execution.slideCountBasis = "user-explicit";
+    await play("plan", nine);
+    const result = await runDirector(
+      await request({ message: "Create 9 numbered Instagram PNGs about morning routines, with my photo on the cover" })
+    );
+    expect(result).toMatchObject({ ok: true, plan: { execution: { slideCount: 9, slideCountBasis: "user-explicit" } } });
+  });
+
+  it("tells the user the form a slide count always takes when a plan is refused for it (#382)", () => {
+    expect(directorFailureMessage("slide_count_mismatch")).toContain('"10 slides"');
+  });
+
   it("accepts a one-word colour change that keeps an earlier edited photo, the plan refused in #168", async () => {
     const edited: CarouselAsset = { ...asset(ASSET_ID), origin: "edited", sourceIds: [reference.id] };
     const cover = { id: "s1", html: `<img src="/uploads/${ASSET_ID}.png">`, previousVersions: [], order: 0, notes: "Reel cover, edited portrait low right" };
@@ -651,7 +666,17 @@ describe("buildDirectorInput", () => {
     const input = buildDirectorInput(await request({ message: TEN_PAGE_BRIEF, assets: [], references: [] }), files);
     // On main the Director was told only that the message stated no slide count.
     expect(input).toContain("Slide counts stated in the message: none");
-    expect(input).toMatch(/Page counts stated in the message: 10\b/);
+    expect(input).toMatch(/Other counts stated in the message: 10\b/);
+  });
+
+  it("tells the Director a count stated in images or described slides, with the source caveat (#382)", async () => {
+    const input = buildDirectorInput(
+      await request({ message: "Create 9 numbered Instagram PNGs about morning routines", assets: [], references: [] }),
+      files
+    );
+    expect(input).toContain("Slide counts stated in the message: none");
+    expect(input).toMatch(/Other counts stated in the message: 9 \(/);
+    expect(input).toContain("not when it describes a source");
   });
 
   it("describes a revision by its current slides", async () => {

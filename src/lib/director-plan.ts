@@ -179,7 +179,41 @@ const countPattern = (noun: string) =>
     "gi"
   );
 const SLIDE_COUNT_PATTERN = countPattern("slide");
-const PAGE_COUNT_PATTERN = countPattern("page");
+
+/**
+ * Units a carousel is made of besides slides: a document carousel's pages,
+ * and the images a carousel is posted as (#382). A count in one of these is
+ * never binding, because it can describe a source instead ("my 40-page
+ * ebook", "use my 3 images").
+ */
+const UNIT_NOUNS = ["page", "png", "image", "picture", "graphic", "card", "frame", "panel"];
+/**
+ * Words that tie a number to something other than the noun after them ("3
+ * tips per slide", "3 of the slides", "3 more slides"), so they never stand
+ * between a count and its noun.
+ */
+const FUNCTION_WORDS = [
+  "a", "an", "the", "of", "per", "each", "every", "on", "in", "into", "onto", "at", "to", "for", "from", "with",
+  "without", "about", "by", "as", "and", "or", "but", "nor", "than", "then", "my", "your", "our", "their", "his",
+  "her", "its", "this", "that", "these", "those", "more", "fewer", "less", "extra", "additional", "another",
+  "other", "others", "first", "last", "next", "previous", "remaining", "existing", "same", "is", "are", "was",
+  "were", "be", "will", "should", "has", "have", "had", "can", "could", "would", "must", "may", "might",
+];
+/** Up to three describing words, on the number's line, between a count and its noun ("9 ordered Instagram PNGs"). */
+const describingWords = (min: number) =>
+  `(?:(?!(?:${FUNCTION_WORDS.join("|")})\\b)[a-z][a-z'\u2019-]*${INLINE_SPACE}+){${min},3}`;
+const unitCountPattern = (nouns: readonly string[], minWords: number) => {
+  // A compound ("a ten-page PDF") has no describing words, so it counts only where none are needed.
+  const compound = minWords === 0 ? `${INLINE_SPACE}*-${INLINE_SPACE}*|` : "";
+  return new RegExp(
+    `(?<![:.,/-])\\b(\\d{1,2}|${NUMBER_WORDS.join("|")})(?:${compound}${INLINE_SPACE}+${describingWords(minWords)})(?:${nouns.join("|")})s?\\b`,
+    "gi"
+  );
+};
+/** A count in a unit, directly or with describing words ("10 pages", "a ten-page PDF", "9 Instagram PNGs"). */
+const UNIT_COUNT_PATTERN = unitCountPattern(UNIT_NOUNS, 0);
+/** A count in slides with describing words ("9 Instagram slides"); a plain slide count is binding instead. */
+const DESCRIBED_SLIDE_COUNT_PATTERN = unitCountPattern(["slide"], 1);
 
 /**
  * Every count in a message that a number from 1 to 99, as digits or as an
@@ -203,13 +237,19 @@ export function explicitSlideCounts(message: string): number[] {
 }
 
 /**
- * Every length a message states in pages ("10 pages", "a ten-page PDF").
- * A document carousel's pages are its slides, but a page count can also
- * describe a source ("my 40-page ebook"), so it never binds a plan: it only
- * lets the Director plan that many slides as "user-explicit" (#124).
+ * Every count a message states other than a plain slide count: a length in
+ * pages ("10 pages", "a ten-page PDF", #124), a number of images ("9 PNGs",
+ * "a 7-card carousel") and a slide count with describing words ("9 Instagram
+ * slides"), each with up to three describing words before its noun (#382).
+ * A document carousel's pages and a carousel's images are its slides, but
+ * such a count can also describe a source ("my 40-page ebook", "use my 3
+ * images"), so it never binds a plan: it only lets the Director plan that
+ * many slides as "user-explicit".
  */
-export function explicitPageCounts(message: string): number[] {
-  return countsIn(message, PAGE_COUNT_PATTERN);
+export function explicitUnitCounts(message: string): number[] {
+  return [...new Set([...countsIn(message, UNIT_COUNT_PATTERN), ...countsIn(message, DESCRIBED_SLIDE_COUNT_PATTERN)])].sort(
+    (a, b) => a - b
+  );
 }
 
 /** Whether the message asks for a cover, the only case a single slide is inferred. */
@@ -376,9 +416,9 @@ function validateSlideCount(
   }
   switch (basis) {
     case "user-explicit": {
-      const pages = isNew ? explicitPageCounts(context.message) : [];
-      if (pages.length === 0) e.add("execution.slideCountBasis", "user-explicit needs a new request that states a count");
-      else if (!pages.includes(slideCount)) e.add("execution.slideCount", "must equal the count the message states");
+      const stated = isNew ? explicitUnitCounts(context.message) : [];
+      if (stated.length === 0) e.add("execution.slideCountBasis", "user-explicit needs a new request that states a count");
+      else if (!stated.includes(slideCount)) e.add("execution.slideCount", "must equal the count the message states");
       break;
     }
     case "existing":

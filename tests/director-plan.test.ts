@@ -4,8 +4,9 @@ import { CAPABILITIES, type CapabilityId, type CapabilityStatus } from "@/lib/cr
 import {
   BASELINE_DEFAULT_SLIDES,
   MAX_IMAGE_TASKS,
+  explicitCountOverFormatLimit,
   explicitCountOverLimit,
-  explicitPageCounts,
+  explicitUnitCounts,
   explicitSlideCounts,
   imagePrompt,
   mentionsCover,
@@ -152,7 +153,7 @@ describe("slide-count helpers", () => {
     ["the 2025 pages archive", []],
     ["Make 10 slides", []],
   ])("finds the page counts in %j", (message, counts) => {
-    expect(explicitPageCounts(message)).toEqual(counts);
+    expect(explicitUnitCounts(message)).toEqual(counts);
   });
 
   it.each([
@@ -168,12 +169,50 @@ describe("slide-count helpers", () => {
     ["page 3/10 pages", [], []],
     ["ten\npages, then 6 slides", [], [6]],
   ])("does not read a number from another line, a ratio, a decimal or a compound as a count: %j", (message, pages, slides) => {
-    expect(explicitPageCounts(message)).toEqual(pages);
+    expect(explicitUnitCounts(message)).toEqual(pages);
     expect(explicitSlideCounts(message)).toEqual(slides);
   });
 
+  it.each([
+    ["Create 9 numbered Instagram PNGs about morning routines", [9]],
+    ["Make 9 Instagram slides", [9]],
+    ["Make 3 Instagram-ready slides", [3]],
+    ["nine images, one habit each", [9]],
+    ["a 7-card carousel", [7]],
+    ["6 square graphics", [6]],
+    ["Use 3 images", [3]],
+    ["Ten portrait pictures; 4 panels", [4, 10]],
+  ])("finds a count in images or described slides in %j, never binding (#382)", (message, counts) => {
+    expect(explicitUnitCounts(message)).toEqual(counts);
+    expect(explicitSlideCounts(message)).toEqual([]);
+  });
+
+  it.each([
+    "3 tips per slide",
+    "one idea per slide",
+    "3 of the slides",
+    "Make 3 more slides",
+    "5 tips about Instagram slides",
+    "Six everyday habits that drain energy",
+    "twenty-five Instagram slides",
+    "Make 4:5 Instagram slides",
+    "the 2025 Instagram slides",
+    "ten\nInstagram slides",
+    "9 tiles, 9 posts",
+    "Use 4 photos from my 3 shoots",
+  ])("finds no count in %j, where the number counts something else or is not a count (#382)", (message) => {
+    expect(explicitUnitCounts(message)).toEqual([]);
+    expect(explicitSlideCounts(message)).toEqual([]);
+  });
+
+  it("never refuses a new request before planning for a count it does not bind (#382)", () => {
+    expect(explicitCountOverLimit("Create 25 Instagram slides", 0)).toBeNull();
+    expect(explicitCountOverLimit("Create 25 PNGs", 0)).toBeNull();
+    expect(explicitCountOverFormatLimit("Create 9 Instagram PNGs", 1)).toBeNull();
+  });
+
   it("finds the ten-page brief's length in pages and no slide count", () => {
-    expect(explicitPageCounts(TEN_PAGE_BRIEF)).toEqual([10]);
+    expect(explicitUnitCounts(TEN_PAGE_BRIEF)).toEqual([10]);
     expect(explicitSlideCounts(TEN_PAGE_BRIEF)).toEqual([]);
   });
 
@@ -403,6 +442,22 @@ describe("validatePlan: a length stated in pages (#124)", () => {
     accepted(counts(BASELINE_DEFAULT_SLIDES, "baseline-default"), ebook);
     accepted(counts(1, "single-cover"), context({ message: "Design a cover for my 12-page report" }));
     expect(explicitCountOverLimit("Turn my 40-page ebook into a carousel", 0)).toBeNull();
+  });
+
+  it.each([
+    "Create 9 numbered Instagram PNGs about morning routines",
+    "Make 9 Instagram slides about morning routines",
+    "Nine images about morning routines",
+  ])("accepts nine user-explicit slides for %j, and still allows the baseline default (#382)", (message) => {
+    accepted(counts(9, "user-explicit"), context({ message }));
+    accepted(counts(BASELINE_DEFAULT_SLIDES, "baseline-default"), context({ message }));
+    expect(errorsOf(counts(8, "user-explicit"), context({ message })).join()).toMatch(/must equal the count the message states/);
+  });
+
+  it("still refuses a user-explicit count for a number that counts something else (#382)", () => {
+    expect(errorsOf(counts(3, "user-explicit"), context({ message: "3 tips per slide on morning routines" })).join()).toMatch(
+      /user-explicit needs a new request that states a count/
+    );
   });
 
   it("still refuses a user-explicit count the message never states", () => {
