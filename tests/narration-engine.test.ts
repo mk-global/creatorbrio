@@ -168,6 +168,36 @@ describe("pronunciations and word timings", () => {
     ]);
   });
 
+  it("keeps a take whose closing punctuation alone runs past the audio, as eleven_v4 times it (#389)", () => {
+    // An eleven_v4 take as ElevenLabs returned it: 3.52 s of audio, the last digit ending with it and the full stop 80 ms after.
+    const text = "The Suez Canal opened in 1869.";
+    const starts = [0, 0.027, 0.053, 0.08, 0.16, 0.24, 0.32, 0.4, 0.48, 0.56, 0.64, 0.72, 0.8, 0.96, 1.12, 1.2, 1.253, 1.307, 1.36, 1.413, 1.467, 1.52, 1.6, 1.68, 1.76, 1.84, 2, 2.373, 2.816, 3.52];
+    const ends = [...starts.slice(1), 3.6];
+    const words = wordTimings(spokenText(text, {}), { characters: [...text], startsSeconds: starts, endsSeconds: ends }, 3520);
+    expect(words.map((w) => w.word)).toEqual(["The", "Suez", "Canal", "opened", "in", "1869."]);
+    expect(words.at(-1)).toEqual({ word: "1869.", startMs: 1840, endMs: 3520 });
+    // The end of the take the acceptance run refused after it was charged: 12.4 s of audio.
+    const tail = { characters: [..."Africa."], startsSeconds: [11.44, 11.6, 11.76, 11.92, 12.08, 12.24, 12.4], endsSeconds: [11.6, 11.76, 11.92, 12.08, 12.24, 12.4, 12.48] };
+    expect(wordTimings(spokenText("Africa.", {}), tail, 12400)).toEqual([{ word: "Africa.", startMs: 11440, endMs: 12400 }]);
+  });
+
+  it("still refuses speech past the end of the audio, and says by how much (#389)", () => {
+    const at = (text: string, ends: number[], audioMs: number) => () =>
+      wordTimings(spokenText(text, {}), { characters: [...text], startsSeconds: [0, ...ends.slice(0, -1)], endsSeconds: ends }, audioMs);
+    const refused = (why: string) => expect.objectContaining({ failure: "permanent", code: "alignment_invalid", message: expect.stringContaining(why) });
+    // Audio cut short: the last letter ends 600 ms after it, whatever mark follows.
+    expect(at("cut.", [0.4, 0.8, 1.6, 1.7], 1000)).toThrow(refused("the words run past the end of the audio by 600 ms (the audio is 1000 ms long)"));
+    expect(at("cut.", [0.4, 0.8, 1 + (TIMING_TOLERANCE_MS + 1) / 1000, 1.2], 1000)).toThrow(refused("by 51 ms"));
+    expect(at("cut.", [0.4, 0.8, 1 + TIMING_TOLERANCE_MS / 1000, 1.2], 1000)()).toEqual([{ word: "cut.", startMs: 0, endMs: 1000 }]);
+    // Marks that are read aloud are speech.
+    for (const mark of ["%", "&", "@", "#", "*", "/", "+", "$"]) expect(at(`5${mark}`, [0.9, 1.5], 1000)).toThrow(refused("by 500 ms"));
+    // Marks that are not, alone or together, are never speech.
+    for (const marks of [".", "?", "!", ",", "…", "?!", ".”", ")", "\u2014"]) {
+      const ends = [0.5, 1, ...[...marks].map((_, i) => 1.2 + i / 10)];
+      expect(at(`ok${marks}`, ends, 1000)(), marks).toEqual([{ word: `ok${marks}`, startMs: 0, endMs: 1000 }]);
+    }
+  });
+
   it("applies the same respellings to the neighbouring text sent for continuity", () => {
     expect(spokenContext("Ask Lovell.", { Lovell: "LUV-ul" }, "next")).toBe("Ask LUV-ul.");
     expect(spokenContext("  ", {}, "previous")).toBeNull();

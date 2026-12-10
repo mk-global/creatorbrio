@@ -155,14 +155,20 @@ export const TIMING_TOLERANCE_MS = 50;
 /** A word is spoken, and so has a duration, when it holds a letter or a digit; "-" and "..." may take no time. */
 const SPOKEN_WORD = /[\p{L}\p{N}]/u;
 
+/** Punctuation that makes no sound. The marks read aloud ("5%", "R&D", "and/or") are speech, as letters, digits and symbols are. */
+const SILENT_MARK = /^(?![%&@#*/\\‰])\p{P}$/u;
+
 /**
  * One timing per original word from the engine's per-character timings,
  * which must cover exactly the text sent, and fit the audio that came with
  * them. Timings are the provider's own, never repaired: they are refused when
  * a word starts before the one before it, when a word ends before it starts
- * by more than TIMING_TOLERANCE_MS, or when the last word ends after the
- * audio by more than that. Within the tolerance a word is clamped to start no
- * later than it ends and to end within the audio, which is rounding noise.
+ * by more than TIMING_TOLERANCE_MS, or when speech ends after the audio by
+ * more than that. Within the tolerance a word is clamped to start no later
+ * than it ends and to end within the audio, which is rounding noise. Speech
+ * ends with the last character that makes a sound: eleven_v4 can time a
+ * closing full stop in the 80 ms after the audio has ended (#389), and a mark
+ * nobody hears is no sign that the audio was cut short, so it is only clamped.
  * Timings that carry no time were never timings (an all-zero alignment): they
  * are refused when the words together span no time, or when more than half of
  * the spoken words (those holding a letter or a digit) have no duration, so a
@@ -192,7 +198,10 @@ export function wordTimings(spoken: SpokenText, alignment: CharacterAlignment, a
     if (w.endMs < w.startMs - TIMING_TOLERANCE_MS) throw invalid("a word ends before it starts");
     previousStart = w.startMs;
   }
-  if (Math.max(0, ...raw.map((w) => w.endMs)) > audioDurationMs + TIMING_TOLERANCE_MS) throw invalid("the words run past the end of the audio");
+  let speechEnd = 0;
+  for (const w of spoken.words) for (let i = w.start; i < w.end; i++) if (!SILENT_MARK.test(sent[i])) speechEnd = Math.max(speechEnd, endsSeconds[i]);
+  const overrunMs = Math.round(speechEnd * 1000) - audioDurationMs;
+  if (overrunMs > TIMING_TOLERANCE_MS) throw invalid(`the words run past the end of the audio by ${overrunMs} ms (the audio is ${audioDurationMs} ms long)`);
   const words = raw.map((w) => {
     const startMs = Math.min(w.startMs, audioDurationMs);
     return { word: w.word, startMs, endMs: Math.min(Math.max(w.endMs, startMs), audioDurationMs) };

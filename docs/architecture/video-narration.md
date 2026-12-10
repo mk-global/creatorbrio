@@ -57,7 +57,9 @@ The neighbouring text sent for continuity gets the same respellings, and at most
 Timings are always reported for the script's own words, never for a respelling: each word keeps the span its spoken form occupies in the text sent, and its timing runs from the earliest start to the latest end of the characters in that span.
 Positions count code points, as providers count characters, so emoji and joiners never shift a word.
 The engine's character timings must cover exactly the text sent, or the take is refused, and the provider's own timings are never repaired into others.
-A take is refused as `alignment_invalid` (permanent) when a word starts before the one before it, when a word ends before it starts, or when the last word ends after the audio does, the last two by more than a tolerance of 50 ms.
+A take is refused as `alignment_invalid` (permanent) when a word starts before the one before it, when a word ends before it starts, or when speech ends after the audio does, the last two by more than a tolerance of 50 ms.
+Speech ends with the last character that makes a sound: closing punctuation is left out, because `eleven_v4` can time a full stop in the 80 ms after the audio has ended (measured on two of the three takes read back from ElevenLabs for #274, #389), while marks read aloud, such as the percent sign, count.
+The refusal names the audio's length and how far speech runs past it.
 Within 50 ms a difference is rounding noise: the word is clamped to end no earlier than it starts and no later than the audio ends.
 A take whose timings carry no time is refused the same way, as `alignment_invalid`: when the words together span no time (an all-zero alignment), or when more than half of the spoken words have no duration.
 A spoken word is one holding a letter or a digit, so zero-length punctuation between words is allowed, and a section with no letter or digit in it is not checked.
