@@ -57,6 +57,17 @@ import { LIMITS } from "@/lib/video/production/limits";
 import { CLAIM_VERDICTS, PRODUCTION_STAGES, type Claim, type ClaimVerification, type NarrationDirection, type NarrationEngineName, type Production, type ProductionStage, type Scene, type VoiceSettings } from "@/types/production";
 import type { BrandNarration } from "@/types/brand";
 import type { LoadedProduction } from "@/lib/video/production/store/store";
+import { captionTexts } from "@/lib/video/production/caption-source";
+
+/** Whether a locked scene shows this script line, which then cannot change (the engine refuses it, #372). */
+function lockedScriptLine(doc: Production, lineId: string): boolean {
+  return (doc.storyboard?.scenes ?? []).some((s) => s.status === "locked" && s.scriptLineIds.includes(lineId));
+}
+
+/** How the person settles a change under a line automatic production leaves alone: rewrite it, unless a locked scene shows it. */
+function settleAdvice(doc: Production, lineId: string): string {
+  return lockedScriptLine(doc, lineId) ? "the line stays as it is: a locked scene shows it, which cannot change unless you undo the lock or restore a version from before it" : "rewrite the line in the Outline to settle this";
+}
 
 /** Model attempts allowed per step fingerprint, uncertain ones included. */
 export const MAX_ATTEMPTS = 3;
@@ -1059,7 +1070,7 @@ export class Pass {
         continue;
       }
       if (judged.act === "notice") {
-        this.findings.push({ code: "claim_changed_under_edited_line", severity: "material", lineIds: [line.id], message: `a claim cited by a line you wrote or edited changed: "${excerpt(line.text)}"; check that line, and rewrite it in the Outline to settle this` });
+        this.findings.push({ code: "claim_changed_under_edited_line", severity: "material", lineIds: [line.id], message: `a claim cited by a line you wrote or edited changed: "${excerpt(line.text)}"; ${lockedScriptLine(this.doc, line.id) ? `check that line: ${settleAdvice(this.doc, line.id)}` : "check that line, and rewrite it in the Outline to settle this"}` });
         this.report("revise-line", line.id, "skipped", "this line is yours; it is never rewritten", started);
       }
       if (judged.remember) await this.rememberLine(memories, id, digestNow, links, judged.remember);
@@ -1072,7 +1083,7 @@ export class Pass {
     const { section, index, line } = found;
     // A script the person approved is theirs, as a scene they decided is: none of its lines is rewritten.
     if (this.doc.script?.status === "approved") {
-      this.findings.push({ code: "claim_changed_in_approved_script", severity: "material", lineIds: [line.id], message: `a claim cited by a line of the script you approved changed: "${excerpt(line.text)}"; automatic production leaves an approved script as it is, so rewrite the line in the Outline to settle this` });
+      this.findings.push({ code: "claim_changed_in_approved_script", severity: "material", lineIds: [line.id], message: `a claim cited by a line of the script you approved changed: "${excerpt(line.text)}"; automatic production leaves an approved script as it is, so ${settleAdvice(this.doc, line.id)}` });
       this.report("revise-line", line.id, "skipped", "the script was approved", started);
       return;
     }
@@ -1081,7 +1092,7 @@ export class Pass {
     const scene = holders.find((x) => heldBy(this.doc, x) !== null) ?? null;
     const heldScene = scene ? heldBy(this.doc, scene) : null;
     if (scene && heldScene) {
-      this.findings.push({ code: "claim_changed_in_held_scene", severity: "material", sceneId: scene.id, lineIds: [line.id], message: `a claim cited by a line in a scene ${heldScene} changed: "${excerpt(line.text)}"; automatic production leaves that scene as it is, so rewrite the line in the Outline to settle this` });
+      this.findings.push({ code: "claim_changed_in_held_scene", severity: "material", sceneId: scene.id, lineIds: [line.id], message: `a claim cited by a line in a scene ${heldScene} changed: "${excerpt(line.text)}"; automatic production leaves that scene as it is, so ${settleAdvice(this.doc, line.id)}` });
       this.report("revise-line", line.id, "skipped", `its scene was ${heldScene}`, started);
       return;
     }
@@ -1517,19 +1528,24 @@ export class Pass {
     const held = this.scriptLines().filter((l) => !lineNarratable(this.doc, l.claimIds, ok));
     if (held.length === 0) return;
     const scenes = this.doc.storyboard?.scenes ?? [];
+    // A line a locked scene shows cannot change, nor can that scene's caption: rewriting is not advice for it.
+    const lockedLines = held.filter((l) => lockedScriptLine(this.doc, l.id)).length;
     const own = held.filter((l) => {
       const scene = scenes.find((s) => s.scriptLineIds.includes(l.id));
-      return scene !== undefined && sceneCaptionSource(this.doc, scene, isCaptionsClip) === "own";
+      return scene !== undefined && !lockedScriptLine(this.doc, l.id) && sceneCaptionSource(this.doc, scene, isCaptionsClip) === "own";
     }).length;
     const one = held.length === 1;
     const quoted = held.slice(0, HELD_LINES_NAMED).map((l) => `"${excerpt(l.text)}"`);
     const more = held.length - quoted.length;
     const them = one ? "it" : "them";
+    const free = held.length - lockedLines;
+    const rewrite = free === 0 ? "" : `; rewrite ${free === held.length ? (one ? "it" : "each") : `each of the other ${free}`} in the Outline to release ${free === held.length ? them : free === 1 ? "it" : "them"}`;
+    const locked = lockedLines === 0 ? "" : `; ${lockedLines === held.length ? (one ? "it is" : "they are") : `${lockedLines} ${lockedLines === 1 ? "is" : "are"}`} in a locked scene, which cannot change, so ${lockedLines === 1 ? "that line stays" : "those lines stay"} held unless you undo the lock or restore a version from before it`;
     this.findings.push({
       code: "lines_held_from_narration",
       severity: "material",
       lineIds: held.map((l) => l.id),
-      message: `${held.length} line${one ? " cites" : "s cite"} a claim not assessed as supported, so ${one ? "it is" : "they are"} held from narration and left out of the captions, previews and renders: ${quoted.join(", ")}${more > 0 ? ` and ${more} more` : ""}; rewrite ${one ? "it" : "each"} in the Outline to release ${them}${own > 0 ? `. ${own} ${own === 1 ? "is" : "are"} in a scene whose caption you or an agent wrote or edited: while a line of the scene is held that caption shows only what the scene's other lines say, if any (nothing when the scene has several captions), and once no line of the scene is held (rewritten, or its claim supported again) it shows its own words again, so rewriting ${own === 1 ? "that line" : "those lines"} in the Outline does not change that caption; edit the caption in the Inspector` : ""}`,
+      message: `${held.length} line${one ? " cites" : "s cite"} a claim not assessed as supported, so ${one ? "it is" : "they are"} held from narration and left out of the captions, previews and renders: ${quoted.join(", ")}${more > 0 ? ` and ${more} more` : ""}${locked}${rewrite}${own > 0 ? `. ${own} ${own === 1 ? "is" : "are"} in a scene whose caption you or an agent wrote or edited: while a line of the scene is held that caption shows only what the scene's other lines say, if any (nothing when the scene has several captions), and once no line of the scene is held (rewritten, or its claim supported again) it shows its own words again, so rewriting ${own === 1 ? "that line" : "those lines"} in the Outline does not change that caption; edit the caption in the Inspector` : ""}`,
     });
   }
 
@@ -2173,6 +2189,7 @@ export class Pass {
       }
       const record = await this.deps.ledger.readStep(fp.fingerprint);
       if (realizedAsDesired(this.doc, scene, backgroundId, narration)) {
+        await this.keepRealizedCaptions(scene.id);
         if (record?.status !== "succeeded") await this.deps.ledger.writeStep(this.record("realize", scene.id, fp, { outputs: { realization: scene.realization!.fingerprint } }));
         this.report("realize", scene.id, "reused", record?.status === "succeeded" ? "unchanged" : "already as it would be made; recorded", started);
         continue;
@@ -2191,12 +2208,25 @@ export class Pass {
     await this.commit("Realize scenes", batches);
     for (const p of pending) {
       const scene = this.doc.storyboard!.scenes.find((s) => s.id === p.sceneId);
+      await this.keepRealizedCaptions(p.sceneId);
       await this.deps.ledger.writeStep(this.record("realize", p.sceneId, p.fp, { outputs: { realization: scene?.realization?.fingerprint ?? "" }, changeSetId: p.changeSetId }));
       this.report("realize", p.sceneId, "ran", p.why, p.started);
     }
     await this.layout();
     const all = (this.doc.storyboard?.scenes ?? []).every((s) => s.realization);
     if (all) await this.advanceStage("assembly", (this.doc.storyboard?.scenes ?? []).map((s) => s.realization!.fingerprint));
+  }
+
+  /**
+   * Keeps the words of the captions a scene's realization holds as automatic production's (#372), so the production
+   * view can say who wrote them once the journal no longer reaches their realization. Kept before the realize record,
+   * so a scene recorded as realized has its words kept.
+   */
+  private async keepRealizedCaptions(sceneId: string): Promise<void> {
+    for (const { clip } of ownedClips(this.doc, sceneId)) {
+      const texts = clip.kind === "graphics" && isCaptionsClip(clip) ? captionTexts(clip) : null;
+      if (texts) await this.deps.ledger.keepRealizedCaptions(clip.id, texts);
+    }
   }
 
   private async layout(): Promise<void> {

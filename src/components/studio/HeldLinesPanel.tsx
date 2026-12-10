@@ -9,8 +9,11 @@
  * The panel says so under the header and shows the Outline, the same one the
  * automatic production panel shows, where rewriting a held line, or making it
  * the person's as it is, makes it their own words, which cite no claim, and
- * releases it. Its open region is bounded, so the editor keeps its height. A
- * held line needs attention and nothing failed, so it is in the Warning tone.
+ * releases it. A held line in a locked scene cannot change, so it stays held,
+ * and the panel says that too (#372). Its open region is bounded, so the
+ * editor keeps its height; only the Outline scrolls in it, so the explanation
+ * stays in view when the region scrolls to the first held line (#372). A held
+ * line needs attention and nothing failed, so it is in the Warning tone.
  *
  * It appears once a line some scene shows is held, and stays for as long as
  * the production is open, so the field being edited is never taken away when
@@ -21,7 +24,7 @@ import { AlertTriangle, ChevronDown, ChevronRight, ListChecks } from "lucide-rea
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { OutlinePanel } from "./OutlinePanel";
+import { lockedLineIds, OutlinePanel } from "./OutlinePanel";
 import { useWorkspace } from "./workspace";
 
 export function HeldLinesPanel() {
@@ -31,7 +34,10 @@ export function HeldLinesPanel() {
   const [shown, setShown] = useState(false);
   const [open, setOpen] = useState(true);
   const held = new Set(state.view.heldLineIds);
-  const count = new Set((production.storyboard?.scenes ?? []).flatMap((s) => s.scriptLineIds).filter((lineId) => held.has(lineId))).size;
+  const shownHeld = new Set((production.storyboard?.scenes ?? []).flatMap((s) => s.scriptLineIds).filter((lineId) => held.has(lineId)));
+  const count = shownHeld.size;
+  const locked = lockedLineIds(production);
+  const anyLocked = [...shownHeld].some((lineId) => locked.has(lineId));
   if (!shown && count > 0) setShown(true);
   const region = useRef<HTMLDivElement>(null);
   // Each time it opens, the bounded region scrolls to the first held line and its actions, wherever it is in the outline;
@@ -59,16 +65,19 @@ export function HeldLinesPanel() {
         </span>
       </div>
       {open && (
-        // Bounded, so the editor below keeps its height while the panel is open.
-        <div ref={region} id={`${id}-outline`} className="max-h-56 overflow-y-auto border-t border-border px-4 py-2">
-          <p className="max-w-3xl pb-2 text-xs text-muted-foreground">
+        <div id={`${id}-outline`} className="border-t border-border">
+          <p className="max-w-3xl px-4 pt-2 pb-2 text-xs text-muted-foreground">
             {count > 0
               ? "A held line cites a research claim not assessed as supported, so previews and renders leave it out. Only automatic production assesses claims, and this production has no automatic run: rewrite a held line in your own words, or make it yours as it is, to release it."
               : "Every line of the outline can be shown in previews and renders."}
+            {count > 0 && anyLocked ? " A held line in a locked scene cannot change, so it stays held." : null}
           </p>
-          {/* A readable measure for the fields and marks, as the run panel's Outline column has. */}
-          <div className="max-w-3xl">
-            <OutlinePanel spoken />
+          {/* Bounded, so the editor below keeps its height while the panel is open; the explanation above stays in view. */}
+          <div ref={region} className="max-h-40 overflow-y-auto px-4 pb-2">
+            {/* A readable measure for the fields and marks, as the run panel's Outline column has. */}
+            <div className="max-w-3xl">
+              <OutlinePanel spoken />
+            </div>
           </div>
         </div>
       )}

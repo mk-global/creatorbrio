@@ -13,7 +13,10 @@
  * lines citing it, and the Outline marks them though no pass reported them
  * (#356). A production built through the API with no run shows its held line
  * in the Outline, which releases it, and the Inspector keeps a caption's own
- * words in one step (#357). The model is a Node script standing in for the Claude CLI, so
+ * words in one step (#357). The Inspector offers a caption's words only when
+ * the production's journal says a person wrote them, never for automatic
+ * production's, and a locked scene's held line offers nothing the engine
+ * refuses (#372). The model is a Node script standing in for the Claude CLI, so
  * nothing is spent; the render is real.
  * What the store and the run hold is checked through the API, so a page that
  * merely looks right cannot pass.
@@ -22,16 +25,21 @@
  * `npm run build` first).
  */
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import puppeteer, { type Browser, type ElementHandle, type HTTPRequest, type Page } from "puppeteer";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { DEFAULT_CATALOG } from "@/lib/video/capabilities/catalog";
 import { newEditProduction } from "@/lib/video/production/new-production";
+import { ProductionStore } from "@/lib/video/production/store";
+import { planTrim } from "@/lib/video/studio/edits";
+import type { Clip, Production } from "@/types/production";
 
 import { NARRATED_PAGE, NARRATED_RESEARCH, NO_FINDINGS, SCRIPT, VERDICT } from "./helpers/autopilot-fixtures";
 import { handBuiltProduction, TYPED_CAPTION } from "./helpers/production-fixtures";
+import { commitAsEarlierEngine } from "./helpers/journal-fixtures";
 import { FFMPEG_MISSING } from "./helpers/media-fixtures";
 import { chromiumPath } from "./helpers/native-pdf";
 import { builtAppMissing, startBuiltApp, type BuiltApp } from "./helpers/studio-app";
@@ -306,17 +314,38 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
       expect(posts).toBe(2);
       const edited = await settled(first.passes);
 
-      // A refused edit does not look saved: the field goes back to the stored title.
+      // A refused edit does not look saved: the field goes back to the stored title. The engine refuses this one as
+      // stale, because another change was committed while it was in flight.
+      held.hold = true;
+      held.release = undefined;
+      const stale = await byName("Scene 1 title");
+      await stale.click({ clickCount: 3 });
+      await stale.type("Typed here");
+      await page.keyboard.press("Enter");
+      await until("the held edit", async () => held.release !== undefined);
+      await change("Renamed meanwhile", [{ op: "renameProduction", name: "Sleep better tonight" }]);
+      held.hold = false;
+      held.release!();
+      await until("the refused edit to reset", async () => (await field("Scene 1 title")).value === "Wind down by ten");
+      expect(posts).toBe(3);
+      expect((await production()).production.storyboard.scenes[0].title).toBe("Wind down by ten");
+      const renamed = await settled(edited.passes);
+
+      // A locked scene's title cannot change: its field is read-only and says why, and typing in it sends nothing.
       await change("Final", [{ op: "setSceneStatus", sceneId: "scene-1", status: "final" }]);
       await change("Locked", [{ op: "setSceneStatus", sceneId: "scene-1", status: "locked" }]);
-      await settled(edited.passes);
+      await settled(renamed.passes);
       await page.reload({ waitUntil: "networkidle0" });
       await until("the locked scene's title", async () => (await field("Scene 1 title")).value === "Wind down by ten");
+      expect(await field("Scene 1 title")).toMatchObject({ readOnly: true });
+      const note = await (await byName("Scene 1 title")).evaluate((el) => document.getElementById(el.getAttribute("aria-describedby") ?? "")?.textContent);
+      expect(note).toBe("This scene is locked, so it cannot change.");
       const locked = await byName("Scene 1 title");
       await locked.click({ clickCount: 3 });
       await locked.type("Typed here");
       await page.keyboard.press("Enter");
-      await until("the refused edit to reset", async () => (await field("Scene 1 title")).value === "Wind down by ten");
+      await sleep(500);
+      expect(await field("Scene 1 title")).toMatchObject({ value: "Wind down by ten" });
       expect(posts).toBe(3);
       expect((await production()).production.storyboard.scenes[0]).toMatchObject({ title: "Wind down by ten", status: "locked" });
     } finally {
@@ -331,6 +360,8 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     const production = () => api<Doc>(`/api/video/productions/${id}`);
     const change = async (summary: string, ops: unknown[]) => api(`/api/video/productions/${id}/changes`, { baseRevision: (await production()).revision, summary, ops });
 
+    // From the page as a person opens it: the earlier tests' clicks in the Outline leave its panel scrolled.
+    await page.reload({ waitUntil: "networkidle0" });
     // The real run's case: a scene edited by hand whose title then changes, which automatic production will not overwrite.
     const quiet = await run();
     const params = (await production()).production.timeline.tracks.flatMap((t) => t.clips).find((c) => c.id === "scene-2-title")!.capability!.params;
@@ -518,13 +549,24 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     await page.goto(`${app.url}/studio?production=${hand}`, { waitUntil: "networkidle0" });
     const panel = await byName('[name="Held lines"][role="region"]');
     expect(await panel.evaluate((el) => (el as HTMLElement).innerText)).toContain("this production has no automatic run: rewrite a held line in your own words, or make it yours as it is, to release it");
-    // The panel's bounded region opens on the held line's release, wherever the line is in the outline.
+    // The panel's bounded region opens on the held line's release, wherever the line is in the outline: measured
+    // against the region that scrolls, not the panel around it, which also holds the explanation.
     const inView = await page.evaluate(() => {
-      const box = document.querySelector('section[aria-label="Held lines"] [id$="-outline"]')!.getBoundingClientRect();
-      const mine = [...document.querySelectorAll("button")].find((b) => b.textContent === "Make this line mine")!.getBoundingClientRect();
-      return mine.top >= box.top && mine.bottom <= box.bottom;
+      const outline = document.querySelector('section[aria-label="Held lines"] [id$="-outline"]')!;
+      const region = [...outline.querySelectorAll("div")].find((d) => getComputedStyle(d).overflowY === "auto")!;
+      const box = region.getBoundingClientRect();
+      const mine = [...region.querySelectorAll("button")].find((b) => b.textContent === "Make this line mine")!.getBoundingClientRect();
+      return { bounded: region.scrollHeight > 0 && box.height > 0, shown: mine.top >= box.top && mine.bottom <= box.bottom };
     });
-    expect(inView).toBe(true);
+    expect(inView).toEqual({ bounded: true, shown: true });
+    // Only the Outline scrolled: the explanation stays in view above it (#372).
+    const explained = await page.evaluate(() => {
+      const box = document.querySelector('section[aria-label="Held lines"] [id$="-outline"]')!;
+      const text = box.querySelector("p")!.getBoundingClientRect();
+      const outer = box.getBoundingClientRect();
+      return text.height > 0 && text.top >= outer.top && text.bottom <= outer.bottom && text.top >= 0 && text.bottom <= innerHeight;
+    });
+    expect(explained).toBe(true);
     const line = await byName("Scene 2 line 1");
     expect((await line.evaluate((el) => el.getAttribute("aria-describedby") ?? "")).split(" ")).toContain("outline-held-scene-2:line-2");
 
@@ -553,5 +595,112 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     await (await page.waitForSelector(`[aria-label="Undo Use the caption's words"]:not([disabled])`, { timeout: 30_000 }))!.click();
     await until("the undo", async () => ((await view()).revision > before ? true : null));
     expect(await shown("scene-1-cap")).toBe("Start the evening an hour earlier.");
+  });
+
+  describe("who wrote a caption's words, from the journal, and a locked scene's held line (#372)", () => {
+    type View = { revision: number; heldLineIds: string[]; captionAuthors: { clipId: string; writtenBy: string }[]; production: Production };
+    const view = (pid: string) => api<View>(`/api/video/productions/${pid}`);
+    const change = async (pid: string, ops: unknown[]) => api(`/api/video/productions/${pid}/changes`, { baseRevision: (await view(pid)).revision, summary: "Edit", ops });
+    const storeRoot = () => path.join(app.dataDir, "video");
+    /** Commits in a run of automatic production's own, beside the server, through the store's cross-process commit. */
+    const inServiceRun = async (pid: string, commit: (store: ProductionStore, runId: string) => Promise<unknown>) => {
+      const store = new ProductionStore({ root: storeRoot(), capabilities: DEFAULT_CATALOG });
+      const runId = `svc-${randomUUID()}`;
+      expect((await store.beginRun(pid, { runId })).status).toBe("applied");
+      await commit(store, runId);
+      expect((await store.endRun(pid, { runId, decision: "keep", changeSetId: `keep-${randomUUID()}`, at: new Date().toISOString() })).status).toBe("applied");
+    };
+    /** The hand-built production with no captions yet. */
+    const bare = (pid: string) => {
+      const doc = handBuiltProduction(pid, new Date().toISOString());
+      doc.timeline.tracks[0].clips = [];
+      return doc;
+    };
+    const caption = (text: string) => ({ kind: "graphics", id: "scene-1-cap", start: 0, duration: 90, layer: "front", sceneId: "scene-1", capability: { id: "captions.timed", version: "1.0.0", params: { preset: "sentence", position: "lower", cues: [{ start: 0, end: 90, text }] } } });
+    /** Opens the production and the Inspector on its one captions clip, once the preview has drawn it. */
+    const inspectCaption = async (pid: string) => {
+      await page.goto(`${app.url}/studio?production=${pid}`, { waitUntil: "networkidle0" });
+      await (await page.waitForSelector('[aria-label^="Captions: "]', { timeout: 30_000 }))!.click();
+      await page.waitForSelector('form[aria-label="Captions parameters"]', { timeout: 30_000 });
+      await sleep(2_000);
+    };
+    const offer = () => page.$('::-p-aria([name="These words are not shown"][role="group"])');
+
+    it("offers words a person typed, which a pass of the earlier engine stamped automatic, as theirs", { timeout: 120_000 }, async () => {
+      const pid = "typed-reel";
+      await api(`/api/video/productions`, { production: bare(pid) });
+      await change(pid, [{ op: "insertClip", trackId: "t-captions", clip: caption(TYPED_CAPTION) }]);
+      await inServiceRun(pid, async () => {
+        const changeSetId = `cs-earlier-${randomUUID()}`;
+        await commitAsEarlierEngine(storeRoot(), pid, changeSetId, (doc) => {
+          const clip = doc.timeline.tracks[0].clips[0] as Clip;
+          clip.start += 3;
+          clip.provenance = { by: "system", changeSetId };
+        });
+      });
+      await inspectCaption(pid);
+      const said = await (await byName('[name="These words are not shown"][role="group"]')).evaluate((el) => (el as HTMLElement).innerText);
+      expect(said).toContain(TYPED_CAPTION);
+      expect(said).toContain("You wrote these words.");
+      expect(said).not.toContain("If you typed these words");
+      expect(said).not.toContain("does not say who wrote");
+      expect((await view(pid)).captionAuthors).toEqual([{ clipId: "scene-1-cap", writtenBy: "user" }]);
+    });
+
+    it("never offers words automatic production wrote, though the line it wrote them from was rewritten in a scene the person trimmed", { timeout: 120_000 }, async () => {
+      const pid = "automatic-reel";
+      await api(`/api/video/productions`, { production: bare(pid) });
+      await inServiceRun(pid, async (store, runId) => {
+        const ops = [{ op: "insertClip", trackId: "t-captions", clip: caption("Start the evening an hour earlier.") }];
+        const result = await store.apply(pid, { id: `cs-${randomUUID()}`, baseRevision: (await view(pid)).revision, at: new Date().toISOString(), by: "system", runId, summary: "Realize scene 1", ops });
+        expect(result.status, JSON.stringify(result)).toBe("applied");
+      });
+      // The person trims the caption as the Studio does, which leaves it automatic, and rewrites the line.
+      await change(pid, planTrim((await view(pid)).production, "scene-1-cap", "out", 80)!.ops);
+      await change(pid, [{ op: "editScriptLine", lineId: "line-1", text: "Start the evening two hours earlier." }]);
+      expect((await view(pid)).production.timeline.tracks[0].clips[0].provenance.by).toBe("system");
+      await inspectCaption(pid);
+      expect(await offer()).toBeNull();
+      expect((await view(pid)).captionAuthors).toEqual([{ clipId: "scene-1-cap", writtenBy: "system" }]);
+    });
+
+    it("offers nothing the engine refuses on a locked scene's held line, says why, and keeps the explanation in view", { timeout: 120_000 }, async () => {
+      const pid = "locked-reel";
+      const doc = handBuiltProduction(pid, new Date().toISOString());
+      doc.storyboard!.scenes[1].status = "locked";
+      doc.storyboard!.scenes[1].realization = { clipIds: ["scene-2-cap"], materializedAtRevision: doc.revision, fingerprint: "a".repeat(64), diverged: true };
+      await api(`/api/video/productions`, { production: doc });
+      expect((await view(pid)).heldLineIds).toEqual(["line-2"]);
+      await page.goto(`${app.url}/studio?production=${pid}`, { waitUntil: "networkidle0" });
+      const panel = await byName('[name="Held lines"][role="region"]');
+      const line = await byName("Scene 2 line 1");
+      expect(await page.$$eval("button", (buttons) => buttons.filter((b) => b.textContent === "Make this line mine").length)).toBe(0);
+      expect(await line.evaluate((el) => (el as HTMLTextAreaElement).readOnly)).toBe(true);
+      expect((await line.evaluate((el) => el.getAttribute("aria-describedby") ?? "")).split(" ")).toEqual(expect.arrayContaining(["outline-locked-scene-2", "outline-held-scene-2:line-2"]));
+      const said = await panel.evaluate((el) => (el as HTMLElement).innerText);
+      expect(said).toContain("A held line in a locked scene cannot change, so it stays held.");
+      expect(said).toContain("This scene is locked, so it cannot change.");
+      expect(said).toContain("It is in a locked scene, so it cannot be rewritten or made yours, and it stays held.");
+      // Its title cannot change either: read-only, described by the same note.
+      const title = await byName("Scene 2 title");
+      expect(await title.evaluate((el) => [(el as HTMLTextAreaElement).readOnly, el.getAttribute("aria-describedby")])).toEqual([true, "outline-locked-scene-2"]);
+      // Typing in the line sends nothing, so nothing is refused.
+      const before = (await view(pid)).revision;
+      await line.click();
+      await page.keyboard.type(" Again.");
+      await page.keyboard.press("Enter");
+      await sleep(1_000);
+      expect((await view(pid)).revision).toBe(before);
+      expect(await page.$('[role="alert"]')).toBeNull();
+      expect(await line.evaluate((el) => (el as HTMLTextAreaElement).value)).toBe("Morning light helps you fall asleep sooner.");
+      // The explanation is in view with the line.
+      const explained = await page.evaluate(() => {
+        const text = document.querySelector('section[aria-label="Held lines"] [id$="-outline"] p')!.getBoundingClientRect();
+        return text.height > 0 && text.top >= 0 && text.bottom <= innerHeight;
+      });
+      expect(explained).toBe(true);
+      const keep = process.env.STUDIO_E2E_ARTIFACTS;
+      if (keep) await page.screenshot({ path: path.join(keep, "locked-scene-held-line.png") as `${string}.png` });
+    });
   });
 });

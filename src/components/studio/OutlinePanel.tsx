@@ -20,6 +20,10 @@
  * mark; a rewritten line cites nothing, so it is never held. **Make this line
  * mine** beside the mark releases a line that is right as it is: the same
  * edit, with its words unchanged (#357).
+ * A locked scene never changes, and the engine refuses any edit of its title
+ * or of a line it shows, so those fields are read-only and described by a note
+ * saying why, and a held line in it has no **Make this line mine**: its mark
+ * says it stays held (#372).
  * The mark says what rewriting does to the scene's caption, by the same rule
  * the compiler uses (`sceneCaptionSource`): an automatic caption follows the
  * script, so it shows the rewritten line while the scene is as the pass made
@@ -100,7 +104,12 @@ function EditorialMarks({ id, marks }: { id: string; marks: readonly EditorialLi
 }
 
 /** A mark's id, by its scene and its line: ids hold no `:`, so no two pairs give one id. */
-const markId = (kind: "held" | "editorial", scene: Scene, lineId: string) => `outline-${kind}-${scene.id}:${lineId}`;
+const markId = (kind: "held" | "editorial" | "locked", scene: Scene, lineId: string) => `outline-${kind}-${scene.id}:${lineId}`;
+
+/** The lines a locked scene shows, which the engine refuses to change wherever else they are shown (#372). */
+export function lockedLineIds(production: Production): Set<string> {
+  return new Set((production.storyboard?.scenes ?? []).filter((s) => s.status === "locked").flatMap((s) => s.scriptLineIds));
+}
 
 function sceneLines(production: Production, scene: Scene) {
   const lines = new Map((production.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
@@ -168,6 +177,7 @@ export function OutlinePanel({ editorial = new Map(), spoken = false }: { editor
   const { session, state } = useWorkspace();
   const production = state.view.production;
   const held = new Set(state.view.heldLineIds);
+  const lockedLines = lockedLineIds(production);
   const scenes = production.storyboard?.scenes ?? [];
   if (scenes.length === 0) return <p className="text-xs text-muted-foreground">The outline appears here once it is written.</p>;
   // A narrated script (it has chapters) has spoken lines of up to 300 characters; a one-cue caption is shorter.
@@ -189,6 +199,8 @@ export function OutlinePanel({ editorial = new Map(), spoken = false }: { editor
           const caption = anyHeld ? sceneCaptionSource(production, scene, isCaptionsClip) : "none";
           // The engine records whether the scene's clips are still what the pass made (`diverged`), from their content.
           const source = caption === "script" && scene.realization?.diverged !== false ? "edited" : caption;
+          const locked = scene.status === "locked";
+          const lockedId = `outline-locked-${scene.id}`;
           return (
             <li key={scene.id} className="grid grid-cols-[1.25rem_minmax(0,1fr)] gap-x-1.5 gap-y-1">
               <span className="pt-1.5 text-right text-xs text-muted-foreground tabular-nums">{i + 1}</span>
@@ -197,16 +209,25 @@ export function OutlinePanel({ editorial = new Map(), spoken = false }: { editor
                 label={`Scene ${i + 1} title`}
                 value={scene.title}
                 max={TITLE_CARD_LIMITS.title}
-                disabled={state.busy}
+                disabled={state.busy || locked}
+                describedBy={locked ? lockedId : undefined}
                 onCommit={(title) => session.apply(`Title of scene ${i + 1}`, [{ op: "editScene", sceneId: scene.id, patch: { title } }])}
               />
+              {locked ? (
+                <p id={lockedId} className="col-start-2 text-[11px] text-muted-foreground">
+                  This scene is locked, so it cannot change.
+                </p>
+              ) : null}
               {lines.map((line, k) => {
                 const isHeld = held.has(line.id);
                 // A line may be shown in several scenes: each row's marks are its own, so its field is described by them and every id is used once.
                 const heldId = markId("held", scene, line.id);
                 const marks = editorial.get(line.id) ?? [];
                 const editorialId = markId("editorial", scene, line.id);
-                const describedBy = [cites && line.claimIds.length > 0 ? NOTE_ID : null, isHeld ? heldId : null, marks.length > 0 ? editorialId : null].filter(Boolean).join(" ");
+                // A line another, locked scene shows cannot change here either, and says so on its own row.
+                const lineLocked = lockedLines.has(line.id);
+                const lineLockedId = locked ? lockedId : markId("locked", scene, line.id);
+                const describedBy = [cites && line.claimIds.length > 0 ? NOTE_ID : null, lineLocked ? lineLockedId : null, isHeld ? heldId : null, marks.length > 0 ? editorialId : null].filter(Boolean).join(" ");
                 return (
                   <div key={`line-${line.id}`} className="contents">
                     <span />
@@ -214,32 +235,40 @@ export function OutlinePanel({ editorial = new Map(), spoken = false }: { editor
                       label={narrated ? `Scene ${i + 1} line ${k + 1}` : `Scene ${i + 1} caption`}
                       value={line.text}
                       max={narrated ? SCRIPT_LIMITS.line : CAPTION_LIMITS.text}
-                      disabled={state.busy}
+                      disabled={state.busy || lineLocked}
                       describedBy={describedBy || undefined}
                       held={isHeld}
                       // Rewriting a line that cites claims makes it the person's own words, which cite none.
                       onCommit={(text) => session.apply(narrated ? `Line ${k + 1} of scene ${i + 1}` : `Caption of scene ${i + 1}`, [{ op: "editScriptLine", lineId: line.id, text, ...(line.claimIds.length > 0 ? { claimIds: [] } : {}) }])}
                     />
+                    {lineLocked && !locked ? (
+                      <p id={lineLockedId} className="col-start-2 text-[11px] text-muted-foreground">
+                        A locked scene shows this {narrated ? "line" : "caption"} too, so it cannot change.
+                      </p>
+                    ) : null}
                     {isHeld ? (
                       <div className="col-start-2 flex flex-wrap items-start gap-1.5">
                         <p id={heldId} className={cn("flex min-w-0 flex-1 basis-64 items-start gap-1.5 rounded-md border px-2 py-1 text-[11px] leading-relaxed text-foreground", HELD.box)}>
                           <AlertTriangle aria-hidden className={cn("mt-0.5 h-3 w-3 shrink-0", HELD.icon)} />
                           <span className="min-w-0 break-words">
-                            <span className="font-medium">Held from narration.</span> It cites a claim not assessed as supported, so previews and renders leave it out. {REWRITING[source]}
+                            <span className="font-medium">Held from narration.</span> It cites a claim not assessed as supported, so previews and renders leave it out.{" "}
+                            {lineLocked ? "It is in a locked scene, so it cannot be rewritten or made yours, and it stays held." : REWRITING[source]}
                           </span>
                         </p>
-                        {/* The release for a line that is right as it is: the same edit as a rewrite, with its words unchanged (#357). */}
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          className="h-7 px-2 text-[11px]"
-                          disabled={state.busy}
-                          aria-describedby={heldId}
-                          onClick={() => void session.apply(`Make line ${k + 1} of scene ${i + 1} yours`, [{ op: "editScriptLine", lineId: line.id, text: line.text, claimIds: [] }])}
-                        >
-                          Make this line mine
-                        </Button>
+                        {/* The release for a line that is right as it is: the same edit as a rewrite, with its words unchanged (#357); never offered where the engine refuses it. */}
+                        {lineLocked ? null : (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-7 px-2 text-[11px]"
+                            disabled={state.busy}
+                            aria-describedby={heldId}
+                            onClick={() => void session.apply(`Make line ${k + 1} of scene ${i + 1} yours`, [{ op: "editScriptLine", lineId: line.id, text: line.text, claimIds: [] }])}
+                          >
+                            Make this line mine
+                          </Button>
+                        )}
                       </div>
                     ) : null}
                     {marks.length > 0 ? <EditorialMarks id={editorialId} marks={marks} /> : null}

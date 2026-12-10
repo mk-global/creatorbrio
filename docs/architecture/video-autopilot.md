@@ -214,6 +214,7 @@ What changes afterwards is handled line by line:
   A line a person inserted, which nothing recorded, is looked at once as it is, and a later change to its claims is reported the same way.
 - **The scene is one the person decided** (approved, locked, final, rejected, sent back, or edited by hand).
   A line in it is never rewritten, and a material finding says to rewrite the line in the Outline.
+  A line a locked scene shows cannot change at all, so for it every such finding, and the held-lines finding, says instead that it stays as it is unless the person undoes the lock or restores a version from before it (#372).
 - **The script is one the person approved** (`setScriptStatus` `approved`).
   It is treated like a decided scene: no line of it is rewritten, and a material finding names the line and says to rewrite it in the Outline to settle it.
 - **A line cites a claim that may not be narrated now** (its verdict changed, or it lost its verdict).
@@ -268,7 +269,15 @@ The stored clips are not changed, so the compiled plan can differ from the clips
 A scene realized with every line held has no caption clip, so a line released there appears once the scene is realized again, unless the person decided or edited it, which automatic production never realizes again; nothing leaks in the meantime, there is only no caption.
 So in a decided or hand-edited scene whose every line was held a released line has no caption until the person reopens the scene or adds a caption in the Inspector.
 A captions clip a person typed before a move by automatic production stopped taking clips over, and that a pass has moved since, may carry a `system` stamp from the earlier engine; it is treated as automatic, and the script's words replace its words until the person keeps them (#357).
-Nothing reads the journal to tell such a clip from one automatic production wrote, and no authorship is rewritten automatically: on an automatic caption whose stored words differ from what the preview shows, the Studio's Inspector quotes them and offers **Use these words** ([video-studio-page.md](video-studio-page.md#inspector)), one undoable change set of the person-only `keepCaptionWords` ([video-production-api.md](video-production-api.md#held-lines-and-caption-words)).
+No authorship is rewritten automatically.
+The server tells such a clip from one automatic production wrote by reading the production's journal, read-only and bounded (`ProductionStore.journal()`, [video-production-store.md](video-production-store.md#reading-the-journal)), and the production view says who wrote each automatic caption's stored words (`captionAuthors`, `captionWordsAuthor` in `src/lib/video/production/authorship.ts`, #372).
+It follows the clip back through the consecutive records to the change set that gave it words that are not a run of the words it had (a trim or a split only cuts cues away, and a half of a split is followed to the clip it was cut from), past any undo, redo, restored label, discarded run or recovery to the change that made the content it brings back.
+That change set's actor is the run open after it: automatic production's own runs are `system`, any other run an agent's, and no run the person's; the clip's stamp after it must name that change set and agree, or nothing is said.
+When the records run out first (history collected, a record that cannot be read, the read's bound, or words that came with the production when it was created) the journal cannot say.
+Automatic production's own words outlast the journal: when it commits a realization, or finds a scene already as it would realize it, it keeps each captions clip's cue texts in its ledger (`autopilot/captions/<clipId>.json`, the newest eight realizations of a clip, `src/lib/video/autopilot/realized-captions.ts`).
+Where the journal cannot say, a caption whose cue texts are those of one realization kept for its id, or a run of them, is `system`; anything else is `unknown`.
+The view reads that one small file only for a caption the journal cannot place, and never writes it.
+On an automatic caption whose stored words differ from what the preview shows, the Studio's Inspector quotes them and offers **Use these words** ([video-studio-page.md](video-studio-page.md#inspector)), one undoable change set of the person-only `keepCaptionWords` ([video-production-api.md](video-production-api.md#held-lines-and-caption-words)), when a person or an agent wrote them, saying who; never when automatic production did; and with "if you typed these words" when the journal cannot say.
 The clip is then the person's, and a scene with a caption that is a person's or an agent's reads as edited by hand even when the clip holds the words realization made (the realization digest marks it, `realizationDigest` in `src/lib/video/production/changes/realization.ts`), so a pass never realizes it over their caption.
 That holds for productions stored before #357 too: a realized scene that the earlier digest found unchanged, and that owns a captions clip stamped by a person or an agent, reads as edited by hand once this engine reads it, so a pass refuses to realize it again, narration and line revision leave it out, and a change to its inputs is reported as `hand_edit_kept`; its stored `diverged` turns true at the next commit.
 That is the protective direction: the earlier engine could realize such a scene again over the person's caption.
@@ -514,6 +523,7 @@ data/video/<productionId>/autopilot/
   steps/<fingerprint>.json  one record per step fingerprint: inputs, outputs, findings, proposal, cost
   attempts/<attemptId>.json one record per model call: reservation, outcome, cost
   takes/<fingerprint>.json  a narration take paid for, kept before it is settled: media id, word timings, provenance
+  captions/<clipId>.json    the cue texts of a captions clip's newest eight realizations, which the production view reads (#372)
   reports/<n>.json          the newest 50 reconcile reports
 ```
 

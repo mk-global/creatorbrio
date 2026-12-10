@@ -12,6 +12,7 @@
  */
 
 import type { HistoryResult } from "../changes";
+import type { CaptionAuthor } from "../authorship";
 import { heldLines } from "../claims";
 import type { LoadedProduction, MutationResult, StoreFailure } from "../store";
 
@@ -168,9 +169,10 @@ export function failureResponse(result: Failure | (HistoryResult & { status: "co
  * What a caller sees of a production: the document, history as revisions, labels and the run. Never documents of every step,
  * owner process details or paths. `heldLineIds` names the script lines the document holds from narration now (`heldLines`
  * in `../claims`, the compiler's rule), which the Studio's Outline marks whatever state a run is in (#356), and `heldLines`
- * gives each with the claims that hold it and why, so a client can release it (#357).
+ * gives each with the claims that hold it and why, so a client can release it (#357). `captionAuthors` says who wrote the
+ * stored words of each automatic caption its scene's script does not say, from the journal (`captionAuthorsOf`, #372).
  */
-export function productionView(state: LoadedProduction) {
+export function productionView(state: LoadedProduction, captionAuthors: CaptionAuthor[] = []) {
   const h = state.history;
   const held = heldLines(h.current);
   const step = (s: (typeof h.undo)[number]) => ({ label: s.label, changeSetIds: s.changeSetIds, runId: s.runId, fromRevision: s.before.revision, toRevision: s.after.revision });
@@ -181,6 +183,7 @@ export function productionView(state: LoadedProduction) {
     production: h.current,
     heldLineIds: held.map((l) => l.lineId),
     heldLines: held,
+    captionAuthors,
     history: {
       undo: h.undo.map(step),
       redo: h.redo.map(step),

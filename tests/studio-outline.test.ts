@@ -520,6 +520,38 @@ describe("held lines in a production with no automatic run (#357)", () => {
     expect(words(result.production, "scene-2-cap")).toBe("Light in the morning.");
   });
 
+  it("offers nothing the engine refuses on a locked scene's held line: no Make this line mine, a read-only title and lines, and the mark and the panel say it stays held (#372)", () => {
+    const doc = handBuilt();
+    doc.storyboard!.scenes[1].status = "locked";
+    // Scene 1 shows the held line too: it cannot change there either.
+    doc.storyboard!.scenes[0].scriptLineIds = ["line-1", "line-2"];
+    workspace.heldLineIds = heldLineIds(doc);
+    const markup = renderToStaticMarkup(createElement(AutopilotPanel));
+    const input = (label: string) => new RegExp(`<textarea aria-label="${label}"[^>]*>`).exec(markup)![0];
+    expect(markup).not.toContain("Make this line mine");
+    expect(input("Scene 2 line 1")).toContain('aria-describedby="outline-lines-note outline-locked-scene-2 outline-held-scene-2:line-2"');
+    expect(input("Scene 1 line 2")).toContain('aria-describedby="outline-lines-note outline-locked-scene-1:line-2 outline-held-scene-1:line-2"');
+    for (const label of ["Scene 2 line 1", "Scene 1 line 2", "Scene 2 title"]) expect(input(label), label).toContain('readOnly=""');
+    expect(input("Scene 2 title")).toContain('aria-describedby="outline-locked-scene-2"');
+    // Another scene's title and lines are edited as before.
+    for (const label of ["Scene 1 title", "Scene 1 line 1"]) expect(input(label), label).not.toContain("readOnly");
+    const said = text(markup);
+    expect(said).toContain("This scene is locked, so it cannot change.");
+    expect(said).toContain("A locked scene shows this line too, so it cannot change.");
+    expect(said).toContain("It is in a locked scene, so it cannot be rewritten or made yours, and it stays held.");
+    expect(said).not.toContain("Rewrite it here to release it");
+    expect(said).toContain("A held line in a locked scene cannot change, so it stays held.");
+    // In a silent outline the same field is a caption, and the note calls it one.
+    const silent = text(renderToStaticMarkup(createElement(OutlinePanel, {})));
+    expect(silent).toContain("A locked scene shows this caption too, so it cannot change.");
+    expect(silent).not.toContain("shows this line too");
+    // What is not offered is what the engine refuses.
+    for (const ops of [[{ op: "editScriptLine", lineId: "line-2", text: "Morning light helps you fall asleep sooner.", claimIds: [] }], [{ op: "editScriptLine", lineId: "line-2", text: "Light helps." }], [{ op: "editScene", sceneId: "scene-2", patch: { title: "Light" } }]]) {
+      const result = applyChangeSet(doc, { id: "cs-locked", baseRevision: doc.revision, at: "2026-12-07T10:00:00.000Z", by: "user", summary: "Edit", ops });
+      expect(result.status).toBe("rejected");
+    }
+  });
+
   it("releases a line that is right as it is: Make this line mine sends it unchanged, citing nothing, and the caption shows again", () => {
     const doc = handBuilt();
     const markup = renderToStaticMarkup(createElement(OutlinePanel, { spoken: true }));
