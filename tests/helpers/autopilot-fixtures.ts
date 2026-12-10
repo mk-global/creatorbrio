@@ -147,7 +147,18 @@ process.stdin.on("end", () => {
   fs.writeFileSync(path.join(dir, "stdin-" + role + "-" + n), input);
   const nth = path.join(dir, "output-" + role + "." + k + ".json");
   const own = path.join(dir, "output-" + role + ".json");
-  const output = JSON.parse(fs.readFileSync(fs.existsSync(nth) ? nth : fs.existsSync(own) ? own : path.join(dir, "output.json"), "utf8"));
+  let output = JSON.parse(fs.readFileSync(fs.existsSync(nth) ? nth : fs.existsSync(own) ? own : path.join(dir, "output.json"), "utf8"));
+  // A repair is the whole chapter as it should read (#386). A test that only rewords says { lines: [...] }, and the stand-in
+  // returns the chapter it was shown with those lines reworded and every other one kept.
+  if (role === "repairer" && Array.isArray(output.lines)) {
+    const sections = [];
+    const shown = input.replace(/<untrusted-page-content>\\n[\\s\\S]*?\\n<\\/untrusted-page-content>/g, "").split("Findings to resolve")[0];
+    for (const [, kind, label] of shown.matchAll(/^(Section|Label): ([SL][0-9]+)$/gm)) {
+      if (kind === "Section") sections.push({ section: label, lines: [] });
+      else sections.at(-1).lines.push(output.lines.find((l) => l.line === label) ?? { line: label, text: null, claims: [] });
+    }
+    output = { sections };
+  }
   const result = (extra) => process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, total_cost_usd: 0.04, num_turns: 1, ...extra }));
   if (scenario === "ok") result({ structured_output: output });
   else if (scenario === "hang") setInterval(() => {}, 1000);

@@ -28,8 +28,8 @@ Research (#343) runs first in a `narrated` run, and within a narration budget th
 | `verify-claim` (per claim, narrated runs only) | model (`verifier`), or deterministic | the claim's content basis (its text, sources, evidence and their stored text), the prompt and rubric versions | the claim's verdict, reason and quote check, through the service-only verdict operation; see [Claim verification](#claim-verification) |
 | `script` (narrated runs only) | model (`director.script`) | the brief, its target length, the format, the brand name and the claims that may be narrated | the chaptered script with its hooks, and one title-card scene per section titled by its chapter, in one change set; see [Script](#script) |
 | `revise-line` (per line, narrated runs only) | model (`director.script`) | the line, its neighbours, what the claims it cites say now and the claims it may cite | that one line rewritten, in a change set scoped to the line and its scene; only after a claim it cites changed, and never for a line a person edited or in a scene they locked |
-| `review-chapter` (per chapter, narrated runs only) | model (`critic.editorial`) | the lines automatic production wrote in the chapter, the titles it set on its scenes, the chapter's own title and the claims those lines cite, whether any claim assessed as supported may be cited at all, the rubric and prompt versions; the brief and the neighbouring lines are read as context only | findings against the editorial rubric, kept in the step ledger; see [Editorial review](#editorial-review) |
-| `repair-chapter` (per chapter and round, narrated runs only) | model (`director.script`) | the chapter's lines with the ones it may change marked, its material findings, the claims it may cite and the rubric and prompt versions | those lines rewritten, in a change set scoped to them and their scenes, and remembered as written like the script's lines; at most two rounds per chapter |
+| `review-chapter` (per chapter, narrated runs only) | model (`critic.editorial`) | the lines automatic production wrote in the chapter, the titles it set on its scenes, the chapter's own title and the claims those lines cite, whether any claim assessed as supported may be cited at all, the rubric and prompt versions; the brief, the neighbouring lines, the earlier chapters' lines and the chapter's earlier repair rounds are read as context only | findings against the editorial rubric, kept in the step ledger; see [Editorial review](#editorial-review) |
+| `repair-chapter` (per chapter and round, narrated runs only) | model (`director.script`) | the chapter's lines in their sections with what may change marked, its material findings, the claims it may cite, what its earlier rounds found and changed and the rubric and prompt versions; the earlier chapters' lines are read as context only | the chapter as it should read: lines reworded, added, split, moved and removed, in one change set scoped to those lines and the scenes that show them, and remembered as written like the script's lines; at most two rounds per chapter |
 | `narrate` (per scene, narrated runs with a narration budget only) | narration engine | the scene's text, the engine and its adapter version, model, voice, delivery and the pronunciations the text uses | the take, registered as generated media with its word timings beside the production, the narration track and the take's media added by the service; see [Narration](#narration) |
 | `outline` (walking-skeleton runs only) | model (`director.outline`) | the instruction, format and brand name | script lines (the captions) and storyboard scenes with titles, in one change set |
 | `background` | deterministic | brand colours, canvas | a gradient PNG registered as generated media and added to the production; colours set back to earlier ones name the earlier background the background again |
@@ -311,7 +311,13 @@ It sees:
 - the chapter's narrated lines that automatic production wrote (the line memory holds exactly their text), each under a label (L1, L2, ...) with its cited claims under labels of their own (C1, ...) and the person's note where a claim is theirs;
 - the titles that automatic production set on the chapter's scenes (a scene whose plan it last changed), under labels (T1, ...), and the chapter's own title as context;
 - the line right before the chapter and the one right after it, as context only and only when automatic production wrote them (a person's line is never shown, and none further off stands in for it), and the brief as data;
+- what the listener has already heard (#386): the narrated lines of the earlier chapters that automatic production wrote, in order, as context only, with how many of the person's are left out;
+- what the chapter's earlier repair rounds found and changed (#386);
 - how many claims the video may cite at all, and how many of the person's own lines and titles are left out.
+
+A chapter reviewed without the chapters before it was told that something the video opened with had never been introduced.
+So the critic is told that whatever the listener has already heard is introduced, and, where a person's line before the chapter is left out, not to report a reference it cannot place.
+None of this context is an input of the review, so a changed earlier chapter never makes a later chapter's review stale.
 
 A line held from narration (it cites a claim that may not be narrated now) is not shown.
 It is left out of the review as it is left out of the captions, and nothing repairs it.
@@ -345,8 +351,26 @@ The rubric's own rules are the server's, not the critic's choice:
   A chapter in which every line is the person's keeps its earlier review's findings about its titles, and is not reviewed again for them.
   Hook options other than the selected one appear nowhere in the video, and the selected one is the first line, which is reviewed like any line.
 
-Material findings on lines are repaired by the story director as line proposals for the lines they target (all the chapter's changeable lines for a chapter-wide finding).
-They are committed in a change set scoped to those lines and their scenes, and the chapter is reviewed again in the same pass:
+Material findings on lines are repaired by the story director, who returns the chapter as it should read (#386).
+What changed is committed in one change set scoped to those lines and the scenes that show them, and the chapter is reviewed again in the same pass:
+
+- **A repair returns the whole chapter, so it can do what a finding asks.**
+  Most findings about structure ask for a line to be added, split, moved or taken out, which rewording lines one by one cannot do.
+  The answer lists every section of the chapter once, each with its lines in order: a line by its label, kept as it is or reworded, or a new line.
+  A line left out is removed.
+  A repair is bought only for a material finding about a line it may change (or about the whole chapter, when it may change any), and may then change every line of the chapter that is its to change.
+- **Which lines a section has changes only where nothing of the person's is involved.**
+  Lines are added, split, moved and removed only in a section that exactly one scene shows, where that scene shows exactly its lines, automatic production planned the scene last, the person has not decided it, no line of the section is left out of the review, and none carries a comment or a delivery direction, which automatic production never sets.
+  Any other section is only reworded, its lines staying the ones they are, in their order.
+  A scene given other lines gets their planned length too, returns to `proposed`, and is realized again in the same pass.
+- **A line keeps its id however it is reworded or moved.**
+  A scene whose words a repair leaves as they were keeps its narration.
+  A new line's id comes from the repair's fingerprint, so a repair committed after a crash is the same change set.
+- **A repair is refused whole** when it leaves out, changes or reorders a line it may not change, leaves a section with no line or gives it more than 8 (or more than it had, when that was more), cites a claim it may not cite, passes a line's limits, or makes the planned video longer than its format allows.
+- **A second round reads the first (#386).**
+  The critic and the story director are given what each earlier counted round found and what it changed, so a second round neither asks for the opposite of the first nor brings back what the first took out.
+  The critic is also asked to report every material problem in one review.
+  What the story director reads of the earlier rounds is an input of its repair; for the critic it is context, so a review is kept as any other.
 
 - **At most two repair rounds per chapter, counted over its history, never over a clock.**
   The rounds a chapter has used are the highest round among its repairs under the rubric and prompt versions in force that followed the chapter's anchor.
@@ -358,6 +382,7 @@ They are committed in a change set scoped to those lines and their scenes, and t
   A repair recorded before anchors were kept names none, and counts, so such a ledger gets fewer rounds, never more.
   Nothing else gives a round back: not a person's edit or deletion of a line (which only removes records from the anchor), an undo or a restore, a line inserted again with its id, a regrouping that brings in no revision the chapter's repairs did not name, a stop, a crash, or a repair that changed no line.
   A new rubric or prompt version, or a corrected claim that revises one of the chapter's lines, gives it two rounds again.
+  Rounds made under an earlier version are not counted, and are not told to the models either.
   One pass makes at most two repairs of a chapter whatever the ledger says, the round rising with each, and a stop is honoured between one repair and the next.
   A finding still open after the second is reported as `editorial_open` with its suggested fix, and the production is not advanced to review; no third round starts.
   The rubric is never lowered to pass.
@@ -365,8 +390,9 @@ They are committed in a change set scoped to those lines and their scenes, and t
   They work by line id against the document as it is.
   They may change only a line automatic production wrote (the line memory holds exactly its text, from the script, a revision or an earlier repair), and only when every scene that shows it is one the person has not decided (`heldBy`).
   No line of a script the person approved is changed, as no revision changes one.
-  A repair naming any other line, citing a label it was not given (a claim that may not be narrated), or citing more than 6 claims in a line, is refused whole.
-  A stored repair that is not valid is never committed or bought again: the chapter stays as it is with its findings and a material `stored_repair_invalid` finding, and the person edits its lines in the Outline.
+  A repair naming a line that is not in the chapter, citing a label it was not given (a claim that may not be narrated), or citing more than 6 claims in a line, is refused whole.
+  A repair stored before #386 holds only the lines it reworded: it is still read for what it wrote, and never committed again.
+  A stored repair that is not valid, or that the chapter or the video's length no longer allows, is never committed or bought again: the chapter stays as it is with its findings and a material `stored_repair_invalid` finding, and the person edits its lines in the Outline.
   A stored review whose findings are not valid is passed over, and the chapter is reviewed again.
 - **A repaired line is automatic production's own line.**
   It is recorded like the script's and the revisions' lines, on the record that commits the change (with the round and the anchor it followed, so a crash after the commit keeps them), and rebuilt from the proposal when a record lost it.
@@ -397,7 +423,9 @@ Retitling a scene, or editing, replacing or deleting a line, only takes items ou
 A review made of at least the items left, in the same order and context, still holds for them, with its findings about what is gone dropped.
 Its report says how many lines or titles it covered are no longer in the review, because they are the person's now or are held from narration.
 A change to automatic content (a revised or repaired line, a corrected claim, a claim that may now be cited) is a new item and reviews that chapter again, and only that chapter.
+So is a chapter a repair took a line out of, although its earlier review covers every line left: it reads differently because automatic production changed it.
 A new rubric version re-reviews every chapter.
+A new prompt version re-reviews only the chapters whose review found something material: a review made under the version just before it, with the same rubric and content, that found nothing material is kept (#386).
 A narrated production made before the editorial review existed is reviewed on its next pass (a change a person or an agent makes notifies an idle run), which may repair lines automatic production wrote and spends from its budget.
 A person's own claim does not count as one that may be cited, for the same reason.
 A changed brief does not re-review: an existing script is never rewritten for a new instruction, so its review is not redone for one either.
@@ -572,6 +600,7 @@ If the run cannot be started after the production was created (its run record ca
 - Editorial review and repair spend model budget per chapter.
   A chapter has two repair rounds in all over its history, each followed by a review (so up to three reviews in a row).
   It has two rounds again after a corrected claim revises one of its lines, or after a new rubric or prompt version.
+  A repair that adds lines makes the narration longer, so it costs more of the narration budget.
   A long script can stop at the budget, and Resume or a higher budget continues it.
 - A title that states a fact is reported by the editorial review, not rewritten: the person retitles its scenes in the Outline, which makes the title theirs and takes it out of the review.
   Titles cite no claim, and a change to the chapter list is outside any scene's scope.
