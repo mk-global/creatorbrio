@@ -360,13 +360,13 @@ What changed is committed in one change set scoped to those lines and the scenes
   A line left out is removed.
   A repair is bought only for a material finding about a line it may change (or about the whole chapter, when it may change any), and may then change every line of the chapter that is its to change.
 - **Which lines a section has changes only where nothing of the person's is involved.**
-  Lines are added, split, moved and removed only in a section that exactly one scene shows, where that scene shows exactly its lines, automatic production planned the scene last, the person has not decided it, and no line of the section is left out of the review.
+  Lines are added, split, moved and removed only in a section that exactly one scene shows, where that scene shows exactly its lines, automatic production planned the scene last, the person has not decided it, no line of the section is left out of the review, and none carries a comment or a delivery direction, which automatic production never sets.
   Any other section is only reworded, its lines staying the ones they are, in their order.
   A scene given other lines gets their planned length too, returns to `proposed`, and is realized again in the same pass.
 - **A line keeps its id however it is reworded or moved.**
   A scene whose words a repair leaves as they were keeps its narration.
   A new line's id comes from the repair's fingerprint, so a repair committed after a crash is the same change set.
-- **A repair is refused whole** when it leaves out, changes or reorders a line it may not change, leaves a section with no line or gives it more than 8, cites a claim it may not cite, passes a line's limits, or makes the planned video longer than its format allows.
+- **A repair is refused whole** when it leaves out, changes or reorders a line it may not change, leaves a section with no line or gives it more than 8 (or more than it had, when that was more), cites a claim it may not cite, passes a line's limits, or makes the planned video longer than its format allows.
 - **A second round reads the first (#386).**
   The critic and the story director are given what each earlier counted round found and what it changed, so a second round neither asks for the opposite of the first nor brings back what the first took out.
   The critic is also asked to report every material problem in one review.
@@ -392,7 +392,7 @@ What changed is committed in one change set scoped to those lines and the scenes
   No line of a script the person approved is changed, as no revision changes one.
   A repair naming a line that is not in the chapter, citing a label it was not given (a claim that may not be narrated), or citing more than 6 claims in a line, is refused whole.
   A repair stored before #386 holds only the lines it reworded: it is still read for what it wrote, and never committed again.
-  A stored repair that is not valid is never committed or bought again: the chapter stays as it is with its findings and a material `stored_repair_invalid` finding, and the person edits its lines in the Outline.
+  A stored repair that is not valid, or that the chapter or the video's length no longer allows, is never committed or bought again: the chapter stays as it is with its findings and a material `stored_repair_invalid` finding, and the person edits its lines in the Outline.
   A stored review whose findings are not valid is passed over, and the chapter is reviewed again.
 - **A repaired line is automatic production's own line.**
   It is recorded like the script's and the revisions' lines, on the record that commits the change (with the round and the anchor it followed, so a crash after the commit keeps them), and rebuilt from the proposal when a record lost it.

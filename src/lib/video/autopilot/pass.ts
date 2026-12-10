@@ -1309,7 +1309,7 @@ export class Pass {
       unit,
       inputs: { chapter: digest(items), title: view.chapter.title, claimsToCite: narratableClaims(this.doc).some((c) => c.basis === "assessed"), rubric: EDITORIAL_RUBRIC_VERSION, prompt: EDITORIAL_PROMPT_VERSION },
     });
-    const kept = await this.keptReview(unit, fp, items);
+    const kept = await this.keptReview(unit, fp, items, buy);
     if (kept) {
       const gone = kept.removed;
       this.report("review-chapter", unit, "reused", gone === 0 ? "unchanged since its review" : `${gone} line${gone === 1 ? "" : "s"} or title${gone === 1 ? "" : "s"} it covered ${gone === 1 ? "is" : "are"} no longer in the review (yours now, or held from narration); the rest is unchanged`, started);
@@ -1348,8 +1348,10 @@ export class Pass {
    * covers a line a repair took out (the chapter reads differently because automatic production changed it, not because a
    * person took a line on), and one made under the previous prompt version that found something material. One made under
    * that version that found nothing material holds, so a better prompt never buys a clean chapter's review again (#386).
+   * Neither rule applies when no review can be made (`buy` false): what the review found about the chapter's titles is then
+   * still all there is, and dropping it would let the production past a title that states a fact.
    */
-  private async keptReview(unit: string, fp: { fingerprint: string; inputs: Record<string, string> }, items: readonly string[]): Promise<{ findings: EditorialFinding[]; removed: number } | null> {
+  private async keptReview(unit: string, fp: { fingerprint: string; inputs: Record<string, string> }, items: readonly string[], buy: boolean): Promise<{ findings: EditorialFinding[]; removed: number } | null> {
     const exact = await this.deps.ledger.readStep(fp.fingerprint);
     if (exact?.status === "succeeded" && isStoredFindings(exact.proposal)) return { findings: exact.proposal, removed: 0 };
     const records = (await this.deps.ledger.listSteps()).filter((r) => r.unit === unit && r.status === "succeeded");
@@ -1361,8 +1363,8 @@ export class Pass {
       const held = (review.outputs.items ?? "").split(",");
       // The items left must be the earlier ones in their earlier order: a reordered chapter reads differently.
       if (!keepsOrder(items, held)) continue;
-      if (held.some((item) => takenOut.has(item))) return null;
-      if (review.inputs.prompt === previous && review.proposal.some((f) => f.severity === "material")) return null;
+      if (buy && held.some((item) => takenOut.has(item))) return null;
+      if (buy && review.inputs.prompt === previous && review.proposal.some((f) => f.severity === "material")) return null;
       return { findings: review.proposal, removed: held.length - items.length };
     }
     return null;
@@ -1436,7 +1438,7 @@ export class Pass {
     }
     // A stored repair that is not valid is never committed or bought again: the chapter stays as it is, with its findings.
     const proposal = record!.proposal;
-    if (!isChapterRepair(proposal, this.knownClaimIds()) || !canCommit(proposal, view, changeable)) {
+    if (!isChapterRepair(proposal, this.knownClaimIds()) || !canCommit(this.doc, proposal, view, changeable)) {
       this.findings.push({ code: "stored_repair_invalid", severity: "material", message: `the repair stored for the chapter "${excerpt(view.chapter.title)}" is not valid, so it was not applied; edit its lines in the Outline` });
       this.report("repair-chapter", unit, "failed", "the stored repair is not valid", started);
       return false;

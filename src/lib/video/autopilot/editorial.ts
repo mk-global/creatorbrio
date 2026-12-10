@@ -127,7 +127,7 @@ export interface ShownTitle {
 /**
  * A section of the chapter with the lines of it in the view, in order. It is `open` when a repair may add, split, move and
  * remove its lines, not only reword them: exactly one scene shows it, that scene shows exactly its lines, in order, and is
- * automatic production's to change, and no line of it is left out of the view.
+ * automatic production's to change, no line of it is left out of the view, and nobody attached anything to one of its lines.
  */
 export interface ChapterSection {
   id: string;
@@ -158,6 +158,8 @@ export interface ChapterView {
 function isOpenSection(doc: Production, lines: readonly ScriptLine[], shown: number): boolean {
   if (shown !== lines.length) return false;
   const ids = lines.map((l) => l.id);
+  // A delivery direction or a comment on a line is never automatic production's: taking the line out would lose the one, and leave the other about nothing, which the engine refuses.
+  if (lines.some((l) => l.delivery !== undefined) || doc.review.comments.some((c) => c.target.kind === "script-line" && ids.includes(c.target.lineId))) return false;
   const scenes = (doc.storyboard?.scenes ?? []).filter((x) => x.scriptLineIds.some((id) => ids.includes(id)));
   if (scenes.length !== 1) return false;
   const [scene] = scenes;
@@ -264,18 +266,18 @@ export function repairChanges(repair: ChapterRepair): RepairChange[] {
   return changes;
 }
 
-/** The ids of a section's lines that keep their place: the ones in `after` that were in it, in their earlier order. */
+/** The ids of a section's lines that keep their place: the most of the ones in `after` that were in it and still follow each other as they did, so one line moved is one move. */
 export function stayingLines(before: readonly RepairedLine[], after: readonly RepairedLine[]): string[] {
   const at = new Map(before.map((l, i) => [l.lineId, i]));
-  const out: string[] = [];
-  let last = -1;
-  for (const { lineId } of after) {
-    const index = at.get(lineId);
-    if (index === undefined || index < last) continue;
-    out.push(lineId);
-    last = index;
+  const kept = after.map((l) => l.lineId).filter((id) => at.has(id));
+  // The longest such run ending at each line.
+  const runs: string[][] = [];
+  for (const [i, id] of kept.entries()) {
+    let best: string[] = [];
+    for (let j = 0; j < i; j++) if (at.get(kept[j])! < at.get(id)! && runs[j].length > best.length) best = runs[j];
+    runs.push([...best, id]);
   }
-  return out;
+  return runs.reduce((best, run) => (run.length > best.length ? run : best), []);
 }
 
 export const lineLabel = (i: number) => `L${i + 1}`;

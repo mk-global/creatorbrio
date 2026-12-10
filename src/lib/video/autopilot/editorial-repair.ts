@@ -17,6 +17,7 @@
  * crash is the same change set.
  */
 import type { ProductionOp } from "@/lib/video/production/changes";
+import { LIMITS } from "@/lib/video/production/limits";
 import type { Production, ScriptLine } from "@/types/production";
 import type { ChapterRepair, ChapterView, EditorialFinding, RepairedLine, RepairedSection } from "./editorial";
 import { earlierRounds, heardBefore, isRecord, isStoredFindings, lineLabel, neighbour, repairChanges, stayingLines, UNTRUSTED_RULE, usable } from "./editorial";
@@ -34,7 +35,7 @@ Your answer is the whole chapter as it should read after the repair: every secti
 Rules:
 - Settle every finding. Choose what the problem needs: rewording when the words are wrong, another line, a split, a move or a removal when the order or the number of the lines is. Keep every line the findings do not need changed, with "text" null.
 - A line that says "Yours to change: no" stays in your answer with "text" null, in its section, in the same order as the others like it. A section that says "Lines fixed: yes" keeps exactly its labels, in their order: reword in it, and add, move or remove nothing.
-- Every section keeps at least one line and has at most ${SCRIPT_LIMITS.linesPerSection}.
+- Every section keeps at least one line and has at most ${SCRIPT_LIMITS.linesPerSection}, or as many as it has now when that is more.
 - Before you answer, hear the chapter from the line before it into the line after it, as one who has heard the earlier chapters. Settling one finding must not make another problem: say nothing the chapter or the line before it already says, leave no reference without what it refers to, and keep one idea to a line. What the earlier chapters introduced needs no second introduction; a few words back to it are enough. Lines the person wrote or edited are left out of what you read and are never yours to change.
 - When earlier repair rounds are shown, their problems came back or new ones were found: never bring back what an earlier review found wrong, and never undo what it asked for, do it better.
 - When a finding says a statement of fact is not supported, the fact comes out: rewrite the line without it, or so that it states only what a claim you may cite says, citing that claim, or remove the line. Never keep the fact, say it again in other words, or put another fact from your own knowledge in its place, even when the line gets shorter; a line may state no fact at all. When the claims you may cite number 0, no line may state a fact.
@@ -47,9 +48,10 @@ export const REPAIR_SCHEMA = {
   additionalProperties: false,
   required: ["sections"],
   properties: {
+    // The limits of any script, not of a generated one: a person may have merged chapters, and every section and line shown must come back.
     sections: {
       type: "array",
-      maxItems: SCRIPT_LIMITS.sectionsPerChapter,
+      maxItems: LIMITS.count.sections,
       items: {
         type: "object",
         additionalProperties: false,
@@ -58,7 +60,7 @@ export const REPAIR_SCHEMA = {
           section: { type: "string" },
           lines: {
             type: "array",
-            maxItems: SCRIPT_LIMITS.linesPerSection,
+            maxItems: LIMITS.count.linesPerSection,
             items: {
               type: "object",
               additionalProperties: false,
@@ -136,7 +138,7 @@ function refusal(view: ChapterView, changeable: ReadonlySet<string>, sections: r
   for (const [i, section] of view.sections.entries()) {
     const { lines } = sections[i];
     if (lines.length === 0) return "the repair leaves a section with no line";
-    if (lines.length > SCRIPT_LIMITS.linesPerSection) return `the repair gives a section ${lines.length} lines, more than the ${SCRIPT_LIMITS.linesPerSection} it may have`;
+    if (lines.length > Math.max(SCRIPT_LIMITS.linesPerSection, section.lineIds.length)) return `the repair gives a section ${lines.length} lines, more than the ${SCRIPT_LIMITS.linesPerSection} it may have`;
     const now = lines.map((l) => l.lineId);
     if (!section.open && now.join("\n") !== section.lineIds.join("\n")) return "the repair adds, moves or removes a line in a section whose lines are fixed";
     const fixed = (list: readonly string[]) => list.filter((id) => byId.has(id) && !changeable.has(id)).join("\n");
@@ -217,9 +219,9 @@ export function isChapterRepair(value: unknown, known: ReadonlySet<string> | nul
   return rewritten({ findings: value.findings, before: value.before, sections: value.sections }).every((l) => isWritable(l, known));
 }
 
-/** Whether a stored repair can be committed to the chapter as it is now. One that cannot is never committed and never bought again. */
-export function canCommit(repair: ChapterRepair, view: ChapterView, changeable: ReadonlySet<string>): boolean {
-  return JSON.stringify(repair.before) === JSON.stringify(sectionsOf(view)) && refusal(view, changeable, repair.sections) === null;
+/** Whether a stored repair can be committed to the chapter and the video as they are now. One that cannot is never committed and never bought again. */
+export function canCommit(doc: Production, repair: ChapterRepair, view: ChapterView, changeable: ReadonlySet<string>): boolean {
+  return JSON.stringify(repair.before) === JSON.stringify(sectionsOf(view)) && refusal(view, changeable, repair.sections) === null && tooLong(doc, repair) === null;
 }
 
 /** A repair stored before #386: only the lines it reworded. Read for what it wrote (the line memory), never committed again. */

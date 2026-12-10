@@ -25,8 +25,8 @@ import { ProductionService } from "@/lib/video/autopilot/service";
 import { DEFAULT_ROUTES, ModelRuntime } from "@/lib/video/autopilot/runtime";
 import { Ledger } from "@/lib/video/autopilot/ledger";
 import { digest } from "@/lib/video/autopilot/fingerprint";
-import { chapterViews, criticInput, EDITORIAL_PROMPT_VERSION, type ChapterRepair } from "@/lib/video/autopilot/editorial";
-import { parseRepair, repairOps, sectionsOf, tooLong } from "@/lib/video/autopilot/editorial-repair";
+import { chapterViews, criticInput, EDITORIAL_PROMPT_VERSION, repairChanges, stayingLines, type ChapterRepair } from "@/lib/video/autopilot/editorial";
+import { canCommit, parseRepair, REPAIR_SCHEMA, repairOps, sectionsOf, tooLong } from "@/lib/video/autopilot/editorial-repair";
 import { sectionMs } from "@/lib/video/autopilot/script";
 import type { SourceOutcome } from "@/lib/source-retrieval";
 import type { ReconcileReport, RunRecord, StepRecord } from "@/lib/video/autopilot/types";
@@ -240,6 +240,69 @@ describe("a repair that changes which lines a chapter has", () => {
     expect(outcomes(report, "review-chapter")).toEqual([["ch-1", "reused"], ["ch-2", "reused"]]);
   });
 
+  it("leaves a line someone commented on, and one with a delivery direction, in place, and its section's others too", { timeout: 120_000 }, async () => {
+    await ws.create();
+    expect((await pass()).run.state).toBe("idle");
+    const stray = lines(await doc()).find((l) => l.text === "The evening was never the whole story.")!;
+    const remove = { sections: [{ section: "S1", lines: [keep("L1"), keep("L2")] }, { section: "S2", lines: [keep("L3"), keep("L4"), keep("L6")] }, { section: "S3", lines: [keep("L7")] }] };
+    const attached = [
+      { op: "addComment", comment: { id: "c-1", target: { kind: "script-line", lineId: stray.id }, text: "I like this one", kind: "note" } },
+      { op: "editScriptLine", lineId: stray.id, delivery: { rate: 1, pronunciations: { evening: "eev-ning" } } },
+    ];
+    const open = async () => viewOf(await doc(), 1).sections.map((s) => s.open);
+    expect(await open()).toEqual([true, true, true]);
+    await personChange([attached[1]]);
+    expect(await open()).toEqual([true, false, true]);
+    await personChange([{ op: "editScriptLine", lineId: stray.id, delivery: null }]);
+    expect(await open()).toEqual([true, true, true]);
+    await personChange([attached[0], attached[1]]);
+    // A corrected claim has the chapter reviewed again, and the repair would take the line out.
+    await personChange([corrected(claimByText(await doc(), "People who saw"), "In one study of 40 adults, people who saw morning light fell asleep earlier that night.")]);
+    await answer("critic", found(STRAY), 3);
+    await answer("repairer", remove, 1);
+    const refused = await pass();
+    expect(refused.run.reason).toContain("in a section whose lines are fixed");
+    expect(lines(await doc()).find((l) => l.id === stray.id)).toMatchObject({ text: stray.text, delivery: { pronunciations: { evening: "eev-ning" } } });
+    // Nothing unusable was stored, so Resume asks again and a repair that only rewords settles it.
+    expect(await recordsOf("repair-chapter")).toEqual([]);
+    await answer("repairer", { lines: [{ line: "L5", text: "The evening was only half the story.", claims: [] }] }, 2);
+    expect((await pass()).run.state).toBe("idle");
+    expect(lines(await doc()).find((l) => l.id === stray.id)).toMatchObject({ text: "The evening was only half the story.", delivery: { pronunciations: { evening: "eev-ning" } } });
+  });
+
+  it("answers for a chapter a person merged past a generated one's size", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await pass();
+    const merged = structuredClone(await doc());
+    merged.script!.chapters = [{ id: "ch-1", title: "All", sectionIds: merged.script!.sections.map((s) => s.id) }];
+    // A section of eleven lines, as a person's edits can leave one.
+    const extra = Array.from({ length: 9 }, (_, i) => ({ id: `line-x${i}`, speaker: "narrator" as const, text: `Another point, number ${i}.`, claimIds: [], estimatedMs: 1_500 }));
+    merged.script!.sections[0].lines.push(...extra);
+    sceneOfSection(merged, merged.script!.sections[0].id).scriptLineIds.push(...extra.map((l) => l.id));
+    const view = viewOf(merged, 0);
+    expect(view.sections).toHaveLength(5);
+    expect(view.sections[0].lineIds.length).toBeGreaterThan(8);
+    const schema = REPAIR_SCHEMA.properties.sections;
+    expect(schema.maxItems).toBeGreaterThanOrEqual(view.sections.length);
+    expect(schema.items.properties.lines.maxItems).toBeGreaterThanOrEqual(view.sections[0].lineIds.length);
+    const label = (id: string) => `L${view.lines.findIndex((l) => l.id === id) + 1}`;
+    const whole = (first: unknown[] = []) => ({ sections: view.sections.map((s, i) => ({ section: `S${i + 1}`, lines: [...s.lineIds.map((id) => keep(label(id))), ...(i === 0 ? first : [])] })) });
+    const parse = (output: unknown) => parseRepair(output, view, new Set(view.lines.map((l) => l.id)), [], (n) => `line-r-${n}`);
+    expect(parse(whole())).toMatchObject({ ok: true });
+    expect(parse(whole([fresh("One more.")]))).toMatchObject({ ok: false, message: expect.stringContaining("more than the 8 it may have") });
+  });
+
+  it("tells one line moved from the lines it passed", () => {
+    const line = (id: string) => ({ lineId: id, text: `Text ${id}.`, claimIds: [] });
+    const section = (...ids: string[]) => ({ sectionId: "s", lines: ids.map(line) });
+    const before = section("a", "b", "c", "d");
+    const moved = (...ids: string[]) => repairChanges({ findings: [], before: [before], sections: [section(...ids)] }).map((c) => [c.kind, "line" in c ? c.line.lineId : c.was.lineId]);
+    expect(moved("d", "a", "b", "c")).toEqual([["moved", "d"]]);
+    expect(moved("b", "c", "d", "a")).toEqual([["moved", "a"]]);
+    expect(moved("a", "b", "c", "d")).toEqual([]);
+    expect(stayingLines(before.lines, section("d", "new", "a", "c").lines)).toEqual(["a", "c"]);
+  });
+
   it.each([
     ["a section left with no line", { sections: [{ section: "S1", lines: [keep("L1"), keep("L2")] }, { section: "S2", lines: [keep("L3"), keep("L4"), keep("L5"), keep("L6"), keep("L7")] }, { section: "S3", lines: [] }] }, "leaves a section with no line"],
     ["a claim it may not cite", { sections: [{ section: "S1", lines: [keep("L1"), keep("L2"), fresh("Light cures insomnia.", ["C3"])] }, { section: "S2", lines: [keep("L3"), keep("L4"), keep("L5"), keep("L6")] }, { section: "S3", lines: [keep("L7")] }] }, "cites a claim it may not cite"],
@@ -400,6 +463,10 @@ describe("a section a repair may only reword", () => {
     const tight = structuredClone(d);
     tight.format.maxDurationMs = tight.storyboard!.scenes.reduce((sum, s) => sum + s.durationTargetMs.max, 0) + 1_000;
     expect(tooLong(tight, { before, sections: after })).toMatch(/longer than the \d+ seconds this format allows/);
+    // A repair stored while the video still had room is held to the length it has now.
+    const stored = { findings: [], before, sections: after };
+    expect(canCommit(d, stored, viewOf(d, 1), all(d))).toBe(true);
+    expect(canCommit(tight, stored, viewOf(tight, 1), all(tight))).toBe(false);
     tight.format.maxDurationMs = 5_000;
     expect(tooLong(tight, { before, sections: before })).toBeNull();
     expect(repairOps(d, { findings: [], before, sections: before }).ops).toEqual([]);
@@ -432,6 +499,40 @@ describe("a review made under the previous prompt version", () => {
     expect(await calls("critic")).toBe(before + 1);
     expect(outcomes(again.report, "review-chapter")).toEqual([["ch-1", "reused"], ["ch-2", "ran"]]);
     expect(again.report.findings.filter((f) => f.code === "editorial_open")).toEqual([]);
+  });
+
+  /** The person rewrites every line of the second chapter, so nothing is left in it to review but its titles. */
+  async function takeEveryLine() {
+    const d = await doc();
+    const ids = d.script!.chapters![1].sectionIds.flatMap((id) => d.script!.sections.find((s) => s.id === id)!.lines.map((l) => l.id));
+    await personChange(ids.map((id) => ({ op: "editScriptLine", lineId: id, text: `Mine, ${id}.`, claimIds: [] })));
+  }
+  const open = (report: ReconcileReport) => report.findings.filter((f) => f.code === "editorial_open");
+
+  it("still holds for the chapter's titles once every line is the person's, when no review can be made", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await answer("critic", found(finding("T1", "The title states a fact.", "Ask a question.", "factual-accuracy")), 2);
+    await pass();
+    expect((await doc()).stage).not.toBe("review");
+    await asPrevious({ "ch-2": [{ lineId: null, title: "Who sets the clock", rubric: "factual-accuracy", severity: "material", problem: "The title states a fact.", fix: "Ask a question." }] });
+    await takeEveryLine();
+    const before = await ws.modelCalls();
+    const { report } = await pass();
+    expect(await ws.modelCalls()).toBe(before);
+    expect(open(report)).toHaveLength(1);
+    expect((await doc()).stage).not.toBe("review");
+  });
+
+  it("and so does a review from before a repair took a line out, when the one after it was never made", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await answer("critic", found(STRAY, finding("T1", "The title states a fact.", "Ask a question.", "factual-accuracy")), 2);
+    await answer("critic", { nonsense: true }, 3);
+    await answer("repairer", { sections: [{ section: "S1", lines: [keep("L1"), keep("L2")] }, { section: "S2", lines: [keep("L3"), keep("L4"), keep("L6")] }, { section: "S3", lines: [keep("L7")] }] }, 1);
+    expect((await pass()).run.state).toBe("failed");
+    await takeEveryLine();
+    const { report } = await pass();
+    expect(open(report)).toHaveLength(1);
+    expect((await doc()).stage).not.toBe("review");
   });
 
   it("is made again from two versions back, whatever it found", { timeout: 120_000 }, async () => {
