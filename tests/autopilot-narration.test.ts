@@ -578,6 +578,35 @@ describe("a narrated run", () => {
     expect(after.stage).toBe("review");
   });
 
+  it("keeps the take of every scene whose words an editorial repair left as they were, and narrates only the one it gave another line", { timeout: 120_000 }, async () => {
+    await ws.create();
+    expect((await pass()).run.state).toBe("idle");
+    const before = await doc();
+    const takes = new Map(speakingScenes(before).map((s) => [s.id, (voiceClip(before, s) as AudioClip).source.mediaId]));
+    const bought = engine.requests.length;
+    expect(bought).toBe(takes.size);
+    // A corrected claim has chapter 2 revised and reviewed again; its review asks for a line, which the repair adds to the summary (#386).
+    const answer = (role: string, value: unknown, nth: number) => writeFile(path.join(ws.fakeDir, `output-${role}.${nth}.json`), JSON.stringify(value));
+    const keep = (line: string) => ({ line, text: null, claims: [] });
+    await answer("critic", { findings: [{ line: "L3", rubric: "structure", severity: "material", problem: "The chapter stops without a close.", fix: "Add a closing line." }] }, 3);
+    await answer("repairer", { sections: [{ section: "S1", lines: [keep("L1"), keep("L2")] }, { section: "S2", lines: [keep("L3"), { line: null, text: "The morning will show you.", claims: [] }] }] }, 1);
+    await personChange([{ op: "upsertClaim", claim: sent(claimByText(before, "People who saw"), { text: "In one study of 40 adults, people who saw morning light fell asleep earlier that night." }) }]);
+    const { report, run } = await pass();
+    expect(run.state, run.reason ?? "").toBe("idle");
+    const after = await doc();
+    const changed = speakingScenes(after).filter((s) => said(after, s) !== said(before, before.storyboard!.scenes.find((x) => x.id === s.id)!));
+    // The revised line's scene and the summary's; the first chapter's scenes are as they were.
+    expect(changed.map((s) => s.id)).toEqual(["scene-3", "scene-4"]);
+    expect(said(after, changed[1])).toMatch(/The morning will show you\.$/);
+    expect(ran(report, "narrate")).toEqual(["scene-3", "scene-4"]);
+    expect(engine.requests).toHaveLength(bought + 2);
+    for (const s of speakingScenes(after)) {
+      const now = (voiceClip(after, s) as AudioClip).source.mediaId;
+      if (changed.some((c) => c.id === s.id)) expect(now, s.id).not.toBe(takes.get(s.id));
+      else expect(now, s.id).toBe(takes.get(s.id));
+    }
+  });
+
   it("registers a take paid for before the pass stopped, without paying for it again", { timeout: 60_000 }, async () => {
     await ws.create();
     // The first registration of a take fails as a crash would; the background registered before it.

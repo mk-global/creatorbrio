@@ -35,7 +35,8 @@ import { ProductionService } from "@/lib/video/autopilot/service";
 import { DEFAULT_ROUTES, ModelRuntime } from "@/lib/video/autopilot/runtime";
 import { Ledger } from "@/lib/video/autopilot/ledger";
 import { ownedClips } from "@/lib/video/autopilot/materialize";
-import { chapterViews, criticInput, keepsOrder, CRITIC_SYSTEM_PROMPT, EDITORIAL_PROMPT_VERSION, isChapterRepair, parseFindings, parseRepair, repairInput, REPAIR_SYSTEM_PROMPT } from "@/lib/video/autopilot/editorial";
+import { chapterViews, criticInput, keepsOrder, CRITIC_SYSTEM_PROMPT, EDITORIAL_PROMPT_VERSION, parseFindings } from "@/lib/video/autopilot/editorial";
+import { isChapterRepair, isLineRepairs, parseRepair, repairInput, REPAIR_SYSTEM_PROMPT } from "@/lib/video/autopilot/editorial-repair";
 import { parseScript, SCRIPT_PROMPT_VERSION, SCRIPT_SYSTEM_PROMPT, wordRange } from "@/lib/video/autopilot/script";
 import { parseRevision } from "@/lib/video/autopilot/revise";
 import { reportHeadline } from "@/lib/video/studio/autopilot-status";
@@ -300,10 +301,33 @@ describe("the critic's and the repairer's answers", () => {
 
     const changeable = new Set([view.lines[1].id]);
     const claims = [{ ref: "C1", id: "claim-1", text: "A claim.", basis: "assessed" as const }];
-    expect(parseRepair({ lines: [{ line: "L2", text: "New words.", claims: ["C1"] }] }, view, changeable, claims)).toEqual({ ok: true, lines: [{ lineId: view.lines[1].id, text: "New words.", claimIds: ["claim-1"] }] });
-    expect(parseRepair({ lines: [{ line: "L1", text: "New words.", claims: [] }] }, view, changeable, claims)).toMatchObject({ ok: false });
-    expect(parseRepair({ lines: [{ line: "L2", text: "New words.", claims: ["C9"] }] }, view, changeable, claims)).toMatchObject({ ok: false });
-    expect(parseRepair({ lines: [{ line: "L2", text: "One.", claims: [] }, { line: "L2", text: "Two.", claims: [] }] }, view, changeable, claims)).toMatchObject({ ok: false });
+    const keep = (line: string) => ({ line, text: null, claims: [] });
+    const answer = (first: unknown[], second: unknown[] = [keep("L3")]) => parseRepair({ sections: [{ section: "S1", lines: first }, { section: "S2", lines: second }] }, view, changeable, claims, (n) => `line-r-${n}`);
+    const kept = (i: number) => ({ lineId: view.lines[i].id, text: view.lines[i].text, claimIds: view.lines[i].claimIds });
+    expect(answer([keep("L1"), { line: "L2", text: "New words.", claims: ["C1"] }])).toEqual({
+      ok: true,
+      sections: [
+        { sectionId: view.sections[0].id, lines: [kept(0), { lineId: view.lines[1].id, text: "New words.", claimIds: ["claim-1"] }] },
+        { sectionId: view.sections[1].id, lines: [kept(2)] },
+      ],
+    });
+    // A line it may not change, returned with the words it has, is the line kept.
+    expect(answer([{ line: "L1", text: view.lines[0].text, claims: [] }, keep("L2")])).toMatchObject({ ok: true, sections: [{ lines: [kept(0), kept(1)] }, { lines: [kept(2)] }] });
+    const refused: Array<[string, unknown]> = [
+      ["changes a line it may not change", answer([{ line: "L1", text: "New words.", claims: [] }, keep("L2")])],
+      ["cites a claim it may not cite", answer([keep("L1"), { line: "L2", text: "New words.", claims: ["C9"] }])],
+      ["returns one line twice", answer([keep("L1"), keep("L2"), keep("L2")])],
+      ["moves or removes a line it may not change", answer([keep("L2")])],
+      ["moves or removes a line it may not change", answer([keep("L2")], [keep("L1"), keep("L3")])],
+      ["leaves a section with no line", answer([keep("L1"), keep("L2")], [])],
+      ["names a line that is not in the chapter", answer([keep("L1"), keep("L9")])],
+      ["is empty, too long", answer([keep("L1"), { line: null, text: null, claims: [] }])],
+      ["is empty, too long", answer([keep("L1"), { line: "L2", text: "x".repeat(301), claims: [] }])],
+      ["gives a section 9 lines", answer([keep("L1"), ...Array.from({ length: 8 }, (_, i) => ({ line: null, text: `New ${i}.`, claims: [] }))])],
+      ["each section of the chapter once", parseRepair({ sections: [{ section: "S1", lines: [keep("L1"), keep("L2")] }] }, view, changeable, claims, String)],
+      ["is not { sections }", parseRepair({ lines: [] }, view, changeable, claims, String)],
+    ];
+    for (const [why, result] of refused) expect(result).toEqual({ ok: false, message: expect.stringContaining(why) });
   });
 });
 
@@ -494,15 +518,27 @@ describe("what an editorial repair may change", () => {
   });
 
   it("is checked as a stored proposal: only lines it may change, usable text and claims in the dossier", async () => {
-    const ok = [{ lineId: "line-2", text: "New words.", claimIds: ["claim-1"] }];
-    expect(isChapterRepair(ok, new Set(["claim-1"]), new Set(["line-2"]))).toBe(true);
-    expect(isChapterRepair([], new Set(), new Set())).toBe(true);
-    expect(isChapterRepair(ok, new Set(["claim-1"]), new Set(["line-3"]))).toBe(false);
-    expect(isChapterRepair(ok, new Set(["claim-2"]), new Set(["line-2"]))).toBe(false);
-    expect(isChapterRepair([{ ...ok[0], text: "" }], new Set(["claim-1"]))).toBe(false);
-    expect(isChapterRepair([{ ...ok[0], text: "a\nb" }], new Set(["claim-1"]))).toBe(false);
-    expect(isChapterRepair([ok[0], ok[0]], new Set(["claim-1"]))).toBe(false);
-    expect(isChapterRepair({ lines: ok }, new Set(["claim-1"]))).toBe(false);
+    const line = { lineId: "line-2", text: "New words.", claimIds: ["claim-1"] };
+    const repair = (lines: unknown[], findings: unknown = []) => ({ findings, before: [{ sectionId: "sec-1", lines: [{ ...line, text: "Old words.", claimIds: ["claim-gone"] }] }], sections: [{ sectionId: "sec-1", lines }] });
+    const known = new Set(["claim-1"]);
+    expect(isChapterRepair(repair([line]), known)).toBe(true);
+    expect(isChapterRepair(repair([line]), new Set(["claim-2"]))).toBe(false);
+    expect(isChapterRepair(repair([{ ...line, text: "" }]), known)).toBe(false);
+    expect(isChapterRepair(repair([{ ...line, text: "a\nb" }]), known)).toBe(false);
+    expect(isChapterRepair(repair([line, line]), known)).toBe(false);
+    expect(isChapterRepair(repair([line], [null]), known)).toBe(false);
+    expect(isChapterRepair({ sections: repair([line]).sections }, known)).toBe(false);
+    // A line the repair kept is the chapter's, whatever it says: it never makes a repair paid for one that cannot be committed.
+    const odd = { lineId: "line-1", text: "Two\nlines.", claimIds: Array.from({ length: 8 }, (_, i) => `claim-gone-${i}`) };
+    const beside = (kept: typeof odd) => ({ findings: [], before: [{ sectionId: "sec-1", lines: [odd, { ...line, text: "Old words." }] }], sections: [{ sectionId: "sec-1", lines: [kept, line] }] });
+    expect(isChapterRepair(beside(odd), known)).toBe(true);
+    expect(isChapterRepair(beside({ ...odd, text: "Two\nother lines." }), known)).toBe(false);
+    // The form stored before #386 is read for what it wrote and is never one to commit.
+    expect(isChapterRepair([line], known)).toBe(false);
+    expect(isLineRepairs([line], known)).toBe(true);
+    expect(isLineRepairs([], new Set())).toBe(true);
+    expect(isLineRepairs([line, line], known)).toBe(false);
+    expect(isLineRepairs([{ ...line, text: "" }], known)).toBe(false);
   });
 });
 
@@ -1429,7 +1465,9 @@ describe("what the critic reads around a chapter", () => {
     const second = (await inputsOf("critic")).at(-1)!;
     expect(second).toContain("The line before the chapter (context only):\n(none)");
     expect(second).not.toContain("My own closing words");
-    expect(second).not.toContain(chapterLines(d, 0)[1].text);
+    // Nothing further off stands in for it: the lines before are only what the listener has heard, with the person's counted (#386).
+    expect(outsideBlocks(second)).toContain("What the listener has already heard, the lines of the earlier chapters in order, context only (2; the person's own lines among them, left out: 1):");
+    expect(blocksOf(second)).toContain(chapterLines(d, 0).slice(0, 2).map((l) => l.text).join("\n"));
     // Left as it was written, the same line is the context.
     const before = viewsOf(d)[1];
     expect(before.before?.id).toBe(last.id);
@@ -1464,8 +1502,9 @@ describe("the answers' limits", () => {
     const claims = Array.from({ length: 7 }, (_, i) => ({ ref: `C${i + 1}`, id: `claim-${i + 1}`, text: `Claim ${i + 1}.`, basis: "assessed" as const }));
     const refs = claims.map((c) => c.ref);
     const view = viewsOf(d)[0];
-    expect(parseRepair({ lines: [{ line: "L2", text: "New words.", claims: refs.slice(0, 6) }] }, view, new Set([view.lines[1].id]), claims)).toMatchObject({ ok: true });
-    expect(parseRepair({ lines: [{ line: "L2", text: "New words.", claims: refs }] }, view, new Set([view.lines[1].id]), claims)).toMatchObject({ ok: false, message: "a repaired line cites 7 claims, more than the 6 a line may cite" });
+    const citing = (cited: string[]) => ({ sections: [{ section: "S1", lines: [{ line: "L1", text: null, claims: [] }] }, { section: "S2", lines: [{ line: "L2", text: "New words.", claims: cited }, { line: "L3", text: null, claims: [] }] }] });
+    expect(parseRepair(citing(refs.slice(0, 6)), view, new Set([view.lines[1].id]), claims, String)).toMatchObject({ ok: true });
+    expect(parseRepair(citing(refs), view, new Set([view.lines[1].id]), claims, String)).toMatchObject({ ok: false, message: "a repaired line cites 7 claims, more than the 6 a line may cite" });
     expect(parseRevision({ text: "A new line.", claims: refs.slice(0, 6) }, claims)).toMatchObject({ ok: true });
     expect(parseRevision({ text: "A new line.", claims: refs }, claims)).toMatchObject({ ok: false });
     const script = structuredClone(SCRIPT);

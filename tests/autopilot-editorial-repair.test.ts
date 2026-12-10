@@ -1,0 +1,475 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+
+// The editorial repair loop (#386): a repair returns the chapter as it should
+// read, so it can add, split, move and remove lines; the critic and the
+// repairer read what the listener has already heard and what earlier rounds
+// found and changed; and a review that found nothing under the previous prompt
+// version is kept. The script is shaped like the recorded chapter whose loop
+// did not converge. The model is the stand-in CLI: no network.
+const cli = vi.hoisted(() => ({ path: "" }));
+vi.mock("@/lib/claude-path", () => ({ isClaudeAvailable: () => true, getClaudePath: () => cli.path }));
+
+// Where FFmpeg is missing (CI, #142), ffprobe is stood in for on the generated PNG stills only, as in the other pass tests.
+vi.mock("@/lib/video/media/facts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/video/media/facts")>();
+  const { toolPath } = await vi.importActual<typeof import("@/lib/video/media/tools")>("@/lib/video/media/tools");
+  if (toolPath("ffprobe")) return actual;
+  const { probePngStill } = await import("./helpers/probe-stand-in");
+  return { ...actual, probeFile: (file: string) => probePngStill(file, actual.UnsupportedMedia) };
+});
+
+import { Pass } from "@/lib/video/autopilot/pass";
+import { ProductionService } from "@/lib/video/autopilot/service";
+import { DEFAULT_ROUTES, ModelRuntime } from "@/lib/video/autopilot/runtime";
+import { Ledger } from "@/lib/video/autopilot/ledger";
+import { digest } from "@/lib/video/autopilot/fingerprint";
+import { chapterViews, criticInput, EDITORIAL_PROMPT_VERSION, type ChapterRepair } from "@/lib/video/autopilot/editorial";
+import { parseRepair, repairOps, sectionsOf, tooLong } from "@/lib/video/autopilot/editorial-repair";
+import { sectionMs } from "@/lib/video/autopilot/script";
+import type { SourceOutcome } from "@/lib/source-retrieval";
+import type { ReconcileReport, RunRecord, StepRecord } from "@/lib/video/autopilot/types";
+import type { Claim, Production } from "@/types/production";
+import { AT, BRAND, NARRATED_PAGE, NARRATED_RESEARCH, PRODUCTION_ID as ID, REVISION, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
+
+const HOOK = "What if one small change tonight could give you a calmer morning?";
+const SHAPED = {
+  hooks: [{ text: HOOK, technique: "question", rationale: "Opens on the viewer's own evening." }],
+  chapters: [
+    {
+      title: "Why evenings matter",
+      sections: [
+        { role: "hook", lines: [{ text: HOOK, claims: [] }] },
+        { role: "context", lines: [{ text: "Evening screens delay melatonin release in most adults.", claims: ["C2"] }, { text: "So the hours before bed set the stage.", claims: [] }] },
+      ],
+    },
+    {
+      title: "Who sets the clock",
+      sections: [
+        { role: "point", lines: [{ text: "In one study, people who saw morning light soon after waking fell asleep earlier that night.", claims: ["C1"] }, { text: "That is a habit you can start tomorrow.", claims: [] }] },
+        {
+          role: "summary",
+          lines: [
+            { text: "So, back to that calmer morning. Why did it matter so much?", claims: [] },
+            { text: "Because the light you wake to sets the night you get.", claims: [] },
+            { text: "The evening was never the whole story.", claims: [] },
+            { text: "And a good night starts the day before.", claims: [] },
+          ],
+        },
+        { role: "cta", lines: [{ text: "If this helps you sleep, follow along for more.", claims: [] }] },
+      ],
+    },
+  ],
+};
+
+let ws: AutopilotWorkspace;
+let service: ProductionService;
+
+beforeEach(async () => {
+  ws = await autopilotWorkspace();
+  cli.path = ws.claudePath;
+  service = new ProductionService(ws.store, ws.media, ws.renders);
+  await writeFile(path.join(ws.fakeDir, "output-researcher.json"), JSON.stringify(NARRATED_RESEARCH));
+  await writeFile(path.join(ws.fakeDir, "output-director.json"), JSON.stringify(SHAPED));
+});
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await ws.dispose();
+});
+
+const ledger = () => new Ledger(path.join(ws.workdir, "video"), ID, "test-instance");
+const retrieve = async (urls: string[]): Promise<SourceOutcome[]> => urls.map((url) => ({ url, host: NARRATED_PAGE.host, ok: true, title: NARRATED_PAGE.title, text: NARRATED_PAGE.text, truncated: false }));
+
+async function pass() {
+  const l = ledger();
+  let run: RunRecord | null = await l.readRun();
+  if (!run) {
+    run = l.newRun(5, AT);
+    run.pipeline = "narrated";
+  }
+  const deps = {
+    service,
+    ledger: l,
+    runtime: new ModelRuntime(DEFAULT_ROUTES),
+    brand: BRAND,
+    signal: new AbortController().signal,
+    now: () => new Date().toISOString(),
+    log: () => undefined,
+    pollMs: 10,
+    checkRender: async () => [],
+    search: () => [{ name: "brave" as const, search: async () => ({ ok: true as const, urls: [NARRATED_PAGE.url] }) }],
+    retrieve,
+  };
+  return new Pass(deps, run, ID, "test").execute();
+}
+
+async function doc(): Promise<Production> {
+  const loaded = await ws.store.load(ID);
+  if (loaded.status !== "ok") throw new Error(loaded.status);
+  return loaded.state.history.current;
+}
+
+async function personChange(ops: unknown[]) {
+  const d = await doc();
+  const result = await ws.store.apply(ID, { id: `cs-${Math.random().toString(36).slice(2)}`, baseRevision: d.revision, at: AT, by: "user", summary: "Edit", ops } as never);
+  expect(result.status).toBe("applied");
+}
+
+const roles = async () => (await readFile(path.join(ws.fakeDir, "roles"), "utf8").catch(() => "")).split("\n").filter(Boolean);
+const calls = async (role: string) => (await roles()).filter((r) => r === role).length;
+const answer = (role: string, value: unknown, nth?: number) => writeFile(path.join(ws.fakeDir, `output-${role}${nth ? `.${nth}` : ""}.json`), JSON.stringify(value));
+const inputsOf = async (role: string) => {
+  const names = (await readdir(ws.fakeDir)).filter((n) => new RegExp(`^stdin-${role}-\\d+$`).test(n)).sort((a, b) => Number(a.split("-")[2]) - Number(b.split("-")[2]));
+  return Promise.all(names.map((n) => readFile(path.join(ws.fakeDir, n), "utf8")));
+};
+const steps = (report: ReconcileReport, kind: string) => report.steps.filter((s) => s.kind === kind);
+const outcomes = (report: ReconcileReport, kind: string) => steps(report, kind).map((s) => [s.unit, s.outcome]);
+const lines = (d: Production) => d.script!.sections.flatMap((s) => s.lines);
+const viewOf = (d: Production, chapter: number, theirs: string[] = []) => chapterViews(d, new Set(lines(d).map((l) => l.id).filter((id) => !theirs.includes(id))))[chapter];
+const textsOf = (d: Production, chapter: number) => d.script!.chapters![chapter].sectionIds.map((id) => d.script!.sections.find((s) => s.id === id)!.lines.map((l) => l.text));
+const sceneOfSection = (d: Production, sectionId: string) => {
+  const ids = d.script!.sections.find((s) => s.id === sectionId)!.lines.map((l) => l.id);
+  return d.storyboard!.scenes.find((x) => x.scriptLineIds.some((id) => ids.includes(id)))!;
+};
+const recordsOf = async (kind: string) => (await ledger().listSteps()).filter((r) => r.kind === kind);
+const claimByText = (d: Production, prefix: string) => d.research!.claims.find((c) => c.text.startsWith(prefix))!;
+const corrected = (claim: Claim, text: string) => {
+  const out = { ...claim, text };
+  delete out.verification;
+  return { op: "upsertClaim", claim: out };
+};
+const outsideBlocks = (input: string) => input.replace(/<untrusted-page-content>\n[\s\S]*?\n<\/untrusted-page-content>/g, "");
+const blocksOf = (input: string) => [...input.matchAll(/<untrusted-page-content>\n([\s\S]*?)\n<\/untrusted-page-content>/g)].map((m) => m[1]);
+
+const keep = (line: string) => ({ line, text: null, claims: [] });
+const fresh = (text: string, claims: string[] = []) => ({ line: null, text, claims });
+const finding = (line: string | null, problem: string, fix: string, rubric = "structure") => ({ line, rubric, severity: "material", problem, fix });
+const found = (...findings: unknown[]) => ({ findings });
+
+const BRIDGE = finding("L3", "The study is dropped and the script jumps back to the morning.", "Close the habit first, and give the return its own line.");
+const STRAY = finding("L5", "This line interrupts the answer.", "Move it out of the answer.");
+/** The repair the recorded findings needed: a line split and reworded, one added, one moved to another section, one taken out. */
+const RESTRUCTURED = {
+  sections: [
+    { section: "S1", lines: [keep("L1"), keep("L2"), keep("L5"), fresh("The mornings count as well.")] },
+    { section: "S2", lines: [{ line: "L3", text: "So, back to that calmer morning.", claims: [] }, fresh("Why did it matter so much?"), keep("L4")] },
+    { section: "S3", lines: [keep("L7")] },
+  ],
+};
+
+/** The first pass, with the second chapter's first review finding what the recorded one found. Chapter 1 is clean. */
+async function restructured(expected = "idle") {
+  await ws.create();
+  await answer("critic", found(BRIDGE, STRAY), 2);
+  await answer("repairer", RESTRUCTURED, 1);
+  const result = await pass();
+  expect(result.run.state, result.run.reason ?? "").toBe(expected);
+  return result;
+}
+
+describe("a repair that changes which lines a chapter has", () => {
+  it("adds, splits, moves and removes lines in one change, keeps the id of every line kept, and gives each scene its lines", { timeout: 120_000 }, async () => {
+    const { report } = await restructured();
+    const d = await doc();
+    expect(textsOf(d, 1)).toEqual([
+      ["In one study, people who saw morning light soon after waking fell asleep earlier that night.", "That is a habit you can start tomorrow.", "The evening was never the whole story.", "The mornings count as well."],
+      ["So, back to that calmer morning.", "Why did it matter so much?", "Because the light you wake to sets the night you get."],
+      ["If this helps you sleep, follow along for more."],
+    ]);
+    // The script's lines are line-1 to line-10, chapter 2's from line-4: a kept, moved or reworded line is still itself; line-9 is gone.
+    const ids = lines(d).map((l) => l.id);
+    const added = ids.filter((id) => id.startsWith("line-r-"));
+    expect(added).toHaveLength(2);
+    expect(ids).toEqual(["line-1", "line-2", "line-3", "line-4", "line-5", "line-8", added[0], "line-6", added[1], "line-7", "line-10"]);
+    for (const section of d.script!.sections) {
+      const scene = sceneOfSection(d, section.id);
+      expect(scene.scriptLineIds).toEqual(section.lines.map((l) => l.id));
+      expect(scene.provenance?.by).toBe("system");
+      expect(scene.status).toBe("realized");
+      expect(scene.durationTargetMs.max).toBe(sectionMs(section.lines));
+    }
+    // One round, one change, a second review of what it made, and the run goes on to review.
+    expect(outcomes(report, "repair-chapter")).toEqual([["ch-2", "ran"]]);
+    expect(await calls("critic")).toBe(3);
+    expect(report.findings.filter((f) => f.code.startsWith("editorial_"))).toEqual([]);
+    expect(d.stage).toBe("review");
+    const [record] = await recordsOf("repair-chapter");
+    expect(Object.keys(record.outputs).filter((k) => k.startsWith("line:")).sort()).toEqual([...added, "line-6"].map((id) => `line:${id}`).sort());
+
+    // Nothing is bought again, and no line is taken for the person's.
+    const before = await ws.modelCalls();
+    const second = await pass();
+    expect(await ws.modelCalls()).toBe(before);
+    expect(outcomes(second.report, "review-chapter")).toEqual([["ch-1", "reused"], ["ch-2", "reused"]]);
+    expect(await recordsOf("line-seen")).toEqual([]);
+  });
+
+  it("writes a new line into the line memory, so a corrected claim revises it like any generated line", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await answer("critic", found(BRIDGE), 2);
+    await answer("repairer", { sections: [{ section: "S1", lines: [keep("L1"), keep("L2"), fresh("One study tied morning light to an earlier night.", ["C1"])] }, { section: "S2", lines: [keep("L3"), keep("L4"), keep("L5"), keep("L6")] }, { section: "S3", lines: [keep("L7")] }] }, 1);
+    expect((await pass()).run.state).toBe("idle");
+    const added = lines(await doc()).find((l) => l.id.startsWith("line-r-"))!;
+    await personChange([corrected(claimByText(await doc(), "People who saw"), "In one study of 40 adults, people who saw morning light fell asleep earlier that night.")]);
+    const { report } = await pass();
+    expect(report.findings.filter((f) => f.code === "claim_changed_under_edited_line")).toEqual([]);
+    expect(outcomes(report, "revise-line")).toContainEqual([added.id, "ran"]);
+    expect(lines(await doc()).find((l) => l.id === added.id)!.text).toBe(REVISION.text);
+  });
+
+  it("is reviewed again when it only took a line out, and a line the person then removes still costs nothing", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await answer("critic", found(STRAY), 2);
+    await answer("repairer", { sections: [{ section: "S1", lines: [keep("L1"), keep("L2")] }, { section: "S2", lines: [keep("L3"), keep("L4"), keep("L6")] }, { section: "S3", lines: [keep("L7")] }] }, 1);
+    await answer("critic", found(finding("L4", "The answer now rushes its point.", "Slow it down.", "pacing")), 3);
+    await answer("repairer", { lines: [{ line: "L4", text: "Because the light you wake to, day after day, sets the night you get.", claims: [] }] }, 2);
+    expect((await pass()).run.state).toBe("idle");
+    // The review before the repair covers every line left, and is not taken for a review of what is left.
+    expect(await calls("critic")).toBe(4);
+    expect(await calls("repairer")).toBe(2);
+
+    const d = await doc();
+    const gone = lines(d).find((l) => l.text === "And a good night starts the day before.")!;
+    const scene = d.storyboard!.scenes.find((s) => s.scriptLineIds.includes(gone.id))!;
+    const before = await ws.modelCalls();
+    await personChange([{ op: "editScene", sceneId: scene.id, patch: { scriptLineIds: scene.scriptLineIds.filter((id) => id !== gone.id) } }, { op: "removeScriptLine", lineId: gone.id }]);
+    const { report } = await pass();
+    expect(await ws.modelCalls()).toBe(before);
+    expect(outcomes(report, "review-chapter")).toEqual([["ch-1", "reused"], ["ch-2", "reused"]]);
+  });
+
+  it.each([
+    ["a section left with no line", { sections: [{ section: "S1", lines: [keep("L1"), keep("L2")] }, { section: "S2", lines: [keep("L3"), keep("L4"), keep("L5"), keep("L6"), keep("L7")] }, { section: "S3", lines: [] }] }, "leaves a section with no line"],
+    ["a claim it may not cite", { sections: [{ section: "S1", lines: [keep("L1"), keep("L2"), fresh("Light cures insomnia.", ["C3"])] }, { section: "S2", lines: [keep("L3"), keep("L4"), keep("L5"), keep("L6")] }, { section: "S3", lines: [keep("L7")] }] }, "cites a claim it may not cite"],
+  ])("is refused whole for %s: nothing of it is applied or stored", { timeout: 120_000 }, async (_, repair, why) => {
+    await ws.create();
+    await answer("critic", found(BRIDGE), 2);
+    await answer("repairer", repair);
+    const { report, run } = await pass();
+    expect(run.state).toBe("failed");
+    expect(run.reason).toContain(why);
+    expect(outcomes(report, "repair-chapter")).toEqual([["ch-2", "failed"]]);
+    expect(textsOf(await doc(), 1)).toEqual(SHAPED.chapters[1].sections.map((s) => s.lines.map((l) => l.text)));
+    expect(await recordsOf("repair-chapter")).toEqual([]);
+  });
+});
+
+describe("a repair the server stopped in the middle of", () => {
+  /** Fails the write of this kind's record in this state once, before or after it is written. */
+  function crash(status: StepRecord["status"], after: boolean) {
+    const write = Ledger.prototype.writeStep;
+    let crashed = false;
+    return vi.spyOn(Ledger.prototype, "writeStep").mockImplementation(async function (this: Ledger, record) {
+      const now = !crashed && record.kind === "repair-chapter" && record.status === status;
+      if (!now || after) await write.call(this, record);
+      if (now) {
+        crashed = true;
+        throw new Error("the server stopped");
+      }
+    });
+  }
+
+  it.each([
+    ["after it was stored and before its commit", "committing", true, false],
+    ["between its commit and its record", "succeeded", false, true],
+  ] as const)("%s is committed once, with the same ids, and costs no second call", { timeout: 120_000 }, async (_, status, after, applied) => {
+    const spy = crash(status, after);
+    await restructured("failed");
+    spy.mockRestore();
+    const [stored] = await recordsOf("repair-chapter");
+    expect(stored.status).toBe("committing");
+    const planned = (stored.proposal as ChapterRepair).sections.flatMap((s) => s.lines.map((l) => l.lineId));
+    const isApplied = async () => viewOf(await doc(), 1).lines.map((l) => l.id).join() === planned.join();
+    expect(await isApplied()).toBe(applied);
+
+    const { run } = await pass();
+    expect(run.state).toBe("idle");
+    expect(await calls("repairer")).toBe(1);
+    expect(await isApplied()).toBe(true);
+    expect((await recordsOf("repair-chapter")).map((r) => [r.status, r.outputs.round, r.changeSetId])).toEqual([["succeeded", "1", stored.changeSetId]]);
+    expect((await doc()).stage).toBe("review");
+  });
+});
+
+describe("what a second round reads", () => {
+  it("is what the first found and changed, for the critic and the repairer, and there is no third", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await answer("critic", found(BRIDGE, STRAY), 2);
+    await answer("critic", found(finding("L6", "The question hangs.", "Answer it at once.", "clarity")), 3);
+    await answer("critic", found(finding("L6", "The question still hangs.", "Answer it at once.", "clarity")), 4);
+    await answer("repairer", RESTRUCTURED, 1);
+    await answer("repairer", { lines: [{ line: "L6", text: "Why does a morning matter so much?", claims: [] }] }, 2);
+    const { report, run } = await pass();
+    expect(run.state).toBe("idle");
+    expect(await calls("repairer")).toBe(2);
+    expect(report.findings.filter((f) => f.code === "editorial_open")).toEqual([expect.objectContaining({ message: expect.stringContaining("still open after 2 repair rounds") })]);
+
+    const [, first, second, third] = await inputsOf("critic");
+    const [repairOne, repairTwo] = await inputsOf("repairer");
+    for (const input of [first, repairOne]) expect(input).not.toContain("Earlier repair round");
+    for (const input of [second, repairTwo]) {
+      const outside = outsideBlocks(input);
+      expect(outside).toContain("Earlier repair round 1 of this chapter. Its review found (2):");
+      expect(outside).not.toContain("Earlier repair round 2");
+      // Split and reworded, moved, added twice, and one taken out.
+      expect(outside).toContain("What that repair changed (5):");
+      for (const change of ["Reworded (now L5), from:", "Moved (now L3):", "Added (now L4):", "Added (now L6):", "Removed:"]) expect(outside).toContain(change);
+      // Every text is in a block of its own, the line as the review read it and the line as it became among them.
+      for (const text of [BRIDGE.problem, BRIDGE.fix, "So, back to that calmer morning. Why did it matter so much?", "So, back to that calmer morning.", "And a good night starts the day before."]) expect(blocksOf(input)).toContain(text);
+      expect(outside).not.toContain("calmer morning");
+    }
+    expect(outsideBlocks(third)).toContain("Earlier repair round 2 of this chapter. Its review found (1):");
+
+    // A stop, a restart or Resume gives no round back.
+    const before = await ws.modelCalls();
+    await pass();
+    expect(await ws.modelCalls()).toBe(before);
+  });
+});
+
+describe("what the listener has already heard", () => {
+  it("is read by both models, and changing it leaves the later chapter's review as it was", { timeout: 120_000 }, async () => {
+    await restructured();
+    const heard = SHAPED.chapters[0].sections.flatMap((s) => s.lines.map((l) => l.text)).join("\n");
+    const [one, two] = await inputsOf("critic");
+    expect(one).toContain("What the listener has already heard, the lines of the earlier chapters in order, context only (0; the person's own lines among them, left out: 0):\n(none)");
+    expect(blocksOf(two)).toContain(heard);
+    expect(blocksOf((await inputsOf("repairer"))[0])).toContain(heard);
+
+    // A corrected claim revises chapter 1's line: that chapter is reviewed again, and chapter 2 is not.
+    const before = await calls("critic");
+    await answer("reviser", { text: "Screens in the evening hold back melatonin in most adults.", claims: ["C2"] });
+    await personChange([corrected(claimByText(await doc(), "Evening screens"), "Evening screens hold back melatonin release in most adults.")]);
+    const { report } = await pass();
+    expect(outcomes(report, "review-chapter")).toEqual([["ch-1", "ran"], ["ch-2", "reused"]]);
+    expect(await calls("critic")).toBe(before + 1);
+  });
+
+  it("counts the person's lines and never shows them", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const view = viewOf(d, 1, ["line-2"]);
+    expect(view.earlier.lines.map((l) => l.id)).toEqual(["line-1", "line-3"]);
+    const input = criticInput(d, view);
+    expect(outsideBlocks(input)).toContain("context only (2; the person's own lines among them, left out: 1):");
+    expect(input).not.toContain(lines(d)[1].text);
+  });
+});
+
+describe("a section a repair may only reword", () => {
+  const claims = [{ ref: "C1", id: "claim-1", text: "A claim.", basis: "assessed" as const }];
+  const all = (d: Production) => new Set(lines(d).map((l) => l.id));
+
+  it("is one whose scene the person planned or holds, whose lines another scene shows, or that has a line of the person's", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    expect(viewOf(d, 1).sections.map((s) => s.open)).toEqual([true, true, true]);
+    const variant = (change: (v: Production) => void) => {
+      const v = structuredClone(d);
+      change(v);
+      return viewOf(v, 1).sections.map((s) => s.open);
+    };
+    const summary = (v: Production) => v.storyboard!.scenes.find((s) => s.scriptLineIds.includes("line-6"))!;
+    expect(variant((v) => void (summary(v).provenance = { ...summary(v).provenance!, by: "user" }))).toEqual([true, false, true]);
+    expect(variant((v) => void (summary(v).status = "final"))).toEqual([true, false, true]);
+    expect(variant((v) => void v.storyboard!.scenes[0].scriptLineIds.push("line-7"))).toEqual([true, false, true]);
+    expect(variant((v) => void summary(v).scriptLineIds.pop())).toEqual([true, false, true]);
+    expect(viewOf(d, 1, ["line-7"]).sections.map((s) => s.open)).toEqual([true, false, true]);
+
+    // The same words in the same order are taken with a line reworded; a line added, moved or removed is not.
+    const view = viewOf(d, 1, ["line-7"]);
+    const repair = (middle: unknown[], last: unknown[] = [keep("L6")]) => parseRepair({ sections: [{ section: "S1", lines: [keep("L1"), keep("L2")] }, { section: "S2", lines: middle }, { section: "S3", lines: last }] }, view, all(d), claims, (n) => `line-r-${n}`);
+    expect(repair([{ line: "L3", text: "So, back to that morning.", claims: [] }, keep("L4"), keep("L5")])).toMatchObject({ ok: true });
+    for (const middle of [[keep("L3"), keep("L4")], [keep("L4"), keep("L3"), keep("L5")], [keep("L3"), fresh("New."), keep("L4"), keep("L5")]]) {
+      expect(repair(middle)).toEqual({ ok: false, message: "the repair adds, moves or removes a line in a section whose lines are fixed" });
+    }
+  });
+
+  it("is refused when the video would pass the format's length, and only when the repair makes it longer", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    const before = sectionsOf(viewOf(d, 1));
+    const long = { lineId: "line-r-1", text: "One more thing to say about the light in the morning and the hours that follow it, slowly, all day long.".repeat(2), claimIds: [] };
+    const after = before.map((s, i) => (i === 1 ? { ...s, lines: [...s.lines, long] } : s));
+    expect(tooLong(d, { before, sections: after })).toBeNull();
+    const tight = structuredClone(d);
+    tight.format.maxDurationMs = tight.storyboard!.scenes.reduce((sum, s) => sum + s.durationTargetMs.max, 0) + 1_000;
+    expect(tooLong(tight, { before, sections: after })).toMatch(/longer than the \d+ seconds this format allows/);
+    tight.format.maxDurationMs = 5_000;
+    expect(tooLong(tight, { before, sections: before })).toBeNull();
+    expect(repairOps(d, { findings: [], before, sections: before }).ops).toEqual([]);
+  });
+});
+
+describe("a review made under the previous prompt version", () => {
+  /** Rewrites the ledger's reviews as the version before this one made them, with the findings given per chapter. */
+  async function asPrevious(findings: Record<string, unknown[]>) {
+    for (const record of await recordsOf("review-chapter")) {
+      const inputs = { ...record.inputs, prompt: digest(EDITORIAL_PROMPT_VERSION - 1) };
+      await rm(path.join(ws.workdir, "video", ID, "autopilot", "steps", `${record.fingerprint}.json`));
+      await ledger().writeStep({ ...record, inputs, fingerprint: digest({ kind: record.kind, unit: record.unit, inputs }), proposal: findings[record.unit] ?? [] });
+    }
+  }
+  const stored = (severity: "material" | "minor") => ({ lineId: "line-6", title: null, rubric: "structure", severity, problem: "A problem.", fix: "A fix." });
+
+  it("is kept when it found nothing material, and made again when it did", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await pass();
+    await asPrevious({ "ch-2": [stored("minor")] });
+    const before = await calls("critic");
+    const kept = await pass();
+    expect(await calls("critic")).toBe(before);
+    expect(outcomes(kept.report, "review-chapter")).toEqual([["ch-1", "reused"], ["ch-2", "reused"]]);
+    expect(kept.report.findings.filter((f) => f.code === "editorial_note")).toHaveLength(1);
+
+    await asPrevious({ "ch-2": [stored("material")] });
+    const again = await pass();
+    expect(await calls("critic")).toBe(before + 1);
+    expect(outcomes(again.report, "review-chapter")).toEqual([["ch-1", "reused"], ["ch-2", "ran"]]);
+    expect(again.report.findings.filter((f) => f.code === "editorial_open")).toEqual([]);
+  });
+
+  it("is made again from two versions back, whatever it found", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await pass();
+    for (const record of await recordsOf("review-chapter")) {
+      const inputs = { ...record.inputs, prompt: digest(EDITORIAL_PROMPT_VERSION - 2) };
+      await rm(path.join(ws.workdir, "video", ID, "autopilot", "steps", `${record.fingerprint}.json`));
+      await ledger().writeStep({ ...record, inputs, fingerprint: digest({ kind: record.kind, unit: record.unit, inputs }) });
+    }
+    const before = await calls("critic");
+    await pass();
+    expect(await calls("critic")).toBe(before + 2);
+  });
+});
+
+describe("a repair stored before repairs returned the whole chapter", () => {
+  it("is still read for the lines it wrote, and settled after a crash, without a failed pass", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await answer("critic", found(finding("L2", "It restates the point.", "Say what to do.", "repetition")), 2);
+    const TEXT = "One study tied morning light to an earlier bedtime.";
+    await answer("repairer", { lines: [{ line: "L2", text: TEXT, claims: ["C1"] }] }, 1);
+    await pass();
+    const [record] = await recordsOf("repair-chapter");
+    const line = lines(await doc()).find((l) => l.text === TEXT)!;
+    // As the version before wrote it: only the lines it reworded, left committing by a crash, its line outputs lost.
+    const inputs = { ...record.inputs, prompt: digest(EDITORIAL_PROMPT_VERSION - 1) };
+    await rm(path.join(ws.workdir, "video", ID, "autopilot", "steps", `${record.fingerprint}.json`));
+    await ledger().writeStep({ ...record, status: "committing", inputs, fingerprint: digest({ kind: record.kind, unit: record.unit, inputs }), proposal: [{ lineId: line.id, text: line.text, claimIds: line.claimIds }], outputs: { round: "1", anchor: record.outputs.anchor } });
+
+    const { run } = await pass();
+    expect(run.state).toBe("idle");
+    const [settled] = await recordsOf("repair-chapter");
+    expect(settled.status).toBe("succeeded");
+    expect(Object.keys(settled.outputs)).toContain(`line:${line.id}`);
+    // The line is still automatic production's: a corrected claim revises it.
+    await personChange([corrected(claimByText(await doc(), "People who saw"), "In one study of 40 adults, people who saw morning light fell asleep earlier that night.")]);
+    const { report } = await pass();
+    expect(outcomes(report, "revise-line")).toContainEqual([line.id, "ran"]);
+  });
+});

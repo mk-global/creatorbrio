@@ -50,7 +50,8 @@ import { sceneCaption, sceneCaptionSource } from "@/lib/video/production/narrati
 import { estimateMs, isLineRevision, isScriptProposal, lineDigest, narratableClaims, NARRATION_WPM, parseScript, proposedLines, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, scriptInput, scriptOps, wordRange } from "./script";
 import { citesOf, isWrittenLine, judgeLine, LINE_WRITERS, lineMemories, linksDigest, memoryOutputs, type ClaimBases, type LineMemory } from "./line-memory";
 import { parseRevision, REVISE_PROMPT_VERSION, REVISE_SCHEMA, REVISE_SYSTEM_PROMPT, reviseInput } from "./revise";
-import { chapterViews, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORIAL_PROMPT_VERSION, EDITORIAL_RUBRIC_VERSION, isChapterRepair, isStoredFindings, keepsOrder, MAX_REPAIR_ROUNDS, parseFindings, parseRepair, REPAIR_SCHEMA, REPAIR_SYSTEM_PROMPT, repairInput, takenOn, type ChapterView, type EditorialFinding } from "./editorial";
+import { chapterViews, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORIAL_PROMPT_VERSION, EDITORIAL_RUBRIC_VERSION, isStoredFindings, keepsOrder, MAX_REPAIR_ROUNDS, parseFindings, takenOn, type ChapterRepair, type ChapterView, type EditorialFinding } from "./editorial";
+import { canCommit, isChapterRepair, linesWritten, parseRepair, REPAIR_SCHEMA, REPAIR_SYSTEM_PROMPT, repairInput, repairOps, roomMs, sectionsOf, tooLong } from "./editorial-repair";
 import { contextAround, isStoredVerification, locateQuote, parseVerdict, sameVerification, unsupportedWithoutPassages, verificationOf, VERIFIER_SYSTEM_PROMPT, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, VERIFY_SCHEMA, verifyInput, type LocatedPassage } from "./verification";
 import { fit, hasResearch, isResearchProposal, parseResearch, RESEARCH_PROMPT_VERSION, RESEARCH_SCHEMA, RESEARCHER_SYSTEM_PROMPT, researchInput, researchOps, SEARCH_CAP_USD, storableUrl, type ResearchProposal } from "./research";
 import { LIMITS } from "@/lib/video/production/limits";
@@ -887,9 +888,9 @@ export class Pass {
     if (Object.keys(record.outputs).some((k) => k.startsWith("line:"))) return record.outputs;
     if (record.kind === "script" && isScriptProposal(record.proposal, known)) return { ...record.outputs, ...this.writtenOutputs(proposedLines(record.proposal)) };
     if (record.kind === "revise-line" && isLineRevision(record.proposal, known)) return { ...record.outputs, ...this.writtenOutputs([{ id: record.unit, ...record.proposal }]) };
-    if (record.kind === "repair-chapter" && isChapterRepair(record.proposal, known)) {
+    if (record.kind === "repair-chapter") {
       // A repair that changed no line has none to rebuild: its outputs (the round and the chapter it left) stay as they are, never rewritten.
-      const written = this.writtenOutputs(record.proposal.map((r) => ({ id: r.lineId, text: r.text, claimIds: r.claimIds })));
+      const written = this.writtenOutputs(linesWritten(record.proposal, known).map((r) => ({ id: r.lineId, text: r.text, claimIds: r.claimIds })));
       return Object.keys(written).length > 0 ? { ...record.outputs, ...written } : record.outputs;
     }
     return record.outputs;
@@ -1209,18 +1210,19 @@ export class Pass {
       const { views, unattributed } = await this.editorialState();
       const view = views.find((v) => v.chapter.id === chapterId);
       if (!view || (view.lines.length === 0 && view.titles.length === 0)) return;
+      const history = await this.repairHistory(view);
       // With no line of its own left, a chapter keeps what its earlier review found about its titles; nothing is bought for them alone.
-      const reviewed = await this.review(view, view.lines.length > 0);
+      const reviewed = await this.review(view, view.lines.length > 0, history.earlier);
       if (!reviewed) return;
       const findings = reviewed.findings;
-      const history = await this.repairHistory(view);
       const round = Math.max(history.rounds, made);
       // A title is reported, never rewritten: it cites no claim, and a change to the chapter list is outside any scene's scope.
       // A finding the report drops (see `takenOn`) buys nothing: what is repaired is what is reported.
       const material = findings.filter((f) => f.severity === "material" && f.title === null && !takenOn(view, f));
       const changeable = this.changeableLines(view, unattributed);
-      const targets = new Set(material.flatMap((f) => (f.lineId ? [f.lineId] : view.lines.map((l) => l.id))).filter((id) => changeable.has(id)));
-      if (material.length === 0 || round >= MAX_REPAIR_ROUNDS || targets.size === 0 || !(await this.repairChapter(view, material, targets, round + 1, history.named))) {
+      // A repair is bought only for a finding it can act on, and may then change every line of the chapter that is its to change: what settles a finding about order or number is often in the lines around the one it names (#386).
+      const actionable = material.some((f) => (f.lineId ? changeable.has(f.lineId) : changeable.size > 0));
+      if (!actionable || round >= MAX_REPAIR_ROUNDS || !(await this.repairChapter(view, material, changeable, round + 1, history))) {
         this.reportEditorial(view, findings, round, changeable, unattributed);
         return;
       }
@@ -1242,8 +1244,9 @@ export class Pass {
    * removes records from the anchor), no undo or restore, no stop or crash, and no repair that changed no line gives a
    * round back. A repair made before anchors were recorded names none and counts, so a ledger of that kind fails toward
    * fewer rounds, never more.
+   * `earlier` is what the counted rounds found and changed, oldest first, for the next review and repair to read (#386).
    */
-  private async repairHistory(view: ChapterView): Promise<{ rounds: number; named: string[] }> {
+  private async repairHistory(view: ChapterView): Promise<{ rounds: number; named: string[]; earlier: ChapterRepair[] }> {
     const ids = new Set((this.doc.script?.sections ?? []).filter((s) => view.chapter.sectionIds.includes(s.id)).flatMap((s) => s.lines.map((l) => l.id)));
     const records = (await this.deps.ledger.listSteps()).filter((r) => r.status === "succeeded");
     const written = records.filter((r) => r.kind === "script" || r.kind === "revise-line");
@@ -1260,8 +1263,11 @@ export class Pass {
     // Only the ledger's own records can be named, so a damaged record cannot grow what a repair carries forward.
     const known = new Set(written.map((r) => r.fingerprint));
     const named = new Set([...anchor, ...repairs.flatMap(namedBy).filter((fp) => known.has(fp))]);
-    const rounds = repairs.filter((r) => r.inputs.rubric === rubric && r.inputs.prompt === prompt && follows(r)).map((r) => Number(r.outputs.round) || 0);
-    return { rounds: Math.max(0, ...rounds), named: [...named].sort() };
+    const roundOf = (r: StepRecord) => Number(r.outputs.round) || 0;
+    const counted = repairs.filter((r) => r.inputs.rubric === rubric && r.inputs.prompt === prompt && follows(r));
+    // By round and fingerprint, never by a clock, so the same ledger always tells a repair the same.
+    const earlier = [...counted].sort((a, b) => roundOf(a) - roundOf(b) || a.fingerprint.localeCompare(b.fingerprint)).flatMap((r) => (isChapterRepair(r.proposal, null) ? [r.proposal] : []));
+    return { rounds: Math.max(0, ...counted.map(roundOf)), named: [...named].sort(), earlier };
   }
 
   /**
@@ -1287,8 +1293,10 @@ export class Pass {
    * made of at least these items, in the same order and context, still holds for what is left, less its findings about
    * what is gone. A change to automatic content (a revised or repaired line, a corrected claim) is a new item and is
    * reviewed again. Without `buy`, only a review already made is used (null when none holds).
+   * What the critic reads as context is no input either, so it never makes a review stale: the brief, the earlier chapters'
+   * lines, and what the chapter's earlier repair rounds found and changed (`earlier`, #386).
    */
-  private async review(view: ChapterView, buy: boolean): Promise<{ findings: EditorialFinding[] } | null> {
+  private async review(view: ChapterView, buy: boolean, earlier: readonly ChapterRepair[]): Promise<{ findings: EditorialFinding[] } | null> {
     const started = Date.now();
     const unit = view.chapter.id;
     const items = this.reviewItems(view);
@@ -1319,7 +1327,7 @@ export class Pass {
       exhausted: `a chapter's editorial review was attempted ${MAX_ATTEMPTS} times without a usable answer; edit the chapter to try again`,
       systemPrompt: CRITIC_SYSTEM_PROMPT,
       schema: CRITIC_SCHEMA,
-      input: criticInput(this.doc, view),
+      input: criticInput(this.doc, view, earlier),
     });
     const parsed = parseFindings(bought.output, view);
     if (!parsed.ok) {
@@ -1336,41 +1344,65 @@ export class Pass {
    * The review that still holds for these items: one made for exactly them, or else the newest made for at least them, in
    * the same order and context, with how many of its items are gone. A stored review whose findings are not valid is never
    * read: it is passed over, and a review is made again.
+   * A newest review that no longer holds is not passed over for an older one, and the chapter is reviewed again: one that
+   * covers a line a repair took out (the chapter reads differently because automatic production changed it, not because a
+   * person took a line on), and one made under the previous prompt version that found something material. One made under
+   * that version that found nothing material holds, so a better prompt never buys a clean chapter's review again (#386).
    */
   private async keptReview(unit: string, fp: { fingerprint: string; inputs: Record<string, string> }, items: readonly string[]): Promise<{ findings: EditorialFinding[]; removed: number } | null> {
     const exact = await this.deps.ledger.readStep(fp.fingerprint);
     if (exact?.status === "succeeded" && isStoredFindings(exact.proposal)) return { findings: exact.proposal, removed: 0 };
-    const reviews = (await this.deps.ledger.listSteps()).filter((r) => r.kind === "review-chapter" && r.unit === unit && r.status === "succeeded");
-    for (const review of reviews.sort((a, b) => b.at.localeCompare(a.at))) {
-      if (!isStoredFindings(review.proposal) || ["title", "claimsToCite", "rubric", "prompt"].some((k) => review.inputs[k] !== fp.inputs[k])) continue;
+    const records = (await this.deps.ledger.listSteps()).filter((r) => r.unit === unit && r.status === "succeeded");
+    const takenOut = new Set(records.filter((r) => r.kind === "repair-chapter").flatMap((r) => (r.outputs.removed ?? "").split(",")).filter((item) => item !== "" && !items.includes(item)));
+    const previous = digest(EDITORIAL_PROMPT_VERSION - 1);
+    for (const review of records.filter((r) => r.kind === "review-chapter").sort((a, b) => b.at.localeCompare(a.at))) {
+      if (!isStoredFindings(review.proposal) || ["title", "claimsToCite", "rubric"].some((k) => review.inputs[k] !== fp.inputs[k])) continue;
+      if (review.inputs.prompt !== fp.inputs.prompt && review.inputs.prompt !== previous) continue;
       const held = (review.outputs.items ?? "").split(",");
       // The items left must be the earlier ones in their earlier order: a reordered chapter reads differently.
-      if (keepsOrder(items, held)) return { findings: review.proposal, removed: held.length - items.length };
+      if (!keepsOrder(items, held)) continue;
+      if (held.some((item) => takenOut.has(item))) return null;
+      if (review.inputs.prompt === previous && review.proposal.some((f) => f.severity === "material")) return null;
+      return { findings: review.proposal, removed: held.length - items.length };
     }
     return null;
   }
 
   /**
-   * One repair round: the lines the story director rewrote for the material findings, committed in a change set scoped to
-   * them and their scenes. What was written is recorded as the script's and the revisions' lines are, on the record that
-   * commits it (so a crash after the commit keeps it), together with the round and the anchor it followed (see
-   * `repairHistory`). False when a stored repair is not valid: nothing was applied and the chapter's findings stand.
+   * One repair round (#346, #386): the story director returns the chapter as it should read, for the material findings, and
+   * what changed is committed in one change set scoped to the lines it changes and the scenes that show them. What was
+   * written is recorded as the script's and the revisions' lines are, on the record that commits it (so a crash after the
+   * commit keeps it), together with the round, the anchor it followed (see `repairHistory`) and the lines it took out (see
+   * `keptReview`). A new line's id comes from the repair's fingerprint, so a repair committed after a crash is the change
+   * set it was. False when a stored repair is not valid: nothing was applied and the chapter's findings stand.
    */
-  private async repairChapter(view: ChapterView, material: readonly EditorialFinding[], targets: ReadonlySet<string>, round: number, named: readonly string[]): Promise<boolean> {
+  private async repairChapter(view: ChapterView, material: readonly EditorialFinding[], changeable: ReadonlySet<string>, round: number, history: { named: readonly string[]; earlier: readonly ChapterRepair[] }): Promise<boolean> {
     const started = Date.now();
     const unit = view.chapter.id;
     const claims = narratableClaims(this.doc);
     const fp = fingerprint({
       kind: "repair-chapter",
       unit,
-      inputs: { chapter: this.chapterDigest(view), findings: material, targets: [...targets].sort(), claims: claims.map((c) => [c.id, c.text]), round, anchor: named, rubric: EDITORIAL_RUBRIC_VERSION, prompt: EDITORIAL_PROMPT_VERSION },
+      inputs: {
+        chapter: this.chapterDigest(view),
+        // Which lines may be added, moved or removed, and where.
+        sections: view.sections.map((x) => [x.id, x.open, x.lineIds]),
+        findings: material,
+        targets: [...changeable].sort(),
+        claims: claims.map((c) => [c.id, c.text]),
+        round,
+        anchor: history.named,
+        // The earlier rounds change the answer, so they are an input; the earlier chapters' lines are context and are not.
+        earlier: history.earlier,
+        rubric: EDITORIAL_RUBRIC_VERSION,
+        prompt: EDITORIAL_PROMPT_VERSION,
+      },
     });
-    const byId = new Map(view.lines.map((l) => [l.id, l]));
     let record = await this.deps.ledger.readStep(fp.fingerprint);
     let cost: number | null = null;
     let model: string | null = null;
     let why = `round ${round} of ${MAX_REPAIR_ROUNDS}: ${material.length} material finding${material.length === 1 ? "" : "s"}`;
-    if (!((record?.status === "committing" || record?.status === "succeeded") && Array.isArray(record.proposal))) {
+    if (!((record?.status === "committing" || record?.status === "succeeded") && record.proposal !== null)) {
       const bought = await this.callModel({
         role: "director.script",
         fingerprint: fp.fingerprint,
@@ -1379,49 +1411,52 @@ export class Pass {
         exhausted: `a chapter's repair was attempted ${MAX_ATTEMPTS} times without being kept; edit the chapter yourself to settle its findings`,
         systemPrompt: REPAIR_SYSTEM_PROMPT,
         schema: REPAIR_SCHEMA,
-        input: repairInput(view, material, targets, claims),
+        input: repairInput(view, material, changeable, claims, { rounds: history.earlier, roomMs: roomMs(this.doc) }),
       });
       cost = bought.costUsd;
       model = bought.model;
-      const parsed = parseRepair(bought.output, view, targets, claims);
-      if (!parsed.ok) {
-        this.report("repair-chapter", unit, "failed", parsed.message, started, cost, model);
-        throw new Stop("failed", `a chapter's repair was not usable: ${parsed.message}; Resume tries again`);
+      const before = sectionsOf(view);
+      const parsed = parseRepair(bought.output, view, changeable, claims, (n) => `line-r-${fp.fingerprint.slice(0, 16)}-${n + 1}`);
+      const refused = parsed.ok ? tooLong(this.doc, { before, sections: parsed.sections }) : parsed.message;
+      if (!parsed.ok || refused !== null) {
+        this.report("repair-chapter", unit, "failed", refused!, started, cost, model);
+        throw new Stop("failed", `a chapter's repair was not usable: ${refused}; Resume tries again`);
       }
-      // Only the lines it really changes are kept and remembered: a line returned as it was stays as the claims under it left it.
-      const kept = parsed.lines.filter((r) => lineDigest(byId.get(r.lineId)!) !== lineDigest(r));
-      const outputs = { round: String(round), anchor: named.join(","), ...this.writtenOutputs(kept.map((r) => ({ id: r.lineId, text: r.text, claimIds: r.claimIds }))) };
-      record = this.record("repair-chapter", unit, fp, { status: "committing", proposal: kept, changeSetId: `cs-repair-${fp.fingerprint.slice(0, 16)}`, costUsd: cost, model, outputs });
+      const repair: ChapterRepair = { findings: [...material], before, sections: parsed.sections };
+      // Only the lines it really writes are remembered: a line returned as it was stays as the claims under it left it.
+      const written = this.writtenOutputs(linesWritten(repair, this.knownClaimIds()).map((r) => ({ id: r.lineId, text: r.text, claimIds: r.claimIds })));
+      const left = new Set(parsed.sections.flatMap((x) => x.lines.map((l) => l.lineId)));
+      const items = this.reviewItems(view);
+      const removed = view.lines.flatMap((l, i) => (left.has(l.id) ? [] : [items[i]]));
+      const outputs = { round: String(round), anchor: history.named.join(","), ...(removed.length > 0 ? { removed: removed.join(",") } : {}), ...written };
+      record = this.record("repair-chapter", unit, fp, { status: "committing", proposal: repair, changeSetId: `cs-repair-${fp.fingerprint.slice(0, 16)}`, costUsd: cost, model, outputs });
       await this.deps.ledger.writeStep(record);
     } else {
       why = `round ${round}: committing the repair made earlier for these findings; no new model call`;
     }
     // A stored repair that is not valid is never committed or bought again: the chapter stays as it is, with its findings.
     const proposal = record!.proposal;
-    if (!isChapterRepair(proposal, this.knownClaimIds(), targets)) {
+    if (!isChapterRepair(proposal, this.knownClaimIds()) || !canCommit(proposal, view, changeable)) {
       this.findings.push({ code: "stored_repair_invalid", severity: "material", message: `the repair stored for the chapter "${excerpt(view.chapter.title)}" is not valid, so it was not applied; edit its lines in the Outline` });
       this.report("repair-chapter", unit, "failed", "the stored repair is not valid", started);
       return false;
     }
-    const changed = proposal.filter((r) => lineDigest(byId.get(r.lineId)!) !== lineDigest(r));
-    if (changed.length > 0) {
+    const { ops, lineIds, sceneIds } = repairOps(this.doc, proposal);
+    if (ops.length > 0) {
       // Nothing reloads the document between the decision and here, so this holds; it keeps a later change from rewriting a line that moved or was edited.
-      for (const r of changed) {
-        const now = this.findLine(r.lineId);
-        if (!now || lineDigest(now.line) !== lineDigest(byId.get(r.lineId)!)) throw new Retry();
+      const byId = new Map(view.lines.map((l) => [l.id, l]));
+      for (const id of lineIds) {
+        const now = this.findLine(id);
+        if (!now || lineDigest(now.line) !== lineDigest(byId.get(id)!)) throw new Retry();
       }
-      const scenes = [...new Set(changed.flatMap((r) => this.doc.storyboard?.scenes.filter((x) => x.scriptLineIds.includes(r.lineId)).map((x) => x.id) ?? []))];
-      await this.commit(
-        "Lines repaired after an editorial review",
-        [{ id: record!.changeSetId!, ops: changed.map((r) => ({ op: "editScriptLine" as const, lineId: r.lineId, text: r.text, claimIds: r.claimIds, estimatedMs: estimateMs(r.text) })) }],
-        [...changed.map((r) => ({ kind: "script-line" as const, lineId: r.lineId })), ...scenes.map((sceneId) => ({ kind: "scene" as const, sceneId }))]
-      );
+      // A new line is in the scope of the scene it is put in.
+      await this.commit("Lines repaired after an editorial review", [{ id: record!.changeSetId!, ops }], [...lineIds.map((lineId) => ({ kind: "script-line" as const, lineId })), ...sceneIds.map((sceneId) => ({ kind: "scene" as const, sceneId }))]);
     } else {
       why = `round ${round}: the repair changed no line`;
     }
     // The round is recorded even when nothing changed, with the anchor it followed: the chapter's history counts it (see `repairHistory`).
-    await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs: { ...this.lineOutputsOf(record!, this.knownClaimIds()), anchor: named.join(",") }, at: this.deps.now() });
-    this.report("repair-chapter", unit, changed.length > 0 ? "ran" : "skipped", why, started, cost, model);
+    await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs: { ...this.lineOutputsOf(record!, this.knownClaimIds()), anchor: history.named.join(",") }, at: this.deps.now() });
+    this.report("repair-chapter", unit, ops.length > 0 ? "ran" : "skipped", why, started, cost, model);
     return true;
   }
 
