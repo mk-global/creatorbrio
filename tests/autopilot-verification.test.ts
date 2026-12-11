@@ -65,6 +65,23 @@ describe("the labelled verification set", () => {
     }
   });
 
+  it("has long sources whose deciding text is outside the surrounding text the verifier is shown, with controls inside it (#394)", () => {
+    // It proves the side of that text only: the title and other wording in view may hint at the fact, as each case's `why` says.
+    const long: { sources: LabelledSet["sources"]; cases: Array<LabelledSet["cases"][number] & { deciding: string }> } = JSON.parse(readFileSync(path.join(__dirname, "fixtures", "claim-verification-long-sources.json"), "utf8"));
+    expect(new Set(long.cases.map((c) => c.kind))).toEqual(new Set(["beyond-window", "inside-window"]));
+    for (const c of long.cases) {
+      for (const v of c.expected) expect(CLAIM_VERDICTS).toContain(v);
+      const [e] = c.evidence;
+      const source = long.sources[e.source];
+      const at = locateQuote(source.text, e.quote);
+      expect(at, `${c.id}: quote not in ${e.source}`).not.toBeNull();
+      const shown = contextAround(source.text, at!);
+      expect(shown.length, c.id).toBeLessThan(source.text.length);
+      expect(source.text, c.id).toContain(c.deciding);
+      expect(shown.includes(c.deciding), c.id).toBe(c.kind === "inside-window");
+    }
+  });
+
   it("gives the verifier only one case's claim and its passages", () => {
     for (const c of SET.cases) {
       const input = verifyInput({ text: c.claim }, passagesOf(c));

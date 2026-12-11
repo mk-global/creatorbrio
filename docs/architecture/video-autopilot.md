@@ -173,6 +173,11 @@ Every claim of a narrated run is assessed once per content, except a person's ow
 
 A verdict is the model's assessment of the cited passages, never proof: the product says "supported by its cited sources (assessed)", never "verified".
 How well the verifier separates supported claims from planted misattributions is measured on a labelled synthetic set (`tests/fixtures/claim-verification-set.json`) by an opt-in evaluation against the real CLI (`eval/claim-verification/verify.eval.ts`); the recorded results are on #274.
+The verifier cannot see a fact that lies further from the passage than the text it is shown.
+A second set of long sources (`tests/fixtures/claim-verification-long-sources.json`, [#394](https://github.com/mk-global/creatorbrio/issues/394)) measures that: when a source states a date and corrects it some 1,300 characters later, the verifier assessed the date as supported.
+The other two cases with the deciding fact out of sight were not assessed as supported, but only because something in view still pointed to it: wording about decks and sailings in one, the source's title in the other.
+That is one run of six cases, so it shows that the limit is real, not how often it matters.
+So a "supported" verdict means that the cited passage, read in its place, supports the claim, not that the rest of the source agrees.
 
 ## Script
 
