@@ -25,8 +25,8 @@ export interface Workspace {
   media: MediaView[];
   /** False until the media library has been read once, so a panel can tell loading from empty. */
   mediaLoaded: boolean;
-  /** Reads the media library again, e.g. after an import. */
-  refreshMedia(): Promise<void>;
+  /** Reads the media library again, e.g. after an import; false when it could not be read. */
+  refreshMedia(): Promise<boolean>;
 }
 
 const WorkspaceContext = createContext<Workspace | null>(null);
@@ -64,19 +64,35 @@ export function usePlayhead(fps: number, durationFrames: number): { playhead: Pl
   return { playhead, playheadState };
 }
 
-/** How often the media library is read again while a preview job is still running. */
+/** How often the media library is read again while a preview job is still running, or after a read for missing media failed. */
 const MEDIA_POLL_MS = 1_500;
 
-/** The media library, read again while any derived-files job is unfinished. */
-export function useMediaLibrary(api: StudioApi): { media: MediaView[]; mediaLoaded: boolean; refreshMedia(): Promise<void> } {
+/** The media a production's timeline and its compiled preview use. */
+function mediaInUse(view: ProductionSessionState["view"], preview: ProductionSessionState["preview"]): string[] {
+  const clips = view?.production.timeline.tracks.flatMap((t) => t.clips.flatMap((c) => ("mediaId" in c ? [c.mediaId] : []))) ?? [];
+  const inputs = preview?.preview.ok ? preview.preview.plan.inputs.map((i) => i.mediaId) : [];
+  return [...clips, ...inputs];
+}
+
+/**
+ * The media library, read again while any derived-files job is unfinished, and
+ * whenever the production on screen uses media it does not hold: an automatic
+ * run, another window or an undo can bring in media made since the page
+ * opened, which would otherwise play as silence (#392). That read is tried
+ * again until it succeeds, then made once for each state of the production, so
+ * media the library really lacks is not asked for without end.
+ */
+export function useMediaLibrary(api: StudioApi, { view, preview }: Pick<ProductionSessionState, "view" | "preview">): { media: MediaView[]; mediaLoaded: boolean; refreshMedia(): Promise<boolean> } {
   const [media, setMedia] = useState<MediaView[]>([]);
   const [mediaLoaded, setMediaLoaded] = useState(false);
   const refreshMedia = useCallback(async () => {
     try {
       setMedia(await api.listMedia());
       setMediaLoaded(true);
+      return true;
     } catch {
       // Panels show their own errors; a failed refresh keeps the last list.
+      return false;
     }
   }, [api]);
   useEffect(() => {
@@ -99,5 +115,25 @@ export function useMediaLibrary(api: StudioApi): { media: MediaView[]; mediaLoad
     const timer = setInterval(() => void refreshMedia(), MEDIA_POLL_MS);
     return () => clearInterval(timer);
   }, [unfinished, refreshMedia]);
+  // Kept between renders: the workspace draws again on every frame while it plays.
+  const missing = useMemo(() => {
+    const held = new Set(media.map((m) => m.mediaId));
+    return mediaLoaded && mediaInUse(view, preview).some((id) => !held.has(id));
+  }, [media, mediaLoaded, view, preview]);
+  const generation = view?.generation;
+  useEffect(() => {
+    if (!missing) return;
+    let current = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = async () => {
+      if ((await refreshMedia()) || !current) return;
+      timer = setTimeout(() => void read(), MEDIA_POLL_MS);
+    };
+    void read();
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [missing, generation, refreshMedia]);
   return { media, mediaLoaded, refreshMedia };
 }

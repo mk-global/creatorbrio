@@ -72,6 +72,8 @@ The page draws that plan, not its own interpretation of the timeline.
   While playing, an element further than three quarters of a frame from where the playhead says it should be is nudged by 5% of speed until it is within a quarter frame; more than 0.25 s away, it is seeked.
   The dead band is wide on purpose: every change of an element's playback rate briefly stalls its clock while the browser restarts time-stretching, by about a frame, so correcting a small offset costs more than the offset.
   A clip that starts soon is already in the page, waiting at its first frame, and starts a learned "start lead" early, because a media element's clock stands still for a moment after `play()`.
+- **The library keeps up with the timeline.** When the production on screen uses media the page has not seen, because an automatic run, another window or an undo brought it in, the page reads the media library again, so a finished run is heard and seen without a reload ([#392](https://github.com/mk-global/creatorbrio/issues/392)).
+  A read that fails is tried again; one that succeeds is made once for each state of the production, so media the library really lacks is not asked for without end.
 - **The overlay** is the export's own document, re-seeked to the playhead (`previewOverlayAt()`) in two `sandbox=""` iframes that swap when the next frame has loaded, about 12 times a second while playing and exactly on pause or seek.
   It runs no script, as in the export.
 - **Fonts.** The overlay document embeds its fonts as `data:` URLs.
