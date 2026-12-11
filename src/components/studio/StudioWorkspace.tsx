@@ -32,7 +32,7 @@ function typing(target: EventTarget | null): boolean {
 export function StudioWorkspace({ productionId, onClose }: { productionId: string; onClose: () => void }) {
   const api = useStudioApi();
   const { session, state } = useProductionSession(api, productionId);
-  const { media, mediaLoaded, refreshMedia } = useMediaLibrary(api);
+  const { media, mediaLoaded, refreshMedia } = useMediaLibrary(api, state);
   const [chosenClipId, select] = useState<string | null>(null);
 
   const production = state.view?.production;

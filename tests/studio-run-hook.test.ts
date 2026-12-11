@@ -3,14 +3,16 @@
  * effects keep their slots across renders, a set state or a session update renders again, and `flushSync` renders at
  * once. Every render is recorded, so a test sees each state the page would draw, as the browser test does, without a
  * browser. Covered: `useAutopilotRun` showing a pass's report with the production its pass committed, and its fallbacks
- * when that reload fails, is answered by another load, or never answers; its answers in the order they came; and an
- * Outline field saving a pasted multi-line draft as one line.
+ * when that reload fails, is answered by another load, or never answers; its answers in the order they came; an
+ * Outline field saving a pasted multi-line draft as one line; and `useMediaLibrary` reading the library again when the
+ * production on screen uses media it does not hold (#392).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 
 import type { StudioApi } from "@/lib/video/studio/api";
 import type { AutopilotRunView, PreviewView, ProductionView } from "@/lib/video/studio/types";
+import type { Clip } from "@/types/production";
 
 const h = vi.hoisted(() => {
   type Slot = { has?: boolean; value?: unknown; set?: (v: unknown) => void; deps?: unknown[]; cleanup?: unknown };
@@ -74,6 +76,14 @@ const h = vi.hoisted(() => {
       }
       return s.value;
     },
+    useMemo(make: () => unknown, deps: unknown[]) {
+      const s = slot();
+      if (!same(deps, s.deps)) {
+        s.deps = deps;
+        s.value = make();
+      }
+      return s.value;
+    },
     useEffect: effect,
     useLayoutEffect: effect,
   };
@@ -106,6 +116,8 @@ const { useAutopilotRun } = await import("@/components/studio/useAutopilotRun");
 const { ProductionSession } = await import("@/lib/video/studio/production-session");
 const { StudioApiError } = await import("@/lib/video/studio/api");
 const { OutlinePanel } = await import("@/components/studio/OutlinePanel");
+// The real module: only the Outline's `useWorkspace` is stood in for above.
+const { useMediaLibrary } = await vi.importActual<typeof import("@/components/studio/workspace")>("@/components/studio/workspace");
 
 /** Mounts `render` and renders it again whenever its state changes; `seen` is called after every render. */
 function mount<T>(render: () => T, seen: (out: T) => void = () => undefined) {
@@ -329,5 +341,103 @@ describe("an Outline field (#368)", () => {
     field.current.props.onKeyDown({ key: "Enter", preventDefault: () => undefined });
     await settle();
     expect(workspace.applied).toEqual([{ label: "Line 1 of scene 1", ops: [{ op: "editScriptLine", lineId: "line-1", text: "Morning light, then a walk. Sleep comes sooner." }] }]);
+  });
+});
+
+describe("the media library and the production on screen (#392)", () => {
+  type Library = Parameters<typeof useMediaLibrary>[1];
+  const item = (mediaId: string) => ({ mediaId, derived: { state: "succeeded", files: ["proxy.m4a"] } });
+  const base = { start: 0, duration: 30, provenance: { by: "user", changeSetId: "cs" } } as const;
+  const sound = (mediaId: string): Clip => ({ ...base, id: `clip-${mediaId}`, kind: "audio", source: { mediaId, inUs: 0, outUs: 1_000_000 }, gainDb: [] });
+  const footage = (mediaId: string): Clip => ({ ...base, id: `clip-${mediaId}`, kind: "video", source: { mediaId, inUs: 0, outUs: 1_000_000 } });
+  const still = (mediaId: string): Clip => ({ ...base, id: `clip-${mediaId}`, kind: "still", mediaId });
+  const title: Clip = { ...base, id: "clip-title", kind: "graphics", capability: { id: "title-card", version: "1", params: {} }, layer: "overlay" } as unknown as Clip;
+  /** A production whose timeline holds `clips`, with a compiled preview of `inputs`, or one the compiler refused (null). */
+  const showing = (generation: number, clips: Clip[], inputs: string[] | null) =>
+    ({
+      view: { generation, production: { timeline: { tracks: [{ clips: [...clips, title] }] } } },
+      preview: { preview: inputs ? { ok: true, plan: { inputs: inputs.map((mediaId) => ({ mediaId })) } } : { ok: false, issues: [] } },
+    }) as unknown as Library;
+  const using = (generation: number, clips: string[], inputs: string[] = clips) => showing(generation, clips.map(sound), inputs);
+
+  /** The hook over a library whose every read answers with what `answer` says at that moment. */
+  async function library(answer: () => string[] | Error, first: Library) {
+    let reads = 0;
+    let production = first;
+    const api = {
+      listMedia: async () => {
+        reads++;
+        const now = answer();
+        if (now instanceof Error) throw now;
+        return now.map(item);
+      },
+    } as unknown as StudioApi;
+    const hook = mount(() => useMediaLibrary(api, production));
+    await settle();
+    return {
+      reads: () => reads,
+      held: () => hook.current.media.map((m) => m.mediaId),
+      show: async (next: Library) => {
+        production = next;
+        h.harness.schedule();
+        await settle();
+      },
+    };
+  }
+
+  it("is read again when a run brings in recordings made since the page opened", async () => {
+    let made = ["scene-1"];
+    const l = await library(() => made, using(1, ["scene-1"]));
+    expect([l.reads(), l.held()]).toEqual([1, ["scene-1"]]);
+    made = ["scene-1", "scene-2", "background"];
+    await l.show(using(2, ["scene-1", "scene-2", "background"]));
+    expect([l.reads(), l.held()]).toEqual([2, made]);
+    // Nothing is missing now, so a later edit reads nothing.
+    await l.show(using(3, ["scene-2", "scene-1", "background"]));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(l.reads()).toBe(2);
+  });
+
+  it("is read again for media only the compiled preview names", async () => {
+    let made = ["a"];
+    const l = await library(() => made, using(1, ["a"]));
+    made = ["a", "b"];
+    await l.show(using(1, ["a"], ["a", "b"]));
+    expect([l.reads(), l.held()]).toEqual([2, ["a", "b"]]);
+  });
+
+  it.each([["sound", sound], ["footage", footage], ["a still", still]])("is read again for %s on the timeline while the preview is refused", async (_, clip) => {
+    let made = ["a"];
+    const l = await library(() => made, using(1, ["a"]));
+    made = ["a", "b"];
+    await l.show(showing(2, [sound("a"), clip("b")], null));
+    expect([l.reads(), l.held()]).toEqual([2, ["a", "b"]]);
+  });
+
+  it("tries a failed read again until it answers", async () => {
+    let answer: string[] | Error = ["a"];
+    const l = await library(() => answer, using(1, ["a"]));
+    answer = new Error("offline");
+    await l.show(using(2, ["a", "b"]));
+    expect([l.reads(), l.held()]).toEqual([2, ["a"]]);
+    await vi.advanceTimersByTimeAsync(1_500);
+    await settle();
+    expect(l.reads()).toBe(3);
+    answer = ["a", "b"];
+    await vi.advanceTimersByTimeAsync(1_500);
+    await settle();
+    expect([l.reads(), l.held()]).toEqual([4, ["a", "b"]]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(l.reads()).toBe(4);
+  });
+
+  it("asks once for each state of the production for media the library does not hold", async () => {
+    const l = await library(() => ["a"], using(1, ["a", "lost"]));
+    expect(l.reads()).toBe(2);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await settle();
+    expect(l.reads()).toBe(2);
+    await l.show(using(2, ["a", "lost"]));
+    expect(l.reads()).toBe(3);
   });
 });

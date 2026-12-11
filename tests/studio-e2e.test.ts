@@ -13,6 +13,9 @@
  * export, with a control frame that must differ, and the originals must be
  * byte-for-byte unchanged. The server runs with no Claude CLI on its PATH.
  *
+ * A sound imported and placed from elsewhere while the production is open is
+ * heard once the page shows the production using it, with no reload (#392).
+ *
  * Skipped without FFmpeg, Chromium or an up-to-date production build (run
  * `npm run build` first); CI has no FFmpeg yet (#142).
  */
@@ -26,6 +29,10 @@ import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { toolPath } from "@/lib/video/media/tools";
+import { newEditProduction } from "@/lib/video/production/new-production";
+import { placeMedia } from "@/lib/video/studio/media-placement";
+import type { MediaView } from "@/lib/video/studio/types";
+import type { Production } from "@/types/production";
 import { FFMPEG_MISSING, makeMedia } from "./helpers/media-fixtures";
 import { chromiumPath } from "./helpers/native-pdf";
 import { builtAppMissing, startBuiltApp, type BuiltApp } from "./helpers/studio-app";
@@ -308,5 +315,33 @@ describe.skipIf(MISSING)(`the Studio end to end in the built app${MISSING ? ` (s
       expect(await sha256(o.f)).toBe(o.hash);
       expect((await stat(o.f)).mode).toBe(o.mode);
     }
+  });
+
+  it("plays a sound made after the page opened, without a reload (#392)", { timeout: 120_000 }, async () => {
+    const id = "late-sound";
+    await api("POST", "/api/video/productions", { production: newEditProduction({ id, name: "Late sound", at: new Date().toISOString() }) });
+    await page.goto(`${app.url}/studio?production=${id}`, { waitUntil: "networkidle0" });
+    await byName("Preview");
+    await page.evaluate(() => ((window as unknown as { sameDocument: boolean }).sameDocument = true));
+
+    // Another client imports a sound the page has never listed, and places it.
+    const late = path.join(app.scratch, "late.m4a");
+    await run(toolPath("ffmpeg")!, ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=660:sample_rate=48000:duration=4", "-c:a", "aac", late]);
+    const { media } = await api<{ media: MediaView }>("POST", "/api/video/media", { path: late });
+    const opened = await api<{ revision: number; production: Production }>("GET", `/api/video/productions/${id}`);
+    const placed = placeMedia(opened.production, media, "late-clip");
+    if (!placed.ok) throw new Error(placed.reason);
+    await api("POST", `/api/video/productions/${id}/changes`, { baseRevision: opened.revision, summary: placed.summary, ops: placed.ops });
+
+    // The page's next edit is refused as out of date, and it shows what the store now holds.
+    await (await page.waitForSelector("button ::-p-text(Title card)"))!.click();
+    await page.waitForSelector('audio[data-clip-id="late-clip"]', { timeout: 30_000 });
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press("Space");
+    await page.waitForFunction(() => {
+      const el = document.querySelector<HTMLAudioElement>('audio[data-clip-id="late-clip"]');
+      return !!el && !el.paused && !el.muted && el.currentTime > 0.3;
+    }, { timeout: 30_000 });
+    expect(await page.evaluate(() => (window as unknown as { sameDocument?: boolean }).sameDocument)).toBe(true);
   });
 });

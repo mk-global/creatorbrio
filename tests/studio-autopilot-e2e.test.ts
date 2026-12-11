@@ -174,6 +174,11 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     expect(await page.$('::-p-aria([name="Automatic production"][role="region"])')).not.toBeNull();
     // The panel says so, and the Outline lists the scenes.
     await page.waitForFunction(() => document.body.innerText.includes("Up to date") && document.body.innerText.includes("Ready for your review"), { timeout: 30_000 });
+    // The page was open before the run made the brand background, and shows it without a reload (#392).
+    await page.waitForFunction(() => {
+      const shown = [...document.querySelectorAll("[data-studio-preview] [data-studio-media]")];
+      return shown.length > 0 && shown.every((el) => el instanceof HTMLImageElement && el.naturalWidth > 0);
+    }, { timeout: 30_000 });
     // Every state the page draws from here on, as the pass's headline and the editor's revision (#368).
     await page.evaluate(() => {
       const drawn: [string, string][] = [];
