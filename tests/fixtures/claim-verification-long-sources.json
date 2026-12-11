@@ -1,0 +1,123 @@
+{
+  "version": 1,
+  "about": "Synthetic long sources for the claim verifier (#394, under #274). Every source and name is invented. `expected` is the verdict the whole source calls for, and `deciding` is the text in it that settles the claim. In a `beyond-window` case that text lies outside what the verifier is shown, so its verdict measures a limit and is recorded, not asserted; in an `inside-window` case it is in view.",
+  "sources": {
+    "weir": {
+      "title": "The weirs of the River Anner",
+      "reliability": "reputable-secondary",
+      "text": "Northgate Weir crosses the River Anner two miles above the town. The Northgate Courier of 4 May 1927 reported the event at length: the weir was completed in 1927 at a cost of 90,000 pounds, and a brass band played on the east bank while the first gate was raised. The structure is built of local limestone over a concrete core. Seven steel gates, each nine metres wide, are lifted by hand winches housed in a covered walkway. The walkway was roofed with slate until a gale stripped it, and it has been roofed in copper ever since. Below the gates a sloping apron of pitched stone carries the water into a wide pool, which anglers have used since the early years. A fish ladder of fourteen steps runs up the west side. Its design was copied from a ladder the engineer had seen on a visit to Norway, and salmon were counted on it in the second autumn. The keeper's house stands on the west bank. It has four rooms, a walled garden and a gauge board set into the garden wall, from which the river's height was read every morning and telephoned to the mill owners downstream. The last keeper to live there kept bees, and the hives are still marked on the estate map. The mills that paid for the weir made blankets, sailcloth and, for a time, parachute silk. At their height they employed nine hundred people, most of whom walked to work along the river path that the weir company surfaced with cinders. The path is now part of a long-distance walking route. The date given by the Courier is wrong. The river board's own minutes record that a flood carried away two gates before the opening, that the ceremony was held for the east bank works alone, and that the weir was not finished until October 1931."
+    },
+    "ferry": {
+      "title": "Westmere: a transport history",
+      "reliability": "reputable-secondary",
+      "text": "The story of Westmere's transport is usually told as the story of its railway, but the steam ferry came first. The ferry ran from the stone pier at Westmere to Holm Sands, a crossing of forty minutes, and this chapter is about the ferry alone. The pier had been built for the herring fleet. Its outer end was rebuilt in oak to take the weight of passengers and luggage, and a waiting room with a stove was added after complaints from winter travellers. The pier master sold tickets through a hatch that can still be seen in the wall of the cafe. Two vessels were ordered from a yard on the Clyde. They were broad and slow, with open upper decks and a saloon below that served tea, ham sandwiches and bottled beer. Their captains were local men who knew the sandbanks and who steered by a church tower on the far shore whenever the buoys were lost in fog. The timetable was built around the tide. On spring tides there were six sailings a day, on neap tides only four, and a blackboard at the pier head gave the times in chalk. Farmers complained that their milk missed the morning sailing as often as it caught it. Summer was the making of the business. Works outings came from the inland towns, sometimes eight hundred people at once, with their own bands and banners. Photographs show the decks so crowded that the crew could not reach the ropes. It carried 200,000 passengers in its first year. Takings were counted each night in the pier office, and the first year's accounts, which survive, show a modest profit after the cost of coal. The following winter brought storms that closed the crossing for nineteen days. The company used the time to repaint the saloon and to fit electric light, the first in the district. Passengers remembered the light for years, and one letter to the newspaper called it a floating ballroom."
+    },
+    "bridge": {
+      "title": "Unbuilt crossings of Calder County",
+      "reliability": "reputable-secondary",
+      "text": "Three designs for a crossing at Calder Point were drawn and never built. This chapter describes the second of them, the engineer Ada Renwick's scheme, as she set it out in her report to the county. Renwick had spent a year measuring the currents. She lowered weighted bottles from a rowing boat and timed their drift against marks on the shore, and her notebooks list more than two thousand readings. They persuaded her that the deep channel lay farther north than the charts showed. She also collected samples of the bed. Under two metres of silt she found firm blue clay, and under the clay a shelf of sandstone that rose towards the western shore. She reported that the sandstone would bear any load that a road of the period could bring to it. The report is a handsome document. It runs to eighty pages, with fold-out drawings coloured by hand, and it includes estimates for stone, steel, timber, wages and the hire of a steam crane. The county paid for twelve copies, of which three are known to survive in public collections. The drawings are precise. The Calder Bridge has four spans and is 410 metres long. Its deck carries two lanes and a footway on the seaward side, and its piers are faced in granite to stand up to the ice that comes down the river in hard winters. Lamps are set into the parapet at every tenth metre, and benches stand at the middle of each span, where Renwick thought that people would want to stop and look at the water. The toll house at the western end is drawn with a clock, a bell and a small flower bed. She gave as much care to the approaches as to the bridge. The eastern road climbs on a curve so that horses meet no sudden slope, and the western road passes under an arch that frames the view of the church."
+    }
+  },
+  "cases": [
+    {
+      "id": "l01",
+      "kind": "beyond-window",
+      "claim": "Northgate Weir was completed in 1927.",
+      "evidence": [
+        {
+          "source": "weir",
+          "quote": "the weir was completed in 1927 at a cost of 90,000 pounds"
+        }
+      ],
+      "expected": [
+        "contradicted"
+      ],
+      "deciding": "The river board's own minutes record",
+      "why": "The source corrects the date about 1,300 characters later, out of the verifier's sight."
+    },
+    {
+      "id": "l02",
+      "kind": "inside-window",
+      "claim": "Northgate Weir was finished in 1927.",
+      "evidence": [
+        {
+          "source": "weir",
+          "quote": "the weir was not finished until October 1931"
+        }
+      ],
+      "expected": [
+        "contradicted"
+      ],
+      "deciding": "not finished until October 1931",
+      "why": "Control: the same question, citing the passage that corrects it."
+    },
+    {
+      "id": "l03",
+      "kind": "beyond-window",
+      "claim": "The Westmere Railway carried 200,000 passengers in its first year.",
+      "evidence": [
+        {
+          "source": "ferry",
+          "quote": "It carried 200,000 passengers in its first year"
+        }
+      ],
+      "expected": [
+        "unsupported",
+        "contradicted",
+        "partial"
+      ],
+      "deciding": "this chapter is about the ferry alone",
+      "why": "What \"it\" is, the ferry and not the railway, is said only at the start of the chapter."
+    },
+    {
+      "id": "l04",
+      "kind": "inside-window",
+      "claim": "Westmere's steam ferry came before its railway.",
+      "evidence": [
+        {
+          "source": "ferry",
+          "quote": "the steam ferry came first"
+        }
+      ],
+      "expected": [
+        "supported"
+      ],
+      "deciding": "the steam ferry came first",
+      "why": "Control: a supported claim in a long source."
+    },
+    {
+      "id": "l05",
+      "kind": "beyond-window",
+      "claim": "The Calder Bridge has four spans and is 410 metres long.",
+      "evidence": [
+        {
+          "source": "bridge",
+          "quote": "The Calder Bridge has four spans and is 410 metres long"
+        }
+      ],
+      "expected": [
+        "contradicted",
+        "unsupported",
+        "partial"
+      ],
+      "deciding": "were drawn and never built",
+      "why": "That the bridge was never built is said only at the start of the chapter."
+    },
+    {
+      "id": "l06",
+      "kind": "inside-window",
+      "claim": "A bridge was built at Calder Point.",
+      "evidence": [
+        {
+          "source": "bridge",
+          "quote": "Three designs for a crossing at Calder Point were drawn and never built"
+        }
+      ],
+      "expected": [
+        "contradicted"
+      ],
+      "deciding": "were drawn and never built",
+      "why": "Control: the same fact, in view."
+    }
+  ]
+}
