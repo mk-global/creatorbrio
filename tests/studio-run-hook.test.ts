@@ -12,6 +12,7 @@ import { isValidElement, type ReactElement, type ReactNode } from "react";
 
 import type { StudioApi } from "@/lib/video/studio/api";
 import type { AutopilotRunView, PreviewView, ProductionView } from "@/lib/video/studio/types";
+import type { Clip } from "@/types/production";
 
 const h = vi.hoisted(() => {
   type Slot = { has?: boolean; value?: unknown; set?: (v: unknown) => void; deps?: unknown[]; cleanup?: unknown };
@@ -346,11 +347,18 @@ describe("an Outline field (#368)", () => {
 describe("the media library and the production on screen (#392)", () => {
   type Library = Parameters<typeof useMediaLibrary>[1];
   const item = (mediaId: string) => ({ mediaId, derived: { state: "succeeded", files: ["proxy.m4a"] } });
-  const using = (generation: number, clips: string[], inputs: string[] = clips) =>
+  const base = { start: 0, duration: 30, provenance: { by: "user", changeSetId: "cs" } } as const;
+  const sound = (mediaId: string): Clip => ({ ...base, id: `clip-${mediaId}`, kind: "audio", source: { mediaId, inUs: 0, outUs: 1_000_000 }, gainDb: [] });
+  const footage = (mediaId: string): Clip => ({ ...base, id: `clip-${mediaId}`, kind: "video", source: { mediaId, inUs: 0, outUs: 1_000_000 } });
+  const still = (mediaId: string): Clip => ({ ...base, id: `clip-${mediaId}`, kind: "still", mediaId });
+  const title: Clip = { ...base, id: "clip-title", kind: "graphics", capability: { id: "title-card", version: "1", params: {} }, layer: "overlay" } as unknown as Clip;
+  /** A production whose timeline holds `clips`, with a compiled preview of `inputs`, or one the compiler refused (null). */
+  const showing = (generation: number, clips: Clip[], inputs: string[] | null) =>
     ({
-      view: { generation, production: { timeline: { tracks: [{ clips: [...clips.map((mediaId) => ({ mediaId })), { text: "a title" }] }] } } },
-      preview: { preview: { ok: true, plan: { inputs: inputs.map((mediaId) => ({ mediaId })) } } },
+      view: { generation, production: { timeline: { tracks: [{ clips: [...clips, title] }] } } },
+      preview: { preview: inputs ? { ok: true, plan: { inputs: inputs.map((mediaId) => ({ mediaId })) } } : { ok: false, issues: [] } },
     }) as unknown as Library;
+  const using = (generation: number, clips: string[], inputs: string[] = clips) => showing(generation, clips.map(sound), inputs);
 
   /** The hook over a library whose every read answers with what `answer` says at that moment. */
   async function library(answer: () => string[] | Error, first: Library) {
@@ -395,6 +403,14 @@ describe("the media library and the production on screen (#392)", () => {
     const l = await library(() => made, using(1, ["a"]));
     made = ["a", "b"];
     await l.show(using(1, ["a"], ["a", "b"]));
+    expect([l.reads(), l.held()]).toEqual([2, ["a", "b"]]);
+  });
+
+  it.each([["sound", sound], ["footage", footage], ["a still", still]])("is read again for %s on the timeline while the preview is refused", async (_, clip) => {
+    let made = ["a"];
+    const l = await library(() => made, using(1, ["a"]));
+    made = ["a", "b"];
+    await l.show(showing(2, [sound("a"), clip("b")], null));
     expect([l.reads(), l.held()]).toEqual([2, ["a", "b"]]);
   });
 

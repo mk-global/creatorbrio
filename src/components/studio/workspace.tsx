@@ -69,7 +69,7 @@ const MEDIA_POLL_MS = 1_500;
 
 /** The media a production's timeline and its compiled preview use. */
 function mediaInUse(view: ProductionSessionState["view"], preview: ProductionSessionState["preview"]): string[] {
-  const clips = view?.production.timeline.tracks.flatMap((t) => t.clips.flatMap((c) => ("mediaId" in c ? [c.mediaId] : []))) ?? [];
+  const clips = view?.production.timeline.tracks.flatMap((t) => t.clips.flatMap((c) => (c.kind === "graphics" ? [] : [c.kind === "still" ? c.mediaId : c.source.mediaId]))) ?? [];
   const inputs = preview?.preview.ok ? preview.preview.plan.inputs.map((i) => i.mediaId) : [];
   return [...clips, ...inputs];
 }

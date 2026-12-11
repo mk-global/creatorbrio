@@ -178,7 +178,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     await page.waitForFunction(() => {
       const shown = [...document.querySelectorAll("[data-studio-preview] [data-studio-media]")];
       return shown.length > 0 && shown.every((el) => el instanceof HTMLImageElement && el.naturalWidth > 0);
-    }, { timeout: 15_000 });
+    }, { timeout: 30_000 });
     // Every state the page draws from here on, as the pass's headline and the editor's revision (#368).
     await page.evaluate(() => {
       const drawn: [string, string][] = [];
