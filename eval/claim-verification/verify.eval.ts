@@ -22,7 +22,7 @@ import { contextAround, locateQuote, parseVerdict, VERIFIER_SYSTEM_PROMPT, VERIF
  * recorded result says which verifier it measured.
  *
  * A second set (claim-verification-long-sources.json, #394) has long sources
- * whose deciding fact lies beyond the text the verifier is shown. Its
+ * whose deciding text lies beyond the surrounding text the verifier is shown. Its
  * verdicts measure that limit: they are recorded, and only its controls, with
  * the fact in view, are asserted.
  */

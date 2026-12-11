@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "about": "Synthetic long sources for the claim verifier (#394, under #274). Every source and name is invented. `expected` is the verdict the whole source calls for, and `deciding` is the text in it that settles the claim. In a `beyond-window` case that text lies outside what the verifier is shown, so its verdict measures a limit and is recorded, not asserted; in an `inside-window` case it is in view.",
+  "about": "Synthetic long sources for the claim verifier (#394, under #274). Every source and name is invented. `expected` is the verdict the whole source calls for, and `deciding` is the text in it that settles the claim. In a `beyond-window` case that text lies outside the surrounding text the verifier is shown, so its verdict is recorded, not asserted; in an `inside-window` case it is in view. The verifier is always shown the source's title too, and other wording in view can hint at the same fact: `why` says where it does, and only l01 gives no hint.",
   "sources": {
     "weir": {
       "title": "The weirs of the River Anner",
@@ -32,7 +32,7 @@
       "expected": [
         "contradicted"
       ],
-      "deciding": "The river board's own minutes record",
+      "deciding": "the weir was not finished until October 1931",
       "why": "The source corrects the date about 1,300 characters later, out of the verifier's sight."
     },
     {
@@ -67,7 +67,7 @@
         "partial"
       ],
       "deciding": "this chapter is about the ferry alone",
-      "why": "What \"it\" is, the ferry and not the railway, is said only at the start of the chapter."
+      "why": "What \"it\" is, the ferry and not the railway, is stated only at the start of the chapter; the sailings, tides and decks in view hint at it."
     },
     {
       "id": "l04",
@@ -101,7 +101,7 @@
         "partial"
       ],
       "deciding": "were drawn and never built",
-      "why": "That the bridge was never built is said only at the start of the chapter."
+      "why": "The text says that the bridge was never built only at the start of the chapter; the source's title, which the verifier is shown, says it too."
     },
     {
       "id": "l06",

@@ -65,7 +65,8 @@ describe("the labelled verification set", () => {
     }
   });
 
-  it("has long sources whose deciding fact is out of the verifier's sight, with controls that show it (#394)", () => {
+  it("has long sources whose deciding text is outside the surrounding text the verifier is shown, with controls inside it (#394)", () => {
+    // It proves the side of that text only: the title and other wording in view may hint at the fact, as each case's `why` says.
     const long: { sources: LabelledSet["sources"]; cases: Array<LabelledSet["cases"][number] & { deciding: string }> } = JSON.parse(readFileSync(path.join(__dirname, "fixtures", "claim-verification-long-sources.json"), "utf8"));
     expect(new Set(long.cases.map((c) => c.kind))).toEqual(new Set(["beyond-window", "inside-window"]));
     for (const c of long.cases) {
