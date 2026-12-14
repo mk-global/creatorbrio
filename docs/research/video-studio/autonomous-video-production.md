@@ -4,6 +4,7 @@
 **Issue:** [#272](https://github.com/mk-global/creatorbrio/issues/272), Step 1 of the autonomous video slice under Create Studio [#265](https://github.com/mk-global/creatorbrio/issues/265) and the product program [#258](https://github.com/mk-global/creatorbrio/issues/258).
 **Source:** the founder's research draft in [PR #273](https://github.com/mk-global/creatorbrio/pull/273), revised here against the code on `main`, the approved [Video Studio specification](spec/README.md) and the research refresh in [evidence E9](evidence/e9-autonomous-production-research.md).
 **Status:** the implementation architecture for the slice.
+**Amended:** 2026-12-14 by founder decisions FD-S to FD-X ([#398](https://github.com/mk-global/creatorbrio/issues/398)): the source-driven slice is delivered next, and footage editing and source footage are in scope for it (sections [4](#4-decisions), [12](#12-delivery) and [15](#15-exclusions)).
 Nothing described here is implemented yet; the [current-state section](#3-what-exists-today) says what is.
 
 ## 1. Outcome
@@ -81,7 +82,7 @@ Nothing yet produces, voices, animates, sources, renders at 16:9 or orchestrates
 | D11 | A representative prototype gates long-form spend, against a measurable visual quality bar | ACCEPTED (FD-R) | Producing every chapter, then reviewing | Section 8.3 |
 | D12 | Keep the existing script-free overlay renderer and FFmpeg; extend capabilities | ENGINEERING DECISION | Remotion (company licence for automated pipelines); HyperFrames (GSAP terms) | E9 3; G1 |
 | D13 | Archival media from NASA and Wikimedia Commons with typed provenance, the licence and rights policy of spec 07 §4.2, review flags and blocks | ENGINEERING DECISION | Generated imagery for historical events | E9 6 |
-| D14 | No characters, choreography, image-to-video, footage editing, auto-publish or hosted runtime in this slice | ENGINEERING DECISION | | Section 12 |
+| D14 | No characters, choreography, image-to-video, footage editing, auto-publish or hosted runtime in this slice | ENGINEERING DECISION; amended 2026-12-14 by FD-S: footage editing and source footage, with the people who appear in it, are in scope for the source-driven slice (#398), and the rest stands | | Section 12 |
 
 ## 5. Architecture
 
@@ -544,6 +545,10 @@ The ordered cut list is:
 
 Anything beyond that is a founder decision.
 
+**Amendment of 2026-12-14 (FD-S, FD-X).**
+The source-driven slice ([#398](https://github.com/mk-global/creatorbrio/issues/398)) is delivered next, by two parallel implementation sessions rather than founder prompts.
+Prompts 4 to 6 (#275, #276, #277) follow it, with their scope unchanged except where FD-T (rights for third-party source material) and FD-U (schema 5) say otherwise.
+
 ### 12.2 Reconciliation with existing work
 
 | Existing item | Relationship to this slice |
@@ -614,5 +619,8 @@ The slice excludes:
 - new databases, queues, workflow engines or dashboards;
 - renderer replacement;
 - self-modifying instructions or rubrics.
+
+Amended 2026-12-14 (FD-S): footage editing and source footage, including the people who appear in it, are in scope for the source-driven slice (#398).
+Generated characters, choreography, image-to-video and every other exclusion above stand.
 
 Feedback from corrections is recorded per run; improving instructions or rubrics from it is a reviewed engineering change, never automatic.

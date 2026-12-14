@@ -239,6 +239,12 @@ It runs when an asset is placed and again before export.
 Blocked assets cannot be exported; the timeline shows them with the reason.
 The policy is data, not code paths scattered through capabilities, and is tested on its own.
 
+**Third-party material under a copyright exception** (founder decision FD-T, 2026-12-14, [#398](https://github.com/mk-global/creatorbrio/issues/398)).
+A source collection can carry a basis for third-party material used under a copyright exception, recorded once when the collection is imported and covering every clip from it; it is the rights decision the `commercialUse: unknown` row asks for.
+For assets from such a collection, the real-person consent row and the `modification: forbidden` row above do not apply, and no per-clip approval, clip-length rule or compliance step is added: the person's review before publishing is the review.
+These still apply: no imitation of real voices, no generative alteration of real people, no copyrighted commercial music, credits in the export package, and AI-disclosure labelling.
+The basis is recorded with the media registry, not in the production document.
+
 ### 4.3 Libraries
 
 | Library | Contents | Stored |

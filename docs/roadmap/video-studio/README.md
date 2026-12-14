@@ -12,10 +12,11 @@ A workstream is delivered only when its issue's acceptance criteria are met; eve
 A 16:9 YouTube video made from one instruction is edited the same way and exported against the YouTube profile.
 It has been verified with synthetic media only; creative acceptance on real footage is pending.
 A person can also make a first video from one instruction: automatic production (#278) writes a title-card outline with the person's Claude Code, renders and checks it within a model budget, and afterwards redoes only the work an edit affects ([video-autopilot.md](../../architecture/video-autopilot.md)).
-Narration, footage, music and research are not built yet.
+Research, fact checking, a chaptered script and narration followed (#274); footage and music are not built yet.
 
 **Autonomous production.** The [autonomous video production architecture](../../research/video-studio/autonomous-video-production.md) ([#272](https://github.com/mk-global/creatorbrio/issues/272)) plans a one-instruction topic-to-video slice of Create Studio in six founder prompts, tracked by [#278](https://github.com/mk-global/creatorbrio/issues/278), [#274](https://github.com/mk-global/creatorbrio/issues/274), [#275](https://github.com/mk-global/creatorbrio/issues/275), [#276](https://github.com/mk-global/creatorbrio/issues/276) and [#277](https://github.com/mk-global/creatorbrio/issues/277).
 By founder decision FD-N it runs ahead of the sequence below; its deviations from this roadmap and the specification are listed in that document's section 13.
+By founder decision FD-S (2026-12-14), its source-driven slice ([#398](https://github.com/mk-global/creatorbrio/issues/398)) is delivered next, and the scope of #275, #276 and #277 follows it.
 
 | Item | Merged so far | Remaining |
 |---|---|---|

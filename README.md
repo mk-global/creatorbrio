@@ -244,12 +244,12 @@ More detail:
 
 ## What we're building now
 
-The next work is **autonomous video production**: a complete, editable documentary or short from one instruction.
-It is planned in the [architecture](docs/research/video-studio/autonomous-video-production.md) ([#272](https://github.com/mk-global/creatorbrio/issues/272)).
+The next work is **source-driven video** ([#398](https://github.com/mk-global/creatorbrio/issues/398)): automatic production that builds a video from source footage, researching its transcripts and cutting its pictures and dialogue into the story.
+It is the next step of **autonomous video production**, a complete, editable documentary or short from one instruction, planned in the [architecture](docs/research/video-studio/autonomous-video-production.md) ([#272](https://github.com/mk-global/creatorbrio/issues/272)).
 Its foundation is built ([#278](https://github.com/mk-global/creatorbrio/issues/278)): a durable run that makes a captioned title-card video from one instruction and redoes only the work an edit affects.
 Research, fact checking, the chaptered script, its editorial review and narration through ElevenLabs or a local speech server you run (#349) are in place ([#274](https://github.com/mk-global/creatorbrio/issues/274)).
 The local engine is tested against stand-ins only; its run with a real speech server and whisper.cpp model is still to come ([#276](https://github.com/mk-global/creatorbrio/issues/276)).
-Sourcing and music come after it.
+Archival and generated visuals, music and long-form finishing come after the source-driven slice ([#275](https://github.com/mk-global/creatorbrio/issues/275)-[#277](https://github.com/mk-global/creatorbrio/issues/277)).
 The **Edit Studio** follows it: taking a creator's raw footage to a finished, editable short video, with AI doing the tedious parts and every AI change reversible.
 It is tracked by [Campaign A, #135](https://github.com/mk-global/creatorbrio/issues/135), within the [Video Studio roadmap](docs/roadmap/video-studio/README.md).
 The Video Studio foundation that both build on is merged, and the lists below show what it covers and what the Edit Studio still needs.
@@ -276,10 +276,12 @@ The current status of every workstream and gate is in the [roadmap's status sect
 
 Acceptance is based on evidence, not dates, so the roadmap has no release dates.
 
-- **Next: autonomous video production.**
+- **Next: source-driven video** ([#398](https://github.com/mk-global/creatorbrio/issues/398)), within autonomous video production.
+  Automatic production researches a source collection's transcripts and cuts its footage and dialogue into a video, qualified first on open films and then judged for publishing.
+- **Autonomous video production.**
   A complete, editable documentary or short from one instruction, with grounded research, narration through ElevenLabs or a local engine, archival media with recorded rights, and targeted corrections that redo only the affected work.
   The plan and its six tracked steps are in the [architecture](docs/research/video-studio/autonomous-video-production.md) ([#272](https://github.com/mk-global/creatorbrio/issues/272)).
-  Its foundation is built ([#278](https://github.com/mk-global/creatorbrio/issues/278)), and research, fact checking, the chaptered script and narration, through ElevenLabs or a local engine not yet qualified with a real one, are in place ([#274](https://github.com/mk-global/creatorbrio/issues/274)); sourcing, music and corrections are the next steps.
+  Its foundation is built ([#278](https://github.com/mk-global/creatorbrio/issues/278)), and research, fact checking, the chaptered script and narration, through ElevenLabs or a local engine not yet qualified with a real one, are in place ([#274](https://github.com/mk-global/creatorbrio/issues/274)); source-driven video is next, then archival sourcing, music and corrections.
 - **Then: the Edit Studio and the rest of the Create Studio.**
   The remaining Edit Studio work above, and topic or script to a voiced, illustrated, animated video with consistent characters.
   Each is released only when it meets its acceptance tests and produces publishable results.
