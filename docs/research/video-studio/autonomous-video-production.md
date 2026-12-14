@@ -6,6 +6,7 @@
 **Status:** the implementation architecture for the slice.
 **Amended:** 2026-12-14 by founder decisions FD-S to FD-X ([#398](https://github.com/mk-global/creatorbrio/issues/398)): the source-driven slice is delivered next, and footage editing and source footage are in scope for it (sections [4](#4-decisions), [12](#12-delivery) and [15](#15-exclusions)).
 Nothing described here is implemented yet; the [current-state section](#3-what-exists-today) says what is.
+Note of 2026-12-14: #278 and #274 have since shipped; the current state is in the architecture documents, starting with [automatic video production](../../architecture/video-autopilot.md).
 
 ## 1. Outcome
 
@@ -476,6 +477,8 @@ The judged parts are the critic's rubric and, for the prototype, the founder's j
   - raw rights metadata;
   - for generated media, the generator, model, plan and input hash.
 - The licence policy is spec 07 section 4.2, unchanged, by usage intent: in a commercial production public domain, CC0 and CC BY are allowed, CC BY-SA needs review and non-commercial is blocked; no-derivatives is blocked in every production once the asset is cropped or composited, which camera motion does; a personal production allows non-commercial with a label and CC BY-SA with its share-alike notice.
+- Note of 2026-12-14 (FD-T, [#398](https://github.com/mk-global/creatorbrio/issues/398)): the per-collection copyright-exception basis amends [spec 07 §4.2](spec/07-data-models-and-interfaces.md#42-rights-policy).
+  Under it, actors appearing in their roles in source footage are allowed, and thumbnails may be made from its frames.
 - **NASA:** imagery is public domain in the United States, but insignia, implied endorsement and identifiable people carry limits, and its API has no rights field.
   - Candidates showing insignia, or crediting a third party, get review flags.
   - Candidates showing a real, identifiable person follow [spec 07 §4.2](spec/07-data-models-and-interfaces.md#42-rights-policy) unchanged.
@@ -520,6 +523,7 @@ Prompt 1 is this architecture and prompt 6 is the dogfood and stabilization, so 
 That is roughly six per prompt, above the three-to-five calibration, so overrun is the main delivery risk.
 
 All five outcome tickets are admitted under FD-N, validated with the canonical ticket policy, and not started; Prompt 2 starts only on the founder's instruction.
+Note of 2026-12-14: #278 and #274 have since shipped; the current state is in the architecture documents, starting with [automatic video production](../../architecture/video-autopilot.md).
 
 | Prompt | Outcome ticket | Outcome | Reuses (partial delivery; these stay open for remaining scope) | Founder-side prerequisites |
 |---|---|---|---|---|

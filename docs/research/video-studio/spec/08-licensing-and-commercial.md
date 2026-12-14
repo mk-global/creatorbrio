@@ -134,7 +134,7 @@ Defaults across connectors:
 - CC0, public domain, CC BY, Pexels and Pixabay are allowed.
 - CC BY-SA is allowed after acknowledgement.
 - NC, ND and unknown are excluded from commercial productions.
-- Material from a collection recorded under a copyright-exception basis is governed by that basis instead (FD-T, [spec 07 section 4.2](07-data-models-and-interfaces.md#42-rights-policy)).
+- For material from a collection recorded under a copyright-exception basis, the recorded basis answers "unknown" and the ND exclusion does not apply; NC still excludes it from commercial productions (FD-T, [spec 07 section 4.2](07-data-models-and-interfaces.md#42-rights-policy)).
 
 Export writes credits automatically and is refused when a required credit is missing (RGT-03).
 
