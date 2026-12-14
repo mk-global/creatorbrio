@@ -4,7 +4,7 @@
 **Issue:** [#272](https://github.com/mk-global/creatorbrio/issues/272), Step 1 of the autonomous video slice under Create Studio [#265](https://github.com/mk-global/creatorbrio/issues/265) and the product program [#258](https://github.com/mk-global/creatorbrio/issues/258).
 **Source:** the founder's research draft in [PR #273](https://github.com/mk-global/creatorbrio/pull/273), revised here against the code on `main`, the approved [Video Studio specification](spec/README.md) and the research refresh in [evidence E9](evidence/e9-autonomous-production-research.md).
 **Status:** the implementation architecture for the slice.
-**Amended:** 2026-12-14 by founder decisions FD-S to FD-X ([#398](https://github.com/mk-global/creatorbrio/issues/398)): the source-driven slice is delivered next, and footage editing and source footage are in scope for it (sections [4](#4-decisions), [12](#12-delivery) and [15](#15-exclusions)).
+**Amended:** 2026-12-14 by founder decisions FD-S to FD-X ([#398](https://github.com/mk-global/creatorbrio/issues/398)): the source-driven slice is delivered next, and footage editing and source footage are in scope for it (sections [4](#4-decisions), [10](#10-sourcing-and-rights), [12](#12-delivery) and [15](#15-exclusions)).
 Nothing described here is implemented yet; the [current-state section](#3-what-exists-today) says what is.
 Note of 2026-12-14: #278 and #274 have since shipped; the current state is in the architecture documents, starting with [automatic video production](../../architecture/video-autopilot.md).
 
@@ -479,6 +479,7 @@ The judged parts are the critic's rubric and, for the prototype, the founder's j
 - The licence policy is spec 07 section 4.2, unchanged, by usage intent: in a commercial production public domain, CC0 and CC BY are allowed, CC BY-SA needs review and non-commercial is blocked; no-derivatives is blocked in every production once the asset is cropped or composited, which camera motion does; a personal production allows non-commercial with a label and CC BY-SA with its share-alike notice.
 - Note of 2026-12-14 (FD-T, [#398](https://github.com/mk-global/creatorbrio/issues/398)): the per-collection copyright-exception basis amends [spec 07 §4.2](spec/07-data-models-and-interfaces.md#42-rights-policy).
   Under it, actors appearing in their roles in source footage are allowed, and thumbnails may be made from its frames.
+  Under it the no-derivatives block above does not apply, so source footage may be cut and cropped.
 - **NASA:** imagery is public domain in the United States, but insignia, implied endorsement and identifiable people carry limits, and its API has no rights field.
   - Candidates showing insignia, or crediting a third party, get review flags.
   - Candidates showing a real, identifiable person follow [spec 07 §4.2](spec/07-data-models-and-interfaces.md#42-rights-policy) unchanged.
