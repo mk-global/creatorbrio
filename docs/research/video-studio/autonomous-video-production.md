@@ -40,6 +40,9 @@ Founder decisions FD-N to FD-R govern this slice:
 - **FD-Q:** six prompts.
 - **FD-R:** autonomy, quality and targeted revision requirements.
 
+Amended 2026-12-14 ([#398](https://github.com/mk-global/creatorbrio/issues/398)): founder decisions FD-S to FD-X also govern this slice, and deliver the source-driven slice before the representative prototype gate and the Apollo 13 dogfood.
+For the source-driven slice, FD-X replaces FD-Q's prompt budget.
+
 ## 3. What exists today
 
 Verified against the code on `main` (`c4c48f2`) on 2026-11-30.
