@@ -116,13 +116,16 @@ async function reviewAndRepairEverything() {
 }
 
 describe("a line a person made theirs", () => {
-  it("is never changed by a repair when its words are ones automatic production once wrote", { timeout: 180_000 }, async () => {
+  it("is never changed by a repair when its words are ones automatic production once wrote, after 100 further changes on a stopped run", { timeout: 300_000 }, async () => {
     await ws.create();
     expect((await pass()).run.state).toBe("idle");
     const target = await lineByText(UNCITED);
-    // The person rewrites the line, then decides on automatic production's words after all: the words and the claims are as automatic production wrote them, and the line is the person's.
+    // On a stopped run, the person rewrites the line, then decides on automatic production's words after all: the words and the claims are as automatic production wrote them, and the line is the person's.
+    await pressStop();
     await personChange([{ op: "editScriptLine", lineId: target.id, text: "My own words about the night.", claimIds: [] }]);
     await personChange([{ op: "editScriptLine", lineId: target.id, text: UNCITED, claimIds: [] }]);
+    await hundredChanges();
+    await pressResume();
 
     await reviewAndRepairEverything();
     await pass();
@@ -131,12 +134,25 @@ describe("a line a person made theirs", () => {
   });
 });
 
-/** The person presses Continue after a history command: the pass goes on from the production as it is now, as the controller's Continue records it. */
-async function pressContinue() {
-  expect((await pass()).run.state).toBe("paused_for_history");
+/** The run's ledger, as the controller keeps it. */
+const runLedger = () => new Ledger(path.join(ws.workdir, "video"), ID, "test-instance");
+
+/** The person presses Stop, recorded as the controller's Stop records it. */
+async function pressStop() {
+  await runLedger().updateRun((r) => ({ ...r!, state: "stopped", reason: null }));
+}
+
+/** The person presses Resume, or Continue after a history command: the run goes on from the production as it is now, as the controller records it. */
+async function pressResume() {
   const loaded = await ws.store.load(ID);
   if (loaded.status !== "ok") throw new Error(loaded.status);
-  await new Ledger(path.join(ws.workdir, "video"), ID, "test-instance").updateRun((r) => ({ ...r!, state: "running", reason: null, continuedAtGeneration: loaded.state.generation, historyHold: null }));
+  await runLedger().updateRun((r) => ({ ...r!, state: "running", reason: null, continuedAtGeneration: Math.max(r!.continuedAtGeneration, loaded.state.generation), historyHold: null }));
+}
+
+/** A pass after a history command holds the run until the person presses Continue. */
+async function pressContinue() {
+  expect((await pass()).run.state).toBe("paused_for_history");
+  await pressResume();
 }
 
 /** Whether a repair rewrote some line other than `lineId`: proof the review and repair ran, so a line it left alone was protected. */
@@ -153,16 +169,18 @@ async function hundredChanges() {
 const CITED = "In one study, people who saw morning light soon after waking fell asleep earlier that night.";
 
 describe("a line a person made theirs with Make this line mine", () => {
-  it("is never changed, after 100 further changes while no pass ran, and its words are automatic production's", { timeout: 300_000 }, async () => {
+  it("is never changed, after 100 further changes on a stopped run, though its words are automatic production's", { timeout: 300_000 }, async () => {
     await ws.create();
     expect((await pass()).run.state).toBe("idle");
     const target = await lineByText(CITED);
     expect(target.claimIds.length).toBeGreaterThan(0);
     expect(target.author?.by).toBe("system");
-    // "Make this line mine": the same words, no claims (#357).
+    // On a stopped run, "Make this line mine": the same words, no claims (#357).
+    await pressStop();
     await personChange([{ op: "editScriptLine", lineId: target.id, text: CITED, claimIds: [] }]);
     expect((await lineById(target.id)).author?.by).toBe("user");
     await hundredChanges();
+    await pressResume();
 
     await reviewAndRepairEverything();
     await pass();

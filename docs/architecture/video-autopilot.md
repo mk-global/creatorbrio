@@ -337,6 +337,7 @@ Any other line is the person's.
 What was last seen of such a line (its text, which claims it links to, and what those claims said) is kept as a `line-seen` record.
 That is how a change under it is reported once, and settled by the person's next edit.
 A lost ledger leaves every line looked at once, as it is, before a change to its claims is reported.
+That holds for a line stamped as automatic production's too (#380): the stamp says who wrote it, not what its claims said then, so a claim corrected after the loss is reported against it, never revised.
 
 ### Length
 
@@ -522,6 +523,7 @@ A person's own claim does not count as one that may be cited, for the same reaso
 A changed brief does not re-review: an existing script is never rewritten for a new instruction, so its review is not redone for one either.
 
 After a lost ledger the lines nothing attributes to anyone fail closed.
+A stamped line is always attributed (#380): one stamped as automatic production's is reviewed and repaired as before the loss, and a person's or an agent's is not reviewed, so what follows concerns lines from before schema 5.
 When the script is automatic production's own and the ledger holds no record of it, every line without a record that matches it is reviewed, never changed, and its material findings hold.
 The first memory of a line (taken on the first pass after the loss, for uncited lines too) is its baseline, so the person's edit, with its claim links kept or cleared, makes it theirs and settles it.
 A line the person inserts after the loss is reviewed the same way until they edit it.
@@ -678,9 +680,10 @@ Files are written atomically; a succeeded step record is replaced only by newer 
 - **A take failed after a charge.** The video is silent with a `narration_take_failed` finding until what the engine is sent changes, as the finding names, or the person presses "Try once more and resume" once for that request; the failure's code, class, characters and the provider's request id are in the take's step record (`autopilot/steps/`) and the `narration_failed` log event.
   A request tried once more that still did not deliver, or whose outcome is unknown, can only be narrated again by changing its lines, voice or delivery, as the finding names.
 - **The ledger is lost.** Delete nothing else: the next pass verifies and records what the production already holds, and makes only what is missing.
-  A script is not made again, but which lines automatic production wrote is lost with its records.
-  Each line is then looked at once as it is, as a person's, and is never revised; a claim corrected afterwards is reported against the lines that cite it, with a material finding that says to check them, instead of revising them.
-  The editorial review fails closed: those lines are reviewed again, never repaired, and their material findings hold the production from review until the person edits the line in the Outline, which makes it theirs ([Editorial review](#editorial-review)).
+  A script is not made again, and a line's authorship stamp (#380) still says who wrote it, but what its claims said when it was written is lost with the records.
+  Each line is then looked at once as it is, and is never revised; a claim corrected afterwards is reported against the lines that cite it, with a material finding that says to check them, instead of revising them.
+  The editorial review still repairs a line stamped as automatic production's.
+  A line from before schema 5 has no stamp, so which lines automatic production wrote is lost with the records, and the editorial review fails closed for them: those lines are reviewed again, never repaired, and their material findings hold the production from review until the person edits the line in the Outline, which makes it theirs ([Editorial review](#editorial-review)).
 - **Stop.** Stop aborts the model call or render in flight, records the attempt as cancelled and leaves the ledger consistent. Once Stop answers, no pass of that production starts or commits until the person presses Resume: a change notice heard while Stop waits for the pass schedules nothing, and a pass about to start finds the run stopped in the same write that would mark it running. Stops and Resumes of one production take turns in the order they were pressed, so a Resume pressed while Stop is still finishing resumes after it, a Stop pressed while Resume is working stops after it, and the later press wins. After the controller shuts down (a test restart), no notice starts a pass. A render of the same revision already in progress is joined rather than duplicated (after a restart it is usually the run's own, queued again), and render records carry no requester, so Stop also cancels a render a person asked for of exactly that revision; rendering again is local. A Resume pressed while that render is still winding down gets a new render, never the one being cancelled.
 
 ## In the app
