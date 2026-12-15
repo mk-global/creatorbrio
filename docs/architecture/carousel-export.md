@@ -166,8 +166,9 @@ Refused after printing:
   Text under a `clip-path` that shows any of it is compared, since Chromium keeps every glyph of it in the page; text a clip path hides entirely is not.
   The literal text of a `::before`, `::after` or custom `::marker` is compared when it is laid out in its element's flow and that element is wholly in view; counter numbers, `attr()` text, default list numbers and generated text positioned elsewhere are not compared.
   This catches characters drawn from a font Chromium leaves out of the page entirely, such as a system font it cannot embed that characters fall back to when no web font covers them.
-  Which system font that is depends on the machine: on the development Mac, Chinese with no web font covering it fell back to PingFang and was refused until macOS 27.3, and since then falls back to Songti SC, which embeds; Japanese and Korean fall back to Hiragino and Apple SD Gothic, which embed.
+  Which system font that is depends on the machine: on the development Mac, Chinese with no web font covering it fell back to PingFang and was refused until macOS re-downloaded its Chinese system fonts on 2026-12-15, and since then that fallback reaches the PDF as text; Japanese and Korean fall back to Hiragino and Apple SD Gothic, which embed.
   The end-to-end tests create the loss with a font the suite writes itself (`tests/helpers/lost-in-print-font.ts`), whose glyphs the screen draws in place through their hinting instructions while Chromium's PDF backend, which reads them unhinted, drops them as lying outside the page, so the tests do not depend on the machine's fonts (#405).
+  They run on macOS only, until the same loss is measured on Linux ([#178](https://github.com/mk-global/creatorbrio/issues/178)).
   It also catches an effect not listed above that flattens part of a slide's text.
   The message quotes up to five of the missing characters; text shortened by an ellipsis or a line clamp counts as shown but is not compared.
 - A slide that shows visible text but whose page holds no text at all, such as one whose only text is punctuation or symbols, flattened by an effect not listed above.

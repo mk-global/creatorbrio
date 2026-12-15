@@ -416,7 +416,7 @@ describe.skipIf(!chromium || !pdfTools)("native PDF export through the real rend
     const lost = (inner: string) =>
       box(lostInPrintFontFace() + inner, `font-family:'Inter','${LOST_IN_PRINT_FAMILY}',sans-serif`);
 
-    // Verified on macOS only: these run on Linux once that is measured there (#405).
+    // Verified on macOS only: these run on Linux once the loss is measured there (#178).
     it.skipIf(process.platform !== "darwin")("refuses Chinese that falls back to a font Chromium leaves out of the PDF, quoting it", async () => {
       const plain = slide(box("<p>First slide</p>"), 0);
       await expect(exportPdf([plain, slide(lost("<p>5 Tips 提高效率</p>"), 1)], "4:5")).rejects.toMatchObject({
