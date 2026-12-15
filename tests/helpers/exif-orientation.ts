@@ -44,10 +44,10 @@ function crc32(bytes: Buffer): number {
 }
 
 /** A PNG with an eXIf chunk inserted right after its IHDR chunk. */
-export function pngWithOrientation(png: Buffer, orientation: ExifOrientation): Buffer {
+export function pngWithOrientation(png: Buffer, orientation: ExifOrientation, order: "MM" | "II" = "MM"): Buffer {
   const ihdrEnd = 8 + 8 + png.readUInt32BE(8) + 4;
   if (png.subarray(12, 16).toString("latin1") !== "IHDR") throw new Error("not a PNG");
-  const data = exifTiff(orientation);
+  const data = exifTiff(orientation, order);
   const type = Buffer.from("eXIf", "latin1");
   const length = Buffer.alloc(4);
   length.writeUInt32BE(data.length);

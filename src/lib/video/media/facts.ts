@@ -12,7 +12,16 @@
  * export, the image proxy and the placement then all see the same upright
  * size. Mirrored orientations (EXIF 2, 4, 5 and 7) are refused, since
  * `rotation` cannot describe them.
+ *
+ * An FFmpeg whose PNG decoder has no eXIf support (8.0, which Ubuntu 26.04
+ * packages, has none; 9 has it) neither reads a PNG's orientation nor turns
+ * the picture, so the image would be placed sideways everywhere. Where
+ * ffprobe reports no orientation for a PNG, its eXIf chunk is therefore read
+ * here (`pngExifOrientation`), and a PNG that asks for any orientation but
+ * upright is refused rather than placed as stored (#142).
  */
+import { open } from "node:fs/promises";
+
 import type { MediaKind } from "@/types/production";
 import { fileUrl, runTool, ToolError } from "./tools";
 
@@ -235,6 +244,80 @@ export function parseImageOrientation(text: string): VideoFacts["rotation"] | nu
   return b > 0 ? 90 : 270;
 }
 
+/** How much of a PNG's start is read for its eXIf chunk, which the format places before the image data. */
+export const PNG_HEAD_BYTES = 1024 * 1024;
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const EXIF_ORIENTATION_TAG = 0x0112;
+const TIFF_SHORT = 3;
+
+/** The Orientation tag (1 to 8) of a TIFF-structured EXIF block's first directory; null when it has none or cannot be read. */
+function tiffOrientation(tiff: Buffer): number | null {
+  if (tiff.length < 8) return null;
+  const order = tiff.toString("latin1", 0, 2);
+  if (order !== "II" && order !== "MM") return null;
+  const little = order === "II";
+  const u16 = (at: number) => (little ? tiff.readUInt16LE(at) : tiff.readUInt16BE(at));
+  const u32 = (at: number) => (little ? tiff.readUInt32LE(at) : tiff.readUInt32BE(at));
+  if (u16(2) !== 42) return null;
+  const directory = u32(4);
+  if (directory > tiff.length - 2) return null;
+  const entries = u16(directory);
+  for (let i = 0; i < entries; i++) {
+    const entry = directory + 2 + i * 12;
+    if (entry > tiff.length - 12) return null;
+    if (u16(entry) !== EXIF_ORIENTATION_TAG) continue;
+    if (u16(entry + 2) !== TIFF_SHORT || u32(entry + 4) !== 1) return null;
+    const value = u16(entry + 8);
+    return value >= 1 && value <= 8 ? value : null;
+  }
+  return null;
+}
+
+/**
+ * The EXIF Orientation of a PNG's eXIf chunk, read from the file's first
+ * bytes; null when the bytes are not a PNG, have no eXIf chunk before the
+ * image data, or it cannot be read. Bounded and never trusted: it only
+ * decides whether a PNG is refused. Exported for tests.
+ */
+export function pngExifOrientation(head: Buffer): number | null {
+  if (head.length < PNG_SIGNATURE.length || !head.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) return null;
+  let at = PNG_SIGNATURE.length;
+  while (at <= head.length - 8) {
+    const length = head.readUInt32BE(at);
+    const type = head.toString("latin1", at + 4, at + 8);
+    const data = at + 8;
+    if (type === "IDAT" || type === "IEND" || length > head.length - data) return null;
+    if (type === "eXIf") return tiffOrientation(head.subarray(data, data + length));
+    at = data + length + 4;
+  }
+  return null;
+}
+
+/**
+ * A still image's clockwise quarter turn: from the decoded frame's display
+ * matrix (`parseImageOrientation`), or, for a PNG whose frame has none, null
+ * when its eXIf chunk asks for nothing but upright. A PNG that asks for
+ * another orientation the FFmpeg did not read is refused. Exported for tests.
+ */
+export function stillRotation(frameJson: string, pngHead: Buffer | null): VideoFacts["rotation"] | null {
+  const rotation = parseImageOrientation(frameJson);
+  if (rotation !== null || pngHead === null) return rotation;
+  const orientation = pngExifOrientation(pngHead);
+  if (orientation === null || orientation === 1) return null;
+  throw new UnsupportedMedia("this FFmpeg does not read a PNG's EXIF orientation (FFmpeg 9 does), so the image would be placed sideways: save it upright or update FFmpeg");
+}
+
+async function readHead(file: string, bytes: number): Promise<Buffer> {
+  const handle = await open(file, "r");
+  try {
+    const head = Buffer.alloc(bytes);
+    const { bytesRead } = await handle.read(head, 0, bytes, 0);
+    return head.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}
+
 /** Probes a file. Rejects with UnsupportedMedia for anything that is not usable media. */
 export async function probeFile(file: string, signal?: AbortSignal): Promise<MediaFacts> {
   try {
@@ -251,7 +334,8 @@ export async function probeFile(file: string, signal?: AbortSignal): Promise<Med
       maxStdout: 256 * 1024,
       signal,
     });
-    const rotation = parseImageOrientation(frame.stdout);
+    const png = facts.video.codec === "png" || facts.video.codec === "apng";
+    const rotation = stillRotation(frame.stdout, png ? await readHead(file, PNG_HEAD_BYTES) : null);
     return rotation === null ? facts : { ...facts, video: { ...facts.video, rotation } };
   } catch (error) {
     if (error instanceof ToolError && error.reason === "failed") throw new UnsupportedMedia("the file could not be read as media");

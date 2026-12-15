@@ -15,12 +15,12 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { parseImageOrientation, probeFile, UnsupportedMedia } from "@/lib/video/media/facts";
+import { parseImageOrientation, pngExifOrientation, probeFile, stillRotation, UnsupportedMedia } from "@/lib/video/media/facts";
 import { MediaJobs } from "@/lib/video/media/jobs";
 import { ImportFailure, MediaRegistry } from "@/lib/video/media/registry";
 import { toolPath } from "@/lib/video/media/tools";
 import { displaySize } from "@/lib/video/render/placement";
-import { jpegWithOrientation, pngWithOrientation, type ExifOrientation } from "./helpers/exif-orientation";
+import { exifTiff, jpegWithOrientation, pngWithOrientation, type ExifOrientation } from "./helpers/exif-orientation";
 import { FFMPEG_MISSING } from "./helpers/media-fixtures";
 
 const run = promisify(execFile);
@@ -93,6 +93,59 @@ describe("still image orientation from the decoded frame's display matrix", () =
   });
 });
 
+/** A PNG's chunk, with a zero CRC: nothing here checks it. */
+function chunk(type: string, data: Buffer): Buffer {
+  const length = Buffer.alloc(4);
+  length.writeUInt32BE(data.length);
+  return Buffer.concat([length, Buffer.from(type, "latin1"), data, Buffer.alloc(4)]);
+}
+
+/** The chunks of a PNG without its pixels' meaning: signature, IHDR, IDAT, IEND. */
+const PNG_START = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const plainChunks = () => Buffer.concat([PNG_START, chunk("IHDR", Buffer.alloc(13)), chunk("IDAT", Buffer.alloc(8)), chunk("IEND", Buffer.alloc(0))]);
+
+describe("a PNG's eXIf orientation where FFmpeg does not read it (#142)", () => {
+  it("reads every orientation in both byte orders", () => {
+    for (const o of [1, 2, 3, 4, 5, 6, 7, 8] as const) {
+      expect(pngExifOrientation(pngWithOrientation(plainChunks(), o, "MM")), `orientation ${o} MM`).toBe(o);
+      expect(pngExifOrientation(pngWithOrientation(plainChunks(), o, "II")), `orientation ${o} II`).toBe(o);
+    }
+  });
+
+  it("finds nothing without an eXIf chunk before the image data, in what is not a PNG, or in a damaged chunk", () => {
+    expect(pngExifOrientation(plainChunks())).toBeNull();
+    const after = Buffer.concat([PNG_START, chunk("IHDR", Buffer.alloc(13)), chunk("IDAT", Buffer.alloc(8)), chunk("eXIf", exifTiff(6))]);
+    expect(pngExifOrientation(after)).toBeNull();
+    expect(pngExifOrientation(Buffer.from("GIF89a"))).toBeNull();
+    expect(pngExifOrientation(Buffer.alloc(0))).toBeNull();
+    const whole = pngWithOrientation(plainChunks(), 6);
+    expect(pngExifOrientation(whole.subarray(0, 8 + 25 + 8 + 10)), "the chunk runs past the bytes read").toBeNull();
+    const badMagic = exifTiff(6);
+    badMagic.writeUInt16BE(43, 2);
+    expect(pngExifOrientation(Buffer.concat([PNG_START, chunk("IHDR", Buffer.alloc(13)), chunk("eXIf", badMagic)]))).toBeNull();
+    const outOfRange = exifTiff(6);
+    outOfRange.writeUInt16BE(9, 18);
+    expect(pngExifOrientation(Buffer.concat([PNG_START, chunk("IHDR", Buffer.alloc(13)), chunk("eXIf", outOfRange)]))).toBeNull();
+  });
+
+  it("refuses a PNG asking for a turn or a mirror that the decoded frame did not carry, and keeps an upright one", () => {
+    const noMatrix = frameJson(undefined);
+    for (const o of [2, 3, 4, 5, 6, 7, 8] as const) {
+      expect(() => stillRotation(noMatrix, pngWithOrientation(plainChunks(), o)), `orientation ${o}`).toThrow(UnsupportedMedia);
+      expect(() => stillRotation(noMatrix, pngWithOrientation(plainChunks(), o)), `orientation ${o}`).toThrow(/does not read a PNG's EXIF orientation/);
+    }
+    expect(stillRotation(noMatrix, pngWithOrientation(plainChunks(), 1))).toBeNull();
+    expect(stillRotation(noMatrix, plainChunks())).toBeNull();
+    expect(stillRotation(noMatrix, null), "not a PNG: nothing more to read").toBeNull();
+  });
+
+  it("takes the decoded frame's orientation whenever FFmpeg read one", () => {
+    expect(stillRotation(orientationFrame(6), pngWithOrientation(plainChunks(), 6))).toBe(90);
+    expect(stillRotation(orientationFrame(8), null)).toBe(270);
+    expect(() => stillRotation(orientationFrame(5), pngWithOrientation(plainChunks(), 5))).toThrow(/mirrored/);
+  });
+});
+
 describe.skipIf(FFMPEG_MISSING)(`EXIF-oriented images probed, decoded and imported${FFMPEG_MISSING ? ` (skipped: ${FFMPEG_MISSING})` : ""}`, () => {
   let work: string;
   let plainJpeg: Buffer;
@@ -139,12 +192,30 @@ describe.skipIf(FFMPEG_MISSING)(`EXIF-oriented images probed, decoded and import
     }
   });
 
-  it("records PNG eXIf orientation the same way", async () => {
+  it("records PNG eXIf orientation the same way where this FFmpeg reads it, and refuses the PNG at import where it does not", async () => {
     const file = path.join(work, "o6.png");
     await writeFile(file, pngWithOrientation(plainPng, 6));
-    const facts = await probeFile(file);
-    expect(facts.video).toMatchObject({ codec: "png", width: 320, height: 240, rotation: 90 });
-    expect(displaySize(facts.video!)).toEqual(await decodedSize(file));
+    // FFmpeg 9 reads a PNG's eXIf orientation and turns the picture; 8.0 (Ubuntu 26.04's, in CI) does neither.
+    const frame = await run(toolPath("ffprobe")!, ["-v", "error", "-print_format", "json", "-read_intervals", "%+#1", "-show_frames", file], { encoding: "utf-8" });
+    if (parseImageOrientation(frame.stdout) !== null) {
+      const facts = await probeFile(file);
+      expect(facts.video).toMatchObject({ codec: "png", width: 320, height: 240, rotation: 90 });
+      expect(displaySize(facts.video!)).toEqual(await decodedSize(file));
+    } else {
+      // Placed as stored, the picture would be sideways, so it is refused rather than imported.
+      expect(await decodedSize(file), "this FFmpeg decodes the PNG as stored").toEqual({ width: 320, height: 240 });
+      await expect(probeFile(file)).rejects.toThrow(/does not read a PNG's EXIF orientation/);
+      const registry = new MediaRegistry({ dataDir: path.join(work, "data-png") });
+      const error = await registry.importPath(file).then(
+        () => null,
+        (e: unknown) => e
+      );
+      expect(error).toBeInstanceOf(ImportFailure);
+      expect((error as ImportFailure).code).toBe("unsupported_media");
+    }
+    const upright = path.join(work, "o1.png");
+    await writeFile(upright, pngWithOrientation(plainPng, 1, "II"));
+    expect((await probeFile(upright)).video).toMatchObject({ codec: "png", width: 320, height: 240, rotation: 0 });
   });
 
   it("refuses mirrored JPEG orientations at import with a typed outcome", async () => {
