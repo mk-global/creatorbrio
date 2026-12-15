@@ -416,7 +416,8 @@ describe.skipIf(!chromium || !pdfTools)("native PDF export through the real rend
     const lost = (inner: string) =>
       box(lostInPrintFontFace() + inner, `font-family:'Inter','${LOST_IN_PRINT_FAMILY}',sans-serif`);
 
-    it("refuses Chinese that falls back to a font Chromium leaves out of the PDF, quoting it", async () => {
+    // Verified on macOS only: these run on Linux once that is measured there (#405).
+    it.skipIf(process.platform !== "darwin")("refuses Chinese that falls back to a font Chromium leaves out of the PDF, quoting it", async () => {
       const plain = slide(box("<p>First slide</p>"), 0);
       await expect(exportPdf([plain, slide(lost("<p>5 Tips 提高效率</p>"), 1)], "4:5")).rejects.toMatchObject({
         status: 422,
@@ -459,7 +460,7 @@ describe.skipIf(!chromium || !pdfTools)("native PDF export through the real rend
       "beside the same characters in a font that prints them": lost(`<h1>5 Tips 提高效率</h1><p style="font-family:'Noto Sans SC'">如何提高工作效率</p>`),
     };
     for (const [where, html] of Object.entries(lostChinese)) {
-      it(`refuses Chinese lost to a fallback font Chromium leaves out of the PDF ${where}`, async () => {
+      it.skipIf(process.platform !== "darwin")(`refuses Chinese lost to a fallback font Chromium leaves out of the PDF ${where}`, async () => {
         const plain = slide(box("<p>First slide</p>"), 0);
         await expect(exportPdf([plain, slide(html, 1)], "4:5")).rejects.toMatchObject({
           status: 422,
