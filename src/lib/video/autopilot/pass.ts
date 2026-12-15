@@ -961,7 +961,8 @@ export class Pass {
     if (!reusable) {
       const bought = await this.callModel({
         role: "director.script",
-        fingerprint: fp.fingerprint,
+        // Its attempts are counted without the rate, so a rate that moved between them never allows more.
+        fingerprint: fingerprint({ kind: "script", unit, inputs }).fingerprint,
         step: { kind: "script", unit, started },
         what: "the script",
         exhausted: `the script was attempted ${MAX_ATTEMPTS} times without being kept; ${SCRIPT_RETRY}`,

@@ -23,8 +23,8 @@ import type { ChapterRepair, ChapterView, EditorialFinding, RepairedLine, Repair
 import { earlierRounds, heardBefore, isRecord, isStoredFindings, lineLabel, neighbour, repairChanges, stayingLines, UNTRUSTED_RULE, usable } from "./editorial";
 import { framesFor } from "./materialize";
 import type { NarratableClaim } from "./script";
-import { speechMs } from "./scene-length";
-import { isClaimIds, lineDigest, SCRIPT_LIMITS, sectionMs, untrustedBlock } from "./script";
+import { sectionMs, speechMs } from "./scene-length";
+import { isClaimIds, lineDigest, SCRIPT_LIMITS, untrustedBlock } from "./script";
 
 export const REPAIR_SYSTEM_PROMPT = `You are the story director of CreatorBrio, repairing lines of one chapter of a narration script after an editorial review. You return one result through the StructuredOutput tool and nothing else.
 

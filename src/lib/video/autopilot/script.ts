@@ -30,7 +30,7 @@ import {
   type Production,
 } from "@/types/production";
 import { NARRATION_TAIL_MS } from "./narration";
-import { narratorSceneMs, speechMs } from "./scene-length";
+import { MIN_SECTION_MS, narratorSceneMs, sectionMs, speechMs } from "./scene-length";
 import { SCRIPT_LIMITS } from "./script-limits";
 
 /** Raised when the prompt or schema changes. */
@@ -490,16 +490,6 @@ export const LINE_ID = (i: number) => `line-${i + 1}`;
 export const CHAPTER_ID = (i: number) => `ch-${i + 1}`;
 export const SCENE_ID = (i: number) => `scene-${i + 1}`;
 const HOOK_ID = (i: number) => `hook-${i + 1}`;
-
-/** The shortest scene a section becomes. */
-export const MIN_SECTION_MS = 3_000;
-
-/** The planned scene length a section's lines are estimated to take at `wpm`, at least three seconds. */
-export const sectionMs = (lines: ReadonlyArray<{ text: string }>, wpm: number) =>
-  Math.max(
-    MIN_SECTION_MS,
-    lines.reduce((sum, l) => sum + speechMs(l.text, wpm), 0),
-  );
 
 /**
  * The plan content for a script: the script with its hooks, sections, lines

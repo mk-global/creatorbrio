@@ -281,7 +281,9 @@ describe("a narrated video sized for its voice (#396)", () => {
     await create180();
     await directorWrites(scriptBudget(await doc(), DEFAULT_WPM));
     expect((await pass()).run.state).toBe("idle");
+    // The takes the pass itself bought are what the rate is measured from: its twelve scenes, at the voice's 137.
     const before = await measuredRate(storeRoot(), VOICE);
+    expect(before).toEqual({ wpm: 137, takes: 12 });
     const requests = engine.requests.length;
     const calls = await ws.modelCalls();
     // Another production buys takes enough to move the voice's median rate.
@@ -294,6 +296,29 @@ describe("a narrated video sized for its voice (#396)", () => {
     expect(report.committedChangeSets).toBe(0);
     expect(report.steps.find((s) => s.kind === "script")).toMatchObject({ outcome: "reused", why: "unchanged" });
     expect(report.findings.find((f) => f.code === "instruction_changed")).toBeUndefined();
+  });
+
+  it("counts the script's attempts whatever the rate was, so a rate that moved never allows a fourth", { timeout: 120_000 }, async () => {
+    await create180();
+    // Twenty words: far too short for the target at any rate below.
+    await directorWrites({ words: { min: 20, max: 20 } });
+    const rates: number[] = [];
+    const attempt = async () => {
+      rates.push((await measuredRate(storeRoot(), VOICE)).wpm);
+      return pass();
+    };
+    for (const [id, count, wpm] of [["auto-x", 0, 0], ["auto-y", 3, 100], ["auto-z", 4, 160]] as const) {
+      if (count > 0) await earlierTakes(id, count, new Paced(wpm));
+      const { run } = await attempt();
+      expect(run.state).toBe("failed");
+      expect(run.reason).toContain("the script was not usable");
+    }
+    await earlierTakes("auto-w", 9, new Paced(120));
+    const { run } = await attempt();
+    expect(new Set(rates).size).toBe(4);
+    expect(run.state).toBe("failed");
+    expect(run.reason).toContain("the script was attempted 3 times without being kept");
+    expect((await readdir(ws.fakeDir)).filter((n) => /^stdin-director-\d+$/.test(n))).toHaveLength(3);
   });
 
   it("commits the script bought earlier for the same inputs when the rate moved since, and never buys it again", { timeout: 120_000 }, async () => {

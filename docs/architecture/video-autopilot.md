@@ -309,6 +309,8 @@ A lost ledger leaves every line looked at once, as it is, before a change to its
 
 A scene's length has one authority (#396): a narrated scene lasts as long as its take and 400 ms (`sceneMs`), and any other scene as long as it is laid out (`narratedFrames`).
 Before a take exists, one estimator gives a narrator scene's expected length (`src/lib/video/autopilot/scene-length.ts`): its words at the voice's rate, counted as narration counts them, plus the same 400 ms.
+The same module gives a scene's planned length (`durationTargetMs`), the length of its title card while it has no take and of the silent version: its words at the same rate, at least three seconds, without the 400 ms.
+Both are built on one estimate of a line's words at the rate.
 A measured length always replaces the estimate; dialogue and beat scenes join this estimator in the source-driven work of #398, so there is no second timing system.
 
 The voice's rate is measured, never assumed (`voice-rate.ts`): the median words a minute of the takes this installation already bought with the same engine, voice and model, each timed by its registered audio.
@@ -317,12 +319,14 @@ With fewer than 3 takes of at least 8 words it is 150 words a minute.
 The voice is the production's own, else its brand's, with the engine and model it would be narrated with; with no voice or no engine it is 150.
 The rate is derived whenever it is needed, never stored in the production, and nothing is bought to measure it.
 The 12 takes of the first real run (#274) said 137 words a minute pooled and 143 as the median of their own rates, against the 150 the script had been sized at.
+The median reads faster than the pooled pace because short takes run fast, so a script accepted at the very top of the target can still run a few seconds past it.
 
 A new script is written to a time budget: the brief's target at the voice's rate, with the words to aim for being the middle half of the target, less the 400 ms each scene keeps after its take (allowing about one scene every 15 seconds).
 The director is told those words and the rate (`targetWords`, `wordsPerMinute`), and a script whose expected narrated length (each section's words at the rate, plus its 400 ms) is outside the target is refused.
 New lines' estimated lengths (`estimatedMs`) and new scenes' planned lengths (`durationTargetMs`), whether the script, a revised line or a chapter repair writes them, and the critic's view of a line's length, are estimates at the same rate.
 The rate only sizes what is newly written or shown: no narration, line-revision or editorial fingerprint includes it, and a step reads it only when it is about to write lines or buy a call, so a pass over an unchanged production never reads it, and a change of the rate alone buys, revises, reviews and commits nothing.
-The script's fingerprint includes it, so a script still to be written is sized at the rate of the moment; a script already bought for the same inputs at another rate is committed as bought, never bought again.
+The script's fingerprint includes it, so a script still to be written is sized at the rate of the moment.
+A script already bought for the same inputs at another rate is committed without a new call, its lines and scenes planned at the rate of the moment and its length not checked again, and the script's attempts are counted without the rate, so a moving rate never allows more than three.
 
 ## Editorial review
 
