@@ -12,8 +12,9 @@
  * `<iframe sandbox="">` whose `srcdoc` is `previewOverlayAt(doc, frame, fps)`.
  * Twenty sampled frames are compared pixel by pixel.
  *
- * Skipped where Chromium is missing (CI has none, #142), including when HOME
- * is empty, because Puppeteer installs Chromium under HOME.
+ * Skipped where Chromium is missing, including when HOME is empty, because
+ * Puppeteer installs Chromium under HOME; in CI global setup names the
+ * runner's Chrome (#142).
  */
 import { execFileSync } from "node:child_process";
 import { mkdtemp, realpath, rm } from "node:fs/promises";

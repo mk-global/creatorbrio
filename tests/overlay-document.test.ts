@@ -15,7 +15,7 @@ import type { JsonValue } from "@/types/production";
 import { chromiumPath } from "./helpers/native-pdf";
 
 const CHROMIUM = chromiumPath();
-const CHROMIUM_MISSING = CHROMIUM ? "" : "Chromium is not installed (puppeteer browsers install chrome); CI has none (#142)";
+const CHROMIUM_MISSING = CHROMIUM ? "" : "Chromium is not installed (puppeteer browsers install chrome)";
 
 function graphic(clipId: string, startFrame: number, durationFrames: number, id: string, params: unknown): GraphicPlacement {
   return { clipId, trackId: "track-g", trackIndex: 3, capability: { id, version: "1.0.0", params: params as JsonValue }, startFrame, durationFrames };

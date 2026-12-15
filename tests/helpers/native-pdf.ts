@@ -9,9 +9,9 @@ import type { Slide } from "@/types/carousel";
 
 /**
  * Shared fixtures and independent PDF readers for the tests that print real
- * slides with Chromium. They need Chromium, which CI does not install, and
- * read the PDFs back with poppler and qpdf rather than with the code under
- * test, so the evidence does not depend on CreatorBrio's own PDF reading.
+ * slides with Chromium. They read the PDFs back with poppler and qpdf rather
+ * than with the code under test, so the evidence does not depend on
+ * CreatorBrio's own PDF reading; CI installs neither, so they skip there.
  */
 
 export function chromiumPath(): string | null {

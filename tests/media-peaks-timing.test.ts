@@ -3,7 +3,7 @@
  * export plays. A video whose audio stream starts after the file does used to
  * get peaks that began at the stream's first sample, so the Studio waveform
  * would sit early against the exported sound. Skipped where FFmpeg is
- * missing (CI, #142).
+ * missing (CI installs it, #142).
  */
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";

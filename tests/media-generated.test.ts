@@ -13,7 +13,7 @@ import path from "node:path";
 import sharp from "sharp";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// Where FFmpeg is missing (CI, #142), ffprobe is stood in for on PNG stills
+// Where FFmpeg is missing, ffprobe is stood in for on PNG stills
 // only (helpers/probe-stand-in.ts), so registration runs there too; the last
 // test here pins the stand-in to real ffprobe wherever FFmpeg exists.
 vi.mock("@/lib/video/media/facts", async (importOriginal) => {

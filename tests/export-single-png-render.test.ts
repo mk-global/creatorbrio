@@ -11,8 +11,8 @@ import { readZipEntries, rgbPixels } from "./helpers/export-files";
 
 // The single PNG download through the real route and the real Chromium
 // renderer, compared with the same slide taken out of the PNG ZIP. Needs
-// Chromium, which CI does not install; without it the suite is skipped and
-// export-route.test.ts covers the packaging everywhere.
+// Chromium (in CI the runner's Chrome, named by global setup, #142); without
+// it the suite is skipped and export-route.test.ts covers the packaging everywhere.
 function chromiumPath(): string | null {
   try {
     const candidate = process.env.PUPPETEER_EXECUTABLE_PATH || puppeteer.executablePath();

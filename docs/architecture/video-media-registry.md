@@ -39,6 +39,7 @@ Browser upload is not offered yet: Next.js keeps only the first 10 MB of a body 
 3. ffprobe reads the file in place; a file that is not video, audio or a still image is refused and never copied.
    For a still image ffprobe also decodes the first frame, whose orientation (EXIF in JPEG, `eXIf` in PNG) becomes the record's rotation, so the image is placed and previewed upright.
    An image that does not decode, or whose orientation is mirrored (EXIF 2, 4, 5 or 7) or not a quarter turn, is refused as `unsupported_media`.
+   An FFmpeg whose PNG decoder has no eXIf support (8.0 has none, 9 has it) neither reads a PNG's orientation nor turns the picture, so where ffprobe reports none for a PNG its eXIf chunk is read directly, and a PNG asking for anything but upright is refused as `unsupported_media` rather than placed sideways (#142).
 4. The file is cloned into its own folder under `tmp/` (copy-on-write on APFS, a full copy elsewhere), made read-only, hashed while streaming, and probed again: the copy is what the record describes.
 5. The record is written next to it, and the folder is renamed onto `objects/<sha256>`.
    That rename publishes the media in one step.
@@ -125,9 +126,10 @@ An unreadable registry fails the request as a storage error and writes nothing.
 
 ## FFmpeg
 
-CreatorBrio needs FFmpeg 6.0 or newer, the first release with every option it uses; it has been tested with 9.0.2 on macOS.
+CreatorBrio needs FFmpeg 6.0 or newer, the first release with every option it uses; it has been tested with 9.0.2 on macOS and, in CI, with Ubuntu's 8.0.1.
 With an older numbered release, jobs fail with the configuration code `ffmpeg_too_old`.
-The media tests skip, saying why, where FFmpeg is missing or too old; CI does not install it yet ([#142](https://github.com/mk-global/creatorbrio/issues/142)), so there they skip.
+The media tests skip, saying why, where FFmpeg is missing or too old.
+CI installs Ubuntu's FFmpeg package (8.0 on the `ubuntu-26.04` image), so they run on Linux there, and fails if it goes missing ([#142](https://github.com/mk-global/creatorbrio/issues/142)).
 FFmpeg and ffprobe are found through `CREATORBRIO_FFMPEG` and `CREATORBRIO_FFPROBE`, then `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, then `PATH`.
 They run as child processes without a shell, with a deadline, a bound on captured output and an abort signal, and every file is passed with the `file:` protocol so a name cannot be read as an option or another protocol.
 

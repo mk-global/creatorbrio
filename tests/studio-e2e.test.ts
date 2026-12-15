@@ -14,7 +14,7 @@
  * byte-for-byte unchanged. The server runs with no Claude CLI on its PATH.
  *
  * Skipped without FFmpeg, Chromium or an up-to-date production build (run
- * `npm run build` first); CI has no FFmpeg yet (#142).
+ * `npm run build` first); CI has all three (#142).
  */
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
