@@ -250,7 +250,7 @@ Its foundation is built ([#278](https://github.com/mk-global/creatorbrio/issues/
 Research, fact checking, the chaptered script, its editorial review and narration through ElevenLabs or a local speech server you run (#349) are in place ([#274](https://github.com/mk-global/creatorbrio/issues/274)).
 The local engine is tested against stand-ins only; its run with a real speech server and whisper.cpp model is still to come ([#276](https://github.com/mk-global/creatorbrio/issues/276)).
 Archival and generated visuals, music and long-form finishing come after the source-driven slice ([#275](https://github.com/mk-global/creatorbrio/issues/275)-[#277](https://github.com/mk-global/creatorbrio/issues/277)).
-The **Edit Studio** follows it: taking a creator's raw footage to a finished, editable short video, with AI doing the tedious parts and every AI change reversible.
+The **Edit Studio** follows automatic video production: taking a creator's raw footage to a finished, editable short video, with AI doing the tedious parts and every AI change reversible.
 It is tracked by [Campaign A, #135](https://github.com/mk-global/creatorbrio/issues/135), within the [Video Studio roadmap](docs/roadmap/video-studio/README.md).
 The Video Studio foundation that both build on is merged, and the lists below show what it covers and what the Edit Studio still needs.
 
