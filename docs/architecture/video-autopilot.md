@@ -321,15 +321,37 @@ The rate is derived whenever it is needed, never stored in the production, and n
 The 12 takes of the first real run (#274) said 137 words a minute pooled and 143 as the median of their own rates, against the 150 the script had been sized at.
 The median reads faster than the pooled pace because short takes run fast, so a script accepted at the very top of the target can still run past it, and the director is told the words that hold for a voice somewhat slower or faster than the rate, not only the words the check accepts (below).
 
-A new script is written to a time budget: the brief's target at the voice's rate, less the 400 ms each scene keeps after its take (allowing about one scene every 15 seconds).
-The director is told the rate (`wordsPerMinute`) and two word ranges.
+A new script is written to a time budget: the brief's target at the voice's rate, less the 400 ms each scene keeps after its take.
+The budget assumes one section, and so one scene, about every 15 seconds of the target's middle, from 2 sections up to the 32 a script may have.
+The director is told the rate (`wordsPerMinute`), the number of sections the word limits assume (`sectionsAssumed`), what a section more or fewer moves them by (`wordsPerPause`), and two word ranges.
 The range to aim for (`targetWords`) is the middle half of the target, narrowed to the words that keep the expected narrated length inside the target whatever the voice's true pace, within a stated uncertainty of the rate.
 The uncertainty is 10% while the rate is the 150 default (the first real run spoke 9% slower) and 5% once it is measured (in that run the median of the takes' own rates read about 4.6% faster than their pooled pace).
 So the lowest words to aim for are those that reach the start of the target at a voice faster than the rate by the uncertainty, and the highest are those that stay inside its end at a voice slower by it.
-For a target of 153 to 207 seconds, the words to aim for are 408 to 454 at the default 150 (the middle half alone would be 404 to 472, and 472 words at 137 words a minute run about 211 seconds), and 369 to 431 at a measured 137.
-When the target is too narrow for the uncertainty, as for a 15 second Reel, the one word count that aims at the middle of the target is given as both ends.
+For a target of 153 to 207 seconds, which assumes 12 sections, the words to aim for are 408 to 454 at the default 150 (the middle half alone would be 404 to 472, and 472 words at 137 words a minute run about 211 seconds), and 369 to 431 at a measured 137.
+When the target is too narrow for that, as for a 15 second Reel or a 90 second one, the director is told one count, given as both ends, and it errs short.
+It is the middle of the target, but never more words than stay inside the target's end at the slowest pace within the uncertainty, and never fewer than the limits below accept.
+Running past a target whose end is the format's maximum is what this guards against, because a video longer than its format exports is left silent after its takes were paid for (`narration_too_long`).
+A 90 second Reel has a target of 77 to 90 seconds and assumes 6 sections, which keep 2.4 seconds of pauses.
+The middle of that target is 203 words, which at the 137 words a minute of the first real run is 88.9 seconds of speech, 91.3 with the pauses, 1.3 seconds past the 90 the format exports.
+The director is told 197 words instead, 89.96 seconds with the pauses at the slowest pace of 135, inside the 187 to 219 words that are accepted.
+A 15 second Reel (15 to 17 seconds, 2 sections) is told 36 words at the default 150 rather than the 38 of the middle, which would run 17.7 seconds at 135, and 36 is also the fewest words it accepts.
 The limits (`acceptedWords`) are the words at which the expected narrated length at the rate reaches the start and the end of the target, and the director is told that a script outside them is refused.
 They matter most for a short target, where the accepted window is a few words and each miss is a paid attempt that fails the step, and the words to aim for always lie inside them.
+Every section keeps a 400 ms pause, so both ranges and both limits hold for the sections the director is told they assume, and not for any number of sections.
+For each section a script has beyond them, `wordsPerPause` words come off the minimum and the maximum of both, and for each one fewer the same number is added.
+`wordsPerPause` is the 400 ms at the rate, in words to a hundredth: 1 at 150 words a minute, 0.91 at 137.
+The told limits, at the default 150 and at a measured 137:
+
+| Target | Sections | Aim for at 150 | Accepted at 150 | Aim for at 137 | Accepted at 137 |
+| --- | --- | --- | --- | --- | --- |
+| 15 second Reel (15 to 17 s) | 2 | 36 | 36 to 40 | 35 | 33 to 36 |
+| 90 second Reel (77 to 90 s) | 6 | 197 | 187 to 219 | 179 to 190 | 171 to 200 |
+| 153 to 207 seconds | 12 | 408 to 454 | 371 to 505 | 369 to 431 | 339 to 461 |
+
+So a 15 second Reel with 4 sections is accepted from 34 to 38 words at 150, and the 153 to 207 second target with 16 sections from 367 to 501.
+At 150 words a minute the arithmetic is exact, a word is 400 ms, and a count one word outside a limit is refused and one on it is accepted.
+At any other rate each line's length is rounded to a tenth of a second, and a limit is a whole number of words rounded from a fraction, so a count within a few words of a limit can go either way; the director's instructions say so, and the tests hold a count one word inside to be accepted and three words outside to be refused.
+The margin for the voice's pace is built for the sections the budget assumes; with others the words to aim for move by the same words as the limits, which keeps that margin to within a tenth of a word for each section of difference.
 A script whose expected narrated length (each section's words at the rate, plus its 400 ms) is outside the target is refused; that check is the target at the rate itself, not widened or narrowed by the uncertainty.
 New lines' estimated lengths (`estimatedMs`) and new scenes' planned lengths (`durationTargetMs`), whether the script, a revised line or a chapter repair writes them, and the critic's view of a line's length, are estimates at the same rate.
 The rate only sizes what is newly written or shown: no narration, line-revision or editorial fingerprint includes it, and a step reads it only when it is about to write lines or buy a call, so a pass over an unchanged production never reads it, and a change of the rate alone buys, revises, reviews and commits nothing.

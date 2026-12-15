@@ -23,7 +23,7 @@ import { narrateInputs, takeTranscript } from "@/lib/video/autopilot/narration";
 import { Pass, type PassDeps } from "@/lib/video/autopilot/pass";
 import { DEFAULT_ROUTES, ModelRuntime } from "@/lib/video/autopilot/runtime";
 import { DEFAULT_WPM, narratorSceneMs, speechMs } from "@/lib/video/autopilot/scene-length";
-import { DEFAULT_PACE_UNCERTAINTY, MEASURED_PACE_UNCERTAINTY, parseScript, scriptBudget } from "@/lib/video/autopilot/script";
+import { DEFAULT_PACE_UNCERTAINTY, MEASURED_PACE_UNCERTAINTY, parseScript, SCRIPT_LIMITS, SCRIPT_SYSTEM_PROMPT, scriptBudget, scriptInput } from "@/lib/video/autopilot/script";
 import { ProductionService } from "@/lib/video/autopilot/service";
 import type { ReconcileReport, RunRecord } from "@/lib/video/autopilot/types";
 import { DEFAULT_RATE, measuredRate, MIN_TAKE_WORDS, MIN_TAKES, rateOf, type VoiceKey, type VoiceRate } from "@/lib/video/autopilot/voice-rate";
@@ -31,7 +31,7 @@ import { DEFAULT_NARRATION_MODELS } from "@/lib/video/narration/config";
 import { readTranscript } from "@/lib/video/narration/transcripts";
 import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
 import type { NarrationRequest, NarrationTake } from "@/lib/video/narration/types";
-import { newAutopilotProduction, targetForDuration } from "@/lib/video/production/new-production";
+import { durationRange, newAutopilotProduction, targetForDuration, type NewProductionFormat } from "@/lib/video/production/new-production";
 import type { SourceOutcome } from "@/lib/source-retrieval";
 import type { BrandNarration } from "@/types/brand";
 import type { Clip, Production, VoiceSettings } from "@/types/production";
@@ -189,9 +189,9 @@ describe("the script's time budget (#396)", () => {
 
   it("tells the director the words that hold for any pace within the rate's uncertainty, never more than the middle half of the target", () => {
     // About 12 scenes keep 4.8 seconds of pauses. At the default 150 the pace may be 10% off: 135 to 165 words a minute.
-    expect(scriptBudget(docOf(target), DEFAULT_RATE)).toEqual({ wpm: 150, targetMs: target, words: { min: 408, max: 454 }, acceptedWords: { min: 371, max: 505 } });
+    expect(scriptBudget(docOf(target), DEFAULT_RATE)).toEqual({ wpm: 150, targetMs: target, sections: 12, wordsPerPause: 1, words: { min: 408, max: 454 }, acceptedWords: { min: 371, max: 505 } });
     // At a measured 137 it may be 5% off, and the middle half of the target (369 to 431 words) is the narrower range.
-    expect(scriptBudget(docOf(target), measured(137))).toEqual({ wpm: 137, targetMs: target, words: { min: 369, max: 431 }, acceptedWords: { min: 339, max: 461 } });
+    expect(scriptBudget(docOf(target), measured(137))).toEqual({ wpm: 137, targetMs: target, sections: 12, wordsPerPause: 0.91, words: { min: 369, max: 431 }, acceptedWords: { min: 339, max: 461 } });
   });
 
   it.each([
@@ -210,13 +210,19 @@ describe("the script's time budget (#396)", () => {
     }
   });
 
-  it("falls back to the one count that aims at the middle of a target too narrow for the uncertainty, and tells the limits of what is accepted", () => {
+  /** The sections a budget assumes, as the documentation states the rule: about one every 15 seconds, within what a script may have. */
+  const assumedSections = (t: { min: number; max: number }) => Math.min(SCRIPT_LIMITS.chaptersMax * SCRIPT_LIMITS.sectionsPerChapter, Math.max(SCRIPT_LIMITS.chaptersMin, Math.round((t.min + t.max) / 2 / 15_000)));
+
+  it("errs short when the target is too narrow for the uncertainty: a 15 second Reel is told the most words that stay inside its end at the slowest pace, and the limits of what is accepted", () => {
     // A 15 second Reel is given 15 to 17 seconds, and its 2 scenes keep 0.8 seconds of them.
     const reel = targetForDuration("instagram-reel", 15);
     expect(reel).toEqual({ min: 15_000, max: 17_000 });
     const budget = scriptBudget(docOf(reel), DEFAULT_RATE);
-    expect(budget.words).toEqual({ min: 38, max: 38 });
-    expect(budget.acceptedWords).toEqual({ min: 36, max: 40 });
+    // The middle of the target is 38 words, 17.7 seconds at 135 words a minute, past the 17: 36 is the most that stays inside, and is also the fewest accepted.
+    expect(narratedMs(38, 2, 135)).toBeGreaterThan(17_000);
+    expect(narratedMs(36, 2, 135)).toBeLessThanOrEqual(17_000);
+    expect(narratedMs(37, 2, 135)).toBeGreaterThan(17_000);
+    expect(budget).toEqual({ wpm: 150, targetMs: reel, sections: 2, wordsPerPause: 1, words: { min: 36, max: 36 }, acceptedWords: { min: 36, max: 40 } });
     // Every count the director is told lies inside what is accepted, and the first one outside each end is refused.
     const script = (count: number) => ({
       hooks: [{ text: words(5), technique: "question", rationale: "Opens on the viewer." }],
@@ -224,6 +230,139 @@ describe("the script's time budget (#396)", () => {
     });
     for (const count of [budget.words.min, budget.words.max, budget.acceptedWords.min, budget.acceptedWords.max]) expect(parseScript(script(count), [], budget).ok, `${count} words`).toBe(true);
     for (const count of [budget.acceptedWords.min - 1, budget.acceptedWords.max + 1]) expect(parseScript(script(count), [], budget), `${count} words`).toMatchObject({ ok: false, message: expect.stringContaining("outside the target of 15 to 17 seconds") });
+  });
+
+  it("errs short for a 90 second Reel, whose target ends where the format's exports end: 197 words, not the 203 of the middle that run past 90 seconds at the slowest pace", () => {
+    const reel = targetForDuration("instagram-reel", 90);
+    expect(reel).toEqual({ min: 77_000, max: 90_000 });
+    // Six sections keep 2.4 seconds. At the default 150 the pace may be 10% off: 135 to 165.
+    const budget = scriptBudget(docOf(reel), DEFAULT_RATE);
+    expect(budget).toEqual({ wpm: 150, targetMs: reel, sections: 6, wordsPerPause: 1, words: { min: 197, max: 197 }, acceptedWords: { min: 187, max: 219 } });
+    expect(narratedMs(203, 6, 135)).toBeGreaterThan(90_000);
+    expect(narratedMs(197, 6, 135)).toBeLessThanOrEqual(90_000);
+    expect(narratedMs(198, 6, 135)).toBeGreaterThan(90_000);
+    // A measured rate is 5% uncertain and the target's room is wide enough for a range at 137.
+    expect(scriptBudget(docOf(reel), measured(137))).toMatchObject({ sections: 6, wordsPerPause: 0.91, words: { min: 179, max: 190 }, acceptedWords: { min: 171, max: 200 } });
+  });
+
+  it.each([
+    ["the default rate", DEFAULT_RATE, DEFAULT_PACE_UNCERTAINTY],
+    ["a measured 120", measured(120), MEASURED_PACE_UNCERTAINTY],
+    ["a measured 137", measured(137), MEASURED_PACE_UNCERTAINTY],
+    ["a measured 165", measured(165), MEASURED_PACE_UNCERTAINTY],
+  ])("tells words that are accepted and run inside the target at the slowest pace, for every length a person may ask for in every format, at %s", (_, rate, uncertainty) => {
+    const failures: string[] = [];
+    let fallbacks = 0;
+    let lengths = 0;
+    for (const format of ["instagram-reel", "youtube"] as const satisfies readonly NewProductionFormat[]) {
+      const range = durationRange(format);
+      for (let seconds = range.min; seconds <= range.max; seconds++) {
+        lengths++;
+        const t = targetForDuration(format, seconds);
+        const budget = scriptBudget(docOf(t), rate);
+        const sections = assumedSections(t);
+        const told = budget.words;
+        const one = told.min === told.max;
+        if (one) fallbacks++;
+        const name = `${format} ${seconds} s (${t.min / 1000} to ${t.max / 1000})`;
+        if (budget.sections !== sections) failures.push(`${name}: assumes ${budget.sections} sections, not ${sections}`);
+        if (told.min > told.max) failures.push(`${name}: told ${told.min} to ${told.max}`);
+        for (const count of [told.min, told.max]) {
+          // A hundredth of a millisecond of slack for the arithmetic of a count that fills the target's end exactly.
+          if (narratedMs(count, sections, rate.wpm * (1 - uncertainty)) > t.max + 1e-5) failures.push(`${name}: ${count} words run ${Math.round(narratedMs(count, sections, rate.wpm * (1 - uncertainty)))} ms at the slowest pace, past ${t.max}`);
+          if (count < budget.acceptedWords.min || count > budget.acceptedWords.max) failures.push(`${name}: ${count} words are outside what is accepted, ${budget.acceptedWords.min} to ${budget.acceptedWords.max}`);
+          // A range keeps the length from falling short at the fastest pace too; the one count errs short and is only accepted.
+          if (!one && narratedMs(count, sections, rate.wpm * (1 + uncertainty)) < t.min - 1e-5) failures.push(`${name}: ${count} words run ${Math.round(narratedMs(count, sections, rate.wpm * (1 + uncertainty)))} ms at the fastest pace, short of ${t.min}`);
+        }
+      }
+    }
+    expect(failures).toEqual([]);
+    // Every whole second of both formats was swept (76 of a Reel, 15 to 90, and 571 of a YouTube video, 30 to 600), and the sweep reaches the narrow targets where one count is told.
+    expect(lengths).toBe(76 + 571);
+    if (rate === DEFAULT_RATE) expect(fallbacks).toBeGreaterThan(0);
+  });
+
+  /** The three targets the limits are checked on: a short Reel, a Reel that ends where its format does, and a long video. */
+  const NAMED = [
+    ["a 15 second Reel", "instagram-reel", 15, { sections: 2, told: { min: 36, max: 36 } }],
+    ["a 90 second Reel", "instagram-reel", 90, { sections: 6, told: { min: 197, max: 197 } }],
+    ["a target of 153 to 207 seconds", "youtube", 180, { sections: 12, told: { min: 408, max: 454 } }],
+  ] as const;
+  const brief = (format: NewProductionFormat, seconds: number) => newAutopilotProduction({ id: ID, name: "Light", at: AT, format, instruction: "Explain how light shapes sleep", durationSeconds: seconds });
+
+  it.each(NAMED)("tells the director how many sections the limits assume and how many words a section more or fewer moves them by, for %s", (_, format, seconds, expected) => {
+    const production = brief(format, seconds);
+    for (const [rate, pause] of [[DEFAULT_RATE, 1], [measured(137), 0.91]] as const) {
+      const budget = scriptBudget(production, rate);
+      expect(budget).toMatchObject({ sections: expected.sections, wordsPerPause: pause });
+      const facts = JSON.parse(scriptInput(production, "Synthetic Brand", [], budget).split("\n")[1]) as Record<string, unknown>;
+      expect(facts).toMatchObject({ targetWords: budget.words, acceptedWords: budget.acceptedWords, wordsPerMinute: rate.wpm, sectionsAssumed: expected.sections, wordsPerPause: pause });
+    }
+    // The default rate's told words are the ones that hold for the 10% uncertainty (the 90 second Reel's single count included).
+    expect(scriptBudget(production, DEFAULT_RATE).words).toEqual(expected.told);
+  });
+
+  it("names, in the director's instructions, every field the input carries about the limits, and says how they move with the sections", () => {
+    for (const field of ["targetWords", "acceptedWords", "wordsPerMinute", "sectionsAssumed", "wordsPerPause"]) expect(SCRIPT_SYSTEM_PROMPT, field).toContain(field);
+    expect(SCRIPT_SYSTEM_PROMPT).toMatch(/For each section you write beyond sectionsAssumed, take wordsPerPause words off the min and the max of both/);
+    expect(SCRIPT_SYSTEM_PROMPT).toMatch(/for each section fewer, add that many/);
+    // The old promise, true only for the assumed number of sections, is gone.
+    expect(SCRIPT_SYSTEM_PROMPT).not.toContain("the middle of the target length");
+    expect(SCRIPT_SYSTEM_PROMPT).not.toContain("which lies inside it.");
+  });
+
+  /** Three-letter words, so any section the limits allow fits in one line. */
+  const SHORT_WORDS = ["sun", "sea", "map", "ink", "oak", "fig", "jam", "kit", "owl", "pen", "ram", "tea"];
+  /** `total` words in `count` sections of one line each, in as few chapters as the limits allow, and at least two. */
+  const scriptOf = (total: number, count: number) => {
+    const per = Math.floor(total / count);
+    const sections = Array.from({ length: count }, (_, i) => ({
+      role: "point",
+      lines: [{ text: Array.from({ length: per + (i < total - per * count ? 1 : 0) }, (_, k) => SHORT_WORDS[(i + k) % SHORT_WORDS.length]).join(" "), claims: [] as string[] }],
+    }));
+    const chapterCount = Math.max(SCRIPT_LIMITS.chaptersMin, Math.ceil(count / SCRIPT_LIMITS.sectionsPerChapter));
+    return {
+      hooks: [{ text: sections[0].lines[0].text, technique: "question", rationale: "Opens on the viewer." }],
+      chapters: Array.from({ length: chapterCount }, (_, c) => ({ title: `Part ${c + 1}`, sections: sections.slice(Math.floor((c * count) / chapterCount), Math.floor(((c + 1) * count) / chapterCount)) })),
+    };
+  };
+  const accepted = (budget: ReturnType<typeof scriptBudget>, total: number, count: number) => parseScript(scriptOf(total, count), [], budget).ok;
+
+  it.each(NAMED)("accepts and refuses by the limits it tells at the sections it assumes and at two more or two fewer, to the word at the default rate, for %s", (_, format, seconds, expected) => {
+    const budget = scriptBudget(brief(format, seconds), DEFAULT_RATE);
+    const { min, max } = budget.acceptedWords;
+    // The told sections: exactly the words the limits name are accepted, and one fewer or one more is refused.
+    expect([accepted(budget, min, budget.sections), accepted(budget, max, budget.sections)]).toEqual([true, true]);
+    expect([accepted(budget, min - 1, budget.sections), accepted(budget, max + 1, budget.sections)]).toEqual([false, false]);
+    // The words the director is told to aim for are inside them.
+    expect([accepted(budget, budget.words.min, budget.sections), accepted(budget, budget.words.max, budget.sections)]).toEqual([true, true]);
+    expect(budget.sections).toBe(expected.sections);
+    // Each section beyond them takes `wordsPerPause` (a whole word at 150) off both limits, each one fewer gives it back.
+    for (const more of [-2, -1, 1, 2]) {
+      const sections = budget.sections + more;
+      if (sections < SCRIPT_LIMITS.chaptersMin) continue;
+      const lo = min - more * budget.wordsPerPause;
+      const hi = max - more * budget.wordsPerPause;
+      expect([accepted(budget, lo, sections), accepted(budget, hi, sections)], `${sections} sections`).toEqual([true, true]);
+      expect([accepted(budget, lo - 1, sections), accepted(budget, hi + 1, sections)], `${sections} sections`).toEqual([false, false]);
+    }
+  });
+
+  it.each(NAMED)("accepts what is inside the limits it tells and refuses what is well outside them, at the sections it assumes and at two more or two fewer, at a measured rate, for %s", (_, format, seconds) => {
+    for (const wpm of [120, 137, 165]) {
+      const budget = scriptBudget(brief(format, seconds), measured(wpm));
+      for (const more of [-2, -1, 0, 1, 2]) {
+        const sections = budget.sections + more;
+        if (sections < SCRIPT_LIMITS.chaptersMin) continue;
+        const lo = Math.ceil(budget.acceptedWords.min - more * budget.wordsPerPause);
+        const hi = Math.floor(budget.acceptedWords.max - more * budget.wordsPerPause);
+        // A word's length is not a whole number of tenths of a second at these rates, and each line's is rounded to one, and the limits
+        // are whole words rounded from fractions: a count within a few words of an edge can fall on either side of it (the prompt says
+        // so). So an edge is checked one word inside, which is always accepted, and three words outside, which is always refused.
+        expect([accepted(budget, lo + 1, sections), accepted(budget, hi - 1, sections)], `${wpm} words a minute, ${sections} sections`).toEqual([true, true]);
+        expect([accepted(budget, lo - 3, sections), accepted(budget, hi + 3, sections)], `${wpm} words a minute, ${sections} sections`).toEqual([false, false]);
+      }
+    }
   });
 
   it("refuses a script whose narrated length at the voice's rate is outside the target, whatever it would be at 150", () => {
@@ -280,21 +419,22 @@ async function doc(): Promise<Production> {
 }
 
 /**
- * The story director's answer: a script of the words it is told, in twelve sections of six-letter words. It writes at
- * `at` in the range it is told: the bottom, the middle or the top of it.
+ * The story director's answer: a script of the words it is told, in `count` sections (twelve unless it says) of six-letter
+ * words. It writes at `at` in the range it is told: the bottom, the middle or the top of it.
  */
-async function directorWrites(budget: { words: { min: number; max: number } }, at: "bottom" | "middle" | "top" = "middle") {
+async function directorWrites(budget: { words: { min: number; max: number } }, at: "bottom" | "middle" | "top" = "middle", count = 12) {
   const total = at === "bottom" ? budget.words.min : at === "top" ? budget.words.max : Math.round((budget.words.min + budget.words.max) / 2);
-  const per = Math.floor(total / 12);
-  const counts = Array.from({ length: 12 }, (_, i) => per + (i < total - per * 12 ? 1 : 0));
-  const sections = counts.map((count, i) => {
+  const per = Math.floor(total / count);
+  const counts = Array.from({ length: count }, (_, i) => per + (i < total - per * count ? 1 : 0));
+  const sections = counts.map((words_, i) => {
     const lines = [];
-    for (let left = count, k = 0; left > 0; left -= 25, k += 25) lines.push({ text: words(Math.min(25, left), i + k), claims: [] as string[] });
+    for (let left = words_, k = 0; left > 0; left -= 25, k += 25) lines.push({ text: words(Math.min(25, left), i + k), claims: [] as string[] });
     return { role: i === 0 ? "hook" : "point", lines };
   });
+  const chapterCount = Math.max(2, Math.ceil(count / 4));
   const script = {
     hooks: [{ text: sections[0].lines[0].text, technique: "question", rationale: "Opens on the viewer." }],
-    chapters: [0, 1, 2].map((c) => ({ title: `Part ${c + 1}`, sections: sections.slice(c * 4, c * 4 + 4) })),
+    chapters: Array.from({ length: chapterCount }, (_, c) => ({ title: `Part ${c + 1}`, sections: sections.slice(Math.floor((c * count) / chapterCount), Math.floor(((c + 1) * count) / chapterCount)) })),
   };
   await writeFile(path.join(ws.fakeDir, "output-director.json"), JSON.stringify(script));
 }
@@ -302,7 +442,7 @@ async function directorWrites(budget: { words: { min: number; max: number } }, a
 const directorInput = async () => {
   const names = (await readdir(ws.fakeDir)).filter((n) => /^stdin-director-\d+$/.test(n));
   expect(names).toHaveLength(1);
-  return JSON.parse((await readFile(path.join(ws.fakeDir, names[0]), "utf8")).split("\n")[1]) as { targetWords: { min: number; max: number }; wordsPerMinute: number };
+  return JSON.parse((await readFile(path.join(ws.fakeDir, names[0]), "utf8")).split("\n")[1]) as { targetWords: { min: number; max: number }; acceptedWords: { min: number; max: number }; wordsPerMinute: number; sectionsAssumed: number; wordsPerPause: number };
 };
 
 /** How long the made video runs, in milliseconds: the end of its last clip. */
@@ -377,6 +517,32 @@ describe("a narrated video sized for its voice (#396)", () => {
     // 431 words at 130 words a minute: 198.9 seconds, with the pauses 203.7.
     const d = await doc();
     expect(videoMs(d)).toBeGreaterThan(200_000);
+    expect(videoMs(d)).toBeLessThanOrEqual(d.brief.targetDurationMs.max);
+  });
+
+  it.each([
+    [137, 6, 197],
+    // The slowest pace the told words are made to hold for: 10% under the default 150.
+    [135, 6, 197],
+    // Two sections more than the limits assume: the director takes two words off, as it is told.
+    [135, 8, 195],
+  ])("keeps a 90 second Reel inside its format at the words it is told, with a voice of %s words a minute and a director that writes %s sections of %s words", { timeout: 120_000 }, async (pace, sections, count) => {
+    engine = new Paced(pace);
+    expect((await ws.store.create(newAutopilotProduction({ id: ID, name: "Light", at: AT, format: "instagram-reel", instruction: "Explain how light shapes sleep", durationSeconds: 90 }))).status).toBe("applied");
+    const budget = scriptBudget(await doc(), DEFAULT_RATE);
+    // The middle of the target, 203 words, ran 91.3 seconds at 137 words a minute, past the 90 the format exports, and the video was left silent after its six takes were bought.
+    expect(budget).toMatchObject({ sections: 6, wordsPerPause: 1, words: { min: 197, max: 197 }, acceptedWords: { min: 187, max: 219 } });
+    expect(count).toBe(budget.words.max - (sections - budget.sections) * budget.wordsPerPause);
+    await directorWrites({ words: { min: count, max: count } }, "middle", sections);
+    const { run, report } = await pass();
+    expect(run.state).toBe("idle");
+    expect(await directorInput()).toEqual(expect.objectContaining({ targetWords: budget.words, acceptedWords: budget.acceptedWords, wordsPerMinute: DEFAULT_WPM, sectionsAssumed: 6, wordsPerPause: 1 }));
+    expect(report.findings.map((f) => f.code)).not.toContain("narration_too_long");
+    // Every section was narrated and kept.
+    expect(engine.requests).toHaveLength(sections);
+    const d = await doc();
+    expect(videoMs(d)).toBeLessThanOrEqual(d.format.maxDurationMs);
+    expect(videoMs(d)).toBeGreaterThanOrEqual(d.brief.targetDurationMs.min);
     expect(videoMs(d)).toBeLessThanOrEqual(d.brief.targetDurationMs.max);
   });
 
