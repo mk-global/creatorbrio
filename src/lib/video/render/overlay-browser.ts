@@ -29,8 +29,11 @@
  *   (`overlayTimeSeconds`) and captured under the frame deadline; a frame
  *   that misses it kills the browser and fails the render as a transient
  *   `timeout`. Launching and loading have the load deadline.
- * - `kill()` SIGKILLs the browser at once; `close()` closes it cleanly when it
- *   can, kills it otherwise, and waits for the process to exit.
+ * - `kill()` SIGKILLs the browser's whole process group at once, as Puppeteer
+ *   and the export browser do: on Linux a child of Chrome (its network
+ *   service, say) does not exit with it, and outlived a refused render (#142).
+ *   `close()` closes it cleanly when it can, kills it otherwise, and waits for
+ *   the process, and after a kill for its group, to exit.
  */
 import { createHash } from "node:crypto";
 import type { ChildProcess } from "node:child_process";
@@ -52,6 +55,18 @@ const PROTOCOL_GRACE_MS = 5_000;
 const CLOSE_GRACE_MS = 2_000;
 /** How long to wait for a killed browser to exit. */
 const EXIT_WAIT_MS = 5_000;
+/** How often a killed browser's process group is checked for remaining processes. */
+const GROUP_POLL_MS = 20;
+
+/** Whether any process is left in the process group `pgid` (signal 0 tests without signalling). */
+function groupAlive(pgid: number): boolean {
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
 
 const DOCUMENT_URL = `${OVERLAY_ORIGIN}${OVERLAY_PATH}`;
 const FONT_PATH = /^\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}(\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}){0,3}\.woff2$/;
@@ -140,6 +155,8 @@ export class OverlayBrowser {
   private page!: Page;
   private process!: ChildProcess;
   private exited!: Promise<void>;
+  /** Whether the browser's process group was sent SIGKILL. */
+  private groupKilled = false;
   /** Set once the first load has finished; afterwards new pages are violations. */
   private ready = false;
   /** True between asking for the document and receiving it: only then may it be requested. */
@@ -378,15 +395,32 @@ export class OverlayBrowser {
     return this.killedFor ?? this.violation() ?? browserFailure(error);
   }
 
-  /** SIGKILLs the browser now; its children exit with it. */
+  /**
+   * SIGKILLs the browser's process group now, while its leader still runs (so
+   * the group's id cannot have been reused); Puppeteer starts Chrome as the
+   * leader of its own group.
+   */
   kill(reason?: RenderFailure): void {
     if (reason && !this.killedFor) this.killedFor = reason;
     if (!this.killedFor) this.killedFor = interrupted();
-    if (this.process && this.process.exitCode === null && this.process.signalCode === null) this.process.kill("SIGKILL");
+    if (!this.process || this.process.exitCode !== null || this.process.signalCode !== null) return;
+    try {
+      if (process.platform === "win32") this.process.kill("SIGKILL");
+      else {
+        process.kill(-this.process.pid!, "SIGKILL");
+        this.groupKilled = true;
+      }
+    } catch {
+      this.process.kill("SIGKILL");
+    }
   }
 
+  /** Waits a bounded time for the browser to exit and, after a group kill, for every process of its group. */
   private async waitForExit(): Promise<void> {
+    const deadline = Date.now() + EXIT_WAIT_MS;
     await within(this.exited, EXIT_WAIT_MS);
+    if (!this.groupKilled) return;
+    while (groupAlive(this.process.pid!) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, GROUP_POLL_MS));
   }
 
   get pid(): number {
