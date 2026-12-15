@@ -38,6 +38,17 @@ export function automaticRecordIssues(input: unknown): ChangeIssue[] {
     });
   }
 
+  // A line stamped as automatic production's would be one it may revise (#380): only the engine stamps it so.
+  const sections = isPlainObject(input.script) ? input.script.sections : undefined;
+  if (Array.isArray(sections)) {
+    sections.forEach((section, i) => {
+      if (!isPlainObject(section) || !Array.isArray(section.lines)) return;
+      section.lines.forEach((line, j) => {
+        if (isPlainObject(line) && isPlainObject(line.author) && line.author.by === "system") refuse(at(at(at(at(at("script", "sections"), i), "lines"), j), "author"), "a line's authorship by automatic production");
+      });
+    });
+  }
+
   const claims = isPlainObject(input.research) ? input.research.claims : undefined;
   if (Array.isArray(claims)) {
     claims.forEach((claim, i) => {

@@ -46,7 +46,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 import { changedInputs, clipSlice, digest, fingerprint, productionSlice, sceneSlice } from "@/lib/video/autopilot/fingerprint";
 import { Ledger, newBudget, remainingNarrationCharacters, remainingUsd, REPORTS_RETAINED } from "@/lib/video/autopilot/ledger";
 import type { AttemptRecord, ReconcileReport, StepRecord } from "@/lib/video/autopilot/types";
-import type { Clip, Production, Scene } from "@/types/production";
+import { PRODUCTION_SCHEMA_VERSION, type Clip, type Production, type Scene } from "@/types/production";
 
 let root: string;
 beforeEach(async () => {
@@ -469,9 +469,11 @@ describe("fingerprints", () => {
   });
 
   it("do not tell a document from the same content under another schema version (#342)", () => {
-    // A history hold recorded against a schema 3 document is compared with the same content once it is read as schema 4.
-    const production = { schemaVersion: 3, revision: 3, createdAt: AT, updatedAt: AT, name: "Sleep", brief: { updatedAt: AT }, storyboard: null, timeline: { tracks: [] } } as unknown as Production;
-    expect(digest(productionSlice({ ...production, schemaVersion: 4 }))).toBe(digest(productionSlice(production)));
-    expect(digest(productionSlice({ ...production, schemaVersion: 4, name: "Rest" }))).not.toBe(digest(productionSlice(production)));
+    // A history hold recorded against a schema 3 or 4 document is compared with the same content once it is read as the current schema (#380 made it 5).
+    for (const older of [3, 4]) {
+      const production = { schemaVersion: older, revision: 3, createdAt: AT, updatedAt: AT, name: "Sleep", brief: { updatedAt: AT }, storyboard: null, timeline: { tracks: [] } } as unknown as Production;
+      expect(digest(productionSlice({ ...production, schemaVersion: PRODUCTION_SCHEMA_VERSION }))).toBe(digest(productionSlice(production)));
+      expect(digest(productionSlice({ ...production, schemaVersion: PRODUCTION_SCHEMA_VERSION, name: "Rest" }))).not.toBe(digest(productionSlice(production)));
+    }
   });
 });

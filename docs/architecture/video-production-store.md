@@ -100,7 +100,10 @@ A rollback therefore needs a copy of `data/video/` and `data/video-renders/` tak
 To roll back, stop the server, return to the older CreatorBrio and put both folders back whole from that copy, every production's `autopilot/` folder included.
 Work done after the upgrade is lost, so download any render you want to keep first.
 `data/video-renders/` belongs in the copy because each render's `request.json` holds its production document in the schema it was requested in, and code from before #374 does not check that version: it would list such renders and, when it retries one or queues again a render left queued or running, compile a document of a schema it does not know (later code fails such a render as `snapshot_invalid` instead).
-`data/video-media/` can stay as it is: its records hold no production document and carry their own version, which schema 4 did not change, and media registered after the upgrade are simply not named by the restored productions.
+`data/video-media/` can stay as it is: its records hold no production document and carry their own version, which schemas 4 and 5 did not change, and media registered after the upgrade are simply not named by the restored productions.
+
+Schema 5 (#380) adds only the optional authorship stamp of a script line ([Script line authorship](video-production-api.md#script-line-authorship)), and its migration changes only the version: no line is given a stamp it did not have, so nothing that digests a document or its lines changes when one is read.
+The rollback above applies to it unchanged.
 
 ## Agent runs across a restart
 

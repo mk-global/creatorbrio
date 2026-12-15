@@ -44,7 +44,7 @@ import {
 } from "./primitives";
 import { isFrameRate, MAX_PRODUCTION_DURATION_MS } from "./time";
 import { checkAdvance, checkStoryboard } from "./shape-storyboard";
-import { checkTimeline } from "./shape-timeline";
+import { checkProvenance, checkTimeline } from "./shape-timeline";
 import { checkNarrationDirection, checkVoice } from "./shape-narration";
 
 const T = LIMITS.text;
@@ -320,7 +320,7 @@ function checkScriptLine(issues: Issues, value: unknown, path: string): void {
     value,
     path,
     ["id", "speaker", "text", "claimIds"],
-    ["characterId", "delivery", "estimatedMs", "spoken"]
+    ["characterId", "delivery", "estimatedMs", "spoken", "author"]
   );
   if (!o) return;
   id(issues, o.id, at(path, "id"));
@@ -333,6 +333,7 @@ function checkScriptLine(issues: Issues, value: unknown, path: string): void {
   );
   if (has(o, "delivery")) checkNarrationDirection(issues, o.delivery, at(path, "delivery"));
   if (has(o, "estimatedMs")) int(issues, o.estimatedMs, at(path, "estimatedMs"), 1, MAX_PRODUCTION_DURATION_MS);
+  if (has(o, "author")) checkProvenance(issues, o.author, at(path, "author"));
   if (has(o, "spoken")) {
     const p = at(path, "spoken");
     const s = shape(issues, o.spoken, p, ["mediaId", "fromWordId", "toWordId"], ["takeGroupId"]);

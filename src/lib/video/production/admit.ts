@@ -39,6 +39,8 @@ export const PRODUCTION_MIGRATIONS: readonly ProductionMigration[] = [
   { from: 2, to: 3, migrate: (doc) => ({ ...doc, schemaVersion: 3 }) },
   // Version 4 (#342) only adds optional fields.
   { from: 3, to: 4, migrate: (doc) => ({ ...doc, schemaVersion: 4 }) },
+  // Version 5 (#380) only adds a script line's optional authorship stamp; a line from before it has none.
+  { from: 4, to: 5, migrate: (doc) => ({ ...doc, schemaVersion: 5 }) },
 ];
 
 export interface AdmissionOptions extends InvariantContext {

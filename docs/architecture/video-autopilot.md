@@ -238,6 +238,11 @@ What changes afterwards is handled line by line:
   The same holds when the editorial review that follows the revisions fails or runs into the budget.
 - **A person wrote or edited the line.**
   It is never rewritten.
+  Whether automatic production may revise a line is one rule (`automaticMayRevise` in `src/lib/video/autopilot/line-memory.ts`, #380), which every step that revises, reviews or repairs lines asks.
+  - A line quoted from a source (one with a `spoken` anchor) never qualifies.
+  - A line with an authorship stamp ([Script line authorship](video-production-api.md#script-line-authorship)) qualifies only when automatic production decided its words and claims last.
+    So a person's or an agent's line stays theirs even when its words are ones automatic production once wrote, and an undo or a label restore that brings back automatic production's words brings back its stamp too.
+  - A line from before schema 5, with no stamp, qualifies when the line memory holds exactly its words and claims, as before.
   When a claim it cites changes, a material finding names the line and says to check it and to rewrite it in the Outline to settle it.
   The finding stands on every pass until the person edits the line, and is not raised again for the same claim content.
   A person who changes only which claims the line links to has edited it: that is settled for the claims as they are, and never reported as a claim that changed.
@@ -393,7 +398,7 @@ The review covers what automatic production wrote.
 The critic never sees the story director's reasoning or another chapter's review.
 It sees:
 
-- the chapter's narrated lines that automatic production wrote (the line memory holds exactly their text), each under a label (L1, L2, ...) with its cited claims under labels of their own (C1, ...) and the person's note where a claim is theirs;
+- the chapter's narrated lines automatic production may revise (`automaticMayRevise`, above), each under a label (L1, L2, ...) with its cited claims under labels of their own (C1, ...) and the person's note where a claim is theirs;
 - the titles that automatic production set on the chapter's scenes (a scene whose plan it last changed), under labels (T1, ...), and the chapter's own title as context;
 - the line right before the chapter and the one right after it, as context only and only when automatic production wrote them (a person's line is never shown, and none further off stands in for it), and the brief as data;
 - what the listener has already heard (#386): the narrated lines of the earlier chapters that automatic production wrote, in order, as context only, with how many of the person's are left out;
@@ -474,7 +479,7 @@ What changed is committed in one change set scoped to those lines and the scenes
   The rubric is never lowered to pass.
 - **Repairs follow the script's rules for lines.**
   They work by line id against the document as it is.
-  They may change only a line automatic production wrote (the line memory holds exactly its text, from the script, a revision or an earlier repair), and only when every scene that shows it is one the person has not decided (`heldBy`).
+  They may change only a line automatic production may revise (`automaticMayRevise`, above), and only when every scene that shows it is one the person has not decided (`heldBy`).
   No line of a script the person approved is changed, as no revision changes one.
   A repair naming a line that is not in the chapter, citing a label it was not given (a claim that may not be narrated), or citing more than 6 claims in a line, is refused whole.
   A repair stored before #386 holds only the lines it reworded: it is still read for what it wrote, and never committed again.

@@ -148,20 +148,39 @@ describe("schema versions and migrations", () => {
     expectRejected(admitFrozen(doc), "schema_version_too_new", "schemaVersion");
   });
 
-  it("migrates a version 2 document through version 3 to version 4 unchanged (#281, #342)", () => {
+  it("migrates a version 2 document through every version to the current one unchanged (#281, #342, #380)", () => {
     const v2 = { ...footageProduction(), schemaVersion: 2 };
     const result = admitFrozen(v2);
     if (!result.ok) throw new Error(JSON.stringify(result.issues));
     expect(result.migratedFrom).toBe(2);
-    expect(result.production).toEqual({ ...v2, schemaVersion: 4 });
+    expect(result.production).toEqual({ ...v2, schemaVersion: PRODUCTION_SCHEMA_VERSION });
   });
 
-  it("migrates a version 3 document to version 4 unchanged (#342)", () => {
+  it("migrates a version 3 document to the current version unchanged (#342, #380)", () => {
     const v3 = { ...scriptProduction(), schemaVersion: 3 };
     const result = admitFrozen(v3);
     if (!result.ok) throw new Error(JSON.stringify(result.issues));
     expect(result.migratedFrom).toBe(3);
-    expect(result.production).toEqual({ ...v3, schemaVersion: 4 });
+    expect(result.production).toEqual({ ...v3, schemaVersion: PRODUCTION_SCHEMA_VERSION });
+  });
+
+  it("migrates a version 4 document to version 5 unchanged, its lines without an authorship stamp (#380)", () => {
+    expect(PRODUCTION_SCHEMA_VERSION).toBe(5);
+    const v4 = { ...scriptProduction(), schemaVersion: 4 };
+    const result = admitFrozen(v4);
+    if (!result.ok) throw new Error(JSON.stringify(result.issues));
+    expect(result.migratedFrom).toBe(4);
+    expect(result.production).toEqual({ ...v4, schemaVersion: 5 });
+    expect(result.production.script!.sections.flatMap((s) => s.lines).every((l) => l.author === undefined)).toBe(true);
+  });
+
+  it("admits a line's authorship stamp and refuses a malformed one (#380)", () => {
+    const doc = scriptProduction();
+    const line = doc.script!.sections[0].lines[0];
+    const stamped = (author: unknown) => ({ ...doc, script: { ...doc.script!, sections: [{ ...doc.script!.sections[0], lines: [{ ...line, author }, ...doc.script!.sections[0].lines.slice(1)] }, ...doc.script!.sections.slice(1)] } });
+    expect(admitFrozen(stamped({ by: "user", changeSetId: "cs-1" })).ok).toBe(true);
+    expectRejected(admitFrozen(stamped({ by: "someone", changeSetId: "cs-1" })), "invalid_value", "script.sections[0].lines[0].author.by");
+    expectRejected(admitFrozen(stamped({ by: "user" })), "missing_field", "script.sections[0].lines[0].author.changeSetId");
   });
 
   it("migrates an older document step by step, on a copy, then admits it", () => {
