@@ -23,7 +23,8 @@ import type { ChapterRepair, ChapterView, EditorialFinding, RepairedLine, Repair
 import { earlierRounds, heardBefore, isRecord, isStoredFindings, lineLabel, neighbour, repairChanges, stayingLines, UNTRUSTED_RULE, usable } from "./editorial";
 import { framesFor } from "./materialize";
 import type { NarratableClaim } from "./script";
-import { estimateMs, isClaimIds, lineDigest, SCRIPT_LIMITS, sectionMs, untrustedBlock } from "./script";
+import { speechMs } from "./scene-length";
+import { isClaimIds, lineDigest, SCRIPT_LIMITS, sectionMs, untrustedBlock } from "./script";
 
 export const REPAIR_SYSTEM_PROMPT = `You are the story director of CreatorBrio, repairing lines of one chapter of a narration script after an editorial review. You return one result through the StructuredOutput tool and nothing else.
 
@@ -220,8 +221,8 @@ export function isChapterRepair(value: unknown, known: ReadonlySet<string> | nul
 }
 
 /** Whether a stored repair can be committed to the chapter and the video as they are now. One that cannot is never committed and never bought again. */
-export function canCommit(doc: Production, repair: ChapterRepair, view: ChapterView, changeable: ReadonlySet<string>): boolean {
-  return JSON.stringify(repair.before) === JSON.stringify(sectionsOf(view)) && refusal(view, changeable, repair.sections) === null && tooLong(doc, repair) === null;
+export function canCommit(doc: Production, repair: ChapterRepair, view: ChapterView, changeable: ReadonlySet<string>, wpm: number): boolean {
+  return JSON.stringify(repair.before) === JSON.stringify(sectionsOf(view)) && refusal(view, changeable, repair.sections) === null && tooLong(doc, repair, wpm) === null;
 }
 
 /** A repair stored before #386: only the lines it reworded. Read for what it wrote (the line memory), never committed again. */
@@ -253,8 +254,8 @@ function restructured(doc: Production, repair: Pick<ChapterRepair, "before" | "s
 }
 
 /** Why the video would be too long with this repair, or null: the script's own rule, held when a repair makes the planned video longer. */
-export function tooLong(doc: Production, repair: Pick<ChapterRepair, "before" | "sections">): string | null {
-  const planned = new Map(restructured(doc, repair).flatMap(({ section, scene }) => (scene ? [[scene.id, sectionMs(section.lines)] as const] : [])));
+export function tooLong(doc: Production, repair: Pick<ChapterRepair, "before" | "sections">, wpm: number): string | null {
+  const planned = new Map(restructured(doc, repair).flatMap(({ section, scene }) => (scene ? [[scene.id, sectionMs(section.lines, wpm)] as const] : [])));
   const after = plannedMs(doc, planned);
   if (after <= doc.format.maxDurationMs || after <= plannedMs(doc)) return null;
   return `the repaired chapter makes the video about ${Math.round(after / 1000)} seconds, longer than the ${Math.round(doc.format.maxDurationMs / 1000)} seconds this format allows`;
@@ -265,7 +266,7 @@ export function tooLong(doc: Production, repair: Pick<ChapterRepair, "before" | 
  * place taken out, the new and the moved ones put in (a moved line is the same line, with everything it carries), and the
  * section's scene given its lines and their planned length. Empty when the chapter reads as it did.
  */
-export function repairOps(doc: Production, repair: ChapterRepair): { ops: ProductionOp[]; lineIds: string[]; sceneIds: string[] } {
+export function repairOps(doc: Production, repair: ChapterRepair, wpm: number): { ops: ProductionOp[]; lineIds: string[]; sceneIds: string[] } {
   const lines = new Map((doc.script?.sections ?? []).flatMap((s) => s.lines.map((l) => [l.id, l] as const)));
   const changed = restructured(doc, repair);
   const placed = new Map(changed.map(({ section, before }) => [section.sectionId, new Set(stayingLines(before, section.lines))]));
@@ -286,17 +287,17 @@ export function repairOps(doc: Production, repair: ChapterRepair): { ops: Produc
       const was = lines.get(l.lineId);
       if (was && stays(section.sectionId, l.lineId)) {
         if (lineDigest(was) === lineDigest(l)) return;
-        edits.push({ op: "editScriptLine", lineId: l.lineId, text: l.text, claimIds: l.claimIds, estimatedMs: estimateMs(l.text) });
+        edits.push({ op: "editScriptLine", lineId: l.lineId, text: l.text, claimIds: l.claimIds, estimatedMs: speechMs(l.text, wpm) });
         lineIds.add(l.lineId);
         return;
       }
       const base: ScriptLine = was ?? { id: l.lineId, speaker: "narrator", text: l.text, claimIds: l.claimIds };
-      inserts.push({ op: "insertScriptLine", sectionId: section.sectionId, afterLineId: i === 0 ? null : section.lines[i - 1].lineId, line: { ...base, text: l.text, claimIds: [...l.claimIds], estimatedMs: estimateMs(l.text) } });
+      inserts.push({ op: "insertScriptLine", sectionId: section.sectionId, afterLineId: i === 0 ? null : section.lines[i - 1].lineId, line: { ...base, text: l.text, claimIds: [...l.claimIds], estimatedMs: speechMs(l.text, wpm) } });
     });
   }
   const scenes: ProductionOp[] = changed.flatMap(({ section, scene }) => {
     if (!scene) return [];
-    const ms = sectionMs(section.lines);
+    const ms = sectionMs(section.lines, wpm);
     return [{ op: "editScene" as const, sceneId: scene.id, patch: { scriptLineIds: section.lines.map((l) => l.lineId), durationTargetMs: { min: ms, max: ms } } }];
   });
   const holding = (doc.storyboard?.scenes ?? []).filter((x) => x.scriptLineIds.some((id) => lineIds.has(id)) || changed.some((c) => c.scene?.id === x.id)).map((x) => x.id);

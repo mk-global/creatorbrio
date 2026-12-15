@@ -45,15 +45,15 @@ import { bundledFonts } from "@/lib/video/render/fonts";
 import { buildOverlay } from "@/lib/video/render/overlay";
 import { toSrt, toVtt } from "@/lib/video/render/sidecars";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
+import { DEFAULT_WPM, speechMs } from "@/lib/video/autopilot/scene-length";
 import {
-  estimateMs,
   narratableClaims,
   parseScript,
   SCRIPT_PROMPT_VERSION,
   SCRIPT_SYSTEM_PROMPT,
   scriptInput,
   scriptOps,
-  wordRange,
+  scriptBudget,
   type NarratableClaim,
 } from "@/lib/video/autopilot/script";
 import {
@@ -199,7 +199,7 @@ describe("the story director's answer", () => {
     { ref: "C1", id: "claim-a", text: "A.", basis: "assessed" },
     { ref: "C2", id: "claim-b", text: "B.", basis: "person" },
   ];
-  const words = { min: 38, max: 225 };
+  const words = { wpm: DEFAULT_WPM, targetMs: { min: 15_000, max: 90_000 } };
 
   it("maps claim labels to claim ids and keeps the chapters, sections and lines in order", () => {
     const parsed = parseScript(SCRIPT, [claims[0]], words);
@@ -226,12 +226,12 @@ describe("the story director's answer", () => {
 
   it("refuses a script outside the target length at the narration rate", () => {
     expect(
-      parseScript(SCRIPT, [claims[0]], { min: 400, max: 600 }),
+      parseScript(SCRIPT, [claims[0]], { wpm: DEFAULT_WPM, targetMs: { min: 160_000, max: 240_000 } }),
     ).toMatchObject({
       ok: false,
       message: expect.stringContaining("outside the target"),
     });
-    expect(parseScript(SCRIPT, [claims[0]], { min: 5, max: 20 })).toMatchObject(
+    expect(parseScript(SCRIPT, [claims[0]], { wpm: DEFAULT_WPM, targetMs: { min: 2_000, max: 8_000 } })).toMatchObject(
       { ok: false },
     );
   });
@@ -266,7 +266,7 @@ describe("the story director's answer", () => {
 
 describe("how many claims a line may cite", () => {
   const seven: NarratableClaim[] = Array.from({ length: 7 }, (_, i) => ({ ref: `C${i + 1}`, id: `claim-${i + 1}`, text: `Claim ${i + 1}.`, basis: "assessed" as const }));
-  const words = { min: 38, max: 225 };
+  const words = { wpm: DEFAULT_WPM, targetMs: { min: 15_000, max: 90_000 } };
   const citing = (refs: string[]) => {
     const script = structuredClone(SCRIPT) as { chapters: { sections: { lines: { text: string; claims: string[] }[] }[] }[] };
     script.chapters[1].sections[0].lines[0].claims = refs;
@@ -301,7 +301,7 @@ describe("what the story director and the reviser read", () => {
 
   it("puts every claim in a block it cannot close, under a label and the person's note outside it, and keeps the brief outside", async () => {
     await ws.create("Explain three habits for better sleep");
-    const input = scriptInput(await doc(), "Synthetic Brand", claims);
+    const input = scriptInput(await doc(), "Synthetic Brand", claims, scriptBudget(await doc(), DEFAULT_WPM));
     const blocks = blocksOf(input);
     expect(blocks).toHaveLength(2);
     // One real open and one real close per block: the claim's own delimiters were made inert.
@@ -363,7 +363,7 @@ describe("what the story director and the reviser read", () => {
     await ws.create();
     const printed = (input: string) =>
       [...input.matchAll(/^Label: (.+)$/gm)].map((m) => m[1]);
-    const forScript = scriptInput(await doc(), "Synthetic Brand", claims);
+    const forScript = scriptInput(await doc(), "Synthetic Brand", claims, scriptBudget(await doc(), DEFAULT_WPM));
     const forRevision = reviseInput({
       line: "A line.",
       before: null,
@@ -376,7 +376,7 @@ describe("what the story director and the reviser read", () => {
 
     const cited = structuredClone(SCRIPT);
     cited.chapters[1].sections[0].lines[0].claims = [printed(forScript)[0]];
-    const parsed = parseScript(cited, claims, { min: 38, max: 225 });
+    const parsed = parseScript(cited, claims, { wpm: DEFAULT_WPM, targetMs: { min: 15_000, max: 90_000 } });
     expect(parsed.ok).toBe(true);
     if (parsed.ok)
       expect(parsed.proposal.chapters[1].sections[0].lines[0].claimIds).toEqual([
@@ -531,10 +531,8 @@ describe("a narrated run", () => {
       expect(input).toContain("People who saw morning light");
       expect(input).toContain("Evening screens delay");
       expect(input).not.toContain("cures insomnia");
-      expect(JSON.parse(input.split("\n")[1]).targetWords).toEqual({
-        min: 75,
-        max: 1500,
-      });
+      // The middle half of the 30 to 600 second target (172.5 to 457.5) at 150 words a minute, less the pause after about 21 scenes (#396).
+      expect(JSON.parse(input.split("\n")[1])).toMatchObject({ targetWords: { min: 410, max: 1123 }, wordsPerMinute: 150 });
       // Each claim is under its label, its text inside an untrusted block.
       expect(input).toContain(
         `Label: C1\n${OPEN}\nPeople who saw morning light soon after waking fell asleep earlier that night.\n${CLOSE}`,
@@ -555,7 +553,7 @@ describe("a narrated run", () => {
       ]);
       const cited = lines(d).find((l) => l.claimIds.length > 0)!;
       expect(cited.claimIds).toEqual([claimByText(d, "People who saw").id]);
-      expect(cited.estimatedMs).toBe(estimateMs(cited.text));
+      expect(cited.estimatedMs).toBe(speechMs(cited.text, DEFAULT_WPM));
       for (const line of lines(d))
         expect(lineNarratable(d, line.claimIds)).toBe(true);
       expect(steps(report, "script").map((s) => s.outcome)).toEqual(["ran"]);
@@ -893,32 +891,32 @@ describe("revising a line by its id, not its position", () => {
 
 describe("how long a script may run", () => {
   const REEL = { maxDurationMs: 90_000, fps: 30 };
-  const words = { min: 191, max: 225 };
+  const budget = { wpm: DEFAULT_WPM, targetMs: { min: 77_000, max: 90_000 } };
+  /** 32 sections of one six-word line: 89.6 seconds narrated, each section 2.4 seconds and its tail, but 96 seconds planned at three seconds a section. */
+  const short = {
+    hooks: [{ text: "Why does the light matter?", technique: "question", rationale: "Opens on the viewer." }],
+    chapters: Array.from({ length: 8 }, (_, c) => ({
+      title: `Part ${c + 1}`,
+      sections: Array.from({ length: 4 }, (_, k) => ({ role: "point", lines: [{ text: `Short line ${c} ${k} of five`, claims: [] as string[] }] })),
+    })),
+  };
 
-  it("refuses a script whose scenes, counting each section's three seconds, pass the format's limit although its words are within the tolerance", () => {
-    // 240 words are inside the 20% tolerance above 225 words, and run 96 seconds at 150 words a minute.
-    expect(parseScript(scriptOfWords(240, 15), [], words).ok).toBe(true);
-    const refused = parseScript(scriptOfWords(240, 15), [], words, REEL);
-    expect(refused).toMatchObject({ ok: false, message: expect.stringContaining("longer than the 90 seconds this format allows") });
-    // Exactly the limit is allowed: 225 words are 90 seconds.
-    expect(parseScript(scriptOfWords(225, 15), [], words, REEL).ok).toBe(true);
-    // Short sections take their three seconds each, so a script of many short ones passes the limit on far fewer words.
-    const short = {
-      hooks: [{ text: "Why does the light matter?", technique: "question", rationale: "Opens on the viewer." }],
-      chapters: Array.from({ length: 8 }, (_, c) => ({
-        title: `Part ${c + 1}`,
-        sections: Array.from({ length: 4 }, (_, k) => ({ role: "point", lines: [{ text: `Short line ${c} ${k} of five`, claims: [] as string[] }] })),
-      })),
-    };
-    expect(parseScript(short, [], { min: 100, max: 225 }).ok).toBe(true);
-    expect(parseScript(short, [], { min: 100, max: 225 }, REEL)).toMatchObject({ ok: false, message: expect.stringContaining("96 seconds") });
-    expect(parseScript(short, [], { min: 100, max: 225 }, { maxDurationMs: 3_600_000, fps: 30 }).ok).toBe(true);
+  it("refuses a script whose narrated length, with the pause after each section, passes the target although its words alone fit (#396)", () => {
+    // 225 words are 90 seconds at 150 words a minute; the four sections' pauses make the narrated video 91.6 seconds.
+    expect(parseScript(scriptOfWords(225, 15), [], budget)).toMatchObject({ ok: false, message: "the script has 225 words, about 92 seconds at 150 words a minute with the pause after each section, outside the target of 77 to 90 seconds" });
+    expect(parseScript(scriptOfWords(210, 15), [], budget, REEL).ok).toBe(true);
+  });
+
+  it("refuses a script whose scenes, counting each section's three seconds, pass the format's limit although its narrated length fits", () => {
+    expect(parseScript(short, [], budget).ok).toBe(true);
+    expect(parseScript(short, [], budget, REEL)).toMatchObject({ ok: false, message: expect.stringContaining("96 seconds") });
+    expect(parseScript(short, [], budget, { maxDurationMs: 3_600_000, fps: 30 }).ok).toBe(true);
   });
 
   it("fails the step of a 90 second Reel that runs over, commits nothing of it, and exports one that fits", { timeout: 60_000 }, async () => {
     await ws.store.create(newAutopilotProduction({ id: ID, name: "Reel", at: AT, format: "instagram-reel", instruction: "Explain why morning light helps you sleep", durationSeconds: 90 }));
     expect((await doc()).brief.targetDurationMs).toEqual({ min: 77_000, max: 90_000 });
-    await writeDirector(scriptOfWords(240, 15));
+    await writeDirector(short);
     const over = await pass();
     expect(over.run.state).toBe("failed");
     expect(over.run.reason).toContain("the script was not usable");
@@ -927,7 +925,7 @@ describe("how long a script may run", () => {
     expect((await doc()).script).toBeNull();
     expect((await doc()).storyboard).toBeNull();
 
-    await writeDirector(scriptOfWords(225, 15));
+    await writeDirector(scriptOfWords(210, 15));
     expect((await pass()).run.state).toBe("idle");
     const d = await doc();
     expect(d.script!.sections).toHaveLength(4);
@@ -1596,7 +1594,8 @@ describe("a held line in a preview, a render and an export", () => {
   it("realizes and compiles a line with a word longer than a cue, so the pass does not fail on it, and shows it when it is written in the Outline", { timeout: 120_000 }, async () => {
     const LONG = `https://example.invalid/${"x".repeat(200)}`;
     const script = structuredClone(SCRIPT) as { chapters: { sections: { lines: { text: string; claims: string[] }[] }[] }[] };
-    script.chapters[1].sections[1].lines[0].text = `So read ${LONG} before you sleep.`;
+    // As many words as the line it replaces, so the script keeps its length.
+    script.chapters[1].sections[1].lines[0].text = `So read ${LONG} before you sleep, and let tonight take care of itself.`;
     await writeDirector(script);
     await ws.create();
     const { run, report } = await pass();
@@ -2601,7 +2600,7 @@ describe("the script's plan content", () => {
     const parsed = parseScript(
       SCRIPT,
       [{ ref: "C1", id: "claim-x", text: "X.", basis: "person" }],
-      wordRange(d),
+      scriptBudget(d, DEFAULT_WPM),
     );
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;
@@ -2644,7 +2643,7 @@ describe("the script's plan content", () => {
       at: AT,
       by: "user",
       summary: "Script",
-      ops: scriptOps(parsed.proposal),
+      ops: scriptOps(parsed.proposal, DEFAULT_WPM),
     } as never);
     expect(result.status).toBe("applied");
     if (result.status !== "applied") return;

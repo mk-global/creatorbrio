@@ -1,0 +1,30 @@
+/**
+ * A scene's expected length before its narration is bought (#396, under
+ * #398): the narrator part of the one estimator beside the length authority
+ * (`sceneMs` in `materialize.ts`, `narratedFrames` in `narration-length.ts`).
+ *
+ * A narrated scene lasts as long as its take and the tail (`sceneMs`); before
+ * its take exists, it is expected to last as long as its words take at the
+ * voice's rate (`voice-rate.ts`), and the same tail. A measured length always
+ * replaces the estimate. Dialogue scenes (their exact source span) and beat
+ * scenes (their planned length) join this estimator in the source-driven
+ * work of #398, so no second timing system exists.
+ *
+ * Words are counted as narration counts them (`spokenWords`), the unit a
+ * take's words are matched in and its rate is measured in.
+ */
+import { spokenWords } from "@/lib/video/production/narration";
+import { NARRATION_TAIL_MS } from "./narration";
+
+/** The rate estimates use, in words a minute, while a voice has too few takes to measure (#396). */
+export const DEFAULT_WPM = 150;
+
+/** How long a line's words take to say at `wpm`, to a tenth of a second, and at least half a second. */
+export function speechMs(text: string, wpm: number): number {
+  return Math.max(500, Math.round((spokenWords(text).length / wpm) * 600) * 100);
+}
+
+/** A narrator scene's expected length before its take exists: its lines' words at `wpm`, then the tail every narrated scene keeps. */
+export function narratorSceneMs(lines: ReadonlyArray<{ text: string }>, wpm: number): number {
+  return lines.reduce((sum, line) => sum + speechMs(line.text, wpm), 0) + NARRATION_TAIL_MS;
+}

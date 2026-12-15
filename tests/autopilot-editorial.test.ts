@@ -37,7 +37,8 @@ import { Ledger } from "@/lib/video/autopilot/ledger";
 import { ownedClips } from "@/lib/video/autopilot/materialize";
 import { chapterViews, criticInput, keepsOrder, CRITIC_SYSTEM_PROMPT, EDITORIAL_PROMPT_VERSION, parseFindings } from "@/lib/video/autopilot/editorial";
 import { isChapterRepair, isLineRepairs, parseRepair, repairInput, REPAIR_SYSTEM_PROMPT } from "@/lib/video/autopilot/editorial-repair";
-import { parseScript, SCRIPT_PROMPT_VERSION, SCRIPT_SYSTEM_PROMPT, wordRange } from "@/lib/video/autopilot/script";
+import { parseScript, SCRIPT_PROMPT_VERSION, SCRIPT_SYSTEM_PROMPT, scriptBudget } from "@/lib/video/autopilot/script";
+import { DEFAULT_WPM } from "@/lib/video/autopilot/scene-length";
 import { parseRevision } from "@/lib/video/autopilot/revise";
 import { reportHeadline } from "@/lib/video/studio/autopilot-status";
 import type { SourceOutcome } from "@/lib/source-retrieval";
@@ -485,7 +486,7 @@ describe("what an editorial repair may change", () => {
     const view = chapterViews(variant, allWritten(variant))[1];
     expect(view.lines.map((l) => l.id)).not.toContain(held.id);
     expect(view.lines).toHaveLength(chapterLines(d, 1).length - 1);
-    expect(criticInput(variant, view)).not.toContain(held.text);
+    expect(criticInput(variant, view, [], DEFAULT_WPM)).not.toContain(held.text);
     expect(view.omitted.lines).toBe(0);
   });
 
@@ -633,9 +634,9 @@ describe("what the critic and the repairer read", () => {
     const d = await doc();
     const view = viewsOf(d)[1];
     const claimText = claimByText(d, "People who saw").text;
-    expect(outsideBlocks(criticInput(d, view))).not.toContain(claimText);
-    expect(criticInput(d, view)).toContain("Cites: C1");
-    expect(blocksOf(criticInput(d, view))).toContain(claimText);
+    expect(outsideBlocks(criticInput(d, view, [], DEFAULT_WPM))).not.toContain(claimText);
+    expect(criticInput(d, view, [], DEFAULT_WPM)).toContain("Cites: C1");
+    expect(blocksOf(criticInput(d, view, [], DEFAULT_WPM))).toContain(claimText);
     const findings = [{ lineId: view.lines[0].id, title: null, rubric: "clarity" as const, severity: "material" as const, problem: "p", fix: "f" }];
     expect(repairInput(view, findings, new Set([view.lines[0].id]), [])).toContain("Claims you may cite (0), each under its label:");
   });
@@ -740,7 +741,7 @@ describe("a title shown on screen", () => {
     const view = viewsOf(d)[0];
     expect(view.titles).toEqual([{ text: "Why evenings matter", sceneIds: expect.any(Array) }]);
     expect(view.titles[0].sceneIds).toHaveLength(2);
-    const input = criticInput(d, view);
+    const input = criticInput(d, view, [], DEFAULT_WPM);
     expect(input).toContain("Titles this chapter shows on screen (1), each under its label:\n\nLabel: T1\n");
     expect(blocksOf(input)).toContain("Why evenings matter");
   });
@@ -1509,7 +1510,7 @@ describe("the answers' limits", () => {
     expect(parseRevision({ text: "A new line.", claims: refs }, claims)).toMatchObject({ ok: false });
     const script = structuredClone(SCRIPT);
     script.chapters[1].sections[0].lines[0] = { text: SCRIPT.chapters[1].sections[0].lines[0].text, claims: refs };
-    expect(parseScript(script, claims, wordRange(d))).toMatchObject({ ok: false, message: "a line cites 7 claims, more than the 6 a line may cite" });
+    expect(parseScript(script, claims, scriptBudget(d, DEFAULT_WPM))).toMatchObject({ ok: false, message: "a line cites 7 claims, more than the 6 a line may cite" });
   });
 
   it("have the critic count the person's own statement as support", () => {
