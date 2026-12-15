@@ -405,6 +405,11 @@ export class Ledger {
   }
 }
 
+const isPlainObject = (value: unknown): boolean => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** A step record that is a narrate step with the inputs and outputs a take's rate is read from. */
+const isNarrateStep = (step: StepRecord | null): step is StepRecord => step !== null && step.kind === "narrate" && isPlainObject(step.inputs) && isPlainObject(step.outputs);
+
 /** A narration take kept on this installation, with the succeeded step that registered it. */
 export interface InstallationTake {
   take: KeptTake;
@@ -416,7 +421,8 @@ export interface InstallationTake {
  * only, for a voice's measured rate (#396): each production's
  * `autopilot/takes/<fingerprint>.json` with its `steps/<fingerprint>.json`.
  * Both are replaced whole by rename, so no half-written file is read; one
- * that cannot be read, or is not a take and its narrate step, is passed over.
+ * that cannot be read, or is not a take and its narrate step (a step whose
+ * `inputs` or `outputs` is not an object is not one), is passed over.
  */
 export async function installationTakes(storeRoot: string): Promise<InstallationTake[]> {
   const out: InstallationTake[] = [];
@@ -428,7 +434,7 @@ export async function installationTakes(storeRoot: string): Promise<Installation
       if (!name.endsWith(".json") || !FINGERPRINT.test(fingerprint)) continue;
       const take = await readJson<unknown>(path.join(dir, "takes", name)).catch(() => null);
       const step = await readJson<StepRecord>(path.join(dir, "steps", name)).catch(() => null);
-      if (isKeptTake(take) && step?.kind === "narrate" && step.status === "succeeded" && step.fingerprint === fingerprint) out.push({ take, step });
+      if (isKeptTake(take) && isNarrateStep(step) && step.status === "succeeded" && step.fingerprint === fingerprint) out.push({ take, step });
     }
   }
   return out;

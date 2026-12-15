@@ -48,8 +48,8 @@ import { claimBasis, currentVerification, lineNarratable, narratableClaimIds, ne
 import { isCaptionsClip } from "@/lib/video/capabilities/catalog";
 import { sceneCaption, sceneCaptionSource } from "@/lib/video/production/narration";
 import { isLineRevision, isScriptProposal, lineDigest, narratableClaims, parseScript, proposedLines, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, scriptBudget, scriptInput, scriptOps } from "./script";
-import { DEFAULT_WPM, speechMs } from "./scene-length";
-import { measuredRate, type VoiceRate } from "./voice-rate";
+import { speechMs } from "./scene-length";
+import { DEFAULT_RATE, measuredRate, type VoiceRate } from "./voice-rate";
 import { citesOf, isWrittenLine, judgeLine, LINE_WRITERS, lineMemories, linksDigest, memoryOutputs, type ClaimBases, type LineMemory } from "./line-memory";
 import { parseRevision, REVISE_PROMPT_VERSION, REVISE_SCHEMA, REVISE_SYSTEM_PROMPT, reviseInput } from "./revise";
 import { chapterViews, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORIAL_PROMPT_VERSION, EDITORIAL_RUBRIC_VERSION, isStoredFindings, keepsOrder, MAX_REPAIR_ROUNDS, parseFindings, takenOn, type ChapterRepair, type ChapterView, type EditorialFinding } from "./editorial";
@@ -328,7 +328,7 @@ export class Pass {
     if (this.rate) return this.rate;
     const voice = this.doc.voice ?? voiceSnapshot(this.deps.brand.narration);
     const engine = voice ? (voice.engine ?? defaultEngine(this.deps.narration?.installation ?? NO_ENGINES)) : null;
-    this.rate = voice && engine ? await measuredRate(this.deps.service.storeRoot, { engine, voiceId: voice.voiceId, model: voice.model ?? DEFAULT_NARRATION_MODELS[engine] ?? null }) : { wpm: DEFAULT_WPM, takes: 0 };
+    this.rate = voice && engine ? await measuredRate(this.deps.service.storeRoot, { engine, voiceId: voice.voiceId, model: voice.model ?? DEFAULT_NARRATION_MODELS[engine] ?? null }) : { ...DEFAULT_RATE };
     return this.rate;
   }
 
@@ -959,6 +959,7 @@ export class Pass {
     // A record of these exact inputs is used again whatever it holds: a damaged one is stopped on below, never replaced by a new paid call.
     const reusable = record?.status === "committing" || record?.status === "succeeded";
     if (!reusable) {
+      const budget = scriptBudget(this.doc, rate);
       const bought = await this.callModel({
         role: "director.script",
         // Its attempts are counted without the rate, so a rate that moved between them never allows more.
@@ -968,11 +969,11 @@ export class Pass {
         exhausted: `the script was attempted ${MAX_ATTEMPTS} times without being kept; ${SCRIPT_RETRY}`,
         systemPrompt: SCRIPT_SYSTEM_PROMPT,
         schema: SCRIPT_SCHEMA,
-        input: scriptInput(this.doc, this.deps.brand.name, claims, scriptBudget(this.doc, rate.wpm)),
+        input: scriptInput(this.doc, this.deps.brand.name, claims, budget),
       });
       cost = bought.costUsd;
       model = bought.model;
-      const parsed = parseScript(bought.output, claims, scriptBudget(this.doc, rate.wpm), { maxDurationMs: this.doc.format.maxDurationMs, fps: this.doc.format.fps });
+      const parsed = parseScript(bought.output, claims, budget, { maxDurationMs: this.doc.format.maxDurationMs, fps: this.doc.format.fps });
       if (!parsed.ok) {
         this.report("script", unit, "failed", parsed.message, started, cost, model);
         throw new Stop("failed", `the script was not usable: ${parsed.message}; Resume tries again`);

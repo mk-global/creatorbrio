@@ -319,10 +319,18 @@ With fewer than 3 takes of at least 8 words it is 150 words a minute.
 The voice is the production's own, else its brand's, with the engine and model it would be narrated with; with no voice or no engine it is 150.
 The rate is derived whenever it is needed, never stored in the production, and nothing is bought to measure it.
 The 12 takes of the first real run (#274) said 137 words a minute pooled and 143 as the median of their own rates, against the 150 the script had been sized at.
-The median reads faster than the pooled pace because short takes run fast, so a script accepted at the very top of the target can still run a few seconds past it.
+The median reads faster than the pooled pace because short takes run fast, so a script accepted at the very top of the target can still run past it, and the director is told the words that hold for a voice somewhat slower or faster than the rate, not only the words the check accepts (below).
 
-A new script is written to a time budget: the brief's target at the voice's rate, with the words to aim for being the middle half of the target, less the 400 ms each scene keeps after its take (allowing about one scene every 15 seconds).
-The director is told those words and the rate (`targetWords`, `wordsPerMinute`), and a script whose expected narrated length (each section's words at the rate, plus its 400 ms) is outside the target is refused.
+A new script is written to a time budget: the brief's target at the voice's rate, less the 400 ms each scene keeps after its take (allowing about one scene every 15 seconds).
+The director is told the rate (`wordsPerMinute`) and two word ranges.
+The range to aim for (`targetWords`) is the middle half of the target, narrowed to the words that keep the expected narrated length inside the target whatever the voice's true pace, within a stated uncertainty of the rate.
+The uncertainty is 10% while the rate is the 150 default (the first real run spoke 9% slower) and 5% once it is measured (in that run the median of the takes' own rates read about 4.6% faster than their pooled pace).
+So the lowest words to aim for are those that reach the start of the target at a voice faster than the rate by the uncertainty, and the highest are those that stay inside its end at a voice slower by it.
+For a target of 153 to 207 seconds, the words to aim for are 408 to 454 at the default 150 (the middle half alone would be 404 to 472, and 472 words at 137 words a minute run about 211 seconds), and 369 to 431 at a measured 137.
+When the target is too narrow for the uncertainty, as for a 15 second Reel, the one word count that aims at the middle of the target is given as both ends.
+The limits (`acceptedWords`) are the words at which the expected narrated length at the rate reaches the start and the end of the target, and the director is told that a script outside them is refused.
+They matter most for a short target, where the accepted window is a few words and each miss is a paid attempt that fails the step, and the words to aim for always lie inside them.
+A script whose expected narrated length (each section's words at the rate, plus its 400 ms) is outside the target is refused; that check is the target at the rate itself, not widened or narrowed by the uncertainty.
 New lines' estimated lengths (`estimatedMs`) and new scenes' planned lengths (`durationTargetMs`), whether the script, a revised line or a chapter repair writes them, and the critic's view of a line's length, are estimates at the same rate.
 The rate only sizes what is newly written or shown: no narration, line-revision or editorial fingerprint includes it, and a step reads it only when it is about to write lines or buy a call, so a pass over an unchanged production never reads it, and a change of the rate alone buys, revises, reviews and commits nothing.
 The script's fingerprint includes it, so a script still to be written is sized at the rate of the moment.
@@ -390,6 +398,7 @@ What changed is committed in one change set scoped to those lines and the scenes
   Lines are added, split, moved and removed only in a section that exactly one scene shows, where that scene shows exactly its lines, automatic production planned the scene last, the person has not decided it, no line of the section is left out of the review, and none carries a comment or a delivery direction, which automatic production never sets.
   Any other section is only reworded, its lines staying the ones they are, in their order.
   A scene given other lines gets their planned length too, returns to `proposed`, and is realized again in the same pass.
+  That length is the one the scene has, moved by the words the repair adds or takes out, both timed at the voice's rate of the moment, so a scene planned at another rate is neither stretched nor cut by a repair that changes no words, and the check against the format's length counts exactly the lengths that are committed (#396).
 - **A line keeps its id however it is reworded or moved.**
   A scene whose words a repair leaves as they were keeps its narration.
   A new line's id comes from the repair's fingerprint, so a repair committed after a crash is the same change set.

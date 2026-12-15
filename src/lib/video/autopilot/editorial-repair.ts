@@ -23,7 +23,7 @@ import type { ChapterRepair, ChapterView, EditorialFinding, RepairedLine, Repair
 import { earlierRounds, heardBefore, isRecord, isStoredFindings, lineLabel, neighbour, repairChanges, stayingLines, UNTRUSTED_RULE, usable } from "./editorial";
 import { framesFor } from "./materialize";
 import type { NarratableClaim } from "./script";
-import { sectionMs, speechMs } from "./scene-length";
+import { MIN_SECTION_MS, sectionMs, speechMs } from "./scene-length";
 import { isClaimIds, lineDigest, SCRIPT_LIMITS, untrustedBlock } from "./script";
 
 export const REPAIR_SYSTEM_PROMPT = `You are the story director of CreatorBrio, repairing lines of one chapter of a narration script after an editorial review. You return one result through the StructuredOutput tool and nothing else.
@@ -253,9 +253,18 @@ function restructured(doc: Production, repair: Pick<ChapterRepair, "before" | "s
   });
 }
 
+/**
+ * A restructured section's scene length once the repair is committed: the length it has now, moved by what the repair
+ * adds or takes out. Both lines are timed at the same `wpm`, so a scene planned at another rate is neither cut nor
+ * stretched by a repair that changes no words, and where the scene was planned at `wpm` this is the section's own length.
+ */
+function plannedAfter(scene: { durationTargetMs: { max: number } }, before: ReadonlyArray<{ text: string }>, after: ReadonlyArray<{ text: string }>, wpm: number): number {
+  return Math.max(MIN_SECTION_MS, scene.durationTargetMs.max + sectionMs(after, wpm) - sectionMs(before, wpm));
+}
+
 /** Why the video would be too long with this repair, or null: the script's own rule, held when a repair makes the planned video longer. */
 export function tooLong(doc: Production, repair: Pick<ChapterRepair, "before" | "sections">, wpm: number): string | null {
-  const planned = new Map(restructured(doc, repair).flatMap(({ section, scene }) => (scene ? [[scene.id, sectionMs(section.lines, wpm)] as const] : [])));
+  const planned = new Map(restructured(doc, repair).flatMap(({ section, before, scene }) => (scene ? [[scene.id, plannedAfter(scene, before, section.lines, wpm)] as const] : [])));
   const after = plannedMs(doc, planned);
   if (after <= doc.format.maxDurationMs || after <= plannedMs(doc)) return null;
   return `the repaired chapter makes the video about ${Math.round(after / 1000)} seconds, longer than the ${Math.round(doc.format.maxDurationMs / 1000)} seconds this format allows`;
@@ -295,9 +304,9 @@ export function repairOps(doc: Production, repair: ChapterRepair, wpm: number): 
       inserts.push({ op: "insertScriptLine", sectionId: section.sectionId, afterLineId: i === 0 ? null : section.lines[i - 1].lineId, line: { ...base, text: l.text, claimIds: [...l.claimIds], estimatedMs: speechMs(l.text, wpm) } });
     });
   }
-  const scenes: ProductionOp[] = changed.flatMap(({ section, scene }) => {
+  const scenes: ProductionOp[] = changed.flatMap(({ section, before, scene }) => {
     if (!scene) return [];
-    const ms = sectionMs(section.lines, wpm);
+    const ms = plannedAfter(scene, before, section.lines, wpm);
     return [{ op: "editScene" as const, sceneId: scene.id, patch: { scriptLineIds: section.lines.map((l) => l.lineId), durationTargetMs: { min: ms, max: ms } } }];
   });
   const holding = (doc.storyboard?.scenes ?? []).filter((x) => x.scriptLineIds.some((id) => lineIds.has(id)) || changed.some((c) => c.scene?.id === x.id)).map((x) => x.id);

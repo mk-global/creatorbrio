@@ -46,6 +46,7 @@ import { buildOverlay } from "@/lib/video/render/overlay";
 import { toSrt, toVtt } from "@/lib/video/render/sidecars";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
 import { DEFAULT_WPM, speechMs } from "@/lib/video/autopilot/scene-length";
+import { DEFAULT_RATE } from "@/lib/video/autopilot/voice-rate";
 import {
   narratableClaims,
   parseScript,
@@ -301,7 +302,7 @@ describe("what the story director and the reviser read", () => {
 
   it("puts every claim in a block it cannot close, under a label and the person's note outside it, and keeps the brief outside", async () => {
     await ws.create("Explain three habits for better sleep");
-    const input = scriptInput(await doc(), "Synthetic Brand", claims, scriptBudget(await doc(), DEFAULT_WPM));
+    const input = scriptInput(await doc(), "Synthetic Brand", claims, scriptBudget(await doc(), DEFAULT_RATE));
     const blocks = blocksOf(input);
     expect(blocks).toHaveLength(2);
     // One real open and one real close per block: the claim's own delimiters were made inert.
@@ -363,7 +364,7 @@ describe("what the story director and the reviser read", () => {
     await ws.create();
     const printed = (input: string) =>
       [...input.matchAll(/^Label: (.+)$/gm)].map((m) => m[1]);
-    const forScript = scriptInput(await doc(), "Synthetic Brand", claims, scriptBudget(await doc(), DEFAULT_WPM));
+    const forScript = scriptInput(await doc(), "Synthetic Brand", claims, scriptBudget(await doc(), DEFAULT_RATE));
     const forRevision = reviseInput({
       line: "A line.",
       before: null,
@@ -2600,7 +2601,7 @@ describe("the script's plan content", () => {
     const parsed = parseScript(
       SCRIPT,
       [{ ref: "C1", id: "claim-x", text: "X.", basis: "person" }],
-      scriptBudget(d, DEFAULT_WPM),
+      scriptBudget(d, DEFAULT_RATE),
     );
     expect(parsed.ok).toBe(true);
     if (!parsed.ok) return;

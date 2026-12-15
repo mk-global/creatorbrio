@@ -23,15 +23,15 @@ import { narrateInputs, takeTranscript } from "@/lib/video/autopilot/narration";
 import { Pass, type PassDeps } from "@/lib/video/autopilot/pass";
 import { DEFAULT_ROUTES, ModelRuntime } from "@/lib/video/autopilot/runtime";
 import { DEFAULT_WPM, narratorSceneMs, speechMs } from "@/lib/video/autopilot/scene-length";
-import { parseScript, scriptBudget } from "@/lib/video/autopilot/script";
+import { DEFAULT_PACE_UNCERTAINTY, MEASURED_PACE_UNCERTAINTY, parseScript, scriptBudget } from "@/lib/video/autopilot/script";
 import { ProductionService } from "@/lib/video/autopilot/service";
 import type { ReconcileReport, RunRecord } from "@/lib/video/autopilot/types";
-import { measuredRate, MIN_TAKE_WORDS, MIN_TAKES, rateOf, type VoiceKey } from "@/lib/video/autopilot/voice-rate";
+import { DEFAULT_RATE, measuredRate, MIN_TAKE_WORDS, MIN_TAKES, rateOf, type VoiceKey, type VoiceRate } from "@/lib/video/autopilot/voice-rate";
 import { DEFAULT_NARRATION_MODELS } from "@/lib/video/narration/config";
 import { readTranscript } from "@/lib/video/narration/transcripts";
 import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
 import type { NarrationRequest, NarrationTake } from "@/lib/video/narration/types";
-import { newAutopilotProduction } from "@/lib/video/production/new-production";
+import { newAutopilotProduction, targetForDuration } from "@/lib/video/production/new-production";
 import type { SourceOutcome } from "@/lib/source-retrieval";
 import type { BrandNarration } from "@/types/brand";
 import type { Clip, Production, VoiceSettings } from "@/types/production";
@@ -156,16 +156,74 @@ describe("a voice's measured rate (#396)", () => {
     expect(all).toHaveLength(2);
     expect(rateOf(all, VOICE)).toEqual({ wpm: DEFAULT_WPM, takes: 0 });
   });
+
+  it("passes over a succeeded narrate step whose inputs or outputs are not objects, and still measures the rate from the rest", async () => {
+    await earlierTakes("auto-a", 3, new Paced(137));
+    // Two more productions each keep one take whose step record was damaged: no inputs in one, outputs that are not an object in the other.
+    await earlierTakes("auto-b", 1, new Paced(100));
+    await earlierTakes("auto-c", 1, new Paced(100));
+    for (const [id, damage] of [["auto-b", (r: Record<string, unknown>) => void delete r.inputs], ["auto-c", (r: Record<string, unknown>) => void (r.outputs = "not an object")]] as const) {
+      const steps = path.join(storeRoot(), id, "autopilot", "steps");
+      const [name] = await readdir(steps);
+      const record = JSON.parse(await readFile(path.join(steps, name), "utf8")) as Record<string, unknown>;
+      damage(record);
+      await writeFile(path.join(steps, name), JSON.stringify(record));
+    }
+    const all = await installationTakes(storeRoot());
+    expect(all).toHaveLength(3);
+    expect(rateOf(all, VOICE)).toEqual({ wpm: 137, takes: 3 });
+    expect(await measuredRate(storeRoot(), VOICE)).toEqual({ wpm: 137, takes: 3 });
+    // rateOf is given a step it cannot read from elsewhere too: it skips it rather than throw.
+    const [{ take, step }] = all;
+    const damaged = [{ take, step: { ...step, inputs: undefined } }, { take, step: { ...step, outputs: null } }, { take, step: { ...step, inputs: { ...step.inputs, engine: 7 } } }] as unknown as InstallationTake[];
+    expect(rateOf([...all, ...damaged], VOICE)).toEqual({ wpm: 137, takes: 3 });
+  });
 });
 
 describe("the script's time budget (#396)", () => {
   const target = { min: 153_000, max: 207_000 };
   const docOf = (targetDurationMs: { min: number; max: number }) => ({ brief: { targetDurationMs } }) as Production;
+  const measured = (wpm: number): VoiceRate => ({ wpm, takes: MIN_TAKES });
+  /** What narrating `count` words in `scenes` scenes takes at `pace` words a minute, with the pause each scene keeps. */
+  const narratedMs = (count: number, scenes: number, pace: number) => (count / pace) * 60_000 + scenes * 400;
 
-  it("aims at the middle of the target at the voice's rate, after the pause each scene keeps", () => {
-    // The middle half is 166.5 to 193.5 seconds; about 12 scenes keep 4.8 seconds of pauses.
-    expect(scriptBudget(docOf(target), 150)).toEqual({ wpm: 150, targetMs: target, words: { min: 404, max: 472 } });
-    expect(scriptBudget(docOf(target), 137)).toEqual({ wpm: 137, targetMs: target, words: { min: 369, max: 431 } });
+  it("tells the director the words that hold for any pace within the rate's uncertainty, never more than the middle half of the target", () => {
+    // About 12 scenes keep 4.8 seconds of pauses. At the default 150 the pace may be 10% off: 135 to 165 words a minute.
+    expect(scriptBudget(docOf(target), DEFAULT_RATE)).toEqual({ wpm: 150, targetMs: target, words: { min: 408, max: 454 }, acceptedWords: { min: 371, max: 505 } });
+    // At a measured 137 it may be 5% off, and the middle half of the target (369 to 431 words) is the narrower range.
+    expect(scriptBudget(docOf(target), measured(137))).toEqual({ wpm: 137, targetMs: target, words: { min: 369, max: 431 }, acceptedWords: { min: 339, max: 461 } });
+  });
+
+  it.each([
+    ["the default rate", DEFAULT_RATE, DEFAULT_PACE_UNCERTAINTY],
+    ["a measured slow rate", measured(120), MEASURED_PACE_UNCERTAINTY],
+    ["a measured fast rate", measured(165), MEASURED_PACE_UNCERTAINTY],
+  ])("keeps the narrated length inside the target at both ends of the told words, at either end of the pace's uncertainty, for %s", (_, rate, uncertainty) => {
+    const { words: told, acceptedWords } = scriptBudget(docOf(target), rate);
+    for (const count of [told.min, told.max]) {
+      expect(count).toBeGreaterThanOrEqual(acceptedWords.min);
+      expect(count).toBeLessThanOrEqual(acceptedWords.max);
+      for (const pace of [rate.wpm * (1 - uncertainty), rate.wpm, rate.wpm * (1 + uncertainty)]) {
+        expect(narratedMs(count, 12, pace)).toBeGreaterThanOrEqual(target.min);
+        expect(narratedMs(count, 12, pace)).toBeLessThanOrEqual(target.max);
+      }
+    }
+  });
+
+  it("falls back to the one count that aims at the middle of a target too narrow for the uncertainty, and tells the limits of what is accepted", () => {
+    // A 15 second Reel is given 15 to 17 seconds, and its 2 scenes keep 0.8 seconds of them.
+    const reel = targetForDuration("instagram-reel", 15);
+    expect(reel).toEqual({ min: 15_000, max: 17_000 });
+    const budget = scriptBudget(docOf(reel), DEFAULT_RATE);
+    expect(budget.words).toEqual({ min: 38, max: 38 });
+    expect(budget.acceptedWords).toEqual({ min: 36, max: 40 });
+    // Every count the director is told lies inside what is accepted, and the first one outside each end is refused.
+    const script = (count: number) => ({
+      hooks: [{ text: words(5), technique: "question", rationale: "Opens on the viewer." }],
+      chapters: [0, 1].map((c) => ({ title: `Part ${c + 1}`, sections: [{ role: "point", lines: [{ text: words(Math.floor(count / 2) + (c === 0 ? count % 2 : 0), c * 5), claims: [] as string[] }] }] })),
+    });
+    for (const count of [budget.words.min, budget.words.max, budget.acceptedWords.min, budget.acceptedWords.max]) expect(parseScript(script(count), [], budget).ok, `${count} words`).toBe(true);
+    for (const count of [budget.acceptedWords.min - 1, budget.acceptedWords.max + 1]) expect(parseScript(script(count), [], budget), `${count} words`).toMatchObject({ ok: false, message: expect.stringContaining("outside the target of 15 to 17 seconds") });
   });
 
   it("refuses a script whose narrated length at the voice's rate is outside the target, whatever it would be at 150", () => {
@@ -221,9 +279,12 @@ async function doc(): Promise<Production> {
   return loaded.state.history.current;
 }
 
-/** The story director's answer: a script of the middle of the words it is told, in twelve sections of six-letter words. */
-async function directorWrites(budget: { words: { min: number; max: number } }) {
-  const total = Math.round((budget.words.min + budget.words.max) / 2);
+/**
+ * The story director's answer: a script of the words it is told, in twelve sections of six-letter words. It writes at
+ * `at` in the range it is told: the bottom, the middle or the top of it.
+ */
+async function directorWrites(budget: { words: { min: number; max: number } }, at: "bottom" | "middle" | "top" = "middle") {
+  const total = at === "bottom" ? budget.words.min : at === "top" ? budget.words.max : Math.round((budget.words.min + budget.words.max) / 2);
   const per = Math.floor(total / 12);
   const counts = Array.from({ length: 12 }, (_, i) => per + (i < total - per * 12 ? 1 : 0));
   const sections = counts.map((count, i) => {
@@ -252,7 +313,7 @@ const create180 = async () => expect((await ws.store.create(newAutopilotProducti
 describe("a narrated video sized for its voice (#396)", () => {
   it("comes out inside a 180 second target with a voice of 137 words a minute and no earlier takes, sized at 150", { timeout: 120_000 }, async () => {
     await create180();
-    const budget = scriptBudget(await doc(), DEFAULT_WPM);
+    const budget = scriptBudget(await doc(), DEFAULT_RATE);
     await directorWrites(budget);
     const { run, report } = await pass();
     expect(run.state).toBe("idle");
@@ -268,7 +329,7 @@ describe("a narrated video sized for its voice (#396)", () => {
   it("comes out near the middle of the target when the voice's rate is measured from its earlier takes", { timeout: 120_000 }, async () => {
     await earlierTakes("auto-earlier", 5, new Paced(137));
     await create180();
-    const budget = scriptBudget(await doc(), 137);
+    const budget = scriptBudget(await doc(), { wpm: 137, takes: 5 });
     await directorWrites(budget);
     const { run } = await pass();
     expect(run.state).toBe("idle");
@@ -277,9 +338,51 @@ describe("a narrated video sized for its voice (#396)", () => {
     expect(Math.abs(ms - 180_000)).toBeLessThan(5_000);
   });
 
+  it("stays inside the target at the top of the words it is told when the voice is 9% slower than the 150 it was sized at", { timeout: 120_000 }, async () => {
+    await create180();
+    const budget = scriptBudget(await doc(), DEFAULT_RATE);
+    await directorWrites(budget, "top");
+    const { run } = await pass();
+    expect(run.state).toBe("idle");
+    expect(await directorInput()).toEqual(expect.objectContaining({ targetWords: budget.words, acceptedWords: budget.acceptedWords, wordsPerMinute: DEFAULT_WPM }));
+    const d = await doc();
+    expect(engine.requests.length).toBe(12);
+    // 454 words at 137 words a minute: 198.8 seconds, with the pauses 203.6 of the 153 to 207.
+    expect(videoMs(d)).toBeGreaterThan(200_000);
+    expect(videoMs(d)).toBeLessThanOrEqual(d.brief.targetDurationMs.max);
+  });
+
+  it("stays inside the target at the bottom of the words it is told when the voice is 9% faster than the 150 it was sized at", { timeout: 120_000 }, async () => {
+    engine = new Paced(163);
+    await create180();
+    const budget = scriptBudget(await doc(), DEFAULT_RATE);
+    await directorWrites(budget, "bottom");
+    const { run } = await pass();
+    expect(run.state).toBe("idle");
+    const d = await doc();
+    // 408 words at 163 words a minute: 150.2 seconds, with the pauses 155 of the 153 to 207.
+    expect(videoMs(d)).toBeGreaterThanOrEqual(d.brief.targetDurationMs.min);
+    expect(videoMs(d)).toBeLessThan(160_000);
+  });
+
+  it("stays inside the target at the top of the words it is told when a measured rate is 5% too fast for the voice", { timeout: 120_000 }, async () => {
+    await earlierTakes("auto-earlier", 5, new Paced(137));
+    engine = new Paced(130);
+    await create180();
+    const budget = scriptBudget(await doc(), { wpm: 137, takes: 5 });
+    await directorWrites(budget, "top");
+    const { run } = await pass();
+    expect(run.state).toBe("idle");
+    expect(await directorInput()).toEqual(expect.objectContaining({ targetWords: budget.words, wordsPerMinute: 137 }));
+    // 431 words at 130 words a minute: 198.9 seconds, with the pauses 203.7.
+    const d = await doc();
+    expect(videoMs(d)).toBeGreaterThan(200_000);
+    expect(videoMs(d)).toBeLessThanOrEqual(d.brief.targetDurationMs.max);
+  });
+
   it("buys nothing again, revises and reviews nothing again and commits nothing when only the rate moved", { timeout: 120_000 }, async () => {
     await create180();
-    await directorWrites(scriptBudget(await doc(), DEFAULT_WPM));
+    await directorWrites(scriptBudget(await doc(), DEFAULT_RATE));
     expect((await pass()).run.state).toBe("idle");
     // The takes the pass itself bought are what the rate is measured from: its twelve scenes, at the voice's 137.
     const before = await measuredRate(storeRoot(), VOICE);
@@ -325,6 +428,7 @@ describe("a narrated video sized for its voice (#396)", () => {
     await ws.create();
     expect((await pass()).run.state).toBe("idle");
     const script = (await doc()).script;
+    const requests = engine.requests.length;
     // The person undoes everything back to before the script, and another production's takes move the rate meanwhile.
     for (let i = 0; i < 60 && (await doc()).script; i++) expect((await ws.store.undo(ID, { changeSetId: `undo-${i}`, at: AT })).status).toBe("applied");
     expect((await doc()).script).toBeNull();
@@ -332,7 +436,10 @@ describe("a narrated video sized for its voice (#396)", () => {
     await earlierTakes("auto-other", 20, new Paced(100));
     expect((await measuredRate(storeRoot(), VOICE)).wpm).not.toBe(before.wpm);
     const calls = await ws.modelCalls();
+    const applied = vi.spyOn(service, "apply");
+    const scriptCommits = () => applied.mock.calls.filter(([, request]) => request.ops.some((op) => op.op === "initScript")).length;
     expect((await pass()).run.state).toBe("paused_for_history");
+    expect(scriptCommits()).toBe(0);
     const loaded = await ws.store.load(ID);
     if (loaded.status !== "ok") throw new Error(loaded.status);
     await ledger().updateRun((r) => ({ ...r!, state: "running", continuedAtGeneration: loaded.state.generation, historyHold: null }));
@@ -340,6 +447,44 @@ describe("a narrated video sized for its voice (#396)", () => {
     expect(run.state).toBe("idle");
     expect(await ws.modelCalls()).toBe(calls);
     expect(report.steps.find((s) => s.kind === "script")).toMatchObject({ outcome: "ran", why: "committing the script written earlier for these inputs; no new model call" });
+    // The takes already bought are heard again, and nothing is narrated again.
+    expect(engine.requests).toHaveLength(requests);
+    // The script's own change set is committed once, however many the steps after it commit.
+    expect(scriptCommits()).toBe(1);
     expect((await doc()).script!.sections.flatMap((s) => s.lines.map((l) => l.text))).toEqual(script!.sections.flatMap((s) => s.lines.map((l) => l.text)));
+  });
+
+  it("commits a script a crash left committing when the rate moved before the next pass, with no new director call", { timeout: 120_000 }, async () => {
+    await create180();
+    await directorWrites(scriptBudget(await doc(), DEFAULT_RATE));
+    // The script's own commit fails once, as a crash would: its record is left committing with its proposal.
+    const apply = service.apply.bind(service);
+    vi.spyOn(service, "apply").mockImplementation(async (id, request) => {
+      if (request.ops.some((op) => op.op === "initScript")) throw new Error("the server stopped");
+      return apply(id, request);
+    });
+    expect((await pass()).run.state).toBe("failed");
+    vi.restoreAllMocks();
+    const stored = (await ledger().listSteps()).filter((r) => r.kind === "script");
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toMatchObject({ status: "committing", proposal: expect.anything() });
+    expect((await doc()).script ?? null).toBeNull();
+    const directors = async () => (await readdir(ws.fakeDir)).filter((n) => /^stdin-director-\d+$/.test(n)).length;
+    expect(await directors()).toBe(1);
+
+    // Takes another production buys move the voice's rate before the run is resumed.
+    await earlierTakes("auto-other", 12, new Paced(100));
+    expect(await measuredRate(storeRoot(), VOICE)).toEqual({ wpm: 100, takes: 12 });
+    const { run, report } = await pass();
+    expect(run.state).toBe("idle");
+    expect(await directors()).toBe(1);
+    expect(report.steps.find((s) => s.kind === "script")).toMatchObject({ outcome: "ran", why: "committing the script written earlier for these inputs; no new model call" });
+    // The same record, now succeeded, and its lines planned at the rate of the moment.
+    const kept = (await ledger().listSteps()).filter((r) => r.kind === "script");
+    expect(kept).toHaveLength(1);
+    expect(kept[0]).toMatchObject({ fingerprint: stored[0].fingerprint, status: "succeeded" });
+    const written = (await doc()).script!.sections.flatMap((s) => s.lines);
+    expect(written.length).toBeGreaterThan(0);
+    for (const line of written) expect(line.estimatedMs).toBe(speechMs(line.text, 100));
   });
 });

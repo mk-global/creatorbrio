@@ -39,6 +39,7 @@ import { chapterViews, criticInput, keepsOrder, CRITIC_SYSTEM_PROMPT, EDITORIAL_
 import { isChapterRepair, isLineRepairs, parseRepair, repairInput, REPAIR_SYSTEM_PROMPT } from "@/lib/video/autopilot/editorial-repair";
 import { parseScript, SCRIPT_PROMPT_VERSION, SCRIPT_SYSTEM_PROMPT, scriptBudget } from "@/lib/video/autopilot/script";
 import { DEFAULT_WPM } from "@/lib/video/autopilot/scene-length";
+import { DEFAULT_RATE } from "@/lib/video/autopilot/voice-rate";
 import { parseRevision } from "@/lib/video/autopilot/revise";
 import { reportHeadline } from "@/lib/video/studio/autopilot-status";
 import type { SourceOutcome } from "@/lib/source-retrieval";
@@ -1510,7 +1511,7 @@ describe("the answers' limits", () => {
     expect(parseRevision({ text: "A new line.", claims: refs }, claims)).toMatchObject({ ok: false });
     const script = structuredClone(SCRIPT);
     script.chapters[1].sections[0].lines[0] = { text: SCRIPT.chapters[1].sections[0].lines[0].text, claims: refs };
-    expect(parseScript(script, claims, scriptBudget(d, DEFAULT_WPM))).toMatchObject({ ok: false, message: "a line cites 7 claims, more than the 6 a line may cite" });
+    expect(parseScript(script, claims, scriptBudget(d, DEFAULT_RATE))).toMatchObject({ ok: false, message: "a line cites 7 claims, more than the 6 a line may cite" });
   });
 
   it("have the critic count the person's own statement as support", () => {

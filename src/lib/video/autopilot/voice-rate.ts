@@ -39,6 +39,11 @@ export interface VoiceRate {
   takes: number;
 }
 
+/** The rate with no take to measure it from. */
+export const DEFAULT_RATE: VoiceRate = { wpm: DEFAULT_WPM, takes: 0 };
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
 const median = (values: number[]): number => {
   const sorted = [...values].sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
@@ -50,13 +55,17 @@ export function rateOf(takes: readonly InstallationTake[], voice: VoiceKey): Voi
   const want = { engine: digest(voice.engine), voiceId: digest(voice.voiceId), model: digest(voice.model) };
   const rates: number[] = [];
   for (const { take, step } of takes) {
-    if (step.inputs.engine !== want.engine || step.inputs.voiceId !== want.voiceId || step.inputs.model !== want.model) continue;
+    // A step record is read from a file: one whose inputs or outputs are not what a narrate step writes is passed over.
+    if (!isRecord(step.inputs) || !isRecord(step.outputs)) continue;
+    const { engine, voiceId, model } = step.inputs;
+    if (typeof engine !== "string" || typeof voiceId !== "string" || typeof model !== "string") continue;
+    if (engine !== want.engine || voiceId !== want.voiceId || model !== want.model) continue;
     const words = take.transcript.words.filter((w) => w.kind === "word").length;
     const durationUs = Number(step.outputs.durationUs);
     if (words < MIN_TAKE_WORDS || !Number.isSafeInteger(durationUs) || durationUs <= 0) continue;
     rates.push((words * 60_000_000) / durationUs);
   }
-  if (rates.length < MIN_TAKES) return { wpm: DEFAULT_WPM, takes: 0 };
+  if (rates.length < MIN_TAKES) return { ...DEFAULT_RATE };
   return { wpm: Math.round(median(rates) * 10) / 10, takes: rates.length };
 }
 

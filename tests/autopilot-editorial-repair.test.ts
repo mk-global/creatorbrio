@@ -471,6 +471,35 @@ describe("a section a repair may only reword", () => {
     expect(tooLong(tight, { before, sections: before }, DEFAULT_WPM)).toBeNull();
     expect(repairOps(d, { findings: [], before, sections: before }, DEFAULT_WPM).ops).toEqual([]);
   });
+
+  it("is held to the lengths the scenes were planned at, whatever the rate the repair is sized at (#396)", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    // A video planned at 150 words a minute, with one second of room under what the format allows.
+    const tight = structuredClone(d);
+    tight.format.maxDurationMs = tight.storyboard!.scenes.reduce((sum, s) => sum + s.durationTargetMs.max, 0) + 1_000;
+    const before = sectionsOf(viewOf(d, 1));
+    const scene = tight.storyboard!.scenes.find((x) => x.scriptLineIds.includes(before[1].lines[0].lineId))!;
+    expect(scene.durationTargetMs.max).toBe(sectionMs(before[1].lines, DEFAULT_WPM));
+    // The voice has since been measured at 120 words a minute: the same words take a quarter longer.
+    expect(sectionMs(before[1].lines, 120)).toBeGreaterThan(scene.durationTargetMs.max + 1_000);
+
+    // A repair that moves lines and adds no words changes no scene's length, so the video is no longer than it was.
+    const reordered = before.map((s, i) => (i === 1 ? { ...s, lines: [...s.lines].reverse() } : s));
+    expect(tooLong(tight, { before, sections: reordered }, 120)).toBeNull();
+    expect(tooLong(tight, { before, sections: reordered }, DEFAULT_WPM)).toBeNull();
+    expect(canCommit(tight, { findings: [], before, sections: reordered }, viewOf(tight, 1), all(tight), 120)).toBe(true);
+    // What is committed is the length that was checked.
+    const edit = repairOps(tight, { findings: [], before, sections: reordered }, 120).ops.find((op) => op.op === "editScene");
+    expect(edit).toMatchObject({ sceneId: scene.id, patch: { durationTargetMs: { min: scene.durationTargetMs.max, max: scene.durationTargetMs.max } } });
+
+    // One that adds enough words to pass the format's limit is still refused, at either rate.
+    const long = { lineId: "line-r-1", text: "One more thing to say about the light in the morning and the hours that follow it, slowly, all day long.".repeat(2), claimIds: [] };
+    const longer = before.map((s, i) => (i === 1 ? { ...s, lines: [...s.lines, long] } : s));
+    for (const wpm of [DEFAULT_WPM, 120]) expect(tooLong(tight, { before, sections: longer }, wpm), `${wpm} words a minute`).toMatch(/longer than the \d+ seconds this format allows/);
+    expect(canCommit(tight, { findings: [], before, sections: longer }, viewOf(tight, 1), all(tight), 120)).toBe(false);
+  });
 });
 
 describe("a review made under the previous prompt version", () => {
