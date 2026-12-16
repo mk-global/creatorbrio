@@ -131,15 +131,19 @@ Resume reads the same record again, because a research step is identified by its
 A narrated run can be made from a person's own footage (#407, under #398): its run record names a source collection (`source: { collectionId }`), set when the run starts and kept for the run's life like the pipeline; the production document does not hold it.
 Such a run researches only that collection, read through the source library (`docs/architecture/video-source-library.md`) that the pass is given, and never searches the web or reads a page.
 A run without a collection researches the web exactly as above, with or without a library: its fingerprint and its researcher's input are unchanged.
-Starting a run from a collection, and the library's files, come later in #398 (A6 and B2), so until then the controller is given no library.
+Starting a run from a collection, and giving the controller a library to pass on, come later in #398 (A6 and B2).
 
 The researcher (`src/lib/video/autopilot/source-research.ts`, its own prompt and version) reads the collection's research documents, labelled D1, D2 and on.
 Each holds whole scenes of one media's transcript, and a long scene's documents overlap by up to three sentences, so a line of dialogue is read in its context (the founder's decision of 2026-12-15 on #398).
-Each document is given inside one untrusted-content block, with the summaries and characters of the scenes it holds before its transcript.
+Each document is given inside one untrusted-content block, titles included, laid out scene by scene: each scene's summary and characters, then what is said in it.
+A sentence is under the scene its first spoken word starts in, as the library decides; the cut is checked against the scenes the library lists for the document, and a document whose cut does not match them, or that has no summaries, is given as its summaries followed by its whole transcript.
+Every piece is a contiguous stretch of the document's stored text, so the quote check reads the same text either way.
 A claim is an observation of what is said in the footage, quoting it: a claim about a line is written only from the scene it belongs to, as given, a claim whose reading depends on context the document does not give is left out, and a speaker is named only where the document makes it clear.
 Interpreting what a line means is the script's, judged by the editorial critic, not research's.
 
-Its quotes pass the same quote check as a page's, on the document's text as stored (one routine serves both, `proposalFrom` in `research.ts`), and must also resolve to whole words of their document (`resolveChunkQuote`), so every kept quote names exact transcript words and times.
+Its quotes pass the same quote check as a page's, on the document's text as stored (one routine serves both, `proposalFrom` in `research.ts`), and must also be whole words of their document: the words the library resolves the quote to (`resolveChunkQuote`) must say exactly the quote, ignoring only punctuation and spacing at either end.
+A quote that starts or ends inside a word ("ever told him" of "never told him") is left out, since it could say the opposite of the line; every kept quote names exact transcript words and times.
+The researcher is told the bounds it is held to: whole words, 20 to 300 characters, and a line shorter than that quoted with the sentence beside it in its scene.
 A quote of a scene summary is never in the stored text, so it is left out.
 Each cited document becomes a `document` source titled by the document, with no URL, rated `primary` (the transcript is the original record of what the footage says), whose `blob` is the SHA-256 of its text; that text is its side file, so the claim basis and the verifier read it unchanged.
 
@@ -147,7 +151,7 @@ The step's fingerprint is what the person controls (the instruction and the brie
 Research present is never redone, as for the web: a collection whose documents or summaries changed afterwards is reported (`source_collection_changed`), the research is kept, and a new production researches again.
 A rerun would buy research again for an edit to the collection's record, such as its credits, which the collection's own version covers, and could only add claims beside the old ones, since no operation removes a source or claim.
 
-The run waits for the person, with a reason and no model call, search or page read, when the pass has no library, the library does not know the collection, the collection has no transcript yet, or its documents with their summaries are more than the 120,000 characters one research call reads (`MAX_SOURCE_RESEARCH_CHARS`, twice what web research reads); reading a collection in parts is deferred on #398.
+The run waits for the person, with a reason and no model call, search or page read, when the pass has no library, the library does not know the collection, some of its media are not transcribed yet (research over part of a collection would be kept for good), none is, or the researcher's input (its documents laid out with their summaries, and the instruction) is more than the 120,000 characters one research call reads (`MAX_SOURCE_RESEARCH_CHARS`, twice what web research reads); reading a collection in parts is deferred on #398.
 
 Before the proposal is recorded, the text of every cited page or document is written under `data/video/<productionId>/sources/<sha256>.txt`, the SHA-256 the source names as its `blob`.
 Only the production-service writes these files, once and atomically; a file whose text no longer matches its name is never read as evidence.
