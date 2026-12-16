@@ -11,10 +11,16 @@
  * times. Text search compares words as the narration check does
  * (`comparableWords`). Chunks follow scenes and overlap where a scene must be
  * cut, so research reads dialogue in its context (#398).
+ *
+ * `resolveQuote` over a whole media gives the first place the media says the
+ * quote; evidence quoted from a research document resolves with
+ * `resolveChunkQuote`, which gives the place in that document, so a line said
+ * twice is anchored where the document that cites it holds it.
  */
 import { createHash } from "node:crypto";
 
 import { locateQuote } from "@/lib/video/autopilot/verification";
+import { assertSnapshot, check } from "@/lib/video/library/snapshot-validation";
 import { comparableWords } from "@/lib/video/narration/alignment";
 import { canonicalJson } from "@/lib/video/production/changes/realization";
 import type { SpokenAnchor, TranscriptWord } from "@/types/production";
@@ -40,17 +46,8 @@ export const MAX_SEARCH_LIMIT = 500;
 export const CHUNK_OVERLAP_SENTENCES = 3;
 export const DEFAULT_CONTEXT_SENTENCES = 3;
 export const MAX_CONTEXT_SENTENCES = 20;
-/** A correction's text: words separated by single spaces. */
-const CORRECTION_TEXT = /^\S+(?: \S+)*$/u;
-const COLLECTION_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-/** A snapshot that breaks the contract's guarantees; the message names the collection or media, never a path. */
-export class SourceLibraryError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "SourceLibraryError";
-  }
-}
+export { SourceLibraryError } from "@/lib/video/library/snapshot-validation";
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
@@ -131,53 +128,6 @@ interface Indexed {
   tokens: Array<{ token: string; word: number }>;
 }
 
-function check(condition: boolean, message: string): asserts condition {
-  if (!condition) throw new SourceLibraryError(message);
-}
-
-function assertAnalysis(a: MediaAnalysis): void {
-  const at = `the analysis of media ${a.mediaId}`;
-  check(Number.isInteger(a.durationUs) && a.durationUs > 0, `${at} has no positive duration`);
-  check(a.transcript.mediaId === a.mediaId, `${at} holds another media's transcript`);
-  const ids = new Map<string, number>();
-  let previous = 0;
-  a.transcript.words.forEach((w, i) => {
-    check(!ids.has(w.id), `${at} repeats word id ${w.id}`);
-    check(Number.isInteger(w.startUs) && Number.isInteger(w.endUs) && w.startUs >= previous && w.endUs >= w.startUs && w.endUs <= a.durationUs, `${at} has word ${w.id} out of time order`);
-    check(w.text.length > 0 && !/\s/u.test(w.text), `${at} has word ${w.id} that is empty or holds white space`);
-    ids.set(w.id, i);
-    previous = w.startUs;
-  });
-  const sentenced = new Set<number>();
-  for (const u of a.transcript.utterances) {
-    const positions = u.wordIds.map((id) => ids.get(id));
-    check(positions.length > 0 && positions.every((p, k) => p !== undefined && (k === 0 || p === positions[k - 1]! + 1)), `${at} has sentence ${u.id} whose words are not consecutive`);
-    for (const p of positions) {
-      check(!sentenced.has(p!), `${at} has word ${a.transcript.words[p!].id} in more than one sentence`);
-      sentenced.add(p!);
-    }
-  }
-  const corrected = new Set<string>();
-  for (const c of a.transcript.corrections) {
-    check(ids.has(c.wordId), `${at} corrects unknown word ${c.wordId}`);
-    check(!corrected.has(c.wordId), `${at} corrects word ${c.wordId} twice`);
-    check(CORRECTION_TEXT.test(c.text), `${at} corrects word ${c.wordId} to text that is empty or not single-spaced`);
-    corrected.add(c.wordId);
-  }
-  let end = 0;
-  for (const s of a.shots) {
-    check(s.startUs === end && s.endUs > s.startUs, `${at} has shots that do not tile the media at ${s.id}`);
-    end = s.endUs;
-  }
-  check(a.shots.length === 0 || end === a.durationUs, `${at} has shots that stop before the media ends`);
-  const shots = new Map(a.shots.map((s) => [s.id, s]));
-  for (const scene of a.scenes) {
-    const own = scene.shotIds.map((id) => shots.get(id));
-    check(own.length > 0 && own.every(Boolean), `${at} has scene ${scene.id} naming an unknown shot`);
-    check(own[0]!.startUs === scene.startUs && own[own.length - 1]!.endUs === scene.endUs, `${at} has scene ${scene.id} whose times are not its shots'`);
-  }
-}
-
 const sceneAt = (analysis: MediaAnalysis, us: number): SceneSummary | null => analysis.scenes.find((s) => s.startUs <= us && us < s.endUs) ?? null;
 
 function index(collection: SourceCollection, analysis: MediaAnalysis): Indexed {
@@ -239,15 +189,15 @@ const bounded = (value: number | undefined, fallback: number, max: number) =>
 
 /** The library over one snapshot. Throws `SourceLibraryError` when the snapshot breaks the contract. */
 export function createSourceLibrary(snapshot: LibrarySnapshot): SourceLibrary {
+  assertSnapshot(snapshot);
   const collections = [...snapshot.collections].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const byId = new Map<string, SourceCollection>();
   const owner = new Map<string, SourceCollection>();
   for (const c of collections) {
-    check(COLLECTION_ID.test(c.id) && c.id.length <= 64, `collection id ${JSON.stringify(c.id).slice(0, 80)} is not a valid id`);
     check(!byId.has(c.id), `collection ${c.id} is listed twice`);
-    check(c.rights.credits.length > 0, `collection ${c.id} has no credits`);
     byId.set(c.id, c);
     for (const m of c.mediaIds) {
+      check(owner.get(m) !== c, `collection ${c.id} lists media ${m} twice`);
       check(!owner.has(m), `media ${m} is in more than one collection`);
       owner.set(m, c);
     }
@@ -257,7 +207,6 @@ export function createSourceLibrary(snapshot: LibrarySnapshot): SourceLibrary {
     const collection = owner.get(analysis.mediaId);
     check(collection !== undefined, `media ${analysis.mediaId} has an analysis but is in no collection`);
     check(!indexed.has(analysis.mediaId), `media ${analysis.mediaId} has two analyses`);
-    assertAnalysis(analysis);
     indexed.set(analysis.mediaId, index(collection, analysis));
   }
   /** Media in collection order, then each collection's own order. */
@@ -424,6 +373,7 @@ export function createSourceLibrary(snapshot: LibrarySnapshot): SourceLibrary {
       }
       return hits;
     },
+    // Over the whole media, so a line said twice resolves to the first place it is said; a quote read from a research document resolves with `resolveChunkQuote`.
     resolveQuote(mediaId, quote) {
       const ix = indexed.get(mediaId);
       if (!ix) return null;
@@ -436,8 +386,9 @@ export function createSourceLibrary(snapshot: LibrarySnapshot): SourceLibrary {
       return c ? [...chunksOf(c)] : [];
     },
     resolveChunkQuote(chunkId, quote) {
-      const mediaId = chunkId.slice(0, chunkId.indexOf(":"));
-      const c = owner.get(mediaId);
+      // A media id is a SHA-256 in hex, so it holds no ":" and the first one ends it, whatever the word id after it holds.
+      const colon = chunkId.indexOf(":");
+      const c = colon < 0 ? undefined : owner.get(chunkId.slice(0, colon));
       if (c) chunksOf(c);
       const found = chunkById.get(chunkId);
       if (!found) return null;

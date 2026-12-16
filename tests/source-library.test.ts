@@ -239,6 +239,32 @@ describe("transcript chunks as research documents", () => {
     expect(lib.resolveChunkQuote(cut[0].id, shared)).toEqual(lib.resolveChunkQuote(cut[1].id, shared));
     expect(lib.resolveChunkQuote(cut[0].id, shared)).not.toBeNull();
   });
+
+  it("anchors a line said twice at its first place over the whole media, and at the later place from the later document", () => {
+    const snapshot = longSnapshot([{ sentences: 600 }], { scenes: false });
+    const { words, utterances } = snapshot.analyses[0].transcript;
+    const per = utterances[0].wordIds.length;
+    // Sentences 0 and 500 say the same words; every other sentence differs from them in its second word.
+    for (const n of [0, 500]) words[n * per + 1].text = "marker";
+    const quote = "Twenty-one marker without a word";
+    expect(quote.length).toBeGreaterThanOrEqual(MIN_QUOTE_CHARS);
+    const lib = createSourceLibrary(snapshot);
+    const chunks = lib.researchDocuments(FIXTURE_COLLECTIONS.shorts);
+    const holding = (n: number) => chunks.filter((c) => c.words.some((w) => w.wordId.startsWith(`g0x${n}-`)));
+    const earlier = holding(0)[0];
+    const later = holding(500)[0];
+    expect(chunks.length).toBeGreaterThan(3);
+    expect(holding(0)).not.toContain(later);
+    expect(holding(500)).not.toContain(earlier);
+
+    const whole = lib.resolveQuote(clip, quote)!;
+    expect(whole.anchor.fromWordId).toMatch(/^g0x0-/);
+    expect(lib.resolveChunkQuote(earlier.id, quote)).toEqual(whole);
+    const inLater = lib.resolveChunkQuote(later.id, quote)!;
+    expect(inLater.anchor.fromWordId).toMatch(/^g0x500-/);
+    expect(inLater.text).toBe(whole.text);
+    expect(inLater.range.inUs).toBeGreaterThan(whole.range.outUs);
+  });
 });
 
 describe("the transcript around a moment", () => {
@@ -418,6 +444,7 @@ describe("a snapshot that breaks the contract", () => {
     expect(broken((s) => (s.analyses[0].scenes[0].endUs += 1))).toThrow(/whose times are not its shots/);
     expect(broken((s) => (s.analyses[0].transcript.mediaId = FIXTURE_MEDIA.internal))).toThrow(/another media's transcript/);
     expect(broken((s) => s.collections[1].mediaIds.push(clip))).toThrow(/more than one collection/);
+    expect(broken((s) => s.collections[0].mediaIds.push(clip))).toThrow(/lists media \w+ twice/);
     expect(broken((s) => (s.collections[0].mediaIds = []))).toThrow(/in no collection/);
     expect(broken((s) => (s.collections[0].id = "Not An Id"))).toThrow(/not a valid id/);
     expect(broken((s) => (s.collections[1].id = s.collections[0].id))).toThrow(/listed twice|more than one collection/);
@@ -431,6 +458,137 @@ describe("a snapshot that breaks the contract", () => {
     expect(broken((s) => s.analyses[0].transcript.corrections.push({ wordId: "w0001", text: "Two words" }))).not.toThrow();
     expect(broken(() => undefined)).not.toThrow();
     expect(broken((s) => (s.analyses[0].transcript.words[0].id = "w0002"))).toThrow(SourceLibraryError);
+  });
+
+  /** Sets a field to a value its type does not allow, as a damaged file would hold it. */
+  const set = (target: unknown, key: string, value: unknown) => {
+    (target as Record<string, unknown>)[key] = value;
+  };
+
+  it("refuses scenes that are off their shots, naming the scene", () => {
+    expect(broken((s) => (s.analyses[0].scenes[0].shotIds = ["shot001", "shot003"]))).toThrow(/scene001 whose shots are not consecutive/);
+    expect(broken((s) => (s.analyses[0].scenes[1].shotIds = ["shot002", "shot005", "shot003"]))).toThrow(/scene002 whose shots are not consecutive/);
+    expect(broken((s) => (s.analyses[0].scenes[0].shotIds = ["shot002", "shot001"]))).toThrow(/scene001 whose shots are not consecutive/);
+    expect(broken((s) => (s.analyses[0].scenes[0].shotIds = []))).toThrow(/scene001 with no shots/);
+    expect(broken((s) => (s.analyses[0].scenes[0].shotIds = ["shot001", "shot099"]))).toThrow(/scene001 naming an unknown shot/);
+    expect(broken((s) => s.analyses[0].scenes.reverse())).toThrow(/scene00\d out of time order or overlapping/);
+    expect(
+      broken((s) => {
+        const [, second] = s.analyses[0].scenes;
+        Object.assign(second, { startUs: 4_000_000, endUs: 16_000_000, shotIds: ["shot002", "shot003", "shot004"] });
+      })
+    ).toThrow(/scene002 out of time order or overlapping/);
+    expect(broken((s) => (s.analyses[0].scenes[1].id = "scene001"))).toThrow(/repeats scene id scene001/);
+    expect(broken((s) => (s.analyses[0].scenes[0].summary = ""))).toThrow(/scene001 without a summary/);
+    expect(broken((s) => set(s.analyses[0].scenes[0], "summary", 42))).toThrow(/scene001 without a summary/);
+    expect(broken((s) => set(s.analyses[0].scenes[0], "characters", "Mara"))).toThrow(/scene001 whose characters are not a list of names/);
+    expect(broken((s) => (s.analyses[0].scenes[0].characters = ["Mara", ""]))).toThrow(/scene001 whose characters are not a list of names/);
+    expect(broken((s) => set(s.analyses[0].scenes[0], "shotIds", "shot001"))).toThrow(/scene001 without a list of shot ids/);
+    expect(broken((s) => (s.analyses[0].scenes[0].startUs += 0.5))).toThrow(/scene001 whose times are not whole microseconds/);
+    expect(broken((s) => (s.analyses[0].scenes[0].characters = []))).not.toThrow();
+  });
+
+  it("refuses a collection whose title or rights are not what the contract names, naming the collection", () => {
+    const id = FIXTURE_COLLECTIONS.shorts;
+    const rights = (s: LibrarySnapshot) => s.collections.find((c) => c.id === id)!.rights;
+    expect(broken((s) => (s.collections[0].title = ""))).toThrow(/has no title/);
+    expect(broken((s) => set(s.collections[0], "title", 7))).toThrow(/has no title/);
+    expect(broken((s) => set(s.collections[0], "rights", undefined))).toThrow(/has no rights/);
+    expect(broken((s) => set(rights(s), "basis", "borrowed"))).toThrow(new RegExp(`collection ${id} has a rights basis that is not open-licence or third-party-exception`));
+    expect(broken((s) => set(rights(s), "use", "sometimes"))).toThrow(new RegExp(`collection ${id} has a use that is not publishable or internal-only`));
+    expect(broken((s) => set(rights(s), "licence", ""))).toThrow(/has a licence that is neither a name nor null/);
+    expect(broken((s) => set(rights(s), "licence", undefined))).toThrow(/has a licence that is neither a name nor null/);
+    expect(broken((s) => set(rights(s), "credits", "Made by someone"))).toThrow(/has no credits/);
+    expect(broken((s) => set(rights(s), "credits", ["Made by someone", ""]))).toThrow(/has a credit that is empty or not text/);
+    expect(broken((s) => set(rights(s), "credits", [3]))).toThrow(/has a credit that is empty or not text/);
+    expect(broken((s) => set(rights(s), "note", 3))).toThrow(/has a note that is neither text nor null/);
+    expect(broken((s) => set(rights(s), "note", undefined))).toThrow(/has a note that is neither text nor null/);
+    expect(broken((s) => set(rights(s), "decidedBy", "automatic"))).toThrow(/rights decision that was not the person's/);
+    expect(broken((s) => set(rights(s), "decidedAt", 20261215))).toThrow(/no time for its rights decision/);
+    expect(broken((s) => set(s.collections[0], "createdAt", undefined))).toThrow(/has no creation time/);
+    expect(broken((s) => set(s.collections[0], "mediaIds", clip))).toThrow(/has no list of media/);
+    expect(broken((s) => set(s.collections[0], "mediaIds", [42]))).toThrow(/lists a media id that is not a SHA-256/);
+    expect(broken((s) => (rights(s).licence = null))).not.toThrow();
+    expect(broken((s) => (rights(s).note = ""))).not.toThrow();
+  });
+
+  it("refuses words, shots, identifiers and analysers that are not what the contract names, naming the media", () => {
+    expect(broken((s) => set(s.analyses[0].transcript.words[2], "kind", "sound"))).toThrow(/word w0003 that is not a word, filler or breath/);
+    expect(broken((s) => set(s.analyses[0].transcript.words[2], "kind", undefined))).toThrow(/word w0003 that is not a word, filler or breath/);
+    expect(broken((s) => (s.analyses[0].transcript.words[2].startUs += 0.5))).toThrow(/word w0003 whose times are not whole microseconds/);
+    expect(broken((s) => (s.analyses[0].shots = []))).toThrow(new RegExp(`the analysis of media ${clip} has no shots`));
+    expect(broken((s) => (s.analyses[0].shots[1].endUs += 0.5))).toThrow(/shot shot002 whose times are not whole microseconds/);
+    expect(broken((s) => (s.analyses[0].shots[5].endUs += 1_000_000))).toThrow(/shots that run past the media's end/);
+    expect(broken((s) => (s.analyses[0].shots[1].id = "shot001"))).toThrow(/repeats shot id shot001/);
+    expect(broken((s) => (s.analyses[0].scenes = [s.analyses[0].scenes[0]]))).not.toThrow();
+    expect(broken((s) => (s.analyses[0].analysers.scenes = null))).toThrow(/has scenes but no scene analyser/);
+    expect(broken((s) => set(s.analyses[0], "transcriptOrigin", "guess"))).toThrow(/transcript origin that is neither subtitles nor speech-recognition/);
+    expect(broken((s) => set(s.analyses[0], "transcriptOrigin", undefined))).toThrow(/transcript origin that is neither subtitles nor speech-recognition/);
+    expect(broken((s) => set(s.analyses[0].analysers, "transcript", { id: "", version: "1" }))).toThrow(/no identity for its transcript or shot analyser/);
+    expect(broken((s) => set(s.analyses[0].analysers, "shots", { id: "creatorbrio.shots" }))).toThrow(/no identity for its transcript or shot analyser/);
+    expect(broken((s) => set(s.analyses[0].analysers, "shots", undefined))).toThrow(/no identity for its transcript or shot analyser/);
+    expect(broken((s) => set(s.analyses[0].analysers, "scenes", { id: "creatorbrio.scene-summaries", version: "" }))).toThrow(/scene analyser that is neither an identity nor null/);
+    expect(broken((s) => set(s.analyses[0].analysers, "scenes", undefined))).toThrow(/scene analyser that is neither an identity nor null/);
+
+    const tooLong = "x".repeat(129);
+    expect(broken((s) => (s.analyses[0].transcript.words[3].id = ""))).toThrow(/word #3 whose id is not text of 1 to 128 characters/);
+    expect(broken((s) => (s.analyses[0].transcript.words[3].id = tooLong))).toThrow(/word #3 whose id is not text of 1 to 128 characters/);
+    expect(broken((s) => set(s.analyses[0].transcript.words[3], "id", 3))).toThrow(/word #3 whose id is not text/);
+    expect(broken((s) => (s.analyses[0].transcript.utterances[1].id = ""))).toThrow(/sentence #1 whose id is not text of 1 to 128 characters/);
+    expect(broken((s) => (s.analyses[0].transcript.utterances[1].id = tooLong))).toThrow(/sentence #1 whose id is not text of 1 to 128 characters/);
+    expect(broken((s) => (s.analyses[0].shots[2].id = ""))).toThrow(/shot #2 whose id is not text of 1 to 128 characters/);
+    expect(broken((s) => (s.analyses[0].shots[2].id = tooLong))).toThrow(/shot #2 whose id is not text of 1 to 128 characters/);
+    expect(broken((s) => (s.analyses[0].scenes[2].id = ""))).toThrow(/scene #2 whose id is not text of 1 to 128 characters/);
+    expect(broken((s) => (s.analyses[0].scenes[2].id = tooLong))).toThrow(/scene #2 whose id is not text of 1 to 128 characters/);
+    // The longest id is allowed: the word is renamed where its sentence names it too.
+    expect(
+      broken((s) => {
+        const { words, utterances } = s.analyses[0].transcript;
+        const longest = "x".repeat(128);
+        utterances[0].wordIds = utterances[0].wordIds.map((id) => (id === words[3].id ? longest : id));
+        words[3].id = longest;
+      })
+    ).not.toThrow();
+  });
+
+  it("refuses a media id that is not the registry's SHA-256, whether an analysis or a collection holds it", () => {
+    for (const bad of ["a:b", "A".repeat(64), "a".repeat(63), `${clip}0`, ""]) {
+      expect(broken((s) => (s.collections[0].mediaIds = [bad]))).toThrow(/lists a media id that is not a SHA-256 in lowercase hex/);
+      expect(broken((s) => (s.analyses[0].mediaId = bad))).toThrow(/analysis #0 has media id .* which is not a SHA-256 in lowercase hex/);
+    }
+    expect(broken((s) => set(s.analyses[0], "mediaId", undefined))).toThrow(/analysis #0 has media id \(a value of type undefined\)/);
+  });
+
+  it("refuses a snapshot of the wrong shape with a SourceLibraryError, never a TypeError", () => {
+    const refused = (change: (s: LibrarySnapshot) => void, message: RegExp) => {
+      const read = broken(change);
+      expect(read).toThrow(SourceLibraryError);
+      expect(read).toThrow(message);
+    };
+    refused((s) => set(s, "collections", undefined), /not an object holding a list of collections and a list of analyses/);
+    refused((s) => set(s, "analyses", {}), /not an object holding a list of collections and a list of analyses/);
+    refused((s) => set(s.collections, "0", null), /collection #0 is not an object/);
+    refused((s) => set(s.collections, "1", "text"), /collection #1 is not an object/);
+    refused((s) => set(s.collections[0], "id", undefined), /collection id \(a value of type undefined\) is not a valid id/);
+    refused((s) => set(s.analyses, "0", null), /analysis #0 is not an object/);
+    refused((s) => set(s.analyses[0], "transcript", null), /has no transcript/);
+    refused((s) => set(s.analyses[0].transcript, "mediaId", undefined), /has no transcript/);
+    refused((s) => set(s.analyses[0].transcript, "words", undefined), /transcript without its words, sentences or corrections/);
+    refused((s) => set(s.analyses[0].transcript, "utterances", "none"), /transcript without its words, sentences or corrections/);
+    refused((s) => set(s.analyses[0].transcript, "corrections", undefined), /transcript without its words, sentences or corrections/);
+    refused((s) => set(s.analyses[0].transcript.words, "3", null), /word #3 that is not an object/);
+    refused((s) => set(s.analyses[0].transcript.words[3], "text", undefined), /word w0004 that is empty or holds white space/);
+    refused((s) => set(s.analyses[0].transcript.utterances, "0", 5), /sentence #0 that is not an object/);
+    refused((s) => set(s.analyses[0].transcript.utterances[0], "wordIds", undefined), /sentence s001 without a list of word ids/);
+    refused((s) => set(s.analyses[0].transcript.utterances[0], "wordIds", [1, 2]), /sentence s001 without a list of word ids/);
+    refused((s) => set(s.analyses[0].transcript.corrections, "0", {}), /correction #0 without a word id and text/);
+    refused((s) => set(s.analyses[0], "shots", {}), /has no list of shots/);
+    refused((s) => set(s.analyses[0].shots, "0", null), /shot #0 that is not an object/);
+    refused((s) => set(s.analyses[0], "scenes", undefined), /has no list of scenes/);
+    refused((s) => set(s.analyses[0].scenes, "0", []), /scene #0 that is not an object/);
+    refused((s) => set(s.analyses[0], "analysers", undefined), /no identity for its transcript or shot analyser/);
+    refused((s) => set(s.analyses[0], "durationUs", "long"), /has no positive duration/);
+    refused((s) => set(s.collections[0], "rights", null), /has no rights/);
   });
 });
 
