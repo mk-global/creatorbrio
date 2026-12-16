@@ -177,8 +177,14 @@ data/video-media/collections/<id>.json    { id, title, rights, createdAt }
   - The id is lowercase letters, digits and single hyphens, at most 64 characters.
   - The title is 1 to 200 characters, and the licence is null or 1 to 200 characters; an open licence must name its licence.
   - The credits are 1 to 50 lines of 1 to 500 characters, and the note is null or at most 2,000 characters and may hold newlines.
-  - No text may be blank or hold a control character (a note's newline excepted), a zero-width or other invisible format character, a lone surrogate, a bidirectional mark, override or isolate, or a line or paragraph separator.
-    The zero-width non-joiner and joiner and the soft hyphen are allowed, as they are in pronunciations, because Persian, the Indic scripts and emoji sequences need them.
+  - No text may be blank.
+    The title, the licence, each credit and the note refuse exactly these characters, which hide or reorder what a person reads or change where a line ends: the control characters U+0000 to U+001F and U+007F to U+009F (a note may still hold a line feed, U+000A, and no other), U+061C (the Arabic letter mark), U+180E (the Mongolian vowel separator), U+200B (the zero-width space), U+200E and U+200F (the left-to-right and right-to-left marks), U+2028 and U+2029 (the line and paragraph separators), U+202A to U+202E (the bidirectional embeddings and overrides), U+2060 to U+2064 (the word joiner and the invisible operators), U+2066 to U+206F (the bidirectional isolates and the deprecated format characters), U+FEFF (the byte order mark), U+FFF9 to U+FFFB (the interlinear annotation characters) and unpaired surrogates.
+    This is the set a pronunciation's word is held to (`PRONUNCIATION_REFUSED` in `src/lib/video/production/shape-narration.ts`), and `tests/collection-store.test.ts` holds the two to the same answer for every character of the Basic Multilingual Plane and for the tag and musical format characters.
+    Every other character is allowed, whether or not it is invisible.
+  - The zero-width non-joiner (U+200C), the zero-width joiner (U+200D) and the soft hyphen (U+00AD) are allowed because Persian, the Indic scripts and emoji sequences are spelled with them.
+    The tag characters (U+E0001 and U+E0020 to U+E007F) are allowed because the subdivision flag emoji, such as the flags of England, Scotland and Wales, are a black flag followed by tag characters.
+    A tag character is invisible, so a stray one in a credit would be published unseen: whether the published credits refuse one is decided with the export package under [#430](https://github.com/mk-global/creatorbrio/issues/430).
+    The other format characters the list does not name are allowed too, for example U+0600 to U+0605 (the Arabic number marks) and U+1D173 to U+1D17A (the musical format characters).
   - A file in the folder that is not a valid collection is ignored, as the registry ignores a malformed record.
 
 A person reads and creates collections and puts media in them over the Production API's authority, as for media; agents are refused, and a caller with no credential is refused with 401.
@@ -188,7 +194,7 @@ A person reads and creates collections and puts media in them over the Productio
 | `GET /api/video/library/collections` | `{ collections }`: each with its id, title, rights, creation time and media ids, oldest first. |
 | `POST /api/video/library/collections` | `{ id, title, rights: { basis, licence?, credits, use, note? } }` creates one (201, `{ collection }`). `invalid_id`, `invalid_title`, `invalid_rights`, `invalid_basis`, `invalid_licence`, `invalid_credits`, `invalid_use` and `invalid_note` are 400; a missing, unknown or server-owned field is 400 as for every Production API request; an id that exists is `collection_exists` (409). |
 | `GET /api/video/library/collections/:id` | `{ collection }` with its media ids; an id that could never exist is `invalid_id` (400), and one that does not exist is `collection_not_found` (404). |
-| `POST /api/video/library/collections/:id/media` | `{ mediaId }` puts an imported media in the collection (200, `{ status, mediaId, collection: { id, at } }`, with `status` `added`, or `existing` when it was in this collection already). `invalid_media_id` is 400; `collection_not_found` and `media_not_found` are 404; a media another collection holds is `media_in_other_collection` (409, naming that collection's `collectionId`), and one an assignment not yet completed reserved for another collection is `media_reserved` (409, naming it); a media a generator made is `not_importable_media` (422). |
+| `POST /api/video/library/collections/:id/media` | `{ mediaId }` puts an imported media in the collection (200, `{ status, mediaId, collection: { id, at } }`, with `status` `added`, or `existing` when it was in this collection already). `invalid_id` (a malformed collection id in the path) and `invalid_media_id` are 400; `collection_not_found` and `media_not_found` are 404; a media another collection holds is `media_in_other_collection` (409, naming that collection's `collectionId`), and one an assignment not yet completed reserved for another collection is `media_reserved` (409, naming it); a media a generator made is `not_importable_media` (422). |
 
 No response holds a path.
 The log events are `[video library] collection_created` and `media_collected`, with the collection's id and the media's id, and never a title, credit or note.
@@ -203,6 +209,6 @@ The log events are `[video library] collection_created` and `media_collected`, w
 
 - Whisper.cpp transcription for videos without text subtitles, and scene summaries (B2: #418, #419).
 - The collections' credits and internal-only marking in the export package ([#430](https://github.com/mk-global/creatorbrio/issues/430)), and importing the qualification films and then the source approved under F4 ([#431](https://github.com/mk-global/creatorbrio/issues/431)).
-- Taking a media out of a collection or moving it to another: a media stays in the collection it was put in, so a collection created with the wrong rights is corrected by a new collection for media not yet put in it.
+- Taking a media out of a collection or moving it to another ([#433](https://github.com/mk-global/creatorbrio/issues/433)): a media stays in the collection it was put in, so a collection created with the wrong rights is corrected by a new collection for media not yet put in it.
 - The composition helpers' implementations (B3).
 - Full-series indexing, an external volume and thumbnails (deferred on #398).

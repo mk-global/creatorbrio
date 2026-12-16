@@ -166,7 +166,11 @@ export interface ImportResult {
 
 export type CollectFailureCode = "media_not_found" | "not_importable_media" | "media_in_other_collection" | "media_reserved";
 
-/** A media that cannot be put in a collection, with the stable reason; `collectionId` names the collection that already holds it. */
+/**
+ * A media that cannot be put in a collection, with the stable reason;
+ * `collectionId` names the collection that holds the media, or, under
+ * `media_reserved`, the one an assignment that has not completed reserved it for.
+ */
 export class CollectFailure extends Error {
   constructor(
     readonly code: CollectFailureCode,
@@ -375,10 +379,12 @@ export class MediaRegistry {
    * The record is the one authority for membership. Before rewriting it, an
    * assignment claims the media for its collection by creating
    * `collection-claim.json` exclusively, which exactly one assignment of a
-   * media can do whatever the process: a second collection is refused as
-   * `media_in_other_collection`, and the same collection finds the claim
-   * and writes the same record, so repeating a request, or an assignment a
-   * crash interrupted after its claim, completes it. Generated media is
+   * media can do whatever the process. A second collection is refused, naming
+   * the first: as `media_in_other_collection` once the record names it, and as
+   * `media_reserved` while only the claim does (an assignment in progress, or
+   * one a crash interrupted after its claim). The same collection finds the
+   * claim and writes the same record, so repeating a request, or an assignment
+   * a crash interrupted after its claim, completes it. Generated media is
    * refused: its rights are the generator's declaration, not a person's.
    */
   async assignToCollection(mediaId: string, collection: CollectionAssignment): Promise<AssignResult> {
@@ -410,7 +416,11 @@ export class MediaRegistry {
       const held = await readClaim(claimFile);
       if (!held) throw new Error("the media's collection claim is unreadable");
       if (held.collection !== collection.id) {
-        // The record, the authority, names no collection yet: an assignment to `held.collection` is in progress or was interrupted after its claim.
+        // The claim's collection may have finished its rewrite since the first read, so the record, the authority, is read again before the code is chosen:
+        // once it names a collection the media is held, and `settled` refuses with `media_in_other_collection`.
+        // Only while it still names none is that collection's assignment in progress or interrupted after its claim.
+        const reread = settled(await readRecord(file));
+        if (reread.collection) return { record: reread, assigned: false };
         throw new CollectFailure("media_reserved", "this media is reserved for another collection by an assignment that has not completed; repeating that assignment completes it", held.collection);
       }
       claim.at = held.at;

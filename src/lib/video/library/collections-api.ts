@@ -18,6 +18,7 @@ import { CollectionFailure, CollectionStore, type CollectionFailureCode } from "
 import { CollectFailure, type CollectFailureCode } from "@/lib/video/media/registry";
 import { authorize, run } from "@/lib/video/production/api/handlers";
 import { errorResponse, HttpFailure, okResponse, readJsonObject, selectFields } from "@/lib/video/production/api/http";
+import { isCollectionId } from "./collection-id";
 
 const MEDIA_ID = /^[0-9a-f]{64}$/;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -51,7 +52,7 @@ function refusal(error: unknown): Response | null {
 
 function collectionId(raw: string): string {
   // The same rule as creation, so an id that could never exist is a bad request, not a missing collection.
-  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(raw) || raw.length > 64) {
+  if (!isCollectionId(raw)) {
     throw new HttpFailure(errorResponse(400, { code: "invalid_id", message: "a collection id is lowercase letters, digits and single hyphens, at most 64 characters" }));
   }
   return raw;

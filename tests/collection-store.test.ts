@@ -15,6 +15,7 @@ import { readStoredLibrarySnapshot } from "@/lib/video/library/snapshot";
 import { createSourceLibrary } from "@/lib/video/library/source-library";
 import { CollectionFailure, CollectionStore, MAX_CREDITS } from "@/lib/video/media/collections";
 import { CollectFailure, MediaRegistry } from "@/lib/video/media/registry";
+import { isSafePronunciationText } from "@/lib/video/production/shape-narration";
 import { registerMedia } from "./helpers/media-fixtures";
 import { fixtureSnapshot } from "./helpers/source-library-fixture";
 
@@ -283,6 +284,96 @@ describe("the collection store", () => {
     expect((await failure(collections.addMedia("beta", id(3)), CollectFailure)).code).toBe("media_not_found");
     expect((await failure(collections.addMedia("nowhere", id(1)), CollectionFailure)).code).toBe("collection_not_found");
     expect((await collections.addMedia("alpha", id(1))).assigned).toBe(false);
+  });
+});
+
+/**
+ * The characters a collection's text refuses, written out as the documentation states them
+ * (`docs/architecture/video-source-library.md#collections`), independently of the pattern in the store.
+ */
+const REFUSED_RANGES: [number, number][] = [
+  [0x0000, 0x001f],
+  [0x007f, 0x009f],
+  [0x061c, 0x061c],
+  [0x180e, 0x180e],
+  [0x200b, 0x200b],
+  [0x200e, 0x200f],
+  [0x2028, 0x2029],
+  [0x202a, 0x202e],
+  [0x2060, 0x2064],
+  [0x2066, 0x206f],
+  [0xfeff, 0xfeff],
+  [0xfff9, 0xfffb],
+  [0xd800, 0xdfff],
+];
+const isRefusedByDocs = (code: number) => REFUSED_RANGES.some(([from, to]) => code >= from && code <= to);
+/** Every code point the rule could differ on: the Basic Multilingual Plane (unpaired surrogates included), the tag characters and the musical format characters. */
+const CODE_POINTS = [
+  ...Array.from({ length: 0x10000 }, (_, i) => i),
+  ...Array.from({ length: 0x80 }, (_, i) => 0xe0000 + i),
+  ...Array.from({ length: 8 }, (_, i) => 0x1d173 + i),
+];
+const among = (code: number) => `a${char(code)}b`;
+
+/** Whether the store refuses a title, reaching no disk: a title it accepts goes on to the rights, which are left empty and refused. */
+async function titleRefused(collections: CollectionStore, title: string): Promise<boolean> {
+  try {
+    await collections.create({ id: "probe", title, rights: {} });
+  } catch (error) {
+    if (error instanceof CollectionFailure && error.code === "invalid_title") return true;
+    if (error instanceof CollectionFailure && error.code === "invalid_basis") return false;
+    throw error;
+  }
+  throw new Error("a collection with empty rights was created");
+}
+
+describe("the characters a collection's text refuses", () => {
+  it("are the ones a pronunciation refuses, for every character they could differ on", async () => {
+    const collections = store();
+    const differing: string[] = [];
+    for (const code of CODE_POINTS) {
+      const [here, there] = [await titleRefused(collections, among(code)), !isSafePronunciationText(among(code), 10)];
+      if (here !== there) differing.push(`U+${code.toString(16).toUpperCase().padStart(4, "0")}`);
+    }
+    expect(differing).toEqual([]);
+  }, 30_000);
+
+  it("are exactly the ones the documentation lists, and no other character is refused", async () => {
+    const collections = store();
+    const wrong: string[] = [];
+    for (const code of CODE_POINTS) {
+      if ((await titleRefused(collections, among(code))) !== isRefusedByDocs(code)) wrong.push(`U+${code.toString(16).toUpperCase().padStart(4, "0")}`);
+    }
+    expect(wrong).toEqual([]);
+  }, 30_000);
+
+  it("are refused in every text a person states, a note's line feed excepted", async () => {
+    const wrong: string[] = [];
+    for (const code of CODE_POINTS.filter(isRefusedByDocs)) {
+      const probes: [string, Record<string, unknown>][] = [
+        ["invalid_licence", { licence: among(code) }],
+        ["invalid_credits", { credits: [among(code)] }],
+        ...(code === 0x0a ? [] : ([["invalid_note", { note: among(code) }]] as [string, Record<string, unknown>][])),
+      ];
+      for (const [expected, over] of probes) {
+        const got = await store()
+          .create({ ...NEW, rights: { ...RIGHTS, ...over } })
+          .then(() => "created", (e: unknown) => (e as CollectionFailure).code);
+        if (got !== expected) wrong.push(`U+${code.toString(16).toUpperCase().padStart(4, "0")} ${expected}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  }, 30_000);
+
+  it("leave the joiners, the soft hyphen, the tag characters and subdivision flags as their author wrote them", async () => {
+    // England's flag: a black flag, then the tag characters for "gbeng" and the cancel tag.
+    const england = `${char(0x1f3f4)}${[0xe0067, 0xe0062, 0xe0065, 0xe006e, 0xe0067, 0xe007f].map(char).join("")}`;
+    // U+200C and U+200D (the joiners), U+00AD (the soft hyphen), tag characters, U+0600 and U+0605, U+1D173 and U+1D17A, U+FE0F (a variation selector) and U+2065 (unassigned, in no range).
+    const allowed = [0x200c, 0x200d, 0xad, 0xe0001, 0xe0020, 0xe007f, 0x0600, 0x0605, 0x1d173, 0x1d17a, 0xfe0f, 0x2065];
+    const credits = [england, ...allowed.map(among)];
+    const created = await store().create({ ...NEW, title: among(0xe0001), rights: { ...RIGHTS, licence: among(0x200c), credits, note: `${england}\n${among(0x200d)}` } });
+    expect(created.title).toBe(among(0xe0001));
+    expect((await store().get("alpha"))?.rights).toMatchObject({ licence: among(0x200c), credits, note: `${england}\n${among(0x200d)}` });
   });
 });
 

@@ -65,6 +65,10 @@ export const MAX_NOTE_CHARS = 2000;
  * zero-width non-joiner and joiner and the soft hyphen stay allowed, because
  * Persian and the Indic scripts spell words with them and emoji sequences are
  * joined by them, and a credit is kept as its author wrote it.
+ *
+ * This is a copy of that file's `PRONUNCIATION_REFUSED`, which is not exported
+ * and lives in a module this one does not edit. `tests/collection-store.test.ts`
+ * holds the two to the same answer for every character they could differ on.
  */
 const REFUSED = /[\p{Cc}\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ufff9-\ufffb\p{Cs}]/u;
 

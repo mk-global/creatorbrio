@@ -5,6 +5,7 @@
  * them, so none of this needs FFmpeg.
  */
 import { createHash } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -245,9 +246,11 @@ describe("putting a media in a collection", () => {
       const lost = results.filter((r) => r.status === "rejected");
       expect(won, `round ${round}`).toHaveLength(1);
       expect(lost).toHaveLength(1);
-      // The loser sees the winner's record, or its claim before the record is rewritten.
-      expect(["media_in_other_collection", "media_reserved"]).toContain(((lost[0] as PromiseRejectedResult).reason as CollectFailure).code);
+      // The loser sees the winner's record, or its claim before the record is rewritten, and either way names the winner's collection.
+      const refused = (lost[0] as PromiseRejectedResult).reason as CollectFailure;
+      expect(["media_in_other_collection", "media_reserved"]).toContain(refused.code);
       const winner = (won[0] as PromiseFulfilledResult<{ record: MediaRecord }>).value.record;
+      expect(refused.collectionId, `round ${round}`).toBe(winner.collection?.id);
       expect((await registry().get(media))?.collection).toEqual(winner.collection);
     }
   });
@@ -276,6 +279,33 @@ describe("putting a media in a collection", () => {
     expect(assigned).toBe(true);
     // The claim's time is the assignment's, so a repeat after the crash and the first attempt agree.
     expect(record.collection).toEqual({ id: "alpha", at: OTHER_AT });
+  });
+
+  describe("when the collection that holds the claim lands between the first read and the claim", () => {
+    // The clock is read once, after the first read of the record and before the claim is made: the moment another assignment can land in.
+    const landing = (mediaId: string, rewritten: boolean) =>
+      registry(() => {
+        writeFileSync(path.join(objectDir(mediaId), "collection-claim.json"), JSON.stringify({ collection: "alpha", at: AT }));
+        if (rewritten) {
+          const record = v2(mediaId, { provenance: { origin: { kind: "local-file" }, rights: rights("open-licence") }, collection: { id: "alpha", at: AT } });
+          writeFileSync(recordFile(mediaId), JSON.stringify(record));
+        }
+        return OTHER_AT;
+      });
+
+    it("refuses as held by the collection once its record names it, not as reserved", async () => {
+      await write(id(1), v2(id(1)));
+      const refused = await failure(landing(id(1), true).assignToCollection(id(1), BETA), CollectFailure);
+      expect([refused.code, refused.collectionId]).toEqual(["media_in_other_collection", "alpha"]);
+      expect((await registry().get(id(1)))?.collection).toEqual({ id: "alpha", at: AT });
+    });
+
+    it("refuses as reserved while only its claim is there", async () => {
+      await write(id(1), v2(id(1)));
+      const refused = await failure(landing(id(1), false).assignToCollection(id(1), BETA), CollectFailure);
+      expect([refused.code, refused.collectionId]).toEqual(["media_reserved", "alpha"]);
+      expect((await registry().get(id(1)))?.collection).toBeUndefined();
+    });
   });
 
   it("fails closed when a claim cannot be read", async () => {
