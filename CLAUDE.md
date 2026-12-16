@@ -76,6 +76,7 @@ design agent is told to call is derived per request by `resolveAppOrigin()` in
   A person starts a narrated run from `{ instruction, format, brandId?, budgetUsd?, durationSeconds?, narrationCharacters? }` (#345, #348), which creates the production with the instruction as its brief objective, then reads, stops, resumes (or continues after a history command) and re-budgets it (`{ capUsd?, narrationCharacters? }`), or sends a narration take the engine charged for and did not deliver once more on the person's "Try once more and resume" (`{ sceneId }`, #366); agents are refused.
   Change sets, history commands and run decisions notify the run.
   See `docs/architecture/video-autopilot.md`
+- `GET /api/video/library/media/[id]` and `POST .../retry`: a media's source library analyses (#422): each analyser version's state, failure and counts, never its content; a person retries a failed one with `{ analyser }`; agents are refused. See `docs/architecture/video-source-library.md`
 - `/api/video/productions/[id]/renders`, `renders/[renderId]` and its `cancel`, `retry` and `files/[name]` routes: render jobs (#144). A person requests a render of the current revision (refused with 422 `render_refused` and the compiler's issues when it cannot be exported), follows, cancels or retries it, and downloads `video.mp4`, `captions.srt`, `captions.vtt` and `manifest.json` once it succeeded and passed verification; agents are refused
 
 ## Conventions

@@ -166,6 +166,11 @@ export class MediaJobs {
     return [...this.kinds.keys()];
   }
 
+  /** The keys of the kinds other than the preview that apply to a media, in the runner's order. */
+  analysesFor(record: MediaRecord): string[] {
+    return [...this.kinds.values()].filter((kind) => kind.key !== PREVIEW && kind.applies(record)).map((kind) => kind.key);
+  }
+
   /** A media's job of one kind (the preview's by default), or null when it has none. */
   async read(mediaId: string): Promise<MediaJob | null>;
   async read(mediaId: string, kind: string): Promise<MediaJob<unknown> | null>;
