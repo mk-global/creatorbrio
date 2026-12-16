@@ -101,6 +101,27 @@ export interface ScenePart {
   end: number;
 }
 
+/** One media's words, sentences and the scene each sentence belongs to, built once for all of its documents. */
+export interface SceneIndex {
+  words: ReadonlyMap<string, MediaAnalysis["transcript"]["words"][number]>;
+  sentenceOf: ReadonlyMap<string, number>;
+  sentenceScene: ReadonlyArray<SceneSummary | null>;
+  sceneAt: (us: number) => SceneSummary | null;
+}
+
+export function sceneIndex(analysis: MediaAnalysis): SceneIndex {
+  const words = new Map(analysis.transcript.words.map((w) => [w.id, w]));
+  const sceneAt = (us: number) => analysis.scenes.find((s) => s.startUs <= us && us < s.endUs) ?? null;
+  const sentenceOf = new Map<string, number>();
+  const sentenceScene: Array<SceneSummary | null> = [];
+  analysis.transcript.utterances.forEach((u, k) => {
+    for (const id of u.wordIds) sentenceOf.set(id, k);
+    const first = u.wordIds.map((id) => words.get(id)).find((w) => w !== undefined && w.kind !== "breath");
+    sentenceScene.push(first ? sceneAt(first.startUs) : null);
+  });
+  return { words, sentenceOf, sentenceScene, sceneAt };
+}
+
 /**
  * Cuts a chunk's text where its sentences change scene. A sentence belongs to
  * the scene its first spoken word starts in, as the library decides it; the
@@ -108,23 +129,14 @@ export interface ScenePart {
  * (the library's rule changed) the chunk is given uncut rather than with a
  * line under the wrong scene.
  */
-export function sceneParts(chunk: TranscriptChunk, analysis: MediaAnalysis): ScenePart[] | null {
+export function sceneParts(chunk: TranscriptChunk, analysis: MediaAnalysis, index: SceneIndex = sceneIndex(analysis)): ScenePart[] | null {
   if (analysis.scenes.length === 0 || chunk.words.length === 0) return null;
-  const words = new Map(analysis.transcript.words.map((w) => [w.id, w]));
-  const sentenceOf = new Map<string, number>();
-  const sentenceStart: number[] = [];
-  analysis.transcript.utterances.forEach((u, k) => {
-    for (const id of u.wordIds) sentenceOf.set(id, k);
-    const first = u.wordIds.map((id) => words.get(id)).find((w) => w !== undefined && w.kind !== "breath");
-    sentenceStart.push(first ? first.startUs : Number.NaN);
-  });
-  const sceneAt = (us: number) => analysis.scenes.find((s) => s.startUs <= us && us < s.endUs) ?? null;
   const parts: ScenePart[] = [];
   for (const w of chunk.words) {
-    const word = words.get(w.wordId);
+    const word = index.words.get(w.wordId);
     if (!word) return null;
-    const k = sentenceOf.get(w.wordId);
-    const scene = sceneAt(k === undefined ? word.startUs : sentenceStart[k]);
+    const k = index.sentenceOf.get(w.wordId);
+    const scene = k === undefined ? index.sceneAt(word.startUs) : index.sentenceScene[k];
     const last = parts[parts.length - 1];
     if (last && last.scene === scene) last.end = w.end;
     else parts.push({ scene, start: w.start, end: w.end });
@@ -147,16 +159,22 @@ export function readCollection(doc: Production, library: SourceLibrary, collecti
   // Research is never redone, so a collection is researched only once every media in it is: research over part of it would be kept for good.
   const waiting = collection.mediaIds.filter((m) => library.analysis(m) === null).length;
   if (waiting > 0 && waiting < collection.mediaIds.length) {
-    return { ok: false, reason: `${waiting} of the ${collection.mediaIds.length} media in the source collection "${collection.title}" are not transcribed yet, and research over part of a collection would be kept for good; Resume once every media is transcribed` };
+    return { ok: false, reason: `${waiting} of the ${collection.mediaIds.length} media in the source collection "${collection.title}" ${waiting === 1 ? "is" : "are"} not transcribed yet, and research over part of a collection would be kept for good; Resume once every media is transcribed` };
   }
   const read = library.researchDocuments(collectionId);
-  if (read.length === 0) return { ok: false, reason: `the source collection "${collection.title}" has no transcript to research yet; Resume once its media are transcribed` };
-  const analyses = new Map<string, MediaAnalysis | null>();
+  if (read.length === 0) {
+    if (waiting === 0) return { ok: false, reason: `the media in the source collection "${collection.title}" are transcribed and say nothing, so there is nothing to research; start a new production from a collection with speech` };
+    return { ok: false, reason: `the source collection "${collection.title}" has no transcript to research yet; Resume once its media are transcribed` };
+  }
+  const indexes = new Map<string, { analysis: MediaAnalysis; index: SceneIndex } | null>();
   const chunks = read.map((chunk, i): LabelledChunk => {
-    if (!analyses.has(chunk.mediaId)) analyses.set(chunk.mediaId, library.analysis(chunk.mediaId));
-    const analysis = analyses.get(chunk.mediaId) ?? null;
-    const scenes = new Map((analysis?.scenes ?? []).map((s) => [s.id, s]));
-    return { label: `D${i + 1}`, chunk, scenes: chunk.sceneIds.flatMap((id) => scenes.get(id) ?? []), parts: analysis ? sceneParts(chunk, analysis) : null };
+    if (!indexes.has(chunk.mediaId)) {
+      const analysis = library.analysis(chunk.mediaId);
+      indexes.set(chunk.mediaId, analysis ? { analysis, index: sceneIndex(analysis) } : null);
+    }
+    const media = indexes.get(chunk.mediaId) ?? null;
+    const scenes = new Map((media?.analysis.scenes ?? []).map((s) => [s.id, s]));
+    return { label: `D${i + 1}`, chunk, scenes: chunk.sceneIds.flatMap((id) => scenes.get(id) ?? []), parts: media ? sceneParts(chunk, media.analysis, media.index) : null };
   });
   const documents = documentsPart(chunks);
   const input = `${briefPart(doc)}\n\n${documents}`;
@@ -249,12 +267,20 @@ export function parseSourceResearch(output: unknown, chunks: readonly LabelledCh
   return proposalFrom((output as { claims: unknown[] }).claims, "document", readable, "research found no observation the transcripts show");
 }
 
-/** The ends of a passage that are not part of its words: punctuation and spacing. */
-const edges = (text: string) => normalizeForQuote(text).replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+/**
+ * A passage without what may open or close it and is not part of its words:
+ * opening quotes and brackets at the start; closing quotes, brackets and
+ * sentence punctuation at the end. A sign, a percent mark or a combining mark
+ * is never trimmed, so "40" never stands for "-40" nor "100" for "100%".
+ */
+const edges = (text: string) =>
+  normalizeForQuote(text)
+    .replace(/^[\s"'(\[{\p{Ps}\p{Pi}¡¿]+/u, "")
+    .replace(/[\s"')\]}.,;:!?\p{Pe}\p{Pf}]+$/u, "");
 
 /**
  * Whether a quote is whole words of its chunk: the words the library resolves
- * it to say exactly the quote, ignoring only punctuation at either end. A
+ * it to say exactly the quote, ignoring only what may open or close a passage. A
  * quote that starts or ends inside a word ("ever" of "never") resolves to the
  * whole word and so is refused, since it could say the opposite of the line.
  */
