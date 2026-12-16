@@ -6,10 +6,12 @@
  * render (`tool_failed`). Each source's sound stays at its file time when its
  * audio stream starts after the file does or has a gap: the mix used to count
  * samples from the stream's first one, so such sound played early and out of
- * sync with the picture. Skipped where FFmpeg is missing (CI installs it, #142).
+ * sync with the picture. A plan with more sounds than one run mixes is mixed
+ * in batches (#410) and must sound the same, sample for sample, as the sum
+ * of its sounds. Skipped where FFmpeg is missing (CI installs it, #142).
  */
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -18,7 +20,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { fileUrl, toolPath } from "@/lib/video/media/tools";
 import { masterAudio } from "@/lib/video/render/audio-master";
 import { gainAt } from "@/lib/video/render/audio-envelope";
-import { mixRun } from "@/lib/video/render/ffmpeg-audio";
+import { MIX_BATCH_SOUNDS, mixRun } from "@/lib/video/render/ffmpeg-audio";
 import { runArgs, totalSamples } from "@/lib/video/render/ffmpeg-graph";
 import type { AudioSource, GainPoint, RenderPlan } from "@/lib/video/render/plan";
 import { INSTAGRAM_PROFILE } from "@/lib/video/render/profile";
@@ -187,5 +189,62 @@ describe.skipIf(FFMPEG_MISSING)(`the sound mix with real FFmpeg${FFMPEG_MISSING 
       expect(20 * Math.log10(level(mix, from, 2) / level(source, from, 1))).toBeCloseTo(expectedDb(from), 1);
     }
     expect(expectedDb(1.5 * RATE)).toBeCloseTo(-12.04, 1);
+  });
+
+  it("mixes more sounds than one run takes in batches, sample for sample the sum of the shaped sounds, and leaves no scratch", { timeout: 120_000 }, async () => {
+    const count = MIX_BATCH_SOUNDS + 5;
+    // Overlapping half-second sounds every 0.1 s from different points of the tone, each with its own fade, in plan order unlike start order.
+    const audio: AudioSource[] = Array.from({ length: count }, (_, i) => {
+      const startFrame = ((i * 7) % count) * 3;
+      const startUs = (startFrame * 1e6) / 30;
+      return {
+        clipId: `s${i}`, trackId: "t", role: "sfx", mediaId: "tone", startFrame, durationFrames: 15, sourceInUs: (i % 4) * 250_000,
+        envelope: [{ atUs: startUs, gain: 0 }, { atUs: startUs + 100_000 + i * 1_000, gain: 0.05 + i * 0.01 }, { atUs: startUs + 500_000, gain: 0.02 }],
+      };
+    });
+    const durationFrames = 90;
+    const plan: RenderPlan = {
+      version: 1, productionId: "prod-batched", revision: 1, profile: "instagram", canvas: { width: 1080, height: 1920, fps: 30 }, durationFrames,
+      video: [], audio, graphics: [], captions: [],
+      inputs: [{ mediaId: "tone", kind: "audio", rotation: 0, dynamicRange: "sdr", hasAudio: true, durationUs: 2_000_000 }],
+      loudness: { targetLufs: -14 },
+    };
+    const work = await mkdtemp(path.join(dir, "batched-"));
+    const at = (name: string) => path.join(work, name);
+    const passes: Array<[number, number]> = [];
+    await masterAudio({
+      plan,
+      profile: INSTAGRAM_PROFILE,
+      files: new Map([["tone", { path: tone, channels: 1 }]]),
+      at,
+      graphFor: async (_name, run) => ["-filter_complex", run.graph],
+      signal: new AbortController().signal,
+      onPass: (done, total) => passes.push([done, total]),
+    });
+
+    const mix = floatSamples(await readFile(at("mix.wav")));
+    const total = totalSamples(plan);
+    expect(mix.length).toBe(2 * total);
+    const source = floatSamples(await readFile(tone));
+    let worst = 0;
+    let loudest = 0;
+    for (let s = 0; s < total; s++) {
+      let expected = 0;
+      for (const sound of audio) {
+        const offset = s - (sound.startFrame * RATE) / 30;
+        if (offset < 0 || offset >= (sound.durationFrames * RATE) / 30) continue;
+        expected += source[offset + (sound.sourceInUs * RATE) / 1e6] * Math.fround(gainAt(sound.envelope, (s * 1e6) / RATE));
+      }
+      loudest = Math.max(loudest, Math.abs(expected));
+      worst = Math.max(worst, Math.abs(mix[2 * s] - expected), Math.abs(mix[2 * s + 1] - expected));
+    }
+    expect(loudest).toBeGreaterThan(0.1);
+    // Float rounding of a few multiplies and additions only: a sound misplaced by one sample would miss by far more.
+    expect(worst).toBeLessThan(1e-5);
+
+    // Two batches and the run summing them, then the loudness passes; nothing but the mix and loudness files is left.
+    expect(passes.slice(0, 3)).toEqual([[1, 5], [2, 5], [3, 5]]);
+    expect(passes.at(-1)).toEqual([5, 5]);
+    expect((await readdir(work)).filter((name) => name.startsWith("gain-") || name.startsWith("mix-"))).toEqual([]);
   });
 });

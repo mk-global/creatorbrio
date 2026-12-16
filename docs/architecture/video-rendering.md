@@ -158,15 +158,23 @@ A track made of several clips, or with gaps, is put back on the frame grid after
 The final pass must deliver exactly the plan's frame count.
 
 **Mix.** Each sound follows its stream's timestamps, as its picture does: a stream that starts after its file does is preceded by silence, measured from the seek point, and a gap of 10 ms or more inside it becomes silence (an overlap that large is dropped).
-It is then trimmed, delayed and padded in samples, and its gain envelope is written as a gain signal, one 32-bit float gain per sample of the render equal to the envelope at that sample, which FFmpeg multiplies into the sound.
+It is then trimmed and padded to its clip in samples, multiplied by its gain envelope, and delayed into place.
+The envelope is written as a gain signal: one 32-bit float gain per sample of the clip, equal to the envelope at that sample's time in the render, which FFmpeg multiplies into the sound.
 An envelope's complexity therefore never changes the graph or the cost per sample; an earlier design that wrote the envelope as one FFmpeg expression failed to parse at a few hundred points, which a fade over a ducked music bed reaches.
+
+A plan with up to 16 sounds is mixed in one FFmpeg run.
+With more, the sounds are mixed in batches of 16 in order of their start, each batch over its own span only, and the batches are summed the same way, in further levels when there are many (#410).
+Each gain signal is written just before the run that reads it, and the gain signals and batch mixes a run has read are deleted once it finishes.
+The mix's scratch and open inputs are therefore bounded by the sound heard at a time, not by clips times the video's length.
+The earlier single run gave every sound a gain signal and padding of the render's whole length: a 12-minute production with 141 shaped sounds needed 18 GB of gain signals and one FFmpeg process with 282 inputs (#404).
+Summing in levels changes only the order of float additions, and a batched mix is tested sample for sample against the exact sum of its sounds.
 
 **Loudness.** The mix is normalised with two-pass `loudnorm` to `Timeline.audio.masterLufs`, aiming its true peak 0.5 dB under the profile's limit, then encoded with the profile's AAC settings and measured again.
 If the encoded result is more than 0.2 LU from the target, or its true peak is less than 0.1 dB under the profile's limit, a static gain and an oversampled limiter correct it, in at most four passes.
 Verification then checks the profile's limit itself.
 A mix below the profile's silence floor is left as it is (`skipped-silence`), and a plan without sound gets a silent track (`no-audio`).
 
-**Deadlines.** The video pass may take the larger of 300 s and 30 s per output second, the mix the larger of 120 s and 10 s per second, and each loudness run the larger of 60 s and 5 s per second.
+**Deadlines.** The video pass may take the larger of 300 s and 30 s per output second, each mix run the larger of 120 s and 10 s per second it covers, and each loudness run the larger of 60 s and 5 s per second.
 Cancelling kills every browser and FFmpeg process of the render.
 
 ## Verification and the manifest
@@ -226,6 +234,7 @@ failed, cancelled ──retry──▶ queued
   A render that another live process is running, or waiting to retry, cannot be cancelled from this one (409 `not_cancellable`).
   A render whose owner is neither this process nor confirmed alive, for example one recorded under another host name, can be cancelled by a person, which also removes that owner's lock, and then retried.
 - Progress is `{ stage, done, total }` for the stages `overlay`, `video`, `audio` and `mux`, written whenever the stage changes and otherwise at most once a second.
+  The audio stage counts its FFmpeg runs: each mix run, then the loudness measurement and normalisation.
   While the file is verified, the last mux progress is still shown.
 
 | Failure class | Codes | What happens |
