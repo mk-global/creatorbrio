@@ -3,7 +3,12 @@
  * to the plan's loudness under the profile's true-peak ceiling, as one 48 kHz
  * stereo float WAV of exactly the render's length.
  *
- *   1. Mix (`mixRun`). A plan without sound gets silence: `no-audio`.
+ *   1. Mix (`mixRuns`): one FFmpeg run, or batches of sounds summed in
+ *      later runs when the plan has many. Each gain signal is written just
+ *      before the run that reads it and every scratch file a run has read is
+ *      removed after it, so the mix's scratch is bounded by one level of
+ *      batches. Progress is reported after every run. A plan without sound
+ *      gets silence: `no-audio`.
  *   2. Measure the mix with loudnorm. Below the profile's silence floor it is
  *      left as it is: `skipped-silence`.
  *   3. loudnorm's second pass with the measurements, aiming at the target and
@@ -20,11 +25,11 @@
  *      peak to a mix limited at -1.5 dBTP. A result still outside after the
  *      last pass is returned as it is; the verifier then fails the render.
  */
-import { writeFile } from "node:fs/promises";
+import { rm, writeFile } from "node:fs/promises";
 
 import type { LoudnessResult } from "./execute-types";
-import { encodedCheckArgs, envelopeSamples, floatWav, loudnessTargets, measureArgs, mixRun, normaliseArgs, parseLoudnorm, trimArgs, type AudioSourceFile } from "./ffmpeg-audio";
-import { GraphError, runArgs, totalSamples, type FfmpegRun } from "./ffmpeg-graph";
+import { encodedCheckArgs, envelopeSamples, floatWav, loudnessTargets, measureArgs, mixRuns, normaliseArgs, parseLoudnorm, trimArgs, type AudioSourceFile } from "./ffmpeg-audio";
+import { AUDIO_SAMPLE_RATE, GraphError, runArgs, totalSamples, type FfmpegRun } from "./ffmpeg-graph";
 import type { RenderPlan } from "./plan";
 import type { ExportProfile } from "./profile";
 import { runTool } from "@/lib/video/media/tools";
@@ -52,14 +57,21 @@ export async function masterAudio(options: MasterOptions): Promise<{ file: strin
   const { plan, profile, at, signal } = options;
   const seconds = plan.durationFrames / plan.canvas.fps;
   const total = totalSamples(plan);
-  const passes = plan.audio.length === 0 ? 1 : 3;
   const mix = at("mix.wav");
-  const mixing = mixRun(plan, options.files, mix, (index) => at(`gain-${index}.wav`));
-  for (const { sourceIndex, file } of mixing.envelopes) {
-    await writeFile(file, floatWav(envelopeSamples(plan.audio[sourceIndex].envelope, total)));
+  const runs = mixRuns(plan, options.files, mix, at);
+  const mixPasses = runs.length;
+  const passes = plan.audio.length === 0 ? mixPasses : mixPasses + 2;
+  for (const [index, run] of runs.entries()) {
+    signal.throwIfAborted();
+    for (const { sourceIndex, file, fromSample, samples } of run.envelopes) {
+      await writeFile(file, floatWav(envelopeSamples(plan.audio[sourceIndex].envelope, samples, fromSample)));
+    }
+    const name = index === runs.length - 1 ? "mix" : `mix-${index + 1}`;
+    // Each run may take what one mix of its own length may: the larger of 120 s and 10 s per second it covers.
+    await runTool("ffmpeg", runArgs(run, await options.graphFor(name, run)), { timeoutMs: Math.max(120_000, (run.samples / AUDIO_SAMPLE_RATE) * 10_000), signal });
+    await Promise.all(run.consumes.map((file) => rm(file, { force: true })));
+    options.onPass?.(index + 1, passes);
   }
-  await runTool("ffmpeg", runArgs(mixing, await options.graphFor("mix", mixing)), { timeoutMs: Math.max(120_000, seconds * 10_000), signal });
-  options.onPass?.(1, passes);
   if (plan.audio.length === 0) return { file: mix, loudness: { measured: null, normalisation: "no-audio" } };
 
   const targets = loudnessTargets(plan, profile);
@@ -67,7 +79,7 @@ export async function masterAudio(options: MasterOptions): Promise<{ file: strin
   const measure = async (file: string) => parseLoudnorm((await runTool("ffmpeg", measureArgs(file, targets), { timeoutMs, signal, stderrTailBytes: 32_768 })).stderrTail);
 
   const first = await measure(mix);
-  options.onPass?.(2, passes);
+  options.onPass?.(mixPasses + 1, passes);
   const values = [first.inputI, first.inputTp, first.inputLra, first.inputThresh];
   const measured = values.every(Number.isFinite) ? { integratedLufs: first.inputI, truePeakDb: first.inputTp, lra: first.inputLra, thresholdLufs: first.inputThresh } : null;
   if (!(first.inputI >= profile.loudness.silenceLufs)) return { file: mix, loudness: { measured, normalisation: "skipped-silence" } };
@@ -102,6 +114,6 @@ export async function masterAudio(options: MasterOptions): Promise<{ file: strin
     file = at(`audio-conformed-${pass + 1}.wav`);
     await runTool("ffmpeg", trimArgs(normalised, gain, ceiling, total, file), { timeoutMs, signal });
   }
-  options.onPass?.(3, passes);
+  options.onPass?.(passes, passes);
   return { file, loudness: { measured, normalisation: type } };
 }

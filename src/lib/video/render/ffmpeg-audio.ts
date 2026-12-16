@@ -12,16 +12,25 @@
  * a gap of `TIMESTAMP_GAP_S` or more inside it becomes silence and an overlap
  * that large is dropped (smaller irregularities are ignored),
  * trimmed to its clip and padded with silence when the source is shorter,
- * delayed by exactly `startFrame * 48000 / fps` samples, padded to the
- * render's length, then shaped by its envelope. The envelope is written as a
- * gain signal (`envelopeSamples`, a mono float WAV with one gain per sample
- * of the render, exactly `gainAt` at each sample's time) and multiplied into
- * the sound with `amultiply`, so its cost per sample is constant however many
- * points it has: an expression of one term per segment fails to parse, and
- * would be far too slow to evaluate, at the thousands of points a fade over a
- * ducked bed can need. The sources are summed with `amix` without
- * normalisation. The mix always has exactly
- * `round(durationFrames * 48000 / fps)` samples; no sound gives silence.
+ * then shaped by its envelope over the clip, delayed by exactly
+ * `startFrame * 48000 / fps` samples and padded to the length of the run that
+ * mixes it. The envelope is written as a gain signal (`envelopeSamples`, a
+ * mono float WAV with one gain per sample of the clip, exactly `gainAt` at
+ * that sample's time in the render) and multiplied into the sound with
+ * `amultiply`, so its cost per sample is constant however many points it
+ * has: an expression of one term per segment fails to parse, and would be far
+ * too slow to evaluate, at the thousands of points a fade over a ducked bed
+ * can need. The sounds are summed with `amix` without normalisation.
+ *
+ * The mix is one FFmpeg run when the plan has at most `MIX_BATCH_SOUNDS`
+ * sounds. With more, sounds are mixed in batches of that many, in order of
+ * their start, each over its own span only, and the batches are summed the
+ * same way (in batches again if there are many), so no run opens more than
+ * twice that many inputs and the scratch a mix needs grows with the sound
+ * heard at a time rather than with clips times the render's length (B4,
+ * #410). Summing in two levels changes only the order of float additions.
+ * The mix always has exactly `round(durationFrames * 48000 / fps)` samples;
+ * no sound gives silence.
  */
 import type { AudioSource, GainPoint, RenderPlan } from "./plan";
 import type { ExportProfile } from "./profile";
@@ -55,19 +64,19 @@ export function shapesSound(envelope: readonly GainPoint[]): boolean {
 }
 
 /**
- * The envelope's gain at each of the render's `total` samples, at sample s's
- * time `s * 1e6 / 48000` microseconds, computed exactly as `gainAt` does
- * (0 outside the envelope), in one pass.
+ * The envelope's gain at `count` samples of the render from sample `from`,
+ * at sample s's time `(from + s) * 1e6 / 48000` microseconds, computed
+ * exactly as `gainAt` does (0 outside the envelope), in one pass.
  */
-export function envelopeSamples(envelope: readonly GainPoint[], total: number): Float32Array {
+export function envelopeSamples(envelope: readonly GainPoint[], count: number, from = 0): Float32Array {
   shapesSound(envelope);
-  const out = new Float32Array(total);
+  const out = new Float32Array(count);
   const n = envelope.length;
   const first = envelope[0].atUs;
   const last = envelope[n - 1].atUs;
   let seg = 0;
-  for (let s = 0; s < total; s++) {
-    const atUs = (s * 1_000_000) / AUDIO_SAMPLE_RATE;
+  for (let s = 0; s < count; s++) {
+    const atUs = ((from + s) * 1_000_000) / AUDIO_SAMPLE_RATE;
     if (atUs < first) continue;
     if (atUs > last) break;
     if (atUs === last) {
@@ -109,68 +118,143 @@ export interface AudioSourceFile {
   channels: number;
 }
 
-/** The mix run, and the gain signals that must be written before it runs. */
-export interface MixRun extends FfmpegRun {
-  /** For each sound its envelope shapes: the plan's audio index and the gain-signal WAV the run reads. */
-  envelopes: { sourceIndex: number; file: string }[];
+/** At most this many sounds are summed by one FFmpeg run of the mix; each reads its sound and, when shaped, its gain signal. */
+export const MIX_BATCH_SOUNDS = 16;
+
+/** A gain signal a mix run reads: the plan's audio index, the file, and the render samples it covers. */
+export interface MixEnvelope {
+  sourceIndex: number;
+  file: string;
+  /** The first render sample it covers: the clip's start. */
+  fromSample: number;
+  /** How many samples it holds: the clip's length. */
+  samples: number;
 }
 
-/**
- * Pass 1: the mix of every sound in the plan, as 48 kHz stereo float WAV.
- * `gainFile(index)` names where the gain signal of `plan.audio[index]` is to be
- * written; the caller writes `envelopeSamples` there for each of `envelopes`.
- */
-export function mixRun(plan: RenderPlan, files: ReadonlyMap<string, AudioSourceFile>, output: string, gainFile: (sourceIndex: number) => string): MixRun {
+/** One FFmpeg run of the mix, and the gain signals that must be written before it runs. */
+export interface MixRun extends FfmpegRun {
+  envelopes: MixEnvelope[];
+  /** The file it writes: render samples [fromSample, fromSample + samples). */
+  output: string;
+  fromSample: number;
+  samples: number;
+  /** The scratch files it reads that nothing needs once it has run: its gain signals and the batch mixes it sums. */
+  consumes: string[];
+}
+
+/** What one mix run sums: a sound of the plan, or a batch an earlier run mixed. */
+type Part =
+  | { kind: "sound"; sourceIndex: number; source: AudioSource; file: AudioSourceFile; fromSample: number; samples: number }
+  | { kind: "batch"; file: string; fromSample: number; samples: number };
+
+const STEREO = `aformat=sample_fmts=flt:sample_rates=${AUDIO_SAMPLE_RATE}:channel_layouts=stereo`;
+
+function partsOf(plan: RenderPlan, files: ReadonlyMap<string, AudioSourceFile>): Part[] {
   const fps = plan.canvas.fps;
-  const total = totalSamples(plan);
-  const inputs: string[] = [];
-  const gainInputs: string[] = [];
-  const envelopes: MixRun["envelopes"] = [];
-  const chains: string[] = [];
-  const n = plan.audio.length;
-  plan.audio.forEach((source: AudioSource, index) => {
+  return plan.audio.map((source, sourceIndex) => {
     const file = files.get(source.mediaId);
     if (!file) throw new GraphError("a sound's media is not available");
     if (!Number.isSafeInteger(source.sourceInUs) || source.sourceInUs < 0) throw new GraphError("a sound's source time is invalid");
+    return { kind: "sound", sourceIndex, source, file, fromSample: samplesFor(source.startFrame, fps), samples: samplesFor(source.durationFrames, fps) };
+  });
+}
+
+/** One run summing `parts` into `output`, covering render samples [from, from + length). */
+function sumRun(parts: readonly Part[], from: number, length: number, output: string, gainFile: (sourceIndex: number) => string): MixRun {
+  const inputs: string[] = [];
+  const gainInputs: string[] = [];
+  const envelopes: MixEnvelope[] = [];
+  const consumes: string[] = [];
+  const chains: string[] = [];
+  const n = parts.length;
+  parts.forEach((part, index) => {
+    const delay = part.fromSample - from;
+    if (delay < 0) throw new GraphError("a sound starts before the run that mixes it");
+    const placed = [...(delay > 0 ? [`adelay=delays=${delay}S:all=1`] : []), "asetpts=N/SR/TB", `atrim=end_sample=${length}`, `apad=whole_len=${length}`];
+    const trimmed = ["asetpts=N/SR/TB", `atrim=end_sample=${part.samples}`, `apad=whole_len=${part.samples}`];
+    if (part.kind === "batch") {
+      inputs.push("-i", fileUrl(part.file));
+      consumes.push(part.file);
+      chains.push([`[${index}:a:0]${STEREO}`, ...trimmed, ...placed].join(",") + `[a${index}]`);
+      return;
+    }
+    const { source, file } = part;
     if (source.sourceInUs > 0) inputs.push("-ss", seconds(source.sourceInUs));
     inputs.push("-i", fileUrl(file.path));
-    const length = samplesFor(source.durationFrames, fps);
-    const delay = samplesFor(source.startFrame, fps);
-    const shaped = shapesSound(source.envelope);
-    chains.push(
-      [
-        `[${index}:a:0]${file.channels === 1 ? "pan=stereo|c0=c0|c1=c0," : ""}aresample=${AUDIO_SAMPLE_RATE}:async=1:min_hard_comp=${TIMESTAMP_GAP_S}:first_pts=0`,
-        `aformat=sample_fmts=flt:sample_rates=${AUDIO_SAMPLE_RATE}:channel_layouts=stereo`,
-        "asetpts=N/SR/TB",
-        `atrim=end_sample=${length}`,
-        `apad=whole_len=${length}`,
-        ...(delay > 0 ? [`adelay=delays=${delay}S:all=1`] : []),
-        "asetpts=N/SR/TB",
-        `atrim=end_sample=${total}`,
-        `apad=whole_len=${total}${shaped ? `[p${index}]` : `[a${index}]`}`,
-      ].join(",")
-    );
-    if (!shaped) return;
+    const sound = [
+      `[${index}:a:0]${file.channels === 1 ? "pan=stereo|c0=c0|c1=c0," : ""}aresample=${AUDIO_SAMPLE_RATE}:async=1:min_hard_comp=${TIMESTAMP_GAP_S}:first_pts=0`,
+      STEREO,
+      ...trimmed,
+    ];
+    if (!shapesSound(source.envelope)) {
+      chains.push([...sound, ...placed].join(",") + `[a${index}]`);
+      return;
+    }
     const gainIndex = n + envelopes.length;
-    const gain = gainFile(index);
-    envelopes.push({ sourceIndex: index, file: gain });
+    const gain = gainFile(part.sourceIndex);
+    envelopes.push({ sourceIndex: part.sourceIndex, file: gain, fromSample: part.fromSample, samples: part.samples });
+    consumes.push(gain);
     gainInputs.push("-i", fileUrl(gain));
     chains.push(
-      `[${gainIndex}:a:0]aformat=sample_fmts=flt:sample_rates=${AUDIO_SAMPLE_RATE}:channel_layouts=mono,pan=stereo|c0=c0|c1=c0,` +
-        `aformat=sample_fmts=flt:sample_rates=${AUDIO_SAMPLE_RATE}:channel_layouts=stereo[g${index}]`,
-      `[p${index}][g${index}]amultiply,atrim=end_sample=${total},apad=whole_len=${total}[a${index}]`
+      sound.join(",") + `[p${index}]`,
+      `[${gainIndex}:a:0]aformat=sample_fmts=flt:sample_rates=${AUDIO_SAMPLE_RATE}:channel_layouts=mono,pan=stereo|c0=c0|c1=c0,${STEREO}[g${index}]`,
+      `[p${index}][g${index}]amultiply,${placed.join(",")}[a${index}]`
     );
   });
-  const finish = `atrim=end_sample=${total},apad=whole_len=${total},aformat=sample_fmts=flt:sample_rates=${AUDIO_SAMPLE_RATE}:channel_layouts=stereo[mix]`;
+  const finish = `atrim=end_sample=${length},apad=whole_len=${length},${STEREO}[mix]`;
   if (n === 0) chains.push(`anullsrc=r=${AUDIO_SAMPLE_RATE}:cl=stereo,${finish}`);
   else if (n === 1) chains.push(`[a0]${finish}`);
-  else chains.push(`${plan.audio.map((_, i) => `[a${i}]`).join("")}amix=inputs=${n}:normalize=0:duration=longest:dropout_transition=0,${finish}`);
+  else chains.push(`${parts.map((_, i) => `[a${i}]`).join("")}amix=inputs=${n}:normalize=0:duration=longest:dropout_transition=0,${finish}`);
   return {
     inputs: [...inputs, ...gainInputs],
     envelopes,
     graph: chains.join(";"),
     outputs: ["-map", "[mix]", "-c:a", "pcm_f32le", "-ar", String(AUDIO_SAMPLE_RATE), "-ac", "2", ...BITEXACT, "-f", "wav", fileUrl(output)],
+    output,
+    fromSample: from,
+    samples: length,
+    consumes,
   };
+}
+
+/**
+ * Pass 1 in one run: the mix of every sound in the plan, as 48 kHz stereo
+ * float WAV. `gainFile(index)` names where the gain signal of
+ * `plan.audio[index]` is to be written; the caller writes `envelopeSamples`
+ * there for each of `envelopes`.
+ */
+export function mixRun(plan: RenderPlan, files: ReadonlyMap<string, AudioSourceFile>, output: string, gainFile: (sourceIndex: number) => string): MixRun {
+  return sumRun(partsOf(plan, files), 0, totalSamples(plan), output, gainFile);
+}
+
+/**
+ * Pass 1 as the runs to make in order, the last writing `output`: one run
+ * when the plan has at most `batch` sounds, otherwise batches of `batch`
+ * sounds in order of their start, each over its own span, summed by later
+ * runs the same way. `scratch(name)` names a file in the render's scratch
+ * folder for gain signals and batch mixes.
+ */
+export function mixRuns(plan: RenderPlan, files: ReadonlyMap<string, AudioSourceFile>, output: string, scratch: (name: string) => string, batch = MIX_BATCH_SOUNDS): MixRun[] {
+  if (!Number.isSafeInteger(batch) || batch < 2) throw new GraphError("a mix batch must hold at least two sounds");
+  const gainFile = (sourceIndex: number) => scratch(`gain-${sourceIndex}.wav`);
+  const runs: MixRun[] = [];
+  let parts = partsOf(plan, files);
+  for (let level = 1; parts.length > batch; level++) {
+    // Stable: sounds starting together keep the plan's order.
+    const ordered = [...parts].sort((a, b) => a.fromSample - b.fromSample);
+    const next: Part[] = [];
+    for (let b = 0; b * batch < ordered.length; b++) {
+      const group = ordered.slice(b * batch, (b + 1) * batch);
+      const from = Math.min(...group.map((p) => p.fromSample));
+      const to = Math.max(...group.map((p) => p.fromSample + p.samples));
+      const run = sumRun(group, from, to - from, scratch(`mix-${level}-${b + 1}.wav`), gainFile);
+      runs.push(run);
+      next.push({ kind: "batch", file: run.output, fromSample: from, samples: to - from });
+    }
+    parts = next;
+  }
+  runs.push(sumRun(parts, 0, totalSamples(plan), output, gainFile));
+  return runs;
 }
 
 export interface LoudnessTargets {
