@@ -4,7 +4,9 @@
 **Issue:** [#272](https://github.com/mk-global/creatorbrio/issues/272), Step 1 of the autonomous video slice under Create Studio [#265](https://github.com/mk-global/creatorbrio/issues/265) and the product program [#258](https://github.com/mk-global/creatorbrio/issues/258).
 **Source:** the founder's research draft in [PR #273](https://github.com/mk-global/creatorbrio/pull/273), revised here against the code on `main`, the approved [Video Studio specification](spec/README.md) and the research refresh in [evidence E9](evidence/e9-autonomous-production-research.md).
 **Status:** the implementation architecture for the slice.
+**Amended:** 2026-12-14 by founder decisions FD-S to FD-X ([#398](https://github.com/mk-global/creatorbrio/issues/398)): the source-driven slice is delivered next, and footage editing and source footage are in scope for it (sections [2](#2-how-to-read-this-document), [4](#4-decisions), [10](#10-sourcing-and-rights), [12](#12-delivery) and [15](#15-exclusions)).
 Nothing described here is implemented yet; the [current-state section](#3-what-exists-today) says what is.
+Note of 2026-12-14: #278 and #274 have since shipped; the current state is in the architecture documents, starting with [automatic video production](../../architecture/video-autopilot.md).
 
 ## 1. Outcome
 
@@ -37,6 +39,9 @@ Founder decisions FD-N to FD-R govern this slice:
 - **FD-P:** pluggable narration.
 - **FD-Q:** six prompts.
 - **FD-R:** autonomy, quality and targeted revision requirements.
+
+Amended 2026-12-14 ([#398](https://github.com/mk-global/creatorbrio/issues/398)): founder decisions FD-S to FD-X also govern this slice, and deliver the source-driven slice before the representative prototype gate and the Apollo 13 dogfood.
+For the source-driven slice, FD-X replaces FD-Q's prompt budget.
 
 ## 3. What exists today
 
@@ -78,10 +83,10 @@ Nothing yet produces, voices, animates, sources, renders at 16:9 or orchestrates
 | D8 | Reuse and invalidation by a fingerprinted step ledger keyed on content, never on who made a change; selective regeneration and selective verification are separate | ENGINEERING DECISION under FD-R | An explicit hand-maintained dependency graph; a separate revision system | Section 7 |
 | D9 | Hard gates are deterministic checks on the real rendered file; model findings are structured, and the controller enforces the readiness policy on them | ENGINEERING DECISION under FD-R | Trusting a model's overall verdict; technical checks alone | E9 2 |
 | D10 | Factual verification runs in a fresh context that sees only the claim and its cited passages, and judges support, not just presence | ACCEPTED (FD-R) | Quote matching alone | E9 4 (no public pipeline grounds claims) |
-| D11 | A representative prototype gates long-form spend, against a measurable visual quality bar | ACCEPTED (FD-R) | Producing every chapter, then reviewing | Section 8.3 |
+| D11 | A representative prototype gates long-form spend, against a measurable visual quality bar | ACCEPTED (FD-R); amended 2026-12-14 by FD-S: the source-driven slice is delivered before this gate | Producing every chapter, then reviewing | Section 8.3 |
 | D12 | Keep the existing script-free overlay renderer and FFmpeg; extend capabilities | ENGINEERING DECISION | Remotion (company licence for automated pipelines); HyperFrames (GSAP terms) | E9 3; G1 |
 | D13 | Archival media from NASA and Wikimedia Commons with typed provenance, the licence and rights policy of spec 07 §4.2, review flags and blocks | ENGINEERING DECISION | Generated imagery for historical events | E9 6 |
-| D14 | No characters, choreography, image-to-video, footage editing, auto-publish or hosted runtime in this slice | ENGINEERING DECISION | | Section 12 |
+| D14 | No characters, choreography, image-to-video, footage editing, auto-publish or hosted runtime in this slice | ENGINEERING DECISION; amended 2026-12-14 by FD-S: footage editing and source footage, with the people who appear in it, are in scope for the source-driven slice (#398), and the rest stands | | Section 12 |
 
 ## 5. Architecture
 
@@ -405,6 +410,7 @@ It is enforced at two layers, and #278 tests both.
 - Caption checks: words match the narration, reading speed, size and contrast, safe zones.
 - Rights gate: no blocked asset, credits complete, review flags decided by a person or the asset removed.
   - [Spec 07 §4.2](spec/07-data-models-and-interfaces.md#42-rights-policy) applies unchanged.
+    Amended 2026-12-14 by FD-T ([#398](https://github.com/mk-global/creatorbrio/issues/398)): that section now includes the per-collection copyright-exception basis.
   - In a commercial or client production, an asset showing a real, identifiable person without a recorded rights or consent decision is blocked.
   - In a personal production, the same asset needs review.
 
@@ -475,6 +481,9 @@ The judged parts are the critic's rubric and, for the prototype, the founder's j
   - raw rights metadata;
   - for generated media, the generator, model, plan and input hash.
 - The licence policy is spec 07 section 4.2, unchanged, by usage intent: in a commercial production public domain, CC0 and CC BY are allowed, CC BY-SA needs review and non-commercial is blocked; no-derivatives is blocked in every production once the asset is cropped or composited, which camera motion does; a personal production allows non-commercial with a label and CC BY-SA with its share-alike notice.
+- Note of 2026-12-14 (FD-T, [#398](https://github.com/mk-global/creatorbrio/issues/398)): the per-collection copyright-exception basis amends [spec 07 §4.2](spec/07-data-models-and-interfaces.md#42-rights-policy).
+  Under it, actors appearing in their roles in source footage are allowed, and thumbnails may be made from its frames.
+  Under it the no-derivatives block above does not apply, so source footage may be cut, cropped, recoloured and composited.
 - **NASA:** imagery is public domain in the United States, but insignia, implied endorsement and identifiable people carry limits, and its API has no rights field.
   - Candidates showing insignia, or crediting a third party, get review flags.
   - Candidates showing a real, identifiable person follow [spec 07 §4.2](spec/07-data-models-and-interfaces.md#42-rights-policy) unchanged.
@@ -519,6 +528,7 @@ Prompt 1 is this architecture and prompt 6 is the dogfood and stabilization, so 
 That is roughly six per prompt, above the three-to-five calibration, so overrun is the main delivery risk.
 
 All five outcome tickets are admitted under FD-N, validated with the canonical ticket policy, and not started; Prompt 2 starts only on the founder's instruction.
+Note of 2026-12-14: #278 and #274 have since shipped; the current state is in the architecture documents, starting with [automatic video production](../../architecture/video-autopilot.md).
 
 | Prompt | Outcome ticket | Outcome | Reuses (partial delivery; these stay open for remaining scope) | Founder-side prerequisites |
 |---|---|---|---|---|
@@ -543,6 +553,10 @@ The ordered cut list is:
 3. Measured render reuse stays measurement only.
 
 Anything beyond that is a founder decision.
+
+**Amendment of 2026-12-14 (FD-S, FD-X).**
+The source-driven slice ([#398](https://github.com/mk-global/creatorbrio/issues/398)) is delivered next, by two parallel implementation sessions rather than founder prompts.
+The former Prompt 4 scope of #275 (archival and generated visuals), #276 and #277 follow it.
 
 ### 12.2 Reconciliation with existing work
 
@@ -614,5 +628,8 @@ The slice excludes:
 - new databases, queues, workflow engines or dashboards;
 - renderer replacement;
 - self-modifying instructions or rubrics.
+
+Amended 2026-12-14 (FD-S): footage editing and source footage, including the people who appear in it, are in scope for the source-driven slice (#398).
+Generated characters, choreography, image-to-video and every other exclusion above stand.
 
 Feedback from corrections is recorded per run; improving instructions or rubrics from it is a reviewed engineering change, never automatic.

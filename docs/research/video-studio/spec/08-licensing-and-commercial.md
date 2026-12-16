@@ -126,6 +126,7 @@ Whether the "may not pay for, resell, or intermediate" clause also applies to an
 | User libraries | On | The user records the licence when adding a folder; unknown means needs review |
 | Music and SFX packs | On for CC0 packs (e.g. `uisfx`); Mixkit excluded (terms forbid several uses) | Licence per file |
 | Earshot procedural SFX | On | Generated locally from code (MIT); no third-party rights |
+| Source collections used under a copyright exception (FD-T, #398) | Off until the person records the basis when importing the collection | One basis per collection, covering every clip; no per-person consent record and no no-derivatives block; no imitation of real voices, no generative alteration of real people, no copyrighted commercial music; credits in the export package and AI-disclosure labelling |
 | Fonts | Google Fonts (OFL) via the existing font system | User-uploaded fonts are the user's responsibility; recorded in the ledger |
 
 Defaults across connectors:
@@ -133,6 +134,7 @@ Defaults across connectors:
 - CC0, public domain, CC BY, Pexels and Pixabay are allowed.
 - CC BY-SA is allowed after acknowledgement.
 - NC, ND and unknown are excluded from commercial productions.
+- For material from a collection recorded under a copyright-exception basis, the recorded basis answers "unknown" and the ND exclusion does not apply; NC still excludes it from commercial productions (FD-T, [spec 07 section 4.2](07-data-models-and-interfaces.md#42-rights-policy)).
 
 Export writes credits automatically and is refused when a required credit is missing (RGT-03).
 
