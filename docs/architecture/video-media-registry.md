@@ -10,7 +10,8 @@ It is also the asset ledger the [production store](video-production-store.md) ad
 
 A media is an imported file's exact bytes, named by their SHA-256, which is the `mediaId` productions refer to.
 Its record holds what ffprobe found (kind, container, duration, streams, frame rate, rotation, colour tags and dynamic range), the original file name without its folder, the import time and its provenance.
-Records are version 2 since #282; a version 1 record, which could only describe a person's import, is read as one and never rewritten.
+Records are version 2 since #282; a version 1 record, which could only describe a person's import, is read as one and never rewritten, unless a person puts that media in a collection (below).
+A record may also name the collection a person put the media in (#432).
 HLG and PQ video is recorded as HDR.
 
 Originals are never rewritten, moved or served over HTTP.
@@ -25,6 +26,7 @@ data/video-media/
     record.json      the record
     job.json         the derived-files job
     job.lock         present only while a process runs one of the media's jobs
+    collection-claim.json   which collection has claimed the media; present once it is put in a collection (#432)
     proxy.mp4 | proxy.m4a | proxy.png, poster.jpg, peaks.json
     analysis-jobs/   one job file per analyser version, for imported videos (#417)
     analysis/<analyser>@<version>/   what that version wrote, published whole
@@ -62,6 +64,39 @@ A generated asset is `usable` only when its generator is declared in `GENERATORS
 Automatic production's narration takes (`creatorbrio.narration`, #348) are made by a model, usually at a provider, so their rights stay `unknown` until a rights policy decides (#275).
 Every other generated asset, model output included, is `unknown` until a rights policy decides ([#275](https://github.com/mk-global/creatorbrio/issues/275)).
 `usable` without a basis and a decider is refused when a record is read.
+
+## Collections
+
+A person can put an imported media in a collection of the source library (#432, B2 of #398; the collections themselves and their routes are #420).
+The collection records one rights basis for all of its media, so the media's rights are the collection's:
+
+- `basis` is `open-licence` or `third-party-exception`, added to the registry's basis set, with the collection's `licence`, `status: "usable"`, no attribution and `decidedBy: "person"`.
+  A record with either basis is refused when it is read unless a person decided it and its origin is a local file.
+  Whether a collection may be published stays on the collection, which the render reads, so `restricted` stays free for the rights policy of [#275](https://github.com/mk-global/creatorbrio/issues/275).
+- The record gains an optional top level `collection: { id, at }`, the collection's id and the ISO time of the assignment.
+  A malformed one, such as an id the library contract does not allow or a time that is not ISO 8601, makes the record unreadable, as any other malformed field does.
+  The record stays at version 2, and a record with no `collection` reads exactly as before: media in no collection keep their provenance and behaviour.
+- **The record is the one authority for membership.**
+  A collection's media are derived from the records that name it, in the order they were put in and then by media id, so no second write can disagree with it.
+
+`assignToCollection(mediaId, collection)` rewrites the record once, atomically: the whole new record is written to a file beside it and renamed over it, so a reader sees the old record or the new one.
+A version 1 record is written as version 2 by it.
+Only a media a person imported can be put in a collection: generated media is refused, because its rights are its generator's declaration.
+Putting a media in the collection that holds it already changes nothing.
+Putting it in another collection is refused as `media_in_other_collection`.
+
+Before rewriting the record, an assignment claims the media for its collection by creating `collection-claim.json` exclusively (a file written whole and linked into place, never removed to make room).
+Exactly one assignment of a media can create it, in any process, so two collections asking at once cannot both win.
+A second request for the same collection finds the claim, uses its time and writes the same record, so repeating a request completes an assignment that a crash interrupted after its claim.
+Until it is completed, the claim reserves the media: another collection is refused.
+The claim only reserves; membership is what the record says.
+
+The registry reads records again when the objects folder's modification time changes.
+A rewrite inside one media's folder does not change it, so an assignment moves it forward, and every process reads the records again.
+
+**Rollback.**
+The record stays version 2 and older code passes unknown top level fields through, but it refuses the two new bases, so after a rollback the media that were put in collections are hidden and nothing else changes.
+When the code returns, they read again as they were.
 
 ## Registering generated media
 
