@@ -17,14 +17,14 @@ Research (#343) runs first in a `narrated` run, and within a narration budget th
 | Step ledger | The run record, one record per step fingerprint, model attempts and reports | `src/lib/video/autopilot/ledger.ts` |
 | Fingerprints | Which inputs a step read, without server stamps | `src/lib/video/autopilot/fingerprint.ts` |
 | Model runtime | The one model call, through the person's Claude CLI with a pinned model, effort and cap | `src/lib/video/autopilot/runtime.ts` |
-| Steps | Research, claim verification, the outline, narration and its check, the background, realizing and laying out scenes, the checks | `research.ts`, `verification.ts`, `outline.ts`, `narration.ts`, `narration-check.ts`, `materialize.ts`, `checks.ts` |
+| Steps | Research, claim verification, the outline, narration and its check, the background, realizing and laying out scenes, the checks | `research.ts`, `source-research.ts`, `verification.ts`, `outline.ts`, `narration.ts`, `narration-check.ts`, `materialize.ts`, `checks.ts` |
 | Source text | The text of each research source, content-addressed beside the production | `src/lib/video/autopilot/source-files.ts` |
 
 ## Steps
 
 | Step | Kind | Reads | Produces |
 |---|---|---|---|
-| `research` (narrated runs only) | web search, page reading and model (`researcher`) | the instruction, the links in it and the brief's questions | sources and claims with quoted evidence in the research dossier, in one change set, and each cited page's text as a side file; see [Research](#research) |
+| `research` (narrated runs only) | web search, page reading and model (`researcher`); for a run made from a source collection, the collection's transcripts instead | the instruction, the links in it and the brief's questions; for a collection, the instruction, the questions and the collection's research documents with their scene summaries | sources and claims with quoted evidence in the research dossier, in one change set, and each cited page's or document's text as a side file; see [Research](#research) |
 | `verify-claim` (per claim, narrated runs only) | model (`verifier`), or deterministic | the claim's content basis (its text, sources, evidence and their stored text), the prompt and rubric versions | the claim's verdict, reason and quote check, through the service-only verdict operation; see [Claim verification](#claim-verification) |
 | `script` (narrated runs only) | model (`director.script`) | the brief, its target length, the format, the brand name and the claims that may be narrated | the chaptered script with its hooks, and one title-card scene per section titled by its chapter, in one change set; see [Script](#script) |
 | `revise-line` (per line, narrated runs only) | model (`director.script`) | the line, its neighbours, what the claims it cites say now and the claims it may cite | that one line rewritten, in a change set scoped to the line and its scene; only after a claim it cites changed, and never for a line a person edited or in a scene they locked |
@@ -126,7 +126,30 @@ Every stored field is made to satisfy the production's admission rule where it i
 A stored proposal that is not valid (`isResearchProposal`, which applies the same rule) stops the run as `failed` and buys nothing again.
 Resume reads the same record again, because a research step is identified by its fingerprint, so the message says what does get past it: a new production, or a changed instruction (through the Production API, since the Studio does not edit the instruction), which is research with other inputs and is searched and committed again, leaving the damaged record alone.
 
-Before the proposal is recorded, the text of every cited page is written under `data/video/<productionId>/sources/<sha256>.txt`, the SHA-256 the source names as its `blob`.
+### Research over a source collection
+
+A narrated run can be made from a person's own footage (#407, under #398): its run record names a source collection (`source: { collectionId }`), set when the run starts and kept for the run's life like the pipeline; the production document does not hold it.
+Such a run researches only that collection, read through the source library (`docs/architecture/video-source-library.md`) that the pass is given, and never searches the web or reads a page.
+A run without a collection researches the web exactly as above, with or without a library: its fingerprint and its researcher's input are unchanged.
+Starting a run from a collection, and the library's files, come later in #398 (A6 and B2), so until then the controller is given no library.
+
+The researcher (`src/lib/video/autopilot/source-research.ts`, its own prompt and version) reads the collection's research documents, labelled D1, D2 and on.
+Each holds whole scenes of one media's transcript, and a long scene's documents overlap by up to three sentences, so a line of dialogue is read in its context (the founder's decision of 2026-12-15 on #398).
+Each document is given inside one untrusted-content block, with the summaries and characters of the scenes it holds before its transcript.
+A claim is an observation of what is said in the footage, quoting it: a claim about a line is written only from the scene it belongs to, as given, a claim whose reading depends on context the document does not give is left out, and a speaker is named only where the document makes it clear.
+Interpreting what a line means is the script's, judged by the editorial critic, not research's.
+
+Its quotes pass the same quote check as a page's, on the document's text as stored (one routine serves both, `proposalFrom` in `research.ts`), and must also resolve to whole words of their document (`resolveChunkQuote`), so every kept quote names exact transcript words and times.
+A quote of a scene summary is never in the stored text, so it is left out.
+Each cited document becomes a `document` source titled by the document, with no URL, rated `primary` (the transcript is the original record of what the footage says), whose `blob` is the SHA-256 of its text; that text is its side file, so the claim basis and the verifier read it unchanged.
+
+The step's fingerprint is what the person controls (the instruction and the brief's questions), exactly the documents the researcher reads with their scenes, and the prompt version.
+Research present is never redone, as for the web: a collection whose documents or summaries changed afterwards is reported (`source_collection_changed`), the research is kept, and a new production researches again.
+A rerun would buy research again for an edit to the collection's record, such as its credits, which the collection's own version covers, and could only add claims beside the old ones, since no operation removes a source or claim.
+
+The run waits for the person, with a reason and no model call, search or page read, when the pass has no library, the library does not know the collection, the collection has no transcript yet, or its documents with their summaries are more than the 120,000 characters one research call reads (`MAX_SOURCE_RESEARCH_CHARS`, twice what web research reads); reading a collection in parts is deferred on #398.
+
+Before the proposal is recorded, the text of every cited page or document is written under `data/video/<productionId>/sources/<sha256>.txt`, the SHA-256 the source names as its `blob`.
 Only the production-service writes these files, once and atomically; a file whose text no longer matches its name is never read as evidence.
 Page text, titles and quotes are never logged; the step logs counts only.
 

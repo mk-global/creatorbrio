@@ -35,6 +35,7 @@ import type { ProductionStore } from "@/lib/video/production/store/store";
 import type { MediaRegistry } from "@/lib/video/media/registry";
 import type { RenderJobs } from "@/lib/video/render/jobs";
 import { Ledger } from "./ledger";
+import type { SourceLibrary } from "@/types/source-library";
 import { Pass, type PassDeps } from "./pass";
 import { loadRoutes, ModelRuntime, type ModelRole, type RoleRoute } from "./runtime";
 import { ProductionService } from "./service";
@@ -92,6 +93,13 @@ export interface ControllerOptions {
   retrieve?: PassDeps["retrieve"];
   /** Narration engines and the narration check; defaults to the installation's (#348). Tests pass stand-ins. */
   narration?: () => NonNullable<PassDeps["narration"]>;
+  /**
+   * The source library a run made from a source collection researches (#407),
+   * read afresh for each pass. None is set up until the library's files exist
+   * (B2 of #398) and a run can be started from a collection (A6), so such a
+   * run waits with a reason.
+   */
+  library?: () => SourceLibrary | null;
 }
 
 export interface RunStatus {
@@ -158,10 +166,10 @@ export class AutopilotController {
 
   // Only what the controller needs, in true private fields: it never keeps the
   // store itself, so the store's history commands are not reachable through it.
-  readonly #tuning: Pick<ControllerOptions, "debounceMs" | "maxWaitMs" | "pollMs" | "checkRender" | "search" | "retrieve" | "narration">;
+  readonly #tuning: Pick<ControllerOptions, "debounceMs" | "maxWaitMs" | "pollMs" | "checkRender" | "search" | "retrieve" | "narration" | "library">;
 
   constructor(options: ControllerOptions) {
-    this.#tuning = { debounceMs: options.debounceMs, maxWaitMs: options.maxWaitMs, pollMs: options.pollMs, checkRender: options.checkRender, search: options.search, retrieve: options.retrieve, narration: options.narration };
+    this.#tuning = { debounceMs: options.debounceMs, maxWaitMs: options.maxWaitMs, pollMs: options.pollMs, checkRender: options.checkRender, search: options.search, retrieve: options.retrieve, narration: options.narration, library: options.library };
     this.now = options.now ?? (() => new Date().toISOString());
     this.service = new ProductionService(options.store, options.media, options.renders, this.now);
     this.brand =
@@ -509,6 +517,7 @@ export class AutopilotController {
             search: this.#tuning.search ?? (() => configuredSearchProviders({ claudeAvailable: isClaudeAvailable() })),
             retrieve: this.#tuning.retrieve,
             narration: (this.#tuning.narration ?? defaultNarration)(),
+            library: this.#tuning.library?.() ?? undefined,
           },
           run,
           productionId,
