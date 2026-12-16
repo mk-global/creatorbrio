@@ -145,7 +145,8 @@ Each browser:
 - runs with page JavaScript off and the pinned G1 software-raster flags plus background networking, component updates, domain reliability and extensions disabled (`chrome.ts`); `chromeArgsSha256` in the manifest records them;
 - loads the document at the synthetic origin `https://overlay.creatorbrio.invalid` under `default-src 'none'; style-src 'unsafe-inline'; font-src 'self'`;
 - intercepts every request at the browser target and answers only the document and the six font files from memory: any other request fails the render as `overlay_request_blocked`, and any navigation, frame or new page as `overlay_navigation`;
-- has a 30 s deadline to start and load and a 10 s deadline per frame, after which it is killed and the render fails as `timeout`.
+- has a 30 s deadline to start and load and a 10 s deadline per frame, after which it is killed and the render fails as `timeout`;
+- is killed as a whole process group, as the export browser is, and the render waits until no process of the group is left: on Linux a child of Chrome, such as its network service, does not exit with the browser (#142).
 
 Frames outside the plan's active graphics ranges are known to be transparent and are not captured.
 Frames are captured in chunks of 15, each on a freshly loaded document with the page's animation timeline paused, and written in order; the output is byte-identical at any worker count and across runs.
@@ -247,8 +248,9 @@ Files are downloads (`Content-Disposition: attachment`) with `no-store`, `nosnif
 
 ## Tools
 
-Rendering needs FFmpeg 6.0 or newer with libx264 and the native AAC encoder (tested with 9.0.2), found as described in [the media registry](video-media-registry.md#ffmpeg), and the Chromium that Puppeteer installs, or `PUPPETEER_EXECUTABLE_PATH` when it is an absolute path to an existing file.
-The render tests that need them skip, saying why, where they are missing; CI does not install FFmpeg yet ([#142](https://github.com/mk-global/creatorbrio/issues/142)).
+Rendering needs FFmpeg 6.0 or newer with libx264 and the native AAC encoder (tested with 9.0.2 on macOS and Ubuntu's 8.0.1 in CI), found as described in [the media registry](video-media-registry.md#ffmpeg), and the Chromium that Puppeteer installs, or `PUPPETEER_EXECUTABLE_PATH` when it is an absolute path to an existing file.
+The render tests that need them skip, saying why, where they are missing.
+CI installs Ubuntu's FFmpeg and names the runner's Chrome, so they run there, and `tests/ci-prerequisites.test.ts` fails CI if either goes missing ([#142](https://github.com/mk-global/creatorbrio/issues/142)); only the VideoToolbox HDR cases skip on Linux.
 
 ## Export profiles
 

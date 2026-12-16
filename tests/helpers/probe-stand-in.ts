@@ -1,7 +1,7 @@
 /**
  * A stand-in for ffprobe on 8-bit RGB and RGBA PNG stills, such as the backgrounds automatic
  * production generates, for suites that must also run where FFmpeg is missing
- * (CI has none, #142). It returns the facts ffprobe reports for such a file;
+ * (as CI was until #142). It returns the facts ffprobe reports for such a file;
  * every suite that uses it also compares the two wherever FFmpeg exists, so
  * they cannot drift apart. Any other file is refused, so nothing else is ever
  * stood in for.

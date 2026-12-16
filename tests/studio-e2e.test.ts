@@ -17,7 +17,7 @@
  * heard once the page shows the production using it, with no reload (#392).
  *
  * Skipped without FFmpeg, Chromium or an up-to-date production build (run
- * `npm run build` first); CI has no FFmpeg yet (#142).
+ * `npm run build` first); CI has all three (#142).
  */
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";

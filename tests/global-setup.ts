@@ -19,6 +19,14 @@
  * this every built-app test would have nothing to start. Locally nothing is
  * built: a stale build skips those tests with the reason instead, so a test
  * run never rewrites a developer's `.next` folder behind their back.
+ *
+ * In CI it also names the runner's own Chrome as the browser Puppeteer
+ * launches (#142), the way an operator would (`PUPPETEER_EXECUTABLE_PATH`).
+ * CI installs dependencies with install scripts off, so Puppeteer never
+ * downloads its Chromium there, and without this the video render, overlay
+ * and Studio tests, which find their browser only through Puppeteer, would
+ * all skip. `tests/ci-prerequisites.test.ts` fails the run when CI still
+ * lacks a browser, FFmpeg or the build.
  */
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -26,9 +34,12 @@ import { chmodSync, mkdirSync, readdirSync, realpathSync, rmSync } from "node:fs
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { builtAppMissing } from "./helpers/studio-app";
+import { systemBrowser } from "./helpers/app-browser";
+import { chromiumPath } from "./helpers/native-pdf";
 import { censusAvailable, createTestRun, endAbandonedRuns, endTestRun } from "./helpers/browser-census";
 
 export default async function setup(): Promise<() => Promise<void>> {
+  nameRunnerBrowserInCi();
   const removeHome = makeSyntheticHome();
   let teardown: (() => Promise<void>) | void;
   try {
@@ -113,6 +124,20 @@ async function setUpBrowserRun(): Promise<(() => Promise<void>) | void> {
       );
     }
   };
+}
+
+/**
+ * In CI, with no browser named and none of Puppeteer's own, names the
+ * runner's Chrome for the test workers and the app servers they start, which
+ * inherit it. An operator's choice is never replaced, and nothing changes
+ * outside CI, where a missing browser skips those tests with the reason.
+ */
+function nameRunnerBrowserInCi(): void {
+  if (!process.env.CI || process.env.PUPPETEER_EXECUTABLE_PATH || chromiumPath()) return;
+  const browser = systemBrowser();
+  if (!browser) return;
+  process.env.PUPPETEER_EXECUTABLE_PATH = browser;
+  console.log(`[global-setup] Puppeteer has no browser of its own in CI; the tests use the runner's ${browser}`);
 }
 
 function buildForCi(): void {

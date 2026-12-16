@@ -6,7 +6,7 @@
  * render (`tool_failed`). Each source's sound stays at its file time when its
  * audio stream starts after the file does or has a gap: the mix used to count
  * samples from the stream's first one, so such sound played early and out of
- * sync with the picture. Skipped where FFmpeg is missing (CI, #142).
+ * sync with the picture. Skipped where FFmpeg is missing (CI installs it, #142).
  */
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";

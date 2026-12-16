@@ -220,4 +220,3 @@ On the development Mac (Apple Silicon, 18 cores, with other workloads running), 
 - Browser upload of media ([#141](https://github.com/mk-global/creatorbrio/issues/141)); import is by path.
 - Muting a clip's own sound ([#146](https://github.com/mk-global/creatorbrio/issues/146)) and deleting renders ([#147](https://github.com/mk-global/creatorbrio/issues/147)).
 - Transcript editing, a storyboard view beyond the Outline's titles and captions, a canvas inspector for transforms, ripple editing and keyframes.
-- Running the Studio's browser test in CI, which has no FFmpeg yet ([#142](https://github.com/mk-global/creatorbrio/issues/142)).

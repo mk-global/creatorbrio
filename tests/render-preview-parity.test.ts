@@ -18,7 +18,7 @@
  * browser's Chromium, and compares where every marker lands in both with an
  * analytic prediction from the placement.
  *
- * Skipped where FFmpeg or Chromium is missing (CI has neither, #142).
+ * Skipped where FFmpeg or Chromium is missing (CI installs both, #142).
  */
 import { execFile, execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";

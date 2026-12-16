@@ -6,8 +6,9 @@
  * sandbox, cancellation, padding of short sources, HDR input and loudness.
  * Every test checks that no Chrome or FFmpeg process it started is left.
  *
- * Skipped where FFmpeg or Chromium is missing (CI has neither, #142); the
- * pure pieces are covered by render-ffmpeg-graph.test.ts.
+ * Skipped where FFmpeg or Chromium is missing (CI installs both, #142, and
+ * tests/ci-prerequisites.test.ts fails there if either is gone); the pure
+ * pieces are covered by render-ffmpeg-graph.test.ts.
  */
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
