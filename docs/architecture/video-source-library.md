@@ -3,10 +3,10 @@
 [← Architecture](README.md) · Media: [video-media-registry.md](video-media-registry.md) · Rendering: [video-rendering.md](video-rendering.md)
 
 The source library is what CreatorBrio knows about the films a source-driven video is cut from: what each one says and when, where its shots fall, which characters each scene shows, and on what basis its collection is used (#398).
-Research reads its transcripts as documents, the script anchors quoted lines to its words, and realisation places dialogue clips and footage from it.
+It is built so that research can read its transcripts as documents, the script can anchor quoted lines to its words, and realisation can place dialogue clips and footage from it.
 
 Its contract is `src/types/source-library.ts` (C1, [#403](https://github.com/mk-global/creatorbrio/issues/403)).
-Session B owns and implements it; automatic production reads it.
+Session B owns and implements it; automatic production is to read it, as Session A's work under #398 lands.
 A change to the contract is agreed on #403 first.
 
 ## What it holds
@@ -30,7 +30,7 @@ Times are integer microseconds into the media, as transcript words and a clip's 
 
 ## The transcript's guarantees
 
-Beyond the `Transcript` type itself, the library guarantees the following, and an implementation refuses a snapshot that breaks them:
+Beyond the `Transcript` type itself, the library guarantees the following, and refuses a snapshot that breaks them with a `SourceLibraryError` naming what broke:
 - words are in time order, inside the media, non-empty and without white space, with ids unique within the media, so a `spoken` anchor names them;
 - each utterance is one sentence of consecutive words, so an utterance's last word is a sentence end;
 - a word is in at most one sentence;
@@ -47,6 +47,7 @@ An anchor that starts or ends at a breath word reads from or to the nearest read
 ## Reading it
 
 The read interface is `SourceLibrary`: pure and synchronous, over one snapshot of collections and analyses.
+`createSourceLibrary(snapshot)` in `src/lib/video/library/source-library.ts` answers it in memory, without side effects (#406).
 
 | Call | What it answers |
 |---|---|
@@ -66,7 +67,7 @@ A research document (`TranscriptChunk`) is a stretch of one media's transcript: 
 The claim quote check reads exactly that text, and quote resolution finds a quote with the same function the check uses (`locateQuote`, after `normalizeForQuote`), then maps the character range it found back to the words it touches.
 So any quote the check accepts in a document resolves to words and times, and a quote that starts or ends inside a word is widened to the whole word.
 
-A document holds at most 6,000 characters, half of what research reads of a page.
+A document holds at most 6,000 characters (`CHUNK_CHARS`), half of what research reads of a page.
 Its id is `<mediaId>:<first word id>`, stable for a given analysis, and it names the scenes its sentences belong to (`sceneIds`).
 
 ### Dialogue is read in its context
@@ -90,7 +91,7 @@ The contract also declares the helpers realisation calls (implemented by B3):
 
 ## Storage
 
-The library is plain files keyed by media hash and analyser version, beside the media registry, built by durable background jobs as the registry's preview files are: no database, vector store or knowledge graph.
+The library is to be plain files keyed by media hash and analyser version, beside the media registry, built by durable background jobs as the registry's preview files are: no database, vector store or knowledge graph.
 An analyser upgrade writes new files beside the old ones, and the library version changes with them.
 Ingestion and the files' layout are B2's.
 
@@ -98,11 +99,10 @@ Ingestion and the files' layout are B2's.
 
 `tests/helpers/source-library-fixture.ts` is an authored analysis of a short synthetic clip: six hard-cut colour shots of 4 s under a tone, two invented characters, seven sentences, three scenes, and a second, internal-only collection.
 `fixtureSnapshot()` needs nothing installed; `buildFixtureClip(dir)` renders the clip with FFmpeg and keys the analysis to its real hash.
-`tests/source-library-fixture.test.ts` checks that it keeps the contract's guarantees.
+`tests/source-library-fixture.test.ts` checks that it keeps the contract's guarantees, and `tests/source-library.test.ts` holds the in-memory library's tests over it.
 
 ## Not built yet
 
-- The in-memory library that answers the interface over one snapshot ([#406](https://github.com/mk-global/creatorbrio/issues/406)).
 - Ingestion: subtitle import, whisper.cpp transcription, shot detection, scene summaries, the files the library is read from, and the per-collection basis recorded in the media registry (B2).
 - The composition helpers' implementations (B3).
 - Full-series indexing, an external volume and thumbnails (deferred on #398).

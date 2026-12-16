@@ -55,7 +55,7 @@ const SENTENCES: Array<{ who: "Mara" | "Theo"; atMs: number; words: Array<[strin
 /** A short pause between words, in milliseconds. */
 const GAP_MS = 40;
 
-function transcriptOf(mediaId: string, sentences: typeof SENTENCES): Transcript {
+function transcriptOf(mediaId: string, engine: string, sentences: typeof SENTENCES): Transcript {
   const words: TranscriptWord[] = [];
   const utterances: Transcript["utterances"] = [];
   sentences.forEach((sentence, s) => {
@@ -69,7 +69,7 @@ function transcriptOf(mediaId: string, sentences: typeof SENTENCES): Transcript 
     }
     utterances.push({ id: `s${String(s + 1).padStart(3, "0")}`, wordIds: ids });
   });
-  return { mediaId, engine: "creatorbrio.subtitles", language: "en", words, utterances, corrections: [] };
+  return { mediaId, engine, language: "en", words, utterances, corrections: [] };
 }
 
 const shots = (): Shot[] =>
@@ -100,7 +100,7 @@ function analysisOf(mediaId: string): MediaAnalysis {
   return {
     mediaId,
     durationUs: CLIP_US,
-    transcript: transcriptOf(mediaId, SENTENCES),
+    transcript: transcriptOf(mediaId, "creatorbrio.subtitles", SENTENCES),
     transcriptOrigin: "subtitles",
     shots: all,
     scenes: scenes(all),
@@ -118,7 +118,7 @@ function internalAnalysis(mediaId: string): MediaAnalysis {
   return {
     mediaId,
     durationUs,
-    transcript: transcriptOf(mediaId, [{ who: "Mara", atMs: 1_000, words: [["The", 180], ["signal", 380], ["is", 140], ["ours", 300], ["now.", 400]] }]),
+    transcript: transcriptOf(mediaId, "whisper.cpp:ggml-fixture.en", [{ who: "Mara", atMs: 1_000, words: [["The", 180], ["signal", 380], ["is", 140], ["ours", 300], ["now.", 400]] }]),
     transcriptOrigin: "speech-recognition",
     shots: [{ id: "shot001", startUs: 0, endUs: durationUs }],
     scenes: [],
