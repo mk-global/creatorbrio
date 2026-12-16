@@ -17,7 +17,7 @@ A change to the contract is agreed on #403 first.
   `open-licence` names the licence and keeps its attribution as credits; `third-party-exception` records material used under a copyright exception, as the person decided at import.
   `use` is `publishable` or `internal-only`, with a note saying why, for material whose terms forbid publishing what is made from it (a soundtrack under a no-derivatives licence, for example).
   The basis is always the person's decision, and covers every clip from the collection: there is no per-clip approval.
-  The export package carries the credits.
+  Carrying the credits and the internal-only marking into the export package is [#430](https://github.com/mk-global/creatorbrio/issues/430).
 - **An analysis per media**:
   - a transcript, the production's own `Transcript` type unchanged, from the media's text subtitles or from speech recognition;
   - shots, which tile the media from start to end without gaps;
@@ -132,6 +132,7 @@ A version is published whole into `objects/<mediaId>/analysis/<analyser>@<versio
 | `creatorbrio.shots@1` | `shots.json` | FFmpeg's scene-change detection on frames scaled to 256 pixels wide, at a score above 0.3; the shots tile the video. |
 
 `readLibrarySnapshot(registry, collections)` (`src/lib/video/library/snapshot.ts`) reads, for each media of the collections it is given, each analyser's newest published version, and a media is in the snapshot once it has both a transcript and shots.
+`readStoredLibrarySnapshot(registry)` gives it the collections people created, so media in no collection are left out.
 The job files record counts only, never subtitle text, and no subtitle text is logged.
 
 ### Text subtitles
@@ -156,6 +157,42 @@ A person reads a media's analyses and retries a failed one over the Production A
 
 Neither route returns an analysis's content, a path or an owner.
 
+## Collections
+
+A person creates a collection and puts media in it (#420; `src/lib/video/media/collections.ts` and `src/lib/video/library/collections-api.ts`); nothing else does, and no job decides a basis.
+The store lives with the [media registry](video-media-registry.md#collections), which the render pipeline is wired with, so whatever holds the registry reads collections without other wiring.
+
+```text
+data/video-media/collections/<id>.json    { id, title, rights, createdAt }
+```
+
+- **Creating.** The person states the id, the title and the rights: `basis`, `licence`, `credits`, `use` and `note`.
+  The server sets `decidedBy: "person"` and the times: a request that names a decider or a time is refused, not ignored.
+  The file is created exclusively and never rewritten, so an id that exists is refused as `collection_exists` whatever its file holds.
+- **Rights are fixed at creation.** No route changes them, and a correction is a new collection.
+  Media are put in a collection afterwards, one at a time, by the id of a media already imported (`POST /api/video/media`); importing stays there.
+- **Filling.** Putting a media in a collection rewrites the media's record once, naming the collection and recording the collection's basis and licence as the media's rights ([the registry's rules](video-media-registry.md#collections)).
+  The collection's media are derived from the records, so the list can never disagree with them.
+- **Validation.** Everything a person states is untrusted and refused when it is wrong, never rewritten, and credits are published text, so they are kept exactly as written: not trimmed, normalised or reordered.
+  - The id is lowercase letters, digits and single hyphens, at most 64 characters.
+  - The title is 1 to 200 characters, and the licence is null or 1 to 200 characters; an open licence must name its licence.
+  - The credits are 1 to 50 lines of 1 to 500 characters, and the note is null or at most 2,000 characters and may hold newlines.
+  - No text may be blank or hold a control character (a note's newline excepted), a zero-width or other invisible format character, a lone surrogate, a bidirectional mark, override or isolate, or a line or paragraph separator.
+    The zero-width non-joiner and joiner and the soft hyphen are allowed, as they are in pronunciations, because Persian, the Indic scripts and emoji sequences need them.
+  - A file in the folder that is not a valid collection is ignored, as the registry ignores a malformed record.
+
+A person reads and creates collections and puts media in them over the Production API's authority, as for media; agents are refused, and a caller with no credential is refused with 401.
+
+| Route | Answers |
+|---|---|
+| `GET /api/video/library/collections` | `{ collections }`: each with its id, title, rights, creation time and media ids, oldest first. |
+| `POST /api/video/library/collections` | `{ id, title, rights: { basis, licence?, credits, use, note? } }` creates one (201, `{ collection }`). `invalid_id`, `invalid_title`, `invalid_rights`, `invalid_basis`, `invalid_licence`, `invalid_credits`, `invalid_use` and `invalid_note` are 400; a missing, unknown or server-owned field is 400 as for every Production API request; an id that exists is `collection_exists` (409). |
+| `GET /api/video/library/collections/:id` | `{ collection }` with its media ids; an id that could never exist is `invalid_id` (400), and one that does not exist is `collection_not_found` (404). |
+| `POST /api/video/library/collections/:id/media` | `{ mediaId }` puts an imported media in the collection (200, `{ status, mediaId, collection: { id, at } }`, with `status` `added`, or `existing` when it was in this collection already). `invalid_media_id` is 400; `collection_not_found` and `media_not_found` are 404; a media another collection holds is `media_in_other_collection` (409, naming that collection's `collectionId`), and one an assignment not yet completed reserved for another collection is `media_reserved` (409, naming it); a media a generator made is `not_importable_media` (422). |
+
+No response holds a path.
+The log events are `[video library] collection_created` and `media_collected`, with the collection's id and the media's id, and never a title, credit or note.
+
 ## The fixture library
 
 `tests/helpers/source-library-fixture.ts` is an authored analysis of a short synthetic clip: six hard-cut colour shots of 4 s under a tone, two invented characters, seven sentences, three scenes, and a second, internal-only collection.
@@ -164,6 +201,8 @@ Neither route returns an analysis's content, a path or an owner.
 
 ## Not built yet
 
-- Whisper.cpp transcription for videos without text subtitles, scene summaries, and collections with their basis recorded in the media registry (B2: #418, #419, #420).
+- Whisper.cpp transcription for videos without text subtitles, and scene summaries (B2: #418, #419).
+- The collections' credits and internal-only marking in the export package ([#430](https://github.com/mk-global/creatorbrio/issues/430)), and importing the qualification films and then the source approved under F4 ([#431](https://github.com/mk-global/creatorbrio/issues/431)).
+- Taking a media out of a collection or moving it to another: a media stays in the collection it was put in, so a collection created with the wrong rights is corrected by a new collection for media not yet put in it.
 - The composition helpers' implementations (B3).
 - Full-series indexing, an external volume and thumbnails (deferred on #398).

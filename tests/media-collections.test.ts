@@ -245,7 +245,8 @@ describe("putting a media in a collection", () => {
       const lost = results.filter((r) => r.status === "rejected");
       expect(won, `round ${round}`).toHaveLength(1);
       expect(lost).toHaveLength(1);
-      expect(((lost[0] as PromiseRejectedResult).reason as CollectFailure).code).toBe("media_in_other_collection");
+      // The loser sees the winner's record, or its claim before the record is rewritten.
+      expect(["media_in_other_collection", "media_reserved"]).toContain(((lost[0] as PromiseRejectedResult).reason as CollectFailure).code);
       const winner = (won[0] as PromiseFulfilledResult<{ record: MediaRecord }>).value.record;
       expect((await registry().get(media))?.collection).toEqual(winner.collection);
     }
@@ -269,7 +270,7 @@ describe("putting a media in a collection", () => {
     await writeFile(path.join(objectDir(id(1)), "collection-claim.json"), JSON.stringify({ collection: "alpha", at: OTHER_AT }));
     const media = registry(() => AT);
     const refused = await failure(media.assignToCollection(id(1), BETA), CollectFailure);
-    expect([refused.code, refused.collectionId]).toEqual(["media_in_other_collection", "alpha"]);
+    expect([refused.code, refused.collectionId]).toEqual(["media_reserved", "alpha"]);
     expect((await media.get(id(1)))?.collection).toBeUndefined();
     const { record, assigned } = await media.assignToCollection(id(1), ALPHA);
     expect(assigned).toBe(true);

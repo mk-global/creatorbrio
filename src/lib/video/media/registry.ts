@@ -164,7 +164,7 @@ export interface ImportResult {
   created: boolean;
 }
 
-export type CollectFailureCode = "media_not_found" | "not_importable_media" | "media_in_other_collection";
+export type CollectFailureCode = "media_not_found" | "not_importable_media" | "media_in_other_collection" | "media_reserved";
 
 /** A media that cannot be put in a collection, with the stable reason; `collectionId` names the collection that already holds it. */
 export class CollectFailure extends Error {
@@ -410,7 +410,8 @@ export class MediaRegistry {
       const held = await readClaim(claimFile);
       if (!held) throw new Error("the media's collection claim is unreadable");
       if (held.collection !== collection.id) {
-        throw new CollectFailure("media_in_other_collection", "this media is already in another collection", held.collection);
+        // The record, the authority, names no collection yet: an assignment to `held.collection` is in progress or was interrupted after its claim.
+        throw new CollectFailure("media_reserved", "this media is reserved for another collection by an assignment that has not completed; repeating that assignment completes it", held.collection);
       }
       claim.at = held.at;
     }
