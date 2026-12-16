@@ -9,6 +9,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
 import type { LibrarySnapshot, MediaAnalysis, SourceCollection, AnalyserIdentity } from "@/types/source-library";
+import { CollectionStore } from "../media/collections";
 import type { MediaRegistry } from "../media/registry";
 import { analysed, SHOTS, SHOTS_FILE, SUBTITLES, TRANSCRIPT_FILE, type ShotsOutput, type SubtitlesOutput } from "./analysers";
 
@@ -88,4 +89,13 @@ export async function readLibrarySnapshot(registry: MediaRegistry, collections: 
     }
   }
   return { collections: [...collections], analyses };
+}
+
+/**
+ * The library's snapshot over the collections people created (#420): the
+ * collection store's, each with the media its records name, so a media in no
+ * collection is left out.
+ */
+export async function readStoredLibrarySnapshot(registry: MediaRegistry): Promise<LibrarySnapshot> {
+  return readLibrarySnapshot(registry, await new CollectionStore(registry).list());
 }

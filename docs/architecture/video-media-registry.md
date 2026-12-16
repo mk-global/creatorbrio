@@ -67,7 +67,7 @@ Every other generated asset, model output included, is `unknown` until a rights 
 
 ## Collections
 
-A person can put an imported media in a collection of the source library (#432, B2 of #398; the collections themselves and their routes are #420).
+A person can put an imported media in a collection of the [source library](video-source-library.md#collections) (#432, B2 of #398; the collections themselves and their routes are #420).
 The collection records one rights basis for all of its media, so the media's rights are the collection's:
 
 - `basis` is `open-licence` or `third-party-exception`, added to the registry's basis set, with the collection's `licence`, `status: "usable"`, no attribution and `decidedBy: "person"`.
@@ -88,14 +88,14 @@ Putting it in another collection is refused as `media_in_other_collection`.
 Before rewriting the record, an assignment claims the media for its collection by creating `collection-claim.json` exclusively (a file written whole and linked into place, never removed to make room).
 Exactly one assignment of a media can create it, in any process, so two collections asking at once cannot both win.
 A second request for the same collection finds the claim, uses its time and writes the same record, so repeating a request completes an assignment that a crash interrupted after its claim.
-Until it is completed, the claim reserves the media: another collection is refused.
+Until it is completed, the claim reserves the media: another collection is refused as `media_reserved`, naming the collection it is reserved for, so an assignment in progress or interrupted is told apart from membership, and repeating that assignment completes it.
 The claim only reserves; membership is what the record says.
 
 The registry reads records again when the objects folder's modification time changes.
 A rewrite inside one media's folder does not change it, so an assignment moves it forward, and every process reads the records again.
 
 **Rollback.**
-The record stays version 2 and older code passes unknown top level fields through, but it refuses the two new bases, so after a rollback the media that were put in collections are hidden and nothing else changes.
+The record stays version 2 and older code passes unknown top level fields through, but it refuses the two new bases, so after a rollback the media that were put in collections are hidden: they leave the asset ledger, so a production that uses one cannot change until the code returns, and nothing else changes.
 When the code returns, they read again as they were.
 
 ## Registering generated media
