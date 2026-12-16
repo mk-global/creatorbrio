@@ -145,6 +145,17 @@ Cues are laid out in batches that give the server's event loop a turn between th
 Each cue's words share its time in proportion to their length, start times never go back where cues overlap, and a sentence ends at its punctuation, at a new speaker's dash, at a silence of two seconds or more, or after 80 words.
 Image subtitles (PGS, DVB, VobSub) are not read.
 
+### Reading and retrying analyses
+
+A person reads a media's analyses and retries a failed one over the Production API's authority, as for media; agents are refused (#422, `src/lib/video/library/api.ts`).
+
+| Route | Answers |
+|---|---|
+| `GET /api/video/library/media/:mediaId` | `{ mediaId, analyses }`: for each analyser version that applies, its state, attempts, failure class, code and message, and, once it succeeded, the counts it recorded (words, sentences, shots, or why there is no transcript). Media with nothing to analyse has none. |
+| `POST /api/video/library/media/:mediaId/retry` | `{ analyser }`, named as the list names it, queues a failed analysis again with its attempts reset (202). An analysis that has not failed is `job_not_failed` (409); an analyser that does not apply to the media, or does not exist, is `analysis_not_found` (404). |
+
+Neither route returns an analysis's content, a path or an owner.
+
 ## The fixture library
 
 `tests/helpers/source-library-fixture.ts` is an authored analysis of a short synthetic clip: six hard-cut colour shots of 4 s under a tone, two invented characters, seven sentences, three scenes, and a second, internal-only collection.
@@ -153,6 +164,6 @@ Image subtitles (PGS, DVB, VobSub) are not read.
 
 ## Not built yet
 
-- The routes that show a media's analyses and retry a failed one, whisper.cpp transcription for videos without text subtitles, scene summaries, and collections with their basis recorded in the media registry (B2: #422, #418, #419, #420).
+- Whisper.cpp transcription for videos without text subtitles, scene summaries, and collections with their basis recorded in the media registry (B2: #418, #419, #420).
 - The composition helpers' implementations (B3).
 - Full-series indexing, an external volume and thumbnails (deferred on #398).

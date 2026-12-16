@@ -79,7 +79,7 @@ The brand background is a deterministic gradient a person is unlikely to import 
 
 Each media has one job that makes its preview files.
 They are previews only.
-An imported video also has one job per analyser version of the source library (#417; [video-source-library.md](video-source-library.md#analyses)), run by the same runner with the same lifecycle: what follows holds for every job, and the routes below are the preview job's.
+An imported video also has one job per analyser version of the source library (#417; [video-source-library.md](video-source-library.md#analyses)), run by the same runner with the same lifecycle: what follows holds for every job, and the routes below are the preview job's; an analysis's routes are the source library's ([video-source-library.md](video-source-library.md#reading-and-retrying-analyses)).
 
 | Media | Files |
 |---|---|
