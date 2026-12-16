@@ -21,6 +21,7 @@ import {
   uncompressed,
   withPdfFile,
 } from "./helpers/native-pdf";
+import { LOST_IN_PRINT_FAMILY, lostInPrintFontFace } from "./helpers/lost-in-print-font";
 
 // End to end through the real renderer: slide HTML -> Chromium's native print
 // -> merged PDF, read back with poppler and qpdf. It needs Chromium, which CI
@@ -407,20 +408,22 @@ describe.skipIf(!chromium || !pdfTools)("native PDF export through the real rend
       }, 60_000);
     }
 
-    // macOS falls back to PingFang for Chinese in a font without it, and
-    // Chromium cannot embed PingFang, so the characters are left out of the
-    // page entirely: only the comparison of shown and printed text finds it.
-    it.skipIf(process.platform !== "darwin")(
-      "refuses Chinese that falls back to a system font that cannot be embedded, quoting it",
-      async () => {
-        const plain = slide(box("<p>First slide</p>"), 0);
-        await expect(exportPdf([plain, slide(box("<p>5 Tips 提高效率</p>"), 1)], "4:5")).rejects.toMatchObject({
-          status: 422,
-          message: expect.stringMatching(/^Slide 2 shows text that would not reach the PDF as text \(such as "提", "高", "效", "率"\)\. /),
-        });
-      },
-      60_000
-    );
+    // Chinese in a font without it falls back to a font whose glyphs the
+    // screen draws but Chromium's native print leaves out of the page
+    // entirely: only the comparison of shown and printed text finds it. The
+    // fallback font is one the suite writes itself (see lost-in-print-font.ts),
+    // so the loss does not depend on which fonts the machine has (#405).
+    const lost = (inner: string) =>
+      box(lostInPrintFontFace() + inner, `font-family:'Inter','${LOST_IN_PRINT_FAMILY}',sans-serif`);
+
+    // Verified on macOS only: these run on Linux once the loss is measured there (#178).
+    it.skipIf(process.platform !== "darwin")("refuses Chinese that falls back to a font Chromium leaves out of the PDF, quoting it", async () => {
+      const plain = slide(box("<p>First slide</p>"), 0);
+      await expect(exportPdf([plain, slide(lost("<p>5 Tips 提高效率</p>"), 1)], "4:5")).rejects.toMatchObject({
+        status: 422,
+        message: expect.stringMatching(/^Slide 2 shows text that would not reach the PDF as text \(such as "提", "高", "效", "率"\)\. /),
+      });
+    }, 60_000);
 
     it("prints scripts in Google fonts that cover them, with the characters every reader extracts", async () => {
       // Ligatures, Arabic joining and Devanagari conjuncts reach the PDF
@@ -450,14 +453,14 @@ describe.skipIf(!chromium || !pdfTools)("native PDF export through the real rend
     // that shows it, in generated content, and repeated elsewhere on the slide.
     // They follow the test above, whose Noto Sans SC download they reuse.
     const lostChinese: Record<string, string> = {
-      "inside an angled clip-path banner": box(`<div style="clip-path:polygon(0 0,100% 0,92% 100%,0 100%);background:#ffd400;padding:30px"><p>5 Tips 提高效率</p></div>`),
-      "as the only text of a rounded clip-path card": box(`<div style="clip-path:inset(0 round 30px);background:#e6e0f5;padding:30px"><p>提高效率</p></div>`),
-      "in a ::before label": box(`<style>h1::before{content:"第一步 "}</style><h1>Step one</h1>`),
-      "in counter labels": box(`<style>ol{counter-reset:s;list-style:none;padding:0}li{counter-increment:s}li::before{content:"步骤 " counter(s) " · "}</style><ol><li>Plan</li><li>Draft</li></ol>`),
-      "beside the same characters in a font that prints them": box(`<h1>5 Tips 提高效率</h1><p style="font-family:'Noto Sans SC'">如何提高工作效率</p>`),
+      "inside an angled clip-path banner": lost(`<div style="clip-path:polygon(0 0,100% 0,92% 100%,0 100%);background:#ffd400;padding:30px"><p>5 Tips 提高效率</p></div>`),
+      "as the only text of a rounded clip-path card": lost(`<div style="clip-path:inset(0 round 30px);background:#e6e0f5;padding:30px"><p>提高效率</p></div>`),
+      "in a ::before label": lost(`<style>h1::before{content:"第一步 "}</style><h1>Step one</h1>`),
+      "in counter labels": lost(`<style>ol{counter-reset:s;list-style:none;padding:0}li{counter-increment:s}li::before{content:"步骤 " counter(s) " · "}</style><ol><li>Plan</li><li>Draft</li></ol>`),
+      "beside the same characters in a font that prints them": lost(`<h1>5 Tips 提高效率</h1><p style="font-family:'Noto Sans SC'">如何提高工作效率</p>`),
     };
     for (const [where, html] of Object.entries(lostChinese)) {
-      it.skipIf(process.platform !== "darwin")(`refuses Chinese lost to an unembeddable fallback font ${where}`, async () => {
+      it.skipIf(process.platform !== "darwin")(`refuses Chinese lost to a fallback font Chromium leaves out of the PDF ${where}`, async () => {
         const plain = slide(box("<p>First slide</p>"), 0);
         await expect(exportPdf([plain, slide(html, 1)], "4:5")).rejects.toMatchObject({
           status: 422,
