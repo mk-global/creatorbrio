@@ -19,7 +19,9 @@ import {
   floatWav,
   loudnessTargets,
   measureArgs,
+  MIX_BATCH_SOUNDS,
   mixRun,
+  mixRuns,
   normaliseArgs,
   parseLoudnorm,
   rangeTarget,
@@ -152,6 +154,23 @@ describe("envelope gain signal", () => {
     expect(maxError(envelope, total)).toBe(0);
   });
 
+  it("computes a clip's span of the gain signal exactly as the whole render's", () => {
+    const envelope: GainPoint[] = [
+      { atUs: 0, gain: 0 },
+      { atUs: 333_333, gain: 0.8 },
+      { atUs: 1_250_000, gain: 0.8 },
+      { atUs: 1_250_000, gain: 0.2 },
+      { atUs: 2_000_001, gain: 1 },
+    ];
+    const whole = envelopeSamples(envelope, 2 * AUDIO_SAMPLE_RATE + 7);
+    for (const [from, count] of [[0, 100], [15_999, 30_001], [59_999, 36_008], [95_000, 2_000]]) {
+      const span = envelopeSamples(envelope, count, from);
+      expect(span.length).toBe(count);
+      // Sample for sample the same float, past the envelope's end included.
+      expect(Array.from(span)).toEqual(Array.from(whole.subarray(from, Math.min(from + count, whole.length))).concat(new Array(Math.max(0, from + count - whole.length)).fill(0)));
+    }
+  });
+
   it("follows gainAt where points share a time", () => {
     const envelope: GainPoint[] = [
       { atUs: 0, gain: 0.5 },
@@ -205,7 +224,10 @@ describe("audio mix run", () => {
       (index) => `/work/gain-${index}.wav`
     );
     expect(run.inputs).toEqual(["-ss", "1.5", "-i", "file:/media/clip.mov", "-i", "file:/media/voice.wav", "-i", "file:/work/gain-1.wav"]);
-    expect(run.envelopes).toEqual([{ sourceIndex: 1, file: "/work/gain-1.wav" }]);
+    // The gain signal covers the clip only: 75 frames from frame 45.
+    expect(run.envelopes).toEqual([{ sourceIndex: 1, file: "/work/gain-1.wav", fromSample: 72000, samples: 120000 }]);
+    expect(run.consumes).toEqual(["/work/gain-1.wav"]);
+    expect([run.fromSample, run.samples, run.output]).toEqual([0, 192000, "/work/mix.wav"]);
     const [first, second, gain, shaped, mix] = run.graph.split(";");
     // Each source follows its stream's timestamps (a late start or a gap of 10 ms or more becomes silence), not its sample count.
     expect(first).toContain("[0:a:0]aresample=48000:async=1:min_hard_comp=0.01:first_pts=0,aformat=");
@@ -214,11 +236,11 @@ describe("audio mix run", () => {
     expect(first).not.toContain("amultiply");
     expect(first).toMatch(/atrim=end_sample=192000,apad=whole_len=192000\[a0\]$/);
     expect(second).toContain("[1:a:0]pan=stereo|c0=c0|c1=c0,aresample=48000:async=1:min_hard_comp=0.01:first_pts=0,aformat=");
-    expect(second).toContain("atrim=end_sample=120000,apad=whole_len=120000");
-    expect(second).toContain("adelay=delays=72000S:all=1,asetpts=N/SR/TB");
-    expect(second).toMatch(/atrim=end_sample=192000,apad=whole_len=192000\[p1\]$/);
+    // A shaped sound is multiplied by its gain over the clip, then delayed into place.
+    expect(second).toMatch(/atrim=end_sample=120000,apad=whole_len=120000\[p1\]$/);
+    expect(second).not.toContain("adelay");
     expect(gain).toBe("[2:a:0]aformat=sample_fmts=flt:sample_rates=48000:channel_layouts=mono,pan=stereo|c0=c0|c1=c0,aformat=sample_fmts=flt:sample_rates=48000:channel_layouts=stereo[g1]");
-    expect(shaped).toBe("[p1][g1]amultiply,atrim=end_sample=192000,apad=whole_len=192000[a1]");
+    expect(shaped).toBe("[p1][g1]amultiply,adelay=delays=72000S:all=1,asetpts=N/SR/TB,atrim=end_sample=192000,apad=whole_len=192000[a1]");
     expect(mix).toBe("[a0][a1]amix=inputs=2:normalize=0:duration=longest:dropout_transition=0,atrim=end_sample=192000,apad=whole_len=192000,aformat=sample_fmts=flt:sample_rates=48000:channel_layouts=stereo[mix]");
     expect(run.outputs).toEqual(expect.arrayContaining(["-c:a", "pcm_f32le", "-fflags", "+bitexact", "-map_metadata", "-1"]));
     expect(run.outputs.at(-1)).toBe("file:/work/mix.wav");
@@ -232,6 +254,67 @@ describe("audio mix run", () => {
 
   it("refuses a sound whose media is missing", () => {
     expect(() => mixRun(plan({ audio: [source({ mediaId: "nope" })] }), files, "/work/mix.wav", () => "/work/gain.wav")).toThrow(GraphError);
+  });
+
+  describe("in batches", () => {
+    /** 40 one-second sounds, each shaped, starting every half second in reverse plan order, over 21 s. */
+    const many = plan({
+      durationFrames: 630,
+      audio: Array.from({ length: 40 }, (_, i) =>
+        source({ clipId: `c${i}`, mediaId: i % 2 ? "m1" : "m2", startFrame: (39 - i) * 15, durationFrames: 30, envelope: [{ atUs: 0, gain: 0.5 }, { atUs: 21_000_000, gain: 0.5 }] })
+      ),
+    });
+    const at = (name: string) => `/w/${name}`;
+    const inputCount = (run: { inputs: string[] }) => run.inputs.filter((a) => a === "-i").length;
+
+    it("is one run, the same as mixRun, while the plan has at most a batch of sounds", () => {
+      const few = plan({ durationFrames: 120, audio: many.audio.slice(0, MIX_BATCH_SOUNDS) });
+      const runs = mixRuns(few, files, "/w/mix.wav", at);
+      expect(runs).toEqual([mixRun(few, files, "/w/mix.wav", (i) => at(`gain-${i}.wav`))]);
+    });
+
+    it("mixes sounds in batches by start, each over its own span, then sums the batches", () => {
+      const runs = mixRuns(many, files, "/w/mix.wav", at, 8);
+      expect(runs.map((r) => r.output)).toEqual(["/w/mix-1-1.wav", "/w/mix-1-2.wav", "/w/mix-1-3.wav", "/w/mix-1-4.wav", "/w/mix-1-5.wav", "/w/mix.wav"]);
+      // The first batch holds the 8 earliest sounds, the plan's last eight: frames 0 to 105 starting, the last ending at frame 135.
+      expect(runs[0].envelopes.map((e) => e.sourceIndex)).toEqual([39, 38, 37, 36, 35, 34, 33, 32]);
+      expect([runs[0].fromSample, runs[0].samples]).toEqual([0, 216_000]);
+      expect(runs[1].fromSample).toBe(192_000);
+      // A sound is delayed within its batch, not from the render's start.
+      expect(runs[1].graph).toContain("adelay=delays=24000S:all=1");
+      // Every sound is in exactly one batch, and every batch reads at most 8 sounds and their gain signals.
+      expect(runs.slice(0, -1).flatMap((r) => r.envelopes.map((e) => e.sourceIndex)).sort((a, b) => a - b)).toEqual([...Array(40).keys()]);
+      for (const run of runs.slice(0, -1)) expect(inputCount(run)).toBe(16);
+      // The last run sums the five batch mixes, each placed at its batch's start, over the whole render.
+      const last = runs.at(-1)!;
+      expect(last.inputs).toEqual(runs.slice(0, -1).flatMap((r) => ["-i", `file:${r.output}`]));
+      expect(last.graph).toContain("[4:a:0]aformat=sample_fmts=flt:sample_rates=48000:channel_layouts=stereo,asetpts=N/SR/TB,atrim=end_sample=216000,apad=whole_len=216000,adelay=delays=768000S:all=1");
+      expect(last.graph).toContain("amix=inputs=5:normalize=0");
+      expect([last.fromSample, last.samples, last.envelopes]).toEqual([0, 1_008_000, []]);
+      // Each run lists the scratch it alone reads, so the batches can be removed once summed.
+      expect(last.consumes).toEqual(runs.slice(0, -1).map((r) => r.output));
+      expect(runs[0].consumes).toEqual(runs[0].envelopes.map((e) => e.file));
+    });
+
+    it("sums batches in batches again when there are many", () => {
+      const runs = mixRuns(many, files, "/w/mix.wav", at, 3);
+      // 14 batches of sounds, 5 of those, 2 of those, then the mix.
+      expect(runs.filter((r) => r.output.startsWith("/w/mix-1-"))).toHaveLength(14);
+      expect(runs.filter((r) => r.output.startsWith("/w/mix-2-"))).toHaveLength(5);
+      expect(runs.filter((r) => r.output.startsWith("/w/mix-3-"))).toHaveLength(2);
+      expect(runs.at(-1)!.output).toBe("/w/mix.wav");
+      for (const run of runs) expect(inputCount(run)).toBeLessThanOrEqual(6);
+      // A run only reads batches written by runs before it.
+      const written = new Set<string>();
+      for (const run of runs) {
+        for (const file of run.consumes.filter((f) => f.includes("/mix-"))) expect(written.has(file)).toBe(true);
+        written.add(run.output);
+      }
+    });
+
+    it("refuses a batch of fewer than two sounds", () => {
+      expect(() => mixRuns(many, files, "/w/mix.wav", at, 1)).toThrow(GraphError);
+    });
   });
 
   it("keeps the graph the same size however many points an envelope has", () => {
