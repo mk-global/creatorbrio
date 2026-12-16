@@ -117,9 +117,31 @@ The contract also declares the helpers realisation calls (implemented by B3):
 
 ## Storage
 
-The library is to be plain files keyed by media hash and analyser version, beside the media registry, built by durable background jobs as the registry's preview files are: no database, vector store or knowledge graph.
+The library is plain files keyed by media hash and analyser version, beside the media registry, built by durable background jobs as the registry's preview files are: no database, vector store or knowledge graph.
 An analyser upgrade writes new files beside the old ones, and the library version changes with them.
-Ingestion and the files' layout are B2's.
+
+## Analyses
+
+Each analyser is a kind of media job (`src/lib/video/library/analysers.ts`), run by the media registry's job runner with the preview job's lifecycle: queued on import and at startup, one job at a time in a process, the media's lock across processes, transient failures tried three times, interrupted jobs queued again, and a person's retry ([video-media-registry.md](video-media-registry.md#the-job)).
+Analysers run only for imported videos: generated media, sound alone and pictures alone have none.
+A version is published whole into `objects/<mediaId>/analysis/<analyser>@<version>/`, and a new version is queued for every video at the next start and written beside the old one.
+
+| Analyser | Writes | What it does |
+|---|---|---|
+| `creatorbrio.subtitles@1` | `transcript.json` | Reads the video's text subtitles as its transcript (below), or records that it has none. |
+| `creatorbrio.shots@1` | `shots.json` | FFmpeg's scene-change detection on frames scaled to 256 pixels wide, at a score above 0.3; the shots tile the video. |
+
+`readLibrarySnapshot(registry, collections)` (`src/lib/video/library/snapshot.ts`) reads, for each media of the collections it is given, each analyser's newest published version, and a media is in the snapshot once it has both a transcript and shots.
+The job files record counts only, never subtitle text, and no subtitle text is logged.
+
+### Text subtitles
+
+The subtitles are what the film's makers wrote down for its words, so they are read before speech recognition is considered.
+A stream is usable when FFmpeg reads it as text (SubRip, WebVTT, ASS or mov_text), it is not forced (forced subtitles hold a few lines only), and it is in English or states no language (another language is a translation).
+English comes before unstated, plain before hearing-impaired, then the default stream, then the first.
+FFmpeg converts the chosen stream to SubRip, bounded to 16 MiB, and each cue is cleaned of what is not spoken: markup, sound descriptions in square brackets or in capitals within parentheses, music notes and speaker labels.
+Each cue's words share its time in proportion to their length, start times never go back where cues overlap, and a sentence ends at its punctuation, at a new speaker's dash, at a silence of two seconds or more, or after 80 words.
+Image subtitles (PGS, DVB, VobSub) are not read.
 
 ## The fixture library
 
@@ -129,6 +151,6 @@ Ingestion and the files' layout are B2's.
 
 ## Not built yet
 
-- Ingestion: subtitle import, whisper.cpp transcription, shot detection, scene summaries, the files the library is read from, and the per-collection basis recorded in the media registry (B2).
+- The routes that show a media's analyses and retry a failed one, whisper.cpp transcription for videos without text subtitles, scene summaries, and collections with their basis recorded in the media registry (B2: #422, #418, #419, #420).
 - The composition helpers' implementations (B3).
 - Full-series indexing, an external volume and thumbnails (deferred on #398).

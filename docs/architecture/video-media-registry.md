@@ -24,8 +24,10 @@ data/video-media/
     original.<ext>   the imported bytes, mode 0444
     record.json      the record
     job.json         the derived-files job
-    job.lock         present only while a process runs the job
+    job.lock         present only while a process runs one of the media's jobs
     proxy.mp4 | proxy.m4a | proxy.png, poster.jpg, peaks.json
+    analysis-jobs/   one job file per analyser version, for imported videos (#417)
+    analysis/<analyser>@<version>/   what that version wrote, published whole
   tmp/               imports and job attempts being built
 ```
 
@@ -77,6 +79,7 @@ The brand background is a deterministic gradient a person is unlikely to import 
 
 Each media has one job that makes its preview files.
 They are previews only.
+An imported video also has one job per analyser version of the source library (#417; [video-source-library.md](video-source-library.md#analyses)), run by the same runner with the same lifecycle: what follows holds for every job, and the routes below are the preview job's.
 
 | Media | Files |
 |---|---|
@@ -101,8 +104,8 @@ queued ──▶ running ──▶ succeeded
 ```
 
 - An import queues its job; when the API starts, any media with a missing, queued or interrupted job is queued too.
-- One job runs at a time in a process.
-  `job.lock`, created exclusively, keeps a second process from running the same media; a lock whose process has stopped is taken over.
+- One job runs at a time in a process, whatever its kind.
+  `job.lock`, created exclusively, keeps a second process from working on the same media; a lock whose process has stopped is taken over.
 - A job found `running` whose owner has stopped was interrupted, for example by a server restart, and is queued again.
 - Stopping the job runner also ends this startup recovery: it writes and queues nothing more, and waiting for the runner to be idle includes it.
 - Each attempt builds its files in a scratch folder under `tmp/`, and they are renamed into the media's folder only when all of them exist.
