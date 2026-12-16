@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { STUDIO_HEADER, StudioApi } from "@/lib/video/studio/api";
 
-const RUN = { state: "idle", reason: null, active: false, passes: 1, budget: { capUsd: 2, spentUsd: 0.04, uncertainUsd: 0, narrationCharacters: 0, otherPaidUsd: 0, estimate: true }, report: null };
+const RUN = { state: "idle", reason: null, active: false, passes: 1, budget: { capUsd: 2, spentUsd: 0.04, uncertainUsd: 0, narrationCharacters: 0, narrationUncertainCharacters: 0, otherPaidUsd: 0, estimate: true }, report: null };
 
 function recording(answer: unknown) {
   const sent: { method: string; url: string; body: unknown; header: string | null }[] = [];
@@ -33,11 +33,13 @@ describe("automatic production through the Studio's API client", () => {
     expect(await api.stopAutopilot("auto/1")).toEqual(RUN);
     expect(await api.resumeAutopilot("auto/1")).toEqual(RUN);
     expect(await api.setAutopilotBudget("auto/1", 5)).toEqual(RUN);
+    expect(await api.retryAutopilotNarration("auto/1", "scene-2")).toEqual(RUN);
     expect(sent.map(({ method, url, body }) => ({ method, url, body }))).toEqual([
       { method: "GET", url: "/api/video/productions/auto%2F1/autopilot", body: undefined },
       { method: "POST", url: "/api/video/productions/auto%2F1/autopilot/stop", body: {} },
       { method: "POST", url: "/api/video/productions/auto%2F1/autopilot/resume", body: {} },
       { method: "PUT", url: "/api/video/productions/auto%2F1/autopilot/budget", body: { capUsd: 5 } },
+      { method: "POST", url: "/api/video/productions/auto%2F1/autopilot/retry-narration", body: { sceneId: "scene-2" } },
     ]);
     expect(sent.every((s) => s.header === STUDIO_HEADER.value)).toBe(true);
   });

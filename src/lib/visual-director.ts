@@ -14,8 +14,8 @@ import {
   BASELINE_DEFAULT_SLIDES,
   EDIT_KINDS,
   MAX_IMAGE_TASKS,
-  explicitPageCounts,
   explicitSlideCounts,
+  explicitUnitCounts,
   mentionsCover,
   planSummary,
   validatePlan,
@@ -127,7 +127,7 @@ export const DIRECTOR_FAILURE_MESSAGES: Record<DirectorFailureCode, string> = {
   invalid_plan:
     "CreatorBrio could not use the visual plan it made for this message, so nothing was changed. Send the same message again to plan it afresh.",
   slide_count_mismatch:
-    'The visual plan\'s slide count could not be used. Nothing was changed; say how many slides you want, from 1 to 20 (for example "10 slides"), and send your message again.',
+    'The visual plan\'s slide count could not be used. Nothing was changed; say how many slides you want, from 1 to 20, written as a number of slides such as "10 slides", and send your message again.',
   capability_unavailable: "This request needs something this machine cannot do yet. Nothing was changed.",
 };
 
@@ -394,7 +394,7 @@ export function buildDirectorInput(
       ? [`Project format: ${FORMATS[formatOf(carousel)].name}. It has ${limit === 1 ? "exactly one slide; plan 1 slide whatever the message says" : `at most ${limit} slides`}.`]
       : [];
   const counts = explicitSlideCounts(message);
-  const pages = explicitPageCounts(message);
+  const unitCounts = explicitUnitCounts(message);
   const known = new Set([...request.references.map((r) => r.id), ...request.assets.map((a) => a.asset.id)]);
   const brief = briefForCarousel(carousel.creativeBrief, known);
   const research = confirmedResearchOf(carousel.research);
@@ -412,7 +412,7 @@ export function buildDirectorInput(
               .sort((a, b) => a.order - b.order)
               .map((s, i) => `- Slide ${i + 1}${s.notes ? `: ${s.notes.slice(0, 200)}` : ""}`)),
         `Slide counts stated in the message: ${counts.length > 0 ? counts.join(", ") : "none"}`,
-        `Page counts stated in the message: ${pages.length > 0 ? `${pages.join(", ")} (a document carousel's pages are its slides; a count that describes a source document is not a request)` : "none"}`,
+        `Other counts stated in the message: ${unitCounts.length > 0 ? `${unitCounts.join(", ")} (in pages, images or slides described in other words; one is a slide count when it describes what to make, not when it describes a source such as "my 40-page ebook" or "use my 3 images")` : "none"}`,
         `The message mentions a cover: ${mentionsCover(message) ? "yes" : "no"}`,
         `Baseline default for a new request: ${Math.min(BASELINE_DEFAULT_SLIDES, limit)} ${Math.min(BASELINE_DEFAULT_SLIDES, limit) === 1 ? "slide" : "slides"}`,
         `Image limit: at most ${MAX_IMAGE_TASKS} generated images per request`,

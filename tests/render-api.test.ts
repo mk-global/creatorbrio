@@ -14,6 +14,7 @@ import { promisify } from "node:util";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { ApiContext } from "@/lib/video/production/api/handlers";
+import { COMPILER_VERSION } from "@/lib/video/render/compile";
 import { RenderFailure } from "@/lib/video/render/execute-types";
 import { RenderJobs } from "@/lib/video/render/jobs";
 import type { RenderPipeline } from "@/lib/video/render/render-record";
@@ -475,7 +476,7 @@ describe.skipIf(E2E_MISSING)(`the real pipeline through the API${E2E_MISSING ? `
       revision: 7,
       profile: { id: "instagram", version: 1 },
       planVersion: 1,
-      compilerVersion: 1,
+      compilerVersion: COMPILER_VERSION,
       canvas: { width: 1080, height: 1920, fps: 30 },
       durationFrames: 45,
       inputs: [{ mediaId, kind: "video" }],

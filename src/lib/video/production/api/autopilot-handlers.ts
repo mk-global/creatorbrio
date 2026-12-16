@@ -7,6 +7,7 @@
  * | `GET .../productions/[id]/autopilot`: the run, its budget and latest report | yes | no |
  * | `POST .../autopilot/stop`, `.../autopilot/resume` (also Continue)             | yes | no |
  * | `PUT .../autopilot/budget`                                                    | yes | no |
+ * | `POST .../autopilot/retry-narration`: "Try once more" for a take charged and not delivered (#366) | yes | no |
  *
  * Starting a run spends the person's model budget, so only a person may do
  * it. The production is created as the person: their instruction is the
@@ -14,9 +15,11 @@
  * no paths, owners, attempts' raw output or provider messages.
  */
 import { getBrandById, getDefaultBrandId } from "@/lib/brand";
+import { voiceSnapshot } from "@/lib/video/narration/config";
 import { BRIEF_LIMITS } from "@/lib/creative-brief";
-import { autopilotController, MAX_BUDGET_USD, type ControlResult, type RunStatus } from "../../autopilot/controller";
-import { NEW_PRODUCTION_FORMATS, newAutopilotProduction, type NewProductionFormat } from "../new-production";
+import { autopilotController, MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS, type ControlResult, type RunStatus } from "../../autopilot/controller";
+import { durationRange, NEW_PRODUCTION_FORMATS, newAutopilotProduction, type NewProductionFormat } from "../new-production";
+import { ID_PATTERN } from "../primitives";
 import type { ApiContext } from "./handlers";
 import { authorize, run } from "./handlers";
 import { errorResponse, failureResponse, HttpFailure, okResponse, readJsonObject, selectFields } from "./http";
@@ -47,6 +50,9 @@ export function runView(status: RunStatus) {
       spentUsd: round(r.budget.spentUsd),
       uncertainUsd: round(r.budget.uncertainUsd),
       narrationCharacters: r.budget.narrationCharacters,
+      narrationUncertainCharacters: r.budget.narrationUncertainCharacters ?? 0,
+      // The person's narration cap in characters, or null when none is set and nothing is narrated (#348).
+      narrationCapCharacters: r.budget.narrationCapCharacters !== undefined && r.budget.narrationCapCharacters > 0 ? r.budget.narrationCapCharacters : null,
       otherPaidUsd: round(r.budget.otherPaidUsd),
       estimate: true,
     },
@@ -68,11 +74,16 @@ const round = (usd: number) => Math.round(usd * 1e6) / 1e6;
 
 function controlResponse(result: ControlResult, status = 200): Response {
   if (result.ok) return okResponse({ run: runView(result.status) }, status);
-  const http = { not_found: 404, no_run: 404, already_started: 409, invalid_budget: 400 }[result.code];
+  const http = { not_found: 404, no_run: 404, already_started: 409, invalid_budget: 400, nothing_to_retry: 409 }[result.code];
   return errorResponse(http, { code: result.code, message: result.message });
 }
 
 const invalid = (message: string) => new HttpFailure(errorResponse(400, { code: "invalid_field", message }));
+/** A cap outside its range, refused with the code and words the controller has always used for one. */
+const invalidBudget = (message: string) => new HttpFailure(errorResponse(400, { code: "invalid_budget", message }));
+
+const NARRATION_RULE = `narrationCharacters must be a whole number of characters from 1 to ${MAX_NARRATION_CHARACTERS}`;
+const validNarrationCharacters = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 1 && v <= MAX_NARRATION_CHARACTERS;
 
 /** The instruction with line breaks and runs of spaces made single spaces, as the brief stores it. */
 export function normalizeInstruction(raw: unknown): string {
@@ -99,26 +110,37 @@ function nameFrom(instruction: string): string {
 export function startAutopilot(request: Request): Promise<Response> {
   return run(async () => {
     const { ctx } = await authorize(request, null, { human: true });
-    const fields = selectFields(await readJsonObject(request), ["instruction", "format"], ["brandId", "budgetUsd"]);
+    const fields = selectFields(await readJsonObject(request), ["instruction", "format"], ["brandId", "budgetUsd", "durationSeconds", "narrationCharacters"]);
     const instruction = normalizeInstruction(fields.instruction);
     if (typeof fields.format !== "string" || !Object.prototype.hasOwnProperty.call(NEW_PRODUCTION_FORMATS, fields.format)) {
       throw invalid(`format must be one of: ${Object.keys(NEW_PRODUCTION_FORMATS).join(", ")}`);
     }
-    let brandId: string;
-    if (fields.brandId === undefined) brandId = await getDefaultBrandId();
-    else if (typeof fields.brandId !== "string" || !(await getBrandById(fields.brandId))) throw invalid("brandId must name one of your brands");
-    else brandId = fields.brandId;
+    const brandId = fields.brandId === undefined ? await getDefaultBrandId() : fields.brandId;
+    const brand = typeof brandId === "string" ? await getBrandById(brandId) : null;
+    if (!brand) throw invalid("brandId must name one of your brands");
     const budget = fields.budgetUsd;
     if (budget !== undefined && (typeof budget !== "number" || !Number.isFinite(budget) || budget <= 0 || budget > MAX_BUDGET_USD)) {
       throw invalid(`budgetUsd must be more than 0 and at most ${MAX_BUDGET_USD}`);
     }
+    // No narration cap is the person's choice of a silent video (#348).
+    const narrationCharacters = fields.narrationCharacters;
+    if (narrationCharacters !== undefined && !validNarrationCharacters(narrationCharacters)) throw invalid(NARRATION_RULE);
+
+    const format = fields.format as NewProductionFormat;
+    const range = durationRange(format);
+    const seconds = fields.durationSeconds;
+    if (seconds !== undefined && (typeof seconds !== "number" || !Number.isInteger(seconds) || seconds < range.min || seconds > range.max)) {
+      throw invalid(`durationSeconds must be a whole number of seconds from ${range.min} to ${range.max} for this format`);
+    }
 
     const productionId = ctx.newId("auto");
     const created = await ctx.store.create(
-      newAutopilotProduction({ id: productionId, name: nameFrom(instruction), at: ctx.now(), format: fields.format as NewProductionFormat, brandId, instruction })
+      // The brand's narration default becomes the production's own voice, fixed from here on (#347).
+      newAutopilotProduction({ id: productionId, name: nameFrom(instruction), at: ctx.now(), format, brandId: brand.id, instruction, voice: voiceSnapshot(brand.narration), ...(seconds === undefined ? {} : { durationSeconds: seconds as number }) })
     );
     if (created.status !== "applied") return failureResponse(created);
-    const started = await autopilotFor(ctx).start(productionId, (budget as number | undefined) ?? undefined);
+    // A new run researches, checks and scripts (#345); a run started before keeps its own pipeline.
+    const started = await autopilotFor(ctx).start(productionId, (budget as number | undefined) ?? undefined, { pipeline: "narrated", ...(narrationCharacters === undefined ? {} : { narrationCapCharacters: narrationCharacters }) });
     if (!started.ok) return controlResponse(started);
     return okResponse({ status: "started", productionId, run: runView(started.status) }, 201);
   });
@@ -153,10 +175,32 @@ export function resumeAutopilot(request: Request, productionId: string): Promise
   });
 }
 
+/** Sends a scene's take the engine charged for and did not deliver once more, on the person's word only, and resumes the run (#366). */
+export function retryAutopilotNarration(request: Request, productionId: string): Promise<Response> {
+  return run(async () => {
+    const { ctx } = await authorize(request, productionId, { human: true });
+    const { sceneId } = selectFields(await readJsonObject(request), ["sceneId"]);
+    if (typeof sceneId !== "string" || !ID_PATTERN.test(sceneId)) throw invalid("sceneId must be a scene's id");
+    return controlResponse(await autopilotFor(ctx).retryNarration(productionId, sceneId));
+  });
+}
+
 export function setAutopilotBudget(request: Request, productionId: string): Promise<Response> {
   return run(async () => {
     const { ctx } = await authorize(request, productionId, { human: true });
-    const fields = selectFields(await readJsonObject(request), ["capUsd"]);
-    return controlResponse(await autopilotFor(ctx).setBudget(productionId, fields.capUsd as number));
+    // Either cap, or both (#348): each is checked before either is changed.
+    const fields = selectFields(await readJsonObject(request), [], ["capUsd", "narrationCharacters"]);
+    // Neither is refused as the required capUsd always was, naming both now that either will do.
+    if (fields.capUsd === undefined && fields.narrationCharacters === undefined) {
+      throw new HttpFailure(errorResponse(400, { code: "missing_field", message: "capUsd or narrationCharacters is required", fields: ["capUsd", "narrationCharacters"] }));
+    }
+    if (fields.capUsd !== undefined && (typeof fields.capUsd !== "number" || !Number.isFinite(fields.capUsd) || fields.capUsd <= 0 || fields.capUsd > MAX_BUDGET_USD)) {
+      throw invalidBudget(`the budget must be more than $0 and at most $${MAX_BUDGET_USD}`);
+    }
+    if (fields.narrationCharacters !== undefined && !validNarrationCharacters(fields.narrationCharacters)) throw invalidBudget(NARRATION_RULE);
+    const controller = autopilotFor(ctx);
+    let result = fields.capUsd === undefined ? null : await controller.setBudget(productionId, fields.capUsd as number);
+    if ((result === null || result.ok) && fields.narrationCharacters !== undefined) result = await controller.setNarrationBudget(productionId, fields.narrationCharacters as number);
+    return controlResponse(result!);
   });
 }

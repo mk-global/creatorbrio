@@ -8,7 +8,7 @@ import { PUT as putSlide } from "@/app/api/carousels/[id]/slides/[slideId]/route
 import { PUT as putBrand, GET as getBrandRoute } from "@/app/api/brand/route";
 import { POST as postCarousel } from "@/app/api/carousels/route";
 import { createCarousel, addSlide, getCarousel } from "@/lib/carousels";
-import { getBrand } from "@/lib/brand";
+import { getBrand, updateBrand } from "@/lib/brand";
 import type { Carousel, Slide } from "@/types/carousel";
 import type { BrandConfig } from "@/types/brand";
 
@@ -277,6 +277,32 @@ describe("PUT /api/brand", () => {
     expect(brand.colors.accent).toBe("#C77B5A");
     expect(brand.colors.primary).toBe("#111111");
     expect(brand.name).toBe("Studio");
+  });
+
+  it("holds a narration default to the same rule as /api/brands, never dropping it silently (#347)", async () => {
+    const refused = await putBrand(jsonRequest("http://localhost:3000/api/brand", { narration: { engine: "cloud", voiceId: "v" } }));
+    expect(refused.status).toBe(400);
+    expect(((await refused.json()) as { error: string }).error).toMatch(/narration\.engine/);
+    expect((await getBrand()).narration).toBeUndefined();
+    const narration = { engine: "elevenlabs", voiceId: "voice-1", direction: { rate: 1.1 } };
+    const saved = await putBrand(jsonRequest("http://localhost:3000/api/brand", { narration }));
+    expect(saved.status).toBe(200);
+    expect((await getBrand()).narration).toEqual(narration);
+    // The setup form posts the whole brand back without narration; the default stays.
+    await putBrand(jsonRequest("http://localhost:3000/api/brand", { name: "Studio" }));
+    expect((await getBrand()).narration).toEqual(narration);
+  });
+
+  it("accepts the whole brand posted back with a narration stored under an earlier rule, and holds a changed one to the rule, naming the word (#347)", async () => {
+    const stale = { engine: "elevenlabs" as const, voiceId: "voice-abc", pronunciations: { "Apollo 13": "apollo thirteen", "Dr.": "Doctor" } };
+    await updateBrand({ narration: stale });
+    const whole = JSON.parse(JSON.stringify(await getBrand()));
+    expect((await putBrand(jsonRequest("http://localhost:3000/api/brand", { ...whole, name: "Studio" }))).status).toBe(200);
+    expect((await getBrand()).narration).toEqual(stale);
+    const refused = await putBrand(jsonRequest("http://localhost:3000/api/brand", { narration: { ...stale, voiceId: "voice-xyz" } }));
+    expect(refused.status).toBe(400);
+    expect(((await refused.json()) as { error: string }).error).toContain('the word "Apollo 13"');
+    expect((await getBrand()).narration).toEqual(stale);
   });
 
   it("drops unknown fields instead of writing them into brand.json", async () => {

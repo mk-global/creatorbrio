@@ -11,6 +11,7 @@
 import type {
   AudioClip,
   AutomaticAdvance,
+  Claim,
   Clip,
   Keyframe,
   Production,
@@ -25,6 +26,8 @@ import type {
   VideoClip,
 } from "@/types/production";
 import { framesToSourceSpanUs } from "../time";
+import { captionTexts } from "../caption-source";
+import { claimBasis, sameClaimContent } from "../claims";
 import type { Actor, AdvanceRequest, ChangeIssueCode, ChangeSet, ProductionOp } from "./types";
 
 export class OpFailure extends Error {
@@ -212,8 +215,26 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
     case "upsertClaim": {
       const research = doc.research ?? fail("not_found", path, "this production has no research dossier yet");
       const index = research.claims.findIndex((c) => c.id === op.claim.id);
-      if (index >= 0) research.claims[index] = copy(op.claim);
-      else research.claims.push(copy(op.claim));
+      const next: Claim = copy(op.claim);
+      if (index >= 0) {
+        // A verification describes the content it judged: it stays only while that content is unchanged (#342).
+        const kept = research.claims[index].verification;
+        if (kept && sameClaimContent(research.claims[index], next)) next.verification = kept;
+        research.claims[index] = next;
+      } else research.claims.push(next);
+      return;
+    }
+    case "setClaimVerification": {
+      const claim = doc.research?.claims.find((c) => c.id === op.claimId) ?? fail("not_found", `${path}.claimId`, "no claim with this id");
+      if (op.verification === null) {
+        delete claim.verification;
+        return;
+      }
+      // Only a verdict on the claim as it is now may be recorded.
+      if (op.verification.basis !== claimBasis(doc, claim)) {
+        fail("invalid_op", `${path}.verification.basis`, "this verification was made for other content than the claim holds now");
+      }
+      claim.verification = copy(op.verification);
       return;
     }
     case "initScript":
@@ -252,6 +273,12 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
     case "removeScriptLine": {
       const { section, index } = findLine(doc, op.lineId, `${path}.lineId`);
       section.lines.splice(index, 1);
+      return;
+    }
+    case "setScriptChapters": {
+      const s = script(doc, path);
+      if (op.chapters.length === 0) delete s.chapters;
+      else s.chapters = copy(op.chapters);
       return;
     }
     case "setScriptStatus":
@@ -367,7 +394,12 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
       (track.clips as Clip[]).splice(index, 1);
       if (op.ripple) {
         const end = clip.start + clip.duration;
-        for (const other of track.clips as Clip[]) if (other.start >= end) other.start -= clip.duration;
+        for (const other of track.clips as Clip[]) {
+          if (other.start < end) continue;
+          other.start -= clip.duration;
+          // A clip a ripple moves is stamped as a move stamps it, so what follows a moved clip (a take's captions) follows it too (#366).
+          if (state.changeSet.by !== "system" || other.provenance.by === "system") other.provenance = stamp(state);
+        }
       }
       return;
     }
@@ -375,7 +407,8 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
       const found = findClip(doc, op.clipId, `${path}.clipId`);
       const clip = found.clip;
       clip.start = op.start;
-      clip.provenance = stamp(state);
+      // Automatic production moves whole scenes to keep them contiguous; that never makes a person's or an agent's clip its own (#345).
+      if (state.changeSet.by !== "system" || clip.provenance.by === "system") clip.provenance = stamp(state);
       if (op.trackId !== undefined && op.trackId !== found.track.id) {
         const target = findTrack(doc, op.trackId, `${path}.trackId`);
         (found.track.clips as Clip[]).splice(found.index, 1);
@@ -438,6 +471,15 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
       const { clip } = findClip(doc, op.clipId, `${path}.clipId`);
       if (op.sceneId === null) delete clip.sceneId;
       else clip.sceneId = op.sceneId;
+      clip.provenance = stamp(state);
+      return;
+    }
+    case "keepCaptionWords": {
+      // Whose words a caption holds is its stamp: this one is the person's from now on, with the words it has.
+      const { clip } = findClip(doc, op.clipId, `${path}.clipId`);
+      if (clip.kind !== "graphics" || captionTexts(clip) === null) fail("invalid_op", `${path}.clipId`, "only a captions clip holds words to keep");
+      // What a locked scene's caption shows never changes, and keeping its words would show them instead of the script.
+      if (doc.storyboard?.scenes.find((s) => s.id === clip.sceneId)?.status === "locked") fail("forbidden", `${path}.clipId`, "a locked scene's caption cannot change");
       clip.provenance = stamp(state);
       return;
     }

@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { listBrands, createBrand } from "@/lib/brand";
 import { dataErrorResponse } from "@/lib/api-errors";
-import { pickBrandUpdate } from "@/lib/api-input";
+import { pickBrandNarration, pickBrandUpdate } from "@/lib/api-input";
 
 export async function GET() {
   try {
@@ -19,6 +19,9 @@ export async function POST(request: Request) {
     const body = await request.json();
     // Only the configurable fields; the id and timestamps are server-owned.
     const fields = pickBrandUpdate(body);
+    const narration = pickBrandNarration(body);
+    if (!narration.ok) return NextResponse.json({ error: narration.error }, { status: 400 });
+    if (narration.narration !== undefined) fields.narration = narration.narration;
     if (!fields.name?.trim()) {
       return NextResponse.json({ error: "Name is required" }, { status: 400 });
     }

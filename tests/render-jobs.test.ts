@@ -4,17 +4,20 @@
  * verification failures kept but unserved, cancel and retry, restart
  * recovery, the cross-process lock, duplicate requests and the snapshot.
  */
+import { createHash } from "node:crypto";
 import { hostname } from "node:os";
-import { mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { ToolError } from "@/lib/video/media/tools";
 import { processStartedAt } from "@/lib/video/process-owner";
+import { ProductionStore } from "@/lib/video/production/store";
 import { RenderFailure } from "@/lib/video/render/execute-types";
 import { RenderJobs } from "@/lib/video/render/jobs";
 import { classifyRenderError, type RenderJob, type RenderPipeline } from "@/lib/video/render/render-record";
+import type { Production } from "@/types/production";
 import { footageProduction } from "./helpers/production-fixtures";
 import { deferred, FAILING, fakePipeline, untilAborted } from "./helpers/render-fixtures";
 
@@ -750,5 +753,68 @@ describe("requests", () => {
     expect(await runner.list("prod-none")).toEqual([]);
     expect(await runner.list("../etc")).toEqual([]);
     expect(await runner.read("prod-none", "../../x")).toBeNull();
+  });
+});
+
+describe("a schema upgrade (#351)", () => {
+  /** The key the schema 3 code recorded: the SHA-256 of the snapshot's JSON as it was requested. */
+  const recordedKey = (doc: unknown) => createHash("sha256").update(JSON.stringify(doc), "utf-8").digest("hex");
+
+  it("joins a render the schema 3 code left running when the upgraded server is asked for the same revision", async () => {
+    // The schema 3 code's own data (#350's fixture): its store and its render of revision 7, which it requested from that store.
+    const fixture = path.join(__dirname, "fixtures", "autopilot-paused-schema-3");
+    const storeRoot = path.join(path.dirname(root), "video");
+    await cp(path.join(fixture, "video"), storeRoot, { recursive: true });
+    await cp(path.join(fixture, "video-renders"), root, { recursive: true });
+    const dir = path.join(root, "auto-1", "render-0mx8p91ft-ed3253e8");
+    const saved = JSON.parse(await readFile(path.join(dir, "job.json"), "utf-8")) as RenderJob;
+    const snapshot = JSON.parse(await readFile(path.join(dir, "request.json"), "utf-8")).production;
+    expect(snapshot).toMatchObject({ schemaVersion: 3, revision: 7 });
+    expect(saved.snapshotSha256).toBe(recordedKey(snapshot));
+    // The server stopped while the render ran, and the next one is the upgraded CreatorBrio.
+    const left: RenderJob = { ...saved, state: "running", owner: { pid: 2 ** 22 + 12345, host: hostname(), instance: "gone" }, history: saved.history.slice(0, 2) };
+    delete left.outputs;
+    delete left.verification;
+    await writeFile(path.join(dir, "job.json"), JSON.stringify(left));
+
+    const loaded = await new ProductionStore({ root: storeRoot }).load("auto-1");
+    if (loaded.status !== "ok") throw new Error(loaded.status);
+    const upgraded = loaded.state.history.labels["auto-assembly-1"].production;
+    expect(upgraded).toMatchObject({ schemaVersion: 4, revision: 7 });
+
+    const gate = deferred();
+    const runner = jobs(fakePipeline(() => gate.promise));
+    await runner.start();
+    const again = await runner.request(upgraded, "youtube");
+    gate.resolve();
+    await runner.idle();
+    expect(again).toMatchObject({ created: false, job: { renderId: saved.renderId } });
+    expect((await runner.list("auto-1")).map((j) => j.renderId)).toEqual([saved.renderId]);
+  });
+
+  it("still tells different documents apart, and a document of the current schema still joins its own render", async () => {
+    const schema3 = { ...footageProduction(), schemaVersion: 3 } as unknown as Production;
+    const parked = jobs({ run: () => new Promise(() => undefined) });
+    parked.stop();
+    const { job: legacy } = await parked.request(schema3, "instagram");
+    await writeFile(path.join(parked.renderDir(legacy.productionId, legacy.renderId), "job.json"), JSON.stringify({ ...legacy, snapshotSha256: recordedKey(schema3) }));
+
+    const gate = deferred();
+    const runner = jobs(fakePipeline(() => gate.promise));
+    await runner.start();
+    const base = footageProduction();
+    const edited = await runner.request({ ...base, name: "Edited after the upgrade" }, "instagram");
+    // Chapters are a field schema 4 added.
+    const chaptered = await runner.request({ ...base, script: { ...base.script!, chapters: [{ id: "ch-1", title: "Opening", sectionIds: [base.script!.sections[0].id] }] } }, "instagram");
+    const same = await runner.request(footageProduction(), "instagram");
+    const editedAgain = await runner.request({ ...footageProduction(), name: "Edited after the upgrade" }, "instagram");
+    gate.resolve();
+    await runner.idle();
+    expect(edited.created).toBe(true);
+    expect(chaptered.created).toBe(true);
+    expect(new Set([legacy.renderId, edited.job.renderId, chaptered.job.renderId]).size).toBe(3);
+    expect(same).toMatchObject({ created: false, job: { renderId: legacy.renderId } });
+    expect(editedAgain).toMatchObject({ created: false, job: { renderId: edited.job.renderId } });
+    expect(await runner.list(base.id)).toHaveLength(3);
   });
 });

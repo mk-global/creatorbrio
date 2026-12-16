@@ -1,5 +1,11 @@
+import { isDeepStrictEqual } from "node:util";
 import type { AspectRatio, Carousel, Slide } from "@/types/carousel";
-import type { BrandColors, BrandConfig, BrandFonts } from "@/types/brand";
+import type { BrandColors, BrandConfig, BrandFonts, BrandNarration, BrandNarrationDirection } from "@/types/brand";
+import { LIMITS } from "@/lib/video/production/limits";
+import { ID_PATTERN } from "@/lib/video/production/primitives";
+import { checkNarrationDirection, isSafePronunciationKey, isSafePronunciationText, NARRATION_MODEL_PATTERN, pronunciationSaidRefusal, pronunciationWordRefusal } from "@/lib/video/production/shape-narration";
+import { Issues } from "@/lib/video/production/primitives";
+import { NARRATION_ENGINES } from "@/types/production";
 
 /**
  * Field selection for the update endpoints.
@@ -90,8 +96,11 @@ export function pickSlideUpdate(body: unknown): SlideUpdate {
 
 /** Fields `PUT /api/brand` may change. Timestamps stay server-owned. */
 export type BrandUpdate = Partial<
-  Omit<BrandConfig, "createdAt" | "updatedAt">
->;
+  Omit<BrandConfig, "createdAt" | "updatedAt" | "narration">
+> & {
+  /** Set only through `pickBrandNarration`: a new narration default, or null to remove it. */
+  narration?: BrandNarration | null;
+};
 
 const BRAND_COLOR_KEYS: (keyof BrandColors)[] = [
   "primary",
@@ -153,4 +162,80 @@ export function pickBrandUpdate(body: unknown): BrandUpdate {
   }
 
   return update;
+}
+
+export const BRAND_PRONUNCIATIONS_MAX = LIMITS.count.pronunciations;
+
+/**
+ * The brand's narration default from a request body (#342): absent when the
+ * body does not mention it, null to remove it, or a validated value. Unlike
+ * the other brand fields, a malformed one is refused with a reason rather
+ * than dropped, because a voice that silently did not save would only show
+ * as a wrong voice much later.
+ *
+ * The rules apply to narration the request changes. The Brands screen posts
+ * the whole stored brand back on every edit, so a narration equal to the
+ * `stored` one is no change: it is left as it is and not checked again, which
+ * keeps a brand that stored a word a stricter rule has since refused editable.
+ */
+export function pickBrandNarration(body: unknown, stored?: BrandNarration): { ok: true; narration?: BrandNarration | null } | { ok: false; error: string } {
+  const input = asRecord(body);
+  if (!("narration" in input) || input.narration === undefined) return { ok: true };
+  if (input.narration === null) return { ok: true, narration: null };
+  if (stored !== undefined && isDeepStrictEqual(input.narration, stored)) return { ok: true };
+  const n = asRecord(input.narration);
+  const keys = Object.keys(n);
+  if (typeof input.narration !== "object" || Array.isArray(input.narration) || keys.some((k) => !["engine", "voiceId", "model", "pronunciations", "direction"].includes(k))) {
+    return { ok: false, error: "narration must be { engine, voiceId, model?, pronunciations?, direction? }" };
+  }
+  // One of the production's own engines.
+  const engine = NARRATION_ENGINES.find((e) => e === n.engine);
+  if (!engine) return { ok: false, error: `narration.engine must be ${NARRATION_ENGINES.join(" or ")}` };
+  // The production's own rules, so a brand default can always become a production's voice.
+  if (typeof n.voiceId !== "string" || !ID_PATTERN.test(n.voiceId)) return { ok: false, error: "narration.voiceId must be a voice identifier of letters, digits, '-' or '_' (at most 64 characters)" };
+  const narration: BrandNarration = { engine, voiceId: n.voiceId };
+  if (n.model !== undefined) {
+    if (typeof n.model !== "string" || !NARRATION_MODEL_PATTERN.test(n.model)) return { ok: false, error: "narration.model must be a model name of letters, digits, '.', '-' or '_' (at most 64 characters)" };
+    narration.model = n.model;
+  }
+  if (n.pronunciations !== undefined) {
+    const p = n.pronunciations;
+    if (p === null || typeof p !== "object" || Array.isArray(p)) return { ok: false, error: "narration.pronunciations must map words to how they are said" };
+    const entries = Object.entries(p as Record<string, unknown>);
+    if (entries.length > BRAND_PRONUNCIATIONS_MAX) return { ok: false, error: `narration.pronunciations has at most ${BRAND_PRONUNCIATIONS_MAX} words` };
+    for (const [word, said] of entries) {
+      if (!isSafePronunciationKey(word, LIMITS.text.short)) return { ok: false, error: `narration.pronunciations: ${pronunciationWordRefusal(word)}` };
+      if (!isSafePronunciationText(said, LIMITS.text.pronunciation)) return { ok: false, error: `narration.pronunciations: ${pronunciationSaidRefusal(word)}` };
+    }
+    if (entries.length > 0) narration.pronunciations = Object.fromEntries(entries) as Record<string, string>;
+  }
+  if (n.direction !== undefined) {
+    const direction = pickBrandDirection(n.direction);
+    if (!direction.ok) return direction;
+    if (Object.keys(direction.direction).length > 0) narration.direction = direction.direction;
+  }
+  return { ok: true, narration };
+}
+
+/**
+ * A brand's default delivery (#347): rate, energy and pitch shift only, held
+ * to the production's own direction rule, so a brand default always becomes a
+ * valid voice and the two rules cannot drift apart.
+ */
+function pickBrandDirection(value: unknown): { ok: true; direction: BrandNarrationDirection } | { ok: false; error: string } {
+  const allowed = ["rate", "energy", "pitchShift"];
+  if (value === null || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some((k) => !allowed.includes(k))) {
+    return { ok: false, error: "narration.direction must be { rate?, energy?, pitchShift? }" };
+  }
+  const d = value as Record<string, unknown>;
+  const issues = new Issues();
+  checkNarrationDirection(issues, { rate: 1, ...d }, "narration.direction");
+  if (issues.list.length > 0) {
+    return { ok: false, error: "narration.direction needs a rate from 0.8 to 1.25, an energy of calm, neutral or energetic, and a pitch shift from -12 to 12 semitones" };
+  }
+  const direction: BrandNarrationDirection = {};
+  if (d.rate !== undefined) direction.rate = d.rate as number;
+  if (d.energy !== undefined) direction.energy = d.energy as BrandNarrationDirection["energy"];
+  if (d.pitchShift !== undefined) direction.pitchShift = d.pitchShift as number;
+  return { ok: true, direction };
 }

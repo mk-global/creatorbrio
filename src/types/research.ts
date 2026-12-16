@@ -14,6 +14,9 @@
 export const SOURCE_KINDS = ["url", "document", "user-note"] as const;
 export const SOURCE_RELIABILITY = ["primary", "reputable-secondary", "unverified"] as const;
 export const CLAIM_STATUSES = ["supported", "unsupported", "disputed", "user-asserted"] as const;
+/** How well a claim's cited passages support it, as an independent verifier assessed it (#342, under #274). */
+export const CLAIM_VERDICTS = ["supported", "partial", "unsupported", "contradicted"] as const;
+export type ClaimVerdict = (typeof CLAIM_VERDICTS)[number];
 
 export interface ResearchDossier {
   questions: string[];
@@ -45,6 +48,42 @@ export interface Claim {
   status: (typeof CLAIM_STATUSES)[number];
   /** Health, finance or legal: needs care on screen. */
   sensitive: boolean;
+  /**
+   * The passages that support the claim: each a contiguous quote from one of
+   * the claim's own sources, as carousel findings quote theirs (#342).
+   */
+  evidence?: ClaimEvidence[];
+  /**
+   * The verifier's assessment of the claim against its cited passages (#342).
+   * Only automatic production records one: the engine refuses it from anyone
+   * else, and the route that creates a production from a whole document
+   * refuses a document that carries one. The engine clears it whenever the
+   * claim's text, sources or evidence change. Whether it still describes the
+   * claim is decided by `currentVerification`, which compares its `basis`
+   * with the claim's content now. A model verdict is evidence, not proof.
+   */
+  verification?: ClaimVerification;
+}
+
+export interface ClaimEvidence {
+  sourceId: string;
+  quote: string;
+}
+
+export interface ClaimVerification {
+  verdict: ClaimVerdict;
+  /** Why, in the verifier's words. */
+  reason: string;
+  /** Whether the server found every quote in the text it stored for the source. */
+  quoteCheck: "found" | "missing";
+  /**
+   * SHA-256 of what was assessed: the claim's text, sources and evidence, and
+   * the text hashes of the sources it cites (`claimBasis` in
+   * `src/lib/video/production/claims.ts`). A verdict whose basis differs from
+   * the claim's current one is not current. The basis is a content hash, not a
+   * signature: it says what was assessed, not who recorded it.
+   */
+  basis: string;
 }
 
 // ---------------------------------------------------------------------------

@@ -3,10 +3,13 @@
  * each scene's realization and the layout that keeps scenes contiguous. None
  * of it calls a model; the same inputs always give the same operations.
  *
- * A scene is realized as three clips it owns, on the Studio's tracks: the
- * background still, a `graphics.title-card` with the scene's title and a
- * `captions.timed` cue with its script lines. Title cards and captions sit on
- * separate graphics tracks because clips on one track cannot overlap.
+ * A scene is realized as clips it owns, on the Studio's tracks: the
+ * background still, a `graphics.title-card` with the scene's title, a
+ * `captions.timed` clip with its script lines and, once it is narrated
+ * (#348), its take on the narration track, the scene as long as the take and
+ * a short silence, and the captions timed from the take's words exactly as the
+ * compiler times them (`wordCues`). Title cards and captions sit on separate
+ * graphics tracks because clips on one track cannot overlap.
  * Re-realizing a scene changes only the clips that differ, and keeps the
  * scene where it is; `layout` alone moves whole scenes.
  */
@@ -17,12 +20,15 @@ import sharp from "sharp";
 
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import type { ProductionOp } from "@/lib/video/production/changes";
-import { CAPTION_LIMITS } from "@/lib/video/capabilities/captions";
+import { CAPTION_LIMITS, cuesOfText } from "@/lib/video/capabilities/captions";
 import { FORBIDDEN_TEXT, textLength } from "@/lib/video/capabilities/params";
 import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
-import type { Clip, GraphicsClip, Production, Scene, StillClip } from "@/types/production";
+import type { AudioClip, Clip, GraphicsClip, Production, Scene, StillClip } from "@/types/production";
 import { canonicalJson } from "@/lib/video/production/changes";
+import { playedWords, sceneCaption, sceneLines, wordCues } from "@/lib/video/production/narration";
+import { framesToSourceSpanUs, MICROSECONDS_PER_SECOND } from "@/lib/video/production/time";
 import { clipSlice, digest } from "./fingerprint";
+import { NARRATION_TAIL_MS, type SceneNarration } from "./narration";
 import type { Finding } from "./types";
 
 export const BACKGROUND_GENERATOR = { generator: "creatorbrio.brand-background", generatorVersion: "1" } as const;
@@ -76,10 +82,23 @@ export function backgroundMediaId(doc: Production): string | null {
 
 export const framesFor = (doc: Production, ms: number) => Math.max(1, Math.round((ms * doc.format.fps) / 1000));
 
-/** The caption a scene shows: the text of its script lines, in order. */
-export function sceneCaption(doc: Production, scene: Scene): string {
-  const lines = new Map((doc.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l.text]));
-  return scene.scriptLineIds.map((id) => lines.get(id) ?? "").filter(Boolean).join(" ");
+/** The length a scene is realized at, in milliseconds: a narrated scene's take and a short silence (#348), else its planned length, which is left as it is. */
+export function sceneMs(scene: Scene, narration: SceneNarration | null): number {
+  return narration ? Math.ceil(narration.durationUs / 1000) + NARRATION_TAIL_MS : scene.durationTargetMs.max;
+}
+
+/** A narrated scene's take as a clip from `start`: the whole take, its frames the source span's to the nearest frame. */
+function voiceClip(doc: Production, scene: Scene, narration: SceneNarration, start: number, sceneFrames: number): Omit<AudioClip, "provenance"> {
+  const fps = doc.format.fps;
+  const whole = Math.max(1, Math.round((narration.durationUs * fps) / MICROSECONDS_PER_SECOND));
+  const duration = Math.min(whole, sceneFrames);
+  const outUs = duration === whole ? narration.durationUs : framesToSourceSpanUs(duration, fps);
+  return { kind: "audio", id: `${scene.id}-voice`, start, duration, source: { mediaId: narration.mediaId, inUs: 0, outUs }, gainDb: [], sceneId: scene.id };
+}
+
+/** A narrated scene's caption cues: the words its take plays, at the frames it says them, as the compiler shows them. Null when they cannot all be shown. */
+function narratedCues(doc: Production, scene: Scene, narration: SceneNarration, start: number, duration: number) {
+  return wordCues(playedWords(voiceClip(doc, scene, narration, start, duration), narration.words, doc.format.fps), start, start + duration);
 }
 
 export function ownedClips(doc: Production, sceneId: string): Array<{ trackId: string; clip: Clip }> {
@@ -91,43 +110,58 @@ function timelineEnd(doc: Production): number {
 }
 
 /** What would stop a scene from being realized, as findings. */
-export function realizeBlockers(doc: Production, scene: Scene): Finding[] {
+export function realizeBlockers(doc: Production, scene: Scene, narration: SceneNarration | null = null): Finding[] {
   const findings: Finding[] = [];
-  const caption = sceneCaption(doc, scene);
+  const { shown, held } = sceneLines(doc, scene);
+  const caption = shown.join(" ");
   if (scene.title.trim().length === 0 || textLength(scene.title) > TITLE_CARD_LIMITS.title) {
     findings.push({ code: "title_too_long", severity: "material", sceneId: scene.id, message: `the title must be 1 to ${TITLE_CARD_LIMITS.title} characters to fit a title card` });
   }
-  if (caption.length === 0 || textLength(caption) > CAPTION_LIMITS.text) {
-    findings.push({ code: "caption_too_long", severity: "material", sceneId: scene.id, message: `the caption must be 1 to ${CAPTION_LIMITS.text} characters` });
+  const words = caption.split(/\s+/).filter(Boolean).length;
+  // A scene whose every line is held has no caption to show, which is not a fault: it keeps its title card until a line is released.
+  if ((caption.length === 0 && held === 0) || words > CAPTION_LIMITS.words) {
+    findings.push({ code: "caption_too_long", severity: "material", sceneId: scene.id, message: `the scene's lines must have 1 to ${CAPTION_LIMITS.words} words of captions` });
   }
   if (FORBIDDEN_TEXT.test(scene.title) || FORBIDDEN_TEXT.test(caption)) {
     findings.push({ code: "unusable_text", severity: "material", sceneId: scene.id, message: "the title or caption contains a line break, tab or control character, which title cards and captions cannot show" });
   }
+  if (narration && findings.length === 0 && narratedCues(doc, scene, narration, 0, framesFor(doc, sceneMs(scene, narration))) === null) {
+    findings.push({ code: "captions_unfit", severity: "material", sceneId: scene.id, message: "the narration's words cannot all be shown as captions within the captions' limits, and a word is never cut; shorten the scene's lines" });
+  }
   return findings;
 }
 
-/** The clips a scene's realization should have, starting at `start`. */
-export function desiredClips(doc: Production, scene: Scene, backgroundId: string, start: number): Array<{ trackId: string; clip: Omit<StillClip, "provenance"> | Omit<GraphicsClip, "provenance"> }> {
-  const duration = framesFor(doc, scene.durationTargetMs.max);
-  return [
+type DesiredClip = Omit<StillClip, "provenance"> | Omit<GraphicsClip, "provenance"> | Omit<AudioClip, "provenance">;
+
+/** The clips a scene's realization should have, starting at `start`, with its take when it is narrated. */
+export function desiredClips(doc: Production, scene: Scene, backgroundId: string, start: number, narration: SceneNarration | null = null): Array<{ trackId: string; clip: DesiredClip }> {
+  const duration = framesFor(doc, sceneMs(scene, narration));
+  const caption = sceneCaption(doc, scene);
+  const cues = narration ? narratedCues(doc, scene, narration, start, duration) : cuesOfText(caption, duration);
+  const clips: ReturnType<typeof desiredClips> = [
     { trackId: STUDIO_TRACKS.images, clip: { kind: "still", id: `${scene.id}-bg`, start, duration, mediaId: backgroundId, sceneId: scene.id } },
     {
       trackId: STUDIO_TRACKS.titles,
       clip: { kind: "graphics", id: `${scene.id}-title`, start, duration, capability: { ...TITLE_CARD, params: { title: scene.title, align: "center", scrim: false } }, layer: "front", sceneId: scene.id },
     },
-    {
+  ];
+  // With every line held there is nothing to caption: no caption clip, so the held text is shown nowhere.
+  if (caption.length > 0 && cues !== null && cues.length > 0) {
+    clips.push({
       trackId: STUDIO_TRACKS.captions,
       clip: {
         kind: "graphics",
         id: `${scene.id}-cap`,
         start,
         duration,
-        capability: { ...CAPTIONS, params: { preset: "sentence", position: "lower", cues: [{ start: 0, end: duration, text: sceneCaption(doc, scene) }] } },
+        capability: { ...CAPTIONS, params: { preset: "sentence", position: "lower", cues } },
         layer: "front",
         sceneId: scene.id,
       },
-    },
-  ];
+    });
+  }
+  if (narration) clips.push({ trackId: STUDIO_TRACKS.narration, clip: voiceClip(doc, scene, narration, start, duration) });
+  return clips;
 }
 
 /**
@@ -135,10 +169,10 @@ export function desiredClips(doc: Production, scene: Scene, backgroundId: string
  * replaced, stale owned clips are removed, then the realization is recorded
  * and the scene advanced to `realized` under `policy`.
  */
-export function realizeOps(doc: Production, scene: Scene, backgroundId: string, advance: { policy: string; evidence: string[] }): ProductionOp[] {
+export function realizeOps(doc: Production, scene: Scene, backgroundId: string, advance: { policy: string; evidence: string[] }, narration: SceneNarration | null = null): ProductionOp[] {
   const owned = ownedClips(doc, scene.id);
   const start = owned.length > 0 ? Math.min(...owned.map((o) => o.clip.start)) : timelineEnd(doc);
-  const desired = desiredClips(doc, scene, backgroundId, start);
+  const desired = desiredClips(doc, scene, backgroundId, start, narration);
   const ops: ProductionOp[] = [];
   const wanted = new Set(desired.map((d) => d.clip.id));
   for (const o of owned) if (!wanted.has(o.clip.id)) ops.push({ op: "removeClip", clipId: o.clip.id, ripple: false });
@@ -169,12 +203,12 @@ export function realizeOps(doc: Production, scene: Scene, backgroundId: string, 
 }
 
 /** Whether a scene's clips are exactly what realizing it now would give. */
-export function realizedAsDesired(doc: Production, scene: Scene, backgroundId: string): boolean {
+export function realizedAsDesired(doc: Production, scene: Scene, backgroundId: string, narration: SceneNarration | null = null): boolean {
   if (!scene.realization || scene.status !== "realized") return false;
   const owned = ownedClips(doc, scene.id);
   if (owned.length === 0) return false;
   const start = Math.min(...owned.map((o) => o.clip.start));
-  const desired = desiredClips(doc, scene, backgroundId, start);
+  const desired = desiredClips(doc, scene, backgroundId, start, narration);
   const a = owned.map((o) => ({ trackId: o.trackId, clip: clipSlice(o.clip) })).sort((x, y) => canonicalJson(x).localeCompare(canonicalJson(y)));
   const b = desired.map((d) => ({ trackId: d.trackId, clip: d.clip })).sort((x, y) => canonicalJson(x).localeCompare(canonicalJson(y)));
   return canonicalJson(a) === canonicalJson(b);

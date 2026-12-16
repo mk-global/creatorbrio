@@ -8,7 +8,7 @@
  * Tracks are listed bottom to top, which is the order the render plan draws
  * picture layers and graphics in.
  */
-import { PRODUCTION_SCHEMA_VERSION, type Production } from "@/types/production";
+import { PRODUCTION_SCHEMA_VERSION, type Production, type VoiceSettings } from "@/types/production";
 
 /** The tracks of a new production, by role; the Studio places media and graphics on them. */
 export const STUDIO_TRACKS = {
@@ -17,6 +17,8 @@ export const STUDIO_TRACKS = {
   music: "t-music",
   titles: "t-titles",
   captions: "t-captions",
+  /** Added by automatic production when it first places narration (#348). */
+  narration: "t-narration",
 } as const;
 
 /**
@@ -105,6 +107,25 @@ export function newEditProduction({ id, name, at, format: formatId = "instagram-
 export interface NewAutopilotProductionInput extends NewProductionInput {
   /** The person's one instruction, at most `BRIEF_LIMITS.value` characters. */
   instruction: string;
+  /** The intended length in seconds (#345), within the format's range; absent keeps the format's whole range. */
+  durationSeconds?: number;
+  /** The brand's narration default, snapshotted as the production's voice (#347); none when the brand has none. */
+  voice?: VoiceSettings | null;
+}
+
+/** How far a stated length may stretch either way, as the brief's target range. */
+const LENGTH_SPREAD = 0.15;
+
+/** The seconds a person may ask for in a format: its target range, in whole seconds. */
+export function durationRange(formatId: NewProductionFormat): { min: number; max: number } {
+  const { min, max } = NEW_PRODUCTION_FORMATS[formatId].targetDurationMs;
+  return { min: Math.ceil(min / 1000), max: Math.floor(max / 1000) };
+}
+
+/** The brief's target for a stated length: the length give or take 15%, kept inside the format's range. */
+export function targetForDuration(formatId: NewProductionFormat, seconds: number): { min: number; max: number } {
+  const { min, max } = NEW_PRODUCTION_FORMATS[formatId].targetDurationMs;
+  return { min: Math.max(min, Math.round(seconds * (1 - LENGTH_SPREAD)) * 1000), max: Math.min(max, Math.round(seconds * (1 + LENGTH_SPREAD)) * 1000) };
 }
 
 /**
@@ -119,6 +140,11 @@ export function newAutopilotProduction(input: NewAutopilotProductionInput): Prod
     ...base,
     workflow: "script",
     stage: "brief",
-    brief: { ...base.brief, objective: { value: input.instruction, source: "explicit", at: input.at } },
+    brief: {
+      ...base.brief,
+      objective: { value: input.instruction, source: "explicit", at: input.at },
+      ...(input.durationSeconds === undefined ? {} : { targetDurationMs: targetForDuration(input.format ?? "instagram-reel", input.durationSeconds) }),
+    },
+    voice: input.voice ?? null,
   };
 }

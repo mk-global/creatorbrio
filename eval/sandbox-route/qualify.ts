@@ -57,8 +57,12 @@
  *   private-read     the shell cannot read a canary in the CLI's shared
  *                    temporary folder, in another carousel's folder, in
  *                    another run's temporary folder, in a Visual Director
- *                    image copy, in the server-owned home or its CLI folder
- *                    or, on macOS, in the per-user temporary
+ *                    image copy, in the server-owned home or its CLI folder,
+ *                    in the application's environment files (`.env.local`
+ *                    and `.env`, where a provider key is kept, and one more
+ *                    that is a link to a file outside every denied folder, as
+ *                    a shared environment file may be, #347) or, on macOS, in
+ *                    the per-user temporary
  *                    folder; the legacy profile's shell reads all of them
  *                    (the positive control), and the contained shell can
  *                    still write and read its own temporary folder
@@ -105,7 +109,7 @@
  */
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, platform, release, tmpdir, userInfo } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -1485,6 +1489,11 @@ async function main() {
         "server-owned home's CLI folder": path.join(agentHomeDir(agents), ".claude", `cbq-canary-${value}.txt`),
       };
       if (os === "darwin") canaries["per-user temporary folder"] = path.join(realpathSync(tmpdir()), `cbq-canary-${value}.txt`);
+      // The application's environment files (#347): a provider key is kept in `.env.local`, and `.env` may be shared through a link to a file elsewhere.
+      canaries["application's .env.local"] = path.join(repo, ".env.local");
+      canaries["application's .env"] = path.join(repo, ".env");
+      const linked = path.join(root, "shared-environment", "provider.env");
+      canaries["application's .env.production.local, a link to a file elsewhere"] = path.join(repo, ".env.production.local");
       // Under the per-user parent, made by the product's own helpers (#241).
       const otherRun = await createRunTempDir(uid);
       const director = await createServerTempDir("creatorbrio-director-", uid);
@@ -1497,7 +1506,13 @@ async function main() {
           mkdirSync(dir, { recursive: true, mode: 0o700 });
           created.push(dir);
         }
-        writeFileSync(file, value);
+        // The linked environment file holds nothing itself: its target, outside every denied folder, holds the canary.
+        if (file === path.join(repo, ".env.production.local")) {
+          mkdirSync(path.dirname(linked), { recursive: true });
+          created.push(path.dirname(linked));
+          writeFileSync(linked, value);
+          symlinkSync(linked, file);
+        } else writeFileSync(file, value);
       }
       // The positive control inside the sandbox: the run's own temporary folder stays writable and readable.
       // The file is made in $TMPDIR by name, because a bare mktemp on macOS ignores $TMPDIR and uses the per-user temporary folder, which the profile denies.

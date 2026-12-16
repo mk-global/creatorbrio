@@ -14,7 +14,7 @@ import type { CommandOutcome } from "@/lib/video/studio/production-session";
 import { findClip, neighbours, overlaps, planMoveGesture, planTrimGesture, trimRange, type Edit } from "@/lib/video/studio/edits";
 import { secondsToFrame, timelineEndFrame } from "@/lib/video/studio/frames";
 import { commandEdit, keyCommand, type TimelineCommand } from "@/lib/video/studio/timeline-keys";
-import { fitZoomIndex, laneViews, ZOOM_STEPS } from "@/lib/video/studio/timeline-view";
+import { captionLabels, fitZoomIndex, laneViews, ZOOM_STEPS } from "@/lib/video/studio/timeline-view";
 import { TimelineLanes } from "./TimelineLanes";
 import { TimelineToolbar } from "./TimelineToolbar";
 import { useWorkspace } from "./workspace";
@@ -32,7 +32,9 @@ export function Timeline() {
   const [epoch, setEpoch] = useState(0);
   const [zoom, setZoom] = useState(() => fitZoomIndex(timelineEndFrame(production) / fps, fitWidth()));
 
-  const lanes = useMemo(() => laneViews(production, media), [production, media]);
+  // Captions are labelled with what the preview shows, while the preview is of this revision (#348).
+  const preview = state.preview.revision === production.revision && state.preview.preview.ok ? state.preview.preview.plan : null;
+  const lanes = useMemo(() => laneViews(production, media, preview ? captionLabels(preview, production) : undefined), [production, media, preview]);
   const selected = selectedClipId ? findClip(production, selectedClipId) : null;
   const selectedView = selectedClipId ? lanes.flatMap((l) => l.clips).find((c) => c.clip.id === selectedClipId) ?? null : null;
 

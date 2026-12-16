@@ -42,13 +42,55 @@ Since #281 the engine holds `system` to less than a person and as much as an age
 - it must belong to its open run, and changes a scene that is approved, producing, realized or final only when its scope names that scene;
 - it may use only the operations in `SYSTEM_OPS` (`src/lib/video/production/changes/engine.ts`). It may never rename a production, remove media, comment, place or remove markers, approve the script or set a person-only scene status;
 - it alone records **automatic advances**. A `setStage` or `setSceneStatus` from `system` must carry `advance: { policy, evidence }`, and the engine stores it with the run and time, on the scene as `advance` or on the production as `stageAdvance`. An advance is never an approval, and a person's own status, stage or plan change removes it. A person's or agent's operation that carries `advance` is refused;
-- its scene transitions are `proposed` to `producing`, `producing` to `realized` or `blocked`, `blocked` to `producing`, and `realized` to `producing`; a scene is **held** while the person marked it with a person-only status, edited its realized clips by hand (they no longer digest to the realization's fingerprint), or put clips in it before anything realized it. `system` never records, replaces or clears a held scene's realization, never changes its status, and never edits, removes or replaces the scene or changes its clips; after every `system` change set the engine compares each held scene and its scene-relative clips with what they were, so only moving the whole scene unchanged in time, as a ripple does, passes. Clips count as the person's when no realization covers them, so automatic production fills and realizes a scene in one change set, and a service edit to realized clips without re-realizing makes the scene held too, which fails closed. The engine decides this from content (`heldBy` in `changes/engine.ts`), never from the stored `diverged` flag, so a hand edit or a person's decision is never regenerated over;
+- its scene transitions are `proposed` to `producing`, `producing` to `realized` or `blocked`, `blocked` to `producing`, and `realized` to `producing`; a scene is **held** while the person marked it with a person-only status, edited its realized clips by hand (they no longer digest to the realization's fingerprint), or put clips in it before anything realized it. `system` never records, replaces or clears a held scene's realization, never changes its status, and never edits, removes or replaces the scene or changes its clips; after every `system` change set the engine compares each held scene and its scene-relative clips with what they were, so only moving the whole scene unchanged in time, as a ripple does, passes; such a move leaves the `provenance.by` of a clip a person or an agent made or changed as it is, and refreshes only the stamp of a clip `system` already made, because a captions clip stamped `system` is the one the compiler treats as automatic; the engine also gives a captions clip stamped `system` before a change set its stamp back when that change set only moved, trimmed, split or re-timed it, which writes no words, and refuses a change set that moves such a clip out of its scene (to no scene or to another, a half of a split counting as the clip it came from) while its words are still the script's: the refusal is `rejected` at stage `operations` with code `forbidden` and path `timeline.clips.<clipId>.sceneId`, found once every operation has applied and before the protected-scene and scope checks and admission, and it does not apply to `system`; a clip removed and inserted again under the same id is a new clip and is not refused (#345, [video-rendering.md](video-rendering.md)). Clips count as the person's when no realization covers them, so automatic production fills and realizes a scene in one change set, and a service edit to realized clips without re-realizing makes the scene held too, which fails closed. The engine decides this from content (`heldBy` in `changes/engine.ts`), never from the stored `diverged` flag, so a hand edit or a person's decision is never regenerated over;
 - it moves the production's stage only forward, and never to `delivered` or `archived`, which stay the person's;
 - a change set that records a realization or an advance may carry only clip, track and media operations besides them, never plan content, and a stage advance travels alone.
 
+A claim's `verification` (#342) is the verifier's assessment of that claim's cited passages, and belongs to automatic production and the engine:
+
+- only `system` records a verdict, or clears one on purpose, with `setClaimVerification`; a person's or agent's attempt is refused, and no `upsertClaim` may carry one.
+  It never travels with plan content (brief, research, script or storyboard edits) or with a stage advance, and may share a change set only with other service-only operations and clip, track and media operations;
+- the verdict names its `basis`, the SHA-256 of the claim's text, sources, evidence and the text hashes of those sources (`claimBasis` in `src/lib/video/production/claims.ts`), and the engine refuses one whose basis is not the claim's as it is at that moment;
+- the engine also clears a verdict whenever the claim's text, sources or evidence change, so any `upsertClaim` that changes them clears it, whoever sends it (the one thing a person or an agent does to a verdict, and only as a side effect); one that changes none of them keeps it;
+- a whole document made through `POST /api/video/productions` may not carry a verdict, a production's `stageAdvance` or a scene's `advance`, because a whole document has no actor and these are recorded only by automatic production.
+  It is refused with 422 `rejected`, stage `admission`, and one issue with code `forbidden` and the path of each such record, and nothing is written.
+  Automatic production creates its productions in process through the store, never through that route, so it is not affected;
+- whether a verdict is current is decided from content alone (`currentVerification`): one whose `basis` is not the claim's content as it is now never counts.
+  The basis is a plain content hash, so it shows what a verdict was about and not who recorded it; who may record one is held by the engine and the create route above.
+
+A verdict is model-assessed evidence, never proof: CreatorBrio calls a claim "supported by its cited sources (assessed)", never "verified".
+
 A realization's `fingerprint`, `materializedAtRevision` and `diverged` belong to the engine: `setSceneRealization` states only `clipIds`.
 The fingerprint is the digest of the scene's clips taken relative to the scene's earliest clip and without provenance, so moving a whole scene changes nothing.
+A captions clip whose words are a person's or an agent's (not stamped `system`) is marked as theirs in it, so a scene whose caption a person made their own, even with the words realization made, is held as edited by hand and automatic production never realizes it over their caption (#357); a person's own `setSceneRealization` can still record the scene as realized again, with that caption in it.
+Automatic production realizes only clips stamped `system`, so the fingerprints it records are unchanged by this.
 `diverged` is recomputed from content at every commit, and is true while the scene's clips differ from what was realized.
+
+### Narration pronunciations
+
+A narration direction's `pronunciations` map a word to how it is said.
+They sit on a voice's `defaultDirection`, a script line's `delivery` and a scene's `audio.voiceDirection`; a brand's `narration.pronunciations` are copied into the voice of a production automatic production creates for that brand (#347, [video-narration.md](video-narration.md#configuration)).
+Two rules apply, and they differ on purpose (#342):
+
+- **Admission** holds a word and its respelling to bounded text only: non-empty, within the limit, and without an ASCII control character other than tab and newline (C1 controls such as U+0085 are admitted).
+  Every read of a stored document passes through admission, so a document stored before the entry rule existed always loads, and an edit that leaves its pronunciations alone, such as a rename, still goes through.
+- **Entry** holds them to more.
+  A word or respelling that enters may hold none of:
+  - any control character: U+0000 to U+001F (tab and newline included), U+007F and U+0080 to U+009F (NEL included);
+  - U+061C, U+180E, U+200B, U+200E, U+200F, U+202A to U+202E, U+2060 to U+2064, U+2066 to U+206F, U+FEFF and U+FFF9 to U+FFFB, which are invisible or change the direction text is shown in;
+  - U+2028 and U+2029, the line and paragraph separators.
+
+  A word, the key, may hold no whitespace at all and no punctuation at either end (#347): narration matches a script's words split on whitespace, with the punctuation around each set aside, so a key with a space in it, or one such as `Dr.` or `U.S.`, could never match (write `Dr` and `U.S`).
+  A respelling may hold spaces.
+
+  Zero-width non-joiner and joiner (U+200C, U+200D) and the soft hyphen (U+00AD) are allowed, because Persian, the Indic scripts and emoji sequences are spelled with them.
+
+Entry means three things.
+A change-set operation that sets a direction (`setVoice`, `addScriptSection`, `insertScriptLine`, `editScriptLine` with a `delivery`, `addScene`, and `editScene` with an `audio.voiceDirection`) is refused with 422 `rejected`, stage `change_set`, and an `invalid_op` issue with the operation's index and the path of the `pronunciations`.
+A whole document created through `POST /api/video/productions` is refused with 422 `rejected`, stage `admission`, and an `invalid_value` issue with that path.
+A brand's narration default is refused with 400 (`PUT /api/brands/[id]`, `PUT /api/brand`, `POST /api/brands`), naming the word.
+A brand update that carries the narration the brand already stores, unchanged, is not an entry of it and is not checked again, so the Brands screen, which posts the whole brand back, can still save a brand that stored a word a stricter rule has since refused.
+Undo, redo and restoring a version put back what was stored, so they are not entries.
 
 ### What this does and does not protect against
 
@@ -123,8 +165,8 @@ Each body may carry only the fields listed for its endpoint.
 | Method and path | Who | Body | Success |
 |---|---|---|---|
 | `GET /api/video/productions` | human | — | 200 `{ productions }`: summaries; damaged productions are listed with their status |
-| `POST /api/video/productions` | human | `{ production }`: a whole document, admitted | 201 `{ productionId, revision, generation }` |
-| `GET /api/video/productions/:id` | human, or the agent of this production's run | — | 200: the document, the history as revisions, labels, the run and `recoveryRequired` |
+| `POST /api/video/productions` | human | `{ production }`: a whole document, admitted, and without any record only automatic production writes (a claim's verdict, an automatic advance) | 201 `{ productionId, revision, generation }` |
+| `GET /api/video/productions/:id` | human, or the agent of this production's run | none | 200: the document, the history as revisions, labels, the run, `recoveryRequired`, `heldLineIds`, the script lines the document holds from narration now by the compiler's rule (#356), `heldLines`, the same lines each with the claims that hold it and why (`heldLines` in `src/lib/video/production/claims.ts`, #357; see [Held lines](#held-lines-and-caption-words)), and `captionAuthors`, who wrote the stored words of each automatic caption whose script no longer says them, from the journal (#372) |
 | `POST /api/video/productions/:id/changes` | human, agent | `{ baseRevision, summary, ops, scope? }` | 200 `{ changeSetId, fromRevision, revision, generation }` |
 | `POST /api/video/productions/:id/undo`, `…/redo` | human | `{ expectedGeneration }` | 200 |
 | `POST /api/video/productions/:id/labels` | human | `{ name, expectedGeneration? }` | 200; names starting with `auto-` are kept for automatic production and refused with `reserved_label` |
@@ -132,7 +174,7 @@ Each body may carry only the fields listed for its endpoint.
 | `POST /api/video/productions/:id/runs` | human | `{ scope? }`: scene ids, or typed targets (see below) | 201 `{ runId, token, generation }`; the run id is issued by the server |
 | `POST /api/video/productions/:id/runs/:runId/decision` | human | `{ decision: "keep" \| "discard" \| "resume", expectedGeneration }` | 200; `resume` (interrupted runs only) returns a new `token`; automatic production's own runs (`svc-…`) are kept or discarded but never resumed as an agent run (409 `service_run`) |
 | `POST /api/video/productions/:id/recover` | human | `{ fromGeneration, expectedGeneration }` | 200 |
-| `GET /api/video/productions/:id/preview` | human | none | 200 `{ productionId, revision, generation, preview }`: `preview` is `{ ok: true, plan, overlay: { html, activeRanges } }`, or `{ ok: false, issues }` when the revision cannot be exported |
+| `GET /api/video/productions/:id/preview` | human | none | 200 `{ productionId, revision, generation, preview }`: `preview` is `{ ok: true, plan, overlay: { html, activeRanges }, notices? }` (`notices`: what the plan leaves out without refusing the export, such as a narration take not heard, #348), or `{ ok: false, issues }` when the revision cannot be exported |
 
 Each route exports only the methods listed, so Next.js answers any other method with 405.
 
@@ -188,11 +230,12 @@ A render's lifecycle, failure codes and recovery are in [video-rendering.md](vid
 
 | Method and path | Who | Body | Success |
 |---|---|---|---|
-| `POST /api/video/autopilot` | human | `{ instruction, format, brandId?, budgetUsd? }`: the instruction (line breaks and runs of spaces become single spaces; 1 to 300 characters), `youtube` or `instagram-reel`, one of the person's brands (the default brand when absent) and the cap on estimated model spend (more than 0, at most 50; 2 when absent) | 201 `{ status: "started", productionId, run }` |
-| `GET /api/video/productions/:id/autopilot` | human | none | 200 `{ run }`: state, reason, passes, whether a pass is running, the budget with `estimate: true`, and the latest report's steps and findings; `{ run: null }` for a production made by hand, which has none; 404 `not_found` for a production that does not exist |
+| `POST /api/video/autopilot` | human | `{ instruction, format, brandId?, budgetUsd?, durationSeconds?, narrationCharacters? }`: the instruction (line breaks and runs of spaces become single spaces; 1 to 300 characters), `youtube` or `instagram-reel`, one of the person's brands (the default brand when absent), the cap on estimated model spend (more than 0, at most 50; 8 when absent), the intended length in whole seconds inside the format's range (15 to 90 for a Reel, 30 to 600 for YouTube), which sets the brief's target to that length give or take 15%, kept inside the format's range (a 90 second Reel targets 77 to 90 seconds), and the narration cap in characters (a whole number from 1 to 200,000; absent, nothing is narrated and the video is silent, #348); the run is narrated (#345) | 201 `{ status: "started", productionId, run }` |
+| `GET /api/video/productions/:id/autopilot` | human | none | 200 `{ run }`: state, reason, passes, whether a pass is running, the budget with `estimate: true` (with the narration characters charged, `narrationCharacters`, those possibly charged by takes whose outcome is unknown, `narrationUncertainCharacters` (#366), and the narration cap, `narrationCapCharacters`, null when none is set), and the latest report's steps and findings; `{ run: null }` for a production made by hand, which has none; 404 `not_found` for a production that does not exist |
 | `POST /api/video/productions/:id/autopilot/stop` | human | `{}` | 200 `{ run }`; the pass in flight, its model call and its render are stopped; 404 `no_run` for a production without a run, or one that does not exist |
 | `POST /api/video/productions/:id/autopilot/resume` | human | `{}` | 200 `{ run }`: starts a pass from the production as it is now, from any state: it resumes a stopped, failed, interrupted or budget-stopped run, continues one paused after an undo, redo or restored version, and runs a pass on an idle or waiting run; 404 `no_run` as for stop |
-| `PUT /api/video/productions/:id/autopilot/budget` | human | `{ capUsd }` | 200 `{ run }`; 400 `invalid_budget` outside more than 0 to 50; 404 `no_run` as for stop |
+| `POST /api/video/productions/:id/autopilot/retry-narration` | human | `{ sceneId }` | 200 `{ run }`: "Try once more" (#366) for the scene's latest take, which the narration engine charged for and did not deliver: the press is kept beside any other scene's and the run resumes as for resume, so the next pass that narrates sends that exact request once more, charged again, within the narration budget, and may narrate other scenes waiting; a request is sent once more at most once, whatever comes of it, and a press is cleared once a pass that narrates reaches its scene and sends that request or passes it over, but stands while a pass stops before that scene, at the narration cap or otherwise; 409 `nothing_to_retry` when the scene's latest take did not fail that way or was already tried once more, including while it is being sent; 400 `invalid_field` for a `sceneId` that is not an id; 404 `no_run` as for stop |
+| `PUT /api/video/productions/:id/autopilot/budget` | human | `{ capUsd?, narrationCharacters? }`, at least one: the cap on estimated model spend, and the narration cap in characters (#348), each checked before either is changed; a narration cap set on an idle or waiting run narrates at once | 200 `{ run }`; 400 `missing_field` with neither, `invalid_budget` for a `capUsd` outside more than 0 to 50 or a `narrationCharacters` that is not a whole number from 1 to 200,000; 404 `no_run` as for stop |
 
 Starting a run spends the person's model budget through their Claude CLI, so these routes are a person's only; agents get 403 on every one.
 The production is created as the person: the instruction is the brief's objective, and brand and format are fixed for its life like any production's.
@@ -208,6 +251,56 @@ These are undo, redo, restore, every run decision and recovery.
 The store checks it inside its commit loop, against the state the command would be committed on top of.
 If anything was committed in between, including by another process, the command is refused with `generation_mismatch` and nothing changes.
 A change set's `baseRevision` is checked the same way by the engine at commit.
+
+## Script chapters, claims and voices
+
+What schema 4 (#342) adds to the document, and the rules a change set meets.
+
+**Chapters.**
+`setScriptChapters` replaces the script's chapters; an empty list removes them.
+A chapter is `{ id, title, sectionIds }`, and its id shares the document's id space.
+Every section a chapter names must exist (`dangling_reference`), belongs to at most one chapter (`duplicate_id`), and chapters follow the script's section order (`inconsistent`).
+A section no chapter names is allowed, but a chapter that names no section is refused (`invalid_value`, "a chapter needs at least one section").
+Chapters are script-wide: no scope target's footprint holds them, so a change set with a scope, such as one naming a script section or line, never changes them, and only a change set without a scope can.
+
+**Claim evidence.**
+A claim holds at most 3 pieces of evidence, each `{ sourceId, quote }`: a quote of at most 300 characters from one of the claim's own sources (`dangling_reference` otherwise).
+Every quote must be at least 20 characters, whoever writes it (`out_of_range`), and automatic research keeps only quotes it finds in the text it read from that source.
+Only a person can mark a claim as their own assertion (`status: "user-asserted"`, narrated as theirs and never verified): an `upsertClaim` that carries that status from an agent, or from automatic production, is refused (`forbidden`, at `claim.status`), so neither can turn a claim of its own into one.
+The verdict on a claim is described under [Automatic production](#automatic-production).
+
+**Voices.**
+A voice may name its `engine` (`elevenlabs` or `local`) and a `model` (letters, digits, `.`, `-` and `_`, at most 64 characters).
+Both are absent on a voice set before narration existed, which the installation's narration engine then speaks (#347).
+
+## Held lines and caption words
+
+**Held lines (#357).**
+A script line is held from narration while it cites a claim that may not be narrated now, and the compiler leaves it out of every caption, preview, render and export ([video-autopilot.md](video-autopilot.md#script)).
+`heldLines` in the production view lists each held line in script order as `{ lineId, claims: [{ claimId, reason }] }`, naming only the claims it cites that hold it, in the order it cites them.
+`reason` is `not_assessed` when no verdict describes the claim as it is now (none was recorded, or the one recorded is about other content), and `not_supported` when the current verdict is `partial`, `unsupported` or `contradicted`.
+Only automatic production records verdicts, so in a production made by hand, or built through this API, nothing assesses a claim, and a held line is released in one of two ways:
+
+- an `editScriptLine` whose `claimIds` leaves the holding claims out, which is what the Studio's Outline sends (`claimIds: []`) when the person rewrites the line, so the line is their own words;
+- the person marking each holding claim their own assertion with `upsertClaim` (`status: "user-asserted"` and no evidence), which only a person may do.
+
+In a production with an automatic run, the run also assesses a `not_assessed` claim (a claim corrected with `upsertClaim` is assessed again) and revises a held line it wrote itself ([video-autopilot.md](video-autopilot.md#script)).
+
+**Caption words (#357).**
+`keepCaptionWords` (`{ op, clipId }`) makes a captions clip the sender's with the words it holds, and changes nothing else.
+It is a person's statement about words they typed, so only a person may send it: from an agent it is refused (`forbidden`), and automatic production may not send it either.
+A clip that is not a captions clip, one whose parameters hold no cues of text, is refused (`invalid_op`).
+It is for a caption a person typed before automatic production stopped taking clips over (#345) and that an earlier pass's move stamped `system`, whose words the compiler would otherwise replace with the script's ([video-autopilot.md](video-autopilot.md#script)); the Studio offers it as **Use these words**.
+A clip it names, and a half split from that clip in the same change set, is the sender's: the engine gives it no `system` stamp back, and it may leave its scene in the same change set.
+Whose words a caption holds decides what it shows, so the guards count it as the clip's content: in a locked scene it is refused (`forbidden`), and a change set with a scope keeps only captions inside it (`out_of_scope`).
+A caption with no scene shows its own words whoever's they are, so outside a scope only a change to what it shows counts: a move of it to where it is, or its parameters sent as they are, is applied whatever stamp it gets (#372).
+
+**Who wrote a caption's words (#372).**
+`captionAuthors` in the production view names, for each automatic caption whose stored words its scene's script does not say (outside a locked scene, and in a scene not still as its realization made it), who wrote those words: `{ clipId, writtenBy }`, with `writtenBy` one of `user`, `agent`, `system` or `unknown`.
+The server reads it from the production's journal (`captionWordsAuthor` in `src/lib/video/production/authorship.ts`, [video-autopilot.md](video-autopilot.md#script)), read-only and within the bound in [video-production-store.md](video-production-store.md#reading-the-journal).
+When the records kept do not reach the change that wrote the words, or one cannot be read, it is `system` for words automatic production kept as realized for that clip, and otherwise `unknown`; the production is still served.
+A production with no such caption names none, and its journal is not read.
+The Studio offers **Use these words** for `user` and `agent`, never for `system`, and with a hedge for `unknown`.
 
 ## Errors
 
@@ -229,7 +322,7 @@ Every error is `{ "error": { "code", "message", …details } }`, sent with `Cach
 | 409 | `stale_revision` (with `expectedRevision`, `actualRevision`), `run_in_progress`, `no_open_run`, `already_exists`, `generation_mismatch` (with both generations), `run_not_interrupted`, `service_run`, `unsupported_version` | Conflicts with the current state |
 | 413 | `body_too_large` | The body exceeds 2 MiB |
 | 415 | `unsupported_media_type` | The body is not JSON |
-| 422 | `rejected` (with `stage` and `issues`) | The engine refused the change; nothing was written |
+| 422 | `rejected` (with `stage` and `issues`) | The engine refused the change, or a created document was inadmissible or carried automatic production's records; nothing was written |
 | 422 | `render_refused` (with `revision` and `issues`) | The current revision cannot be exported; nothing was queued |
 | 423 | `recovery_required` (with `runId`, `ownerAlive`) | An agent run is open and is not this server's; a person must decide |
 | 428 | `confirmation_required` | A destructive command lacks `expectedGeneration` |

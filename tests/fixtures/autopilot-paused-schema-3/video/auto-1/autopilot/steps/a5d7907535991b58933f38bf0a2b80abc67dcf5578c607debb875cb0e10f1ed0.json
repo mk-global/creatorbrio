@@ -1,0 +1,37 @@
+{
+  "kind": "outline",
+  "unit": "auto-1",
+  "fingerprint": "a5d7907535991b58933f38bf0a2b80abc67dcf5578c607debb875cb0e10f1ed0",
+  "status": "succeeded",
+  "inputs": {
+    "instruction": "791e6a2818ff1f95caeee3a3116aa545796e586bdd0e65d773c21b3c6ef9c279",
+    "format": "1b6ae6c00b30e1dd81cf3f52e7744c72d3ff3ac1a84865af59b101af9227267b",
+    "brand": "8cc3a601ced2192f13e28059c77ebcfdfaa922ed6037a73fc0502f2de4d42ad9",
+    "prompt": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b"
+  },
+  "outputs": {
+    "scenes": "3b2b1bac6617e57ea32b7130d1726871514dbe535de5fdd8d848a73ce425a739"
+  },
+  "changeSetId": "cs-outline-a5d7907535991b58",
+  "findings": [],
+  "proposal": {
+    "scenes": [
+      {
+        "title": "Sleep better tonight",
+        "caption": "Three small habits that make evenings calmer."
+      },
+      {
+        "title": "Morning light",
+        "caption": "Get outside within an hour of waking."
+      },
+      {
+        "title": "Earlier coffee",
+        "caption": "Move the last cup before noon."
+      }
+    ]
+  },
+  "costUsd": 0.04,
+  "model": "opus",
+  "failure": null,
+  "at": "2026-12-04T08:06:07.893Z"
+}

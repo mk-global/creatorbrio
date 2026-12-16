@@ -49,6 +49,8 @@ export class ProductionSession {
   private readonly listeners = new Set<Listener>();
   private loads = 0;
   private shown = 0;
+  /** What callers asked to show together with the next answer of a load started no earlier than `from`. */
+  private pairings: { from: number; together: (show: () => void) => void; done: boolean }[] = [];
 
   constructor(
     private readonly api: StudioApi,
@@ -74,18 +76,41 @@ export class ProductionSession {
    * revision at least as new, so an older revision never replaces a newer one,
    * and every answer that is newer is shown at once, never held for a load
    * still pending.
+   *
+   * `together`, when given, is called with what shows an answer, at the
+   * moment it is shown, so a caller can show something of its own in the same
+   * update: the automatic run's report with the production its pass committed
+   * (#368). The answer is this load's, or that of a load started after it
+   * which answers first (a command's own reload), since that one read a
+   * revision at least as new. Resolves once this load's own read has
+   * settled: with `together`, true when it was called (by this load's answer
+   * or by a later load's that answered first), false when it never will be
+   * because this load's read failed first; without, whether this load's
+   * answer was shown.
    */
-  async load(): Promise<void> {
+  async load(together?: (show: () => void) => void): Promise<boolean> {
     const load = ++this.loads;
+    const pairing = together ? { from: load, together, done: false } : null;
+    if (pairing) this.pairings.push(pairing);
+    let shown = false;
     try {
       const [view, preview] = await Promise.all([this.api.production(this.productionId), this.api.preview(this.productionId)]);
       if (load > this.shown) {
         this.shown = load;
-        this.set({ status: "ready", view, preview, error: null });
+        shown = true;
+        // Every pairing waiting for a load started no later than this one is shown with it, nested, in one update.
+        const due = this.pairings.filter((p) => p.from <= load);
+        this.pairings = this.pairings.filter((p) => p.from > load);
+        for (const p of due) p.done = true;
+        due.reduceRight<() => void>((inner, p) => () => p.together(inner), () => this.set({ status: "ready", view, preview, error: null }))();
       }
     } catch (error) {
       if (load > this.shown) this.set({ status: this.state.view ? "ready" : "error", error: asApiError(error) });
     }
+    if (!pairing) return shown;
+    // A load that answered later would be shown, so nothing waits for this one once it has failed.
+    if (!pairing.done) this.pairings = this.pairings.filter((p) => p !== pairing);
+    return pairing.done;
   }
 
   /** Commits `ops` as one change set against the revision last read. */

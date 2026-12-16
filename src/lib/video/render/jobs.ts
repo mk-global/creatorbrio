@@ -62,7 +62,9 @@
  * - Requesting a render while one is queued or running for the same document
  *   (by the snapshot's SHA-256) and profile returns that render instead. This
  *   is exact within a process; two processes racing may both create one,
- *   which is harmless (both render the same snapshot).
+ *   which is harmless (both render the same snapshot). A render requested
+ *   before a schema upgrade recorded the hash of its snapshot in the older
+ *   schema, so that snapshot is compared as the current schema reads it (#351).
  *
  * Log events (`[video render] ...`) carry ids, attempts and codes only, never
  * paths or messages.
@@ -72,8 +74,9 @@ import { link, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "nod
 import path from "node:path";
 import { Mutex } from "async-mutex";
 
-import type { Production } from "@/types/production";
+import { PRODUCTION_SCHEMA_VERSION, type Production } from "@/types/production";
 import { currentProcess, ownerAlive, type ProcessOwner } from "../process-owner";
+import { admitProduction } from "../production/admit";
 import { ID_PATTERN } from "../production/primitives";
 import { RenderFailure, type RenderProgress } from "./execute-types";
 import type { ExportProfileId } from "./profile";
@@ -228,7 +231,8 @@ export class RenderJobs {
       // A render whose cancel is still winding down will end cancelled: it is never handed to a new request.
       // While this process stops, every render is aborted but stays running on disk and is queued again on the
       // next start, so a request then still joins it rather than leaving a second render of the same document.
-      const existing = (await this.list(production.id)).find((j) => j.profileId === profileId && j.snapshotSha256 === hash && this.inProgress(j) && (this.stopped || !this.cancelPending(j.renderId)));
+      const joinable = (await this.list(production.id)).filter((j) => j.profileId === profileId && this.inProgress(j) && (this.stopped || !this.cancelPending(j.renderId)));
+      const existing = joinable.find((j) => j.snapshotSha256 === hash) ?? (await this.requestedBeforeUpgrade(joinable, production, hash));
       if (existing) return { created: false, job: existing };
       const renderId = this.newRenderId();
       const at = this.iso();
@@ -260,6 +264,25 @@ export class RenderJobs {
       this.push(production.id, renderId);
       return { created: true, job };
     });
+  }
+
+  /**
+   * The render of the same revision whose snapshot was taken in an older
+   * schema and is the same document once migrated (#351). Its record holds
+   * the hash of the older document, while a request after the upgrade hashes
+   * the migrated one, which differs only in what the migrations change. The
+   * snapshot is admitted the way the store reads a stored document, so the two
+   * are compared in one schema and any other difference keeps them apart.
+   */
+  private async requestedBeforeUpgrade(joinable: RenderJob[], production: Production, hash: string): Promise<RenderJob | undefined> {
+    for (const job of joinable) {
+      if (job.revision !== production.revision) continue;
+      const snapshot = (await this.readRequest(job.productionId, job.renderId))?.production;
+      if (!snapshot || snapshot.schemaVersion === PRODUCTION_SCHEMA_VERSION) continue;
+      const admitted = admitProduction(snapshot);
+      if (admitted.ok && snapshotSha256(admitted.production) === hash) return job;
+    }
+    return undefined;
   }
 
   /**

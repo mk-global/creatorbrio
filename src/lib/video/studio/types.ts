@@ -6,10 +6,12 @@
  */
 import type { ChangeIssue, ProductionOp } from "@/lib/video/production/changes/types";
 import type { AdmissionIssue } from "@/lib/video/production/primitives";
+import type { HeldLine } from "@/lib/video/production/claims";
+import type { CaptionAuthor } from "@/lib/video/production/authorship";
 import type { ProductionSummary } from "@/lib/video/production/store/store";
 import type { MediaFacts } from "@/lib/video/media/facts";
 import type { MediaProvenance } from "@/lib/video/media/registry";
-import type { CompileIssue, RenderPlan } from "@/lib/video/render/plan";
+import type { CompileIssue, CompileNotice, RenderPlan } from "@/lib/video/render/plan";
 import type { RenderProgress } from "@/lib/video/render/execute-types";
 import type { RenderState } from "@/lib/video/render/render-record";
 import type { MediaKind, Production } from "@/types/production";
@@ -38,6 +40,12 @@ export interface ProductionView {
   generation: number;
   revision: number;
   production: Production;
+  /** The script lines `production` holds from narration, by id: what the compiler leaves out of captions and what the Outline marks (#356). */
+  heldLineIds: string[];
+  /** The same lines, each with the claims that hold it and why (#357). */
+  heldLines: HeldLine[];
+  /** Who wrote the stored words of each automatic caption its scene's script does not say, from the journal (#372). */
+  captionAuthors: CaptionAuthor[];
   history: { undo: HistoryStepView[]; redo: HistoryStepView[]; labels: { name: string; revision: number }[] };
   run: { runId: string; interrupted: boolean } | null;
   recoveryRequired: boolean;
@@ -92,7 +100,7 @@ export interface PreviewView {
   productionId: string;
   revision: number;
   generation: number;
-  preview: { ok: true; plan: RenderPlan; overlay: { html: string; activeRanges: { startFrame: number; endFrame: number }[] } } | { ok: false; issues: CompileIssue[] };
+  preview: { ok: true; plan: RenderPlan; overlay: { html: string; activeRanges: { startFrame: number; endFrame: number }[] }; notices?: CompileNotice[] } | { ok: false; issues: CompileIssue[] };
 }
 
 /** Why the engine or admission refused a change; `path` points into the production. */
@@ -104,7 +112,11 @@ export interface AutopilotRunView {
   reason: string | null;
   active: boolean;
   passes: number;
-  budget: { capUsd: number; spentUsd: number; uncertainUsd: number; narrationCharacters: number; otherPaidUsd: number; estimate: true };
+  /**
+   * `narrationCapCharacters` is null when no narration cap is set, and then nothing is narrated (#348).
+   * `narrationUncertainCharacters` are those of takes whose outcome is unknown, which may have been charged (#366).
+   */
+  budget: { capUsd: number; spentUsd: number; uncertainUsd: number; narrationCharacters: number; narrationUncertainCharacters: number; narrationCapCharacters: number | null; otherPaidUsd: number; estimate: true };
   report: {
     pass: number;
     startedAt: string;

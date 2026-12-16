@@ -22,6 +22,8 @@
  * The server stays the judge: a refusal is shown by the workspace and the
  * timeline draws what the store holds.
  */
+import { isAutomaticCaption } from "@/lib/video/production/caption-source";
+import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import type { Clip, FrameRate, JsonValue, Production, Track } from "@/types/production";
 import { secondsToFrame } from "./frames";
@@ -334,14 +336,39 @@ export function planReorder(production: Production, clipId: string, direction: "
   const { prev, next } = neighbours(found.track, clipId);
   const [first, second] = direction === "earlier" ? [prev, found.clip] : [found.clip, next];
   if (!first || !second) return null;
-  const gap = second.start - clipEnd(first);
-  const secondTo = first.start;
-  const firstTo = first.start + second.duration + gap;
   return {
     summary: direction === "earlier" ? "Move clip earlier" : "Move clip later",
-    ops: [
-      { op: "moveClip", clipId: second.id, start: secondTo },
-      { op: "moveClip", clipId: first.id, start: firstTo },
-    ],
+    ops: [...swap(first, second), ...(found.track.id === STUDIO_TRACKS.narration ? captionsAlong(production, first, second) : [])],
   };
+}
+
+/** The moves that swap two neighbouring clips of a lane, keeping the gap between them. */
+function swap(first: Clip, second: Clip): ProductionOp[] {
+  const gap = second.start - clipEnd(first);
+  return [
+    { op: "moveClip", clipId: second.id, start: first.start },
+    { op: "moveClip", clipId: first.id, start: first.start + second.duration + gap },
+  ];
+}
+
+/**
+ * Two takes of different scenes swapping places on the narration lane carry
+ * their scenes' automatic captions along (#366); no other audio does. The
+ * captions show the takes' words, which a caption cannot show outside its own
+ * clip. Only when each scene has exactly one captions clip, automatic
+ * production's own, and the two are neighbours on their lane in the takes'
+ * order; otherwise the takes swap alone.
+ */
+function captionsAlong(production: Production, first: Clip, second: Clip): ProductionOp[] {
+  if (first.sceneId === second.sceneId) return [];
+  const [a, b] = [sceneCaption(production, first.sceneId), sceneCaption(production, second.sceneId)];
+  if (!a || !b || a.track !== b.track || neighbours(a.track, a.clip.id).next?.id !== b.clip.id) return [];
+  return swap(a.clip, b.clip);
+}
+
+/** A scene's one captions clip, when it has exactly one and automatic production made it. */
+function sceneCaption(production: Production, sceneId: string | undefined): Located | null {
+  if (sceneId === undefined) return null;
+  const found = production.timeline.tracks.flatMap((track) => track.clips.filter((c) => c.sceneId === sceneId && captionCues(c) !== null).map((clip) => ({ track, clip })));
+  return found.length === 1 && found[0].clip.kind === "graphics" && isAutomaticCaption(production, found[0].clip) ? found[0] : null;
 }

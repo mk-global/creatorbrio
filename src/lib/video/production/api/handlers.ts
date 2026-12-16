@@ -28,15 +28,18 @@ import { randomBytes } from "node:crypto";
 import path from "node:path";
 
 import { checkApiRequest } from "@/lib/request-guard";
+import { readRealizedCaptions } from "../../autopilot/realized-captions";
 import { isServiceRunId } from "../../autopilot/run-ids";
 import { DEFAULT_CATALOG } from "../../capabilities/catalog";
 import { MediaJobs } from "../../media/jobs";
 import { MediaRegistry } from "../../media/registry";
 import { RenderJobs } from "../../render/jobs";
 import type { RenderPipeline } from "../../render/render-record";
-import { AUTO_LABEL_PREFIX, checkTargetList, type ScopeTarget } from "../changes";
+import { AUTO_LABEL_PREFIX, automaticRecordIssues, checkTargetList, type ScopeTarget } from "../changes";
 import { ID_PATTERN, Issues } from "../primitives";
-import { ProductionStore, type MutationResult } from "../store";
+import { narrationEntryIssues } from "../shape-narration";
+import { captionWordsAuthor, offScriptCaptions, realizedWords, type CaptionAuthor } from "../authorship";
+import { ProductionStore, type LoadedProduction, type MutationResult } from "../store";
 import { AuthorityRegistry, type Authority, type ResolveOptions } from "./authority";
 import { confirmedGeneration, errorResponse, failureResponse, HttpFailure, okResponse, productionView, readJsonObject, selectFields } from "./http";
 
@@ -70,11 +73,12 @@ export function apiContext(dataDir = path.resolve(/*turbopackIgnore: true*/ proc
     media.onPublished = (record) => void jobs.enqueue(record.mediaId).catch(() => undefined);
     void jobs.start().catch((error) => console.error("[video media] job recovery failed", { name: (error as Error)?.name, code: (error as NodeJS.ErrnoException)?.code }));
     // Loaded on the first render, so the browser and FFmpeg code stays out of every other route's module graph.
-    const pipeline: RenderPipeline = { run: async (input) => (await import("../../render/pipeline")).createRenderPipeline({ media }).run(input) };
+    const storeRoot = path.join(/*turbopackIgnore: true*/ dataDir, "video");
+    const pipeline: RenderPipeline = { run: async (input) => (await import("../../render/pipeline")).createRenderPipeline({ media, storeRoot }).run(input) };
     const renders = new RenderJobs({ root: path.join(/*turbopackIgnore: true*/ dataDir, "video-renders"), pipeline });
     void renders.start().catch((error) => console.error("[video render] render recovery failed", { name: (error as Error)?.name, code: (error as NodeJS.ErrnoException)?.code }));
     context = {
-      store: new ProductionStore({ root: path.join(/*turbopackIgnore: true*/ dataDir, "video"), ledger: () => media.ledger(), capabilities: DEFAULT_CATALOG }),
+      store: new ProductionStore({ root: storeRoot, ledger: () => media.ledger(), capabilities: DEFAULT_CATALOG }),
       media,
       jobs,
       renders,
@@ -156,6 +160,12 @@ export function createProduction(request: Request): Promise<Response> {
   return run(async () => {
     const { ctx } = await authorize(request, null, { human: true });
     const body = selectFields(await readJsonObject(request), ["production"]);
+    // A document made here is a person's, so it may not carry what only automatic
+    // production records, and its pronunciations are held to the entry rule that a
+    // stored document is not (#342). Automatic production creates its own productions
+    // in process through the store, never through this route, so it is unaffected.
+    const refused = [...automaticRecordIssues(body.production), ...narrationEntryIssues(body.production)];
+    if (refused.length > 0) return failureResponse({ status: "rejected", stage: "admission", issues: refused, generation: 0 });
     const result = await ctx.store.create(body.production);
     if (result.status !== "applied") return failureResponse(result);
     return okResponse({ status: "created", productionId: result.production.id, revision: result.revision, generation: result.generation }, 201);
@@ -170,8 +180,29 @@ export function getProduction(request: Request, productionId: string): Promise<R
     const { ctx } = await authorize(request, productionId, { human: true, agent: true });
     const loaded = await ctx.store.load(productionId);
     if (loaded.status !== "ok") return failureResponse(loaded);
-    return okResponse(productionView(loaded.state));
+    return okResponse(productionView(loaded.state, await captionAuthorsOf(ctx.store, loaded.state)));
   });
+}
+
+/**
+ * Who wrote the stored words of each automatic caption its scene's script does not say (`offScriptCaptions`), from the
+ * journal up to the generation loaded, within the store's read bound (#372). Where the journal cannot say, words
+ * automatic production kept as realized for that clip are its own (`realizedWords`), however long ago; anything else
+ * stays `unknown`. The journal is read only when there is such a caption, the kept words only for a caption the journal
+ * cannot place (one small file each), and neither read failing ever fails the read of the production.
+ */
+async function captionAuthorsOf(store: ProductionStore, state: LoadedProduction): Promise<CaptionAuthor[]> {
+  const clips = offScriptCaptions(state.history.current);
+  if (clips.length === 0) return [];
+  const journal = await store.journal(state.productionId, { through: state.generation });
+  const entries = journal.status === "ok" && journal.entries[0]?.generation === state.generation ? journal.entries : [];
+  return Promise.all(
+    clips.map(async (clip) => {
+      const by = captionWordsAuthor(entries, clip.id);
+      const realized = by === "unknown" && realizedWords(await readRealizedCaptions(store.root, state.productionId, clip.id), clip);
+      return { clipId: clip.id, writtenBy: realized ? "system" : by };
+    }),
+  );
 }
 
 /**

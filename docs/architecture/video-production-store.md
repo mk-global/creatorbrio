@@ -15,6 +15,8 @@ data/video/<productionId>/
   tmp/                        files being written; never read
   quarantine/                 copies of damaged files, kept by explicit recovery
   autopilot/                  automatic production's run record and step ledger (#283); never collected
+  sources/<sha256>.txt        research source text, named by the hash its source records (#343); never collected
+  transcripts/<mediaId>.json  word timings of each narration take automatic production bought (#348); never collected
 ```
 
 Automatic production's folder holds its run record, step records, model attempts and reports, and its lease under `autopilot/lease/`.
@@ -24,7 +26,7 @@ If either keeps a production's automatic run from starting, stop the server, del
 
 A journal record is the complete persisted state of one production: the current document, the undo and redo steps, the named versions and the open run.
 It refers to every document by hash, so a record is small, and a document shared by many records is stored once.
-Records carry `format` and `formatVersion` (2); documents carry the Production `schemaVersion` (3 since #281, which added automatic-advance records; version 2 documents are migrated unchanged in memory when read).
+Records carry `format` and `formatVersion` (2); documents carry the Production `schemaVersion` (4 since #342, which added claim evidence and verdicts, script chapters and the voice's engine; 3 since #281, which added automatic-advance records; documents of versions 2 and 3 are migrated unchanged in memory when read).
 Format version 2 (#280) stores an open run's scope as typed targets and adds the `unlabel` event.
 Version 1 records are still read, their run scope (scene ids) as scene targets; a build that knows only version 1 reports a version 2 record as `unsupported_version`, never as damage.
 Media bytes are never stored here: documents refer to media by hash only.
@@ -85,6 +87,21 @@ The store claims crash consistency for process crashes, which the tests verify. 
   It commits that state as a new generation, copies the damaged record and documents to `quarantine/`, and leaves the damaged record in the journal.
   It is refused while the current state is readable, and for an `unsupported_version` record, so data written by a newer version is never hidden.
 
+## Schema upgrades and rollback
+
+A schema upgrade is one-way.
+Reading changes nothing on disk: a document of an older schema is migrated in memory each time it is read.
+The first write after an upgrade (a change, a history command, a label, a run's start or decision, or a recovery) stores every document its new record names, which are the current one, every undo and redo step, every named version and an open run's base, as new snapshots in the new schema.
+From then on an older CreatorBrio reports the production as `unsupported_version` and refuses to change or recover it.
+Automatic production's records in `autopilot/` follow the rules of the code that wrote them too: for example, a history hold saved by the schema 4 code digests the document without its schema version, which the schema 3 code does not recognise, so after a rollback of the code alone it could release a paused run over the person's undo.
+A render still queued or running from before an upgrade is joined by a request for the same revision after it ([render jobs](video-rendering.md#render-jobs)).
+
+A rollback therefore needs a copy of `data/video/` and `data/video-renders/` taken before the upgrade, with the server stopped.
+To roll back, stop the server, return to the older CreatorBrio and put both folders back whole from that copy, every production's `autopilot/` folder included.
+Work done after the upgrade is lost, so download any render you want to keep first.
+`data/video-renders/` belongs in the copy because each render's `request.json` holds its production document in the schema it was requested in, and code from before #374 does not check that version: it would list such renders and, when it retries one or queues again a render left queued or running, compile a document of a schema it does not know (later code fails such a render as `snapshot_invalid` instead).
+`data/video-media/` can stay as it is: its records hold no production document and carry their own version, which schema 4 did not change, and media registered after the upgrade are simply not named by the restored productions.
+
 ## Agent runs across a restart
 
 An open run records its owner: the store instance that began it, with the process id and host.
@@ -100,6 +117,17 @@ If the original owner tries to continue after someone else ended its run, the en
 `historySince(productionId, afterGeneration)` is a read-only query for automatic production (#283): it returns the newest history command (undo, redo, label restore, recovery) after a generation with the document it left, and whether the journal still reaches back that far, since only the newest records are retained.
 It changes nothing and takes no lock, so a commit may delete an old record while it reads: it then lists the journal again, a bounded number of times.
 A production folder whose journal holds no record is reported as not found.
+
+## Reading the journal
+
+`journal(productionId, { through })` is a read-only query for who made what (#372): the records from generation `through` (the current one by default) back, newest first, each with its event, the run open after it and its document.
+The production view asks it who wrote an automatic caption's stored words ([video-autopilot.md](video-autopilot.md#script)).
+It changes nothing, takes no lock and adds no write path.
+It reads only consecutive generations, and stops, answering with the records it has, at a gap, at the first record or document it cannot read (collected while it reads, damaged, or from a newer CreatorBrio), after 80 records (`JOURNAL_READ_BOUND.records`: the 64 collection keeps and the 16 written before it next runs) or after two seconds (`JOURNAL_READ_BOUND.ms`).
+Only the newest 64 generations are always there, so an answer is guaranteed only for what happened within them.
+Only a first record that cannot be read is reported as a failure.
+A caller that finds no answer in the records it got says it cannot tell, never guesses: what was collected, quarantined or recovered over is history it does not have.
+Documents are read through the store's cache by content hash, so a repeated read costs the records only.
 
 ## Disk use
 

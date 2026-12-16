@@ -20,6 +20,12 @@ export const LIMITS = {
     url: 2_048,
     fingerprint: 128,
     pronunciation: 200,
+    /** A claim's evidence quote, as carousel research quotes (#342). */
+    quote: 300,
+    /** The shortest evidence quote, which is `MIN_QUOTE_CHARS` of research synthesis: a shorter one is too common to show where words came from. */
+    quoteMin: 20,
+    /** A narration model name. */
+    model: 64,
   },
   count: {
     media: 5_000,
@@ -29,6 +35,8 @@ export const LIMITS = {
     sources: 1_000,
     claims: 2_000,
     sourceIdsPerClaim: 50,
+    evidencePerClaim: 3,
+    chapters: 200,
     hookOptions: 10,
     sections: 200,
     linesPerSection: 2_000,

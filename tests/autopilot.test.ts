@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 // Automatic production (#283, under #278): the run controller against the real
@@ -7,17 +7,30 @@ import path from "node:path";
 // (helpers/autopilot-fixtures.ts). The model is a subprocess standing in for
 // the Claude CLI and the render pipeline is the test fake, so no network and
 // no model are needed. Where FFmpeg is missing (CI, #142), ffprobe is stood in
-// for on the generated PNG stills only (helpers/probe-stand-in.ts).
+// for on the generated PNG stills and narration takes only (helpers/probe-stand-in.ts).
 
 const cli = vi.hoisted(() => ({ path: "" }));
 vi.mock("@/lib/claude-path", () => ({ isClaudeAvailable: () => true, getClaudePath: () => cli.path }));
+
+// The search providers a controller built without its own `search` option uses (#345): recorded, and answered from here, so no search runs.
+const providers = vi.hoisted(() => ({ calls: [] as unknown[], urls: [] as string[] }));
+vi.mock("@/lib/research/providers", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/research/providers")>();
+  return {
+    ...actual,
+    configuredSearchProviders: (options: unknown) => {
+      providers.calls.push(options);
+      return [{ name: "brave" as const, search: async () => ({ ok: true as const, urls: providers.urls }) }];
+    },
+  };
+});
 
 vi.mock("@/lib/video/media/facts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/video/media/facts")>();
   const { toolPath } = await vi.importActual<typeof import("@/lib/video/media/tools")>("@/lib/video/media/tools");
   if (toolPath("ffprobe")) return actual;
-  const { probePngStill } = await import("./helpers/probe-stand-in");
-  return { ...actual, probeFile: (file: string) => probePngStill(file, actual.UnsupportedMedia) };
+  const { probeGenerated } = await import("./helpers/probe-stand-in");
+  return { ...actual, probeFile: (file: string) => probeGenerated(file, actual.UnsupportedMedia) };
 });
 
 import { AutopilotController, planTimer } from "@/lib/video/autopilot/controller";
@@ -25,10 +38,12 @@ import { DEFAULT_ROUTES } from "@/lib/video/autopilot/runtime";
 import { Ledger } from "@/lib/video/autopilot/ledger";
 import { productionSlice } from "@/lib/video/autopilot/fingerprint";
 import { RenderJobs } from "@/lib/video/render/jobs";
+import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
+import { NarrationError, type NarrationRequest, type NarrationTake } from "@/lib/video/narration/types";
 import { FFMPEG_MISSING } from "./helpers/media-fixtures";
 import { chromiumPath } from "./helpers/native-pdf";
 import type { Production } from "@/types/production";
-import { AT, BRAND, OUTLINE, PRODUCTION_ID as ID, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
+import { AT, BRAND, NARRATED_PAGE, NARRATED_RESEARCH, OUTLINE, PRODUCTION_ID as ID, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
 
 let ws: AutopilotWorkspace;
 const controllers: AutopilotController[] = [];
@@ -43,6 +58,8 @@ let workdir: string;
 const E2E_MISSING = FFMPEG_MISSING ?? (chromiumPath() ? null : "Chromium is not installed for Puppeteer");
 
 beforeEach(async () => {
+  providers.calls = [];
+  providers.urls = [];
   ws = await autopilotWorkspace();
   cli.path = ws.claudePath;
   ({ store, media, renders, fakeDir, workdir } = ws);
@@ -622,6 +639,192 @@ describe("spend", () => {
     expect(await modelCalls()).toBe(1);
   });
 
+});
+
+describe("a narrated run through the controller", () => {
+  const narratedPage = async (urls: string[]) => urls.map((url) => ({ url, host: NARRATED_PAGE.host, ok: true as const, title: NARRATED_PAGE.title, text: NARRATED_PAGE.text, truncated: false }));
+  const kinds = (status: Awaited<ReturnType<AutopilotController["status"]>>) => new Set(status!.report!.steps.map((s) => s.kind));
+
+  it("keeps its pipeline through a budget change, Stop and Resume, and searches with the configured providers", { timeout: 120_000 }, async () => {
+    await writeFile(path.join(fakeDir, "output-researcher.json"), JSON.stringify(NARRATED_RESEARCH));
+    providers.urls = [NARRATED_PAGE.url];
+    await create("Explain why morning light helps you sleep");
+    // No `search` option: the controller's own wiring asks the configured providers, with whether Claude is available.
+    const c = controller({ retrieve: narratedPage });
+
+    // A budget below the research's own cost stops the run before anything is bought; the person raises it and resumes.
+    const started = await c.start(ID, 0.5, { pipeline: "narrated" });
+    expect(started.ok && started.status.run.pipeline).toBe("narrated");
+    await c.idle(ID);
+    let status = (await c.status(ID))!;
+    expect(status.run).toMatchObject({ state: "budget_exhausted", pipeline: "narrated" });
+    expect(providers.calls).toEqual([{ claudeAvailable: true }]);
+    expect(await modelCalls()).toBe(0);
+
+    const raised = await c.setBudget(ID, 5);
+    expect(raised.ok && raised.status.run).toMatchObject({ pipeline: "narrated", budget: { capUsd: 5 } });
+    expect((await c.resume(ID)).ok).toBe(true);
+    await c.idle(ID);
+    status = (await c.status(ID))!;
+    expect(status.run).toMatchObject({ state: "idle", pipeline: "narrated" });
+    expect(providers.calls).toHaveLength(2);
+    // Research, verification, the script and its chapters' review ran; the walking skeleton's outline did not.
+    // With no narration budget, narration is reported as skipped and the video is silent (#348).
+    expect(kinds(status)).toEqual(new Set(["research", "verify-claim", "script", "review-chapter", "narrate", "background", "realize", "layout", "check-scene", "render", "check-render"]));
+    expect((await doc()).script?.chapters).toHaveLength(2);
+
+    // Stop and Resume keep it too: the next pass reuses research and the script, and neither searches nor writes an outline.
+    const stopped = await c.stop(ID);
+    expect(stopped.ok && stopped.status.run).toMatchObject({ state: "stopped", pipeline: "narrated" });
+    const calls = await modelCalls();
+    expect((await c.resume(ID)).ok).toBe(true);
+    await c.idle(ID);
+    status = (await c.status(ID))!;
+    expect(status.run).toMatchObject({ state: "idle", pipeline: "narrated" });
+    expect(kinds(status).has("outline")).toBe(false);
+    expect(status.report!.steps.filter((s) => s.kind === "research" || s.kind === "script").map((s) => s.outcome)).toEqual(["reused", "reused"]);
+    expect(providers.calls).toHaveLength(2);
+    expect(await modelCalls()).toBe(calls);
+  });
+});
+
+describe("the narration budget through the controller (#348)", () => {
+  const narratedPage = async (urls: string[]) => urls.map((url) => ({ url, host: NARRATED_PAGE.host, ok: true as const, title: NARRATED_PAGE.title, text: NARRATED_PAGE.text, truncated: false }));
+  const voiced = async () => ({ ...BRAND, narration: { engine: "elevenlabs" as const, voiceId: "voice-1" } });
+  const narrating = (engine: StandInNarrationEngine) => () => ({
+    installation: { elevenlabs: { configured: true }, local: { configured: false } },
+    engine: () => engine,
+    transcriber: { ready: async () => ({ ok: false as const, reason: "no check in this test" }), transcribe: async () => "" },
+  });
+  const narrated = (status: Awaited<ReturnType<AutopilotController["status"]>>) => status!.report!.steps.filter((s) => s.kind === "narrate").map((s) => s.outcome);
+  const settled = async (c: AutopilotController) => {
+    await c.idle(ID);
+    await new Promise((r) => setTimeout(r, 50));
+    await c.idle(ID);
+    return (await c.status(ID))!;
+  };
+
+  beforeEach(async () => {
+    await writeFile(path.join(fakeDir, "output-researcher.json"), JSON.stringify(NARRATED_RESEARCH));
+    providers.urls = [NARRATED_PAGE.url];
+    await create("Explain why morning light helps you sleep");
+  });
+
+  it("narrates at once when the person sets a cap on a run that made the silent version", { timeout: 120_000 }, async () => {
+    const engine = new StandInNarrationEngine({ plan: "creator" });
+    const c = controller({ retrieve: narratedPage, brand: voiced, narration: narrating(engine) });
+    await c.start(ID, 5, { pipeline: "narrated" });
+    const silent = await settled(c);
+    expect(silent.run.state, silent.run.reason ?? "").toBe("idle");
+    expect(engine.requests).toHaveLength(0);
+
+    const set = await c.setNarrationBudget(ID, 100_000);
+    expect(set.ok).toBe(true);
+    const status = await settled(c);
+    expect(status.run.state).toBe("idle");
+    expect(engine.requests.length).toBeGreaterThan(0);
+    expect(narrated(status).every((o) => o === "ran")).toBe(true);
+    expect(status.run.budget.narrationCapCharacters).toBe(100_000);
+  });
+
+  it("acts on a cap set while a pass runs, with one more pass after it", { timeout: 120_000 }, async () => {
+    const engine = new StandInNarrationEngine({ plan: "creator" });
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let reached!: () => void;
+    const rendering = new Promise<void>((r) => (reached = r));
+    const c = controller({
+      retrieve: narratedPage,
+      brand: voiced,
+      narration: narrating(engine),
+      checkRender: async () => {
+        reached();
+        await gate;
+        return [];
+      },
+    });
+    await c.start(ID, 5, { pipeline: "narrated" });
+    // The pass made the silent version and is checking its render when the person sets the cap.
+    await rendering;
+    expect((await c.status(ID))!.run.state).toBe("running");
+    expect((await c.setNarrationBudget(ID, 100_000)).ok).toBe(true);
+    release();
+    const status = await settled(c);
+    expect(engine.requests.length).toBeGreaterThan(0);
+    expect(narrated(status).every((o) => o === "ran")).toBe(true);
+    expect(status.run.state).toBe("idle");
+  });
+
+  // A Resume pressed while the take is still out (through the API, or a panel that has not caught up) is the person's
+  // Resume of the run as it was then, not of the failure that follows: only a Resume pressed after it sends the take again (#366).
+  for (const trigger of ["cap", "edit", "resume"] as const) {
+    it(`never sends a take whose outcome is unknown again on the pass a ${trigger} asked for, only on a Resume pressed after it failed`, { timeout: 120_000 }, async () => {
+      let reached!: () => void;
+      const out = new Promise<void>((r) => (reached = r));
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      const engine = new (class extends StandInNarrationEngine {
+        override async narrate(request: NarrationRequest): Promise<NarrationTake> {
+          if (this.requests.length > 0) return super.narrate(request);
+          this.requests.push(request);
+          reached();
+          await gate;
+          throw new NarrationError("transient", "no_answer", "ElevenLabs did not answer this narration in time", 0, { possiblyCharged: true });
+        }
+      })({ plan: "creator" });
+      const c = controller({ retrieve: narratedPage, brand: voiced, narration: narrating(engine) });
+      await c.start(ID, 5, { pipeline: "narrated", narrationCapCharacters: 100_000 });
+      await out;
+      if (trigger === "cap") expect((await c.setNarrationBudget(ID, 200_000)).ok).toBe(true);
+      else if (trigger === "resume") expect((await c.resume(ID)).ok).toBe(true);
+      else c.notify(ID);
+      await new Promise((r) => setTimeout(r, 50));
+      release();
+      const failed = await settled(c);
+      expect(engine.requests).toHaveLength(1);
+      expect(failed.run).toMatchObject({ state: "failed", reason: expect.stringContaining("may have been charged") });
+      expect(failed.run.budget.narrationCapCharacters).toBe(trigger === "cap" ? 200_000 : 100_000);
+
+      expect((await c.resume(ID)).ok).toBe(true);
+      const resumed = await settled(c);
+      expect(engine.requests.filter((r) => r.text === engine.requests[0].text)).toHaveLength(2);
+      expect(resumed.run.state).toBe("idle");
+    });
+  }
+
+  it("refuses a second Try once more while the first is out, and sends that request no more after a Stop and Resume (#366)", { timeout: 120_000 }, async () => {
+    let reached!: () => void;
+    const out = new Promise<void>((r) => (reached = r));
+    // The first take fails after a charge; the second is out until the run is stopped, when it may have been charged.
+    const engine = new (class extends StandInNarrationEngine {
+      calls = 0;
+      override async narrate(request: NarrationRequest): Promise<NarrationTake> {
+        if (++this.calls > 2) return super.narrate(request);
+        this.requests.push(request);
+        if (this.calls === 1) throw new NarrationError("permanent", "audio_invalid", "the narration engine's audio could not be read", 37);
+        reached();
+        return new Promise<NarrationTake>((_, reject) => request.signal?.addEventListener("abort", () => reject(new NarrationError("cancelled", "cancelled", "the narration was stopped", 0, { possiblyCharged: true }))));
+      }
+    })({ plan: "creator" });
+    const c = controller({ retrieve: narratedPage, brand: voiced, narration: narrating(engine) });
+    await c.start(ID, 5, { pipeline: "narrated", narrationCapCharacters: 100_000 });
+    const failed = await settled(c);
+    expect(failed.run.state).toBe("failed");
+    const sceneId = failed.report!.findings.find((f) => f.code === "narration_take_failed" && f.retryCharacters !== undefined)!.sceneId!;
+
+    expect((await c.retryNarration(ID, sceneId)).ok).toBe(true);
+    await out;
+    // Pressed again while that request is out (another tab, or the API): refused, so it is never sent a third time.
+    expect(await c.retryNarration(ID, sceneId)).toMatchObject({ ok: false, code: "nothing_to_retry" });
+    expect((await c.stop(ID)).ok).toBe(true);
+    expect((await settled(c)).run.state).toBe("stopped");
+    expect(await c.retryNarration(ID, sceneId)).toMatchObject({ ok: false, code: "nothing_to_retry" });
+    expect((await c.resume(ID)).ok).toBe(true);
+    const resumed = await settled(c);
+    expect(engine.requests).toHaveLength(2);
+    expect(resumed.report!.findings.find((f) => f.code === "narration_take_failed")).toMatchObject({ sceneId });
+    expect(resumed.report!.findings.find((f) => f.code === "narration_take_failed")!.retryCharacters).toBeUndefined();
+  });
 });
 
 describe("decisions after a restore", () => {

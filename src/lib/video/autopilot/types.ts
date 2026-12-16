@@ -28,8 +28,32 @@ export interface Budget {
   spentUsd: number;
   /** Calls whose outcome is unknown (killed, crashed) count their whole reservation. */
   uncertainUsd: number;
-  /** Narration characters and other paid media; always zero in this skeleton, recorded so a later prompt meters them. */
+  /**
+   * Narration characters spent or reserved (#348): a take reserves the
+   * characters it is expected to cost before the engine is called, and is
+   * settled to what the engine reports it was charged (`provenance.characters`,
+   * or `charactersCharged` on a failure); a take whose outcome is never known
+   * moves its reservation to `narrationUncertainCharacters`.
+   */
   narrationCharacters: number;
+  /**
+   * Narration characters that may have been charged (#366): a take whose
+   * outcome is never known (it may have reached the provider and has no
+   * answer, or the server stopped while it was out) is settled here, at all
+   * it reserved, instead of in `narrationCharacters`, as `uncertainUsd` is
+   * for model calls. It counts against the cap all the same. Absent means none.
+   */
+  narrationUncertainCharacters?: number;
+  /** The person's cap on narration characters (#348); absent means none was set, and nothing is narrated. */
+  narrationCapCharacters?: number;
+  /**
+   * The characters reserved for each take not yet settled, by its narrate
+   * fingerprint (#348). Settling removes the entry in the same write that
+   * corrects `narrationCharacters`, so a take is settled exactly once: from
+   * the take kept for it, or, when none was kept, at what was reserved.
+   */
+  narrationReservations?: Record<string, number>;
+  /** Other paid media; always zero so far. */
   otherPaidUsd: number;
 }
 
@@ -57,14 +81,35 @@ export interface RunRecord {
   openRunId: string | null;
   /** Labels this service created, oldest first; only these are ever pruned. */
   labels: string[];
+  /**
+   * `narrated` (#274): research, then the steps that make a narrated video.
+   * Absent: the walking skeleton's outline (#278); a run keeps the pipeline it
+   * started with.
+   */
+  pipeline?: "narrated";
+  /**
+   * The person's "Try once more" presses (#366), by scene id: each names the
+   * exact request (its narrate fingerprint) of a take the narration engine
+   * charged for and did not deliver. The next pass that narrates sends it once
+   * more, within the narration budget, after marking its record `retried`. A
+   * press is cleared once a pass that narrates reaches its scene and sends that
+   * request or passes it over; it stands while a pass stops before its scene,
+   * at the narration cap or otherwise. A request marked `retried` is never offered,
+   * granted or sent again, whatever came of it, until what it sends changes.
+   */
+  narrationRetries?: Record<string, string>;
   createdAt: string;
   updatedAt: string;
 }
 
-export type StepKind = "outline" | "background" | "realize" | "layout" | "check-scene" | "render" | "check-render";
+/**
+ * `line-seen` (#345) is never reported as a step: it records what a script line said, and what the claims it cites said, when
+ * automatic production last looked at a line it did not write (a person's own, or one nothing recorded).
+ */
+export type StepKind = "research" | "verify-claim" | "script" | "revise-line" | "line-seen" | "review-chapter" | "repair-chapter" | "outline" | "narrate" | "background" | "realize" | "layout" | "check-scene" | "check-narration" | "render" | "check-render";
 
 /** Regeneration steps produce content; verification steps produce findings and never change the production. */
-export const VERIFICATION_STEPS: ReadonlySet<StepKind> = new Set(["check-scene", "check-render"]);
+export const VERIFICATION_STEPS: ReadonlySet<StepKind> = new Set(["check-scene", "check-narration", "check-render"]);
 
 export interface Finding {
   code: string;
@@ -72,6 +117,19 @@ export interface Finding {
   severity: "material" | "info";
   message: string;
   sceneId?: string;
+  /** The script lines a finding is about, so the Studio can mark them (#345). */
+  lineIds?: string[];
+  /**
+   * What each line in `lineIds` said, its text and claim links, when an editorial review judged it: the Studio tells by
+   * it whether a line has changed since the finding was made (#356). Set on the editorial review's findings only.
+   */
+  lineContents?: Record<string, { text: string; claimIds: string[] }>;
+  /**
+   * On a `narration_take_failed` finding for a take charged and not delivered
+   * that has not been tried once more: the characters sending it once more is
+   * expected to cost, charged again. The Studio offers "Try once more" (#366).
+   */
+  retryCharacters?: number;
 }
 
 export interface StepRecord {

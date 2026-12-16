@@ -14,6 +14,8 @@ It is the single renderer of ADR decision 3: the Studio preview follows the same
 3. The exact document that compiled is written to the render's `request.json` as its snapshot, and the render is queued.
    Later edits to the production never change what a queued render produces.
 4. A worker compiles the snapshot again, builds the overlay document, captures its frames in hardened Chromium, cuts, composites and mixes the originals in FFmpeg, and masters the loudness.
+   Before compiling, it admits the snapshot with `admitProduction()`, as the store reads a stored document, so a snapshot taken before a [schema upgrade](video-production-store.md#schema-upgrades-and-rollback) is compiled migrated to the current schema (#374).
+   A snapshot that cannot be admitted, for example one written by a newer CreatorBrio, fails the render as `snapshot_invalid` and is never compiled.
 5. The file is verified against the profile with ffprobe and a loudness measurement.
 6. The video, captions, manifest and verification report are published together, and only then is the render `succeeded` and its files served.
 
@@ -39,7 +41,41 @@ Timeline positions are integer frames at the canvas frame rate, source positions
 
 **Not drawn yet, and refused rather than ignored:** transitions, clips on overlay tracks, non-empty `framing`, `speed` other than 1, `behind-subject` graphics, non-empty `effects` and audio `processing`.
 An empty `framing` or `effects`, `speed: 1` and `processing: {}` are accepted.
-`sceneId`, `provenance`, `renderCacheKey`, `markers` and `Timeline.captions.presetId` do not affect the output.
+`renderCacheKey`, `markers` and `Timeline.captions.presetId` do not affect the output, and `sceneId`, for a captions clip `provenance`, and for an audio clip whether its media is a narration take, do only as the next paragraph says.
+
+**Narration (#345, #348).**
+`src/lib/video/production/narration.ts` holds the rule, built on `lineNarratable` in `src/lib/video/production/claims.ts`: a line may be narrated when every claim it cites has a current verdict of `supported`, or is the person's own assertion.
+A captions clip that automatic production made (it belongs to a scene, is stamped `system`, and the production has a script; `isAutomaticCaption` in `src/lib/video/production/caption-source.ts`) is automatic.
+
+*A narrated scene (#348).*
+An audio clip whose media the registry records as made by automatic production's narration (`creatorbrio.narration`) is a take, and the compiler is given its word timings, kept beside the production (`transcripts/<mediaId>.json`, read by `takeWordsOf` in `src/lib/video/narration/transcripts.ts` for every compile).
+A take is heard only when it is in a scene and says nothing but whole lines of that scene that may be narrated now, in order (`takeSaysOnly`); otherwise it is left out of the mix, so a held, deleted or rewritten line is never heard, in any run state.
+Each take left out is named, with why, in the compile result's `notices` (`narration_not_heard`, with its clip), never a compile issue, and the Studio shows them under the picture.
+In a scene with a take heard, its automatic captions clips show the words the takes play, at the frames they are said (`remadeFrom`).
+A clip whose words are a run of those words is compiled as stored when its cues are not what realization writes for its window (a person re-timed it, or trimmed or split it inside a cue), or while no take of the scene was moved by a person (said from elsewhere than the scene's other clips begin; a fade, trim or split is no move, and a removal with ripple that shifts a take is one, since the engine stamps each clip a ripple moves as a move does, #366), so a caption clip moved alone carries its words.
+Otherwise it is made again by `wordCues` from its own words where the takes say them now, never dropping a word heard while it covers its scene nor showing one the person removed: one said outside its window is shown from its first frame or to its last.
+A clip a person split, or trimmed from the left, exactly where a cue began holds what realization writes for its window with the take laid so that its first word is said at its start, so it follows a moved take and the word at the cut stays shown (#366).
+When the take says that clip's words more than once, each place they are said is tried, and the words shown are where the take now plays the place its cues were made from, however far the take moved (#366).
+Only when that place is no longer played whole are they the words said nearest the clip's start.
+A clip whose words are not such a run is made again from the words said inside its window.
+Every word is shown whole and exactly as said, so a clip whose words cannot all be shown within the captions limits shows nothing; realization makes the same cues with the same function, and captions clips a person or an agent wrote keep the rule below.
+
+*A scene with no take heard* (the silent version, a scene automatic production does not narrate, or one whose take is left out) keeps #345's script rule: an automatic caption shows what its scene's script lines that may be narrated say now, and nothing when none may be.
+The stamp survives any change that writes no words: a move, a trim, a split or a re-timing leaves it, and a change to a word does not (`keepAutomaticCaptions` in `src/lib/video/production/changes/caption-ownership.ts`).
+The compiler decides from the clip's words, one clip at a time:
+- Cues that already say the script's words, in any timing, are compiled as stored, so a person's re-timing stays and the plan, the overlay and the sidecars of a production nothing changed are exactly what they were.
+- In a scene exactly as its realization made it, any other clip is made again from the script as automatic production does when it realizes a scene (`cuesOfText`), keeping the clip's preset, position and accent and taking its timing from the clip's own length, so the picture, the overlay, `captions.srt` and `captions.vtt` agree, and a line rewritten, deleted, held or released is shown as the script says without a pass.
+- In a scene edited by hand (a clip of it trimmed, split, nudged, re-timed or changed since the pass made them, or one never realized), an automatic caption keeps its words while they are still a run of consecutive words of the script's, so no held, deleted or rewritten word is shown by it.
+  When they are not, because a line it shows changed or is held, or because a line released or added between two lines it shows breaks the run, it is made again from the scene's current lines if it is the scene's only captions clip (which can bring back words a trim cut away), and shows nothing if the scene has several captions clips.
+  So a released or added line that falls between lines the caption shows appears at once in a scene with one captions clip, while one before or after them (still a run) appears only after the person undoes the edit or edits the caption in the Inspector, since automatic production never realizes a hand-edited scene again.
+- Cues that cannot be written again show nothing, never the stored words, and made-again cues equal to the stored ones leave the clip as stored.
+
+Any other captions clip (words a person or an agent wrote or edited) shows what it holds, except that while its scene has a held line it shows what the scene's lines that may be narrated say, as above, when it is the scene's only captions clip, and nothing when the scene has several; it shows its own words again once no line of the scene is held.
+A scene realized with every line held has no captions clip, so a line released there appears once the scene is realized again, unless the person decided or edited the scene, which automatic production never realizes again; nothing leaks in the meantime, there is only no caption.
+In a decided or hand-edited scene a released line has no caption until the person reopens the scene or adds one.
+The production is not changed.
+The snapshot a render queued is compiled again when the render runs, with the same rule.
+Because this changes the plan compiled from some productions, `COMPILER_VERSION` is 2.
 
 **Visibility.**
 - The output lasts until the end of the last clip on any track, hidden and muted tracks included.
@@ -182,6 +218,7 @@ failed, cancelled ──retry──▶ queued
 - Stopping the render runner also ends this startup recovery: it changes and queues nothing more, and waiting for the runner to be idle includes it.
 - If a render's record cannot be written after it started, it is failed as transient `io_error` on a best-effort basis and not retried automatically; a person retries it.
 - Requesting a render while one is queued or running for the same document (the snapshot's SHA-256, not the revision number, which recovery can reuse) and profile returns that render (200, `existing`).
+  A render requested before a [schema upgrade](video-production-store.md#schema-upgrades-and-rollback) recorded the SHA-256 of its snapshot in the older schema, so its snapshot is compared as the current schema reads it: a request for the same revision after the upgrade joins it, and any other difference still keeps them apart.
   A render whose cancel is still winding down in this process is not returned, since it will end cancelled: the request queues a new render behind it.
   While the server is stopping, a request still joins the render it aborted, which stays running on disk and is queued again on the next start.
 - Cancelling a queued render, or one waiting between attempts, cancels it at once.
@@ -194,7 +231,7 @@ failed, cancelled ──retry──▶ queued
 | Failure class | Codes | What happens |
 |---|---|---|
 | Transient | `timeout`, `interrupted`, `io_error` (disk full or busy) | Retried up to three attempts in all, then `failed`; an `io_error` writing the job record fails at once |
-| Permanent | `tool_failed`, `overlay_navigation`, `overlay_request_blocked`, `overlay_font_failed`, `verification_failed`, `snapshot_invalid` (the snapshot is missing or damaged, its media is no longer registered, or it no longer compiles), `internal_error` | `failed` at once |
+| Permanent | `tool_failed`, `overlay_navigation`, `overlay_request_blocked`, `overlay_font_failed`, `verification_failed`, `snapshot_invalid` (the snapshot is missing or damaged, cannot be admitted in the current schema, its media is no longer registered, or it no longer compiles), `internal_error` | `failed` at once |
 | Configuration | `tool_missing`, `ffmpeg_too_old`, `encoder_missing`, `browser_missing`, `browser_sandbox_disabled`, `hdr_conversion_unavailable`, `font_bundle_missing`, `font_bundle_mismatch` | `failed` at once; fix the installation, then retry |
 
 Failure messages never contain paths, tool output or production text.

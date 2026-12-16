@@ -18,7 +18,7 @@ You describe a post in the chat panel; a planning step decides what the post sho
 The slides render live in the editor, and you export them as Instagram PNGs or as a LinkedIn PDF whose text stays real, selectable text.
 
 An early **Video Studio** edits short Instagram Reels by hand: import footage and music, trim and arrange clips, add titles and captions, and export a verified MP4.
-It can also make a first video from one instruction, as a Reel or a 16:9 YouTube video: a short outline of title cards with captions on your brand's colours, rendered and checked, that you then edit the same way.
+It can also make a first video from one instruction, as a Reel or a 16:9 YouTube video of the length you choose: it researches the topic, checks each fact against its sources, writes a script in chapters from the facts that hold up, and renders it as title cards with captions on your brand's colours, checked, that you then edit the same way.
 It is the foundation for AI-assisted video editing, which is the main work in progress and is not built yet.
 
 CreatorBrio runs on your computer and keeps your work in plain files, with no accounts and no cloud storage.
@@ -65,7 +65,7 @@ The same idea is being extended to video: one production that you can edit by ha
 | Captions and hashtags | **Works.** The agent writes them on request; the editor shows them with copy buttons but does not edit them. |
 | Export | **Works.** **Instagram · PNG ZIP** at exact pixel sizes (or one PNG for a one-slide carousel) and **LinkedIn · PDF**, printed natively so its text can be selected and searched. A slide the PDF cannot print faithfully is refused with the reason, not flattened into a picture. |
 | Edit a video by hand (Video Studio) | **Early.** Import by file path, preview with sound, move, trim, split and delete clips, add titles, lower thirds and typed captions, undo and redo, and export an MP4 checked against Instagram's Reel requirements or, for 16:9, a 1920x1080 YouTube profile. Verified with synthetic media only. |
-| Make a video from one instruction | **Early.** Your Claude Code writes a short outline; CreatorBrio turns it into title cards with captions on your brand's colours, renders a 1920x1080 or 9:16 MP4 and checks it, within a model budget you set (an estimate, $2 by default). After you edit, it redoes only the work your edit affects, never overwrites a clip you edited by hand, and pauses after an undo until you continue. No narration, footage or music yet. See [What we're building now](#what-were-building-now). |
+| Make a video from one instruction | **Early.** Your Claude Code researches the topic, has each fact checked against its sources in a separate call, writes a script in chapters whose lines cite only claims assessed as supported by their sources or stated by you, with any line citing anything else held out of the captions and the render, has each chapter reviewed against an editorial rubric that includes a check for facts no cited claim supports, and repairs its material findings for at most two rounds; CreatorBrio turns it into title cards with captions on your brand's colours, narrates each scene with your brand's voice within a narration budget in characters you set (with none, the video is silent) and times the captions from the words spoken, renders a 1920x1080 or 9:16 MP4 of about the length you choose (it aims at that length give or take 15%, accepts a script up to 20% beyond either end of that, and never exceeds what the format allows) and checks it, within a model budget you set (an estimate, $8 by default). When a fact is corrected, it rewrites and narrates again only the lines that cite it, never a line you edited. After you edit, it redoes only the work your edit affects, never overwrites a clip you edited by hand, and pauses after an undo until you continue. No footage or music yet. See [What we're building now](#what-were-building-now). |
 
 <table>
 <tr>
@@ -96,6 +96,7 @@ CreatorBrio is developed on macOS, and CI runs on Linux.
 Windows has code paths for starting the app but is not tested, and `/stop` does not work there.
 
 The contained Design Agent profile, which is off by default, opt-in and not qualified, has stricter requirements.
+It is also the only way to design while a provider key (`ELEVENLABS_API_KEY` or `BRAVE_SEARCH_API_KEY`) is set: the default design agent is refused while one is, and Home and Settings say so.
 If it is ever activated, macOS is the first platform ([AD-48](docs/roadmap/content-platform/DECISION-REGISTER.md)).
 On Linux it runs with **bubblewrap and socat** installed (for example `sudo apt install bubblewrap socat`), but it is unsupported there, because Claude Code's sandbox leaves the shared temporary folders writable on Linux; Debian 12 is the only Linux it has been tested on.
 It is not available on native Windows or WSL2, which have not been tested.
@@ -169,7 +170,7 @@ Your Claude account's own usage limits always apply; the costs CreatorBrio logs 
 3. Create a production, import a video and a sound file by their full paths, and add them to the timeline.
 4. Add a title card or captions from the Inspector, then **Export** an Instagram Reel and download the MP4 once it passes the checks.
 
-To make a video from one instruction instead, type the instruction under **Make a video from one instruction**, choose a format and brand, and press **Make video**.
+To make a video from one instruction instead, type the instruction under **Make a video from one instruction**, choose a format, a length and a brand, and press **Make video**.
 The **Automatic production** panel shows each step and its result, and the run's estimated spend; edit a scene's title or caption in its **Outline** and only that scene's work and the render run again.
 
 How the page works is described in [docs/architecture/video-studio-page.md](docs/architecture/video-studio-page.md).
@@ -181,6 +182,13 @@ How the page works is described in [docs/architecture/video-studio-page.md](docs
   The planning step is isolated from them.
 - **Research.** Links you paste are fetched to read their text, and the design agent may fetch web pages while it researches a topic.
   Topic research sends the topic to Anthropic through Claude Code for Claude's web search, or to Brave Search when you have set `BRAVE_SEARCH_API_KEY` (and to Anthropic as well when Brave refuses the key, limits requests or can't be reached), reads the resulting pages and your links itself, and sends their text to Anthropic through Claude Code to find what they say ([docs/architecture/research.md](docs/architecture/research.md)).
+- **Narration.** `ELEVENLABS_API_KEY` configures the ElevenLabs engine automatic narration uses (#348); it is called only for a run you give a narration budget.
+  It sends each section's text (with your pronunciations applied), a bounded part of its neighbouring sections' text and the voice you chose to ElevenLabs, which keeps them under its own terms.
+  The local engine (#349) instead sends each section's text, the voice and the model only to a speech server you run on this computer, at the loopback address in `CREATORBRIO_LOCAL_NARRATION_URL`, and times its words with your whisper.cpp; nothing leaves the computer ([docs/architecture/video-narration.md](docs/architecture/video-narration.md#the-local-engine)).
+  The key is never in the environment of any Claude process CreatorBrio starts.
+  The default design agent profile runs under local trust and could read `.env.local`, where the key lives, so it is refused while any provider key (`ELEVENLABS_API_KEY` or `BRAVE_SEARCH_API_KEY`) is set in the environment or in an environment file, and the CLI of a run already going is sent the stop when one appears (SIGTERM, then SIGKILL after 5 seconds).
+  The CLI ends the tool processes it runs when it exits on SIGTERM, but a process the agent detaches or starts in a new session can outlive the stop, so the contained profile is the isolation boundary.
+  To keep a key, use the contained profile; otherwise remove the key ([docs/architecture/design-agent.md](docs/architecture/design-agent.md#provider-keys-and-the-legacy-profile), [docs/architecture/video-narration.md](docs/architecture/video-narration.md#no-provider-key-is-in-any-models-environment)).
 - **Fonts.** CreatorBrio's server fetches the typefaces the preview and the export use from Google Fonts; the preview loads them from the server, never from Google itself.
   The brand font picker still loads the typefaces it shows from Google Fonts, in the app's own page.
 - **Generated images** go only to the image service on this machine; any other address is refused.
@@ -216,6 +224,7 @@ The plan's intent is stored on the carousel as its **Creative Brief**.
 The **design agent** then receives your message and the plan, and saves each slide by calling the app's own API.
 Today it runs with `--allowedTools Bash WebFetch Read` and your own Claude Code configuration, under local trust: it acts with your own permissions on your own computer ([design-agent.md](docs/architecture/design-agent.md#legacy)).
 A contained profile, which runs it inside Claude Code's sandbox with access to only its own carousel, is off by default, opt-in and not qualified (`CREATORBRIO_DESIGN_AGENT_PROFILE`, see [design-agent.md](docs/architecture/design-agent.md#profiles)).
+While a provider key is set, the default profile is refused and only the contained one runs ([design-agent.md](docs/architecture/design-agent.md#provider-keys-and-the-legacy-profile)).
 After it finishes, the server compares the slides with the plan and reports any differences without changing them.
 Slides are body-level HTML; one function, `wrapSlideHtml()`, turns them into full documents for both the preview and the export, so what you see is what you download.
 
@@ -238,7 +247,9 @@ More detail:
 The next work is **autonomous video production**: a complete, editable documentary or short from one instruction.
 It is planned in the [architecture](docs/research/video-studio/autonomous-video-production.md) ([#272](https://github.com/mk-global/creatorbrio/issues/272)).
 Its foundation is built ([#278](https://github.com/mk-global/creatorbrio/issues/278)): a durable run that makes a captioned title-card video from one instruction and redoes only the work an edit affects.
-Research, narration, sourcing and music come next.
+Research, fact checking, the chaptered script, its editorial review and narration through ElevenLabs or a local speech server you run (#349) are in place ([#274](https://github.com/mk-global/creatorbrio/issues/274)).
+The local engine is tested against stand-ins only; its run with a real speech server and whisper.cpp model is still to come ([#276](https://github.com/mk-global/creatorbrio/issues/276)).
+Sourcing and music come after it.
 The **Edit Studio** follows it: taking a creator's raw footage to a finished, editable short video, with AI doing the tedious parts and every AI change reversible.
 It is tracked by [Campaign A, #135](https://github.com/mk-global/creatorbrio/issues/135), within the [Video Studio roadmap](docs/roadmap/video-studio/README.md).
 The Video Studio foundation that both build on is merged, and the lists below show what it covers and what the Edit Studio still needs.
@@ -268,7 +279,7 @@ Acceptance is based on evidence, not dates, so the roadmap has no release dates.
 - **Next: autonomous video production.**
   A complete, editable documentary or short from one instruction, with grounded research, narration through ElevenLabs or a local engine, archival media with recorded rights, and targeted corrections that redo only the affected work.
   The plan and its six tracked steps are in the [architecture](docs/research/video-studio/autonomous-video-production.md) ([#272](https://github.com/mk-global/creatorbrio/issues/272)).
-  Its foundation is built ([#278](https://github.com/mk-global/creatorbrio/issues/278)); research, narration, sourcing, music and corrections are the next steps.
+  Its foundation is built ([#278](https://github.com/mk-global/creatorbrio/issues/278)), and research, fact checking, the chaptered script and narration, through ElevenLabs or a local engine not yet qualified with a real one, are in place ([#274](https://github.com/mk-global/creatorbrio/issues/274)); sourcing, music and corrections are the next steps.
 - **Then: the Edit Studio and the rest of the Create Studio.**
   The remaining Edit Studio work above, and topic or script to a voiced, illustrated, animated video with consistent characters.
   Each is released only when it meets its acceptance tests and produces publishable results.
@@ -322,7 +333,7 @@ Application source and your data are kept apart: Git tracks only the source, and
 | `~/.creatorbrio/design-agent-token` | Only with the contained Design Agent profile: its own Claude Code sign-in token, which you create (see Requirements); keep it private (`chmod 600`) |
 | `data/.contained-server`, `~/.creatorbrio/design-agent/.contained-server` | Only with the contained Design Agent profile: which server process runs the contained agent over these folders; removed when it stops |
 | `/tmp/cb<user id in base 36>/` (under `/private/tmp/` on macOS) | Only with the contained Design Agent profile: each run's temporary folder and the Visual Director's image copies, private to you; removed after each run, and leftovers at the next server start |
-| `.env.local` | Local settings such as `CLAUDE_CLI_PATH`, the time and spending limits above, `IMAGE_SERVICE_URL` (loopback addresses only), and, for topic research, an optional Brave Search key of your own (`BRAVE_SEARCH_API_KEY`) and a spending cap for each run (`RESEARCH_MAX_BUDGET_USD`) |
+| `.env.local` | Local settings such as `CLAUDE_CLI_PATH`, the time and spending limits above, `IMAGE_SERVICE_URL` (loopback addresses only), and, for topic research, an optional Brave Search key of your own (`BRAVE_SEARCH_API_KEY`) and a spending cap for each run (`RESEARCH_MAX_BUDGET_USD`), and an ElevenLabs key (`ELEVENLABS_API_KEY`), which configures the engine automatic narration uses when a run has a narration budget (#348; while either key is set, only the contained Design Agent runs), and, to check each narration take, a whisper.cpp model (`CREATORBRIO_WHISPER_MODEL`, with `whisper-cli` on the path or at `CREATORBRIO_WHISPER_CLI`; without them the check is reported as not run); and, for the local narration engine, the loopback address of a speech server you run (`CREATORBRIO_LOCAL_NARRATION_URL`, such as Kokoro-FastAPI at `http://127.0.0.1:8880`), which also needs that whisper.cpp model and FFmpeg to time its words ([setup](docs/architecture/video-narration.md#setting-up-a-local-engine)) |
 
 Chat transcripts, and the session ID that lets the next message continue the conversation, are kept in your browser's local storage for each carousel; Claude Code also keeps its own record of each session.
 Carousel exports are built in memory and downloaded, not stored; Video Studio exports are kept in `data/video-renders/` so they can be downloaded again.

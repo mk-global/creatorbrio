@@ -353,6 +353,43 @@ describe("damaged, unsupported and unreadable data is reported, never replaced",
     expect((await loaded(open())).history.undo.at(-1)!.before.schemaVersion).toBe(PRODUCTION_SCHEMA_VERSION);
   });
 
+  it("loads and edits a stored schema 3 document whose pronunciations the entry rule refuses (#342)", async () => {
+    // Words and respellings stored under the looser rule: a tab, a newline, a soft hyphen, a zero-width non-joiner, a zero-width space and a bidirectional override.
+    const marks = ["\t", "\n", "\u00ad", "\u200c", "\u200b", "\u202e"];
+    const pronunciations = Object.fromEntries(marks.map((m) => [`Lov${m}ell`, `LUV${m}ul`]));
+    const id = "prod-script";
+    ok(await open().create(scriptProduction()));
+    const record = JSON.parse(await readFile(journalFile(1, id), "utf-8"));
+    const docFile = path.join(root, id, "snapshots", `${record.current}.json`);
+    const stored = JSON.parse(await readFile(docFile, "utf-8"));
+    stored.schemaVersion = 3;
+    stored.voice.defaultDirection.pronunciations = pronunciations;
+    stored.script.sections[0].lines[0].delivery.pronunciations = pronunciations;
+    stored.storyboard.scenes[0].audio.voiceDirection.pronunciations = pronunciations;
+    const older = JSON.stringify(stored);
+    const { createHash } = await import("node:crypto");
+    const hash = createHash("sha256").update(older).digest("hex");
+    await writeFile(path.join(root, id, "snapshots", `${hash}.json`), older);
+    await writeFile(journalFile(1, id), JSON.stringify({ ...record, current: hash }));
+
+    // The store admits every document it reads, so an entry rule applied there would leave this production corrupt.
+    const first = await loaded(open(), id);
+    expect(first.history.current.schemaVersion).toBe(PRODUCTION_SCHEMA_VERSION);
+    expect(first.history.current.voice?.defaultDirection.pronunciations).toEqual(pronunciations);
+    expect(first.history.current.script?.sections[0].lines[0].delivery?.pronunciations).toEqual(pronunciations);
+    expect(first.history.current.storyboard?.scenes[0].audio.voiceDirection?.pronunciations).toEqual(pronunciations);
+
+    // An edit that leaves them alone commits, and the production loads again afterwards.
+    ok(await open().apply(id, rename(first.history.current.revision, "Renamed")));
+    const after = await loaded(open(), id);
+    expect(after.history.current.name).toBe("Renamed");
+    expect(after.history.current.voice?.defaultDirection.pronunciations).toEqual(pronunciations);
+    // Sending the direction in again is an entry and is refused at the change set, with nothing written.
+    const again = await open().apply(id, { ...rename(after.history.current.revision, "x"), ops: [{ op: "setVoice", voice: after.history.current.voice }] });
+    expect(again).toMatchObject({ status: "rejected", stage: "change_set" });
+    expect((await loaded(open(), id)).history.current.revision).toBe(after.history.current.revision);
+  });
+
   it("reports structurally invalid records and documents that are not admissible", async () => {
     await threeGenerations();
     const record = JSON.parse(await readFile(journalFile(3), "utf-8"));

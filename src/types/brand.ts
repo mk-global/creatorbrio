@@ -1,3 +1,5 @@
+import type { NarrationEngineName } from "./production";
+
 export interface BrandColors {
   primary: string;
   secondary: string;
@@ -16,6 +18,36 @@ export interface CustomFont {
   path: string;
 }
 
+/**
+ * The brand's default narration voice (#342, under #274): the voice of a video
+ * automatic production makes for the brand is a snapshot of it, taken when the
+ * production is created (#347), so changing it never changes an existing video. Secrets never live here; the engine's key stays
+ * in the server's environment.
+ */
+export interface BrandNarration {
+  /** One of the production's narration engines, so the default can become a production's voice. */
+  engine: NarrationEngineName;
+  /** The engine's own voice identifier. */
+  voiceId: string;
+  model?: string;
+  /** Word to respelling or phonemes, applied wherever the word is narrated. */
+  pronunciations?: Record<string, string>;
+  /**
+   * How the brand's videos are delivered by default (#347): the voice-wide
+   * parts of a production's narration direction, held to the production's own
+   * rule. Pauses and emphasis name words of one line, so they are never here.
+   */
+  direction?: BrandNarrationDirection;
+}
+
+export interface BrandNarrationDirection {
+  /** 0.8 to 1.25; absent means 1. */
+  rate?: number;
+  energy?: "calm" | "neutral" | "energetic";
+  /** Semitones, -12 to 12. */
+  pitchShift?: number;
+}
+
 export interface BrandConfig {
   name: string;
   colors: BrandColors;
@@ -23,6 +55,7 @@ export interface BrandConfig {
   customFonts: CustomFont[];
   logoPath: string | null;
   styleKeywords: string[];
+  narration?: BrandNarration;
   createdAt: string;
   updatedAt: string;
 }

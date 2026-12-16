@@ -1,6 +1,6 @@
 import { creativeRunDeps } from "@/lib/creative-run";
 import { EMPTY_BRIEF_UPDATE } from "@/lib/creative-brief";
-import { BASELINE_DEFAULT_SLIDES, explicitPageCounts, explicitSlideCounts, mentionsCover, validatePlan } from "@/lib/director-plan";
+import { BASELINE_DEFAULT_SLIDES, explicitSlideCounts, explicitUnitCounts, mentionsCover, validatePlan } from "@/lib/director-plan";
 import { planContextFor, type DirectorRequest, type DirectorResult } from "@/lib/visual-director";
 import { MAX_SLIDES } from "@/types/carousel";
 
@@ -9,10 +9,10 @@ const USAGE = { costUsd: 0, durationMs: 1, turns: 1, deniedReads: 0 };
 /** A valid, image-free plan for any request, following the slide-count precedence. */
 export function typographyPlanFor(request: DirectorRequest) {
   const current = request.carousel.slides.length;
-  // Like the real Director: a stated slide count, else a stated length in pages.
+  // Like the real Director: a stated slide count, else another stated count (pages, images).
   const slideCounts = explicitSlideCounts(request.message);
   const explicit =
-    slideCounts.length > 0 ? slideCounts : explicitPageCounts(request.message).filter((n) => n <= MAX_SLIDES);
+    slideCounts.length > 0 ? slideCounts : explicitUnitCounts(request.message).filter((n) => n <= MAX_SLIDES);
   const [slideCount, slideCountBasis] =
     current > 0
       ? [current, "existing"]

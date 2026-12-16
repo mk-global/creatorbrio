@@ -1,0 +1,12 @@
+{
+  "attemptId": "att-1e4ec84c-e686-42c6-918c-bb486c2c441c",
+  "fingerprint": "a5d7907535991b58933f38bf0a2b80abc67dcf5578c607debb875cb0e10f1ed0",
+  "role": "director.outline",
+  "model": "opus",
+  "effort": "medium",
+  "capUsd": 0.5,
+  "status": "succeeded",
+  "costUsd": 0.04,
+  "startedAt": "2026-12-04T08:06:06.926Z",
+  "endedAt": "2026-12-04T08:06:07.816Z"
+}

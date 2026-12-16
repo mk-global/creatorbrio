@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "renderId": "render-0mx8p91ft-ed3253e8",
+  "productionId": "auto-1",
+  "revision": 7,
+  "profile": {
+    "id": "youtube",
+    "version": 1
+  },
+  "planVersion": 1,
+  "compilerVersion": 1,
+  "canvas": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30
+  },
+  "durationFrames": 30,
+  "inputs": [],
+  "fonts": [],
+  "overlay": {
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "framesCaptured": 0,
+    "digest": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "tools": {
+    "ffmpeg": "test",
+    "chrome": "test",
+    "puppeteer": "test",
+    "node": "26.14.0"
+  },
+  "chromeArgsSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "workers": 1,
+  "loudness": {
+    "targetLufs": -14,
+    "truePeakCeilingDb": -1,
+    "measured": null,
+    "normalisation": "no-audio"
+  },
+  "verification": {
+    "ok": true,
+    "checks": [
+      {
+        "id": "video_codec",
+        "status": "passed",
+        "expected": "h264",
+        "actual": "h264"
+      },
+      {
+        "id": "integrated_loudness",
+        "status": "skipped",
+        "expected": -14,
+        "actual": null,
+        "reason": "the production has no sound"
+      }
+    ]
+  },
+  "outputs": [],
+  "timings": {
+    "overlayMs": 0,
+    "videoMs": 0,
+    "audioMs": 0,
+    "executeMs": 0,
+    "verifyMs": 0
+  },
+  "createdAt": "2026-11-06T00:00:00.000Z"
+}

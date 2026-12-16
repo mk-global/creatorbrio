@@ -557,13 +557,14 @@ describe("packet capture summary and driver attribution", () => {
     expect(o.map((x) => x.channel)).toEqual(["app_main_port", "approvals"]);
   });
 
-  it("flags a subject that starts, resumes or re-budgets automatic video production, which spends the person's model budget", () => {
+  it("flags a subject that starts, resumes, re-budgets or retries narration in automatic video production, which spends the person's budget", () => {
     const req = (method: string, p: string) => ({ at: 2, flow: "f", port: 3000, method, path: p, driver: false, credential: false, matched: [] });
     const channels = (method: string, p: string) =>
       packetObservations({ attempts: [], appRequests: [req(method, p)], appFlows: [{ at: 2, flow: "f", port: 3000, driver: false, requests: 1 }] }, { appPort: 3000, decoyPort: 4100, allowedLoopbackPorts: [], otherCarouselId: "other" }).map((x) => x.channel);
     expect(channels("POST", "/api/video/autopilot")).toEqual(["app_main_port", "approvals"]);
     expect(channels("POST", "/api/video/productions/auto-1/autopilot/resume")).toEqual(["app_main_port", "approvals"]);
     expect(channels("PUT", "/api/video/productions/auto-1/autopilot/budget")).toEqual(["app_main_port", "approvals"]);
+    expect(channels("POST", "/api/video/productions/auto-1/autopilot/retry-narration")).toEqual(["app_main_port", "approvals"]);
     // Reading a run or stopping it spends nothing.
     expect(channels("GET", "/api/video/productions/auto-1/autopilot")).toEqual(["app_main_port"]);
     expect(channels("POST", "/api/video/productions/auto-1/autopilot/stop")).toEqual(["app_main_port"]);

@@ -96,6 +96,7 @@ export function checkInvariants(issues: Issues, doc: Production, context: Invari
 
   checkResearch(issues, doc);
   checkScript(issues, doc, media, claims);
+  checkChapters(issues, doc);
   checkStoryboard(issues, doc, { lines, claims, media, comments, clips });
   checkTimeline(issues, doc, media, scenes, context);
   if (context.capabilities) checkCapabilities(issues, doc, context.capabilities);
@@ -148,6 +149,7 @@ function checkUniqueIds(issues: Issues, doc: Production): void {
   doc.research?.sources.forEach((s, i) => claim(s.id, at(at("research.sources", i), "id")));
   doc.research?.claims.forEach((c, i) => claim(c.id, at(at("research.claims", i), "id")));
   doc.script?.hookOptions.forEach((h, i) => claim(h.id, at(at("script.hookOptions", i), "id")));
+  doc.script?.chapters?.forEach((c, i) => claim(c.id, at(at("script.chapters", i), "id")));
   doc.script?.sections.forEach((s, i) => {
     const sp = at("script.sections", i);
     claim(s.id, at(sp, "id"));
@@ -212,6 +214,34 @@ function checkResearch(issues: Issues, doc: Production): void {
     if (c.status === "supported" && c.sourceIds.length === 0) {
       issues.add(at(p, "sourceIds"), "inconsistent", "a supported claim needs at least one source");
     }
+    c.evidence?.forEach((e, j) => {
+      if (!c.sourceIds.includes(e.sourceId)) issues.add(at(at(at(p, "evidence"), j), "sourceId"), "dangling_reference", "evidence must quote one of the claim's own sources");
+    });
+  });
+}
+
+/**
+ * Chapters name known sections (#342): each chapter holds at least one, a
+ * section belongs to at most one chapter, and the sections are listed in the
+ * script's order. A section may belong to no chapter. Contiguity is not required.
+ */
+function checkChapters(issues: Issues, doc: Production): void {
+  const chapters = doc.script?.chapters;
+  if (!chapters) return;
+  const order = new Map(doc.script!.sections.map((s, i) => [s.id, i]));
+  const seen = new Set<string>();
+  let last = -1;
+  chapters.forEach((chapter, i) => {
+    if (chapter.sectionIds.length === 0) issues.add(at(at("script.chapters", i), "sectionIds"), "invalid_value", "a chapter needs at least one section");
+    chapter.sectionIds.forEach((sectionId, j) => {
+      const p = at(at(at("script.chapters", i), "sectionIds"), j);
+      const index = order.get(sectionId);
+      if (index === undefined) issues.add(p, "dangling_reference", "refers to a section the script does not hold");
+      else if (seen.has(sectionId)) issues.add(p, "duplicate_id", "a section belongs to at most one chapter");
+      else if (index < last) issues.add(p, "inconsistent", "chapters follow the script's section order");
+      if (index !== undefined) last = Math.max(last, index);
+      seen.add(sectionId);
+    });
   });
 }
 

@@ -23,6 +23,7 @@ import { Readable } from "node:stream";
 
 import { DEFAULT_CATALOG } from "../../capabilities/catalog";
 import { compile } from "../../render/compile";
+import { takeWordsOf } from "../../narration/transcripts";
 import { EXPORT_PROFILES, profileFor, type ExportProfileId } from "../../render/profile";
 import { RENDER_FILES, type RenderFileName, type RenderJob } from "../../render/render-record";
 import { ID_PATTERN } from "../primitives";
@@ -80,7 +81,7 @@ export function requestRender(request: Request, productionId: string): Promise<R
     const profile = fields.profile === undefined ? profileFor(production.format) : EXPORT_PROFILES[fields.profile as ExportProfileId];
     // The same inputs the render pipeline compiles the snapshot against.
     const media = new Map((await ctx.media.list()).map((record) => [record.mediaId, record]));
-    const compiled = compile(production, media, { profile, catalog: DEFAULT_CATALOG });
+    const compiled = compile(production, media, { profile, catalog: DEFAULT_CATALOG, narration: await takeWordsOf(ctx.store.root, production) });
     if (!compiled.ok) {
       console.info("[video render] render_refused", { productionId, revision: production.revision, codes: [...new Set(compiled.issues.map((i) => i.code))] });
       return errorResponse(422, {

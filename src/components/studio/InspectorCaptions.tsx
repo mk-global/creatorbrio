@@ -4,8 +4,14 @@
  * The timed captions form (#150): preset, position and accent, and the cue
  * list, each cue's text and its start and end in frames from the clip's
  * start. Adding and removing cues changes only the draft; Save commits it.
+ * Captions automatic production made carry a note: the preview and the render
+ * show what the narration says (#348), or the script's lines in a scene that
+ * is not narrated, which can differ from the stored cue text shown here; a
+ * re-timing of cues that hold those words is kept; and writing or editing
+ * words here makes the caption the person's. `children`, after the note, is
+ * the offer to keep the stored words when the preview shows others (#357).
  */
-import { useId, type KeyboardEvent } from "react";
+import { useId, type KeyboardEvent, type ReactNode } from "react";
 import { Plus, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -18,15 +24,22 @@ import { ChoiceField, ColorField, FieldErrors } from "./InspectorFields";
 import type { FieldsProps } from "./InspectorGraphic";
 import { useWorkspace } from "./workspace";
 
-export function InspectorCaptions({ draft, change, submit, errors, durationFrames }: FieldsProps<CaptionsDraft> & { durationFrames: number }) {
+export function InspectorCaptions({ draft, change, submit, errors, durationFrames, automatic = false, children }: FieldsProps<CaptionsDraft> & { durationFrames: number; automatic?: boolean; children?: ReactNode }) {
   const { state } = useWorkspace();
   const fps = state.view.production.format.fps;
   const listId = useId();
+  const noteId = useId();
   const room = draft.cues.length < CAPTION_LIMITS.cues && addCue(draft.cues, durationFrames, fps) !== null;
   const setCues = (cues: CueDraft[]) => change({ ...draft, cues });
 
   return (
     <>
+      {automatic && (
+        <p id={noteId} className="text-[11px] leading-4 text-muted-foreground">
+          Automatic captions. The preview and the render show what the narration says, or the script&apos;s lines in a scene without narration, which can differ from the cue text below. Re-timing cues that hold those words is kept. Writing or editing words here makes the captions yours.
+        </p>
+      )}
+      {children}
       <ChoiceField
         label="Style"
         value={draft.preset}
@@ -57,7 +70,7 @@ export function InspectorCaptions({ draft, change, submit, errors, durationFrame
           <span className="text-[11px] text-muted-foreground">Frames from the clip&apos;s start, 0 to {durationFrames}</span>
         </div>
         {draft.cues.length === 0 && <p className="rounded-lg border border-dashed border-border px-3 py-3 text-center text-xs text-muted-foreground">No cues. Add one to show a caption.</p>}
-        <ol aria-labelledby={listId} className="space-y-2">
+        <ol aria-labelledby={listId} aria-describedby={automatic ? noteId : undefined} className="space-y-2">
           {draft.cues.map((cue, i) => (
             <CueRow
               key={i}

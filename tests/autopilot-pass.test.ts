@@ -31,6 +31,7 @@ import { WORKFLOW_STAGES } from "@/lib/video/production";
 import { ProductionService } from "@/lib/video/autopilot/service";
 import { DEFAULT_ROUTES, ModelRuntime } from "@/lib/video/autopilot/runtime";
 import { Ledger } from "@/lib/video/autopilot/ledger";
+import { digest, productionSlice } from "@/lib/video/autopilot/fingerprint";
 import { BACKGROUND_LABEL, backgroundMediaId, ownedClips } from "@/lib/video/autopilot/materialize";
 import type { RenderEvidence } from "@/lib/video/autopilot/checks";
 import type { StepRecord } from "@/lib/video/autopilot/types";
@@ -282,6 +283,23 @@ describe("the person's history", () => {
     const resumed = await pass();
     expect(resumed.run.state).toBe("idle");
     expect(resumed.run.historyHold).toBeNull();
+  });
+
+  it("keeps a pause saved before schema 4, when its hold digested the document with its old schema version (#342)", async () => {
+    await personEdit("First");
+    expect((await pass()).run.state).toBe("idle");
+    expect((await store.undo(ID, { changeSetId: "u1", at: AT })).status).toBe("applied");
+    expect((await pass()).run.state).toBe("paused_for_history");
+    // The hold as the schema 3 code saved it: the same content, digested with its schema version.
+    const doc = (await current()).history.current;
+    await ledger().updateRun((r) => ({ ...r!, historyHold: { ...r!.historyHold!, content: digest({ ...(productionSlice(doc) as Record<string, unknown>), schemaVersion: 3 }) } }));
+    const kept = await pass();
+    expect(kept.run.state).toBe("paused_for_history");
+    expect(kept.report.committedChangeSets).toBe(0);
+    expect((await current()).history.redo).toHaveLength(1);
+    // A forward change still releases it.
+    await personEdit("Second");
+    expect((await pass()).run.state).toBe("idle");
   });
 
   it("pauses, and says why, when the history cannot be read", async () => {

@@ -1,0 +1,20 @@
+{
+  "kind": "background",
+  "unit": "auto-1",
+  "fingerprint": "e46cc153ae182e358b47e498a6c1ac73e32983ee188c6cb240cba88dd943b17d",
+  "status": "succeeded",
+  "inputs": {
+    "generator": "6a62d93580f15495591850be6a66b9db32bf65fba7b5d1008806fdf08261aa04",
+    "background": "7377c8d0136f1bff81a290708f6f338be53882e48750a4d1ac185d5491006857"
+  },
+  "outputs": {
+    "mediaId": "d6c7f7110ca3021241df1231e97199149dcb063e8e4092f001a27e4268ef36b1"
+  },
+  "changeSetId": null,
+  "findings": [],
+  "proposal": null,
+  "costUsd": null,
+  "model": null,
+  "failure": null,
+  "at": "2026-12-04T08:06:08.457Z"
+}

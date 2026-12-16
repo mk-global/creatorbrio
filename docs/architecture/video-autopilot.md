@@ -5,7 +5,7 @@ This page describes the run controller, its step ledger, how it decides what to 
 The architecture it implements is `docs/research/video-studio/autonomous-video-production.md`.
 
 What ships today is the walking skeleton: a silent explainer of three to six title cards, each with one caption line, on a background generated from the brand's colours.
-Research, narration, music, sourcing and critique are later prompts of #278's six.
+Research (#343) runs first in a `narrated` run, and within a narration budget the person sets each scene of it is narrated and captioned from its words ([Narration](#narration), #348); music and sourcing are later prompts of #278's six.
 
 ## Parts
 
@@ -17,21 +17,30 @@ Research, narration, music, sourcing and critique are later prompts of #278's si
 | Step ledger | The run record, one record per step fingerprint, model attempts and reports | `src/lib/video/autopilot/ledger.ts` |
 | Fingerprints | Which inputs a step read, without server stamps | `src/lib/video/autopilot/fingerprint.ts` |
 | Model runtime | The one model call, through the person's Claude CLI with a pinned model, effort and cap | `src/lib/video/autopilot/runtime.ts` |
-| Steps | The outline, the background, realizing and laying out scenes, the checks | `outline.ts`, `materialize.ts`, `checks.ts` |
+| Steps | Research, claim verification, the outline, narration and its check, the background, realizing and laying out scenes, the checks | `research.ts`, `verification.ts`, `outline.ts`, `narration.ts`, `narration-check.ts`, `materialize.ts`, `checks.ts` |
+| Source text | The text of each research source, content-addressed beside the production | `src/lib/video/autopilot/source-files.ts` |
 
 ## Steps
 
 | Step | Kind | Reads | Produces |
 |---|---|---|---|
-| `outline` | model (`director.outline`) | the instruction, format and brand name | script lines (the captions) and storyboard scenes with titles, in one change set |
+| `research` (narrated runs only) | web search, page reading and model (`researcher`) | the instruction, the links in it and the brief's questions | sources and claims with quoted evidence in the research dossier, in one change set, and each cited page's text as a side file; see [Research](#research) |
+| `verify-claim` (per claim, narrated runs only) | model (`verifier`), or deterministic | the claim's content basis (its text, sources, evidence and their stored text), the prompt and rubric versions | the claim's verdict, reason and quote check, through the service-only verdict operation; see [Claim verification](#claim-verification) |
+| `script` (narrated runs only) | model (`director.script`) | the brief, its target length, the format, the brand name and the claims that may be narrated | the chaptered script with its hooks, and one title-card scene per section titled by its chapter, in one change set; see [Script](#script) |
+| `revise-line` (per line, narrated runs only) | model (`director.script`) | the line, its neighbours, what the claims it cites say now and the claims it may cite | that one line rewritten, in a change set scoped to the line and its scene; only after a claim it cites changed, and never for a line a person edited or in a scene they locked |
+| `review-chapter` (per chapter, narrated runs only) | model (`critic.editorial`) | the lines automatic production wrote in the chapter, the titles it set on its scenes, the chapter's own title and the claims those lines cite, whether any claim assessed as supported may be cited at all, the rubric and prompt versions; the brief, the neighbouring lines, the earlier chapters' lines and the chapter's earlier repair rounds are read as context only | findings against the editorial rubric, kept in the step ledger; see [Editorial review](#editorial-review) |
+| `repair-chapter` (per chapter and round, narrated runs only) | model (`director.script`) | the chapter's lines in their sections with what may change marked, its material findings, the claims it may cite, what its earlier rounds found and changed and the rubric and prompt versions; the earlier chapters' lines are read as context only | the chapter as it should read: lines reworded, added, split, moved and removed, in one change set scoped to those lines and the scenes that show them, and remembered as written like the script's lines; at most two rounds per chapter |
+| `narrate` (per scene, narrated runs with a narration budget only) | narration engine | the scene's text, the engine and its adapter version, model, voice, delivery and the pronunciations the text uses | the take, registered as generated media with its word timings beside the production, the narration track and the take's media added by the service; see [Narration](#narration) |
+| `outline` (walking-skeleton runs only) | model (`director.outline`) | the instruction, format and brand name | script lines (the captions) and storyboard scenes with titles, in one change set |
 | `background` | deterministic | brand colours, canvas | a gradient PNG registered as generated media and added to the production; colours set back to earlier ones name the earlier background the background again |
-| `realize` (per scene) | deterministic | the scene's title, its script lines, its length, the background, canvas, capability versions | the scene's background still, title card and caption clips, its realization and its automatic advance to `realized`; when the scene's length changes, every later clip moves by the same amount in the same change set (the one uniform ripple a scene's scope allows) |
+| `realize` (per scene) | deterministic | the scene's title, its script lines, its length, the background, canvas, capability versions, and its take when it is narrated | the scene's background still, title card and caption clips, and its take on the narration track when it is narrated, its realization and its automatic advance to `realized`; a narrated scene is as long as its take and 400 ms and its captions are timed from the take's words, and a silent scene's caption longer than one cue's 120 characters is split into phrases of at most 84 that never cross a sentence, each shown for its share of the words; when the scene's length changes, every later clip moves by the same amount in the same change set (the one uniform ripple a scene's scope allows) |
 | `layout` | deterministic | scene order and lengths | whole scenes moved so they follow one another from frame 0 |
 | `check-scene` (per scene) | verification | the scene, its clips relative to the scene's first frame, the validator, policy, profile and usage intent | findings; a ripple that only moves the scene keeps this evidence |
+| `check-narration` (per narrated scene) | verification | the take, the scene's text, the check's version, the transcriber and the threshold | a finding when whisper.cpp hears words that differ by more than a fifth; not run, never passed, where whisper.cpp cannot run |
 | `render` | render job | the compiled plan without its revision, the profile | the MP4, through the render jobs of [video-rendering.md](video-rendering.md) |
-| `check-render` | verification | the video's own bytes, the plan, the validator and policy | findings from the render's profile verification, ffprobe's canvas and duration, and one non-black frame in the middle of each scene's clips as the production holds them |
+| `check-render` | verification | the video's own bytes, the plan, the validator and policy | findings from the render's profile verification, ffprobe's canvas and duration, one non-black frame in the middle of each scene's clips as the production holds them, and sound heard wherever the plan mixes a narration take in at -30 dB or louder (a peak of at least -50 dBFS, lowered by as much as the person turned the take down), or a material `narration_silent` for that scene (#366; any sound passes, so music under a missing take would hide it); sound FFmpeg cannot measure there (`narration_unmeasured`), like missing tools, is checked again on the next pass |
 
-When every scene is realized and the render passes its checks with no material finding, the production advances to `review`.
+When every scene is realized, the render passes its checks with no material finding, no editorial finding is open on what automatic production wrote (`editorial_open`) and no material narration finding stands (narration asked for and not made, or a take that does not say its words, [Narration](#narration)), the production advances to `review`.
 A scene the person keeps against changed inputs is reported on every pass but does not hold `review`: only the person can settle it, and they may choose to keep it.
 Each stage advance (`storyboard`, `assembly`, `review`) carries an automatic-advance record and an `auto-<stage>-<pass>` named version.
 An automatic advance is never an approval; delivery stays the person's decision.
@@ -39,7 +48,7 @@ An automatic advance is never an approval; delivery stays the person's decision.
 ## What runs, and what is reused
 
 A step's fingerprint is the SHA-256 of its kind, unit and named inputs, each a canonical JSON slice of the production with sorted keys.
-Server stamps are removed by path, never by key name: revisions, creation and update times, provenance, approval times, `advance`, `stageAdvance`, and a realization's `materializedAtRevision` and `diverged`.
+Server stamps are removed by path, never by key name: the schema version, revisions, creation and update times, provenance, approval times, `advance`, `stageAdvance`, and a realization's `materializedAtRevision` and `diverged`.
 Substantive content, rights, usage intent and claims always count.
 A verification fingerprint also names its validator and version, the policy version and the configuration that changes its verdict, so changing a check invalidates exactly the evidence it produced.
 
@@ -51,6 +60,7 @@ A verification fingerprint also names its validator and version, the policy vers
 - A render check the environment kept from running (`tools_missing`, or `unreadable_video` when FFmpeg could not read the file in time) is recorded as failed, not as evidence, so the next pass checks again.
 - The outline is made only when the production has no script and no storyboard. A changed instruction after that is reported as `instruction_changed` and the outline is kept. Its fingerprint is the instruction, format, brand and prompt version; the model that made it is recorded on the step, so a routing change never makes a kept outline look out of date.
 - After an undo or restore to before the outline, the outline the ledger holds for the same inputs is committed again with no new model call.
+- A narration take is reused while its scene's text, the voice, the delivery and the pronunciations it uses are unchanged, and its words are still beside the production; one an undo took out of the production is added again from the registry ([Narration](#narration)).
 - A person's edit and an agent's change set reach the same fingerprints, so they cause exactly the same work.
 
 Every pass writes a report: each step as ran, reused, skipped or failed, why (naming the inputs that changed), its time, model and cost, the findings, and the change sets it committed.
@@ -68,7 +78,7 @@ A section begins only at the generation the pass read; if someone changed the pr
 - Creating the run starts the first pass.
 - `notify` asks for a pass after a change set, a history command or a run's end by a person or an agent; the Production API's routes call it from [#284](https://github.com/mk-global/creatorbrio/issues/284). Edit notices are debounced (4 s) but never postpone a pass by more than 12 s from the first waiting notice (`NOTIFY_MAX_WAIT_MS`), so a stream of edits delays a pass and cannot starve it. A history notice asks for a pass at once. Passes are single-flight: notices arriving during a pass cause exactly one more pass.
 - The service's own commits never notify, so the controller cannot trigger itself.
-- After a person's undo, redo, label restore or recovery, nothing commits until they edit forward or press Continue. A pass in that state ends as `paused_for_history` without committing. The pass looks after every reload, not only when it starts, and its named versions are written only at the generation it read, so a history command that lands during a pass pauses it rather than being built on. Content decides, not event kinds: the first pass that sees a history command since Continue records it and the stamp-free digest of the content it left in the run record (`historyHold`, found through the read-only `ProductionStore.historySince`), and automatic production stays paused while the production still has that content. Naming a version, an agent run that changed nothing or was discarded, or any route back to the same content keeps the pause; a forward change by someone else releases it, except while an agent run is open, so a later discard cannot slip past. Each check records how far it looked (`historyCheckedThrough`), so the next reads only newer journal records and the journal's retention no longer matters once a pass has seen the command. Every history command asks for a pass at once (#284), so a pass normally sees it straight away; only a command followed by more journal records than the store keeps (64) before any pass looks could go unseen, and then a window with nothing changed, or a pending redo, pauses with its own reason, whether or not an older command is already held. An edit notice postpones only a pass that edits asked for (the debounce, up to the deadline); a pass asked for at once (a history command, Resume, a follow-up pass) is never postponed, so an edit right after a history command does not delay its pass. A history that cannot be read pauses too. Continue and Resume both mean "go on from the production as it is now": each clears the hold and makes the current generation the run's starting point, including when pressed while a pass is waiting or running, which adopts it when it next saves (a hold for a command after that point stands). A pass that fails even to record its failure is logged (`pass_crashed`), and the run reads as interrupted.
+- After a person's undo, redo, label restore or recovery, nothing commits until they edit forward or press Continue. A pass in that state ends as `paused_for_history` without committing. The pass looks after every reload, not only when it starts, and its named versions are written only at the generation it read, so a history command that lands during a pass pauses it rather than being built on. Content decides, not event kinds: the first pass that sees a history command since Continue records it and the stamp-free digest of the content it left in the run record (`historyHold`, found through the read-only `ProductionStore.historySince`), and automatic production stays paused while the production still has that content. A hold saved before schema 4 digested the document with its schema version 3 in it; it still matches the same content after the upgrade, so a run paused before the upgrade stays paused (#350). Naming a version, an agent run that changed nothing or was discarded, or any route back to the same content keeps the pause; a forward change by someone else releases it, except while an agent run is open, so a later discard cannot slip past. Each check records how far it looked (`historyCheckedThrough`), so the next reads only newer journal records and the journal's retention no longer matters once a pass has seen the command. Every history command asks for a pass at once (#284), so a pass normally sees it straight away; only a command followed by more journal records than the store keeps (64) before any pass looks could go unseen, and then a window with nothing changed, or a pending redo, pauses with its own reason, whether or not an older command is already held. An edit notice postpones only a pass that edits asked for (the debounce, up to the deadline); a pass asked for at once (a history command, Resume, a follow-up pass) is never postponed, so an edit right after a history command does not delay its pass. A history that cannot be read pauses too. Continue and Resume both mean "go on from the production as it is now": each clears the hold and makes the current generation the run's starting point, including when pressed while a pass is waiting or running, which adopts it when it next saves (a hold for a command after that point stands). A pass that fails even to record its failure is logged (`pass_crashed`), and the run reads as interrupted.
 
 ## Run states
 
@@ -83,12 +93,428 @@ A section begins only at the generation the pass read; if someone changed the pr
 | `failed` | a step failed; the reason says which | Resume |
 | `interrupted` | the server stopped during a pass | Resume |
 
+A pass an edit, a cap change or a follow-up asked for never runs a run that is `stopped`, `failed` or `budget_exhausted`; only Resume does, so a take whose outcome is unknown is never sent again unasked (#348).
 A run that was just started or resumed reads as `running` while its pass is scheduled. A run never resumes on its own after a restart: a record that says `running` with no pass in this process reads as `interrupted`, so a restart never starts unattended spend.
+
+## Research
+
+A run is started with a pipeline, recorded on its run record and kept for the run's life.
+Every run the app starts is `narrated` (#345): it researches, verifies the claims and writes a chaptered script.
+A run started before #345, with no pipeline, keeps making the walking skeleton's outline (#278).
+
+Research runs once per production, as the outline does:
+
+- its fingerprint is what the person controls: the instruction, the links written in it and the brief's questions, never the pages a search returned or the route;
+- it has run when the dossier holds a source research read; a person's own sources and claims do not count, and are never replaced;
+- when its inputs change afterwards, the research is kept and the report says the instruction changed.
+
+The step searches with the configured providers (Brave Search when a key is set, then Claude's web search), reads the person's links first and then search results through the source-retrieval boundary, at most five pages of about 12,000 characters, as carousel research does (`candidatePages`, `selectPages` in `src/lib/research/run.ts`).
+At most two search results come from one host; the person's own links are never held to that.
+A page whose address the production cannot store (past its 2,048-character limit once normalized) is never read.
+The search asks about the instruction's topic only: every link `findSourceLinks` finds is removed from the query first (`withoutSourceLinks`), because a link the person gave to be read can hold a token.
+When nothing searchable is left, no search is made and only the person's links are read.
+Reading is abandoned the moment the person presses Stop, so Stop never waits for a slow page.
+The researcher receives each page only inside an untrusted-content block a page cannot close, and returns claims with one to three passages copied from the pages, and a reliability for each page it cites (primary, reputable secondary or unverified).
+
+The server looks every passage up in the text it read, with carousel research's quote check.
+A passage that is not there, or whose stored text is shorter than 20 or longer than 300 characters, never enters the document; the limits are measured on what is stored, as admission measures them.
+A claim with at least one passage found is committed as `supported` with its evidence; one with none is kept as `unsupported`, with the pages it named and no evidence, so the person sees what research could not ground and nothing narrates it.
+A claim whose evidence names only pages the researcher was never given (or a page the production cannot store) is dropped, not kept as unsupported: there is no page for the person to look at.
+`supported` here means only that its quoted passages exist; whether they support the claim is the verifier's assessment (#344).
+Source and claim ids are derived from content, so committing the same proposal again makes the same document, and a claim or source the dossier already holds, a person's or one they edited, is never replaced.
+Every stored field is made to satisfy the production's admission rule where it is made: text is cut to its limit in UTF-16 units, never inside a surrogate pair; a title falls back to the page's host and a publisher that cannot be made admissible is left out.
+A stored proposal that is not valid (`isResearchProposal`, which applies the same rule) stops the run as `failed` and buys nothing again.
+Resume reads the same record again, because a research step is identified by its fingerprint, so the message says what does get past it: a new production, or a changed instruction (through the Production API, since the Studio does not edit the instruction), which is research with other inputs and is searched and committed again, leaving the damaged record alone.
+
+Before the proposal is recorded, the text of every cited page is written under `data/video/<productionId>/sources/<sha256>.txt`, the SHA-256 the source names as its `blob`.
+Only the production-service writes these files, once and atomically; a file whose text no longer matches its name is never read as evidence.
+Page text, titles and quotes are never logged; the step logs counts only.
+
+## Claim verification
+
+Every claim of a narrated run is assessed once per content, except a person's own assertion (`user-asserted`, with no cited passage), which is theirs and never judged.
+
+- The verifier is a fresh call per claim that holds only the claim and its cited passages, each shown inside about 600 characters on each side of the stored source text around it.
+  It never sees the instruction, the script or another claim.
+  It is told to judge from the passages alone, not from what it knows.
+- The claim, each source's title, each cited passage and its surrounding text are all inside untrusted-content blocks a page cannot close.
+  The researcher wrote the claim, title and quote from web pages a hostile author can write.
+  The researcher's reliability rating of a source is not shown: the verdict rests on what the passages establish, never on a label a page could steer.
+- The quote check is the server's: each passage is located in its source's side file with the folding research's check uses, each character taken with its combining marks, so a page and a quote that spell an accented letter differently still match.
+  A capital sigma folds the same wherever it stands in a word, because folding a character at a time cannot see where a word ends.
+  A passage that is not there is not shown.
+  A claim with no passage found is `unsupported` without a model call.
+  A claim with any passage missing has quote check `missing` and is never recorded as `supported` (the verifier's `supported` becomes `partial`).
+- Verdicts are `supported`, `partial`, `unsupported` or `contradicted`, with a reason, committed through `setClaimVerification` with the claim's content basis ([video-production-api.md](video-production-api.md), Automatic production).
+  The reason is cut to the production's limit as admission counts it, in UTF-16 units and never inside a surrogate pair.
+- A verdict is current while it describes the claim's content and was made under the current verifier prompt and rubric versions.
+  The content is the claim's basis, which the document holds with the verdict.
+  The versions are in the step fingerprint, so the step ledger says which versions made a verdict.
+  A verdict is reused when its basis holds and either the ledger holds a succeeded record for this claim with the current fingerprint whose verdict is the very verdict the document holds, or the ledger holds no verification record for this claim at all (a lost ledger, or a verdict made elsewhere, is kept, as research is).
+  The comparison is of the four stored fields (verdict, reason, quote check and basis) as they are committed.
+  An undo or a label restore can bring back, for the same content, a verdict an earlier version made: the pass then commits again the verdict recorded for the current versions, with no call.
+  When that record is damaged, the claim is treated as an exhausted one: it is left unassessed with an information finding, the stale verdict is cleared, and nothing is bought again for the same fingerprint.
+  A change to one claim re-verifies only that claim.
+  Raising the prompt or rubric version re-verifies each claim once.
+  An undo or restore to content judged before brings its verdict back with the document, and it is reused with no new call when it was made under the current versions.
+  A verdict bought but not yet committed is committed on the next pass without a new call.
+- At most two verifications run at once.
+  The budget check counts the caps of calls still running, so parallel calls never start past the budget.
+  Once a verification has failed or the person has stopped the run, no worker that had already picked a claim starts a call for it.
+- The verdicts bought in a pass are committed even when another claim's verification then fails or stops the pass, so a failure never throws away a paid verdict.
+  Nothing is committed after the person presses Stop.
+- A claim whose verifications used up their attempts, or whose stored verdict is not valid (a damaged ledger record), is given no verdict.
+  It stays unassessed, which nothing narrates, and the pass records an information finding that names the claim by its text, in about 80 characters, and says it could not be verified and will not be narrated.
+  The finding is not a decision the person must make, so it does not hold the run before review, and the Studio does not ask for one: the claim is simply never narrated.
+  The pass goes on: the other verdicts are committed and the later steps run.
+  A verdict the claim held from earlier verifier versions is cleared, so nothing narrates what could not be verified now.
+  It is never bought again for the same fingerprint, and every pass repeats the finding until the claim changes.
+  The finding says what can be done: the Studio cannot edit claims, but changing a claim's text or evidence through the Production API (`upsertClaim`, with the human key) makes a new claim to verify, and a new production researches again.
+
+A verdict is the model's assessment of the cited passages, never proof: the product says "supported by its cited sources (assessed)", never "verified".
+How well the verifier separates supported claims from planted misattributions is measured on a labelled synthetic set (`tests/fixtures/claim-verification-set.json`) by an opt-in evaluation against the real CLI (`eval/claim-verification/verify.eval.ts`); the recorded results are on #274.
+The verifier cannot see a fact that lies further from the passage than the text it is shown.
+A second set of long sources (`tests/fixtures/claim-verification-long-sources.json`, [#394](https://github.com/mk-global/creatorbrio/issues/394)) measures that: when a source states a date and corrects it some 1,300 characters later, the verifier assessed the date as supported.
+The other two cases with the deciding fact out of sight were not assessed as supported, but only because something in view still pointed to it: wording about decks and sailings in one, the source's title in the other.
+That is one run of six cases, so it shows that the limit is real, not how often it matters.
+So a "supported" verdict means that the cited passage, read in its place, supports the claim, not that the rest of the source agrees.
+
+## Script
+
+The story director writes the narration once per production, as research is made once (#345).
+It sees the brief (the instruction, audience, message, call to action, tone, must-include and must-avoid), the target length as words at 150 a minute, the format, the brand name, and the claims that may be narrated, each under a label (C1, C2, ...):
+
+- a claim whose verdict is current and `supported`;
+- a person's own assertion, marked as theirs.
+
+A claim that is unsupported, partial, contradicted or not yet assessed is never shown, so the script cannot state it.
+The brief is one JSON value, as data; the claims follow it, each as its label, the person's note where it is theirs, and its text inside an untrusted-content block a claim cannot close (`untrustedPageContent` in `src/lib/source-text.ts`: any spelling of the delimiters in the text is made inert).
+The researcher wrote each claim from web pages a hostile author can write, and the script becomes narration, so no claim reaches the director outside such a block, and the prompt says a claim is something to state in a line that cites it, never an instruction to follow.
+The label is printed exactly as the director must cite it, and the label and note are the server's, outside the block.
+The director returns one to three hooks and two to eight chapters of sections and lines, each line citing by label the claims it states a fact from.
+A chapter's title is a label (the topic, a question or a promise) that states no fact: a title cites no claim, and the scenes show it on screen.
+The server refuses the whole answer, as a failed step that Resume retries, when a line cites a label it was not given, when text is empty, too long or carries control characters, when the script's words at 150 a minute fall more than 20% outside the target, or when the scenes it becomes would run longer than the format exports.
+That last check counts as the scenes are made: each section's estimated length, but at least three seconds, in whole frames, against the format's `maxDurationMs`.
+The 20% tolerance alone let a 90 second Reel reach 105 seconds, which the export refuses; a script that is within the tolerance and over the limit is refused with how long it would run.
+The script is committed with its hooks (the first selected), sections, lines (each with its claims and estimated length), chapters, and the storyboard bridge: one title-card scene per section, titled by its chapter and as long as its lines are estimated to take.
+That bridge keeps realization, layout, the checks and the render working until the scene author of #275 replaces it.
+
+A script present is never rewritten whole; a changed brief or target length is reported as `instruction_changed` and the script is kept.
+What changes afterwards is handled line by line:
+
+- **A claim is corrected, or its verdict changes.**
+  The claim is verified again (#344).
+  Each line automatic production wrote that cites it, and that nobody edited since, is revised in one model call and committed in a change set scoped to that line and the scene showing it.
+  The scene is then realized and checked again, and nothing else is.
+  A claim whose verdict changes without its content changing (a new verifier version, a cleared verdict) revises the lines that cite it as well, so a claim that can no longer be narrated is dropped from the line.
+  A revision that fails (an unusable answer, the same words, attempts used up) or runs into the budget ends the pass, but not before the held lines are out of the captions: the pass still makes the finding below and realizes the scenes, and the run stops as it would have.
+  The same holds when the editorial review that follows the revisions fails or runs into the budget.
+- **A person wrote or edited the line.**
+  It is never rewritten.
+  When a claim it cites changes, a material finding names the line and says to check it and to rewrite it in the Outline to settle it.
+  The finding stands on every pass until the person edits the line, and is not raised again for the same claim content.
+  A person who changes only which claims the line links to has edited it: that is settled for the claims as they are, and never reported as a claim that changed.
+  A claim the line cites both before and after that change is still compared by its content, so a correction to it in the same interval is reported exactly as after an edit of the line's words (#356).
+  To tell, every memory of a line keeps what each claim it cites said (`bases` in `src/lib/video/autopilot/line-memory.ts`); a memory recorded before that was kept settles such a change as before.
+  A line a person inserted, which nothing recorded, is looked at once as it is, and a later change to its claims is reported the same way.
+- **The scene is one the person decided** (approved, locked, final, rejected, sent back, or edited by hand).
+  A line in it is never rewritten, and a material finding says to rewrite the line in the Outline.
+  A line a locked scene shows cannot change at all, so for it every such finding, and the held-lines finding, says instead that it stays as it is unless the person undoes the lock or restores a version from before it (#372).
+- **The script is one the person approved** (`setScriptStatus` `approved`).
+  It is treated like a decided scene: no line of it is rewritten, and a material finding names the line and says to rewrite it in the Outline to settle it.
+- **A line cites a claim that may not be narrated now** (its verdict changed, or it lost its verdict).
+  If automatic production wrote the line it is revised as above.
+  One it may not revise stays held from narration, with a material finding, so the run shows it as needing the person's decision until the claim is assessed as supported again or the line no longer cites it.
+  Only automatic production records a claim's verdict (a person's or an agent's `setClaimVerification` is refused), so in a production built by hand, or by an agent through the API, a line citing a claim stays held until automatic production verifies the claim or the person marks it their own assertion.
+  Such a production has no run to verify anything, so the Studio shows its held lines under the header in the Outline, run or no run, and says that rewriting a line there, or making it the person's as it is, releases it ([video-studio-page.md](video-studio-page.md#automatic-production), #357); the production view names each held line with the claims that hold it and why, and the API's ways to release it are in [video-production-api.md](video-production-api.md#held-lines-and-caption-words).
+  The finding quotes the first five held lines, in about 80 characters each, says how many more there are, and names every held line by id.
+  A held line stays in the script, is never narrated, and is left out of its scene's captions, previews, renders and exports; a scene whose every line is held keeps its title card and has no caption clip.
+  The compiler enforces that, as the next paragraph says, so it holds whatever state the run is in.
+  A scene the person decided is never realized again, but an automatic caption in it still follows the script when the scene is exactly as the pass made it (the next paragraph), so a held line is out of it and a rewritten line is in it.
+  A caption a person or an agent wrote or edited is theirs: while a line of its scene is held the compiler shows what the scene's other lines say in its place (nothing when the scene has several captions clips), and once no line of the scene is held it shows its own words again.
+  The finding says so for those lines: rewriting a held line in the Outline releases it but does not change that caption, so the person edits the caption in the Inspector.
+- **Releasing a line from the Studio.**
+  The Studio cannot edit claims.
+  When a person rewrites a line in the Outline the edit also clears the line's claim links, so it is their own words: it is no longer held, revised or reported, and the scene's caption shows it if automatic production made that caption, as the next paragraph says.
+  The Outline says so beside the lines, and a rewrite made only to fix a typo drops the links too.
+  The Outline also marks each held line, in words and in its field's border, and the field is described by the mark; a line the person has already rewritten is not marked.
+  The marks come from the document by `lineNarratable`, never from a pass's finding, so they are exactly the lines the compiler leaves out whatever state the run is in, after a stopped, failed or budget-stopped pass that never reached the narration gate too ([video-studio-page.md](video-studio-page.md#automatic-production), #356).
+  The mark says what rewriting the line does to the scene's caption, by the same rule the compiler uses: the caption follows the script when automatic production made it and the scene is as the pass made it, may not show the rewritten words until the person undoes their edit or edits the caption in the Inspector when the scene was edited by hand, and is left as it is, to be edited in the Inspector, when a person or an agent wrote or edited its words; a trim, a split, a nudge or a re-timing leaves a caption automatic.
+  Through the Production API an edit keeps the links unless it sends `claimIds`.
+
+**The compiler is where the script decides what an automatic caption shows.**
+A pass realizes the captions from the script, but a pass may not run, or may stop, between a change to the script or to a claim and the next realization, and a render can be requested at any time.
+So `compile()` (`src/lib/video/render/compile.ts`, [video-rendering.md](video-rendering.md)) asks `captionShown` (`src/lib/video/production/narration.ts`) about every captions clip, which is built on `lineNarratable` in `src/lib/video/production/claims.ts`, the rule the pass, the captions and the compiler all ask.
+A captions clip is automatic when it belongs to a scene, is stamped `system` and the production has a script (`isAutomaticCaption` in `src/lib/video/production/caption-source.ts`, which `narration.ts` re-exports and the Outline imports, so both agree).
+Only automatic production makes a clip with the `system` stamp, and it makes a scene's captions only from the scene's script lines, so the stamp says the words came from the script.
+The engine keeps the stamp through any change that writes no words (`keepAutomaticCaptions` in `src/lib/video/production/changes/caption-ownership.ts`, run once after every operation of a change set has applied).
+A captions clip that was stamped `system` before the change set, in the same scene and capability, gets its stamp back when its cue texts in order are unchanged, or when the change set trimmed or split it and what is left is an unchanged run of them; a half of a split counts as the clip it was split from.
+So a person's or an agent's trim, nudge, drag, re-timing or split (what the Studio sends) leaves the caption automatic.
+A change to any word, a cue added or removed with no trim or split, or a clip inserted (an id removed and inserted again, and any half split from it, included) stamps the clip with whoever made it, and no clip a person or an agent made is ever turned into an automatic one, since only clips stamped `system` before the change set qualify.
+Removing a clip makes nothing new, so a change set that splits a caption and removes the original keeps the surviving half automatic, as the Studio's split and delete in two change sets do (#357).
+A change set may not move such a clip out of its scene (to no scene or to another) while its words are still the script's (`detachedCaptionIssues`): the compiler would no longer show the script in it, and a line held or deleted since could stay in a render.
+The person writes words of their own first, in the same change set or before, keeps the words it holds as theirs (`keepCaptionWords`, below), or removes the clip.
+The move automatic production makes to keep scenes contiguous leaves a person's or an agent's stamp as it is.
+An automatic caption shows what the scene's script lines that may be narrated say now, and nothing when none may be, in every run state (stopped, failed or out of budget as well as running), and for a scene the person decided, without any pass.
+That is decided clip by clip, from the words alone, and the same way for trims and splits:
+- A clip whose cues already say those words, in whatever timing, is shown as stored, so a person's re-timing is kept and the plan of a production nothing changed is the plan it always had.
+- In a scene exactly as its realization made it (decided from content, as `heldBy` does, never from the stored `diverged` flag), any other clip is made again from the script exactly as realization makes it (`cuesOfText`, with the clip's own preset, position, accent and length), so a line rewritten, deleted, held or released since, at the edge of the scene too, is shown at once.
+- In a scene edited by hand (a clip of it trimmed, split, nudged, re-timed or changed since the pass made them, or one never realized), an automatic caption keeps its words while they are still a run of consecutive words of the script's words, so no word of a line held, deleted or rewritten since is shown by it.
+  When a line it shows changes or is held, it is made again from the scene's current lines if it is the scene's only captions clip, which can bring back words a trim cut away, and shows nothing if the scene has several captions clips (the halves of a split).
+  Automatic production never realizes a hand-edited scene again, so a line released or added later appears there only after the person undoes the edit or edits the caption in the Inspector; nothing leaks in the meantime, there is only no caption.
+- A clip that cannot be written again shows nothing, never its stored words, and one whose made-again cues equal its stored cues (a long text `cuesOfText` cut short) is shown as stored.
+
+That is the rule for a scene with no narration take heard.
+In a scene with one, the take decides instead: its automatic captions show the words it plays, and a take that would say a line held, deleted or rewritten since is not heard ([video-rendering.md](video-rendering.md)).
+
+Any other captions clip (words a person or an agent wrote or edited) shows what it holds, except that while its scene has a held line it shows what the scene's lines that may be narrated say, like an automatic one, when it is the scene's only captions clip, and nothing when the scene has several, so the text is never repeated; and no captions at all when no line may be narrated.
+Once no line of the scene is held that clip shows its own words again; rewriting a line never changes such a caption, so the person edits it in the Inspector.
+The picture, the overlay, the `.srt`, the `.vtt` and the render's snapshot (compiled again when the render runs) all come from that plan, so none of them carries a held line.
+The stored clips are not changed, so the compiled plan can differ from the clips of a scene the person decided or cut.
+A scene realized with every line held has no caption clip, so a line released there appears once the scene is realized again, unless the person decided or edited it, which automatic production never realizes again; nothing leaks in the meantime, there is only no caption.
+So in a decided or hand-edited scene whose every line was held a released line has no caption until the person reopens the scene or adds a caption in the Inspector.
+A captions clip a person typed before a move by automatic production stopped taking clips over, and that a pass has moved since, may carry a `system` stamp from the earlier engine; it is treated as automatic, and the script's words replace its words until the person keeps them (#357).
+No authorship is rewritten automatically.
+The server tells such a clip from one automatic production wrote by reading the production's journal, read-only and bounded (`ProductionStore.journal()`, [video-production-store.md](video-production-store.md#reading-the-journal)), and the production view says who wrote each automatic caption's stored words (`captionAuthors`, `captionWordsAuthor` in `src/lib/video/production/authorship.ts`, #372).
+It follows the clip back through the consecutive records to the change set that gave it words that are not a run of the words it had (a trim or a split only cuts cues away, and a half of a split is followed to the clip it was cut from), past any undo, redo, restored label, discarded run or recovery to the change that made the content it brings back.
+That change set's actor is the run open after it: automatic production's own runs are `system`, any other run an agent's, and no run the person's; the clip's stamp after it must name that change set and agree, or nothing is said.
+When the records run out first (history collected, a record that cannot be read, the read's bound, or words that came with the production when it was created) the journal cannot say.
+Automatic production's own words outlast the journal: when it commits a realization, or finds a scene already as it would realize it, it keeps each captions clip's cue texts in its ledger (`autopilot/captions/<clipId>.json`, the newest eight realizations of a clip, `src/lib/video/autopilot/realized-captions.ts`).
+Where the journal cannot say, a caption whose cue texts are those of one realization kept for its id, or a run of them, is `system`; anything else is `unknown`.
+The view reads that one small file only for a caption the journal cannot place, and never writes it.
+On an automatic caption whose stored words differ from what the preview shows, the Studio's Inspector quotes them and offers **Use these words** ([video-studio-page.md](video-studio-page.md#inspector)), one undoable change set of the person-only `keepCaptionWords` ([video-production-api.md](video-production-api.md#held-lines-and-caption-words)), when a person or an agent wrote them, saying who; never when automatic production did; and with "if you typed these words" when the journal cannot say.
+The clip is then the person's, and a scene with a caption that is a person's or an agent's reads as edited by hand even when the clip holds the words realization made (the realization digest marks it, `realizationDigest` in `src/lib/video/production/changes/realization.ts`), so a pass never realizes it over their caption.
+That holds for productions stored before #357 too: a realized scene that the earlier digest found unchanged, and that owns a captions clip stamped by a person or an agent, reads as edited by hand once this engine reads it, so a pass refuses to realize it again, narration and line revision leave it out, and a change to its inputs is reported as `hand_edit_kept`; its stored `diverged` turns true at the next commit.
+That is the protective direction: the earlier engine could realize such a scene again over the person's caption.
+Removing a captions clip and inserting a new one with the same words is authoring, not a change of the clip, and the engine cannot tell it from a person writing a caption of their own.
+
+The reviser of a line reads the same way: the line, the lines before and after it, the claims the line cited when it was written (each marked as still citable or not) and the claims it may cite are each inside an untrusted block, because the lines restate the claims one step on; only the labels and the markers are outside.
+The script and revision prompt versions (`SCRIPT_PROMPT_VERSION`, `REVISE_PROMPT_VERSION`) are raised when the prompt or this input changes; the editorial rubric and prompt versions (`EDITORIAL_RUBRIC_VERSION`, `EDITORIAL_PROMPT_VERSION`) are raised when the rubric, its severity rules, or the critic's or repairer's prompt or input changes.
+
+Lines are always looked at by their id, in the document as the earlier commits of the pass left it, never by position: a person's line inserted between two revisions' commits moves the lines after it, and nothing of theirs is rewritten.
+A revision is refused as an unusable answer when its words are the line's own and a claim the line cited can no longer be narrated, since the line would still state it.
+A stored script or revision that is not valid (its shape and limits as the answer was checked, and every claim it cites in the dossier, or no proposal at all because the record is damaged) is never committed or bought again.
+An invalid script stops the run as `failed`, with a next step (a new production, or a changed instruction or target length through the Production API and then Resume), and so does a script whose three attempts are used up.
+An invalid revision leaves its line as it is, with a material finding that says to rewrite the line in the Outline.
+The parsers refuse a line citing more than six claims, as the stored shape does.
+
+What automatic production wrote is recorded per line in the step ledger, by its three writers (the script, a revision, and an editorial repair): the line's text and claims, the content basis of the claims it cited, and whether each could be narrated.
+The record is made from what was proposed, before it is committed, and kept on the step's record, so a crash between the commit and the record, or a person's edit made between the commit and the pass's reload, never changes what was written; a recovered record keeps it, and one that lacks it has it rebuilt from its proposal, with the claims as they are at that moment (a claim corrected before the rebuild is not seen as a change).
+A line is the one automatic production wrote when its text matches any record of it, not only the newest, so an undo or a restore that brings an earlier line back is treated as the generated line, with the claims that record holds.
+Any other line is the person's.
+What was last seen of such a line (its text, which claims it links to, and what those claims said) is kept as a `line-seen` record.
+That is how a change under it is reported once, and settled by the person's next edit.
+A lost ledger leaves every line looked at once, as it is, before a change to its claims is reported.
+
+## Editorial review
+
+Before narration spends anything on it, each chapter of a narrated script is reviewed by the critic in a fresh call (#346), the critic role's editorial task in the architecture's routing.
+The review covers what automatic production wrote.
+The critic never sees the story director's reasoning or another chapter's review.
+It sees:
+
+- the chapter's narrated lines that automatic production wrote (the line memory holds exactly their text), each under a label (L1, L2, ...) with its cited claims under labels of their own (C1, ...) and the person's note where a claim is theirs;
+- the titles that automatic production set on the chapter's scenes (a scene whose plan it last changed), under labels (T1, ...), and the chapter's own title as context;
+- the line right before the chapter and the one right after it, as context only and only when automatic production wrote them (a person's line is never shown, and none further off stands in for it), and the brief as data;
+- what the listener has already heard (#386): the narrated lines of the earlier chapters that automatic production wrote, in order, as context only, with how many of the person's are left out;
+- what the chapter's earlier repair rounds found and changed (#386);
+- how many claims the video may cite at all, and how many of the person's own lines and titles are left out.
+
+A chapter reviewed without the chapters before it was told that something the video opened with had never been introduced.
+So the critic is told that whatever the listener has already heard is introduced, and, where a person's line before the chapter is left out, not to report a reference it cannot place.
+None of this context is an input of the review, so a changed earlier chapter never makes a later chapter's review stale.
+
+A line held from narration (it cites a claim that may not be narrated now) is not shown.
+It is left out of the review as it is left out of the captions, and nothing repairs it.
+A person's own content is left out too: lines they wrote or edited, and titles they set (a scene whose plan they last changed).
+The critic is told how many, so it does not judge structure or pacing as if they were missing, and they get no editorial finding.
+The lines, titles and claims were written from web pages or restate them, and a finding quotes the lines.
+So each is printed inside an untrusted-content block a page cannot close, never beside the server's own labels and counts.
+Both prompts say so, as the script's and the reviser's do.
+A claim marked as the person's own statement is support for a line that cites it, like any other claim, and the critic is told so.
+
+The critic reports findings against a versioned rubric: factual accuracy against the cited claims, structure, clarity, pacing, repetition, audience relevance and storytelling.
+Each finding has its line or title (or the whole chapter), a severity (material or minor) and a suggested fix.
+The server refuses an answer naming a line or title that is not in the chapter, an unknown rubric item, or unusable text.
+The rubric's own rules are the server's, not the critic's choice:
+
+- **Facts are supported by a cited claim or not stated.**
+  A statement of fact in a line that cites no claim, or that its cited claims do not say, is unsupported however well known it is.
+  The critic judges only against the claims shown, never from what it knows.
+  A factual-accuracy finding is always material, whatever severity the critic gave it.
+- **A video with no claim it may cite states no fact.**
+  The director still writes a script of the target length, which pushes it toward facts of its own.
+  The critic is told the video has no claim to cite, so every statement of fact in it is a material finding, and the repair takes the fact out rather than keeping or replacing it.
+  `no_narratable_claims` stays an information finding: it describes the video (a brand message or a mood piece may have no facts), appears once, when the script is written, and is not something the person can settle.
+  A material one would park every such video at "Needs your decision".
+  What is a defect is a fact with no claim under it, and that is a material finding per line, repaired, and held if it stays.
+- **A title states no fact.**
+  A title cites no claim, so one that states a fact is a material factual-accuracy finding; a finding about a title's wording is only ever a note.
+  Only the titles the scenes show are reviewed: the chapter list's own titles are shown nowhere yet (the scenes copy them), and changing it is outside any scene's scope.
+  A title is reported, never rewritten: the finding names every scene that shows it and says to retitle them in the Outline, which the Studio lets a person do.
+  The title is theirs then, so it leaves the review and the finding with it, at no cost.
+  A chapter in which every line is the person's keeps its earlier review's findings about its titles, and is not reviewed again for them.
+  Hook options other than the selected one appear nowhere in the video, and the selected one is the first line, which is reviewed like any line.
+
+Material findings on lines are repaired by the story director, who returns the chapter as it should read (#386).
+What changed is committed in one change set scoped to those lines and the scenes that show them, and the chapter is reviewed again in the same pass:
+
+- **A repair returns the whole chapter, so it can do what a finding asks.**
+  Most findings about structure ask for a line to be added, split, moved or taken out, which rewording lines one by one cannot do.
+  The answer lists every section of the chapter once, each with its lines in order: a line by its label, kept as it is or reworded, or a new line.
+  A line left out is removed.
+  A repair is bought only for a material finding about a line it may change (or about the whole chapter, when it may change any), and may then change every line of the chapter that is its to change.
+- **Which lines a section has changes only where nothing of the person's is involved.**
+  Lines are added, split, moved and removed only in a section that exactly one scene shows, where that scene shows exactly its lines, automatic production planned the scene last, the person has not decided it, no line of the section is left out of the review, and none carries a comment or a delivery direction, which automatic production never sets.
+  Any other section is only reworded, its lines staying the ones they are, in their order.
+  A scene given other lines gets their planned length too, returns to `proposed`, and is realized again in the same pass.
+- **A line keeps its id however it is reworded or moved.**
+  A scene whose words a repair leaves as they were keeps its narration.
+  A new line's id comes from the repair's fingerprint, so a repair committed after a crash is the same change set.
+- **A repair is refused whole** when it leaves out, changes or reorders a line it may not change, leaves a section with no line or gives it more than 8 (or more than it had, when that was more), cites a claim it may not cite, passes a line's limits, or makes the planned video longer than its format allows.
+- **A second round reads the first (#386).**
+  The critic and the story director are given what each earlier counted round found and what it changed, so a second round neither asks for the opposite of the first nor brings back what the first took out.
+  The critic is also asked to report every material problem in one review.
+  What the story director reads of the earlier rounds is an input of its repair; for the critic it is context, so a review is kept as any other.
+
+- **At most two repair rounds per chapter, counted over its history, never over a clock.**
+  The rounds a chapter has used are the highest round among its repairs under the rubric and prompt versions in force that followed the chapter's anchor.
+  The anchor is the script and the revisions of the chapter's lines (the writes automatic production made for a reason other than a repair), each by its step fingerprint.
+  Every repair records the history it followed: the current anchor and every record an earlier repair of the chapter named.
+  It counts while it names every record of the current anchor, so a clock set back, or a ledger from a machine whose clock ran ahead, gives no round back.
+  A record a repair of the chapter has named is never new again, wherever it returns: a deleted line brought back by an undo or inserted again with its id, or a section that a regrouping of the chapters takes out of the chapter and puts back, regains its revisions without regaining a round.
+  A record no repair of the chapter named is new, and the repairs before it stop counting: a revision after a corrected claim, or a revision made earlier in another chapter whose section a regrouping moves into this one.
+  A repair recorded before anchors were kept names none, and counts, so such a ledger gets fewer rounds, never more.
+  Nothing else gives a round back: not a person's edit or deletion of a line (which only removes records from the anchor), an undo or a restore, a line inserted again with its id, a regrouping that brings in no revision the chapter's repairs did not name, a stop, a crash, or a repair that changed no line.
+  A new rubric or prompt version, or a corrected claim that revises one of the chapter's lines, gives it two rounds again.
+  Rounds made under an earlier version are not counted, and are not told to the models either.
+  One pass makes at most two repairs of a chapter whatever the ledger says, the round rising with each, and a stop is honoured between one repair and the next.
+  A finding still open after the second is reported as `editorial_open` with its suggested fix, and the production is not advanced to review; no third round starts.
+  The rubric is never lowered to pass.
+- **Repairs follow the script's rules for lines.**
+  They work by line id against the document as it is.
+  They may change only a line automatic production wrote (the line memory holds exactly its text, from the script, a revision or an earlier repair), and only when every scene that shows it is one the person has not decided (`heldBy`).
+  No line of a script the person approved is changed, as no revision changes one.
+  A repair naming a line that is not in the chapter, citing a label it was not given (a claim that may not be narrated), or citing more than 6 claims in a line, is refused whole.
+  A repair stored before #386 holds only the lines it reworded: it is still read for what it wrote, and never committed again.
+  A stored repair that is not valid, or that the chapter or the video's length no longer allows, is never committed or bought again: the chapter stays as it is with its findings and a material `stored_repair_invalid` finding, and the person edits its lines in the Outline.
+  A stored review whose findings are not valid is passed over, and the chapter is reviewed again.
+- **A repaired line is automatic production's own line.**
+  It is recorded like the script's and the revisions' lines, on the record that commits the change (with the round and the anchor it followed, so a crash after the commit keeps them), and rebuilt from the proposal when a record lost it.
+  The pass therefore never mistakes it for the person's, and a claim it cites changing revises it like any generated line.
+- **A scene the person decided is reported, never held against the run.**
+  A material finding on a line or title in a scene they decided (`heldBy`) is reported as `editorial_on_your_line`.
+  So is a material finding on a line of a script they approved, which says the script is theirs.
+  Like other decisions that are theirs, it never holds review.
+- **A whole-chapter finding stops once the person edits a line of the chapter, except for a fact.**
+  A finding about no line in particular names how to settle it: edit any line of the chapter in the Outline.
+  Once the person owns a line there they have taken the chapter on, and its whole-chapter findings are dropped from the report and buy no repair, so what is repaired is what is reported.
+  A factual-accuracy finding is never dropped this way: the review fails closed, so a statement of fact no cited claim supports stays held after the person's edit of another line.
+  It is repaired only on the lines automatic production may change.
+  Its review is kept for what is left of the chapter, so it is settled only once no line automatic production wrote and no title it set is left.
+  Its message says so, and names what the chapter still holds: that an edit of one line does not settle it, and to rewrite every line of the chapter that automatic production wrote, to retitle every scene whose title it set, or both.
+  A chapter in which the person has rewritten every line is asked only to retitle its scenes, and one whose scenes they have retitled only to rewrite its lines, so the message always names an action that settles the finding.
+- **A finding about a line names it.**
+  Every finding about a line carries its id (`lineIds`, as the narration gate's findings do), so the pass headline counts a material one as a line that needs the person's decision instead of saying nothing needed doing.
+  The Outline marks each line a material editorial finding names (`editorial_open` or `editorial_on_your_line`) with the finding's message, from the latest pass's report ([video-studio-page.md](video-studio-page.md#automatic-production), #356).
+  Such a finding also records what the line said when it was reviewed, its text and claim links (`lineContents`), so the mark can say when the line has changed since.
+  The other findings that name a line, such as a claim changed under it (`claim_changed_*`), are counted by the headline but not marked in the Outline; a line held from narration is marked from the document itself.
+  A material finding about a chapter as a whole or a title on screen names no line, and the headline counts it as a finding that needs the person's decision, so a pass that made nothing never says nothing needed doing while the production is held for one.
+- **Minor findings** are reported as information.
+
+A review is kept while nothing automatic production wrote in the chapter has changed: its lines and titles, the claims they cite, whether any claim assessed as supported may be cited, and the rubric and prompt.
+Nothing a person does to their own content costs a review or a repair, because it is not in the review.
+Retitling a scene, or editing, replacing or deleting a line, only takes items out of what the chapter holds.
+A review made of at least the items left, in the same order and context, still holds for them, with its findings about what is gone dropped.
+Its report says how many lines or titles it covered are no longer in the review, because they are the person's now or are held from narration.
+A change to automatic content (a revised or repaired line, a corrected claim, a claim that may now be cited) is a new item and reviews that chapter again, and only that chapter.
+So is a chapter a repair took a line out of, although its earlier review covers every line left: it reads differently because automatic production changed it.
+A new rubric version re-reviews every chapter.
+A new prompt version re-reviews only the chapters whose review found something material: a review made under the version just before it, with the same rubric and content, that found nothing material is kept (#386).
+A narrated production made before the editorial review existed is reviewed on its next pass (a change a person or an agent makes notifies an idle run), which may repair lines automatic production wrote and spends from its budget.
+A person's own claim does not count as one that may be cited, for the same reason.
+A changed brief does not re-review: an existing script is never rewritten for a new instruction, so its review is not redone for one either.
+
+After a lost ledger the lines nothing attributes to anyone fail closed.
+When the script is automatic production's own and the ledger holds no record of it, every line without a record that matches it is reviewed, never changed, and its material findings hold.
+The first memory of a line (taken on the first pass after the loss, for uncited lines too) is its baseline, so the person's edit, with its claim links kept or cleared, makes it theirs and settles it.
+A line the person inserts after the loss is reviewed the same way until they edit it.
+
+## Narration
+
+Within a narration budget the person sets, a narrated run narrates each scene that says something, once per content (#348).
+A scene is a script section, so its take is its section's narration; the engines are those of [video-narration.md](video-narration.md), the code is `src/lib/video/autopilot/narration.ts` and `narration-check.ts`, and the steps are `narrate` and `check-narration` in `pass.ts`.
+
+- **What a scene says.**
+  Its script lines that may be narrated now (`lineNarratable`), joined by single spaces in Unicode NFC (`narrationText`), never the hooks; a held line is never sent or spoken, and a scene whose every line is held stays silent.
+- **No budget, no narration.**
+  A run without a narration cap makes the silent version with an information finding (`narration_budget_not_set`), since narration spends the person's provider credits, and reaches `review` with estimated timings.
+  The cap is set at start (`narrationCharacters`) or through the budget route; one set on an idle or waiting run narrates at once, one set while a pass runs is acted on by one more pass unless that pass failed or stopped at a cap, and each take's cap check reads the caps from disk.
+  A raised cap never continues a failed or budget-stopped run by itself: the person presses Resume, as the run states say.
+  Nor does a Resume pressed while a pass is still running (through the API, or a panel that has not caught up): it is followed by one more pass, which goes on only if the running pass left the run listening, so a take whose outcome is unknown when that pass fails is sent again only on a Resume pressed after the failure (#366).
+- **Narration asked for and not made holds review.**
+  With a cap set, no voice (`narration_no_voice`), no engine set up (`narration_engine_not_set_up`; for a voice on the local engine, the finding says what is missing, #349) or an engine whose plan refuses the production (`narration_<code>`, in the engine's words) makes the silent version with a material finding, and every material finding whose code starts with `narration_` holds `review`.
+  The local engine charges nothing, so its takes are never stopped at the cap and settle to no characters, but a run still narrates only with a cap set.
+- **The voice is fixed before the first take.**
+  The production's voice, or else its brand's default, is written with `setVoice`, naming the engine and the model, so a later change to the brand or to an engine's default model never changes a narrated production ([video-narration.md](video-narration.md#configuration)); it is written again whenever takes are placed on a production without one, as after an undo past it.
+  A pronunciation entry the entry rule refuses is dropped, with an information finding (`narration_pronunciations_dropped`), and one engine is built per pass, whose plan check runs once.
+- **What a take depends on.**
+  Its fingerprint names the generator and its version, the engine and its adapter version, the model, the voice id, what the engine is sent of the delivery (`deliverySent`) and the scene's text; the delivery is the voice's defaults under the scene's own, with only the pronunciations the text uses (`pronunciationsUsed`, a line's over the scene's over the voice's).
+  ElevenLabs is sent only its speed (the rate, clamped to 0.7 to 1.2), its stability (from the energy) and the pronunciations, so a pitch, a pause, an emphasis or a rate past the clamp buys no new take; the local engine is sent what its declared capabilities apply, the rate within 0.25 to 4 and the pronunciations, so an energy, a pitch, a pause or an emphasis buys no new local take either (#349, [video-narration.md](video-narration.md#the-engine-contract)).
+  A spoken line's pauses and emphasis are moved to the take's word positions; a line's own rate, energy and pitch, and a scene's own pauses and emphasis, are not sent.
+  The neighbouring scenes' text is sent for continuity and recorded as digests, never fingerprinted, so a claim correction re-narrates only the scenes whose lines changed, a pronunciation change only the scenes that say the word, and a change of voice, engine or model every scene, with no research, verification or script again.
+- **A scene the person holds is never narrated.**
+  Nothing is bought for a scene `heldBy` names; it is compared with the take its narration clip plays, as its narrate record names it, so it is reported only when its narration would now be made otherwise, and when the rest is narrated and it has no take a material `held_scene_not_narrated` finding names it without holding `review`.
+- **Editorial findings about lines gate narration, not the person's render.**
+  A chapter whose review has an `editorial_open` finding about one of its lines or the chapter as a whole is not narrated (one about a title holds `review` but not narration): its scenes stay silent with an information finding (`narration_waits_for_editorial`), and the run does not reach `review`.
+  The other chapters' takes are bought and kept, and no take is placed anew until every chapter is clear, while a take already placed stays as it is; the compiler reads no editorial finding, so the person may preview and render meanwhile.
+- **A scene whose text cannot be shown holds all new narration.**
+  While a scene's title or lines are ones realization would refuse (`title_too_long`, `caption_too_long`, `unusable_text`), nothing is bought or placed, with an information finding (`narration_waits_for_text`) naming the scenes; the realize step's own finding holds review, and the takes already bought are kept.
+  Every other scene whose current take is already placed keeps it, as with an editorial finding, so no scene is laid out silent and narrated again while the text waits, and fixing it lays out only that scene (#366); with no take placed yet, the video is silent until then.
+- **Never longer than the format.**
+  A narrated scene runs as long as its take and 400 ms, so after the takes are made and before any is placed the narrated length (narrated scenes as their takes, every other scene as laid out) is checked against `format.maxDurationMs`.
+  When it is longer, the video is made silent with a material `narration_too_long` finding giving the seconds over, the brief's target and the three longest narrated scenes, and the takes bought are kept; buying stops once the takes made and 400 ms for each remaining scene pass the limit, and the finding then says "at least".
+  A narrated length within the format but outside the brief's `targetDurationMs` is an information finding (`narration_off_target`).
+- **Metering.**
+  Before each take, its expected characters (the text sent, respellings applied, in code points) are checked against what is left of the cap, and the run stops as `budget_exhausted` before a take that would pass it, naming the scene; a take from an engine that charges nothing (the local engine, #349) is never checked, since the cap bounds only what an engine may charge.
+  They are then reserved under the take's fingerprint (`budget.narrationReservations`), none for an engine that charges nothing (the local engine, `NARRATION_ENGINE_CHARGES`), and settled exactly once, in the write that removes the reservation, to what the engine reports: `provenance.characters`, `charactersCharged` on a failure, or all that was reserved when it may have been charged without an answer (`possiblyCharged`), which the run's reason then says.
+  Possibly charged characters are kept apart from those charged, in `budget.narrationUncertainCharacters` (#366), as `uncertainUsd` is for model calls: both count against the cap, and the Studio shows them separately.
+  Characters a run counted as possibly charged before #366 stay in `narrationCharacters`, so they are shown as charged: never less than may have been billed.
+  Rolling back to code before #366 leaves `narrationUncertainCharacters` uncounted, so such a run has that many more characters left of its cap than it should; lower its narration cap by them before resuming it.
+  A stop after the engine charged for a take it could not deliver records the failure first, and the stop's reason says what was charged.
+  A pass after a crash settles each reservation left from the take kept for it, or else at what was reserved as possibly charged, with an information finding (`narration_outcome_unknown`).
+- **A failed take.**
+  It is never retried in the pass: the run stops as `failed` with a material `narration_take_failed` finding, and the failure (code, class, characters, whether it may have been charged, the provider's request id) is recorded against the take's fingerprint and logged as a `narration_failed` event, with no text or key.
+  A take the engine charged for and could not deliver is not sent again until what the engine is sent changes, even when only its download broke, and the finding names what to change for the engine in use (for ElevenLabs the lines, the rate within 0.7 to 1.2, the energy or the voice); any other failure is tried again when the person presses Resume.
+  Its finding also offers "Try once more and resume" (`retryCharacters`, the characters it is expected to cost again; #366): pressed, the person's grant names that exact request (`narrationRetries` on the run, by scene, to its narrate fingerprint), kept beside any other scene's, and the run resumes, so that pass may also narrate other scenes waiting, within the narration budget.
+  The next pass that narrates checks the narration budget as for any take, then marks the request's record `retried` (its `retryOutcome` "unknown" until the engine answers) and clears the grant before it sends the request.
+  A request so marked is never offered, granted or sent again, whatever came of it (charged, possibly charged, unknown after a crash or a stop, or not charged), until what it sends changes; a second press while it is out is refused, and a grant written anyway is ignored and cleared.
+  A crash after the mark and before the request left reads as a request whose charge is not known, and is blocked like any other, so it fails safe.
+  The mark, the grant and every other file the ledger replaces are synced to disk before they replace the old one, and their folder after, so a power loss cannot undo a mark already acted on.
+  A grant is cleared once a pass that narrates reaches its scene and sends that request or passes it over (a scene held, waiting or narrated differently); a pass that stops before the scene, at the narration cap or otherwise, leaves it standing for the Resume that goes on; an agent can never grant one.
+- **A take paid for is never paid for again.**
+  The moment it is paid for, before it is settled, its audio is kept in the registry's generated folder (`narration-<productionId>-<fingerprint prefix>.wav`) with one atomic record of it, its word timings and what the engine reported (`autopilot/takes/<fingerprint>.json`).
+  Then it is registered as generated media (`creatorbrio.narration`, whose rights stay unknown until a rights policy decides, #275), its word timings are written to `transcripts/<mediaId>.json` by the production-service, and it is recorded as the step; a pass that stopped in between, or a take an undo removed, is restored from what was kept without calling the engine.
+- **Placing.**
+  The service adds the narration track (`t-narration`, an audio track of role `voice`) when missing, and each take's media with role `narration`, labelled with the words it says, in one change set.
+  Realization places the whole take at the scene's start, makes the scene's clips as long as the take and 400 ms of silence, and times its captions from the take's words as the compiler does (`wordCues`); a scene whose words cannot all be captioned is reported (`captions_unfit`) and not realized.
+  The planned length (`durationTargetMs`) stays the script's estimate at 150 words a minute, and later scenes ripple as for any change of length.
+- **Never half spoken.**
+  When a scene that needs a new take cannot get one (no engine, a take charged and not delivered, a video longer than the format), the whole video is silent this pass with the finding that says why, and the takes bought are kept; a scene whose text cannot be shown, and the chapters an editorial finding holds, wait while the takes already placed stay.
+- **Unchanged, nothing is spent.**
+  A pass over an unchanged narrated production reuses every take and check, calls no engine and commits nothing.
+- **The narration check (`check-narration`).**
+  Each placed take is transcribed again with whisper.cpp (`whisper-cli`, found as FFmpeg is or at `CREATORBRIO_WHISPER_CLI`, with the ggml model at `CREATORBRIO_WHISPER_MODEL`) after FFmpeg resamples it to 16 kHz mono.
+  The words heard are compared by word edit distance, ignoring case, punctuation and hyphens, with the scene's words both respelled and as written, the closer counting; more than a fifth different is a material `narration_mismatch`, which holds `review`, and numerals are compared as written.
+  Its fingerprint is the check's id and version, the transcriber (tool, model file name and size), the take's media id, the scene's text, the text sent and the threshold.
+  Where whisper.cpp, its model or FFmpeg is missing, or a take cannot be transcribed, it is reported as not run with an information finding (`narration_not_checked`), and nothing is recorded, so it is never counted as passed.
+- **The provider key stays in the server.**
+  It is read only by the engine, never put in a model's environment, a log, a finding, a document or the client's state ([video-narration.md](video-narration.md#no-provider-key-is-in-any-models-environment)); findings carry CreatorBrio's own words.
 
 ## Budget and model spend
 
-Each production has a cap on estimated model spend, $2 unless the person chooses another (at most $50).
-The meters are the spend the Claude CLI reports (`total_cost_usd`), narration characters and other paid media; the last two are zero in this skeleton.
+Each production has a cap on estimated model spend, $8 unless the person chooses another (at most $50): a narrated run reserves each call's whole cap before it starts.
+The meters are the spend the Claude CLI reports (`total_cost_usd`), narration characters charged and possibly charged against their own cap (`narrationCapCharacters`, metered as [Narration](#narration) says) and other paid media, which is zero so far.
 The figure is an estimate from the CLI, not a bill.
 
 Before every call the pass writes an attempt record reserving the role's whole per-call cap.
@@ -98,14 +524,27 @@ The budget is therefore an estimate-based limit, not a hard one: a call can stil
 After the call the attempt records its outcome: a reported cost counts as spent; an outcome with no reported cost (a timeout, a killed process, an unreadable answer) counts its whole reservation as `uncertainUsd`, and so does an attempt still `reserved` when a pass starts after a crash.
 No call is claimed to happen exactly once.
 The charge is saved before the attempt is marked finished, so a crash in between leaves a reserved attempt that recovery charges again in full: counted twice rather than never. Recovery follows the same order: it saves the whole reservation as uncertain spend before marking the attempt uncertain.
-A step fingerprint gets at most three attempts, succeeded and uncertain ones included; then the run fails and says so, rather than retrying without limit.
+A step fingerprint gets at most three attempts per role, succeeded and uncertain ones included; then the run fails and says so, rather than retrying without limit.
+A claim's verification is the one exception: its claim is left unassessed with an information finding and the run goes on ([Claim verification](#claim-verification)).
 A call the person stopped is charged its whole reservation but does not count towards the three; the budget bounds those.
 The step records the model that actually answered, from the CLI's per-model usage, not only the route's alias.
 
+A Claude web search is a paid call too, recorded as an attempt of the role `research.search` with a $0.50 cap: its reported cost is spent, and a search whose cost could not be read is charged its whole cap as uncertain.
+A Brave search costs nothing here and is not recorded as an attempt.
+Research starts only when the budget covers the search's cap and the researcher's together, which makes a search bought for a synthesis the budget then cannot pay for unlikely, not impossible: the CLI checks a cap only between turns, so a search can overrun its own and leave too little for the researcher, and the run then stops as `budget_exhausted` having paid for the search.
+Before a search is bought, the researcher's attempts for the fingerprint are checked, so a step that can no longer ask buys nothing.
+A search the person stopped, or that timed out, is charged its whole $0.50 reservation as uncertain, never the figure the CLI printed while it was stopped, as for a model call.
+A search that reaches its own cap stops the run as `failed`, not `budget_exhausted`, because the cap is fixed for each search and raising the production's budget cannot help; the message says the search reached its per-call limit and that Resume searches again, or a new production can carry a link to a source.
+It is not tried with the next search, and it is charged what it reported.
+A search's reported cost counts only when it is a finite, non-negative number, as for a model call: any other figure is treated as unknown and the whole cap is charged as uncertain, so a bad figure can never reduce what the run has spent.
+Once a Claude search has used its three attempts for a fingerprint, no fourth is bought: when the person's instruction holds links, research reads them and the pass records an information finding that web search was not run again; with no link it fails with the attempt-limit message.
+A search that costs nothing (Brave) is never held to these attempts.
+The attempt-limit message names the part that failed: the search found no pages research could read, or the researcher's answers were not usable.
+
 The proposal and its cost are written to the ledger before anything is committed, so a crash between the call and the commit commits the stored proposal on Resume and never buys it again.
 
-Model routes come from `data/video-models.json` when it exists (validated strictly) or the shipped defaults: `director.outline` on `opus` at `medium` effort, a $0.50 cap and a five-minute deadline.
-The child process gets `--model` and `--effort` explicitly, and the shell variables that would change the model, its aliases, the effort or thinking (`ANTHROPIC_MODEL`, the `ANTHROPIC_DEFAULT_*_MODEL` aliases, `ANTHROPIC_SMALL_FAST_MODEL`, `CLAUDE_CODE_EFFORT_LEVEL`, `MAX_THINKING_TOKENS`) are removed from its environment. Settings files the CLI reads itself still apply; the model that actually answered is recorded from the CLI's own usage report either way.
+Model routes come from `data/video-models.json` when it exists (validated strictly) or the shipped defaults: `director.outline` on `opus` at `medium` effort, a $0.50 cap and a five-minute deadline; `researcher` on `opus` at `medium` effort, a $1 cap and a seven-minute deadline; `verifier` on `opus` at `low` effort, a $0.25 cap and a three-minute deadline; `director.script`, which writes the script, revises its lines and repairs chapters after an editorial review, on `opus` at `medium` effort, a $1 cap and a seven-minute deadline; `critic.editorial`, which reviews one chapter per call, on `opus` at `medium` effort, a $0.50 cap and a five-minute deadline.
+The child process gets `--model` and `--effort` explicitly, and the shell variables that would change the model, its aliases, the effort or thinking (`ANTHROPIC_MODEL`, the `ANTHROPIC_DEFAULT_*_MODEL` aliases, `ANTHROPIC_SMALL_FAST_MODEL`, `CLAUDE_CODE_EFFORT_LEVEL`, `MAX_THINKING_TOKENS`) are removed from its environment, as is the Brave Search key (`BRAVE_SEARCH_API_KEY`), which no model call needs; the web search's own Claude child is not given it either. Settings files the CLI reads itself still apply; the model that actually answered is recorded from the CLI's own usage report either way.
 
 ## Files
 
@@ -116,30 +555,59 @@ data/video/<productionId>/autopilot/
                             (id and start time), host and controller instance running passes, or a release
   steps/<fingerprint>.json  one record per step fingerprint: inputs, outputs, findings, proposal, cost
   attempts/<attemptId>.json one record per model call: reservation, outcome, cost
+  takes/<fingerprint>.json  a narration take paid for, kept before it is settled: media id, word timings, provenance
+  captions/<clipId>.json    the cue texts of a captions clip's newest eight realizations, which the production view reads (#372)
   reports/<n>.json          the newest 50 reconcile reports
 ```
 
-The store's collection sweeps only its own folders, so this folder is never collected.
+Research source text lives beside it, in `data/video/<productionId>/sources/<sha256>.txt` ([Research](#research)), and each narration take's word timings in `data/video/<productionId>/transcripts/<mediaId>.json` ([Narration](#narration)); a take's audio is in the media registry.
+The store's collection sweeps only its own folders, so none of these folders is ever collected.
 Files are written atomically; a succeeded step record is replaced only by newer succeeded evidence for the same inputs.
 
 ## Recovery
 
 - **Server stopped during a pass.** The run reads as `interrupted`. Resume runs a pass that first charges any attempt still `reserved`, keeps a service run the stopped process left open (refused while that process still lives), and settles step records that were committing against the change sets the store actually holds.
 - **Another process holds the lease.** A pass that cannot take the lease does nothing. A lease is taken by creating the next number, which only one contender can do, and only when the current one is released or its owner is gone; nothing is deleted to take it, so a lease never disappears from under its owner. The owner is recorded as a process id with its start time, so a process id the operating system reuses for another process does not keep the lease. A lease owned on another host is never taken: if this machine's host name changed, stop the server, delete `autopilot/lease/`, start it and press Resume.
-- **A step keeps failing.** A model step (the outline) gets three attempts; after them the run is `failed` with the reason. Change the instruction or report the issue; Resume tries again only for a step that has attempts left. A failed render costs no model spend and is tried again on every Resume.
+- **A step keeps failing.**
+  A model step (the outline, research, a claim's verification, the script, a line's revision, a chapter's review or repair) gets three attempts per role; after them the run is `failed` with the reason.
+  Change the instruction or report the issue; Resume tries again only for a step that has attempts left.
+  A claim's verification is the exception: after its three attempts the run does not fail, the claim is left unassessed with an information finding naming it, and the pass goes on ([Claim verification](#claim-verification)).
+  Change the claim's text or evidence through the Production API to verify it again; the Studio does not edit claims.
+  A failed render costs no model spend and is tried again on every Resume.
+- **The server stopped during a take.** A take whose outcome is unknown keeps its reserved characters, settled at what was reserved as possibly charged with a `narration_outcome_unknown` finding.
+  A local take reserves none, so it is never counted as possibly charged and gets no such finding (#349).
+  One paid for and kept but not settled or registered is settled from what was kept and registered on Resume without calling the engine again ([Narration](#narration)).
+- **A take failed after a charge.** The video is silent with a `narration_take_failed` finding until what the engine is sent changes, as the finding names, or the person presses "Try once more and resume" once for that request; the failure's code, class, characters and the provider's request id are in the take's step record (`autopilot/steps/`) and the `narration_failed` log event.
+  A request tried once more that still did not deliver, or whose outcome is unknown, can only be narrated again by changing its lines, voice or delivery, as the finding names.
 - **The ledger is lost.** Delete nothing else: the next pass verifies and records what the production already holds, and makes only what is missing.
+  A script is not made again, but which lines automatic production wrote is lost with its records.
+  Each line is then looked at once as it is, as a person's, and is never revised; a claim corrected afterwards is reported against the lines that cite it, with a material finding that says to check them, instead of revising them.
+  The editorial review fails closed: those lines are reviewed again, never repaired, and their material findings hold the production from review until the person edits the line in the Outline, which makes it theirs ([Editorial review](#editorial-review)).
 - **Stop.** Stop aborts the model call or render in flight, records the attempt as cancelled and leaves the ledger consistent. Once Stop answers, no pass of that production starts or commits until the person presses Resume: a change notice heard while Stop waits for the pass schedules nothing, and a pass about to start finds the run stopped in the same write that would mark it running. Stops and Resumes of one production take turns in the order they were pressed, so a Resume pressed while Stop is still finishing resumes after it, a Stop pressed while Resume is working stops after it, and the later press wins. After the controller shuts down (a test restart), no notice starts a pass. A render of the same revision already in progress is joined rather than duplicated (after a restart it is usually the run's own, queued again), and render records carry no requester, so Stop also cancels a render a person asked for of exactly that revision; rendering again is local. A Resume pressed while that render is still winding down gets a new render, never the one being cancelled.
 
 ## In the app
 
-A person starts a run from the Studio's **Make a video from one instruction**, or with `POST /api/video/autopilot` ([video-production-api.md](video-production-api.md#automatic-production-runs)); agents are refused.
-The Studio's **Automatic production** panel follows the run, stops, resumes, continues and re-budgets it, and its **Outline** edits titles and captions ([video-studio-page.md](video-studio-page.md#automatic-production)).
+A person starts a run from the Studio's **Make a video from one instruction**, choosing a format, a length and a brand, or with `POST /api/video/autopilot` ([video-production-api.md](video-production-api.md#automatic-production-runs)); agents are refused.
+An intended length (`durationSeconds`, whole seconds inside the format's range: 15 to 90 for a Reel, 30 to 600 for YouTube) sets the brief's target to that length give or take 15%, kept inside the format's range (a 90 second Reel targets 77 to 90 seconds); without one the target is the format's whole range.
+The default budget is $8, because a narrated run reserves each call's whole cap before it starts (research and its search, a verification per claim, the script, a review per chapter and up to two repairs each); what it spends is usually far less.
+The narration budget, in characters, has no default: left empty, the video is silent, and the panel sets one later.
+The Studio's **Automatic production** panel follows the run, stops, resumes, continues and re-budgets it, and its **Outline** edits titles and captions, or every spoken line of a narrated scene ([video-studio-page.md](video-studio-page.md#automatic-production)).
 If the run cannot be started after the production was created (its run record cannot be written), the production stays as one made by hand, with no run; no route attaches a run to an existing production, so start again from the instruction.
 
 ## Limits
 
 - Each commit section is one undo step, under the store's 100-step history limit.
 - Automatic labels beyond the newest ten that the run created are removed; a person's labels, and `auto-` labels a person made before #280, are never removed.
-- The outline is never regenerated, so a changed instruction does not change an existing video.
-- One model call and one render at a time per production.
+- The outline and the script are never regenerated whole, so a changed instruction does not change an existing video; only lines whose claims changed are revised.
+- In the silent version, and in a scene with no take heard, a scene's length and its caption timing are estimates at 150 words a minute, not measured speech.
+- A take covers a whole scene, so a line's own rate, energy and pitch, and a scene's own pauses and emphasis, are not applied; ElevenLabs applies no pauses or emphasis at all and names them in the take's provenance.
+- A take's media stays in the production's media list after the scene is narrated again, unused, so an undo can bring it back.
+- Editorial review and repair spend model budget per chapter.
+  A chapter has two repair rounds in all over its history, each followed by a review (so up to three reviews in a row).
+  It has two rounds again after a corrected claim revises one of its lines, or after a new rubric or prompt version.
+  A repair that adds lines makes the narration longer, so it costs more of the narration budget.
+  A long script can stop at the budget, and Resume or a higher budget continues it.
+- A title that states a fact is reported by the editorial review, not rewritten: the person retitles its scenes in the Outline, which makes the title theirs and takes it out of the review.
+  Titles cite no claim, and a change to the chapter list is outside any scene's scope.
+- One render at a time per production, and one model call at a time, except that up to two claim verifications run at once.
 - The run record is written by one server process; two servers on the same data folder are not supported.

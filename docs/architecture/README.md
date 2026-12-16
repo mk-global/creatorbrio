@@ -89,6 +89,7 @@ The details are in [creative-workflow.md](creative-workflow.md).
 - [app-shell.md](app-shell.md): the app shell and its screens, project formats, the path from an idea to the editor, and their browser test; the visual language is [../design/design-c.md](../design/design-c.md).
 - [video-production-store.md](video-production-store.md): the Video Studio production store: layout, commit protocol, concurrency and crash guarantees, recovery.
 - [video-media-registry.md](video-media-registry.md): the Video Studio media registry and asset ledger: import by path, derived preview files and their jobs, HDR proxies.
+- [video-narration.md](video-narration.md): video narration engines: the engine contract, pronunciations and word timings, configuration from installation to brand to production, the ElevenLabs adapter and its validated terms, and the rule that keeps provider keys out of every model's environment.
 - [video-rendering.md](video-rendering.md): Video Studio rendering and export: the render plan, caption and graphics capabilities, the overlay document and its security boundary, the executor, verification, the manifest and render jobs.
 - [video-production-api.md](video-production-api.md): the Video Studio Production API: endpoints, human and agent authority, confirmation, error codes.
 - [video-autopilot.md](video-autopilot.md): automatic production: the run controller, step ledger, fingerprints, budget and recovery.

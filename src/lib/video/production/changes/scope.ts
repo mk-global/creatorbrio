@@ -20,6 +20,7 @@
  */
 
 import type { Clip, Production, Scene, SceneStatus, ScriptLine } from "@/types/production";
+import { captionIsTheirs } from "../caption-source";
 import type { ScopeTarget } from "./targets";
 import type { Actor, ChangeIssue } from "./types";
 
@@ -36,8 +37,11 @@ function allLines(doc: Production): ScriptLine[] {
 /**
  * Everything that makes up one scene's content: the scene record (without its
  * review comments), the clips it owns (without their start frame, which a
- * ripple may move, or their provenance, which records who last moved them)
- * and the script lines it uses.
+ * ripple may move, or their provenance, which records who last changed them:
+ * a ripple restamps what a person or an agent moves, and leaves the stamp of
+ * what a person or an agent made when `system` moves it, and none of that is
+ * content, except whether a caption's words are theirs, which decides what it
+ * shows, #357) and the script lines it uses.
  */
 function footprint(doc: Production, sceneId: string): string | null {
   const scene = doc.storyboard?.scenes.find((s) => s.id === sceneId);
@@ -46,7 +50,7 @@ function footprint(doc: Production, sceneId: string): string | null {
   delete sceneContent.comments;
   const clips = allClips(doc)
     .filter((c) => c.sceneId === sceneId)
-    .map((c) => ({ ...c, start: undefined, provenance: undefined }))
+    .map((c) => ({ ...c, start: undefined, provenance: undefined, theirs: captionIsTheirs(c) || undefined }))
     .sort((a, b) => (a.id < b.id ? -1 : 1));
   const lines = allLines(doc).filter((l) => scene.scriptLineIds.includes(l.id));
   return JSON.stringify({ scene: sceneContent, clips, lines });
@@ -75,11 +79,15 @@ export function checkProtectedScenes(before: Production, after: Production, by: 
 /**
  * The production as seen from outside the targets. Clip starts are held aside
  * for the ripple check, and clip provenance is left out because a ripple move
- * stamps it without changing what the clip shows. A scene named only by a
- * slot or music-cue target is edited through its plan, which stamps its
- * provenance and may return it to `proposed`: its provenance and status are
- * left out here, and `checkScope` allows its status only to stay or become
- * `proposed`. Every other scene outside the targets is compared whole.
+ * stamps it without changing what the clip shows, all but whether a caption's
+ * words are theirs (#357), which decides what a caption in a scene shows. A
+ * caption with no scene shows its own words whoever's they are, so for it
+ * that is left out too, and only a change to what it shows counts (#372). A
+ * scene named only by a slot or music-cue target is edited through its plan,
+ * which stamps its provenance and may return it to `proposed`: its provenance
+ * and status are left out here, and `checkScope` allows its status only to
+ * stay or become `proposed`. Every other scene outside the targets is
+ * compared whole.
  */
 function outside(doc: Production, targets: readonly ScopeTarget[]) {
   const of = <K extends ScopeTarget["kind"]>(kind: K) => targets.filter((t): t is Extract<ScopeTarget, { kind: K }> => t.kind === kind);
@@ -132,7 +140,7 @@ function outside(doc: Production, targets: readonly ScopeTarget[]) {
           .filter((c) => !inScope(c))
           .map((c) => {
             starts.set(c.id, c.start);
-            return { ...c, start: undefined, provenance: undefined };
+            return { ...c, start: undefined, provenance: undefined, theirs: (c.sceneId !== undefined && captionIsTheirs(c)) || undefined };
           })
           .sort((a, b) => (a.id < b.id ? -1 : 1)),
       })),

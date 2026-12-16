@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import puppeteer, { type Browser, type ElementHandle, type Page } from "puppeteer";
 import { startBuiltApp, type BuiltApp } from "./helpers/studio-app";
 import { appBrowser, appBrowserTestMissing, inCi } from "./helpers/app-browser";
+import { ENVIRONMENT_FILE_LIST } from "@/lib/provider-secrets";
 
 // The Design C app, end to end in a real browser against the production build
 // (#174, #175). The app runs on its own port over an empty data folder, seeded
@@ -632,6 +633,57 @@ describe.skipIf(SKIP)("the Design C app in a browser", () => {
       expect(shown).toHaveLength(1);
       expect(shown[0]).toMatch(/Restart CreatorBrio to keep working.*Node\.js was updated on this computer while CreatorBrio was running.*Designing is paused.*Your projects are kept\./);
     }
+    await page.setRequestInterception(false);
+    await page.close();
+  }, 60_000);
+
+  it("says on Home and Settings that designing is paused only while a provider key refuses the default Design Agent (#347)", async () => {
+    // With no provider key set in the environment this app was started with, the default Design Agent is not refused and nothing is shown.
+    const real = await api<{ designAgent: { profile: string; legacyRefusedForProviderCredentials?: boolean } }>("/api/status");
+    expect(real.body.designAgent).toEqual({ profile: "legacy", legacyRefusedForProviderCredentials: false });
+    const paused = (page: Page) =>
+      page.$$eval('[role="alert"]', (els) => els.map((e) => e.textContent ?? "").filter((t) => t.includes("Designing is paused while a provider key is set")));
+    const page = await openPage();
+    const settledWithStatus = async (path: string) => {
+      const status = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/status");
+      await settled(page, path);
+      await status;
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    };
+    await settledWithStatus("/");
+    expect(await paused(page)).toEqual([]);
+    await settledWithStatus("/settings");
+    expect(await page.evaluate(() => document.body.innerText)).not.toContain("Designing paused");
+
+    // What the app says while a key is set is staged here: the status such a server answers.
+    await page.setRequestInterception(true);
+    page.on("request", (r) => {
+      if (r.isInterceptResolutionHandled()) return;
+      if (r.method() === "GET" && new URL(r.url()).pathname === "/api/status") {
+        void r.respond({ status: 200, contentType: "application/json", body: JSON.stringify({ ...real.body, designAgent: { profile: "legacy", legacyRefusedForProviderCredentials: true } }) });
+      } else void r.continue().catch(() => undefined);
+    });
+    await settled(page, "/");
+    await page.waitForFunction(() => [...document.querySelectorAll('[role="alert"]')].some((e) => e.textContent?.includes("Designing is paused while a provider key is set")), { timeout: 10_000 });
+    const shown = await paused(page);
+    expect(shown).toHaveLength(1);
+    expect(shown[0]).toMatch(/You can still open, arrange and export existing work\..*contained Design Agent, or remove the key/);
+    await settled(page, "/settings");
+    await page.waitForFunction(() => document.body.innerText.includes("Designing paused"), { timeout: 10_000 });
+    const text = await page.evaluate(() => document.body.innerText);
+    expect(text).toMatch(/Use the contained Design Agent,[\s\S]*cannot read those files/);
+    expect(text).toContain("CREATORBRIO_DESIGN_AGENT_PROFILE=contained");
+    // It names every environment file the check reads, as the chat refusal does, not only .env.local.
+    expect(text).toMatch(/Or remove the key[\s\S]*from your environment and from the environment files in the app folder \(/);
+    expect(text).toContain(`from the environment files in the app folder (${ENVIRONMENT_FILE_LIST}), then restart CreatorBrio`);
+    // The notice never names a key's setting, let alone its value (the status carries one boolean, so no value can reach the page).
+    // Settings names BRAVE_SEARCH_API_KEY elsewhere, in its research setup instructions, so only the notice's own text is checked.
+    const start = text.indexOf("A provider key, such as your ElevenLabs");
+    const end = text.indexOf("then restart CreatorBrio.", text.indexOf("Or remove the key", start));
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    expect(text.slice(start, end)).not.toMatch(/ELEVENLABS_API_KEY|BRAVE_SEARCH_API_KEY/);
+    expect(shown[0]).not.toMatch(/ELEVENLABS_API_KEY|BRAVE_SEARCH_API_KEY/);
     await page.setRequestInterception(false);
     await page.close();
   }, 60_000);

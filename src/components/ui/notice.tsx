@@ -15,7 +15,8 @@ import { cn } from "@/lib/utils";
  */
 export type NoticeTone = "warning" | "error";
 
-const TONES: Record<NoticeTone, { box: string; icon: string; action: string }> = {
+/** Each tone's classes, also used by a list that cannot be one notice's paragraph (the run panel's decisions, #335). */
+export const NOTICE_TONES: Record<NoticeTone, { box: string; icon: string; action: string }> = {
   warning: { box: "border-warning/40 bg-warning-surface", icon: "text-warning", action: "border-warning hover:bg-warning/10" },
   error: { box: "border-destructive/40 bg-destructive-surface", icon: "text-destructive", action: "border-destructive hover:bg-destructive/10" },
 };
@@ -43,12 +44,12 @@ export function Notice({
       role={role}
       className={cn(
         "rounded-lg border p-3 text-xs leading-relaxed text-foreground selection:bg-selection selection:text-foreground",
-        TONES[tone].box,
+        NOTICE_TONES[tone].box,
         className
       )}
     >
       <div className="flex items-start gap-1.5">
-        <Icon aria-hidden="true" className={cn("mt-0.5 h-3.5 w-3.5 shrink-0", TONES[tone].icon)} />
+        <Icon aria-hidden="true" className={cn("mt-0.5 h-3.5 w-3.5 shrink-0", NOTICE_TONES[tone].icon)} />
         <div className="min-w-0 break-words">
           {title && <div className="font-medium">{title}</div>}
           <p className={title ? "mt-0.5" : undefined}>{children}</p>
@@ -70,7 +71,7 @@ export function NoticeAction({
       type="button"
       className={cn(
         "mt-2 inline-flex items-center gap-1 rounded-md border px-2 py-1 font-medium text-foreground disabled:cursor-not-allowed disabled:opacity-50",
-        TONES[tone].action,
+        NOTICE_TONES[tone].action,
         className
       )}
       {...props}

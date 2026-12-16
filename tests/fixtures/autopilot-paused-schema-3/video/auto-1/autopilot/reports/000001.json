@@ -1,0 +1,111 @@
+{
+  "pass": 1,
+  "startedAt": "2026-12-04T08:06:06.907Z",
+  "endedAt": "2026-12-04T08:06:08.935Z",
+  "trigger": "start",
+  "steps": [
+    {
+      "kind": "outline",
+      "unit": "auto-1",
+      "outcome": "ran",
+      "why": "no outline yet",
+      "elapsedMs": 975,
+      "costUsd": 0.04,
+      "model": "opus"
+    },
+    {
+      "kind": "background",
+      "unit": "auto-1",
+      "outcome": "ran",
+      "why": "no background yet",
+      "elapsedMs": 459,
+      "costUsd": null,
+      "model": null
+    },
+    {
+      "kind": "realize",
+      "unit": "scene-1",
+      "outcome": "ran",
+      "why": "not realized yet",
+      "elapsedMs": 134,
+      "costUsd": null,
+      "model": null
+    },
+    {
+      "kind": "realize",
+      "unit": "scene-2",
+      "outcome": "ran",
+      "why": "not realized yet",
+      "elapsedMs": 133,
+      "costUsd": null,
+      "model": null
+    },
+    {
+      "kind": "realize",
+      "unit": "scene-3",
+      "outcome": "ran",
+      "why": "not realized yet",
+      "elapsedMs": 134,
+      "costUsd": null,
+      "model": null
+    },
+    {
+      "kind": "layout",
+      "unit": "auto-1",
+      "outcome": "reused",
+      "why": "scenes already follow one another",
+      "elapsedMs": 0,
+      "costUsd": null,
+      "model": null
+    },
+    {
+      "kind": "check-scene",
+      "unit": "scene-1",
+      "outcome": "ran",
+      "why": "scene or check changed",
+      "elapsedMs": 4,
+      "costUsd": null,
+      "model": null
+    },
+    {
+      "kind": "check-scene",
+      "unit": "scene-2",
+      "outcome": "ran",
+      "why": "scene or check changed",
+      "elapsedMs": 2,
+      "costUsd": null,
+      "model": null
+    },
+    {
+      "kind": "check-scene",
+      "unit": "scene-3",
+      "outcome": "ran",
+      "why": "scene or check changed",
+      "elapsedMs": 2,
+      "costUsd": null,
+      "model": null
+    },
+    {
+      "kind": "render",
+      "unit": "auto-1",
+      "outcome": "ran",
+      "why": "the plan changed or no video yet",
+      "elapsedMs": 61,
+      "costUsd": null,
+      "model": null
+    },
+    {
+      "kind": "check-render",
+      "unit": "auto-1",
+      "outcome": "ran",
+      "why": "a new video",
+      "elapsedMs": 2,
+      "costUsd": null,
+      "model": null
+    }
+  ],
+  "findings": [],
+  "state": "idle",
+  "committedChangeSets": 8,
+  "costUsd": 0.04
+}

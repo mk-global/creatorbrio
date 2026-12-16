@@ -1,0 +1,49 @@
+{
+  "version": 2,
+  "mediaId": "d6c7f7110ca3021241df1231e97199149dcb063e8e4092f001a27e4268ef36b1",
+  "kind": "image",
+  "originalName": "brand-background-3db1978e67c80672.png",
+  "extension": ".png",
+  "sizeBytes": 22981,
+  "importedAt": "2026-12-04T08:06:08.385Z",
+  "facts": {
+    "kind": "image",
+    "container": "png_pipe",
+    "video": {
+      "codec": "png",
+      "width": 1920,
+      "height": 1080,
+      "rotation": 0,
+      "frameRate": {
+        "num": 25,
+        "den": 1
+      },
+      "variableFrameRate": false,
+      "pixelFormat": "rgba",
+      "bitDepth": null,
+      "color": {
+        "primaries": null,
+        "transfer": null,
+        "matrix": "gbr",
+        "range": "pc"
+      },
+      "dynamicRange": "sdr"
+    }
+  },
+  "provenance": {
+    "origin": {
+      "kind": "generated",
+      "generator": "creatorbrio.brand-background",
+      "generatorVersion": "1",
+      "model": null,
+      "inputSha256": "3db1978e67c80672072494b77cdf9463fb695574b415c355aa7c723a3aeafff7"
+    },
+    "rights": {
+      "status": "usable",
+      "basis": "brand-material",
+      "licence": null,
+      "attribution": null,
+      "decidedBy": "generator-declaration"
+    }
+  }
+}

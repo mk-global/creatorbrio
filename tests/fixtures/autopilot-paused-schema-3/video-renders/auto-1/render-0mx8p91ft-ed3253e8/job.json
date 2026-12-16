@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "renderId": "render-0mx8p91ft-ed3253e8",
+  "productionId": "auto-1",
+  "revision": 7,
+  "profileId": "youtube",
+  "snapshotSha256": "a09ca3b1cc6804780e01a26826e3407393202b8c3f6e9723eecf49b26061d01c",
+  "state": "succeeded",
+  "attempts": 1,
+  "requestedAt": "2026-12-04T08:06:08.777Z",
+  "updatedAt": "2026-12-04T08:06:08.818Z",
+  "history": [
+    {
+      "at": "2026-12-04T08:06:08.777Z",
+      "event": "queued"
+    },
+    {
+      "at": "2026-12-04T08:06:08.788Z",
+      "event": "started",
+      "attempt": 1
+    },
+    {
+      "at": "2026-12-04T08:06:08.818Z",
+      "event": "succeeded",
+      "attempt": 1
+    }
+  ],
+  "verification": {
+    "ok": true,
+    "failedChecks": []
+  },
+  "outputs": [
+    {
+      "name": "video.mp4",
+      "bytes": 20
+    },
+    {
+      "name": "manifest.json",
+      "bytes": 1435
+    },
+    {
+      "name": "captions.srt",
+      "bytes": 39
+    },
+    {
+      "name": "captions.vtt",
+      "bytes": 45
+    }
+  ]
+}

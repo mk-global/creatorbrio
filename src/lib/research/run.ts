@@ -410,7 +410,7 @@ export function selectPages(
 }
 
 /** Settles with `work`, or throws "cancelled" as soon as the run is stopped; reading has its own stage limit. */
-function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+export function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) return Promise.reject(new Failure("cancelled"));
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => reject(new Failure("cancelled"));

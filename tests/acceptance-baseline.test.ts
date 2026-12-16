@@ -10,7 +10,7 @@ import { format, isDeepStrictEqual } from "node:util";
 
 import { serverCosts, type ChatResult } from "../eval/acceptance/app";
 import { archived, archiveDir, archiveRun } from "../eval/acceptance/archive";
-import { designAgentOnlyCliPath, notJudgedReason, runArmProcess } from "../eval/acceptance/baseline";
+import { designAgentOnlyCliPath, notJudgedReason, refuseWhileProviderCredentialsConfigured, runArmProcess, runDesignAgentOnly } from "../eval/acceptance/baseline";
 import {
   checkCliPin,
   cliFileFacts,
@@ -226,6 +226,38 @@ describe("acceptance baseline: token usage from the server log", () => {
     expect(modelsFromResult({ modelUsage: { "model-b": {}, "model-a": {} } })).toEqual(["model-a", "model-b"]);
     expect(modelsFromResult({})).toEqual([]);
   });
+});
+
+describe("acceptance baseline: the Design-Agent-only arm and provider keys (#347)", () => {
+  it("is refused, starting nothing, while a provider key is configured in the environment it would run in, as the chat route refuses the legacy agent", async () => {
+    const key = "sk_synthetic_arm_0123456789abcdef";
+    const settings = { ok: true as const, budgetUsd: 1, timeoutMs: 60_000, inactivityMs: null };
+    const refused = await runDesignAgentOnly({ origin: "http://127.0.0.1:1", carouselId: "c", message: "m", cliPath: "/nonexistent/claude", env: { PATH: "/usr/bin", ELEVENLABS_API_KEY: key } as unknown as NodeJS.ProcessEnv, settings }).catch((error: Error) => error);
+    expect(refused).toBeInstanceOf(Error);
+    expect((refused as Error).message).toMatch(/default design agent cannot run because ELEVENLABS_API_KEY is set .*CREATORBRIO_DESIGN_AGENT_PROFILE=contained/);
+    expect((refused as Error).message).not.toContain(key);
+  });
+
+  it.each([".env", ".env.local", ".env.development", ".env.development.local", ".env.production", ".env.production.local", ".env.test", ".env.test.local"])(
+    "is refused for a key in %s, whatever mode the harness's servers run in, naming the file and never the key",
+    async (file) => {
+      const key = "sk_synthetic_arm_file_0123456789abcdef";
+      const noKey = { PATH: "/usr/bin" } as unknown as NodeJS.ProcessEnv;
+      expect(() => refuseWhileProviderCredentialsConfigured(workdir, noKey)).not.toThrow();
+      await writeFile(path.join(workdir, file), `ELEVENLABS_API_KEY=${key}\n`);
+      for (const mode of ["development", "production", "test"]) {
+        let message = "";
+        try {
+          refuseWhileProviderCredentialsConfigured(workdir, { ...noKey, NODE_ENV: mode } as unknown as NodeJS.ProcessEnv);
+        } catch (error) {
+          message = (error as Error).message;
+        }
+        expect(message, `${file} under ${mode}`).toContain(`ELEVENLABS_API_KEY is set (in ${file})`);
+        expect(message).not.toContain(key);
+      }
+      await rm(path.join(workdir, file));
+    }
+  );
 });
 
 describe("acceptance baseline: statistics", () => {

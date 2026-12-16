@@ -274,4 +274,25 @@ describe("checks", () => {
     // Planned for ten seconds: the duration is wrong, and the frame at nine seconds is not there; each said once.
     expect(await evidence(good, { durationFrames: 300, sceneFrames: [{ sceneId: "scene-1", frame: 30 }, { sceneId: "scene-2", frame: 270 }] })).toEqual(["wrong_duration", "frame_unavailable"]);
   });
+
+  it.skipIf(FFMPEG_MISSING)("hears narration where a take plays, expecting it quieter by the take's gain, and says when the sound cannot be read (#366)", { timeout: 60_000 }, async () => {
+    /** A two-second 320x180 video at 30 fps, with a sound from an FFmpeg test source or none. */
+    const video = (name: string, sound: string | null) => {
+      const file = path.join(workdir, `${name}.mp4`);
+      const audio = sound ? ["-f", "lavfi", "-i", sound, "-c:a", "aac", "-shortest"] : [];
+      execFileSync(toolPath("ffmpeg")!, ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=c=0x224466:s=320x180:d=2:r=30", ...audio, "-c:v", "mpeg4", "-q:v", "2", "-pix_fmt", "yuv420p", "-y", file]);
+      return file;
+    };
+    const heard = (videoPath: string, gainDb = 0) =>
+      checkRender({ state: "succeeded", verificationOk: true, videoPath, canvas: { width: 320, height: 180, fps: 30 }, durationFrames: 60, sceneFrames: [], narration: [{ sceneId: "scene-1", startFrame: 15, durationFrames: 30, gainDb }] }).then((fs) => fs.map((f) => f.code));
+    expect(await heard(video("tone", "sine=f=440:d=2"))).toEqual([]);
+    // A take whose loudest sample is about -60 dBFS: silent at its full gain, heard when the person turned it down by 20 dB.
+    const quiet = video("quiet", "sine=f=440:d=2,volume=-42dB");
+    expect(await heard(quiet)).toEqual(["narration_silent"]);
+    expect(await heard(quiet, -20)).toEqual([]);
+    // Silence (about -91 dBFS) is silence at any gain the check expects to hear.
+    expect(await heard(video("silence", "anullsrc=r=48000:cl=mono:d=2"), -30)).toEqual(["narration_silent"]);
+    // No sound stream at all makes FFmpeg fail: said as unmeasured, never read as heard or as silence.
+    expect(await heard(video("no-sound", null))).toEqual(["narration_unmeasured"]);
+  });
 });

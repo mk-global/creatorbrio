@@ -16,6 +16,7 @@ import type {
   AssetSlot,
   AudioPlan,
   Claim,
+  ClaimVerification,
   Clip,
   Keyframe,
   LayerPlan,
@@ -29,6 +30,7 @@ import type {
   Scene,
   SceneStatus,
   ScriptLine,
+  ScriptChapter,
   ScriptSection,
   StoryStructure,
   Track,
@@ -94,6 +96,9 @@ export interface AdvanceRequest {
 /** A new scene: provenance, status, approvals, comments and realisation are set by the engine. */
 export type NewScene = Omit<Scene, "provenance" | "status" | "approvals" | "comments" | "realization">;
 
+/** A claim as an operation states it: its verification is the engine's to keep or clear, and only `setClaimVerification` records one (#342). */
+export type NewClaim = Omit<Claim, "verification">;
+
 /** A new clip: provenance is set by the engine. */
 export type NewClip = Clip extends infer C ? (C extends Clip ? Omit<C, "provenance"> : never) : never;
 
@@ -108,7 +113,9 @@ export type ProductionOp =
   | { op: "setVoice"; voice: VoiceSettings | null }
   // research
   | { op: "addSource"; source: ResearchSource }
-  | { op: "upsertClaim"; claim: Claim }
+  | { op: "upsertClaim"; claim: NewClaim }
+  /** Service-only (#342): records, or clears, the verifier's assessment of one claim's current content. */
+  | { op: "setClaimVerification"; claimId: string; verification: ClaimVerification | null }
   // script
   | { op: "initScript"; origin: "written" | "generated" | "transcribed" }
   | { op: "setHookOptions"; options: HookOption[] }
@@ -125,6 +132,8 @@ export type ProductionOp =
     }
   | { op: "removeScriptLine"; lineId: string }
   | { op: "setScriptStatus"; status: "draft" | "approved" }
+  /** Replaces the script's chapters (#342); an empty list removes them. */
+  | { op: "setScriptChapters"; chapters: ScriptChapter[] }
   // storyboard
   | { op: "initStoryboard"; storyboardId: string }
   | { op: "addScene"; scene: NewScene; afterSceneId: string | null }
@@ -148,6 +157,11 @@ export type ProductionOp =
   | { op: "setClipTransition"; clipId: string; transition: TransitionRef | null }
   | { op: "setGraphicParams"; clipId: string; params: JsonValue }
   | { op: "setClipScene"; clipId: string; sceneId: string | null }
+  /**
+   * Person-only (#357): makes a captions clip the person's with the words it holds, which writes no words. A caption
+   * automatic production made shows the script's lines; once it is the person's it shows its own words.
+   */
+  | { op: "keepCaptionWords"; clipId: string }
   | { op: "addMarker"; marker: Omit<Marker, "by"> }
   | { op: "removeMarker"; markerId: string }
   // review
@@ -157,7 +171,12 @@ export type ProductionOp =
 export type OpName = ProductionOp["op"];
 
 export interface ChangeSet {
-  /** Caller-chosen id, recorded as the provenance of everything this change set creates or edits. */
+  /**
+   * Caller-chosen id, recorded as the provenance of everything this change set creates or edits,
+   * except that a `system` move never takes a clip from the person or agent who made it, and a
+   * captions clip automatic production made keeps its `system` stamp through a change that writes
+   * no words (`keepAutomaticCaptions`).
+   */
   id: string;
   /** The revision the change was made against; any other current revision is a conflict. */
   baseRevision: number;

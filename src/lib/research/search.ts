@@ -27,6 +27,8 @@ export const SEARCH_RESULT_COUNT = 10;
 /** Brave's query limit is 400 characters and 50 words. */
 const MAX_QUERY_CHARS = 400;
 const MAX_QUERY_WORDS = 50;
+/** The longest page address research keeps, measured on the normalized address it reads and stores. */
+export const MAX_PAGE_URL_CHARS = 2048;
 /** A result page is small; anything past this is not one. */
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 
@@ -39,11 +41,14 @@ const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
  * spending cap must assume it did. A search that could not be started spent
  * nothing. A search stopped at the run's spending cap fails as
  * `budget_exceeded`, which ends the run rather than falling through to the
- * next method.
+ * next method. `stopped` is set on a failed Claude web search that was cut
+ * short, by the person (`cancelled`) or by its time limit (`timed_out`): a
+ * cost the CLI printed while it was being stopped is not a settled account,
+ * so a caller that meters spend charges such a search its whole allowance.
  */
 export type SearchOutcome =
   | { ok: true; urls: string[]; costUsd?: number | null; costUnknown?: boolean }
-  | { ok: false; code: SearchFailureCode | "budget_exceeded"; costUsd?: number | null; costUnknown?: boolean };
+  | { ok: false; code: SearchFailureCode | "budget_exceeded"; costUsd?: number | null; costUnknown?: boolean; stopped?: "cancelled" | "timed_out" };
 
 export interface SearchOptions {
   /** What this search may spend, in US dollars, or null for no cap. Only a Claude web search spends. */
@@ -66,6 +71,17 @@ export function braveKeyConfigured(env: Readonly<Record<string, string | undefin
 export function searchQuery(topic: string): string {
   const words = topic.replace(/\s+/g, " ").trim().split(" ").slice(0, MAX_QUERY_WORDS).join(" ");
   return Array.from(words).slice(0, MAX_QUERY_CHARS).join("").trim();
+}
+
+/**
+ * The environment for a Claude CLI child that researches: the server's own,
+ * without the Brave Search key. No model call needs the key and none may read
+ * it; it is sent only in Brave's request header.
+ */
+export function withoutSearchKey(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const copy = { ...env };
+  delete copy[SEARCH_KEY_ENV];
+  return copy;
 }
 
 /** The Brave Search adapter for one key. */
@@ -136,13 +152,14 @@ export function resultUrls(body: unknown): string[] {
 
 /**
  * The distinct, well-formed http(s) addresses among `candidates`, in order,
- * at most `SEARCH_RESULT_COUNT`; anything else is dropped. Both search
- * methods' addresses pass through it before research reads a page.
+ * at most `SEARCH_RESULT_COUNT`, each within `MAX_PAGE_URL_CHARS` once
+ * normalized; anything else is dropped. Both search methods' addresses pass
+ * through it before research reads a page.
  */
 export function pageUrls(candidates: readonly unknown[]): string[] {
   const urls: string[] = [];
   for (const raw of candidates) {
-    if (typeof raw !== "string" || raw.length > 2048) continue;
+    if (typeof raw !== "string" || raw.length > MAX_PAGE_URL_CHARS) continue;
     let parsed: URL;
     try {
       parsed = new URL(raw);
@@ -150,6 +167,8 @@ export function pageUrls(candidates: readonly unknown[]): string[] {
       continue;
     }
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") continue;
+    // The address is read and stored normalized, which can be far longer than what was given (non-ASCII characters grow six-fold).
+    if (parsed.href.length > MAX_PAGE_URL_CHARS) continue;
     if (!urls.includes(parsed.href)) urls.push(parsed.href);
     if (urls.length === SEARCH_RESULT_COUNT) break;
   }

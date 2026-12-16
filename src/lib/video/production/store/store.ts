@@ -126,6 +126,14 @@ export interface LoadedProduction {
 
 export type LoadResult = { status: "ok"; state: LoadedProduction } | StoreFailure;
 
+/** One journal record as `journal()` reads it: its event, the run open after it (whose change set a `change` was), and its document. */
+export interface JournalEntry {
+  generation: number;
+  event: { kind: EventKind; id: string };
+  runId: string | null;
+  document: Production;
+}
+
 export type ProductionSummary =
   | { productionId: string; status: "ok"; name: string; revision: number; generation: number; updatedAt: string; runId: string | null }
   | { productionId: string; status: "corrupt" | "unsupported_version" | "incomplete"; message: string };
@@ -167,6 +175,14 @@ export interface GcOptions {
 }
 
 const DEFAULT_GC: GcOptions = { interval: 16, journalRetain: 64, graceMs: 10 * 60_000 };
+
+/**
+ * How much of the journal `journal()` reads by default: every record the
+ * default collection leaves (the newest 64 after collecting, and the 16
+ * written before it next runs, 80 in all), and no longer than two seconds,
+ * documents included. Only the newest 64 are always there.
+ */
+export const JOURNAL_READ_BOUND = { records: DEFAULT_GC.journalRetain + DEFAULT_GC.interval, ms: 2_000 } as const;
 
 type RestoreArgs = { changeSetId: string; at: string };
 
@@ -324,6 +340,39 @@ export class ProductionStore {
           if (again[0] === all[0]) throw error;
         }
       }
+    });
+  }
+
+  /**
+   * The journal from `through` (the current generation by default) back, newest
+   * first, with each record's event, the run open after it and its document;
+   * read-only, for questions of who made what (#372). It takes no lock and
+   * changes nothing. It reads only consecutive generations and stops at the
+   * first record or document it cannot read (pruned while it reads, damaged,
+   * or from a newer CreatorBrio), at a gap, after `maxRecords` records or
+   * after `maxMs`, so it answers with fewer entries rather than fail: a caller
+   * that finds no answer in them must not guess one. Only the first record
+   * failing to read is a failure.
+   */
+  async journal(productionId: string, options: { through?: number; maxRecords?: number; maxMs?: number } = {}): Promise<{ status: "ok"; entries: JournalEntry[] } | StoreFailure> {
+    return this.guard(productionId, async () => {
+      const maxRecords = options.maxRecords ?? JOURNAL_READ_BOUND.records;
+      const deadline = Date.now() + (options.maxMs ?? JOURNAL_READ_BOUND.ms);
+      const all = await this.generations(productionId);
+      if (all.length === 0) throw new Abort({ status: "not_found", productionId, message: "no production with this id" });
+      const entries: JournalEntry[] = [];
+      for (const generation of all.filter((g) => options.through === undefined || g <= options.through).reverse()) {
+        const last = entries.at(-1);
+        if (entries.length >= maxRecords || (last && (last.generation !== generation + 1 || Date.now() >= deadline))) break;
+        try {
+          const record = await this.readRecord(productionId, generation);
+          entries.push({ generation, event: { ...record.event }, runId: record.run?.runId ?? null, document: await this.document(productionId, record.current, generation) });
+        } catch (error) {
+          if (!last) throw error;
+          break;
+        }
+      }
+      return { status: "ok" as const, entries };
     });
   }
 

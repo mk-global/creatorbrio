@@ -6,20 +6,28 @@
  *   lease/<n>.json           the controller's exclusive lease, numbered; the highest is current
  *   steps/<fingerprint>.json StepRecord; final once succeeded
  *   attempts/<id>.json       AttemptRecord; reserved before a model call
+ *   takes/<fingerprint>.json KeptTake; a narration take paid for, before it is registered (#348)
  *   reports/<pass>.json      ReconcileReport
+ *   captions/<clipId>.json   the caption words realized for a clip (#372, `realized-captions.ts`)
  *
  * Like the production store and the media registry, it writes its own files
  * (atomically, by write-and-rename) instead of going through `src/lib/data.ts`,
  * because it lives inside a production's folder. Nothing here is served over
- * HTTP; only the controller reads and writes it.
+ * HTTP; only the controller reads and writes it, except that the production
+ * view reads the caption words realized for a clip to say who wrote them.
  */
 import { randomUUID } from "node:crypto";
-import { link, mkdir, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { link, mkdir, open, readdir, readFile, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Mutex } from "async-mutex";
 
 import { currentProcess, ownerAlive, type ProcessOwner } from "@/lib/video/process-owner";
 import { ID_PATTERN } from "@/lib/video/production/primitives";
+import { nodeFs } from "@/lib/video/production/store/fs";
+import type { NarrationProvenance } from "@/lib/video/narration/types";
+import { isTranscript } from "@/lib/video/narration/transcripts";
+import type { Transcript } from "@/types/production";
+import { parseRealizedCaptions, REALIZED_CAPTIONS_RETAINED, realizedCaptionsFile, type RealizedCaptions } from "./realized-captions";
 import type { AttemptRecord, Budget, ReconcileReport, RunRecord, StepRecord } from "./types";
 import { RUN_RECORD_VERSION } from "./types";
 
@@ -37,11 +45,25 @@ async function readJson<T>(file: string): Promise<T | null> {
   }
 }
 
+/**
+ * Replaces `file` with `value` durably: the new content is synced before it
+ * replaces the old, and the folder after, as the production store writes, so
+ * a record acted on (a request marked before it is sent) survives a power
+ * loss (#366).
+ */
 async function writeJsonAtomic(file: string, value: unknown): Promise<void> {
-  await mkdir(path.dirname(file), { recursive: true });
+  const dir = path.dirname(file);
+  await mkdir(dir, { recursive: true });
   const tmp = `${file}.${randomUUID()}.tmp`;
-  await writeFile(tmp, JSON.stringify(value, null, 2) + "\n", { mode: 0o600 });
+  const handle = await open(tmp, "wx", 0o600);
+  try {
+    await handle.writeFile(JSON.stringify(value, null, 2) + "\n", "utf-8");
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
   await rename(tmp, file);
+  await nodeFs.syncDir(dir);
 }
 
 interface LeaseOwner extends ProcessOwner {
@@ -99,8 +121,42 @@ async function readLease(file: string): Promise<LeaseRecord | "gone" | null> {
 const isOwner = (r: LeaseRecord | null): r is LeaseOwner => r !== null && !("released" in r);
 const sameOwner = (a: LeaseOwner, b: LeaseOwner) => a.instance === b.instance && a.pid === b.pid && a.host === b.host && a.startedAt === b.startedAt;
 
-export function newBudget(capUsd: number): Budget {
-  return { capUsd, spentUsd: 0, uncertainUsd: 0, narrationCharacters: 0, otherPaidUsd: 0 };
+export function newBudget(capUsd: number, narrationCapCharacters = 0): Budget {
+  return { capUsd, spentUsd: 0, uncertainUsd: 0, narrationCharacters: 0, ...(narrationCapCharacters > 0 ? { narrationCapCharacters } : {}), otherPaidUsd: 0 };
+}
+
+/** Narration characters still allowed (#348): the cap less those charged and those possibly charged (#366); none when no cap was set, or when an amount is not a whole number of at least zero. */
+export function remainingNarrationCharacters(budget: Budget): number {
+  const amounts = [budget.narrationCapCharacters ?? 0, budget.narrationCharacters, budget.narrationUncertainCharacters ?? 0];
+  if (!amounts.every((n) => Number.isSafeInteger(n) && n >= 0)) return 0;
+  const [cap, charged, uncertain] = amounts;
+  return Math.max(0, cap - charged - uncertain);
+}
+
+/**
+ * A narration take kept the moment it is paid for (#348), before it is
+ * settled or registered: its media id (the SHA-256 of its audio, written
+ * first in the registry's generated folder), its word timings and what the
+ * engine reported, in this one record, written after the audio. A pass that
+ * stops before the take's step record settles and registers it from these
+ * and never buys it again.
+ */
+export interface KeptTake {
+  mediaId: string;
+  provenance: NarrationProvenance;
+  transcript: Transcript;
+}
+
+function isKeptTake(value: unknown): value is KeptTake {
+  if (typeof value !== "object" || value === null) return false;
+  const t = value as Record<string, unknown>;
+  if (typeof t.mediaId !== "string" || !FINGERPRINT.test(t.mediaId) || !isTranscript(t.transcript, t.mediaId)) return false;
+  const p = t.provenance as Record<string, unknown> | null;
+  if (typeof p !== "object" || p === null) return false;
+  if (typeof p.engine !== "string" || typeof p.model !== "string" || typeof p.voiceId !== "string") return false;
+  if (!(p.plan === null || typeof p.plan === "string") || !(p.requestId === null || typeof p.requestId === "string")) return false;
+  if (!Number.isSafeInteger(p.characters) || (p.characters as number) < 0) return false;
+  return Array.isArray(p.notApplied) && p.notApplied.every((n) => typeof n === "string");
 }
 
 /** What is left of the cap after completed and uncertain spend; nothing when any amount is negative or not a finite number. */
@@ -148,13 +204,13 @@ export class Ledger {
     });
   }
 
-  newRun(capUsd: number, at: string): RunRecord {
+  newRun(capUsd: number, at: string, narrationCapCharacters = 0): RunRecord {
     return {
       version: RUN_RECORD_VERSION,
       productionId: this.productionId,
       state: "running",
       reason: null,
-      budget: newBudget(capUsd),
+      budget: newBudget(capUsd, narrationCapCharacters),
       continuedAtGeneration: 0,
       passes: 0,
       openRunId: null,
@@ -278,6 +334,25 @@ export class Ledger {
     return records;
   }
 
+  // -- realized captions --------------------------------------------------------
+
+  /**
+   * Keeps the cue texts automatic production realized for a captions clip
+   * (#372), unless they are kept already: the newest `REALIZED_CAPTIONS_RETAINED`
+   * realizations of the clip, newest last.
+   */
+  async keepRealizedCaptions(clipId: string, texts: readonly string[]): Promise<void> {
+    const file = realizedCaptionsFile(this.dir, clipId);
+    if (!file || texts.length === 0) return;
+    await lockFor(`${this.dir}#captions`).runExclusive(async () => {
+      const kept = parseRealizedCaptions(await readFile(file, "utf-8").catch(() => ""), clipId);
+      const key = JSON.stringify(texts);
+      if (kept.some((r) => JSON.stringify(r) === key)) return;
+      const record: RealizedCaptions = { version: 1, clipId, realized: [...kept, [...texts]].slice(-REALIZED_CAPTIONS_RETAINED) };
+      await writeJsonAtomic(file, record);
+    });
+  }
+
   // -- attempts ----------------------------------------------------------------
 
   newAttemptId(): string {
@@ -302,6 +377,20 @@ export class Ledger {
   }
 
   // -- reports -----------------------------------------------------------------
+
+  // -- kept narration takes (#348) ------------------------------------------------
+
+  /** The take bought for a narrate fingerprint, kept before it was registered, or null. */
+  async readTake(fingerprint: string): Promise<KeptTake | null> {
+    if (!FINGERPRINT.test(fingerprint)) return null;
+    const value = await readJson<unknown>(path.join(this.dir, "takes", `${fingerprint}.json`)).catch(() => null);
+    return isKeptTake(value) ? value : null;
+  }
+
+  async writeTake(fingerprint: string, take: KeptTake): Promise<void> {
+    if (!FINGERPRINT.test(fingerprint) || !isKeptTake(take)) throw new Error("not a kept narration take");
+    await writeJsonAtomic(path.join(this.dir, "takes", `${fingerprint}.json`), take);
+  }
 
   async writeReport(report: ReconcileReport): Promise<void> {
     await writeJsonAtomic(path.join(this.dir, "reports", `${String(report.pass).padStart(6, "0")}.json`), report);

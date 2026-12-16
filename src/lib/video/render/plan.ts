@@ -140,7 +140,20 @@ export interface CompileIssue {
   clipId?: string;
 }
 
-export type CompileResult = { ok: true; plan: RenderPlan } | { ok: false; issues: CompileIssue[] };
+/**
+ * Something the plan leaves out that a person would otherwise wonder about,
+ * which does not stop the export (#348): a narration take that is not heard,
+ * with why, naming its clip.
+ */
+export interface CompileNotice {
+  code: "narration_not_heard";
+  path: string;
+  message: string;
+  clipId: string;
+}
+
+/** A compiled plan, with its notices when it has any; or why it cannot be compiled. */
+export type CompileResult = { ok: true; plan: RenderPlan; notices?: CompileNotice[] } | { ok: false; issues: CompileIssue[] };
 
 /** Canvas-pixel box of a layer's element in the preview, from its cover placement. */
 export interface LayerBox {

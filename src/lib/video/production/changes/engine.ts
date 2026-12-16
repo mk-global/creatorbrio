@@ -23,6 +23,7 @@ import { admitProduction } from "../admit";
 import type { InvariantContext } from "../invariants";
 import type { AdmissionIssue } from "../primitives";
 import { applyOp, OpFailure, type ApplyState } from "./apply";
+import { detachedCaptionIssues, keepAutomaticCaptions } from "./caption-ownership";
 import { canonicalJson, markDivergence, realizationDigest } from "./realization";
 import { checkProtectedScenes, checkScope } from "./scope";
 import { namedScenes, scopeTargets, targetKey, type ScopeTarget } from "./targets";
@@ -67,6 +68,7 @@ export const SYSTEM_OPS: ReadonlySet<ProductionOp["op"]> = new Set<ProductionOp[
   "setVoice",
   "addSource",
   "upsertClaim",
+  "setClaimVerification",
   "initScript",
   "setHookOptions",
   "selectHook",
@@ -75,6 +77,7 @@ export const SYSTEM_OPS: ReadonlySet<ProductionOp["op"]> = new Set<ProductionOp[
   "editScriptLine",
   "removeScriptLine",
   "setScriptStatus",
+  "setScriptChapters",
   "initStoryboard",
   "addScene",
   "editScene",
@@ -103,7 +106,13 @@ export const SYSTEM_OPS: ReadonlySet<ProductionOp["op"]> = new Set<ProductionOp[
 const ADVANCING = new Set<ProductionOp["op"]>(["setStage", "setSceneStatus"]);
 
 /** Service-only operations: the controller decides them; a model proposal is never translated into them. */
-const SERVICE_ONLY = new Set<ProductionOp["op"]>(["setStage", "setSceneStatus", "setSceneRealization"]);
+const SERVICE_ONLY = new Set<ProductionOp["op"]>(["setStage", "setSceneStatus", "setSceneRealization", "setClaimVerification"]);
+
+/**
+ * Operations only automatic production may send: a claim's verdict is the verifier's, recorded by the controller (#342).
+ * A whole document made through the person's create route is held to the same rule by `automaticRecordIssues`.
+ */
+const SYSTEM_ONLY = new Set<ProductionOp["op"]>(["setClaimVerification"]);
 
 /**
  * Deterministic materialization that may travel with a scene's realization
@@ -136,7 +145,7 @@ function serviceMixIssues(ops: ProductionOp[]): ChangeIssue[] {
   ops.forEach((op, i) => {
     const allowed = stage ? op.op === "setStage" : SERVICE_ONLY.has(op.op) || MATERIALIZATION.has(op.op);
     if (!allowed) {
-      const why = stage ? "a stage advance is committed on its own" : "a realization or automatic advance never travels with plan content";
+      const why = stage ? "a stage advance is committed on its own" : "automatic production's records never travel with plan content";
       issues.push({ opIndex: i, path: `ops[${i}]`, code: "forbidden", message: why });
     }
   });
@@ -224,6 +233,9 @@ function actorIssues(ops: ProductionOp[], by: Actor): ChangeIssue[] {
     if (by === "agent" && NOT_FOR_AGENTS.has(op.op)) {
       issues.push({ opIndex: i, path, code: "forbidden", message: `${op.op} is reserved for the person editing or the system` });
     }
+    if (by !== "system" && SYSTEM_ONLY.has(op.op)) {
+      issues.push({ opIndex: i, path, code: "forbidden", message: `${op.op} is recorded only by automatic production` });
+    }
     if (by === "system" && !SYSTEM_OPS.has(op.op)) {
       issues.push({ opIndex: i, path, code: "forbidden", message: `automatic production may not ${op.op}` });
     }
@@ -239,6 +251,15 @@ function actorIssues(ops: ProductionOp[], by: Actor): ChangeIssue[] {
     }
     if (by !== "user" && op.op === "setScriptStatus" && op.status === "approved") {
       issues.push({ opIndex: i, path: `${path}.status`, code: "forbidden", message: "only a person can approve the script" });
+    }
+    // Saying that a caption's words are one's own is a person's statement about what they typed (#357), never an agent's or automatic production's.
+    if (by !== "user" && op.op === "keepCaptionWords") {
+      issues.push({ opIndex: i, path, code: "forbidden", message: "only a person can keep a caption's words as their own" });
+    }
+    // A claim marked as the person's own assertion (with no passage cited) is narrated as theirs and never verified (#345), so only a
+    // person can make one: an agent or automatic production cannot launder a claim of its own into one.
+    if (by !== "user" && op.op === "upsertClaim" && op.claim?.status === "user-asserted") {
+      issues.push({ opIndex: i, path: `${path}.claim.status`, code: "forbidden", message: "only a person can mark a claim as their own assertion" });
     }
   });
   if (by === "system") issues.push(...serviceMixIssues(ops));
@@ -307,7 +328,12 @@ export function applyChangeSet(production: Production, input: unknown, options: 
     }
   }
 
-  // The engine owns a realization's fingerprint: the scene's clips once every operation has applied.
+  // A captions clip that still holds the script's words stays in its scene, and one that writes no words stays automatic production's (#345).
+  const detached = detachedCaptionIssues(production, state.draft, cs.ops, cs.by);
+  if (detached.length > 0) return { status: "rejected", stage: "operations", issues: detached };
+  keepAutomaticCaptions(production, state.draft, cs.ops, cs.by);
+
+  // The engine owns a realization's fingerprint: the scene's clips once every operation has applied and every caption has its author (#357).
   for (const sceneId of state.realized ?? []) {
     const scene = state.draft.storyboard?.scenes.find((s) => s.id === sceneId);
     if (scene?.realization) scene.realization.fingerprint = realizationDigest(state.draft, sceneId);

@@ -107,3 +107,55 @@ describe("overlapping loads", () => {
     expect(session.getSnapshot().view?.revision).toBe(3);
   });
 });
+
+describe("showing something together with a load's answer (#368)", () => {
+  it("hands the caller the update that shows the answer, so the run's report and the production it committed appear at once", async () => {
+    const { api, answer } = slowApi();
+    const session = new ProductionSession(api, "p");
+    const seen: string[] = [];
+    session.subscribe(() => seen.push(`production ${session.getSnapshot().view?.revision}`));
+    const load = session.load((show) => {
+      seen.push("report");
+      show();
+    });
+    await answer(0, 4);
+    expect(await load).toBe(true);
+    expect(seen).toEqual(["report", "production 4"]);
+  });
+
+  it("shows it with a later load's answer when that answers first, as a command's own reload may (#368)", async () => {
+    const { api, answer } = slowApi();
+    const session = new ProductionSession(api, "p");
+    const seen: string[] = [];
+    session.subscribe(() => seen.push(`production ${session.getSnapshot().view?.revision}`));
+    const run = session.load((show) => {
+      seen.push("report");
+      show();
+    });
+    const command = session.load();
+    await answer(1, 8);
+    expect(await command).toBe(true);
+    expect(seen).toEqual(["report", "production 8"]);
+    // The run's own load answers last: it shows nothing, and the pairing was kept.
+    await answer(0, 7);
+    expect(await run).toBe(true);
+    expect(seen).toEqual(["report", "production 8"]);
+    expect(session.getSnapshot().view?.revision).toBe(8);
+  });
+
+  it("does not call it, and says so, when the read failed before any answer was shown", async () => {
+    const { api, reads, answer } = slowApi();
+    const session = new ProductionSession(api, "p");
+    let called = 0;
+    const failed = session.load(() => void (called += 1));
+    reads[0].production.reject(new Error("network"));
+    reads[0].preview.resolve(preview(9));
+    expect(await failed).toBe(false);
+    // A later load is not shown with it either: nothing waits for a load that failed.
+    const later = session.load();
+    await answer(1, 8);
+    expect(await later).toBe(true);
+    expect(called).toBe(0);
+    expect(session.getSnapshot().view?.revision).toBe(8);
+  });
+});

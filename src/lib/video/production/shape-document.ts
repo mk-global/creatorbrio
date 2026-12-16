@@ -12,6 +12,7 @@ import {
   AUDIENCE_KNOWLEDGE,
   CANVAS_SIZES,
   CLAIM_STATUSES,
+  CLAIM_VERDICTS,
   HOOK_TECHNIQUES,
   MEDIA_ROLES,
   PLATFORMS,
@@ -48,7 +49,7 @@ import { checkNarrationDirection, checkVoice } from "./shape-narration";
 
 const T = LIMITS.text;
 const C = LIMITS.count;
-const URL_PATTERN = /^https?:\/\/[^\s]+$/;
+export const URL_PATTERN = /^https?:\/\/[^\s]+$/;
 
 export const PRODUCTION_FIELDS = [
   "schemaVersion",
@@ -238,7 +239,7 @@ export function checkResearch(issues: Issues, value: unknown, path: string): voi
   });
   array(issues, o.claims, at(path, "claims"), C.claims)?.forEach((c, i) => {
     const p = at(at(path, "claims"), i);
-    const claim = shape(issues, c, p, ["id", "text", "sourceIds", "status", "sensitive"]);
+    const claim = shape(issues, c, p, ["id", "text", "sourceIds", "status", "sensitive"], ["evidence", "verification"]);
     if (!claim) return;
     id(issues, claim.id, at(p, "id"));
     text(issues, claim.text, at(p, "text"), T.line);
@@ -247,14 +248,37 @@ export function checkResearch(issues: Issues, value: unknown, path: string): voi
     );
     oneOf(issues, claim.status, at(p, "status"), CLAIM_STATUSES);
     bool(issues, claim.sensitive, at(p, "sensitive"));
+    if (has(claim, "evidence")) {
+      array(issues, claim.evidence, at(p, "evidence"), C.evidencePerClaim)?.forEach((e, j) => {
+        const ep = at(at(p, "evidence"), j);
+        const ev = shape(issues, e, ep, ["sourceId", "quote"]);
+        if (!ev) return;
+        id(issues, ev.sourceId, at(ep, "sourceId"));
+        if (text(issues, ev.quote, at(ep, "quote"), T.quote) && ev.quote.length < T.quoteMin) {
+          issues.add(at(ep, "quote"), "out_of_range", `expected a quote of at least ${T.quoteMin} characters`);
+        }
+      });
+    }
+    if (has(claim, "verification")) checkClaimVerification(issues, claim.verification, at(p, "verification"));
   });
   oneOf(issues, o.status, at(path, "status"), ["draft", "reviewed"]);
 }
 
+/** A claim's stored verification, as admission checks it; automatic production checks a stored verdict proposal with it before committing it again (#344). */
+export function checkClaimVerification(issues: Issues, value: unknown, path: string): void {
+  const v = shape(issues, value, path, ["verdict", "reason", "quoteCheck", "basis"]);
+  if (!v) return;
+  oneOf(issues, v.verdict, at(path, "verdict"), CLAIM_VERDICTS);
+  text(issues, v.reason, at(path, "reason"), T.reason);
+  oneOf(issues, v.quoteCheck, at(path, "quoteCheck"), ["found", "missing"]);
+  sha256(issues, v.basis, at(path, "basis"));
+}
+
 export function checkScript(issues: Issues, value: unknown, path: string): void {
-  const o = shape(issues, value, path, ["origin", "hookOptions", "selectedHookId", "sections", "status"]);
+  const o = shape(issues, value, path, ["origin", "hookOptions", "selectedHookId", "sections", "status"], ["chapters"]);
   if (!o) return;
   oneOf(issues, o.origin, at(path, "origin"), SCRIPT_ORIGINS);
+  if (has(o, "chapters")) checkChapters(issues, o.chapters, at(path, "chapters"));
   array(issues, o.hookOptions, at(path, "hookOptions"), C.hookOptions)?.forEach((h, i) => {
     const p = at(at(path, "hookOptions"), i);
     const hook = shape(issues, h, p, ["id", "text", "technique", "rationale"]);
@@ -276,6 +300,18 @@ export function checkScript(issues: Issues, value: unknown, path: string): void 
     );
   });
   oneOf(issues, o.status, at(path, "status"), ["draft", "approved"]);
+}
+
+/** A script's chapters, by shape; which sections they name is checked in `invariants.ts`. */
+export function checkChapters(issues: Issues, value: unknown, path: string): void {
+  array(issues, value, path, C.chapters)?.forEach((c, i) => {
+    const p = at(path, i);
+    const chapter = shape(issues, c, p, ["id", "title", "sectionIds"]);
+    if (!chapter) return;
+    id(issues, chapter.id, at(p, "id"));
+    text(issues, chapter.title, at(p, "title"), T.title);
+    array(issues, chapter.sectionIds, at(p, "sectionIds"), C.sections)?.forEach((s, j) => id(issues, s, at(at(p, "sectionIds"), j)));
+  });
 }
 
 function checkScriptLine(issues: Issues, value: unknown, path: string): void {

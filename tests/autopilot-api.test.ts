@@ -14,7 +14,11 @@ import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { restartApi } from "./helpers/api-contexts";
-import { FAKE_CLAUDE, OUTLINE } from "./helpers/autopilot-fixtures";
+import { FAKE_CLAUDE, NARRATED_RESEARCH, NO_FINDINGS, OUTLINE, SCRIPT, VERDICT, resetCalls } from "./helpers/autopilot-fixtures";
+import { DEFAULT_BUDGET_USD } from "@/lib/video/autopilot/budget-limits";
+import { isCaptionsClip } from "@/lib/video/capabilities/catalog";
+import { planTrim } from "@/lib/video/studio/edits";
+import type { Clip, Production } from "@/types/production";
 import { registerFixtureMedia } from "./helpers/media-fixtures";
 import { fakePipeline } from "./helpers/render-fixtures";
 
@@ -26,6 +30,17 @@ vi.mock("@/lib/claude-path", () => ({
 // Where FFmpeg is missing (CI, #142), ffprobe is stood in for on the
 // generated PNG stills only; tests/autopilot.test.ts pins the stand-in to
 // real ffprobe wherever FFmpeg exists.
+// A started run is narrated (#345): its research searches and reads pages. Both
+// network boundaries answer with one synthetic page, so nothing leaves the machine.
+vi.mock("@/lib/research/providers", () => ({
+  configuredSearchProviders: () => [{ name: "brave", search: async () => ({ ok: true, urls: ["https://sleep.example/study"] }) }],
+}));
+vi.mock("@/lib/source-retrieval", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/source-retrieval")>();
+  const { NARRATED_PAGE: page } = await import("./helpers/autopilot-fixtures");
+  return { ...actual, retrieveLinks: async (urls: string[]) => urls.map((url) => ({ url, host: page.host, ok: true, title: page.title, text: page.text, truncated: false })) };
+});
+
 vi.mock("@/lib/video/media/facts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/video/media/facts")>();
   const { toolPath } = await vi.importActual<typeof import("@/lib/video/media/tools")>("@/lib/video/media/tools");
@@ -60,6 +75,10 @@ beforeAll(async () => {
   await writeFile(claudePath, FAKE_CLAUDE);
   await chmod(claudePath, 0o755);
   await writeFile(path.join(fakeDir, "output.json"), JSON.stringify(OUTLINE));
+  await writeFile(path.join(fakeDir, "output-researcher.json"), JSON.stringify(NARRATED_RESEARCH));
+  await writeFile(path.join(fakeDir, "output-verifier.json"), JSON.stringify(VERDICT));
+  await writeFile(path.join(fakeDir, "output-director.json"), JSON.stringify(SCRIPT));
+  await writeFile(path.join(fakeDir, "output-critic.json"), JSON.stringify(NO_FINDINGS));
   process.env.FAKE_CLAUDE_DIR = fakeDir;
   const base = "@/app/api/video";
   routes = {
@@ -68,6 +87,7 @@ beforeAll(async () => {
     stop: await import(`${base}/productions/[id]/autopilot/stop/route`),
     resume: await import(`${base}/productions/[id]/autopilot/resume/route`),
     budget: await import(`${base}/productions/[id]/autopilot/budget/route`),
+    retry: await import(`${base}/productions/[id]/autopilot/retry-narration/route`),
     production: await import(`${base}/productions/[id]/route`),
     collection: await import(`${base}/productions/route`),
     changes: await import(`${base}/productions/[id]/changes/route`),
@@ -94,7 +114,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await restartApi();
   await rm(path.join(workdir, "data", "video"), { recursive: true, force: true });
-  await rm(path.join(fakeDir, "calls"), { force: true });
+  await resetCalls(fakeDir);
   await writeFile(path.join(fakeDir, "scenario"), "ok");
   await registerFixtureMedia(path.join(workdir, "data"));
   // The render runner is the test fake, so no FFmpeg or Chromium is needed.
@@ -133,6 +153,9 @@ async function call(route: string, options: CallOptions = {}) {
 const human = (route: string, options: CallOptions = {}) => call(route, { human: true, ...options });
 const of = (id: string) => ({ params: { id } });
 const controller = () => autopilot.autopilotFor(handlers.apiContext());
+/** A narrated run's model calls the first time: research, a verification for each of its two grounded claims, the script. Nothing later calls again. */
+// Research, two verifications, the script and one editorial review per chapter (two).
+const FIRST_RUN_CALLS = 6;
 const calls = async () => Number(await readFile(path.join(fakeDir, "calls"), "utf-8").catch(() => "0"));
 
 async function start(body: Record<string, unknown> = { instruction: "Explain three habits\nfor better   sleep", format: "youtube" }) {
@@ -147,6 +170,7 @@ describe("who may start and control a run", () => {
     for (const route of ["read", "stop", "resume"]) {
       expect((await call(route, { ...of("prod-footage"), ...(route === "read" ? {} : { body: {} }) })).status, route).toBe(401);
     }
+    expect((await call("retry", { ...of("prod-footage"), body: { sceneId: "scene-1" } })).status).toBe(401);
     expect((await call("budget", { ...of("prod-footage"), method: "PUT", body: { capUsd: 3 } })).status).toBe(401);
     const created = await human("collection", { body: { production: (await import("./helpers/production-fixtures")).footageProduction() } });
     expect(created.status).toBe(201);
@@ -159,6 +183,45 @@ describe("who may start and control a run", () => {
       expect(res.status, route).toBe(403);
     }
     expect((await call("budget", { token, ...of("prod-footage"), method: "PUT", body: { capUsd: 3 } })).status).toBe(403);
+    // Sending a charged narration once more is the person's word only (#366).
+    expect((await call("retry", { token, ...of("prod-footage"), body: { sceneId: "scene-1" } })).status).toBe(403);
+  });
+});
+
+describe("Try once more, for a take charged and not delivered (#366)", () => {
+  it("records the person's press for that request and resumes, and refuses one with nothing to try once more", { timeout: 60_000 }, async () => {
+    await writeFile(path.join(fakeDir, "scenario"), "hang");
+    const id = await start({ instruction: "Explain sleep", format: "youtube", narrationCharacters: 200_000 });
+    await human("stop", { ...of(id), body: {} });
+    const retry = (body: unknown) => human("retry", { ...of(id), body });
+    for (const body of [{}, { sceneId: "not an id!" }, { sceneId: 3 }, { sceneId: "scene-1", fingerprint: "x" }]) expect((await retry(body)).status, JSON.stringify(body)).toBe(400);
+    expect((await retry({ sceneId: "scene-1" })).body.error).toMatchObject({ code: "nothing_to_retry" });
+
+    const { Ledger } = await import("@/lib/video/autopilot/ledger");
+    const ledger = new Ledger(handlers.apiContext().store.root, id, "test");
+    const record = (fingerprint: string, outputs: Record<string, string>, at: string, unit = "scene-1") => ({ kind: "narrate" as const, unit, fingerprint, status: "failed" as const, inputs: {}, outputs: { code: "audio_invalid", failure: "permanent", ...outputs }, changeSetId: null, findings: [], proposal: null, costUsd: null, model: null, failure: "x", at });
+    // Possibly charged, or never charged: Resume is what sends those again, not this.
+    await ledger.writeStep(record("f".repeat(64), { charged: "40", possiblyCharged: "true" }, "2026-12-01T00:00:00.000Z"));
+    expect((await retry({ sceneId: "scene-1" })).status).toBe(409);
+    await ledger.writeStep(record("f".repeat(64), { charged: "0" }, "2026-12-01T00:00:01.000Z"));
+    expect((await retry({ sceneId: "scene-1" })).status).toBe(409);
+    // Charged and not delivered: the press is recorded against that request, and the run resumes.
+    await ledger.writeStep(record("f".repeat(64), { charged: "37" }, "2026-12-01T00:00:02.000Z"));
+    expect((await retry({ sceneId: "scene-2" })).body.error).toMatchObject({ code: "nothing_to_retry" });
+    const pressed = await retry({ sceneId: "scene-1" });
+    expect(pressed.status, pressed.text).toBe(200);
+    expect(pressed.body.run.state).toBe("running");
+    expect((await ledger.readRun())!.narrationRetries).toEqual({ "scene-1": "f".repeat(64) });
+    await human("stop", { ...of(id), body: {} });
+    // Another scene's press is kept beside it, never in its place.
+    await ledger.writeStep(record("e".repeat(64), { charged: "52" }, "2026-12-01T00:00:02.500Z", "scene-2"));
+    expect((await retry({ sceneId: "scene-2" })).status).toBe(200);
+    expect((await ledger.readRun())!.narrationRetries).toEqual({ "scene-1": "f".repeat(64), "scene-2": "e".repeat(64) });
+    await human("stop", { ...of(id), body: {} });
+    // Already tried once more: refused, whatever the page shows.
+    await ledger.writeStep(record("f".repeat(64), { charged: "37", retried: "true" }, "2026-12-01T00:00:03.000Z"));
+    expect((await retry({ sceneId: "scene-1" })).status).toBe(409);
+    expect((await human("retry", { ...of("prod-footage"), body: { sceneId: "scene-1" } })).status).toBe(404);
   });
 });
 
@@ -181,6 +244,28 @@ describe("starting from one instruction", () => {
     expect(await refused({ instruction: "A\u0007video", format: "youtube" })).toBe("invalid_field");
     expect(await refused({ instruction: "A video", format: "toString" })).toBe("invalid_field");
     expect(await refused({ format: "youtube" })).toBeTruthy();
+    // The intended length (#345): whole seconds inside the format's range.
+    expect(await refused({ instruction: "A video", format: "instagram-reel", durationSeconds: 91 })).toBe("invalid_field");
+    expect(await refused({ instruction: "A video", format: "instagram-reel", durationSeconds: 14 })).toBe("invalid_field");
+    expect(await refused({ instruction: "A video", format: "youtube", durationSeconds: 60.5 })).toBe("invalid_field");
+    expect(await refused({ instruction: "A video", format: "youtube", durationSeconds: "180" })).toBe("invalid_field");
+    // The narration cap (#348): a whole number of characters from 1 to 200,000.
+    for (const narrationCharacters of [0, -1, 200_001, 2.5, "5000", null]) {
+      expect(await refused({ instruction: "A video", format: "youtube", narrationCharacters })).toBe("invalid_field");
+    }
+  });
+
+  it("sets the brief's target from the intended length, kept inside the format's range", { timeout: 60_000 }, async () => {
+    await writeFile(path.join(fakeDir, "scenario"), "hang");
+    const target = async (body: Record<string, unknown>) => {
+      const id = await start({ instruction: "Explain sleep", ...body });
+      const production = (await human("production", of(id))).body.production;
+      await human("stop", { ...of(id), body: {} });
+      return production.brief.targetDurationMs;
+    };
+    expect(await target({ format: "youtube", durationSeconds: 180 })).toEqual({ min: 153_000, max: 207_000 });
+    expect(await target({ format: "instagram-reel", durationSeconds: 90 })).toEqual({ min: 77_000, max: 90_000 });
+    expect(await target({ format: "instagram-reel" })).toEqual({ min: 15_000, max: 90_000 });
   });
 
   it("creates the production as the person, brand and format fixed, and starts the run", { timeout: 60_000 }, async () => {
@@ -195,8 +280,8 @@ describe("starting from one instruction", () => {
     expect(read.status).toBe(200);
     // The view is a fixed set of fields: nothing else from the run record reaches a client.
     expect(Object.keys(read.body.run).sort()).toEqual(["active", "budget", "passes", "reason", "report", "state"]);
-    expect(Object.keys(read.body.run.budget).sort()).toEqual(["capUsd", "estimate", "narrationCharacters", "otherPaidUsd", "spentUsd", "uncertainUsd"]);
-    expect(read.body.run).toMatchObject({ budget: { capUsd: 2, estimate: true } });
+    expect(Object.keys(read.body.run.budget).sort()).toEqual(["capUsd", "estimate", "narrationCapCharacters", "narrationCharacters", "narrationUncertainCharacters", "otherPaidUsd", "spentUsd", "uncertainUsd"]);
+    expect(read.body.run).toMatchObject({ budget: { capUsd: DEFAULT_BUDGET_USD, estimate: true } });
     expect(read.text).not.toContain(workdir);
 
     expect((await human("stop", { ...of(id), body: { extra: 1 } })).status).toBe(400);
@@ -212,6 +297,51 @@ describe("starting from one instruction", () => {
     expect((await human("budget", { ...of(id), method: "PUT", body: { capUsd: 5, extra: 1 } })).status).toBe(400);
   });
 
+  it("carries the narration cap into the run, and sets either cap or both, refusing an empty or out-of-range one before changing either (#348)", { timeout: 60_000 }, async () => {
+    await writeFile(path.join(fakeDir, "scenario"), "hang");
+    const silent = await start();
+    expect((await human("read", of(silent))).body.run.budget).toMatchObject({ narrationCapCharacters: null, narrationCharacters: 0, narrationUncertainCharacters: 0 });
+    await human("stop", { ...of(silent), body: {} });
+
+    const id = await start({ instruction: "Explain sleep", format: "youtube", narrationCharacters: 200_000 });
+    expect((await human("read", of(id))).body.run.budget).toMatchObject({ capUsd: DEFAULT_BUDGET_USD, narrationCapCharacters: 200_000, narrationCharacters: 0 });
+    await human("stop", { ...of(id), body: {} });
+
+    const budget = (body: unknown) => human("budget", { ...of(id), method: "PUT", body });
+    const empty = await budget({});
+    expect(empty.status).toBe(400);
+    expect(empty.body.error).toMatchObject({ code: "missing_field", fields: ["capUsd", "narrationCharacters"] });
+    for (const narrationCharacters of [0, 200_001, 2.5, "5000"]) {
+      const res = await budget({ narrationCharacters });
+      expect(res.status, String(narrationCharacters)).toBe(400);
+      expect(res.body.error.code).toBe("invalid_budget");
+    }
+    // Neither changes when one of the two is refused.
+    expect((await budget({ capUsd: 5, narrationCharacters: 0 })).body.error.code).toBe("invalid_budget");
+    expect((await budget({ capUsd: 0, narrationCharacters: 5000 })).body.error.code).toBe("invalid_budget");
+    expect((await human("read", of(id))).body.run.budget).toMatchObject({ capUsd: DEFAULT_BUDGET_USD, narrationCapCharacters: 200_000 });
+
+    expect((await budget({ narrationCharacters: 5000 })).body.run.budget).toMatchObject({ capUsd: DEFAULT_BUDGET_USD, narrationCapCharacters: 5000 });
+    expect((await budget({ capUsd: 3, narrationCharacters: 6000 })).body.run.budget).toMatchObject({ capUsd: 3, narrationCapCharacters: 6000 });
+    expect((await budget({ capUsd: 4 })).body.run.budget).toMatchObject({ capUsd: 4, narrationCapCharacters: 6000 });
+    // The stopped run stays stopped: a cap goes on only when the person presses Resume.
+    expect((await human("read", of(id))).body.run.state).toBe("stopped");
+    expect((await human("budget", { ...of("prod-footage"), method: "PUT", body: { narrationCharacters: 5000 } })).body.error.code).toBe("no_run");
+  });
+
+  it("snapshots the brand's narration default as the production's voice, which later brand changes never touch (#347)", { timeout: 60_000 }, async () => {
+    await writeFile(path.join(fakeDir, "scenario"), "hang");
+    const { createBrand, getBrandById, updateBrandById } = await import("@/lib/brand");
+    const brand = await createBrand({ name: "Narrated brand", narration: { engine: "elevenlabs", voiceId: "brand-voice", model: "eleven_v4", pronunciations: { Lovell: "LUV-ul" } } });
+    const id = await start({ instruction: "Explain Apollo 13", format: "youtube", brandId: brand.id });
+    const expected = { voiceId: "brand-voice", engine: "elevenlabs", model: "eleven_v4", lexiconId: null, defaultDirection: { rate: 1, pronunciations: { Lovell: "LUV-ul" } } };
+    expect((await human("production", of(id))).body.production.voice).toEqual(expected);
+    await updateBrandById(brand.id, { narration: { engine: "elevenlabs", voiceId: "another-voice" } });
+    expect((await getBrandById(brand.id))!.narration).toEqual({ engine: "elevenlabs", voiceId: "another-voice" });
+    expect((await human("production", of(id))).body.production.voice).toEqual(expected);
+    await human("stop", { ...of(id), body: {} });
+  });
+
   it("carries the person's budget and brand into the run and the production, at the limits exactly", { timeout: 60_000 }, async () => {
     await writeFile(path.join(fakeDir, "scenario"), "hang");
     const { createBrand } = await import("@/lib/brand");
@@ -220,6 +350,9 @@ describe("starting from one instruction", () => {
     expect((await human("read", of(id))).body.run.budget.capUsd).toBe(0.5);
     expect((await human("production", of(id))).body.production).toMatchObject({ brandId: brand.id, format: { width: 1080, height: 1920 } });
     await human("stop", { ...of(id), body: {} });
+
+    // A brand without a narration default gives a production without a voice.
+    expect((await human("production", of(id))).body.production.voice).toBeNull();
 
     const longest = await start({ instruction: "a".repeat(300), format: "youtube", budgetUsd: 50 });
     expect((await human("read", of(longest))).body.run.budget.capUsd).toBe(50);
@@ -259,7 +392,7 @@ describe("edits through the changes route", () => {
     const first = (await human("read", of(id))).body.run;
     expect(first.state).toBe("idle");
     expect(first.report.findings).toEqual(expect.arrayContaining([expect.objectContaining({ code: ENVIRONMENT_FINDING, severity: "material" })]));
-    expect(await calls()).toBe(1);
+    expect(await calls()).toBe(FIRST_RUN_CALLS);
 
     const production = (await human("production", of(id))).body;
     const edit = await human("changes", { ...of(id), body: { baseRevision: production.revision, summary: "Title", ops: [{ op: "editScene", sceneId: "scene-2", patch: { title: "Sunlight first" } }] } });
@@ -275,7 +408,7 @@ describe("edits through the changes route", () => {
     // The fake render is not a playable file: the check says so as a finding, and the run stays consistent.
     expect(after.state).toBe("idle");
     expect(after.report.findings).toEqual(expect.arrayContaining([expect.objectContaining({ code: ENVIRONMENT_FINDING })]));
-    expect(await calls()).toBe(1);
+    expect(await calls()).toBe(FIRST_RUN_CALLS);
   });
 
   it("make the run see a person's undo at once and pause on it, with nothing else to trigger it", { timeout: 60_000 }, async () => {
@@ -289,7 +422,7 @@ describe("edits through the changes route", () => {
     await controller().idle(id);
     const after = (await human("read", of(id))).body.run;
     expect(after.state).toBe("paused_for_history");
-    expect(await calls()).toBe(1);
+    expect(await calls()).toBe(FIRST_RUN_CALLS);
   });
 
   it("wake the run after a redo, a label restore and an agent run's end, with nothing else to trigger it", { timeout: 120_000 }, async () => {
@@ -331,7 +464,7 @@ describe("edits through the changes route", () => {
     const after = await passes();
     expect(after.passes).toBeGreaterThan(waiting.passes);
     expect(after.state).toBe("idle");
-    expect(await calls()).toBe(1);
+    expect(await calls()).toBe(FIRST_RUN_CALLS);
   });
 
   it("tell the run at once after each history command, and nothing after a refused one", { timeout: 120_000 }, async () => {
@@ -383,7 +516,7 @@ describe("edits through the changes route", () => {
     expect(kept.status, kept.text).toBe(200);
     const after = await passAfter(resumed.passes);
     expect(after.state).toBe("idle");
-    expect(await calls()).toBe(1);
+    expect(await calls()).toBe(FIRST_RUN_CALLS);
   });
 
   it("tell the run at once after a damaged production is recovered, as a history change", { timeout: 120_000 }, async () => {
@@ -431,6 +564,32 @@ describe("edits through the changes route", () => {
       notify.mockRestore();
       logged.mockRestore();
     }
+  });
+});
+
+describe("who wrote an automatic caption's words, once the journal no longer reaches them (#372)", () => {
+  it("is automatic production for words a pass realized, after more edits than the journal keeps, so nothing is offered", { timeout: 120_000 }, async () => {
+    const id = await start();
+    await controller().idle(id);
+    // The run is stopped, so the edits below start no pass.
+    expect((await human("stop", { ...of(id), body: {} })).status).toBe(200);
+    const view = async () => (await human("production", of(id))).body as { revision: number; production: Production; captionAuthors: unknown[] };
+    const edit = async (ops: unknown[]) => {
+      const res = await human("changes", { ...of(id), body: { baseRevision: (await view()).revision, summary: "Edit", ops } });
+      expect(res.status, res.text).toBe(200);
+    };
+    const production = (await view()).production;
+    const caption = production.timeline.tracks.flatMap((t) => t.clips as Clip[]).find((c) => c.kind === "graphics" && isCaptionsClip(c) && c.sceneId !== undefined)!;
+    expect(caption.provenance.by).toBe("system");
+    const scene = production.storyboard!.scenes.find((s) => s.id === caption.sceneId)!;
+    // The person trims the caption a frame, which keeps its words and its stamp, then rewrites the scene's lines: the caption's words are no line's now.
+    await edit(planTrim(production, caption.id, "out", caption.start + caption.duration - 1)!.ops);
+    await edit(scene.scriptLineIds.map((lineId, k) => ({ op: "editScriptLine", lineId, text: `Rewritten in my own words, part ${k + 1}.`, claimIds: [] })));
+    const authors = [{ clipId: caption.id, writtenBy: "system" }];
+    expect((await view()).captionAuthors).toEqual(authors);
+    for (let k = 1; k <= 100; k++) await edit([{ op: "renameProduction", name: `Sleep, take ${k}` }]);
+    // The journal no longer reaches the realization; what the pass kept of the words it realized still says whose they are.
+    expect((await view()).captionAuthors).toEqual(authors);
   });
 });
 

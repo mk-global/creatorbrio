@@ -21,19 +21,54 @@
  */
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
+import { readFile } from "node:fs/promises";
 
-import { AUTO_LABEL_PREFIX, heldBy, type ProductionOp } from "@/lib/video/production/changes";
-import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, sceneCaption, writeBackground } from "./materialize";
+import { AUTO_LABEL_PREFIX, heldBy, type ProductionOp, type ScopeTarget } from "@/lib/video/production/changes";
+import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, sceneMs, writeBackground } from "./materialize";
 import { CHECK_POLICY, checkRender, checkScene, RENDER_VALIDATOR, SCENE_VALIDATOR, type RenderEvidence } from "./checks";
 import { changedInputs, clipSlice, digest, fingerprint, productionSlice, sceneSlice } from "./fingerprint";
-import { remainingUsd, type Ledger } from "./ledger";
+import { remainingNarrationCharacters, remainingUsd, type KeptTake, type Ledger } from "./ledger";
+import { expectedCharacters, narrateInputs, narrationFile, narrationLabel, narrationText, NARRATION_GENERATOR, sectionDirection, takeTranscript, textSent, voiceToFix, writeNarration, type SceneNarration } from "./narration";
+import { lengthFinding } from "./narration-length";
+import { MAX_WORD_DIFFERENCE, NARRATION_CHECK, wordDifference, type Transcriber } from "./narration-check";
+import { defaultEngine, LOCAL_ENGINE_ENV, NARRATION_ENGINE_CHARGES, requestChanges, voiceSnapshot, type NarrationInstallation } from "@/lib/video/narration/config";
+import { NarrationError, type NarrationEngine, type NarrationTake } from "@/lib/video/narration/types";
+import { wordsOf } from "@/lib/video/narration/transcripts";
+import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import { OUTLINE_SCHEMA, OUTLINE_SYSTEM_PROMPT, outlineInput, outlineOps, parseOutline } from "./outline";
-import type { ModelRuntime } from "./runtime";
+import type { ModelRole, ModelRuntime } from "./runtime";
 import { ProductionService } from "./service";
-import type { Finding, ReconcileReport, ReportStep, RunRecord, StepKind, StepRecord } from "./types";
+import type { AttemptRecord, Finding, ReconcileReport, ReportStep, RunRecord, StepKind, StepRecord } from "./types";
 import { profileFor } from "@/lib/video/render/profile";
-import { PRODUCTION_STAGES, type Production, type ProductionStage } from "@/types/production";
+import { candidatePages, MAX_RESEARCH_LINKS, selectPages, untilAborted } from "@/lib/research/run";
+import { searchQuery, type SearchOutcome, type SearchProvider } from "@/lib/research/search";
+import { textHash } from "@/lib/research/synthesis";
+import { findSourceLinks, retrieveLinks, withoutSourceLinks, type SourceOutcome } from "@/lib/source-retrieval";
+import { claimBasis, currentVerification, lineNarratable, narratableClaimIds, needsVerification } from "@/lib/video/production/claims";
+import { isCaptionsClip } from "@/lib/video/capabilities/catalog";
+import { sceneCaption, sceneCaptionSource } from "@/lib/video/production/narration";
+import { estimateMs, isLineRevision, isScriptProposal, lineDigest, narratableClaims, NARRATION_WPM, parseScript, proposedLines, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, scriptInput, scriptOps, wordRange } from "./script";
+import { citesOf, isWrittenLine, judgeLine, LINE_WRITERS, lineMemories, linksDigest, memoryOutputs, type ClaimBases, type LineMemory } from "./line-memory";
+import { parseRevision, REVISE_PROMPT_VERSION, REVISE_SCHEMA, REVISE_SYSTEM_PROMPT, reviseInput } from "./revise";
+import { chapterViews, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORIAL_PROMPT_VERSION, EDITORIAL_RUBRIC_VERSION, isStoredFindings, keepsOrder, MAX_REPAIR_ROUNDS, parseFindings, takenOn, type ChapterRepair, type ChapterView, type EditorialFinding } from "./editorial";
+import { canCommit, isChapterRepair, linesWritten, parseRepair, REPAIR_SCHEMA, REPAIR_SYSTEM_PROMPT, repairInput, repairOps, roomMs, sectionsOf, tooLong } from "./editorial-repair";
+import { contextAround, isStoredVerification, locateQuote, parseVerdict, sameVerification, unsupportedWithoutPassages, verificationOf, VERIFIER_SYSTEM_PROMPT, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, VERIFY_SCHEMA, verifyInput, type LocatedPassage } from "./verification";
+import { fit, hasResearch, isResearchProposal, parseResearch, RESEARCH_PROMPT_VERSION, RESEARCH_SCHEMA, RESEARCHER_SYSTEM_PROMPT, researchInput, researchOps, SEARCH_CAP_USD, storableUrl, type ResearchProposal } from "./research";
+import { LIMITS } from "@/lib/video/production/limits";
+import { CLAIM_VERDICTS, PRODUCTION_STAGES, type Claim, type ClaimVerification, type NarrationDirection, type NarrationEngineName, type Production, type ProductionStage, type Scene, type VoiceSettings } from "@/types/production";
+import type { BrandNarration } from "@/types/brand";
 import type { LoadedProduction } from "@/lib/video/production/store/store";
+import { captionTexts } from "@/lib/video/production/caption-source";
+
+/** Whether a locked scene shows this script line, which then cannot change (the engine refuses it, #372). */
+function lockedScriptLine(doc: Production, lineId: string): boolean {
+  return (doc.storyboard?.scenes ?? []).some((s) => s.status === "locked" && s.scriptLineIds.includes(lineId));
+}
+
+/** How the person settles a change under a line automatic production leaves alone: rewrite it, unless a locked scene shows it. */
+function settleAdvice(doc: Production, lineId: string): string {
+  return lockedScriptLine(doc, lineId) ? "the line stays as it is: a locked scene shows it, which cannot change unless you undo the lock or restore a version from before it" : "rewrite the line in the Outline to settle this";
+}
 
 /** Model attempts allowed per step fingerprint, uncertain ones included. */
 export const MAX_ATTEMPTS = 3;
@@ -45,12 +80,26 @@ const EARLIER_BACKGROUND_LABEL = "Brand background (earlier)";
 export const AUTO_LABELS_RETAINED = 10;
 const OUTLINE_PROMPT_VERSION = 1;
 const RENDER_POLL_MS = 500;
+/** Held lines a finding quotes; the Outline marks every one. */
+const HELD_LINES_NAMED = 5;
+/** What the run says when a research attempt limit is reached, naming the part that failed. */
+const RESEARCHER_EXHAUSTED = `the researcher's answers were not usable after ${MAX_ATTEMPTS} tries; change the instruction to try again`;
+const SEARCH_EXHAUSTED = `web search found no pages research could read after ${MAX_ATTEMPTS} tries; start a new production with a link to a source in its instruction`;
+/** Resume reads the same stored proposal again, so the message names what does get past it. */
+const SCRIPT_RETRY = "start a new production to write it again, or change the instruction or the target length through the Production API and then press Resume";
+const STORED_SCRIPT_INVALID = `the stored script is not valid, so Resume would stop here again; ${SCRIPT_RETRY}`;
+const STORED_RESEARCH_INVALID = "the stored research proposal is not valid, so Resume would stop here again; start a new production to research again, or change the instruction through the Production API and then press Resume";
+/**
+ * What the person can do about a claim that could not be verified. The Studio does not edit claims; the Production API does, and a claim
+ * whose text or evidence changed is a new claim to verify. A new production researches from its own instruction.
+ */
+const CLAIM_RETRY = "the Studio cannot edit claims, but changing a claim's text or evidence through the Production API verifies it again, and a new production researches again";
 
 export interface PassDeps {
   service: ProductionService;
   ledger: Ledger;
   runtime: ModelRuntime;
-  brand: { name: string; colors: { primary?: string; secondary?: string } | null };
+  brand: { name: string; colors: { primary?: string; secondary?: string } | null; narration?: BrandNarration };
   signal: AbortSignal;
   now: () => string;
   log: (event: string, fields: Record<string, unknown>) => void;
@@ -58,7 +107,15 @@ export interface PassDeps {
   pollMs?: number;
   /** Probes the rendered file; the FFmpeg-based check unless a test replaces it. */
   checkRender?: (evidence: RenderEvidence) => Promise<Finding[]>;
+  /** The web searches research tries, in order (#343); none means research reads only the person's links. */
+  search?: () => SearchProvider[];
+  /** Reads pages through the source-retrieval boundary; replaced by tests. */
+  retrieve?: (urls: string[]) => Promise<SourceOutcome[]>;
+  /** Narration (#348): the engines set up (never a key), the engine for a name and the check's transcriber; absent, a capped run is made silent. */
+  narration?: { installation: NarrationInstallation; engine: (name: NarrationEngineName) => NarrationEngine; transcriber: Transcriber };
 }
+
+const NO_ENGINES: NarrationInstallation = { elevenlabs: { configured: false }, local: { configured: false } };
 
 class Stop extends Error {
   constructor(
@@ -71,6 +128,45 @@ class Stop extends Error {
 
 class Retry extends Error {}
 
+/** A call that was not started because a sibling's failure had already stopped the work it belonged to. */
+class Skipped extends Error {}
+
+/** A claim whose verdict this pass settles, with the step records the ledger holds for it. */
+interface VerifyWork {
+  claim: Claim;
+  fp: { fingerprint: string; inputs: Record<string, string> };
+  started: number;
+  records: StepRecord[];
+}
+
+/** A verdict to commit: bought now, or recorded earlier for these exact inputs and used again. */
+interface Verified {
+  kind: "verdict";
+  claim: Claim;
+  record: StepRecord;
+  why: string;
+  cost: number | null;
+  model: string | null;
+  started: number;
+  reused: boolean;
+}
+
+/** A claim given no verdict this pass, with the clause that says why. */
+interface Unassessed {
+  kind: "unassessed";
+  claim: Claim;
+  started: number;
+  why: string;
+}
+
+type VerifyResult = Verified | Unassessed | { kind: "skipped" };
+
+/** A claim's text for a finding: one line of at most 80 characters, marked where it was cut. */
+function excerpt(text: string, max = 80): string {
+  const line = fit(text, LIMITS.text.line);
+  return line.length <= max ? line : `${fit(line, max)}…`;
+}
+
 /** Whether stage a comes before stage b. The production's own stage list orders every workflow's path. */
 export const stageBefore = (a: ProductionStage, b: ProductionStage) => PRODUCTION_STAGES.indexOf(a) < PRODUCTION_STAGES.indexOf(b);
 
@@ -79,6 +175,16 @@ export class Pass {
   private readonly findings: Finding[] = [];
   private committed = 0;
   private cost = 0;
+  /** Caps reserved by calls still running; the budget check counts them as spent. */
+  private inFlightUsd = 0;
+  /** Each narrated scene's take this pass, when the video is narrated; empty for the silent version (#348). */
+  private readonly narration = new Map<string, SceneNarration>();
+  /** Chapters whose editorial review still has an `editorial_open` finding this pass: they are not narrated (#346, #348). */
+  private readonly editorialOpen = new Set<string>();
+  /** The narrate fingerprint each scene the person holds would have now: a take it plays made otherwise is reported, never replaced (#348). */
+  private readonly heldNarrate = new Map<string, string>();
+  /** Presses of "Try once more" (scene to request) this pass used or passed over: saving clears them, keeping any made since (#366). */
+  private readonly spentRetries = new Map<string, string>();
   private readonly startedAt: string;
   private state!: LoadedProduction;
 
@@ -95,6 +201,11 @@ export class Pass {
     return this.state.history.current;
   }
 
+  /** Every script line in order; read through a method for the same reason as `sceneIds`. */
+  private scriptLines() {
+    return (this.doc.script?.sections ?? []).flatMap((x) => x.lines);
+  }
+
   /** Read through a method so a narrowing made before a commit never outlives it. */
   private sceneIds(): string[] {
     return this.doc.storyboard?.scenes.map((s) => s.id) ?? [];
@@ -106,10 +217,25 @@ export class Pass {
     try {
       await this.recover();
       await this.reload();
-      await this.outline();
+      await this.research();
+      await this.verifyClaims();
+      if (this.run.pipeline === "narrated") {
+        await this.script();
+        try {
+          await this.reviseLines();
+          await this.reviewChapters();
+        } catch (error) {
+          // A revision or an editorial review that failed or ran into the budget ends the pass, but not before the held lines leave the captions.
+          if (error instanceof Stop && (error.state === "failed" || error.state === "budget_exhausted")) await this.gateBeforeStopping();
+          throw error;
+        }
+        this.holdUnnarratableLines();
+        await this.narrate();
+      } else await this.outline();
       await this.background();
       await this.realize();
       await this.verifyScenes();
+      await this.checkNarration();
       await this.renderAndCheck();
       await this.setState("idle", null);
     } catch (error) {
@@ -140,10 +266,18 @@ export class Pass {
 
   // -- housekeeping -------------------------------------------------------------
 
-  /** Saves the run; the person may raise the cap during a pass, so the cap on disk wins. */
+  /** Saves the run; the person may raise either cap during a pass, so the caps on disk win. */
   private async save(): Promise<void> {
     await this.deps.ledger.updateRun((onDisk) => {
-      if (onDisk) this.run.budget.capUsd = onDisk.budget.capUsd;
+      if (onDisk) {
+        this.run.budget.capUsd = onDisk.budget.capUsd;
+        if (onDisk.budget.narrationCapCharacters !== undefined) this.run.budget.narrationCapCharacters = onDisk.budget.narrationCapCharacters;
+        // A "Try once more" is the person's: adopted as on disk, less the presses this pass used or passed over.
+        const granted = { ...onDisk.narrationRetries };
+        for (const [sceneId, fp] of this.spentRetries) if (granted[sceneId] === fp) delete granted[sceneId];
+        if (Object.keys(granted).length > 0) this.run.narrationRetries = granted;
+        else delete this.run.narrationRetries;
+      }
       // A Continue pressed during this pass: adopt it rather than write over it.
       if (onDisk && onDisk.continuedAtGeneration > this.run.continuedAtGeneration) {
         this.run.continuedAtGeneration = onDisk.continuedAtGeneration;
@@ -216,7 +350,7 @@ export class Pass {
     const known = new Set(this.state.history.undo.flatMap((s) => s.changeSetIds));
     for (const record of await this.deps.ledger.listSteps()) {
       if (record.status !== "committing") continue;
-      if (record.changeSetId && known.has(record.changeSetId)) await this.deps.ledger.writeStep({ ...record, status: "succeeded" });
+      if (record.changeSetId && known.has(record.changeSetId)) await this.deps.ledger.writeStep({ ...record, status: "succeeded", outputs: this.lineOutputsOf(record, this.knownClaimIds()) });
       else if (!record.proposal) await this.deps.ledger.writeStep({ ...record, status: "failed", failure: "not committed before the server stopped" });
     }
     await this.save();
@@ -252,7 +386,7 @@ export class Pass {
     if (s.run && !ProductionService.isServiceRun(s.run.runId)) throw new Stop("waiting", "an agent run is open; automatic production waits until it ends");
     const hold = this.run.historyHold;
     if (hold) {
-      if (hold.content === content) throw pause();
+      if (hold.content === content || hold.content === legacyHoldDigest(s.history.current)) throw pause();
       // Someone changed the production since: a forward change releases the hold.
       this.run.historyHold = null;
     }
@@ -265,13 +399,13 @@ export class Pass {
    * A change by someone else in between makes the pass start again from the
    * new state, so a newer edit is never overwritten.
    */
-  private async commit(summary: string, batches: Array<{ id: string; ops: ProductionOp[]; scope?: { sceneIds: string[] } }>): Promise<void> {
+  private async commit(summary: string, batches: Array<{ id: string; ops: ProductionOp[]; scope?: { sceneIds: string[] } }>, runScope: ScopeTarget[] | null = null): Promise<void> {
     if (batches.length === 0) return;
     this.checkAbort();
     const runId = this.deps.service.newRunId();
     this.run.openRunId = runId;
     await this.save();
-    const begun = await this.deps.service.beginRun(this.productionId, runId, null, this.state.generation);
+    const begun = await this.deps.service.beginRun(this.productionId, runId, runScope, this.state.generation);
     if (begun.status === "generation_mismatch" || begun.status === "conflict") throw new Retry();
     if (begun.status !== "applied") throw new Stop("failed", `automatic production could not begin its changes (${begun.status})`);
     let revision = begun.production.revision;
@@ -316,11 +450,1617 @@ export class Pass {
     await this.reload();
   }
 
+  // -- paid calls ----------------------------------------------------------------
+
+  /** Paid calls of a role already made for a step fingerprint, those counting towards MAX_ATTEMPTS: every one but a call the person stopped. */
+  private async attemptsMade(fingerprint: string, role: string): Promise<number> {
+    return (await this.deps.ledger.listAttempts()).filter((a) => a.fingerprint === fingerprint && a.role === role && a.status !== "cancelled").length;
+  }
+
+  /**
+   * Reserves one paid call for a step: at most MAX_ATTEMPTS per step
+   * fingerprint and role, succeeded and uncertain ones included, except one
+   * the person stopped (still charged in full), the budget bounding the rest.
+   * A call starts only when the budget covers its whole cap: the CLI checks
+   * its cap between turns, and a step's call is one turn.
+   */
+  private async reserve(args: { fingerprint: string; role: string; model: string; effort: string; capUsd: number; exhausted: string; unless?: () => boolean }): Promise<AttemptRecord> {
+    if ((await this.attemptsMade(args.fingerprint, args.role)) >= MAX_ATTEMPTS) throw new Stop("failed", args.exhausted);
+    if (remainingUsd(this.run.budget) - this.inFlightUsd < Math.max(args.capUsd, MIN_CALL_USD)) {
+      throw new Stop("budget_exhausted", `the next model call may cost up to $${args.capUsd.toFixed(2)}, more than this production's remaining budget; raise it to continue`);
+    }
+    this.checkAbort();
+    // Nothing awaits between this check and the reservation, so a sibling that fails later never finds a call started after it.
+    if (args.unless?.()) throw new Skipped();
+    const attempt: AttemptRecord = { attemptId: this.deps.ledger.newAttemptId(), fingerprint: args.fingerprint, role: args.role, model: args.model, effort: args.effort, capUsd: args.capUsd, status: "reserved", costUsd: null, startedAt: this.deps.now(), endedAt: null };
+    this.inFlightUsd += args.capUsd;
+    try {
+      await this.deps.ledger.writeAttempt(attempt);
+    } catch (error) {
+      this.inFlightUsd -= args.capUsd;
+      throw error;
+    }
+    return attempt;
+  }
+
+  /**
+   * Charges a reserved call and records how it ended. A call whose cost is
+   * unknown is charged its whole reservation as uncertain. The charge is saved
+   * before the attempt is marked finished: a crash in between leaves a
+   * reserved attempt, which recovery charges again in full. Counting twice is
+   * the safe side; never counting is not.
+   */
+  private async settle(attempt: AttemptRecord, outcome: { status: Exclude<AttemptRecord["status"], "reserved">; costUsd: number | null; model: string }): Promise<number> {
+    const known = outcome.costUsd !== null;
+    const charged = known ? outcome.costUsd! : attempt.capUsd;
+    this.inFlightUsd -= attempt.capUsd;
+    if (known || outcome.status === "failed") this.run.budget.spentUsd += charged;
+    else this.run.budget.uncertainUsd += charged;
+    this.cost += charged;
+    await this.save();
+    await this.deps.ledger.writeAttempt({ ...attempt, model: outcome.model, status: outcome.status, costUsd: known ? charged : null, endedAt: this.deps.now() });
+    return charged;
+  }
+
+  /** One model call for a step through the runtime; every outcome but success stops the pass, reported against the step. */
+  private async callModel(args: {
+    role: ModelRole;
+    fingerprint: string;
+    step: { kind: StepKind; unit: string; started: number };
+    what: string;
+    exhausted: string;
+    systemPrompt: string;
+    schema: unknown;
+    input: string;
+    /** Checked as the call is reserved: when it holds, no call is made and `Skipped` is thrown. */
+    unless?: () => boolean;
+  }): Promise<{ output: unknown; costUsd: number; model: string }> {
+    const route = this.deps.runtime.route(args.role);
+    const attempt = await this.reserve({ fingerprint: args.fingerprint, role: args.role, model: route.model, effort: route.effort, capUsd: route.capUsd, exhausted: args.exhausted, ...(args.unless ? { unless: args.unless } : {}) });
+    const outcome = await this.deps.runtime.call({ role: args.role, systemPrompt: args.systemPrompt, schema: args.schema, input: args.input, capUsd: route.capUsd, signal: this.deps.signal });
+    const charged = await this.settle(attempt, { status: outcome.status, costUsd: outcome.costUsd, model: outcome.model });
+    if (outcome.status === "cancelled") throw new Stop("stopped", null);
+    if (outcome.status !== "succeeded") {
+      this.report(args.step.kind, args.step.unit, "failed", outcome.message, args.step.started, charged, outcome.model);
+      throw new Stop("failed", `${args.what} could not be made: ${outcome.message}; Resume tries again`);
+    }
+    return { output: outcome.output, costUsd: charged, model: outcome.model };
+  }
+
+  // -- research ------------------------------------------------------------------
+
+  /**
+   * Researches the instruction once, for a narrated run (#343): searches,
+   * reads pages, asks the researcher for claims with quoted passages, keeps
+   * each cited page's text as a side file and commits sources and claims.
+   * Research present is kept; a changed instruction is reported, as for the
+   * outline. Its fingerprint is what the person controls (the instruction,
+   * its links and the brief's questions), never what a search returned.
+   */
+  private async research(): Promise<void> {
+    if (this.run.pipeline !== "narrated") return;
+    const started = Date.now();
+    const unit = this.productionId;
+    const instruction = this.doc.brief.objective?.value ?? "";
+    const links = findSourceLinks(instruction).slice(0, MAX_RESEARCH_LINKS);
+    const fp = fingerprint({ kind: "research", unit, inputs: { instruction, links, questions: this.doc.research?.questions ?? [], prompt: RESEARCH_PROMPT_VERSION } });
+    if (hasResearch(this.doc)) {
+      const last = await this.lastRecord("research", unit);
+      if (last && last.fingerprint !== fp.fingerprint) {
+        this.findings.push({ code: "instruction_changed", severity: "info", message: "the instruction changed after research was done; the research is kept as it is" });
+      }
+      this.report("research", unit, "reused", last?.fingerprint === fp.fingerprint ? "unchanged" : "research is present; it is never redone", started);
+      return;
+    }
+    if (!instruction) throw new Stop("failed", "the production has no instruction to start from");
+    let record = await this.deps.ledger.readStep(fp.fingerprint);
+    let cost: number | null = null;
+    let model: string | null = null;
+    let why = "no research yet";
+    // A record of these exact inputs that was kept or is being committed is used again, valid or not: a damaged one stops the run below, it never buys research again.
+    const reusable = record?.status === "committing" || record?.status === "succeeded";
+    if (!reusable) {
+      const bought = await this.buyResearch(fp.fingerprint, instruction, links, started);
+      cost = bought.costUsd;
+      model = bought.model;
+      record = this.record("research", unit, fp, { status: "committing", proposal: bought.proposal, changeSetId: `cs-research-${fp.fingerprint.slice(0, 16)}`, costUsd: cost, model });
+      await this.deps.ledger.writeStep(record);
+    } else {
+      why = record!.status === "succeeded" ? "the research made earlier for this instruction; no new search or model call" : "committing the research found before the server stopped; no new search or model call";
+    }
+    // Resume reads the same record again: only a research step with other inputs (a changed instruction, which the Studio cannot make) or a new production gets past it.
+    if (!isResearchProposal(record!.proposal)) throw new Stop("failed", STORED_RESEARCH_INVALID);
+    const proposal = record!.proposal;
+    const ops = researchOps(this.doc, proposal);
+    if (ops.length > 0) await this.commit("Research from the instruction", [{ id: record!.changeSetId!, ops }]);
+    await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs: { sources: digest(proposal.sources.map((s) => s.id)) }, at: this.deps.now() });
+    const unsupported = proposal.claims.filter((c) => c.status === "unsupported").length;
+    if (proposal.quotes.found < proposal.quotes.offered) {
+      this.findings.push({
+        code: "research_quotes_not_found",
+        severity: "info",
+        message: `${proposal.quotes.offered - proposal.quotes.found} of the ${proposal.quotes.offered} passages the researcher quoted are not in its pages and were left out${unsupported > 0 ? `; ${unsupported} claim${unsupported === 1 ? " is" : "s are"} kept as unsupported and will not be narrated` : ""}`,
+      });
+    }
+    this.deps.log("research_committed", { productionId: unit, sources: proposal.sources.length, claims: proposal.claims.length, unsupported, quotesOffered: proposal.quotes.offered, quotesFound: proposal.quotes.found });
+    this.report("research", unit, "ran", why, started, cost, model);
+  }
+
+  /** Searches, reads and asks the researcher; the cited pages' text is stored before the proposal is returned. */
+  private async buyResearch(fingerprint: string, instruction: string, links: string[], started: number): Promise<{ proposal: ResearchProposal; costUsd: number; model: string }> {
+    // The researcher's attempts are checked before anything is bought: a search is no use to a step that can no longer ask.
+    if ((await this.attemptsMade(fingerprint, "researcher")) >= MAX_ATTEMPTS) throw new Stop("failed", RESEARCHER_EXHAUSTED);
+    const route = this.deps.runtime.route("researcher");
+    // The search asks about the instruction's topic only: a link the person gave to be read can hold a token, and is never sent to a search.
+    // With nothing searchable left, only the person's links are read.
+    const query = searchQuery(withoutSourceLinks(instruction));
+    let providers = /[\p{L}\p{N}]/u.test(query) ? (this.deps.search?.() ?? []) : [];
+    // A Claude search whose attempts are used up is not bought again, but the person's links can still be read: research goes on
+    // with them and says the search did not run. With no link, finding no pages is reported as the search's attempts running out.
+    const searchExhausted = providers.some((p) => p.name === "claude") && (await this.attemptsMade(fingerprint, "research.search")) >= MAX_ATTEMPTS;
+    if (searchExhausted) providers = providers.filter((p) => p.name !== "claude");
+    // Both calls must fit before either starts. The CLI checks a cap only between turns, so a search that overruns
+    // its own can still leave too little for the researcher: this check makes that unlikely, not impossible.
+    const needed = route.capUsd + (providers.some((p) => p.name === "claude") ? SEARCH_CAP_USD : 0);
+    if (remainingUsd(this.run.budget) < needed) {
+      throw new Stop("budget_exhausted", `research may cost up to $${needed.toFixed(2)}, more than this production's remaining budget; raise it to continue`);
+    }
+    let urls: string[] = [];
+    let searchCost = 0;
+    for (const provider of providers) {
+      const found = await this.search(provider, query, fingerprint);
+      searchCost += found.charged;
+      if (found.outcome.ok) {
+        urls = found.outcome.urls;
+        break;
+      }
+      // A search stopped at its own cap ends the run, as in carousel research: the next one would meet the same cap. The cap is
+      // fixed for each search, so this is not the production's budget running out and raising the budget changes nothing: the run fails.
+      if (found.outcome.code === "budget_exceeded") {
+        this.report("research", this.productionId, "failed", "web search reached its per-call limit", started, searchCost || null, null);
+        // On its last try Resume cannot search again: it reads the person's links, or there is nothing left to try.
+        const left = MAX_ATTEMPTS - (await this.attemptsMade(fingerprint, "research.search"));
+        const next = left > 0 ? "Resume searches again, or start a new production with a link to a source in its instruction" : links.length > 0 ? "its tries are used up, so Resume reads only the links in the instruction" : "its tries are used up, so start a new production with a link to a source in its instruction";
+        throw new Stop("failed", `the web search reached its fixed $${SEARCH_CAP_USD.toFixed(2)} per-call limit before it found pages, and was charged what it cost; ${next}`);
+      }
+    }
+    if (searchExhausted && urls.length === 0 && links.length > 0) {
+      // A free search may have run and found nothing: the message names what did not run, and what did.
+      const free = providers.length > 0;
+      this.findings.push({ code: "web_search_not_run", severity: "info", message: `${free ? "Claude's web search" : "web search"} was not run again, because its ${MAX_ATTEMPTS} tries for this instruction are used up${free ? ", and the other search found no pages" : ""}; research read only the links in the instruction` });
+    }
+    // A page whose address the production cannot store is never read: the researcher could not cite it.
+    const candidates = candidatePages(links, urls).filter((c) => storableUrl(c.url));
+    if (candidates.length === 0) {
+      this.report("research", this.productionId, "failed", providers.length > 0 ? "web search found nothing" : searchExhausted ? "web search was not run again (its tries are used up) and the instruction has no link" : "no web search could run and the instruction has no link", started, searchCost || null, null);
+      throw new Stop("failed", searchExhausted ? SEARCH_EXHAUSTED : "research found no pages to read; start a new production with a link to a source in its instruction, or Resume to search again");
+    }
+    this.checkAbort();
+    // Stop never waits for a slow page: reading is abandoned the moment the run is stopped.
+    const outcomes = await this.untilStopped(untilAborted((this.deps.retrieve ?? retrieveLinks)(candidates.map((c) => c.url)), this.deps.signal));
+    this.checkAbort();
+    const { pages } = selectPages(candidates, outcomes);
+    if (pages.length === 0) {
+      this.report("research", this.productionId, "failed", "no page could be read", started, searchCost || null, null);
+      // With the search's tries used up, only the person's links were read: Resume would not search again.
+      throw new Stop("failed", searchExhausted && urls.length === 0 ? "none of the links in the instruction could be read, and web search has no tries left; start a new production with a link that can be read" : "none of the pages research found could be read; start a new production with a link to a source in its instruction, or Resume to search again");
+    }
+    const bought = await this.callModel({
+      role: "researcher",
+      fingerprint,
+      step: { kind: "research", unit: this.productionId, started },
+      what: "research",
+      exhausted: RESEARCHER_EXHAUSTED,
+      systemPrompt: RESEARCHER_SYSTEM_PROMPT,
+      schema: RESEARCH_SCHEMA,
+      input: researchInput(this.doc, pages),
+    });
+    const costUsd = searchCost + bought.costUsd;
+    const parsed = parseResearch(bought.output, pages, this.deps.now());
+    if (!parsed.ok) {
+      this.report("research", this.productionId, "failed", parsed.message, started, costUsd, bought.model);
+      throw new Stop("failed", `research was not usable: ${parsed.message}; Resume tries again`);
+    }
+    // The text each source names is stored before the proposal is: verification reads exactly what research quoted from.
+    const texts = new Map(pages.map((p) => [textHash(p.text), p.text]));
+    for (const source of parsed.proposal.sources) await this.deps.service.writeSourceText(this.productionId, texts.get(source.blob)!);
+    return { proposal: parsed.proposal, costUsd, model: bought.model };
+  }
+
+  /** Settles with `work`, or ends the pass as stopped the moment the person stops the run; anything else `work` throws is left to throw. */
+  private async untilStopped<T>(work: Promise<T>): Promise<T> {
+    try {
+      return await work;
+    } catch (error) {
+      if (this.deps.signal.aborted) throw new Stop("stopped", null);
+      throw error;
+    }
+  }
+
+  /**
+   * One web search; a Claude web search is a paid call, reserved and charged like a model call. One the
+   * person stopped, or that its time limit stopped, is charged its whole reservation, never the figure the
+   * CLI printed while it was being stopped; so is one whose cost could not be read.
+   */
+  private async search(provider: SearchProvider, query: string, fingerprint: string): Promise<{ outcome: SearchOutcome; charged: number }> {
+    if (provider.name !== "claude") return { outcome: await provider.search(query, this.deps.signal), charged: 0 };
+    const attempt = await this.reserve({ fingerprint, role: "research.search", model: "claude-web-search", effort: "default", capUsd: SEARCH_CAP_USD, exhausted: SEARCH_EXHAUSTED });
+    const outcome = await provider.search(query, this.deps.signal, { budgetUsd: SEARCH_CAP_USD });
+    const stopped = outcome.ok ? undefined : outcome.stopped;
+    const cancelled = this.deps.signal.aborted || stopped === "cancelled";
+    // As for a model call (`ModelRuntime.call`), a cost that is not a finite, non-negative number is no settled account, and a
+    // negative or non-finite figure must never reduce what the run has spent: the whole cap is charged.
+    const reported = outcome.costUsd;
+    const invalidCost = reported !== null && reported !== undefined && !(typeof reported === "number" && Number.isFinite(reported) && reported >= 0);
+    const unsettled = cancelled || stopped === "timed_out" || outcome.costUnknown === true || invalidCost;
+    const status = cancelled ? "cancelled" : unsettled ? "uncertain" : outcome.ok ? "succeeded" : "failed";
+    // A search that never launched spent nothing; one with no settled account is charged its whole cap.
+    const charged = await this.settle(attempt, { status, costUsd: unsettled ? null : (outcome.costUsd ?? 0), model: attempt.model });
+    if (cancelled) throw new Stop("stopped", null);
+    return { outcome, charged };
+  }
+
+  // -- claim verification ----------------------------------------------------------
+
+  /**
+   * Verifies every claim whose verdict is not current (#344): each in its own
+   * call that holds only the claim and its cited passages, at most
+   * VERIFY_CONCURRENCY at once, then all new verdicts committed in one service
+   * run. A verdict is current while it describes the claim's content and was
+   * made under this prompt and rubric: a change to one claim re-verifies only
+   * that claim, a version bump re-verifies each claim once, and an undo or
+   * restore to content judged before reuses the recorded verdict with no new
+   * call. A verdict the step ledger knows nothing about (a lost ledger, one
+   * made elsewhere) is kept, as research is.
+   *
+   * A claim that cannot be given a verdict (its attempts are used up, or the
+   * verdict stored for it is damaged) stays unassessed, which nothing
+   * narrates, and the pass says so and goes on. Any other failure stops the
+   * pass, but only after the verdicts already bought are committed.
+   */
+  private async verifyClaims(): Promise<void> {
+    if (this.run.pipeline !== "narrated") return;
+    const earlier = new Map<string, StepRecord[]>();
+    for (const record of await this.deps.ledger.listSteps()) if (record.kind === "verify-claim") earlier.set(record.unit, [...(earlier.get(record.unit) ?? []), record]);
+    const pending: VerifyWork[] = [];
+    for (const claim of this.doc.research?.claims ?? []) {
+      if (!needsVerification(claim)) continue;
+      const started = Date.now();
+      const fp = fingerprint({ kind: "verify-claim", unit: claim.id, inputs: { basis: claimBasis(this.doc, claim), prompt: VERIFY_PROMPT_VERSION, rubric: VERIFY_RUBRIC_VERSION } });
+      const records = earlier.get(claim.id) ?? [];
+      const made = records.find((r) => r.status === "succeeded" && r.fingerprint === fp.fingerprint);
+      const held = currentVerification(this.doc, claim);
+      // The document's verdict is current only if it is the one made under these versions: an undo or a restore can bring back an older version's verdict for the same content.
+      if (held && (made ? sameVerification(made.proposal, held) : records.length === 0)) this.report("verify-claim", claim.id, "reused", made ? "unchanged" : "assessed before this ledger; kept as it is", started);
+      else pending.push({ claim, fp, started, records });
+    }
+    if (pending.length === 0) return;
+    const outcome = await eachLimited(pending, VERIFY_CONCURRENCY, (work, stopped) => this.verifyClaim(work, stopped));
+    const done = outcome.results.filter((r): r is Verified => r.kind === "verdict");
+    const unassessed = outcome.results.filter((r): r is Unassessed => r.kind === "unassessed");
+    for (const u of unassessed) {
+      // Information, not a decision for the person: nothing narrates the claim, so the run is not held before review for it.
+      this.findings.push({ code: "claim_not_verified", severity: "info", message: `the claim "${excerpt(u.claim.text)}" could not be verified (${u.why}) and will not be narrated; ${CLAIM_RETRY}` });
+      this.report("verify-claim", u.claim.id, "failed", u.why, u.started);
+      this.deps.log("claim_not_verified", { productionId: this.productionId, claimId: u.claim.id });
+    }
+    // A claim left unassessed holds no verdict: one made under earlier versions is cleared, so nothing narrates what could not be verified now.
+    const cleared = unassessed.filter((u) => currentVerification(this.doc, u.claim));
+    let commitFailure: unknown;
+    try {
+      await this.commit("Claim verification", [
+        ...done.map((d) => ({ id: d.record.changeSetId!, ops: [{ op: "setClaimVerification", claimId: d.claim.id, verification: d.record.proposal as ClaimVerification }] as ProductionOp[] })),
+        ...cleared.map((u) => ({ id: `cs-unverify-${digest([u.claim.id, this.doc.revision]).slice(0, 16)}`, ops: [{ op: "setClaimVerification", claimId: u.claim.id, verification: null }] as ProductionOp[] })),
+      ]);
+      const counts = new Map<string, number>();
+      for (const d of done) {
+        const verification = d.record.proposal as ClaimVerification;
+        counts.set(verification.verdict, (counts.get(verification.verdict) ?? 0) + 1);
+        await this.deps.ledger.writeStep({ ...d.record, status: "succeeded", outputs: { verdict: verification.verdict }, at: this.deps.now() });
+        this.report("verify-claim", d.claim.id, d.reused ? "reused" : "ran", d.why, d.started, d.cost, d.model);
+      }
+      if (done.length > 0) {
+        const summary = CLAIM_VERDICTS.filter((v) => counts.has(v)).map((v) => `${counts.get(v)} ${v}`).join(", ");
+        this.findings.push({ code: "claims_verified", severity: "info", message: `${done.length} claim${done.length === 1 ? "" : "s"} assessed against ${done.length === 1 ? "its" : "their"} cited passages: ${summary}` });
+        this.deps.log("claims_verified", { productionId: this.productionId, claims: done.length, ...Object.fromEntries(counts) });
+      }
+    } catch (error) {
+      commitFailure = error;
+    }
+    // What stopped the work is what the run reports; a commit that failed too is left for the next pass, which commits the stored verdicts.
+    if (outcome.failed) throw outcome.failure;
+    if (commitFailure) throw commitFailure;
+  }
+
+  /** One claim's verdict: recorded earlier for this content, decided without a call when no passage is stored, or the verifier's. */
+  private async verifyClaim(work: VerifyWork, stopped: () => boolean): Promise<VerifyResult> {
+    const { claim, fp, started } = work;
+    const basis = claimBasis(this.doc, claim);
+    // A record of these exact inputs that was kept or is being committed is used again, valid or not: a damaged one leaves the claim unassessed, it never buys a verdict again.
+    const stored = await this.deps.ledger.readStep(fp.fingerprint);
+    if (stored?.status === "committing" || stored?.status === "succeeded") {
+      if (!isStoredVerification(stored.proposal, basis)) return { kind: "unassessed", claim, started, why: "the verdict stored for it is not valid" };
+      return { kind: "verdict", claim, record: stored, why: "the verdict made earlier for this content; no new model call", cost: null, model: null, started, reused: true };
+    }
+    const passages: LocatedPassage[] = [];
+    let missing = false;
+    for (const evidence of claim.evidence ?? []) {
+      const source = this.doc.research!.sources.find((s) => s.id === evidence.sourceId);
+      const text = source ? await this.deps.service.readSourceText(this.productionId, source.blob) : null;
+      const at = text ? locateQuote(text, evidence.quote) : null;
+      if (!source || !text || !at) {
+        missing = true;
+        continue;
+      }
+      passages.push({ sourceTitle: source.title, quote: evidence.quote, context: contextAround(text, at) });
+    }
+    let verification: ClaimVerification;
+    let cost: number | null = null;
+    let model: string | null = null;
+    let why: string;
+    if (passages.length === 0) {
+      verification = unsupportedWithoutPassages(basis, (claim.evidence?.length ?? 0) > 0);
+      why = "no cited passage is in a stored source; unsupported without a model call";
+    } else {
+      // Checked here, not left to the reservation, so a claim out of attempts never stops the claims beside it.
+      if ((await this.attemptsMade(fp.fingerprint, "verifier")) >= MAX_ATTEMPTS) return { kind: "unassessed", claim, started, why: `${MAX_ATTEMPTS} attempts did not give a usable verdict` };
+      let bought: { output: unknown; costUsd: number; model: string };
+      try {
+        bought = await this.callModel({
+          role: "verifier",
+          fingerprint: fp.fingerprint,
+          step: { kind: "verify-claim", unit: claim.id, started },
+          what: "a claim's verification",
+          exhausted: `a claim's verification was attempted ${MAX_ATTEMPTS} times without a usable verdict; ${CLAIM_RETRY}`,
+          systemPrompt: VERIFIER_SYSTEM_PROMPT,
+          schema: VERIFY_SCHEMA,
+          input: verifyInput(claim, passages),
+          unless: stopped,
+        });
+      } catch (error) {
+        if (error instanceof Skipped) return { kind: "skipped" };
+        throw error;
+      }
+      cost = bought.costUsd;
+      model = bought.model;
+      const judged = parseVerdict(bought.output);
+      const verdict = judged ? verificationOf(judged, missing ? "missing" : "found", basis) : null;
+      if (!verdict || !isStoredVerification(verdict, basis)) {
+        this.report("verify-claim", claim.id, "failed", "the verdict was not in the requested shape", started, cost, model);
+        throw new Stop("failed", "a claim's verification was not usable; Resume tries again");
+      }
+      verification = verdict;
+      // An edit clears a claim's verdict, so a claim with none was edited when the ledger holds records of it; one that keeps a current verdict is here because the versions changed.
+      why = claim.verification ? (currentVerification(this.doc, claim) ? "the verifier's prompt or rubric changed since it was verified" : "the claim changed since it was verified") : work.records.length > 0 ? "the claim changed since it was verified" : "not verified yet";
+    }
+    const record = this.record("verify-claim", claim.id, fp, { status: "committing", proposal: verification, changeSetId: `cs-verify-${fp.fingerprint.slice(0, 16)}`, costUsd: cost, model });
+    await this.deps.ledger.writeStep(record);
+    return { kind: "verdict", claim, record, why, cost, model, started, reused: false };
+  }
+
+  // -- narrated script ---------------------------------------------------------------
+
+  /** The content basis of each claim a line cites, by id (null for one not in the dossier): what the line memory keeps of them (#356). */
+  private claimBases(claimIds: readonly string[]): ClaimBases {
+    const claims = new Map((this.doc.research?.claims ?? []).map((c) => [c.id, c]));
+    return new Map(claimIds.map((id) => {
+      const claim = claims.get(id);
+      return [id, claim ? claimBasis(this.doc, claim) : null];
+    }));
+  }
+
+  /** The content basis of each claim a line cites, as one digest: what changes when any of them is corrected. */
+  private citesDigest(claimIds: readonly string[]): string {
+    return citesOf(claimIds, this.claimBases(claimIds));
+  }
+
+  /** The claims that may be narrated now, by id. */
+  private narratableIds(): Set<string> {
+    return narratableClaimIds(this.doc);
+  }
+
+  /** Whether each claim a line cites may be narrated, as one digest: what changes when a verdict does without the claim's content changing. */
+  private narratableDigest(claimIds: readonly string[], narratable: ReadonlySet<string> = this.narratableIds()): string {
+    return digest(claimIds.map((id) => narratable.has(id)));
+  }
+
+  /**
+   * Per line, what automatic production wrote: the line's digest, the basis of the claims it cites and whether each may be
+   * narrated, from the document the writer saw. Computed before the commit and kept on the step's record, so what is recorded
+   * is what was proposed, never what a reload shows after a person's edit made in between.
+   */
+  private writtenOutputs(lines: ReadonlyArray<{ id: string; text: string; claimIds: string[] }>): Record<string, string> {
+    const narratable = this.narratableIds();
+    const out: Record<string, string> = {};
+    for (const line of lines) {
+      const bases = this.claimBases(line.claimIds);
+      Object.assign(out, memoryOutputs(line.id, { line: lineDigest(line), cites: citesOf(line.claimIds, bases), links: linksDigest(line.claimIds), bases, ok: this.narratableDigest(line.claimIds, narratable) }));
+    }
+    return out;
+  }
+
+  /**
+   * The outputs a script, revision or repair record should hold: its own when it has them, else rebuilt from its proposal (a record
+   * written before outputs were kept with it, or settled without them). A rebuilt baseline uses the claims as they are now, so
+   * a claim corrected before the rebuild is not seen as a change; one corrected after it is.
+   */
+  private lineOutputsOf(record: StepRecord, known: ReadonlySet<string>): Record<string, string> {
+    if (Object.keys(record.outputs).some((k) => k.startsWith("line:"))) return record.outputs;
+    if (record.kind === "script" && isScriptProposal(record.proposal, known)) return { ...record.outputs, ...this.writtenOutputs(proposedLines(record.proposal)) };
+    if (record.kind === "revise-line" && isLineRevision(record.proposal, known)) return { ...record.outputs, ...this.writtenOutputs([{ id: record.unit, ...record.proposal }]) };
+    if (record.kind === "repair-chapter") {
+      // A repair that changed no line has none to rebuild: its outputs (the round and the chapter it left) stay as they are, never rewritten.
+      const written = this.writtenOutputs(linesWritten(record.proposal, known).map((r) => ({ id: r.lineId, text: r.text, claimIds: r.claimIds })));
+      return Object.keys(written).length > 0 ? { ...record.outputs, ...written } : record.outputs;
+    }
+    return record.outputs;
+  }
+
+  private knownClaimIds(): Set<string> {
+    return new Set((this.doc.research?.claims ?? []).map((c) => c.id));
+  }
+
+  /**
+   * Writes the chaptered script once (#345), from the brief, the target
+   * duration and the claims that may be narrated, with the storyboard bridge.
+   * A script present is kept; a later change of its inputs is reported, and
+   * the lines whose claims changed are revised one by one instead.
+   */
+  private async script(): Promise<void> {
+    const started = Date.now();
+    const unit = this.productionId;
+    const claims = narratableClaims(this.doc);
+    const brief = this.doc.brief;
+    const fp = fingerprint({
+      kind: "script",
+      unit,
+      inputs: {
+        brief: this.briefInput(),
+        target: brief.targetDurationMs,
+        platform: this.doc.format.platform,
+        brand: this.deps.brand.name,
+        claims: claims.map((c) => [c.id, c.text, c.basis]),
+        prompt: SCRIPT_PROMPT_VERSION,
+        rate: NARRATION_WPM,
+      },
+    });
+    if (this.doc.script || this.doc.storyboard) {
+      const last = await this.lastRecord("script", unit);
+      if (last && last.fingerprint !== fp.fingerprint && (last.inputs.brief !== fp.inputs.brief || last.inputs.target !== fp.inputs.target)) {
+        this.findings.push({ code: "instruction_changed", severity: "info", message: "the brief or its target length changed after the script was written; the script is kept as it is" });
+      }
+      this.report("script", unit, "reused", last?.fingerprint === fp.fingerprint ? "unchanged" : "a script is present; it is never rewritten whole", started);
+      return;
+    }
+    if (!brief.objective?.value) throw new Stop("failed", "the production has no instruction to start from");
+    let record = await this.deps.ledger.readStep(fp.fingerprint);
+    let cost: number | null = null;
+    let model: string | null = null;
+    let why = claims.length === 0 ? "no script yet; no claim may be narrated, so it states no facts" : "no script yet";
+    // A record of these exact inputs is used again whatever it holds: a damaged one is stopped on below, never replaced by a new paid call.
+    const reusable = record?.status === "committing" || record?.status === "succeeded";
+    if (!reusable) {
+      const bought = await this.callModel({
+        role: "director.script",
+        fingerprint: fp.fingerprint,
+        step: { kind: "script", unit, started },
+        what: "the script",
+        exhausted: `the script was attempted ${MAX_ATTEMPTS} times without being kept; ${SCRIPT_RETRY}`,
+        systemPrompt: SCRIPT_SYSTEM_PROMPT,
+        schema: SCRIPT_SCHEMA,
+        input: scriptInput(this.doc, this.deps.brand.name, claims),
+      });
+      cost = bought.costUsd;
+      model = bought.model;
+      const parsed = parseScript(bought.output, claims, wordRange(this.doc), { maxDurationMs: this.doc.format.maxDurationMs, fps: this.doc.format.fps });
+      if (!parsed.ok) {
+        this.report("script", unit, "failed", parsed.message, started, cost, model);
+        throw new Stop("failed", `the script was not usable: ${parsed.message}; Resume tries again`);
+      }
+      record = this.record("script", unit, fp, { status: "committing", proposal: parsed.proposal, changeSetId: `cs-script-${fp.fingerprint.slice(0, 16)}`, costUsd: cost, model, outputs: this.writtenOutputs(proposedLines(parsed.proposal)) });
+      await this.deps.ledger.writeStep(record);
+    } else {
+      why = "committing the script written earlier for these inputs; no new model call";
+    }
+    const proposal = record!.proposal;
+    if (!isScriptProposal(proposal, this.knownClaimIds())) throw new Stop("failed", STORED_SCRIPT_INVALID);
+    const outputs = this.lineOutputsOf(record!, this.knownClaimIds());
+    if (claims.length === 0) this.findings.push({ code: "no_narratable_claims", severity: "info", message: "no claim was assessed as supported by its sources, so the script states no facts" });
+    await this.commit("Narrated script", [{ id: record!.changeSetId!, ops: scriptOps(proposal) }]);
+    await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs: { ...outputs, scenes: digest(this.sceneIds()) }, at: this.deps.now() });
+    this.report("script", unit, "ran", why, started, cost, model);
+    await this.advanceStage("storyboard", [fp.fingerprint]);
+  }
+
+  /** A line in the document as it is now, with its section; null once it is gone. */
+  private findLine(lineId: string) {
+    for (const section of this.doc.script?.sections ?? []) {
+      const index = section.lines.findIndex((l) => l.id === lineId);
+      if (index >= 0) return { section, index, line: section.lines[index] };
+    }
+    return null;
+  }
+
+  /**
+   * What the ledger remembers about each line: records that lost their line outputs get them rebuilt from their proposal,
+   * once. `lost` says the ledger no longer holds the script of a script automatic production made, so which lines it wrote
+   * is not known (a production made by hand has no script of its own to lose).
+   */
+  private async lineMemory(): Promise<{ memories: Map<string, LineMemory[]>; lost: boolean }> {
+    const known = this.knownClaimIds();
+    const records: StepRecord[] = [];
+    let scripted = false;
+    for (const record of await this.deps.ledger.listSteps()) {
+      if (record.kind === "script" && record.status === "succeeded") scripted = true;
+      if (record.status === "succeeded" && LINE_WRITERS.has(record.kind) && !Object.keys(record.outputs).some((k) => k.startsWith("line:"))) {
+        const outputs = this.lineOutputsOf(record, known);
+        if (outputs !== record.outputs) {
+          const rebuilt = { ...record, outputs };
+          await this.deps.ledger.writeStep(rebuilt);
+          records.push(rebuilt);
+          continue;
+        }
+      }
+      records.push(record);
+    }
+    return { memories: lineMemories(records), lost: this.doc.script?.origin === "generated" && !scripted };
+  }
+
+  /**
+   * The lines nothing in the ledger attributes to anyone after it lost its script: no record of automatic production
+   * matches them, and they are as the pass first looked at them (or were never looked at). Only the person's edit makes
+   * such a line theirs, and the first memory is the baseline for it: the newest would be replaced by a later look at a line
+   * edited with its claim links kept.
+   */
+  private unattributed(memories: ReadonlyMap<string, LineMemory[]>, lost: boolean): Set<string> {
+    const out = new Set<string>();
+    if (!lost) return out;
+    for (const line of this.scriptLines()) {
+      const seen = memories.get(line.id) ?? [];
+      const now = lineDigest(line);
+      if (isWrittenLine(seen, now)) continue;
+      if (seen.length === 0 || (seen[0].origin === "seen" && seen[0].line === now)) out.add(line.id);
+    }
+    return out;
+  }
+
+  /** Remembers a line the pass did not write, as it is now. */
+  private async rememberLine(memories: Map<string, LineMemory[]>, lineId: string, line: string, links: string, remember: { cites: string; bases: ClaimBases | null; noticed: boolean }): Promise<void> {
+    const fp = fingerprint({ kind: "line-seen", unit: lineId, inputs: { line, cites: remember.cites, noticed: remember.noticed } });
+    const record = this.record("line-seen", lineId, fp, { outputs: memoryOutputs(lineId, { line, cites: remember.cites, links, bases: remember.bases, ok: null, noticed: remember.noticed }) });
+    await this.deps.ledger.writeStep(record);
+    memories.set(lineId, [...(memories.get(lineId) ?? []), { origin: "seen", line, cites: remember.cites, links, bases: remember.bases, ok: null, noticed: remember.noticed, at: record.at }]);
+  }
+
+  /** The brief as the script reads it. */
+  private briefInput(): unknown[] {
+    const brief = this.doc.brief;
+    return [brief.objective?.value ?? "", brief.audience?.value ?? "", brief.centralMessage?.value ?? "", brief.callToAction?.value ?? "", brief.tone, brief.mustInclude.map((i) => i.text), brief.mustAvoid.map((i) => i.text)];
+  }
+
+  /**
+   * Looks at each script line by its id, in the document as the earlier commits in this pass left it (#345): a line
+   * automatic production wrote whose cited claims changed is revised, one model call and one change set scoped to that
+   * line each; a line a person wrote or edited is never rewritten, and a change under it is reported until they edit it.
+   * Lines are never found by position: a person's insertion between two commits moves every later one.
+   */
+  private async reviseLines(): Promise<void> {
+    const { memories, lost } = await this.lineMemory();
+    let narratable = this.narratableIds();
+    let snapshot = this.doc;
+    for (const id of this.scriptLines().map((l) => l.id)) {
+      const found = this.findLine(id);
+      if (!found) continue;
+      if (this.doc !== snapshot) {
+        snapshot = this.doc;
+        narratable = this.narratableIds();
+      }
+      const { line } = found;
+      const started = Date.now();
+      const digestNow = lineDigest(line);
+      const links = linksDigest(line.claimIds);
+      const bases = this.claimBases(line.claimIds);
+      const judged = judgeLine(memories.get(id) ?? [], { line: digestNow, cites: citesOf(line.claimIds, bases), links, claimIds: line.claimIds, bases, ok: this.narratableDigest(line.claimIds, narratable), cited: line.claimIds.length > 0 });
+      if (judged.act === "none") {
+        // After a lost ledger every line nothing recorded is looked at once, uncited ones too, so an edit of any of them can be told from the line as it was.
+        if (lost && line.claimIds.length === 0 && (memories.get(id) ?? []).length === 0) await this.rememberLine(memories, id, digestNow, links, { cites: this.citesDigest([]), bases, noticed: false });
+        continue;
+      }
+      if (judged.act === "revise") {
+        await this.reviseLine(id, started);
+        continue;
+      }
+      if (judged.act === "notice") {
+        this.findings.push({ code: "claim_changed_under_edited_line", severity: "material", lineIds: [line.id], message: `a claim cited by a line you wrote or edited changed: "${excerpt(line.text)}"; ${lockedScriptLine(this.doc, line.id) ? `check that line: ${settleAdvice(this.doc, line.id)}` : "check that line, and rewrite it in the Outline to settle this"}` });
+        this.report("revise-line", line.id, "skipped", "this line is yours; it is never rewritten", started);
+      }
+      if (judged.remember) await this.rememberLine(memories, id, digestNow, links, judged.remember);
+    }
+  }
+
+  private async reviseLine(lineId: string, started: number): Promise<void> {
+    const found = this.findLine(lineId);
+    if (!found) return;
+    const { section, index, line } = found;
+    // A script the person approved is theirs, as a scene they decided is: none of its lines is rewritten.
+    if (this.doc.script?.status === "approved") {
+      this.findings.push({ code: "claim_changed_in_approved_script", severity: "material", lineIds: [line.id], message: `a claim cited by a line of the script you approved changed: "${excerpt(line.text)}"; automatic production leaves an approved script as it is, so ${settleAdvice(this.doc, line.id)}` });
+      this.report("revise-line", line.id, "skipped", "the script was approved", started);
+      return;
+    }
+    // A line can be in several scenes. One the person decided (approved, locked, marked final, rejected or sent back, or edited by hand) is theirs, and a line in it is never rewritten.
+    const holders = (this.doc.storyboard?.scenes ?? []).filter((x) => x.scriptLineIds.includes(line.id));
+    const scene = holders.find((x) => heldBy(this.doc, x) !== null) ?? null;
+    const heldScene = scene ? heldBy(this.doc, scene) : null;
+    if (scene && heldScene) {
+      this.findings.push({ code: "claim_changed_in_held_scene", severity: "material", sceneId: scene.id, lineIds: [line.id], message: `a claim cited by a line in a scene ${heldScene} changed: "${excerpt(line.text)}"; automatic production leaves that scene as it is, so ${settleAdvice(this.doc, line.id)}` });
+      this.report("revise-line", line.id, "skipped", `its scene was ${heldScene}`, started);
+      return;
+    }
+    const claims = narratableClaims(this.doc);
+    const narratable = new Set(claims.map((c) => c.id));
+    const byId = new Map((this.doc.research?.claims ?? []).map((c) => [c.id, c]));
+    const cited = line.claimIds.filter((id) => byId.has(id)).map((id) => ({ text: byId.get(id)!.text, narratable: narratable.has(id) }));
+    const fp = fingerprint({ kind: "revise-line", unit: line.id, inputs: { line: lineDigest(line), cites: this.citesDigest(line.claimIds), ok: this.narratableDigest(line.claimIds, narratable), claims: claims.map((c) => [c.id, c.text]), prompt: REVISE_PROMPT_VERSION } });
+    let record = await this.deps.ledger.readStep(fp.fingerprint);
+    let cost: number | null = null;
+    let model: string | null = null;
+    let why = "a claim this line cites changed";
+    // A record of these exact inputs is used again whatever it holds: a damaged one is reported below, never replaced by a new paid call.
+    if (!(record?.status === "committing" || record?.status === "succeeded")) {
+      const bought = await this.callModel({
+        role: "director.script",
+        fingerprint: fp.fingerprint,
+        step: { kind: "revise-line", unit: line.id, started },
+        what: "a line's revision",
+        exhausted: `a line's revision was attempted ${MAX_ATTEMPTS} times without being kept; rewrite the line in the Outline to settle it`,
+        systemPrompt: REVISE_SYSTEM_PROMPT,
+        schema: REVISE_SCHEMA,
+        input: reviseInput({ line: line.text, before: section.lines[index - 1]?.text ?? null, after: section.lines[index + 1]?.text ?? null, cited, claims }),
+      });
+      cost = bought.costUsd;
+      model = bought.model;
+      const parsed = parseRevision(bought.output, claims);
+      if (!parsed.ok) {
+        this.report("revise-line", line.id, "failed", parsed.message, started, cost, model);
+        throw new Stop("failed", `a line's revision was not usable: ${parsed.message}; Resume tries again`);
+      }
+      // The same words are no revision when a claim the line cited can no longer be narrated: the line would still state what it may not.
+      if (parsed.line.text === line.text && cited.some((c) => !c.narratable)) {
+        const message = "the revised line has the same words although a claim it cited can no longer be narrated";
+        this.report("revise-line", line.id, "failed", message, started, cost, model);
+        throw new Stop("failed", `a line's revision was not usable: ${message}; Resume tries again`);
+      }
+      record = this.record("revise-line", line.id, fp, { status: "committing", proposal: parsed.line, changeSetId: `cs-revise-${fp.fingerprint.slice(0, 16)}`, costUsd: cost, model, outputs: this.writtenOutputs([{ id: line.id, ...parsed.line }]) });
+      await this.deps.ledger.writeStep(record);
+    } else {
+      why = "the revision made earlier for this line and these claims; no new model call";
+    }
+    // A stored revision that is not valid is never committed or bought again: the line stays as it is, and the person can rewrite it.
+    const next = record!.proposal;
+    if (!isLineRevision(next, this.knownClaimIds())) {
+      this.findings.push({ code: "stored_revision_invalid", severity: "material", lineIds: [line.id], message: `the revision stored for the line "${excerpt(line.text)}" is not valid, so it was not applied; rewrite the line in the Outline` });
+      this.report("revise-line", line.id, "failed", "the stored revision is not valid", started);
+      return;
+    }
+    // A person's edit made while the model was called changes the production's generation, so the commit is refused and the pass starts again (`commit`): a line that moved or was edited is never rewritten.
+    const outputs = this.lineOutputsOf(record!, this.knownClaimIds());
+    await this.commit(
+      "Line revised after a claim it cites changed",
+      [{ id: record!.changeSetId!, ops: [{ op: "editScriptLine", lineId: line.id, text: next.text, claimIds: next.claimIds, estimatedMs: estimateMs(next.text) }] }],
+      // The scene showing the line is named too: a realized scene changes only when its change names it.
+      [{ kind: "script-line", lineId: line.id }, ...holders.map((x) => ({ kind: "scene" as const, sceneId: x.id }))]
+    );
+    await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs, at: this.deps.now() });
+    this.report("revise-line", line.id, "ran", why, started, cost, model);
+  }
+
+  // -- editorial review ------------------------------------------------------------
+
+  /**
+   * Reviews each chapter against the editorial rubric (#346) and repairs its
+   * material findings, at most two rounds per chapter; what is still open
+   * holds readiness, with findings a person can act on. A chapter in which
+   * automatic production's lines and titles are unchanged keeps its review.
+   */
+  private async reviewChapters(): Promise<void> {
+    for (const { chapter } of (await this.editorialState()).views) await this.reviewChapter(chapter.id);
+  }
+
+  /**
+   * The chapters as the review sees them: what automatic production wrote, which is every line whose text the line memory
+   * holds and every title of a scene whose plan it last changed. A person's own lines and titles are not in them. After a
+   * lost ledger the lines nothing attributes to anyone are in them too, never to be changed (`unattributed`): a review that
+   * left them out would let the hold disappear with the records.
+   */
+  private async editorialState(): Promise<{ views: ChapterView[]; unattributed: ReadonlySet<string> }> {
+    const { memories, lost } = await this.lineMemory();
+    const unattributed = this.unattributed(memories, lost);
+    const reviewed = new Set(this.scriptLines().filter((l) => unattributed.has(l.id) || isWrittenLine(memories.get(l.id) ?? [], lineDigest(l))).map((l) => l.id));
+    return { views: chapterViews(this.doc, reviewed), unattributed };
+  }
+
+  /**
+   * The lines and titles a review covers, each as a digest: a line's text and claims with what those claims say, and a
+   * title's text. A review made of these is kept for any chapter whose items are among them, in order (see `review`).
+   */
+  private reviewItems(view: ChapterView): string[] {
+    const claims = new Map((this.doc.research?.claims ?? []).map((c) => [c.id, c]));
+    const basis = (id: string) => {
+      const claim = claims.get(id);
+      return claim ? claimBasis(this.doc, claim) : null;
+    };
+    return [...view.lines.map((l) => digest(["line", l.id, l.text, l.claimIds.map((id) => [id, basis(id)])])), ...view.titles.map((t) => digest(["title", t.text]))];
+  }
+
+  /** What a repair round depends on in the chapter: its narrated lines and their claims, and the titles it shows. */
+  private chapterDigest(view: ChapterView): string {
+    return digest([view.lines.map((l) => [l.id, l.text, l.claimIds]), view.titles.map((t) => [t.sceneIds, t.text])]);
+  }
+
+  /**
+   * Review, repair and review again until nothing material is open, nothing is left a repair may change, or the rounds are
+   * spent. One call makes at most `MAX_REPAIR_ROUNDS` repairs, whatever the ledger says: `made` is the round of the last
+   * repair this call made, so the round rises with every repair, and a stop is honoured between one and the next.
+   */
+  private async reviewChapter(chapterId: string): Promise<void> {
+    let made = 0;
+    for (;;) {
+      this.checkAbort();
+      const { views, unattributed } = await this.editorialState();
+      const view = views.find((v) => v.chapter.id === chapterId);
+      if (!view || (view.lines.length === 0 && view.titles.length === 0)) return;
+      const history = await this.repairHistory(view);
+      // With no line of its own left, a chapter keeps what its earlier review found about its titles; nothing is bought for them alone.
+      const reviewed = await this.review(view, view.lines.length > 0, history.earlier);
+      if (!reviewed) return;
+      const findings = reviewed.findings;
+      const round = Math.max(history.rounds, made);
+      // A title is reported, never rewritten: it cites no claim, and a change to the chapter list is outside any scene's scope.
+      // A finding the report drops (see `takenOn`) buys nothing: what is repaired is what is reported.
+      const material = findings.filter((f) => f.severity === "material" && f.title === null && !takenOn(view, f));
+      const changeable = this.changeableLines(view, unattributed);
+      // A repair is bought only for a finding it can act on, and may then change every line of the chapter that is its to change: what settles a finding about order or number is often in the lines around the one it names (#386).
+      const actionable = material.some((f) => (f.lineId ? changeable.has(f.lineId) : changeable.size > 0));
+      if (!actionable || round >= MAX_REPAIR_ROUNDS || !(await this.repairChapter(view, material, changeable, round + 1, history))) {
+        this.reportEditorial(view, findings, round, changeable, unattributed);
+        return;
+      }
+      made = round + 1;
+    }
+  }
+
+  /**
+   * What a chapter's repair rounds follow, and how many it has used. The anchor is the script and the revisions of the
+   * chapter's lines, by fingerprint: the writes automatic production made for a reason other than a repair. A repair
+   * records the history it followed (`named`: the current anchor and every record an earlier repair of the chapter
+   * named), and counts as a round while it names every record of the current anchor, so a round is tied to the history
+   * it came after, never to a clock (a stepped-back clock, or a record from a machine whose clock ran ahead, gives
+   * nothing back). A record some repair of the chapter has named is never new, whenever it returns to the anchor: a
+   * deleted line that an undo or a re-insertion brings back, or a section a regrouping takes out of the chapter and
+   * puts back, regains its revisions without regaining a round. Only a record no repair of the chapter named, a
+   * revision after a corrected claim, is new, and starts the rounds again.
+   * The count follows the chapter's history, not its content, so nothing a person does (editing or deleting a line only
+   * removes records from the anchor), no undo or restore, no stop or crash, and no repair that changed no line gives a
+   * round back. A repair made before anchors were recorded names none and counts, so a ledger of that kind fails toward
+   * fewer rounds, never more.
+   * `earlier` is what the counted rounds found and changed, oldest first, for the next review and repair to read (#386).
+   */
+  private async repairHistory(view: ChapterView): Promise<{ rounds: number; named: string[]; earlier: ChapterRepair[] }> {
+    const ids = new Set((this.doc.script?.sections ?? []).filter((s) => view.chapter.sectionIds.includes(s.id)).flatMap((s) => s.lines.map((l) => l.id)));
+    const records = (await this.deps.ledger.listSteps()).filter((r) => r.status === "succeeded");
+    const written = records.filter((r) => r.kind === "script" || r.kind === "revise-line");
+    const anchor = written.filter((r) => r.kind === "script" || ids.has(r.unit)).map((r) => r.fingerprint).sort();
+    const rubric = digest(EDITORIAL_RUBRIC_VERSION);
+    const prompt = digest(EDITORIAL_PROMPT_VERSION);
+    const repairs = records.filter((r) => r.kind === "repair-chapter" && r.unit === view.chapter.id);
+    const namedBy = (r: StepRecord) => (typeof r.outputs.anchor === "string" ? r.outputs.anchor.split(",") : []);
+    const follows = (r: StepRecord) => {
+      if (typeof r.outputs.anchor !== "string") return true;
+      const has = new Set(namedBy(r));
+      return anchor.every((fp) => has.has(fp));
+    };
+    // Only the ledger's own records can be named, so a damaged record cannot grow what a repair carries forward.
+    const known = new Set(written.map((r) => r.fingerprint));
+    const named = new Set([...anchor, ...repairs.flatMap(namedBy).filter((fp) => known.has(fp))]);
+    const roundOf = (r: StepRecord) => Number(r.outputs.round) || 0;
+    const counted = repairs.filter((r) => r.inputs.rubric === rubric && r.inputs.prompt === prompt && follows(r));
+    // By round and fingerprint, never by a clock, so the same ledger always tells a repair the same.
+    const earlier = [...counted].sort((a, b) => roundOf(a) - roundOf(b) || a.fingerprint.localeCompare(b.fingerprint)).flatMap((r) => (isChapterRepair(r.proposal, null) ? [r.proposal] : []));
+    return { rounds: Math.max(0, ...counted.map(roundOf)), named: [...named].sort(), earlier };
+  }
+
+  /**
+   * The lines of a chapter a repair may change. The view holds lines automatic production wrote (the line memory holds
+   * exactly their text, from the script, a revision or an earlier repair) and, after a lost ledger, lines nothing
+   * attributes to anyone; the latter are never changed, and neither is a line in a scene the person has decided
+   * (`heldBy`), in any of the scenes that show it. No line of a script the person approved is changed (#345).
+   */
+  private changeableLines(view: ChapterView, unattributed: ReadonlySet<string>): Set<string> {
+    const out = new Set<string>();
+    if (this.doc.script?.status === "approved") return out;
+    for (const line of view.lines) {
+      if (unattributed.has(line.id)) continue;
+      const holders = (this.doc.storyboard?.scenes ?? []).filter((x) => x.scriptLineIds.includes(line.id));
+      if (holders.every((x) => heldBy(this.doc, x) === null)) out.add(line.id);
+    }
+    return out;
+  }
+
+  /**
+   * The chapter's review: kept while nothing automatic production wrote in it changed. A person's edit of their own
+   * content never costs a call: what they own is not in the view, so an edit only takes items out of it, and a review
+   * made of at least these items, in the same order and context, still holds for what is left, less its findings about
+   * what is gone. A change to automatic content (a revised or repaired line, a corrected claim) is a new item and is
+   * reviewed again. Without `buy`, only a review already made is used (null when none holds).
+   * What the critic reads as context is no input either, so it never makes a review stale: the brief, the earlier chapters'
+   * lines, and what the chapter's earlier repair rounds found and changed (`earlier`, #386).
+   */
+  private async review(view: ChapterView, buy: boolean, earlier: readonly ChapterRepair[]): Promise<{ findings: EditorialFinding[] } | null> {
+    const started = Date.now();
+    const unit = view.chapter.id;
+    const items = this.reviewItems(view);
+    // The brief is the critic's context, not an input: a changed instruction never rewrites an existing
+    // script, so it does not re-review or repair one either (the script step reports the change).
+    // Whether any claim assessed as supported may be cited is: with none, every statement of fact is unsupported, and the
+    // critic is told so. A person's own assertion does not count, as nothing of theirs does.
+    const fp = fingerprint({
+      kind: "review-chapter",
+      unit,
+      inputs: { chapter: digest(items), title: view.chapter.title, claimsToCite: narratableClaims(this.doc).some((c) => c.basis === "assessed"), rubric: EDITORIAL_RUBRIC_VERSION, prompt: EDITORIAL_PROMPT_VERSION },
+    });
+    const kept = await this.keptReview(unit, fp, items, buy);
+    if (kept) {
+      const gone = kept.removed;
+      this.report("review-chapter", unit, "reused", gone === 0 ? "unchanged since its review" : `${gone} line${gone === 1 ? "" : "s"} or title${gone === 1 ? "" : "s"} it covered ${gone === 1 ? "is" : "are"} no longer in the review (yours now, or held from narration); the rest is unchanged`, started);
+      const lines = new Set(view.lines.map((l) => l.id));
+      const titles = new Set(view.titles.map((t) => t.text));
+      return { findings: kept.findings.filter((f) => (f.lineId === null && f.title === null) || (f.lineId !== null && lines.has(f.lineId)) || (f.title !== null && titles.has(f.title))) };
+    }
+    if (!buy) return null;
+    const last = await this.lastRecord("review-chapter", unit);
+    const bought = await this.callModel({
+      role: "critic.editorial",
+      fingerprint: fp.fingerprint,
+      step: { kind: "review-chapter", unit, started },
+      what: "a chapter's editorial review",
+      exhausted: `a chapter's editorial review was attempted ${MAX_ATTEMPTS} times without a usable answer; edit the chapter to try again`,
+      systemPrompt: CRITIC_SYSTEM_PROMPT,
+      schema: CRITIC_SCHEMA,
+      input: criticInput(this.doc, view, earlier),
+    });
+    const parsed = parseFindings(bought.output, view);
+    if (!parsed.ok) {
+      this.report("review-chapter", unit, "failed", parsed.message, started, bought.costUsd, bought.model);
+      throw new Stop("failed", `a chapter's editorial review was not usable: ${parsed.message}; Resume tries again`);
+    }
+    const open = parsed.findings.filter((f) => f.severity === "material").length;
+    await this.deps.ledger.writeStep(this.record("review-chapter", unit, fp, { proposal: parsed.findings, outputs: { material: String(open), items: items.join(",") }, costUsd: bought.costUsd, model: bought.model }));
+    this.report("review-chapter", unit, "ran", last ? `its ${changedInputs(last.inputs, fp.inputs).join(" and ")} changed` : "not reviewed yet", started, bought.costUsd, bought.model);
+    return { findings: parsed.findings };
+  }
+
+  /**
+   * The review that still holds for these items: one made for exactly them, or else the newest made for at least them, in
+   * the same order and context, with how many of its items are gone. A stored review whose findings are not valid is never
+   * read: it is passed over, and a review is made again.
+   * A newest review that no longer holds is not passed over for an older one, and the chapter is reviewed again: one that
+   * covers a line a repair took out (the chapter reads differently because automatic production changed it, not because a
+   * person took a line on), and one made under the previous prompt version that found something material. One made under
+   * that version that found nothing material holds, so a better prompt never buys a clean chapter's review again (#386).
+   * Neither rule applies when no review can be made (`buy` false): what the review found about the chapter's titles is then
+   * still all there is, and dropping it would let the production past a title that states a fact.
+   */
+  private async keptReview(unit: string, fp: { fingerprint: string; inputs: Record<string, string> }, items: readonly string[], buy: boolean): Promise<{ findings: EditorialFinding[]; removed: number } | null> {
+    const exact = await this.deps.ledger.readStep(fp.fingerprint);
+    if (exact?.status === "succeeded" && isStoredFindings(exact.proposal)) return { findings: exact.proposal, removed: 0 };
+    const records = (await this.deps.ledger.listSteps()).filter((r) => r.unit === unit && r.status === "succeeded");
+    const takenOut = new Set(records.filter((r) => r.kind === "repair-chapter").flatMap((r) => (r.outputs.removed ?? "").split(",")).filter((item) => item !== "" && !items.includes(item)));
+    const previous = digest(EDITORIAL_PROMPT_VERSION - 1);
+    for (const review of records.filter((r) => r.kind === "review-chapter").sort((a, b) => b.at.localeCompare(a.at))) {
+      if (!isStoredFindings(review.proposal) || ["title", "claimsToCite", "rubric"].some((k) => review.inputs[k] !== fp.inputs[k])) continue;
+      if (review.inputs.prompt !== fp.inputs.prompt && review.inputs.prompt !== previous) continue;
+      const held = (review.outputs.items ?? "").split(",");
+      // The items left must be the earlier ones in their earlier order: a reordered chapter reads differently.
+      if (!keepsOrder(items, held)) continue;
+      if (buy && held.some((item) => takenOut.has(item))) return null;
+      if (buy && review.inputs.prompt === previous && review.proposal.some((f) => f.severity === "material")) return null;
+      return { findings: review.proposal, removed: held.length - items.length };
+    }
+    return null;
+  }
+
+  /**
+   * One repair round (#346, #386): the story director returns the chapter as it should read, for the material findings, and
+   * what changed is committed in one change set scoped to the lines it changes and the scenes that show them. What was
+   * written is recorded as the script's and the revisions' lines are, on the record that commits it (so a crash after the
+   * commit keeps it), together with the round, the anchor it followed (see `repairHistory`) and the lines it took out (see
+   * `keptReview`). A new line's id comes from the repair's fingerprint, so a repair committed after a crash is the change
+   * set it was. False when a stored repair is not valid: nothing was applied and the chapter's findings stand.
+   */
+  private async repairChapter(view: ChapterView, material: readonly EditorialFinding[], changeable: ReadonlySet<string>, round: number, history: { named: readonly string[]; earlier: readonly ChapterRepair[] }): Promise<boolean> {
+    const started = Date.now();
+    const unit = view.chapter.id;
+    const claims = narratableClaims(this.doc);
+    const fp = fingerprint({
+      kind: "repair-chapter",
+      unit,
+      inputs: {
+        chapter: this.chapterDigest(view),
+        // Which lines may be added, moved or removed, and where.
+        sections: view.sections.map((x) => [x.id, x.open, x.lineIds]),
+        findings: material,
+        targets: [...changeable].sort(),
+        claims: claims.map((c) => [c.id, c.text]),
+        round,
+        anchor: history.named,
+        // The earlier rounds change the answer, so they are an input; the earlier chapters' lines are context and are not.
+        earlier: history.earlier,
+        rubric: EDITORIAL_RUBRIC_VERSION,
+        prompt: EDITORIAL_PROMPT_VERSION,
+      },
+    });
+    let record = await this.deps.ledger.readStep(fp.fingerprint);
+    let cost: number | null = null;
+    let model: string | null = null;
+    let why = `round ${round} of ${MAX_REPAIR_ROUNDS}: ${material.length} material finding${material.length === 1 ? "" : "s"}`;
+    if (!((record?.status === "committing" || record?.status === "succeeded") && record.proposal !== null)) {
+      const bought = await this.callModel({
+        role: "director.script",
+        fingerprint: fp.fingerprint,
+        step: { kind: "repair-chapter", unit, started },
+        what: "a chapter's repair",
+        exhausted: `a chapter's repair was attempted ${MAX_ATTEMPTS} times without being kept; edit the chapter yourself to settle its findings`,
+        systemPrompt: REPAIR_SYSTEM_PROMPT,
+        schema: REPAIR_SCHEMA,
+        input: repairInput(view, material, changeable, claims, { rounds: history.earlier, roomMs: roomMs(this.doc) }),
+      });
+      cost = bought.costUsd;
+      model = bought.model;
+      const before = sectionsOf(view);
+      const parsed = parseRepair(bought.output, view, changeable, claims, (n) => `line-r-${fp.fingerprint.slice(0, 16)}-${n + 1}`);
+      const refused = parsed.ok ? tooLong(this.doc, { before, sections: parsed.sections }) : parsed.message;
+      if (!parsed.ok || refused !== null) {
+        this.report("repair-chapter", unit, "failed", refused!, started, cost, model);
+        throw new Stop("failed", `a chapter's repair was not usable: ${refused}; Resume tries again`);
+      }
+      const repair: ChapterRepair = { findings: [...material], before, sections: parsed.sections };
+      // Only the lines it really writes are remembered: a line returned as it was stays as the claims under it left it.
+      const written = this.writtenOutputs(linesWritten(repair, this.knownClaimIds()).map((r) => ({ id: r.lineId, text: r.text, claimIds: r.claimIds })));
+      const left = new Set(parsed.sections.flatMap((x) => x.lines.map((l) => l.lineId)));
+      const items = this.reviewItems(view);
+      const removed = view.lines.flatMap((l, i) => (left.has(l.id) ? [] : [items[i]]));
+      const outputs = { round: String(round), anchor: history.named.join(","), ...(removed.length > 0 ? { removed: removed.join(",") } : {}), ...written };
+      record = this.record("repair-chapter", unit, fp, { status: "committing", proposal: repair, changeSetId: `cs-repair-${fp.fingerprint.slice(0, 16)}`, costUsd: cost, model, outputs });
+      await this.deps.ledger.writeStep(record);
+    } else {
+      why = `round ${round}: committing the repair made earlier for these findings; no new model call`;
+    }
+    // A stored repair that is not valid is never committed or bought again: the chapter stays as it is, with its findings.
+    const proposal = record!.proposal;
+    if (!isChapterRepair(proposal, this.knownClaimIds()) || !canCommit(this.doc, proposal, view, changeable)) {
+      this.findings.push({ code: "stored_repair_invalid", severity: "material", message: `the repair stored for the chapter "${excerpt(view.chapter.title)}" is not valid, so it was not applied; edit its lines in the Outline` });
+      this.report("repair-chapter", unit, "failed", "the stored repair is not valid", started);
+      return false;
+    }
+    const { ops, lineIds, sceneIds } = repairOps(this.doc, proposal);
+    if (ops.length > 0) {
+      // Nothing reloads the document between the decision and here, so this holds; it keeps a later change from rewriting a line that moved or was edited.
+      const byId = new Map(view.lines.map((l) => [l.id, l]));
+      for (const id of lineIds) {
+        const now = this.findLine(id);
+        if (!now || lineDigest(now.line) !== lineDigest(byId.get(id)!)) throw new Retry();
+      }
+      // A new line is in the scope of the scene it is put in.
+      await this.commit("Lines repaired after an editorial review", [{ id: record!.changeSetId!, ops }], [...lineIds.map((lineId) => ({ kind: "script-line" as const, lineId })), ...sceneIds.map((sceneId) => ({ kind: "scene" as const, sceneId }))]);
+    } else {
+      why = `round ${round}: the repair changed no line`;
+    }
+    // The round is recorded even when nothing changed, with the anchor it followed: the chapter's history counts it (see `repairHistory`).
+    await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs: { ...this.lineOutputsOf(record!, this.knownClaimIds()), anchor: history.named.join(",") }, at: this.deps.now() });
+    this.report("repair-chapter", unit, ops.length > 0 ? "ran" : "skipped", why, started, cost, model);
+    return true;
+  }
+
+  /**
+   * The chapter's last review as findings: what is still open on what automatic production wrote holds readiness, and
+   * so does a line nothing attributes to anyone after a lost ledger, until the person edits it (it is theirs then);
+   * what is in a scene the person decided, or in a script they approved, is theirs to keep, and is reported without
+   * holding it. What a person wrote or edited is not reviewed at all, so it has no finding, and once they have edited any line of a chapter its
+   * whole-chapter findings (about no line in particular) are dropped: they have taken it on (`takenOn`). A factual-accuracy one is
+   * not, and says what settles it (`settling`). A finding about a line names it (`lineIds`), for the headline and the Outline.
+   */
+  private reportEditorial(view: ChapterView, findings: readonly EditorialFinding[], round: number, changeable: ReadonlySet<string>, unattributed: ReadonlySet<string>): void {
+    const scenes = this.doc.storyboard?.scenes ?? [];
+    const reviewed = new Map(view.lines.map((l) => [l.id, l]));
+    const number = (id: string) => scenes.findIndex((s) => s.id === id) + 1;
+    const holders = (lineId: string) => scenes.filter((x) => x.scriptLineIds.includes(lineId));
+    const decidedOf = (lineId: string) => holders(lineId).map((x) => heldBy(this.doc, x)).find((h) => h !== null) ?? null;
+    const phrase = (numbers: number[]) => (numbers.length === 1 ? `scene ${numbers[0]}` : `scenes ${numbers.slice(0, -1).join(", ")} and ${numbers.at(-1)}`);
+    for (const f of findings) {
+      const head = `${view.chapter.title}, ${f.rubric}: ${f.problem}`;
+      if (f.title !== null) {
+        // A title on screen is the scene's, and every scene showing it is named: one in scenes the person decided is never held against the run.
+        const shown = (view.titles.find((t) => t.text === f.title)?.sceneIds ?? []).flatMap((id) => scenes.filter((s) => s.id === id));
+        const theirs = shown.every((s) => heldBy(this.doc, s) !== null);
+        const where = `the title "${excerpt(f.title)}" on screen${shown.length > 0 ? ` in ${phrase(shown.map((s) => number(s.id)))}` : ""}`;
+        if (f.severity === "minor") this.findings.push({ code: "editorial_note", severity: "info", ...(shown[0] ? { sceneId: shown[0].id } : {}), message: `${head} (${where}; suggested: ${f.fix})` });
+        else {
+          // A title is never narrated, so a finding about one holds review but never the chapter's narration (#348).
+          this.findings.push({
+            code: theirs ? "editorial_on_your_line" : "editorial_open",
+            severity: "material",
+            ...(shown[0] ? { sceneId: shown[0].id } : {}),
+            message: `${head} (${where}, ${theirs ? "in a scene you decided, never rewritten" : "a title is never rewritten automatically, so retitle its scenes in the Outline to settle this"}; suggested: ${f.fix})`,
+          });
+        }
+        continue;
+      }
+      if (takenOn(view, f)) continue;
+      // A finding about a line names it, with what it said as reviewed, so the Studio can tell when it has changed since (#356).
+      const line = f.lineId !== null ? reviewed.get(f.lineId) : undefined;
+      const lineIds = f.lineId !== null ? { lineIds: [f.lineId], ...(line ? { lineContents: { [line.id]: { text: line.text, claimIds: [...line.claimIds] } } } : {}) } : {};
+      const scene = f.lineId ? (holders(f.lineId).find((x) => heldBy(this.doc, x) !== null) ?? holders(f.lineId)[0]) : undefined;
+      const where = f.lineId ? `"${excerpt(line?.text ?? "")}"` : "the chapter as a whole";
+      if (f.severity === "minor") {
+        this.findings.push({ code: "editorial_note", severity: "info", ...(scene ? { sceneId: scene.id } : {}), ...lineIds, message: `${head} (${where}; suggested: ${f.fix})` });
+        continue;
+      }
+      const decided = f.lineId !== null ? decidedOf(f.lineId) : view.lines.length > 0 && view.lines.every((l) => decidedOf(l.id) !== null) ? "decided" : null;
+      // A script the person approved is theirs, as a scene they decided is (#345): none of its lines is repaired.
+      const approved = this.doc.script?.status === "approved";
+      const lost = f.lineId !== null ? unattributed.has(f.lineId) : changeable.size === 0 && !decided && !approved;
+      const rounds = round >= MAX_REPAIR_ROUNDS ? `still open after ${MAX_REPAIR_ROUNDS} repair rounds` : "not repaired";
+      const settle = this.settling(view, f);
+      const why = decided
+        ? f.lineId !== null
+          ? `in a scene ${decided}`
+          : "in scenes you decided"
+        : approved
+          ? "in the script you approved, never rewritten"
+          : lost
+            ? f.lineId !== null
+              ? "automatic production lost the record of who wrote this line, so it cannot repair it; edit the line in the Outline to settle this"
+              : `automatic production cannot repair any line of it; ${settle}`
+            : f.lineId !== null
+              ? rounds
+              : `${rounds}; ${settle}`;
+      if (!decided && !approved) this.editorialOpen.add(view.chapter.id);
+      this.findings.push({ code: decided || approved ? "editorial_on_your_line" : "editorial_open", severity: "material", ...(scene ? { sceneId: scene.id } : {}), ...lineIds, message: `${head} (${where}, ${why}; suggested: ${f.fix})` });
+    }
+  }
+
+  /**
+   * What settles a whole-chapter finding, by rubric item and by what automatic production still owns in the chapter. Any
+   * line the person edits is theirs, so a whole-chapter finding is dropped once they own one (`takenOn`), and editing any
+   * line settles it. A fact no cited claim supports is never dropped that way, and its review is kept for what is left of
+   * the chapter, so it is settled only once no line automatic production wrote (`view.lines`) and no title it set
+   * (`view.titles`) is left: the message names whichever of the two the chapter still holds.
+   */
+  private settling(view: ChapterView, f: EditorialFinding): string {
+    const lines = view.lines.length > 0;
+    const retitle = "retitle every scene of this chapter whose title automatic production set";
+    if (f.rubric !== "factual-accuracy") return lines ? "edit any line of this chapter in the Outline to settle this" : `${retitle}, in the Outline`;
+    const rewrite = "rewrite every line of this chapter that automatic production wrote";
+    return `${lines ? "an edit of one line does not settle it: " : ""}${[...(lines ? [rewrite] : []), ...(view.titles.length > 0 ? [retitle] : [])].join(" and ")}, in the Outline`;
+  }
+
+  /**
+   * The narration gate (#345): a line citing a claim that may not be narrated
+   * now (no current verdict, or one other than supported, unless it is the
+   * person's own assertion) is held from narration, with a material finding
+   * that names the lines (the first few quoted, every one by id for the
+   * Outline). A held line stays in the script, is never narrated (#348) and
+   * is left out of the captions. The scene captions are realized without it;
+   * the compiler leaves it out of every preview, render and export besides,
+   * and never plays a take that says it, so the gate holds before any pass
+   * has run. A scene the person decided is never re-realized, but an
+   * automatic caption in it follows the script all the same (`captionShown`),
+   * or its take's words when it is narrated. A caption a person
+   * or an agent wrote or edited is theirs: it shows its own words, once no
+   * line of its scene is held, whatever a line says, and the finding says so.
+   */
+  private holdUnnarratableLines(): void {
+    const ok = this.narratableIds();
+    const held = this.scriptLines().filter((l) => !lineNarratable(this.doc, l.claimIds, ok));
+    if (held.length === 0) return;
+    const scenes = this.doc.storyboard?.scenes ?? [];
+    // A line a locked scene shows cannot change, nor can that scene's caption: rewriting is not advice for it.
+    const lockedLines = held.filter((l) => lockedScriptLine(this.doc, l.id)).length;
+    const own = held.filter((l) => {
+      const scene = scenes.find((s) => s.scriptLineIds.includes(l.id));
+      return scene !== undefined && !lockedScriptLine(this.doc, l.id) && sceneCaptionSource(this.doc, scene, isCaptionsClip) === "own";
+    }).length;
+    const one = held.length === 1;
+    const quoted = held.slice(0, HELD_LINES_NAMED).map((l) => `"${excerpt(l.text)}"`);
+    const more = held.length - quoted.length;
+    const them = one ? "it" : "them";
+    const free = held.length - lockedLines;
+    const rewrite = free === 0 ? "" : `; rewrite ${free === held.length ? (one ? "it" : "each") : `each of the other ${free}`} in the Outline to release ${free === held.length ? them : free === 1 ? "it" : "them"}`;
+    const locked = lockedLines === 0 ? "" : `; ${lockedLines === held.length ? (one ? "it is" : "they are") : `${lockedLines} ${lockedLines === 1 ? "is" : "are"}`} in a locked scene, which cannot change, so ${lockedLines === 1 ? "that line stays" : "those lines stay"} held unless you undo the lock or restore a version from before it`;
+    this.findings.push({
+      code: "lines_held_from_narration",
+      severity: "material",
+      lineIds: held.map((l) => l.id),
+      message: `${held.length} line${one ? " cites" : "s cite"} a claim not assessed as supported, so ${one ? "it is" : "they are"} held from narration and left out of the captions, previews and renders: ${quoted.join(", ")}${more > 0 ? ` and ${more} more` : ""}${locked}${rewrite}${own > 0 ? `. ${own} ${own === 1 ? "is" : "are"} in a scene whose caption you or an agent wrote or edited: while a line of the scene is held that caption shows only what the scene's other lines say, if any (nothing when the scene has several captions), and once no line of the scene is held (rewritten, or its claim supported again) it shows its own words again, so rewriting ${own === 1 ? "that line" : "those lines"} in the Outline does not change that caption; edit the caption in the Inspector` : ""}`,
+    });
+  }
+
+  /**
+   * After a revision failed or ran into the budget: the pass ends, but the
+   * held lines are already out of the captions (#345). The finding, the
+   * background and the scenes' realization are what a pass that went on would
+   * have made next; none spends anything, and an error here never replaces
+   * the stop that brought the pass here.
+   */
+  private async gateBeforeStopping(): Promise<void> {
+    try {
+      this.holdUnnarratableLines();
+      await this.background();
+      // Narration is not settled in a pass that stops here, so a narrated scene is left as it is: the compiler already keeps a held line out of what it says (#348).
+      await this.realize(true);
+    } catch (error) {
+      this.deps.log("gate_before_stopping_failed", { productionId: this.productionId, name: (error as Error)?.name });
+    }
+  }
+
+  // -- narration -----------------------------------------------------------------
+
+  /** Every scene is realized silent this pass: information when the person chose it (no cap), else material, holding review. */
+  private silent(code: string, message: string, started: number, severity: "material" | "info" = "material", about: Pick<Finding, "sceneId" | "retryCharacters"> = {}): void {
+    this.narration.clear();
+    this.findings.push({ code, severity, message, ...about });
+    this.report("narrate", this.productionId, "skipped", "the silent version is made", started);
+  }
+
+  /**
+   * Narrates each scene that says something, once per content (#348), reusing
+   * a take while what its engine is sent is unchanged. All or nothing: when a
+   * needed take cannot be had, the takes would pass the format or a scene's
+   * text cannot be shown, the video is made silent with a finding. A chapter
+   * with an open editorial finding stays silent, a held scene is never
+   * narrated, and the cap is checked before each take. The person's presses
+   * of "Try once more" are read once: one is cleared when this narration
+   * reaches its scene and sends that request or passes it over; one for a
+   * scene it stopped before, at the cap or otherwise, stands (#366).
+   */
+  private async narrate(): Promise<void> {
+    const granted = { ...(await this.deps.ledger.readRun())?.narrationRetries };
+    const passed = new Set<string>();
+    try {
+      await this.narrateScenes(granted, passed);
+    } finally {
+      for (const sceneId of passed) if (granted[sceneId]) this.spentRetries.set(sceneId, granted[sceneId]);
+    }
+  }
+
+  /**
+   * Narrates, adding to `passed` each scene it goes past, sending or passing
+   * over its request. A scene it stops at before sending (the cap, the
+   * engine) and every scene after it are not added.
+   */
+  private async narrateScenes(granted: Readonly<Record<string, string>>, passed: Set<string>): Promise<void> {
+    this.narration.clear();
+    const started = Date.now();
+    const scenes = this.doc.storyboard?.scenes ?? [];
+    if (scenes.length === 0) return;
+    await this.settleReservations();
+    // No cap is the person's choice of a silent video, not a failure.
+    if ((this.run.budget.narrationCapCharacters ?? 0) <= 0) {
+      return this.silent("narration_budget_not_set", "No narration budget is set, so the video is silent; set a narration budget in characters to narrate it", started, "info");
+    }
+    const installation = this.deps.narration?.installation ?? NO_ENGINES;
+    const current = this.doc.voice ?? voiceSnapshot(this.deps.brand.narration);
+    if (!current) return this.silent("narration_no_voice", "No narration voice is chosen, so the video is silent. Set this video's brand's voice on the Brands screen (Edit brand, then Narration voice), then press Resume", started);
+    const engineName = current.engine ?? defaultEngine(installation);
+    if (!engineName) {
+      return this.silent("narration_engine_not_set_up", `No narration engine is set up, so the video is silent. Add ELEVENLABS_API_KEY to .env.local, or set up a local engine (${LOCAL_ENGINE_ENV}), restart CreatorBrio, then press Resume`, started);
+    }
+    let fix = voiceToFix(this.doc, this.deps.brand.narration, engineName);
+    const voice = fix?.voice ?? this.doc.voice!;
+    const ok = this.narratableIds();
+    const order = scenes.map((scene) => ({ scene, text: narrationText(this.doc, scene, ok) }));
+    // A chapter with an editorial finding open about its lines is not narrated: they are expected to change (#346).
+    const sectionLines = new Map((this.doc.script?.sections ?? []).map((x) => [x.id, x.lines.map((l) => l.id)]));
+    const open = (this.doc.script?.chapters ?? []).filter((c) => this.editorialOpen.has(c.id)).map((c) => ({ title: c.title, lines: new Set(c.sectionIds.flatMap((id) => sectionLines.get(id) ?? [])) }));
+    const waits = (scene: Scene) => open.some((c) => scene.scriptLineIds.some((id) => c.lines.has(id)));
+    // The scenes automatic production narrates: they say something and the person does not hold them.
+    const speaking = order.filter((o) => o.text !== "" && !heldBy(this.doc, o.scene));
+    // Going past a scene passes over its request, and the scenes before it, held or waiting ones included.
+    const goPast = (index: number) => scenes.slice(0, index + 1).forEach((s) => passed.add(s.id));
+    for (const { scene, text } of order) {
+      if (text !== "" && heldBy(this.doc, scene)) this.heldNarrate.set(scene.id, fingerprint({ kind: "narrate", unit: scene.id, inputs: narrateInputs(engineName, voice, sectionDirection(voice, this.doc, scene, ok), text) }).fingerprint);
+    }
+    // A scene whose text cannot be shown is never realized, so nothing new is narrated until it can be;
+    // the scenes already narrated keep their takes, so none is laid out again meanwhile (#366).
+    const unfit = speaking.filter((o) => !waits(o.scene) && realizeBlockers(this.doc, o.scene).length > 0);
+    if (unfit.length > 0) return this.waitForText(unfit.map((o) => o.scene), speaking, waits, engineName, voice, ok, fix, started);
+    const takes = new Map<string, SceneNarration>();
+    // Scenes an editorial finding holds are laid out silent, so they count as they are.
+    const pending = new Set(speaking.filter((o) => !waits(o.scene)).map((o) => o.scene.id));
+    let engine: NarrationEngine | null = null;
+    let stoppedBuying = false;
+    for (const { scene, text } of speaking) {
+      if (waits(scene)) continue;
+      this.checkAbort();
+      const at = Date.now();
+      const index = scenes.indexOf(scene);
+      goPast(index - 1);
+      const direction = sectionDirection(voice, this.doc, scene, ok);
+      const inputs = narrateInputs(engineName, voice, direction, text);
+      const fp = fingerprint({ kind: "narrate", unit: scene.id, inputs });
+      const record = await this.deps.ledger.readStep(fp.fingerprint);
+      const reused = record?.status === "succeeded" ? await this.recordedTake(record) : null;
+      if (reused) {
+        goPast(index);
+        takes.set(scene.id, reused);
+        pending.delete(scene.id);
+        this.report("narrate", scene.id, "reused", "unchanged", at);
+        continue;
+      }
+      const last = await this.lastRecord("narrate", scene.id);
+      const context = { previous: order[index - 1]?.text || null, next: order[index + 1]?.text || null };
+      // A take bought before the pass stopped is registered from what was kept, never bought again.
+      const kept = await this.keptTake(fp.fingerprint);
+      if (kept) {
+        goPast(index);
+        fix = await this.fixVoice(fix);
+        takes.set(scene.id, await this.registerTake(scene, fp, inputs, kept, context));
+        pending.delete(scene.id);
+        this.report("narrate", scene.id, "ran", "a take bought before the pass stopped, registered without buying it again", at);
+        continue;
+      }
+      // A request tried once more is never sent again, whatever came of it, until what it sends changes (#366).
+      if (record?.status === "failed" && record.outputs.retried === "true") {
+        goPast(index);
+        this.report("narrate", scene.id, "skipped", "tried once more before, so it is not sent again", at);
+        return this.silent("narration_take_failed", `${retriedOutcome(record.outputs)}. The same request is not sent again: change ${requestChanges(engineName)}, then press Resume. The video is silent until then`, started, "material", { sceneId: scene.id });
+      }
+      // A take charged and not delivered is not bought again until what it depends on changes, or the person
+      // presses "Try once more" for this very request, which sends it once more and never again (#366).
+      const chargedFailure = record?.status === "failed" && record.outputs.possiblyCharged !== "true" && Number(record.outputs.charged ?? "0") > 0;
+      const retrying = chargedFailure && granted[scene.id] === fp.fingerprint;
+      if (chargedFailure && !retrying) {
+        goPast(index);
+        this.report("narrate", scene.id, "skipped", `failed before (${record!.outputs.code ?? "unknown"}) after it was charged`, at);
+        const expected = expectedCharacters(text, direction);
+        return this.silent("narration_take_failed", `this scene's narration failed (${record!.outputs.code ?? "unknown"}) after the narration engine charged ${record!.outputs.charged} characters for it, so the same request is not sent again unless you ask: it would be charged again, even when only the download broke. Change ${requestChanges(engineName)}, then press Resume, or ${TRY_ONCE_MORE} (about ${expected} characters, charged again). The video is silent until then`, started, "material", { sceneId: scene.id, retryCharacters: expected });
+      }
+      // Buying stops once the takes made certainly pass the format.
+      if (lengthFinding(this.doc, takes, pending)?.severity === "material") {
+        stoppedBuying = true;
+        break;
+      }
+      if (!installation[engineName].configured || !this.deps.narration) {
+        const why = engineName === "elevenlabs" ? "add ELEVENLABS_API_KEY to .env.local, restart CreatorBrio and press Resume" : `${installation.local.reason ?? `set ${LOCAL_ENGINE_ENV}`}; then press Resume`;
+        return this.silent("narration_engine_not_set_up", `This voice uses ${engineName === "elevenlabs" ? "ElevenLabs" : "a local engine"}, which is not set up, so the video is silent: ${why}`, started);
+      }
+      if (!engine) {
+        const ready = await this.narrationEngine(engineName);
+        if ("silent" in ready) return this.silent(ready.silent.code, ready.silent.message, started);
+        engine = ready.engine;
+      }
+      const expected = expectedCharacters(text, direction);
+      // Saving adopts the caps on disk, which the person may have changed.
+      await this.save();
+      const left = remainingNarrationCharacters(this.run.budget);
+      // The cap bounds what an engine may charge, so a take from one that charges nothing (the local engine) is never held to it (#349).
+      if (NARRATION_ENGINE_CHARGES[engineName] && expected > left) {
+        this.report("narrate", scene.id, "skipped", "the narration cap would be passed", at);
+        throw new Stop("budget_exhausted", `narrating scene ${index + 1} takes about ${expected} characters, more than the ${left} left of the narration budget; raise it to continue`);
+      }
+      fix = await this.fixVoice(fix);
+      goPast(index);
+      if (retrying) {
+        // Marked tried once more, and the press used up, before it is sent, so no second press, restart or later pass sends it again,
+        // whatever comes of it; `retryOutcome` stays "unknown" until the engine answers, so a crash before the send reads as not known.
+        await this.deps.ledger.writeStep({ ...record!, outputs: { ...record!.outputs, retried: "true", retryOutcome: "unknown" }, at: this.deps.now() });
+        this.spentRetries.set(scene.id, fp.fingerprint);
+        await this.save();
+        this.deps.log("narration_retry_sent", { productionId: this.productionId, sceneId: scene.id });
+      }
+      const bought = await this.buyTake(engine, { scene, index, text, direction, voice, engineName, expected, context, at, fp, retried: retrying });
+      takes.set(scene.id, await this.registerTake(scene, fp, inputs, bought, context));
+      pending.delete(scene.id);
+      this.report("narrate", scene.id, "ran", retrying ? "tried once more, as you asked" : last ? `changed: ${changedInputs(last.inputs, fp.inputs).join(", ") || "take"}` : "not narrated yet", at);
+    }
+    if (!stoppedBuying) goPast(scenes.length - 1);
+    // Nothing is placed that cannot export.
+    const length = lengthFinding(this.doc, takes, pending);
+    if (length?.severity === "material") return this.silent(length.code, length.message, started);
+    const waiting = open.filter((c) => speaking.some((o) => o.scene.scriptLineIds.some((id) => c.lines.has(id))));
+    if (waiting.length > 0) return this.waitForEditorial(waiting, takes, waits, fix, started);
+    if (length) this.findings.push(length);
+    for (const [sceneId, take] of takes) this.narration.set(sceneId, take);
+    if (takes.size === 0) return;
+    // The voice is fixed whenever takes are placed, so an undo past the fix is followed by the fix again.
+    await this.fixVoice(fix);
+    await this.placeNarrationMedia(scenes.filter((s) => takes.has(s.id)));
+    // A held scene with no take of its own stays silent while the rest speaks.
+    for (const { scene, text } of order) {
+      const held = heldBy(this.doc, scene);
+      if (text === "" || !held || this.placedTake(scene.id) !== null) continue;
+      this.findings.push({ code: "held_scene_not_narrated", severity: "material", sceneId: scene.id, message: `this scene was ${held}, so automatic production does not narrate it and it stays silent while the rest of the video speaks; narrate it yourself, or undo what made it yours` });
+    }
+  }
+
+  /** Chapters with an editorial finding open about their lines are silent (#346); the others keep the takes already placed, and none is placed anew until all are clear. */
+  private async waitForEditorial(waiting: Array<{ title: string }>, takes: ReadonlyMap<string, SceneNarration>, waits: (scene: Scene) => boolean, fix: { voice: VoiceSettings; dropped: number } | null, started: number): Promise<void> {
+    const names = waiting.map((c) => `"${excerpt(c.title)}"`).join(", ");
+    const one = waiting.length === 1;
+    this.narration.clear();
+    for (const scene of this.doc.storyboard?.scenes ?? []) {
+      const take = takes.get(scene.id);
+      if (take && !waits(scene) && this.placedTake(scene.id) === take.mediaId) this.narration.set(scene.id, take);
+    }
+    if (this.narration.size > 0) await this.fixVoice(fix);
+    const kept = this.narration.size > 0 ? "; the chapters already narrated keep their narration, and new narration is kept for then" : "; the other chapters' narration is kept for then";
+    this.findings.push({ code: "narration_waits_for_editorial", severity: "info", message: `${names} still ${one ? "has" : "have"} an editorial finding open, so ${one ? "it is" : "they are"} not narrated and ${one ? "its" : "their"} scenes stay silent until ${one ? "it is" : "they are"} settled${kept}` });
+    this.report("narrate", this.productionId, "skipped", "narration_waits_for_editorial", started);
+  }
+
+  /**
+   * While a scene's title or lines cannot be shown, nothing is bought or
+   * placed, and every other scene whose current take is already placed keeps
+   * it, as `waitForEditorial` does, so fixing the text lays out only that
+   * scene and no other is laid out silent and narrated again (#366).
+   */
+  private async waitForText(unfit: Scene[], speaking: ReadonlyArray<{ scene: Scene; text: string }>, waits: (scene: Scene) => boolean, engineName: NarrationEngineName, voice: VoiceSettings, ok: ReadonlySet<string>, fix: { voice: VoiceSettings; dropped: number } | null, started: number): Promise<void> {
+    this.narration.clear();
+    for (const { scene, text } of speaking) {
+      if (waits(scene) || unfit.includes(scene)) continue;
+      const fp = fingerprint({ kind: "narrate", unit: scene.id, inputs: narrateInputs(engineName, voice, sectionDirection(voice, this.doc, scene, ok), text) });
+      const record = await this.deps.ledger.readStep(fp.fingerprint);
+      const take = record?.status === "succeeded" ? await this.recordedTake(record) : null;
+      if (take && this.placedTake(scene.id) === take.mediaId) this.narration.set(scene.id, take);
+    }
+    if (this.narration.size > 0) await this.fixVoice(fix);
+    const scenes = this.doc.storyboard?.scenes ?? [];
+    const names = unfit.map((scene) => `scene ${scenes.indexOf(scene) + 1}`).join(", ");
+    const kept = this.narration.size > 0 ? "nothing new is narrated until that is fixed; the scenes already narrated keep their narration, and the takes already bought are kept" : "the video is silent until that is fixed; the takes already bought are kept";
+    this.findings.push({ code: "narration_waits_for_text", severity: "info", message: `${names} ${unfit.length === 1 ? "has" : "have"} a title or lines that cannot be shown, so ${kept}` });
+    this.report("narrate", this.productionId, "skipped", "narration_waits_for_text", started);
+  }
+
+  /** The take on a scene's own narration clip, by media id, or null when it has none. */
+  private placedTake(sceneId: string): string | null {
+    const clip = ownedClips(this.doc, sceneId).find((o) => o.trackId === STUDIO_TRACKS.narration)?.clip;
+    return clip?.kind === "audio" ? clip.source.mediaId : null;
+  }
+
+  /** The take a held scene still plays, by its narrate record, so an unchanged held scene is never reported as changed; null when there is none. */
+  private async heldTake(scene: Scene): Promise<{ take: SceneNarration; fingerprint: string } | null> {
+    const mediaId = this.placedTake(scene.id);
+    if (!mediaId) return null;
+    const record = (await this.deps.ledger.listSteps()).find((r) => r.kind === "narrate" && r.unit === scene.id && r.status === "succeeded" && r.outputs.mediaId === mediaId);
+    const durationUs = Number(record?.outputs.durationUs);
+    return record && Number.isSafeInteger(durationUs) && durationUs > 0 ? { take: { mediaId, durationUs, words: [] }, fingerprint: record.fingerprint } : null;
+  }
+
+  /** The engine for this pass, once: reachable and with a plan that allows the production's use, or why the video is made silent. */
+  private async narrationEngine(name: NarrationEngineName): Promise<{ engine: NarrationEngine } | { silent: { code: string; message: string } }> {
+    try {
+      const engine = this.deps.narration!.engine(name);
+      await engine.preflight(this.doc.usageIntent, this.deps.signal);
+      return { engine };
+    } catch (error) {
+      if (!(error instanceof NarrationError)) throw error;
+      if (error.failure === "cancelled" || this.deps.signal.aborted) throw new Stop("stopped", null);
+      if (error.failure === "transient") throw new Stop("failed", `${error.message}; Resume tries again`);
+      return { silent: { code: `narration_${error.code}`, message: `${error.message}, so the video is silent` } };
+    }
+  }
+
+  /** Fixes the voice, its engine and model named, into the production (#348), dropping and reporting pronunciations the entry rule refuses; null once done. */
+  private async fixVoice(fix: { voice: VoiceSettings; dropped: number } | null): Promise<null> {
+    if (!fix) return null;
+    await this.commit("Fix the narration voice", [{ id: `cs-voice-${digest(fix.voice).slice(0, 16)}`, ops: [{ op: "setVoice", voice: fix.voice }] }]);
+    if (fix.dropped > 0) {
+      this.findings.push({ code: "narration_pronunciations_dropped", severity: "info", message: `${fix.dropped} of the voice's pronunciations ${fix.dropped === 1 ? "was" : "were"} left out: ${fix.dropped === 1 ? "its word is" : "their words are"} not one word without punctuation at either end, or ${fix.dropped === 1 ? "its" : "their"} pronunciation has characters narration refuses, so ${fix.dropped === 1 ? "it" : "they"} could never apply` });
+    }
+    return null;
+  }
+
+  /** Reserves a take's expected characters under its fingerprint. */
+  private reserveNarration(fp: string, characters: number): void {
+    this.run.budget.narrationCharacters += characters;
+    this.run.budget.narrationReservations = { ...this.run.budget.narrationReservations, [fp]: characters };
+  }
+
+  /**
+   * Settles a take's reservation to what it charged, or, when whether it was
+   * charged is not known, to the possibly charged characters (#366); false,
+   * changing nothing, when it is already settled, so settling again is safe.
+   */
+  private settleNarration(fp: string, charged: number, uncertain = false): boolean {
+    const reservations = { ...this.run.budget.narrationReservations };
+    const reserved = reservations[fp];
+    if (reserved === undefined) return false;
+    if (uncertain) {
+      this.run.budget.narrationCharacters -= reserved;
+      this.run.budget.narrationUncertainCharacters = (this.run.budget.narrationUncertainCharacters ?? 0) + charged;
+    } else this.run.budget.narrationCharacters += charged - reserved;
+    delete reservations[fp];
+    if (Object.keys(reservations).length > 0) this.run.budget.narrationReservations = reservations;
+    else delete this.run.budget.narrationReservations;
+    return true;
+  }
+
+  /** Settles what a stopped pass reserved: from the take kept, or else at all that was reserved. */
+  private async settleReservations(): Promise<void> {
+    const open = Object.keys(this.run.budget.narrationReservations ?? {});
+    if (open.length === 0) return;
+    let unknown = 0;
+    for (const fp of open) {
+      const kept = await this.keptTake(fp);
+      const reserved = this.run.budget.narrationReservations![fp];
+      if (!kept) unknown += reserved;
+      this.settleNarration(fp, kept ? kept.provenance.characters : reserved, !kept);
+    }
+    await this.save();
+    if (unknown > 0) this.findings.push({ code: "narration_outcome_unknown", severity: "info", message: `The server stopped while narration was being made, so whether it was charged is not known: the ${unknown} characters reserved for it are counted as possibly charged, against the narration budget` });
+  }
+
+  /** Keeps a take as soon as it is paid for, audio then record, so a pass stopped before registering it never pays again. */
+  private async keepTake(fp: string, take: NarrationTake): Promise<KeptTake> {
+    const mediaId = createHash("sha256").update(take.wav).digest("hex");
+    await writeNarration(this.deps.service.generatedDir, this.productionId, fp, take.wav);
+    const kept: KeptTake = { mediaId, provenance: { ...take.provenance, notApplied: [...take.provenance.notApplied] }, transcript: takeTranscript(mediaId, take) };
+    await this.deps.ledger.writeTake(fp, kept);
+    return kept;
+  }
+
+  /** A take kept for this fingerprint whose audio is still there and still matches, or null. */
+  private async keptTake(fp: string): Promise<KeptTake | null> {
+    const kept = await this.deps.ledger.readTake(fp);
+    if (!kept) return null;
+    const audio = await readFile(narrationFile(this.deps.service.generatedDir, this.productionId, fp)).catch(() => null);
+    return audio && createHash("sha256").update(audio).digest("hex") === kept.mediaId ? kept : null;
+  }
+
+  /** Registers a kept take as generated media, with its words beside the production, and records its step, which a later pass reuses it from. */
+  private async registerTake(scene: Scene, fp: ReturnType<typeof fingerprint>, inputs: Record<string, unknown>, kept: KeptTake, context: { previous: string | null; next: string | null }): Promise<SceneNarration> {
+    await this.deps.service.writeTranscript(this.productionId, kept.transcript);
+    const { record: media } = await this.deps.service.registerGenerated(narrationFile(this.deps.service.generatedDir, this.productionId, fp.fingerprint), { ...NARRATION_GENERATOR, model: kept.provenance.model, inputSha256: digest(inputs) });
+    const transcript = await this.deps.service.readTranscript(this.productionId, media.mediaId);
+    if (media.mediaId !== kept.mediaId || !transcript) throw new Stop("failed", "a narration take changed on disk before it was registered; Resume narrates it again");
+    if (media.facts.durationUs === undefined || media.facts.durationUs <= 0) throw new Stop("failed", "the narration engine's audio has no duration");
+    // The neighbours sent for continuity are recorded with the take, as digests, and never fingerprinted.
+    const sentWith = { previous: context.previous === null ? null : digest(context.previous), next: context.next === null ? null : digest(context.next) };
+    await this.deps.ledger.writeStep(this.record("narrate", scene.id, fp, { outputs: { mediaId: media.mediaId, durationUs: String(media.facts.durationUs) }, proposal: { provenance: kept.provenance, context: sentWith }, model: `${kept.provenance.engine}:${kept.provenance.model}` }));
+    return { mediaId: media.mediaId, durationUs: media.facts.durationUs, words: wordsOf(transcript) };
+  }
+
+  /** A recorded take, when its words are still beside the production; else null, and it is narrated again. */
+  private async recordedTake(record: StepRecord): Promise<SceneNarration | null> {
+    const mediaId = record.outputs.mediaId;
+    const durationUs = Number(record.outputs.durationUs);
+    if (!mediaId || !Number.isSafeInteger(durationUs) || durationUs <= 0) return null;
+    const transcript = await this.deps.service.readTranscript(this.productionId, mediaId).catch(() => null);
+    return transcript ? { mediaId, durationUs, words: wordsOf(transcript) } : null;
+  }
+
+  /**
+   * Calls the engine for one take, reserved first and settled to what it
+   * charged, or all it reserved when that is unknown; an engine that charges
+   * nothing (the local engine) reserves nothing, so it is never possibly
+   * charged (#349). A failure is recorded, logged and never retried by the
+   * pass; one that charged is not bought again until its inputs change.
+   */
+  private async buyTake(engine: NarrationEngine, t: { scene: Scene; index: number; text: string; direction: NarrationDirection; voice: VoiceSettings; engineName: NarrationEngineName; expected: number; context: { previous: string | null; next: string | null }; at: number; fp: ReturnType<typeof fingerprint>; retried?: boolean }): Promise<KeptTake> {
+    this.reserveNarration(t.fp.fingerprint, NARRATION_ENGINE_CHARGES[t.engineName] ? t.expected : 0);
+    await this.save();
+    let take: NarrationTake;
+    try {
+      take = await engine.narrate({ text: t.text, voiceId: t.voice.voiceId, ...(t.voice.model ? { model: t.voice.model } : {}), direction: t.direction, usage: this.doc.usageIntent, previousText: t.context.previous, nextText: t.context.next, signal: this.deps.signal });
+    } catch (error) {
+      if (!(error instanceof NarrationError)) {
+        if (this.deps.signal.aborted) throw new Stop("stopped", null);
+        throw error;
+      }
+      const charged = error.possiblyCharged ? Math.max(t.expected, error.charactersCharged) : error.charactersCharged;
+      this.settleNarration(t.fp.fingerprint, charged, error.possiblyCharged);
+      await this.save();
+      this.deps.log("narration_failed", { productionId: this.productionId, sceneId: t.scene.id, code: error.code, failure: error.failure, charactersCharged: error.charactersCharged, possiblyCharged: error.possiblyCharged, requestId: error.requestId });
+      // Kept against the fingerprint for diagnosis, and so a take that charged is not bought again until its inputs change; written before a stop is honoured, so a stop never loses it.
+      // A request tried once more stays marked so, with what came of it, and is never sent again (#366).
+      await this.deps.ledger.writeStep(this.record("narrate", t.scene.id, t.fp, { status: "failed", failure: error.message, outputs: { code: error.code, failure: error.failure, charged: String(charged), ...(error.possiblyCharged ? { possiblyCharged: "true" } : {}), ...(error.requestId ? { requestId: error.requestId } : {}), ...(t.retried ? { retried: "true" } : {}) } }));
+      const spent = error.possiblyCharged
+        ? `; it may have been charged, so the ${charged} characters it was expected to cost are counted as possibly charged against the narration budget`
+        : charged > 0
+          ? `; the narration engine charged ${charged} characters for it, counted against the narration budget`
+          : "";
+      const retryable = charged > 0 && !error.possiblyCharged && !t.retried;
+      const charges = t.retried
+        ? `; it was tried once more, so it is not sent again until you change ${requestChanges(t.engineName)}`
+        : retryable
+          ? `; it is not sent again until you change ${requestChanges(t.engineName)}, or ${TRY_ONCE_MORE} (about ${t.expected} characters, charged again)`
+          : "";
+      if (error.failure === "cancelled" || this.deps.signal.aborted) throw new Stop("stopped", charged > 0 ? `you stopped the run while scene ${t.index + 1} was being narrated${spent}${charges}` : null);
+      this.report("narrate", t.scene.id, "failed", `${error.code}${charged > 0 ? `, ${charged} characters ${error.possiblyCharged ? "possibly " : ""}charged` : ""}`, t.at);
+      const next = charges || (error.failure === "transient" ? "; Resume tries again" : "");
+      const why = `could not be narrated: ${error.message}${spent}${next}`;
+      // The Studio names the scene before a finding about it, so the finding does not; the run's reason does.
+      this.findings.push({ code: "narration_take_failed", severity: "material", sceneId: t.scene.id, message: `this scene ${why}`, ...(retryable ? { retryCharacters: t.expected } : {}) });
+      throw new Stop("failed", `scene ${t.index + 1} ${why}`);
+    }
+    // Kept before it is settled: a crash in between keeps the take paid for, and the next pass settles it from what was kept.
+    const kept = await this.keepTake(t.fp.fingerprint, take);
+    this.settleNarration(t.fp.fingerprint, take.provenance.characters);
+    await this.save();
+    return kept;
+  }
+
+  /** Adds the narration track and each take's media the production does not hold yet (after an undo, from the registry). */
+  private async placeNarrationMedia(scenes: Scene[]): Promise<void> {
+    if (this.narration.size === 0) return;
+    const ops: ProductionOp[] = [];
+    if (!this.doc.timeline.tracks.some((t) => t.id === STUDIO_TRACKS.narration)) {
+      ops.push({ op: "addTrack", track: { id: STUDIO_TRACKS.narration, kind: "audio", role: "voice", muted: false, clips: [] }, index: this.doc.timeline.tracks.length });
+    }
+    const present = new Set(this.doc.media.map((m) => m.mediaId));
+    for (const scene of scenes) {
+      const take = this.narration.get(scene.id);
+      if (!take || present.has(take.mediaId)) continue;
+      present.add(take.mediaId);
+      ops.push({ op: "addMedia", media: { mediaId: take.mediaId, role: "narration", label: narrationLabel(take.words.map((w) => w.text).join(" ")) } });
+    }
+    if (ops.length > 0) await this.commit("Narration", [{ id: `cs-narration-${digest(ops).slice(0, 16)}`, ops }]);
+  }
+
+  /** Transcribes each placed take and compares it with its words, respelled or as written, the closer counting (#348); a check that cannot run here is never passed. */
+  private async checkNarration(): Promise<void> {
+    if (this.narration.size === 0) return;
+    const started = Date.now();
+    const transcriber = this.deps.narration?.transcriber;
+    const ready = transcriber ? await transcriber.ready() : ({ ok: false, reason: "no narration check is set up" } as const);
+    const notRun = (sceneId: string, reason: string, at: number) => this.report("check-narration", sceneId, "skipped", `not run: ${reason}`, at);
+    if (!ready.ok) {
+      for (const sceneId of this.narration.keys()) notRun(sceneId, ready.reason, started);
+      this.findings.push({ code: "narration_not_checked", severity: "info", message: `The narration was not checked against the script: ${ready.reason}` });
+      return;
+    }
+    const ok = this.narratableIds();
+    const voice = this.doc.voice;
+    let failed = 0;
+    for (const scene of this.doc.storyboard?.scenes ?? []) {
+      const take = this.narration.get(scene.id);
+      if (!take) continue;
+      const at = Date.now();
+      const text = narrationText(this.doc, scene, ok);
+      const sent = voice ? textSent(text, sectionDirection(voice, this.doc, scene, ok)) : text;
+      const fp = fingerprint({ kind: "check-narration", unit: scene.id, inputs: { check: NARRATION_CHECK, transcriber: ready.identity, mediaId: take.mediaId, text, sent, threshold: MAX_WORD_DIFFERENCE } });
+      const record = await this.deps.ledger.readStep(fp.fingerprint);
+      if (record?.status === "succeeded") {
+        this.findings.push(...record.findings);
+        this.report("check-narration", scene.id, "reused", "evidence still valid", at);
+        continue;
+      }
+      this.checkAbort();
+      const file = await this.deps.service.mediaFile(take.mediaId);
+      let heard: string;
+      try {
+        if (!file) throw new Error("the take is missing from the media registry");
+        heard = await transcriber!.transcribe(file, this.deps.signal);
+      } catch {
+        this.checkAbort();
+        failed += 1;
+        notRun(scene.id, "whisper.cpp could not transcribe the take", at);
+        continue;
+      }
+      const difference = Math.min(wordDifference(text, heard), wordDifference(sent, heard));
+      const findings: Finding[] = difference > MAX_WORD_DIFFERENCE ? [{ code: "narration_mismatch", severity: "material", sceneId: scene.id, message: `the narration may not say what this scene's lines say: ${Math.round(difference * 100)}% of its words differ from what was heard; edit the scene's lines or its pronunciations to narrate it again` }] : [];
+      await this.deps.ledger.writeStep(this.record("check-narration", scene.id, fp, { findings, outputs: { difference: difference.toFixed(3) } }));
+      this.findings.push(...findings);
+      this.report("check-narration", scene.id, "ran", `${Math.round(difference * 100)}% of words differ`, at);
+    }
+    if (failed > 0) this.findings.push({ code: "narration_not_checked", severity: "info", message: `${failed} narration take${failed === 1 ? " was" : "s were"} not checked against the script: whisper.cpp could not transcribe ${failed === 1 ? "it" : "them"}` });
+  }
+
   // -- outline -------------------------------------------------------------------
 
   private async outline(): Promise<void> {
     const started = Date.now();
-    const route = this.deps.runtime.route("director.outline");
     const fp = fingerprint({
       kind: "outline",
       unit: this.productionId,
@@ -345,45 +2085,26 @@ export class Pass {
     // crash before its commit, or after an undo or restore to before the outline.
     const reusable = (record?.status === "committing" || record?.status === "succeeded") && record.proposal !== undefined;
     if (!reusable) {
-      // Every attempt counts, succeeded and uncertain ones too, except one the person stopped (still
-      // charged in full): at most MAX_ATTEMPTS paid calls per input, the budget bounding the rest.
-      const attempts = (await this.deps.ledger.listAttempts()).filter((a) => a.fingerprint === fp.fingerprint && a.status !== "cancelled");
-      if (attempts.length >= MAX_ATTEMPTS) throw new Stop("failed", `the outline was attempted ${MAX_ATTEMPTS} times without being kept; change the instruction to try again`);
-      // The CLI checks its cap between turns and an outline is one turn, so a
-      // call is started only when the budget covers its whole per-call cap.
-      const capUsd = route.capUsd;
-      if (remainingUsd(this.run.budget) < Math.max(capUsd, MIN_CALL_USD)) {
-        throw new Stop("budget_exhausted", `the next model call may cost up to $${capUsd.toFixed(2)}, more than this production's remaining budget; raise it to continue`);
-      }
-      this.checkAbort();
-      const attemptId = this.deps.ledger.newAttemptId();
-      const attempt = { attemptId, fingerprint: fp.fingerprint, role: "director.outline", model: route.model, effort: route.effort, capUsd, status: "reserved" as const, costUsd: null, startedAt: this.deps.now(), endedAt: null };
-      await this.deps.ledger.writeAttempt(attempt);
-      const outcome = await this.deps.runtime.call({ role: "director.outline", systemPrompt: OUTLINE_SYSTEM_PROMPT, schema: OUTLINE_SCHEMA, input: outlineInput(this.doc, this.deps.brand.name), capUsd, signal: this.deps.signal });
-      const charged = outcome.status === "succeeded" ? outcome.costUsd : (outcome.costUsd ?? capUsd);
-      if (outcome.status === "succeeded" || outcome.costUsd !== null || outcome.status === "failed") this.run.budget.spentUsd += charged;
-      else this.run.budget.uncertainUsd += charged;
-      this.cost += charged;
-      cost = charged;
-      model = outcome.model;
-      // The charge is saved before the attempt is marked finished: a crash in
-      // between leaves a reserved attempt, which recovery charges again in
-      // full. Counting twice is the safe side; never counting is not.
-      await this.save();
-      await this.deps.ledger.writeAttempt({ ...attempt, model: outcome.model, status: outcome.status, costUsd: outcome.status === "succeeded" || outcome.costUsd !== null ? charged : null, endedAt: this.deps.now() });
-      if (outcome.status === "cancelled") throw new Stop("stopped", null);
-      if (outcome.status !== "succeeded") {
-        this.report("outline", this.productionId, "failed", outcome.message, started, cost, model);
-        throw new Stop("failed", `the outline could not be made: ${outcome.message}; Resume tries again`);
-      }
-      const parsed = parseOutline(outcome.output);
+      const bought = await this.callModel({
+        role: "director.outline",
+        fingerprint: fp.fingerprint,
+        step: { kind: "outline", unit: this.productionId, started },
+        what: "the outline",
+        exhausted: `the outline was attempted ${MAX_ATTEMPTS} times without being kept; change the instruction to try again`,
+        systemPrompt: OUTLINE_SYSTEM_PROMPT,
+        schema: OUTLINE_SCHEMA,
+        input: outlineInput(this.doc, this.deps.brand.name),
+      });
+      cost = bought.costUsd;
+      model = bought.model;
+      const parsed = parseOutline(bought.output);
       if (!parsed.ok) {
         this.report("outline", this.productionId, "failed", parsed.message, started, cost, model);
         throw new Stop("failed", `the outline was not usable: ${parsed.message}; Resume tries again`);
       }
       // The proposal and its cost are durable before anything is committed, so a crash after this point
       // never buys it twice; one before it buys again, within MAX_ATTEMPTS.
-      record = this.record("outline", this.productionId, fp, { status: "committing", proposal: parsed.proposal, changeSetId: `cs-outline-${fp.fingerprint.slice(0, 16)}`, costUsd: charged, model });
+      record = this.record("outline", this.productionId, fp, { status: "committing", proposal: parsed.proposal, changeSetId: `cs-outline-${fp.fingerprint.slice(0, 16)}`, costUsd: cost, model });
       await this.deps.ledger.writeStep(record);
     } else {
       why = record!.status === "succeeded" ? "the outline made earlier for this instruction; no new model call" : "committing the outline proposed before the server stopped; no new model call";
@@ -439,7 +2160,7 @@ export class Pass {
 
   // -- realize and layout --------------------------------------------------------
 
-  private realizeFingerprint(sceneId: string) {
+  private realizeFingerprint(sceneId: string, narration: SceneNarration | null = this.narration.get(sceneId) ?? null) {
     const scene = this.doc.storyboard!.scenes.find((s) => s.id === sceneId)!;
     return fingerprint({
       kind: "realize",
@@ -447,15 +2168,22 @@ export class Pass {
       inputs: {
         title: scene.title,
         caption: sceneCaption(this.doc, scene),
-        durationMs: scene.durationTargetMs.max,
+        durationMs: sceneMs(scene, narration),
         background: backgroundMediaId(this.doc),
         canvas: { width: this.doc.format.width, height: this.doc.format.height, fps: this.doc.format.fps },
         capabilities: [TITLE_CARD, CAPTION_CAP],
+        // Only a narrated scene names its take (whose words its media id fixes), so a silent scene's evidence is what it was before narration existed.
+        ...(narration ? { narration: narration.mediaId } : {}),
       },
     });
   }
 
-  private async realize(): Promise<void> {
+  /**
+   * Realizes every scene the person does not hold, with its take when it is
+   * narrated (#348). With `keepNarrated` (a pass that stops before narration
+   * is settled) a scene that has a take on the narration track is left as it is.
+   */
+  private async realize(keepNarrated = false): Promise<void> {
     const scenes = this.doc.storyboard?.scenes ?? [];
     const backgroundId = backgroundMediaId(this.doc);
     if (!backgroundId || scenes.length === 0) return;
@@ -465,36 +2193,47 @@ export class Pass {
     let working = this.doc;
     for (const scene of scenes) {
       const started = Date.now();
-      const fp = this.realizeFingerprint(scene.id);
-      const last = await this.lastRecord("realize", scene.id);
       // The engine's rule: a scene the person marked, edited by hand or filled
-      // themselves is theirs. It is never regenerated, and named when its inputs changed.
+      // themselves is theirs. It is never regenerated, and named when its inputs
+      // changed; a narrated one is compared with the take it still plays (#348).
       const held = heldBy(this.doc, scene);
+      const placed = held ? await this.heldTake(scene) : null;
+      const fp = held ? this.realizeFingerprint(scene.id, placed?.take ?? null) : this.realizeFingerprint(scene.id);
+      const last = await this.lastRecord("realize", scene.id);
       if (held) {
-        const changed = last !== null && last.fingerprint !== fp.fingerprint;
+        // What changed: the scene's realize inputs, and its narration when the take it plays is not the one it would be narrated with now.
+        const wanted = this.heldNarrate.get(scene.id);
+        const changes = [...(last !== null && last.fingerprint !== fp.fingerprint ? changedInputs(last.inputs, fp.inputs) : []), ...(placed && wanted !== undefined && placed.fingerprint !== wanted ? ["narration"] : [])];
+        const changed = changes.length > 0;
         if (held === "edited by hand" && changed) {
-          this.findings.push({ code: "hand_edit_kept", severity: "material", sceneId: scene.id, message: `this scene's clips were edited by hand, and its ${changedInputs(last!.inputs, fp.inputs).join(" and ")} changed since; automatic production will not overwrite your edit` });
+          this.findings.push({ code: "hand_edit_kept", severity: "material", sceneId: scene.id, message: `this scene's clips were edited by hand, and its ${[...new Set(changes)].join(" and ")} changed since; automatic production will not overwrite your edit` });
         } else if (held !== "edited by hand" && (changed || !scene.realization)) {
           this.findings.push({ code: held === "made by hand" ? "hand_made_kept" : "person_decision_kept", severity: "material", sceneId: scene.id, message: `this scene was ${held}; automatic production leaves it as it is, so ${scene.realization ? "its changed inputs are not applied" : "it gets no title card from automatic production"}` });
         }
         this.report("realize", scene.id, "skipped", held === "edited by hand" ? "edited by hand; never regenerated" : `${held}; left as it is`, started);
         continue;
       }
-      const blockers = realizeBlockers(this.doc, scene);
+      if (keepNarrated && ownedClips(this.doc, scene.id).some((o) => o.trackId === STUDIO_TRACKS.narration)) {
+        this.report("realize", scene.id, "skipped", "narrated; narration is not settled in this pass, so it is left as it is", started);
+        continue;
+      }
+      const narration = this.narration.get(scene.id) ?? null;
+      const blockers = realizeBlockers(this.doc, scene, narration);
       if (blockers.length > 0) {
         this.findings.push(...blockers);
         this.report("realize", scene.id, "skipped", blockers.map((b) => b.code).join(", "), started);
         continue;
       }
       const record = await this.deps.ledger.readStep(fp.fingerprint);
-      if (realizedAsDesired(this.doc, scene, backgroundId)) {
+      if (realizedAsDesired(this.doc, scene, backgroundId, narration)) {
+        await this.keepRealizedCaptions(scene.id);
         if (record?.status !== "succeeded") await this.deps.ledger.writeStep(this.record("realize", scene.id, fp, { outputs: { realization: scene.realization!.fingerprint } }));
         this.report("realize", scene.id, "reused", record?.status === "succeeded" ? "unchanged" : "already as it would be made; recorded", started);
         continue;
       }
       const why = last ? `changed: ${changedInputs(last.inputs, fp.inputs).join(", ") || "clips"}` : "not realized yet";
       const workingScene = working.storyboard!.scenes.find((s) => s.id === scene.id)!;
-      const ops = realizeOps(working, workingScene, backgroundId, { policy: "autopilot.realize@1", evidence: [fp.fingerprint] });
+      const ops = realizeOps(working, workingScene, backgroundId, { policy: "autopilot.realize@1", evidence: [fp.fingerprint] }, narration);
       const changeSetId = `cs-realize-${scene.id}-${fp.fingerprint.slice(0, 12)}`;
       batches.push({ id: changeSetId, ops, scope: { sceneIds: [scene.id] } });
       pending.push({ sceneId: scene.id, changeSetId, fp, started, why });
@@ -506,12 +2245,25 @@ export class Pass {
     await this.commit("Realize scenes", batches);
     for (const p of pending) {
       const scene = this.doc.storyboard!.scenes.find((s) => s.id === p.sceneId);
+      await this.keepRealizedCaptions(p.sceneId);
       await this.deps.ledger.writeStep(this.record("realize", p.sceneId, p.fp, { outputs: { realization: scene?.realization?.fingerprint ?? "" }, changeSetId: p.changeSetId }));
       this.report("realize", p.sceneId, "ran", p.why, p.started);
     }
     await this.layout();
     const all = (this.doc.storyboard?.scenes ?? []).every((s) => s.realization);
     if (all) await this.advanceStage("assembly", (this.doc.storyboard?.scenes ?? []).map((s) => s.realization!.fingerprint));
+  }
+
+  /**
+   * Keeps the words of the captions a scene's realization holds as automatic production's (#372), so the production
+   * view can say who wrote them once the journal no longer reaches their realization. Kept before the realize record,
+   * so a scene recorded as realized has its words kept.
+   */
+  private async keepRealizedCaptions(sceneId: string): Promise<void> {
+    for (const { clip } of ownedClips(this.doc, sceneId)) {
+      const texts = clip.kind === "graphics" && isCaptionsClip(clip) ? captionTexts(clip) : null;
+      if (texts) await this.deps.ledger.keepRealizedCaptions(clip.id, texts);
+    }
   }
 
   private async layout(): Promise<void> {
@@ -611,7 +2363,16 @@ export class Pass {
         const end = Math.max(...owned.map((o) => o.clip.start + o.clip.duration));
         return [{ sceneId: s.id, frame: start + Math.floor((end - start) / 2) }];
       });
-      findings = await (this.deps.checkRender ?? checkRender)({ state: job?.state ?? "missing", verificationOk: !!job?.verification?.ok, videoPath: video.path, canvas: compiled.plan.canvas, durationFrames: compiled.plan.durationFrames, sceneFrames });
+      // Where the plan mixes a take in, its sound must be heard in the video (#366), as much quieter as the person turned it down,
+      // unless they turned it down until it is hardly heard.
+      const clipScene = new Map((this.doc.timeline.tracks.find((t) => t.id === STUDIO_TRACKS.narration)?.clips ?? []).map((c) => [c.id, c.sceneId]));
+      const narration = compiled.plan.audio.flatMap((a) => {
+        const loudest = Math.max(...a.envelope.map((p) => p.gain));
+        if (!clipScene.has(a.clipId) || !(loudest >= NARRATION_AUDIBLE_GAIN)) return [];
+        const sceneId = clipScene.get(a.clipId);
+        return [{ ...(sceneId ? { sceneId } : {}), startFrame: a.startFrame, durationFrames: a.durationFrames, gainDb: Math.round(20 * Math.log10(loudest) * 10) / 10 || 0 }];
+      });
+      findings = await (this.deps.checkRender ?? checkRender)({ state: job?.state ?? "missing", verificationOk: !!job?.verification?.ok, videoPath: video.path, canvas: compiled.plan.canvas, durationFrames: compiled.plan.durationFrames, sceneFrames, narration });
       // A check the environment prevented (no FFmpeg, a timeout) is not evidence about the video: it runs again next pass.
       const environmental = findings.some((f) => ENVIRONMENT_FINDINGS.has(f.code));
       await this.deps.ledger.writeStep(this.record("check-render", this.productionId, checkFp, { findings, ...(environmental ? { status: "failed" as const, failure: "the check could not run here" } : {}) }));
@@ -620,7 +2381,9 @@ export class Pass {
     this.findings.push(...findings);
     // Review follows the video's check. A scene the person keeps against changed inputs is reported on
     // every pass but never holds review: only the person can settle it, and they may choose to keep it.
-    if (!findings.some((f) => f.severity === "material")) await this.advanceStage("review", [fp.fingerprint, checkFp.fingerprint]);
+    // An editorial finding still open on what automatic production wrote holds it too (#346), and so does
+    // narration the person asked for and did not get, or a take that does not say its scene's words (#348).
+    if (!findings.some((f) => f.severity === "material") && !this.findings.some(holdsReadiness)) await this.advanceStage("review", [fp.fingerprint, checkFp.fingerprint]);
   }
 
   /** The render's video and the SHA-256 of its actual bytes, or null when it is not there to reuse. */
@@ -672,12 +2435,69 @@ function provisional(doc: Production, ops: ProductionOp[]): Production {
   return { ...doc, timeline: { ...doc.timeline, tracks: tracks as Production["timeline"]["tracks"] } };
 }
 
+/** How a finding names the person's "Try once more" (#366); the Studio's button resumes the run as it sends that request. */
+const TRY_ONCE_MORE = "press Try once more and resume to send the same request once more";
+
+/** What came of a request tried once more, for the finding that keeps it from being sent again (#366). */
+function retriedOutcome(outputs: Record<string, string>): string {
+  const tried = "this scene's narration was tried once more, as you asked";
+  const code = outputs.code ?? "unknown";
+  if (outputs.retryOutcome === "unknown") return `${tried}, and the server stopped before its answer came: whether it was charged again is not known`;
+  if (outputs.possiblyCharged === "true") return `${tried}, and it ended (${code}) without an answer: it may have been charged again`;
+  const charged = Number(outputs.charged ?? "0");
+  return `${tried}, and it failed again (${code}) ${charged > 0 ? `after the narration engine charged ${charged} characters for it` : "without a charge"}`;
+}
+
 /** Render-check findings that say the check could not run, not that the video is wrong. */
-const ENVIRONMENT_FINDINGS: ReadonlySet<string> = new Set(["tools_missing", "unreadable_video"]);
+const ENVIRONMENT_FINDINGS: ReadonlySet<string> = new Set(["tools_missing", "unreadable_video", "narration_unmeasured"]);
+/** A take whose gain never reaches this (linear, -30 dB) was turned down by the person until it is hardly heard, so the render check does not expect it heard. */
+const NARRATION_AUDIBLE_GAIN = 10 ** (-30 / 20);
+/** Findings that keep a production from review until they are settled; a person's own decisions are reported but never hold it. */
+const HOLDS_READINESS: ReadonlySet<string> = new Set(["editorial_open"]);
+/** Whether a finding holds review: the codes above and every material `narration_` finding (#348). */
+const holdsReadiness = (f: Finding): boolean => HOLDS_READINESS.has(f.code) || (f.severity === "material" && f.code.startsWith("narration_"));
+
+/**
+ * A hold saved before schema 4 (#342) digested the document with its schema
+ * version in it, and that code read every older document as schema 3. The
+ * same content read as schema 4 still matches such a hold, so a run paused
+ * before the upgrade stays paused after it until the person goes on.
+ */
+function legacyHoldDigest(doc: Production): string {
+  return digest({ ...(productionSlice(doc) as Record<string, unknown>), schemaVersion: 3 });
+}
 
 /** A scene's clips with their starts relative to the scene's first frame. */
 function relativeClips(doc: Production, sceneId: string): Array<{ track: string; clip: Record<string, unknown> }> {
   const owned = ownedClips(doc, sceneId);
   const first = owned.length > 0 ? Math.min(...owned.map((o) => o.clip.start)) : 0;
   return owned.map((o) => ({ track: o.trackId, clip: { ...(clipSlice(o.clip) as Record<string, unknown>), start: o.clip.start - first } }));
+}
+
+/**
+ * Runs `work` on every item, at most `limit` at once. The first failure stops
+ * new work (`stopped` tells work already picked up, so it starts nothing more)
+ * and is returned once everything started has settled, so no call is left
+ * running unaccounted. It never throws: the caller keeps what finished before
+ * it decides what the failure means.
+ */
+async function eachLimited<T, R>(items: readonly T[], limit: number, work: (item: T, stopped: () => boolean) => Promise<R>): Promise<{ results: R[]; failed: boolean; failure: unknown }> {
+  const results: Array<R | undefined> = new Array(items.length);
+  let next = 0;
+  let failed = false;
+  let failure: unknown;
+  const stopped = () => failed;
+  const worker = async () => {
+    while (!failed && next < items.length) {
+      const i = next++;
+      try {
+        results[i] = await work(items[i], stopped);
+      } catch (error) {
+        if (!failed) failure = error;
+        failed = true;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return { results: results.filter((r): r is R => r !== undefined), failed, failure };
 }

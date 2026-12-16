@@ -179,7 +179,77 @@ const countPattern = (noun: string) =>
     "gi"
   );
 const SLIDE_COUNT_PATTERN = countPattern("slide");
-const PAGE_COUNT_PATTERN = countPattern("page");
+
+/**
+ * Units a carousel is made of besides slides: a document carousel's pages,
+ * and the images a carousel is posted as (#382). A count in one of these is
+ * never binding, because it can describe a source instead ("my 40-page
+ * ebook", "use my 3 images").
+ */
+const UNIT_NOUNS = ["page", "png", "image", "picture", "graphic", "card", "frame", "panel"];
+/**
+ * Linking words that tie a number to something other than the noun after them
+ * ("3 tips per slide", "3 of the slides", "3 more slides", "12 tips across
+ * slides"), so they never stand between a count and its noun. Only the whole
+ * word is excluded: the first part of a hyphenated word is not ("9 all-white
+ * PNGs", "9 over-the-top images").
+ */
+const FUNCTION_WORDS = [
+  "a", "an", "the", "of", "per", "each", "every", "on", "in", "into", "onto", "at", "to", "for", "from", "with",
+  "without", "about", "by", "as", "and", "or", "but", "nor", "than", "then", "my", "your", "our", "their", "his",
+  "her", "its", "this", "that", "these", "those", "more", "fewer", "less", "extra", "additional", "another",
+  "other", "others", "first", "last", "next", "previous", "remaining", "existing", "same", "is", "are", "was",
+  "were", "be", "will", "should", "has", "have", "had", "can", "could", "would", "must", "may", "might",
+  "across", "over", "under", "between", "among", "within", "through", "throughout", "after", "before", "during",
+  "using", "via", "not", "no", "all", "some", "any", "both", "few", "many", "several", "only", "just",
+];
+/** Number words past twenty and the words that scale a number: never a describing word ("one hundred page", "two dozen pages"). */
+const LARGER_NUMBER_WORDS = ["thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred", "thousand", "dozen"];
+const ALL_NUMBER_WORDS = [...NUMBER_WORDS, ...LARGER_NUMBER_WORDS];
+/**
+ * Up to three describing words, on the number's line, between a count and its
+ * noun ("9 ordered Instagram PNGs", "9 one-idea Instagram slides"). A linking
+ * or number word is excluded only when it is the whole word, so it must not be
+ * followed by a letter, digit, hyphen or apostrophe: "one-sentence" describes,
+ * "one" does not. "per" is excluded even before a hyphen, because "3 per-slide
+ * images" gives each slide its images, like "3 images per slide".
+ */
+const describingWords = (min: number) =>
+  `(?:(?!per\\b|(?:${FUNCTION_WORDS.join("|")}|${ALL_NUMBER_WORDS.join("|")})(?![\\w'\u2019-]))[a-z][a-z'\u2019-]*${INLINE_SPACE}+){${min},3}`;
+/**
+ * A count that gives a unit to each slide or page ("one image per slide", "2
+ * images on every slide", "3 images for each of the slides") is not a count of
+ * the carousel's images. It is read only where, on the same line, per, each or
+ * every (after an optional on, in, for or to) is followed, through an optional
+ * "of" and "the", by slide, slides, page or pages. Anything else after them
+ * leaves the count alone: "9 PNGs each showing one habit", "9 PNGs every
+ * morning", "7 Instagram slides a beginner can follow".
+ */
+const PER_SLIDE =
+  `(?!${INLINE_SPACE}+(?:(?:on|in|for|to)${INLINE_SPACE}+)?(?:per|each|every)` +
+  `(?:${INLINE_SPACE}+(?:of${INLINE_SPACE}+)?(?:the${INLINE_SPACE}+)?|${INLINE_SPACE}*-${INLINE_SPACE}*)(?:slide|page)s?\\b)`;
+/**
+ * Not the tail of a longer number written in words ("twenty five", "one
+ * hundred twenty"). Its run of spaces is unbounded, so it must only be tried
+ * where a number can start (NUMBER_START): tried at every position of a long
+ * run of spaces it would read the run again from each one, a cost that grows
+ * with the square of the run.
+ */
+const NOT_TAIL_OF_NUMBER = `(?<!(?:${[...LARGER_NUMBER_WORDS, "twenty"].join("|")})${INLINE_SPACE}+)`;
+/** A number, as digits or as a word, starts with a digit or a letter. */
+const NUMBER_START = "(?=[\\da-z])";
+const unitCountPattern = (nouns: readonly string[], minWords: number) => {
+  // A compound ("a ten-page PDF") has no describing words, so it counts only where none are needed.
+  const compound = minWords === 0 ? `${INLINE_SPACE}*-${INLINE_SPACE}*|` : "";
+  return new RegExp(
+    `(?<![:.,/-])${NUMBER_START}${NOT_TAIL_OF_NUMBER}\\b(\\d{1,2}|${NUMBER_WORDS.join("|")})(?:${compound}${INLINE_SPACE}+${describingWords(minWords)})(?:${nouns.join("|")})s?\\b${PER_SLIDE}`,
+    "gi"
+  );
+};
+/** A count in a unit, directly or with describing words ("10 pages", "a ten-page PDF", "9 Instagram PNGs"). */
+const UNIT_COUNT_PATTERN = unitCountPattern(UNIT_NOUNS, 0);
+/** A count in slides with describing words ("9 Instagram slides"); a plain slide count is binding instead. */
+const DESCRIBED_SLIDE_COUNT_PATTERN = unitCountPattern(["slide"], 1);
 
 /**
  * Every count in a message that a number from 1 to 99, as digits or as an
@@ -203,13 +273,19 @@ export function explicitSlideCounts(message: string): number[] {
 }
 
 /**
- * Every length a message states in pages ("10 pages", "a ten-page PDF").
- * A document carousel's pages are its slides, but a page count can also
- * describe a source ("my 40-page ebook"), so it never binds a plan: it only
- * lets the Director plan that many slides as "user-explicit" (#124).
+ * Every count a message states other than a plain slide count: a length in
+ * pages ("10 pages", "a ten-page PDF", #124), a number of images ("9 PNGs",
+ * "a 7-card carousel") and a slide count with describing words ("9 Instagram
+ * slides"), each with up to three describing words before its noun (#382).
+ * A document carousel's pages and a carousel's images are its slides, but
+ * such a count can also describe a source ("my 40-page ebook", "use my 3
+ * images"), so it never binds a plan: it only lets the Director plan that
+ * many slides as "user-explicit".
  */
-export function explicitPageCounts(message: string): number[] {
-  return countsIn(message, PAGE_COUNT_PATTERN);
+export function explicitUnitCounts(message: string): number[] {
+  return [...new Set([...countsIn(message, UNIT_COUNT_PATTERN), ...countsIn(message, DESCRIBED_SLIDE_COUNT_PATTERN)])].sort(
+    (a, b) => a - b
+  );
 }
 
 /** Whether the message asks for a cover, the only case a single slide is inferred. */
@@ -376,9 +452,9 @@ function validateSlideCount(
   }
   switch (basis) {
     case "user-explicit": {
-      const pages = isNew ? explicitPageCounts(context.message) : [];
-      if (pages.length === 0) e.add("execution.slideCountBasis", "user-explicit needs a new request that states a count");
-      else if (!pages.includes(slideCount)) e.add("execution.slideCount", "must equal the count the message states");
+      const stated = isNew ? explicitUnitCounts(context.message) : [];
+      if (stated.length === 0) e.add("execution.slideCountBasis", "user-explicit needs a new request that states a count");
+      else if (!stated.includes(slideCount)) e.add("execution.slideCount", "must equal the count the message states");
       break;
     }
     case "existing":

@@ -5,6 +5,7 @@
  */
 
 export { applyChangeSet, commit, heldBy, SYSTEM_OPS } from "./engine";
+export { automaticRecordIssues } from "./automatic-records";
 export { canonicalJson, markDivergence, realizationDigest } from "./realization";
 export type { ApplyOptions, OpenRun } from "./engine";
 export { applyToHistory, AUTO_LABEL_PREFIX, beginRun, createHistory, endRun, labelRevision, MAX_HISTORY_STEPS, MAX_LABELS, redo, removeLabels, restoreLabel, undo } from "./history";

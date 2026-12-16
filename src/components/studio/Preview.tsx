@@ -4,7 +4,8 @@
  * The Studio preview (#150): the current revision's compiled plan played
  * against the workspace playhead, with its transport. It reads the stored
  * production's preview on every render and keeps no timeline state; when the
- * revision cannot be compiled it says why, with a way to each clip at fault.
+ * revision cannot be compiled it says why, with a way to each clip at fault,
+ * and when it plays without a narration take it says which and why (#348).
  *
  * `data-studio-preview` and `data-frame` (the frame shown) are measurement
  * hooks for the end-to-end test, as are each media element's
@@ -12,6 +13,7 @@
  */
 import { timelineEndFrame } from "@/lib/video/studio/frames";
 import { PreviewIssues } from "./PreviewIssues";
+import { PreviewNotices } from "./PreviewNotices";
 import { PreviewStage } from "./PreviewStage";
 import { PreviewTransport } from "./PreviewTransport";
 import { useWorkspace } from "./workspace";
@@ -32,6 +34,7 @@ export function Preview() {
           <PreviewIssues issues={preview.issues} onSelectClip={select} />
         )}
       </div>
+      {preview.ok && preview.notices && <PreviewNotices notices={preview.notices} onSelectClip={select} />}
       <PreviewTransport playhead={playhead} state={playheadState} fps={fps} durationFrames={durationFrames} canPlay={preview.ok} />
     </section>
   );

@@ -11,8 +11,9 @@ It is a client of the [Production API](video-production-api.md) and nothing else
    A code works once, for five minutes; the pairing lasts 12 hours, across server restarts, until **Sign out**.
 2. **Open or create a production.**
    A new production is an empty Instagram Reel, 1080 × 1920 at 30 frames per second, with footage, image, music, title and caption tracks.
-   **Make a video from one instruction** instead takes an instruction, a format (YouTube 16:9 or Instagram Reel 9:16) and a brand (the one chosen for new work unless another is picked, named as everywhere else, so one not yet named reads "Your brand"), creates the production and starts its automatic run ([video-autopilot.md](video-autopilot.md)).
+   **Make a video from one instruction** instead takes an instruction, a format (YouTube 16:9 or Instagram Reel 9:16), a length (about 1, 3, 5 or 10 minutes for YouTube, 30, 60 or 90 seconds for a Reel; each format offers its own) and a brand (the one chosen for new work unless another is picked, named as everywhere else, so one not yet named reads "Your brand"), creates the production and starts its automatic run ([video-autopilot.md](video-autopilot.md)).
    The open production is in the address (`/studio?production=<id>`), so a reload or a restart reopens it.
+   The header names it and its revision; in a narrow window a long name is cut short, its whole text in a tooltip, and the revision never wraps (#368).
 3. **Import media by path** in the media bin.
    CreatorBrio copies the file into its library and prepares a preview copy; the original is never changed.
    **Add to timeline** places a library item on the track for its kind, after what is already there.
@@ -21,6 +22,7 @@ It is a client of the [Production API](video-production-api.md) and nothing else
    In the Inspector, add a title card, a lower third or captions at the playhead, and edit their text, position, colour and caption cues.
    Every edit is one step in the history: **Undo** and **Redo** in the header, or Cmd/Ctrl+Z and Shift+Cmd/Ctrl+Z.
 5. **Preview** with Space or the transport: the picture, its sound and the music play together, with the captions and graphics the export draws.
+   In a narrow window the Inspector, and below that the media bin too, give up width only as far as the preview needs to keep its transport whole, and the transport puts its timecode on a row of its own under the buttons (#368).
 6. **Export** from the header: the render is verified against the checks of the profile its canvas takes (Instagram Reel, or YouTube video for a 16:9 production) before the MP4, the SRT and WebVTT captions and the manifest can be downloaded.
 
 ## How it is built
@@ -55,6 +57,7 @@ A conflict (another window, an agent run, contention) is explained in plain word
 One command runs at a time: a second one while the first is in flight is declined rather than queued, because it would be computed on a state about to change.
 Undo and redo send `expectedGeneration`, so they never undo something the person has not seen.
 Reordering is one change set of several `moveClip` operations, because overlap is checked on the final state.
+When two takes of different scenes swap places, each scene's automatic captions clip swaps along with them, when each scene has exactly one and the two are neighbours, so the captions stay with the words they show (`planReorder`, #366); a caption the person wrote, and every other clip, stays where it is.
 
 The session is framework-free and read through `useSyncExternalStore`.
 It is never disposed: React's development mode mounts, unmounts and mounts again with the same instance.
@@ -69,11 +72,14 @@ The page draws that plan, not its own interpretation of the timeline.
   While playing, an element further than three quarters of a frame from where the playhead says it should be is nudged by 5% of speed until it is within a quarter frame; more than 0.25 s away, it is seeked.
   The dead band is wide on purpose: every change of an element's playback rate briefly stalls its clock while the browser restarts time-stretching, by about a frame, so correcting a small offset costs more than the offset.
   A clip that starts soon is already in the page, waiting at its first frame, and starts a learned "start lead" early, because a media element's clock stands still for a moment after `play()`.
+- **The library keeps up with the timeline.** When the production on screen uses media the page has not seen, because an automatic run, another window or an undo brought it in, the page reads the media library again, so a finished run is heard and seen without a reload ([#392](https://github.com/mk-global/creatorbrio/issues/392)).
+  A read that fails is tried again; one that succeeds is made once for each state of the production, so media the library really lacks is not asked for without end.
 - **The overlay** is the export's own document, re-seeked to the playhead (`previewOverlayAt()`) in two `sandbox=""` iframes that swap when the next frame has loaded, about 12 times a second while playing and exactly on pause or seek.
   It runs no script, as in the export.
 - **Fonts.** The overlay document embeds its fonts as `data:` URLs.
   The app's Content-Security-Policy allows `data:` fonts on every page, since slide previews carry their fonts the same way ([#249](https://github.com/mk-global/creatorbrio/issues/249)); `/studio` still has its own rule, which now sends the same policy (`next.config.ts`, tested in `tests/app-csp.test.ts`).
 - **Gain above 1** cannot be played by a media element and is played at 1; no Studio edit produces one today.
+- **Narration not heard.** A narration take the compiler leaves out of the mix (its scene's lines say other words now, or it has no word timings or no scene) is named under the picture with why, and a button selects its clip (`PreviewNotices.tsx`, from the preview answer's `notices`, #348).
 
 ### Timeline
 
@@ -82,6 +88,7 @@ A gesture commits once, when it ends.
 A drag stops flush against a neighbour, trims stop at one frame and at the ends of the source, and snapping is to the same lane's clip edges and the playhead.
 Every clip is focusable and can be selected, moved and trimmed by one frame or one second, split, swapped and deleted from the keyboard; Space and anything with Cmd or Ctrl are left to the workspace.
 Trimming or splitting a caption clip moves its cues in the same change set, because cues are relative to their clip.
+A captions clip is labelled with the first words the preview shows of it while the preview is of the current revision, which in a narrated scene are what its take says, and with its stored first cue otherwise (`captionLabels` in `timeline-view.ts`, #348).
 
 ### Inspector
 
@@ -89,20 +96,83 @@ Forms take their limits and defaults from the capability modules, so the Studio 
 The server judges every value: a refused save keeps the draft and shows each issue at its field.
 A draft is kept per clip until it is saved or reverted; the preview shows only what is saved.
 
+An automatic caption whose stored words are not what the preview of the current revision shows of it may hold words a person typed before automatic production stopped taking clips over ([video-autopilot.md](video-autopilot.md#script), #357).
+Its form, while it has no draft, quotes those words under the automatic note, says what the preview shows in their place (other words, quoted, or no words), and offers **Use these words** (`CaptionWordsOffer.tsx`, `keepableWords` in `src/lib/video/studio/caption-words.ts`), whose button is described by the quote and by what using them does.
+That commits one change set of `keepCaptionWords`: the captions become the person's and show the words quoted, and Undo takes it back.
+While a line of the scene is held from narration, the offer says what they show meanwhile, by the compiler's rule for a person's caption: the scene's other lines, or nothing.
+The offer is not made in a scene still as its realization made it, nor for words that are a run of the scene's lines, a held line's included.
+In a scene a person edited by hand (a trimmed caption, for example), a caption automatic production wrote may still hold a line's earlier words after the line is rewritten, so whose words they are is not in the document.
+The production view says who wrote each such caption's stored words, from the production's journal (`captionAuthors`, [video-autopilot.md](video-autopilot.md#script), #372).
+Words a person or an agent wrote are offered, and the offer says who wrote them; words automatic production wrote are never offered.
+Automatic production's own words are known after the journal is collected too, from what it kept when it realized them.
+When the server cannot say (the journal collected and the words not ones automatic production kept, or words that came with the production when it was made), the offer says so, says "if you typed these words", quotes what the preview shows instead, and Undo takes it back.
+Nothing is offered in a locked scene, on a hidden track, with captions hidden, or while the preview is of another revision.
+
 ### Automatic production
 
 A production made from one instruction shows the **Automatic production** panel under the header.
-Its summary line says what the run is doing, the stage the production reached ("Ready for your review" only while the run is up to date, since a stage never moves back) and the estimated spend against the budget (an estimate from Claude Code, never a bill), with the one control that fits: **Stop** while a pass works, **Resume** after a stop, failure, restart or reached budget and while the run waits, and **Continue** after the person undid, redid, restored a version or recovered the production.
+Its summary line says what the run is doing, the stage the production reached ("Ready for your review" only while the run is up to date, since a stage never moves back) and the estimated spend against the budget (an estimate from Claude Code, never a bill), with the one control that fits: **Stop** while a pass works, **Resume** after a stop, failure, restart or reached budget, while the run waits, and after a pass that left a material finding (which may ask for a change outside the production, such as a narration voice or a key, that no edit reports), and **Continue** after the person undid, redid, restored a version or recovered the production.
 It never calls the video current when it is not: **Waiting** while an agent run is open or the production kept changing, and **Needs your decision** when the latest pass left a material finding, such as a scene whose hand-edited clips it will not overwrite (`src/lib/video/studio/autopilot-status.ts`).
-Opened, it lists the latest pass (each step made, reused, skipped or failed, and why), the findings, a budget field, and the **Outline**: each scene's title and caption, edited in place with `editScene` and `editScriptLine` through the session like any other edit.
-The latest pass's headline names the steps a material finding held back, a scene the finding names or the render while the revision cannot be exported, instead of saying nothing needed doing; a step that is the person's is skipped on every pass and named only when the pass left a finding about it, which asks the person to decide: a scene whose inputs changed since it was realized, or one automatic production never realized.
+That state is shown in the brand's Warning tone, since nothing failed, and a failure, a reached budget or a run that cannot be read in its Alert tone (#335).
+The latest pass's headline counts the same findings, a material narration finding among them, so it never says nothing needed doing beside **Needs your decision** (#348).
+The summary row wraps onto a second line in a narrow window.
+Its summary line also says how many narration characters the run has used of its narration budget, or that it has none (#348).
+Characters of takes whose outcome is unknown, which the provider may have billed, are said beside them as "N possibly charged", never folded into the characters charged; they count against the narration budget all the same, so the narration budget field refuses a cap below the two together (#366).
+Opened, it lists the latest pass (`AutopilotReport.tsx`): first the findings that need the person's decision, whole and in the Warning tone of notices (`NOTICE_TONES` in `src/components/ui/notice.tsx`), so one is in view at 1440x900 without scrolling however many steps the pass reports (#335), then each step made, reused, skipped or failed, and why, then the pass's notes.
+A made step says what it did, "made for the first time", "made again" with what changed, or what it made (a new video, the video checked as it is now, the scene checked as it is now, a line brought up to date with a changed claim, a repair round), where the step ledger records the state that made it run ("not realized yet", "changed: title"); only the words shown change, never the ledger's reasons (`stepOutcome`, #368).
+A note that only repeats a decision about the same scene, that its clips were edited by hand beside the decision that automatic production keeps that edit, is left out of the notes (`reportFindings`, #368).
+A finding for a take the narration engine charged for and did not deliver carries a "Try once more and resume" button, shown only while the run offers it, and described by the characters that scene is charged again and that the resumed run may also narrate other scenes waiting, within the narration budget; pressing it is the only way that request is sent again unchanged (`retry-narration`, #366).
+That finding, like the one that no narration voice is chosen, which links to the brand's Narration voice section, is material, so it is among the decisions at the top: the person chooses between paying for the take again and changing what it asks for.
+It cannot be pressed while a pass runs, because the findings shown then are those of the pass before, nor while the report shown is otherwise not the latest pass's (an interrupted pass or one that left no report, below), because the request it names and the characters it states may no longer be the scene's.
+Then it says to press Resume first instead of stating the characters, and Resume reports the finding again with the scene's current request.
+When the run reads **Interrupted**, the report shown is the last finished pass's: its headline says so ("Pass 1, the last to finish: no steps run") and a note says the next pass did not finish, or never started, and that nothing it did is listed, because the run's route reads only finished passes' reports.
+An interrupted run is one the server stopped in the middle of a pass, or one a Resume marked as running whose pass never began, because the server stopped first or another process held the run's lease.
+A pass whose report was never written is named the same way, its predecessor's headline reading "the last reported", and with no report at all the panel says there is no pass report to show yet rather than that no pass has finished.
+Under the report are a budget field and a narration budget field in characters (`NarrationBudgetForm.tsx`; setting one on a silent run narrates it, one set while a pass works is acted on by one more pass after it, and a failed or budget-stopped run goes on only when the person presses Resume), and beside it is the **Outline**: each scene's title and caption (for a narrated script, each of the scene's spoken lines, up to 300 characters), edited in place with `editScene` and `editScriptLine` through the session like any other edit.
+While more of the opened panel lies below what it shows, a fade at its foot says so until the end is reached, since macOS hides the scroll bar (`useMoreBelow.ts`, #335); the fade is decorative and hidden from assistive technology, takes no space, and appears without animation when the person prefers reduced motion.
+A spoken line that cites research claims is released by rewriting it there: the edit also sends `claimIds: []`, so the line becomes the person's own words, no longer held from narration or revised when a claim changes (the Studio cannot edit claims), and a note beside the lines says so (`tests/studio-outline.test.ts`).
+The Outline marks each spoken line held from narration, beside its field and in the field's border, in the Warning tone (it needs attention; nothing failed), and the field is described by the mark.
+Beside the mark, **Make this line mine** releases a line that is right as it is: the same `editScriptLine`, with the line's words unchanged and `claimIds: []`, described by the mark (#357).
+A locked scene's title and lines cannot change, as the engine refuses it, so their fields are read-only and described by a note saying so, the same for a line a locked scene shows in another scene's row (#372).
+A held line in a locked scene stays held: its mark says it cannot be rewritten or made the person's, and no **Make this line mine** is offered.
+The held lines come from the production document, not from a pass's findings: `GET /api/video/productions/:id` answers them as `heldLineIds`, decided by `heldLineIds` in `src/lib/video/production/claims.ts` with the compiler's rule (`lineNarratable`), so the marks are exactly the lines the preview leaves out whether the run is idle, working, stopped, failed or interrupted, and a line the person has rewritten is no longer marked (#356).
+A spoken line that a material editorial finding of the latest pass names (an `editorial_open` or `editorial_on_your_line` finding's `lineIds`) has a mark of its own, after any held mark, with the finding's whole message, and the field is described by it too (`editorialLineMarks` in `src/lib/video/studio/autopilot-status.ts`, #356).
+An open finding, which holds the video from review, is shown in the Warning tone and says that rewriting the line there settles it; one on a line that is the person's, which automatic production never rewrites, is shown in a neutral tone.
+These marks come from the latest pass's report, unlike the held marks, because the editorial review is a pass's judgement of the lines and not a rule of the document.
+Each such finding records what the line said when it was reviewed, its text and claim links (`lineContents`).
+Once the line differs from that, edited by the person in a stopped, failed or budget-stopped run as in any other, or gone, its mark says the finding is from before the line changed, in the neutral tone, and that the next pass reviews the line as it is now and leaves out a line the person rewrote; it no longer says that rewriting the line settles it.
+A report from before #356 recorded no line's words, so its marks read as current, and so do those of a damaged report whose record of a line lacks its text or claim links, which never stops the panel from drawing (#368).
+The headline counts such a line, changed since the review judged it, as "N lines changed since they were reviewed" rather than as needing the person's decision, since the person has already acted on it; a line another material finding names still needs their decision (#368).
+A line shown in several scenes has its marks in each scene's row, and each row's field is described by that row's marks: a mark's id names its scene and its line.
+`tests/studio-outline.test.ts` covers the marks, the fields they describe, their tokens, the automatic production panel handing its editorial findings to the Outline, and the held mark's wording for a scene whose captions are automatic, edited by hand, written by a person or an agent, mixed, absent, or not captions at all.
+The mark says what rewriting the line does to the scene's caption, by the compiler's own rule (`sceneCaptionSource` in `src/lib/video/production/caption-source.ts`, [video-autopilot.md](video-autopilot.md#script)), in words and not by colour.
+When automatic production made every captions clip of the scene, the caption follows the script, and it stays automatic through a trim, a nudge, a split or a re-timing, which write no words.
+The mark then says the caption shows the rewritten words while the scene is as the pass made it, and, once the scene was edited by hand (any clip of it trimmed, split, nudged, re-timed or changed), that the caption may not show them until the person undoes that edit or edits the caption in the Inspector.
+When a person or an agent wrote or edited the words of one in the Inspector, rewriting releases the line but does not change that caption, which shows its own words again once no line of the scene is held, and the Inspector is where to edit it.
+In a scene with one automatic and one such caption, the mark speaks of the one that is not automatic.
+A scene with no captions clip gets no promise about a caption.
+An automatic caption's form in the Inspector carries a note that the preview and the render show what the narration says, or the script's lines in a scene without narration, which can differ from the cue text shown, that a re-timing of cues holding those words is kept, and that writing or editing words there makes the caption the person's (`tests/studio-inspector-note.test.ts`, #348).
+The latest pass's headline names the steps a material finding held back, a scene the finding names or the render while the revision cannot be exported, instead of saying nothing needed doing.
+A step that is the person's is skipped on every pass and named only when the pass left a finding about it, which asks the person to decide: a scene whose inputs changed since it was realized, or one automatic production never realized.
+A script line a material finding names (held from narration, or a claim changed under a line that is theirs) is counted too, as "N lines need your decision".
+So is a material editorial finding that names no line, about a chapter as a whole or a title on screen, as "N findings need your decision"; both together read "N lines and M other findings need your decision".
+Each Outline field wraps and grows with its words, so a long line reads whole in a narrow window; Enter still sends the edit rather than starting a new line, and what is stored is never changed by how it is shown (#368).
+Browsers without `field-sizing: content` get the same height from the field's own measurement as its words change, though not when only the window's width changes.
 A field keeps keyboard focus while its edit saves, and every field is read-only until it has, so Enter sends an edit once and leaving the field sends nothing more.
 A field left as it was sends nothing, and a refused edit goes back to the stored text, so it never looks saved.
 The panel reads the run every 1.5 seconds while a pass works or is due and every 5 seconds otherwise, and reloads the session when a pass committed changes, including one that ended before the panel's first read, and when passes went by unseen, before the first read or between two reads, since one of them may have committed; it owns no run state.
+When it reloads, the new report is shown in the same render as the reloaded production (`session.load` hands its update to `useAutopilotRun`, which applies both in one `flushSync`), because either one alone would mark a line the pass rewrote as changed since its review for a moment (#368).
+A load started after that reload which answers first, such as a command's own, is shown with the report instead, since it read a revision at least as new.
+A reload that fails, or has not answered within ten seconds, lets the report be shown on its own so the panel and its controls go on, and the next read of the run reloads again; a late answer then shows only its production.
+The run's answers and failed reads are applied one at a time, in the order they came, so an earlier answer never clears a later failure.
 A read that fails after a good one shows **Not reachable** with the reason and the run's last known state, never that state as current, and offers no control until a read succeeds again.
 When loads overlap, the session shows an answer only if its load started after the last answer shown, so a reload that answers late never puts an older revision back on screen and a newer answer is never held back.
 The panel's decisions are pure functions in `autopilot-status.ts`.
-A production made by hand answers `{ run: null }` once and is not asked again, and shows no panel.
+A production made by hand answers `{ run: null }` once and is not asked again, and shows no automatic production panel.
+When a line some scene shows is held from narration, it shows the **Held lines** panel there instead (`HeldLinesPanel.tsx`, #357): how many lines are held, in the Warning tone, and, in a region it opens and closes, why previews and renders leave them out, that only automatic production assesses claims and this production has no run, so rewriting a held line or making it the person's as it is releases it, and the same Outline, its lines labelled as spoken lines.
+Only the Outline scrolls, within a bounded height, so the editor below keeps its height and the explanation above it stays in view; each time the region opens the Outline scrolls to the first held line and its release (#372).
+When a held line is in a locked scene, the explanation adds that it cannot change and stays held.
+It stays while the production is open, so the field being edited is not taken away when the last held line is released, and then says none is held now.
 An Outline edit that is not applied (a pass committed first, say) returns its field to the stored text.
 
 ### Export and downloads
@@ -137,9 +207,12 @@ On the development Mac (Apple Silicon, 18 cores, with other workloads running), 
 - `tests/studio-edits*.test.ts`, `tests/studio-timeline-*.test.ts`: every edit builder accepted by the real store, undo restoring the timeline, and the key map.
 - `tests/studio-inspector-routes.test.ts`, `tests/studio-capability-forms.test.ts`, `tests/studio-render-*.test.ts`: forms, issue mapping, render status and downloads, including that a download without the Studio header is still refused.
 - `tests/autopilot-api.test.ts`: the automatic-production routes, their authority and validation, and that an edit through `changes` makes the run reconcile once, while recovering a damaged production tells the run as a history change.
-- `tests/studio-autopilot-status.test.ts`, `tests/studio-session-load-order.test.ts`: the panel's wording rules, and that overlapping loads keep the newest revision.
-- `tests/studio-picker-render.test.ts`: the one-instruction picker names brands as the rest of the app does, and the intro before pairing lists what works today.
-- `tests/studio-autopilot-e2e.test.ts`: one instruction to a verified video in a browser against the production build with a stand-in Claude CLI, then an Outline title edit that re-runs only that scene's work, and the Outline field itself: a field left as it was sends nothing, Enter sends once while every field is read-only, the same field takes a second edit, and a refused edit resets; skipped like the next.
+- `tests/studio-autopilot-status.test.ts`, `tests/studio-session-load-order.test.ts`: the panel's wording rules, the report rendered with its decisions before its steps, made steps worded as what they did, no note repeating a decision, a changed line's finding not counted as a decision and a damaged record of a line read as none (#368), the voice link and Try once more among them, an earlier pass's report named as such and its Try once more not pressable, and that overlapping loads keep the newest revision.
+- `tests/studio-run-hook.test.ts`: `useAutopilotRun` and an Outline field run against a small stand-in for React's hooks that records every render: the report drawn with the production its pass committed, or with a later load that answers first, on its own when the reload fails or never answers with the next read reloading again, answers applied in the order they came, and a pasted multi-line draft saved as one line (#368).
+- `tests/studio-picker-render.test.ts`: the one-instruction picker names brands as the rest of the app does, offers for each format only lengths the server accepts for it, and the intro before pairing lists what works today.
+- `tests/studio-outline.test.ts`: the Outline's line edits and its note, rendered as the server renders it with a stand-in workspace, and the held lines panel of a production with no run, whose rewrite, applied by the engine, releases the line.
+- `tests/studio-inspector-note.test.ts`: the automatic captions note, and the offer to keep a caption's words, whose change set, applied by the engine, makes the compiler show them.
+- `tests/studio-autopilot-e2e.test.ts`: one instruction and a length to a verified narrated Reel in a browser against the production build with a stand-in Claude CLI (offline, research reads nothing and says so; the test adds the source and claims a person could, then resumes), then an Outline title edit that re-runs only that scene's work, and the Outline field itself: a field left as it was sends nothing, Enter sends once while every field is read-only, the same field takes a second edit, and a refused edit resets, then a scene edited by hand whose title changes, its finding whole and in the panel's view at 1440x900 without scrolling, with the fade shown while more lies below and gone at the end, that a pass's report is never drawn over the revision before it, and at 768x900 the whole timecode, the revision on one line, the production's name with its tooltip and a long Outline line read whole (#368); skipped like the next.
 - `tests/studio-e2e.test.ts`: the whole flow in a browser against the production build, with no Claude CLI on the server's PATH; skipped without FFmpeg, Chromium or an up-to-date build.
 
 ## Not built yet

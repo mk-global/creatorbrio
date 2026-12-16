@@ -3,7 +3,9 @@
 import { useEffect, useState } from "react";
 
 export type DesignAgentStatus =
-  | { profile: "legacy" | "invalid" }
+  | { profile: "invalid" }
+  /** `legacyRefusedForProviderCredentials`: a provider key is configured, so designs are refused until the contained profile is used or the key is removed (#347). */
+  | { profile: "legacy"; legacyRefusedForProviderCredentials: boolean }
   | { profile: "contained"; available: true; cliVersion: string; versionWarning: string | null; qualifiedCliVersion: string }
   | { profile: "contained"; available: false; reason: string; guidance: string };
 

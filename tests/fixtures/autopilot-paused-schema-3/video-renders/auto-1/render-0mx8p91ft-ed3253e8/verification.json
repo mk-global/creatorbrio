@@ -1,0 +1,18 @@
+{
+  "ok": true,
+  "checks": [
+    {
+      "id": "video_codec",
+      "status": "passed",
+      "expected": "h264",
+      "actual": "h264"
+    },
+    {
+      "id": "integrated_loudness",
+      "status": "skipped",
+      "expected": -14,
+      "actual": null,
+      "reason": "the production has no sound"
+    }
+  ]
+}

@@ -9,6 +9,8 @@
  * stage progress) without breaking older clients.
  */
 
+import { ENVIRONMENT_FILE_LIST, PROVIDER_SECRET_ENV } from "./provider-secrets";
+
 export type ChatErrorCode =
   | "start_failed"
   | "agent_failed"
@@ -27,6 +29,8 @@ export type ChatErrorCode =
   | "agent_unavailable"
   /** The Node.js binary the server runs from was removed, so the server must be restarted first (#309). */
   | "restart_required"
+  /** The legacy Design Agent can read the files that hold a configured provider key, so it is refused while one is configured (#347). */
+  | "legacy_with_provider_credentials"
   | "session_not_found"
   | "run_failed";
 
@@ -109,12 +113,49 @@ export const CHAT_ERROR_MESSAGES: Record<ChatErrorCode, string> = {
     "The contained design agent cannot run on this computer. Nothing was changed; see Settings for what it needs.",
   restart_required:
     "Node.js was updated on this computer while CreatorBrio was running, so CreatorBrio must be restarted before it can design again. Nothing was changed; stop CreatorBrio, start it again, then send your message again or select Continue.",
+  legacy_with_provider_credentials:
+    `The default design agent cannot run while a provider key, such as ${PROVIDER_SECRET_ENV.join(" or ")}, is set, because it can read the files that key is kept in. Nothing was changed. To keep the key, use the contained design agent: set CREATORBRIO_DESIGN_AGENT_PROFILE=contained in .env.local, give it its separate sign-in as the README describes, restart CreatorBrio, then send your message again or select Continue. Or remove the key from your environment and from the environment files in the app folder (${ENVIRONMENT_FILE_LIST}), restart CreatorBrio and send your message again.`,
   session_not_found:
     "The previous conversation could not be resumed, so it has been reset. Send your message again, or select Continue, to carry on in a new conversation.",
   run_failed: "Something went wrong before the design started. Nothing was changed; send your message again.",
 };
 
 const ERROR_CODES = new Set<string>(Object.keys(CHAT_ERROR_MESSAGES));
+
+/**
+ * What the user is told when the legacy design agent is refused, or stopped,
+ * because a provider key is configured (#347): which settings, by name only,
+ * where they were found, and the two ways out. Never a value. `unreadable`
+ * names environment files that exist but could not be checked, which count as
+ * a key that cannot be ruled out. `stopped` says a running agent was stopped,
+ * so the slides it saved are kept and Continue is available.
+ */
+export function legacyWithProviderCredentialsMessage(found: {
+  names: readonly string[];
+  sources: readonly string[];
+  unreadable: readonly string[];
+  stopped?: boolean;
+}): string {
+  const list = (items: readonly string[]) => (items.length < 3 ? items.join(" and ") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
+  const reasons = [
+    ...(found.names.length > 0
+      ? [`${list(found.names)} ${found.names.length === 1 ? "is" : "are"} set${found.sources.length > 0 ? ` (in ${list(found.sources)})` : ""}`]
+      : []),
+    ...(found.unreadable.length > 0
+      ? [`${list(found.unreadable)} could not be read, so CreatorBrio cannot rule out a provider key in ${found.unreadable.length === 1 ? "it" : "them"}`]
+      : []),
+  ];
+  const opening = `${found.stopped ? "The default design agent was stopped" : "The default design agent cannot run"} because ${reasons.join(", and ")}, and it can read the files a key is kept in.`;
+  const outcome = found.stopped
+    ? "Slides it already saved are kept."
+    : "Nothing was changed.";
+  const readable = found.unreadable.length > 0 ? " Fix the file's permissions or contents, or remove it, so that it can be checked." : "";
+  return (
+    `${opening} ${outcome} ` +
+    "To keep a key, use the contained design agent: set CREATORBRIO_DESIGN_AGENT_PROFILE=contained in .env.local, give it its separate sign-in as the README describes, restart CreatorBrio, then send your message again or select Continue. " +
+    `Or remove the key from your environment and from the environment files in the app folder (${ENVIRONMENT_FILE_LIST}), restart CreatorBrio and send your message again.${readable}`
+  );
+}
 
 /** The execution limit that stopped a design run: the absolute deadline, or the inactivity watchdog. */
 export type ExecutionLimit = "deadline" | "inactivity";
