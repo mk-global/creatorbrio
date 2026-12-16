@@ -9,6 +9,7 @@
  *   objects/<sha256>/original.<ext>   the imported bytes, read-only
  *   objects/<sha256>/record.json      MediaRecord
  *   objects/<sha256>/job.json         the derived-files job (see jobs.ts)
+ *   objects/<sha256>/collection-claim.json   which collection has claimed it (see `assignToCollection`)
  *   objects/<sha256>/proxy.mp4 | proxy.m4a | proxy.png, poster.jpg, peaks.json
  *   tmp/                              imports and outputs being written
  *
@@ -16,16 +17,20 @@
  * with one directory rename onto `objects/<sha256>`. A crash before the rename
  * leaves only temporary files; two imports of the same bytes race on the
  * rename, and the loser returns the winner's record. Nothing here ever
- * rewrites or deletes a published original.
+ * rewrites or deletes a published original. The one thing that rewrites a
+ * record is `assignToCollection` (#432), by an atomic rename of the whole file.
  */
 import { createHash, randomUUID } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
-import { chmod, copyFile, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import type { MediaKind } from "@/types/production";
+import { COLLECTION_RIGHTS_BASES, type CollectionRightsBasis } from "@/types/source-library";
+import { isCollectionId } from "../library/collection-id";
 import type { LedgerMedia } from "../production/invariants";
 import { probeFile, UnsupportedMedia, type MediaFacts } from "./facts";
+import { publishNew } from "./publish-new";
 
 /** Version 2 (#282) splits provenance into origin and rights; version 1 records are read as local files. */
 export const MEDIA_RECORD_VERSION = 2;
@@ -46,6 +51,15 @@ export interface MediaRecord {
   importedAt: string;
   facts: MediaFacts;
   provenance: MediaProvenance;
+  /** The collection the media belongs to, when a person put it in one (#432); the record is the one authority for membership. */
+  collection?: MediaCollection;
+}
+
+/** A media's membership of a source library collection: which one, and when the assignment was made. */
+export interface MediaCollection {
+  id: string;
+  /** ISO 8601. */
+  at: string;
 }
 
 /**
@@ -75,7 +89,8 @@ export type MediaOrigin =
 export interface MediaRights {
   /** `usable` only with a basis someone or something accountable stated; `unknown` until a policy decides. */
   status: "usable" | "unknown" | "restricted";
-  basis: "person-supplied" | "brand-material" | "none";
+  /** `open-licence` and `third-party-exception` are a collection's basis (#432), always a person's decision about a local file. */
+  basis: "person-supplied" | "brand-material" | "none" | CollectionRightsBasis;
   licence: string | null;
   attribution: string | null;
   /** Who decided: the person importing it, a generator's declaration, or nobody yet. */
@@ -148,6 +163,35 @@ export interface ImportResult {
   /** False when identical bytes were already registered. */
   created: boolean;
 }
+
+export type CollectFailureCode = "media_not_found" | "not_importable_media" | "media_in_other_collection";
+
+/** A media that cannot be put in a collection, with the stable reason; `collectionId` names the collection that already holds it. */
+export class CollectFailure extends Error {
+  constructor(
+    readonly code: CollectFailureCode,
+    message: string,
+    readonly collectionId?: string
+  ) {
+    super(message);
+    this.name = "CollectFailure";
+  }
+}
+
+/** What a collection gives the media put in it: its id, and the basis and licence its rights record. */
+export interface CollectionAssignment {
+  id: string;
+  rights: { basis: CollectionRightsBasis; licence: string | null };
+}
+
+export interface AssignResult {
+  record: MediaRecord;
+  /** False when the media was already in the collection and this call wrote nothing. */
+  assigned: boolean;
+}
+
+/** The reservation an assignment makes before it rewrites the record; never removed. */
+const COLLECTION_CLAIM = "collection-claim.json";
 
 export interface RegistryOptions {
   /** CreatorBrio's data directory; files inside it can never be imported. */
@@ -320,6 +364,93 @@ export class MediaRegistry {
     }
   }
 
+  /**
+   * Puts an imported local-file media in a collection (#432) by rewriting its
+   * record once, atomically: the new record is written whole beside the old
+   * and renamed over it, so a reader sees one or the other. The record gets
+   * `collection` and the collection's rights (usable on the collection's
+   * basis and licence, decided by the person); a version 1 record is written
+   * as version 2, the only time a record is rewritten.
+   *
+   * The record is the one authority for membership. Before rewriting it, an
+   * assignment claims the media for its collection by creating
+   * `collection-claim.json` exclusively, which exactly one assignment of a
+   * media can do whatever the process: a second collection is refused as
+   * `media_in_other_collection`, and the same collection finds the claim
+   * and writes the same record, so repeating a request, or an assignment a
+   * crash interrupted after its claim, completes it. Generated media is
+   * refused: its rights are the generator's declaration, not a person's.
+   */
+  async assignToCollection(mediaId: string, collection: CollectionAssignment): Promise<AssignResult> {
+    if (
+      !isCollectionId(collection?.id) ||
+      !(COLLECTION_RIGHTS_BASES as readonly unknown[]).includes(collection.rights?.basis) ||
+      !(collection.rights.licence === null || shortText(collection.rights.licence, 200))
+    ) {
+      throw new TypeError("not a collection assignment");
+    }
+    if (!SHA256.test(mediaId)) throw new CollectFailure("media_not_found", "no media with this id");
+    const dir = this.objectDir(mediaId);
+    const file = path.join(/*turbopackIgnore: true*/ dir, "record.json");
+    // Read from the disk, not the cache: another process may have collected it since.
+    const settled = (record: MediaRecord | null): MediaRecord => {
+      if (!record || record.mediaId !== mediaId) throw new CollectFailure("media_not_found", "no media with this id");
+      if (record.provenance.origin.kind !== "local-file") throw new CollectFailure("not_importable_media", "only a file a person imported can be put in a collection");
+      if (record.collection && record.collection.id !== collection.id) {
+        throw new CollectFailure("media_in_other_collection", "this media is already in another collection", record.collection.id);
+      }
+      return record;
+    };
+    const before = settled(await readRecord(file));
+    if (before.collection) return { record: before, assigned: false };
+
+    const claimFile = path.join(/*turbopackIgnore: true*/ dir, COLLECTION_CLAIM);
+    const claim = { collection: collection.id, at: this.now() };
+    if (!(await publishNew(claimFile, JSON.stringify(claim) + "\n"))) {
+      const held = await readClaim(claimFile);
+      if (!held) throw new Error("the media's collection claim is unreadable");
+      if (held.collection !== collection.id) {
+        throw new CollectFailure("media_in_other_collection", "this media is already in another collection", held.collection);
+      }
+      claim.at = held.at;
+    }
+
+    const current = settled(await readRecord(file));
+    if (current.collection) return { record: current, assigned: false };
+    const next: MediaRecord = {
+      ...current,
+      provenance: {
+        origin: current.provenance.origin,
+        rights: { status: "usable", basis: collection.rights.basis, licence: collection.rights.licence, attribution: null, decidedBy: "person" },
+      },
+      collection: { id: collection.id, at: claim.at },
+    };
+    const draft = `${file}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(draft, JSON.stringify(next, null, 2) + "\n", { mode: 0o644 });
+      await rename(draft, file);
+    } finally {
+      await rm(draft, { force: true });
+    }
+    await this.recordsChanged();
+    return { record: next, assigned: true };
+  }
+
+  /**
+   * Called after a record was rewritten. The cache is keyed on the objects
+   * folder's modification time, which a rewrite inside one media's folder
+   * does not change, so the time is moved forward: this process and every
+   * other one reads the records again.
+   */
+  private async recordsChanged(): Promise<void> {
+    this.cache = null;
+    const objects = path.join(/*turbopackIgnore: true*/ this.root, "objects");
+    const was = await stat(objects).then((s) => s.mtimeMs, () => null);
+    if (was === null) return;
+    const at = new Date(Math.max(Date.now(), was + 1));
+    await utimes(objects, at, at);
+  }
+
   /** One media's record, or null when it is not registered. */
   async get(mediaId: string): Promise<MediaRecord | null> {
     if (!SHA256.test(mediaId)) return null;
@@ -396,7 +527,8 @@ async function readRecord(file: string): Promise<MediaRecord | null> {
       typeof parsed.importedAt !== "string" ||
       !facts ||
       facts.kind !== parsed.kind ||
-      (facts.durationUs !== undefined && !(Number.isSafeInteger(facts.durationUs) && facts.durationUs > 0))
+      (facts.durationUs !== undefined && !(Number.isSafeInteger(facts.durationUs) && facts.durationUs > 0)) ||
+      (parsed.collection !== undefined && !isCollection(parsed.collection))
     ) {
       return null;
     }
@@ -407,7 +539,7 @@ async function readRecord(file: string): Promise<MediaRecord | null> {
 }
 
 const RIGHTS_STATUS = new Set(["usable", "unknown", "restricted"]);
-const RIGHTS_BASIS = new Set(["person-supplied", "brand-material", "none"]);
+const RIGHTS_BASIS = new Set<string>(["person-supplied", "brand-material", "none", ...COLLECTION_RIGHTS_BASES]);
 const DECIDED_BY = new Set(["person", "generator-declaration", "none"]);
 const shortText = (v: unknown, max: number) => typeof v === "string" && v.length > 0 && v.length <= max;
 const exactKeys = (o: object, keys: string[]) => Object.keys(o).length === keys.length && keys.every((k) => Object.prototype.hasOwnProperty.call(o, k));
@@ -444,6 +576,26 @@ function readProvenance(version: unknown, value: unknown): MediaProvenance | nul
     DECIDED_BY.has(rights.decidedBy as string) &&
     (rights.licence === null || shortText(rights.licence, 200)) &&
     (rights.attribution === null || shortText(rights.attribution, 500)) &&
-    (rights.status !== "usable" || (rights.basis !== "none" && rights.decidedBy !== "none"));
+    (rights.status !== "usable" || (rights.basis !== "none" && rights.decidedBy !== "none")) &&
+    // A collection's basis is a person's decision about a file they imported (#432).
+    (!(COLLECTION_RIGHTS_BASES as readonly unknown[]).includes(rights.basis) || (rights.decidedBy === "person" && origin.kind === "local-file"));
   return originOk && rightsOk ? (value as unknown as MediaProvenance) : null;
+}
+
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/;
+export const isIsoTime = (v: unknown): v is string => typeof v === "string" && ISO_TIME.test(v) && Number.isFinite(Date.parse(v));
+
+/** A record's collection membership, read strictly: exactly an id the contract allows and a time. */
+function isCollection(value: unknown): value is MediaCollection {
+  return isObject(value) && exactKeys(value, ["id", "at"]) && isCollectionId(value.id) && isIsoTime(value.at);
+}
+
+/** What an assignment's claim holds, or null when the file is missing or not exactly that. */
+async function readClaim(file: string): Promise<{ collection: string; at: string } | null> {
+  try {
+    const parsed: unknown = JSON.parse(await readFile(file, "utf-8"));
+    return isObject(parsed) && exactKeys(parsed, ["collection", "at"]) && isCollectionId(parsed.collection) && isIsoTime(parsed.at) ? { collection: parsed.collection, at: parsed.at } : null;
+  } catch {
+    return null;
+  }
 }
