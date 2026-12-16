@@ -3,10 +3,10 @@
 [← Architecture](README.md) · Media: [video-media-registry.md](video-media-registry.md) · Rendering: [video-rendering.md](video-rendering.md)
 
 The source library is what CreatorBrio knows about the films a source-driven video is cut from: what each one says and when, where its shots fall, which characters each scene shows, and on what basis its collection is used (#398).
-Research reads its transcripts as documents, the script anchors quoted lines to its words, and realisation places dialogue clips and footage from it.
+It is built so that research can read its transcripts as documents, the script can anchor quoted lines to its words, and realisation can place dialogue clips and footage from it.
 
 Its contract is `src/types/source-library.ts` (C1, [#403](https://github.com/mk-global/creatorbrio/issues/403)).
-Session B owns and implements it; automatic production reads it.
+Session B owns and implements it; automatic production is to read it, as Session A's work under #398 lands.
 A change to the contract is agreed on #403 first.
 
 ## What it holds
@@ -30,12 +30,34 @@ Times are integer microseconds into the media, as transcript words and a clip's 
 
 ## The transcript's guarantees
 
-Beyond the `Transcript` type itself, the library guarantees the following, and an implementation refuses a snapshot that breaks them:
-- words are in time order, inside the media, non-empty and without white space, with ids unique within the media, so a `spoken` anchor names them;
+Beyond the `Transcript` type itself, the library guarantees the following, and refuses a snapshot that breaks them with a `SourceLibraryError` naming the collection or media and what broke, never a bare `TypeError`.
+A snapshot is built from files that background jobs wrote, so it is untrusted: `src/lib/video/library/snapshot-validation.ts` checks every part of it before anything is read.
+A snapshot of the wrong shape anywhere, such as a missing list or a part that is not an object, is refused the same way.
+
+Words, sentences and corrections:
+- words are in time order, inside the media, with times in whole microseconds, and each is a `word`, `filler` or `breath` whose text is non-empty and holds no white space;
+- word ids are unique within the media, so a `spoken` anchor names them;
 - each utterance is one sentence of consecutive words, so an utterance's last word is a sentence end;
 - a word is in at most one sentence;
 - a correction names a known word at most once, and its text is words separated by single spaces;
-- shots tile the media, and a scene starts at its first shot's start and ends at its last shot's end.
+- a transcript belongs to the media it is stored with, and its origin is `subtitles` or `speech-recognition`.
+
+Shots and scenes:
+- a media's duration is a positive whole number of microseconds, so it has shots, and they tile it from start to end, with times in whole microseconds and ids that are not repeated;
+- a scene's shots are consecutive shots of the media, in order, and the scene starts at its first shot's start and ends at its last shot's end;
+- scenes are in time order, each starting at or after the end of the one before, with ids that are not repeated, a non-empty summary, and characters that are a list of non-empty names (the list may be empty);
+- scenes exist only with a scene analyser: a media whose `analysers.scenes` is null has none.
+
+Collections:
+- the id is lowercase letters, digits and single hyphens, at most 64 characters, and not listed twice, and the title is non-empty;
+- the rights basis is `open-licence` or `third-party-exception`, the use is `publishable` or `internal-only`, the licence is a name or null, and the note is text or null;
+- there is at least one credit, each non-empty text; the decision is always the person's, and its time and the collection's creation time are given;
+- a media is in at most one collection, and every analysis belongs to a media of a collection, one analysis per media.
+
+Identifiers:
+- every media id, in a collection or an analysis, is the media registry's SHA-256 in lowercase hex, so a research document's id (`<mediaId>:<first word id>`) is read back from its first `:` without ambiguity;
+- word, sentence, shot and scene ids are text of 1 to 128 characters;
+- each analyser identity (the transcript's, the shots' and, when there are summaries, the scenes') is a non-empty `id` and `version`.
 
 ## Readable words
 
@@ -47,15 +69,16 @@ An anchor that starts or ends at a breath word reads from or to the nearest read
 ## Reading it
 
 The read interface is `SourceLibrary`: pure and synchronous, over one snapshot of collections and analyses.
+`createSourceLibrary(snapshot)` in `src/lib/video/library/source-library.ts` answers it in memory, without side effects (#406).
 
 | Call | What it answers |
 |---|---|
 | `collections()`, `collection(id)`, `collectionOf(mediaId)`, `analysis(mediaId)` | The records as stored |
 | `searchText(query, { collectionId?, limit? })` | Spans whose words are the query's words, consecutive, compared by letters and digits as the narration check compares words, with their media, range and scene |
 | `searchCharacter(name, options)` | Scenes naming a character, compared without regard to case or accents |
-| `resolveQuote(mediaId, quote)` | The words that say a quote, found as the claim quote check finds it, as a `spoken` anchor and a source range |
+| `resolveQuote(mediaId, quote)` | The words that say a quote, found as the claim quote check finds it, as a `spoken` anchor and a source range; over the whole media, so a line said twice resolves to the first place it is said |
 | `researchDocuments(collectionId)` | The collection's transcripts as research documents |
-| `resolveChunkQuote(chunkId, quote)` | The words of one research document that say a quote |
+| `resolveChunkQuote(chunkId, quote)` | The words of one research document that say a quote, at the place that document holds it |
 | `spanOf(anchor)` | The words a `spoken` anchor names |
 | `contextOf(anchor, { sentences? })` | The transcript around a moment: its scene, every sentence with a word in that scene, the sentences holding the moment, and up to `sentences` (3 by default, at most 20) before and after it across scene boundaries |
 | `version`, `collectionVersion(id)` | The fingerprints above |
@@ -66,7 +89,11 @@ A research document (`TranscriptChunk`) is a stretch of one media's transcript: 
 The claim quote check reads exactly that text, and quote resolution finds a quote with the same function the check uses (`locateQuote`, after `normalizeForQuote`), then maps the character range it found back to the words it touches.
 So any quote the check accepts in a document resolves to words and times, and a quote that starts or ends inside a word is widened to the whole word.
 
-A document holds at most 6,000 characters, half of what research reads of a page.
+Where a line is said more than once, which place a quote means depends on what it was read from.
+`resolveQuote(mediaId, quote)` reads the whole media and gives the first place the media says the quote.
+Evidence quoted from a research document resolves with `resolveChunkQuote(chunkId, quote)`, which reads only that document's text and gives the place in it, so a line said again later is anchored where the document that cites it holds it.
+
+A document holds at most 6,000 characters (`CHUNK_CHARS`), half of what research reads of a page.
 Its id is `<mediaId>:<first word id>`, stable for a given analysis, and it names the scenes its sentences belong to (`sceneIds`).
 
 ### Dialogue is read in its context
@@ -90,7 +117,7 @@ The contract also declares the helpers realisation calls (implemented by B3):
 
 ## Storage
 
-The library is plain files keyed by media hash and analyser version, beside the media registry, built by durable background jobs as the registry's preview files are: no database, vector store or knowledge graph.
+The library is to be plain files keyed by media hash and analyser version, beside the media registry, built by durable background jobs as the registry's preview files are: no database, vector store or knowledge graph.
 An analyser upgrade writes new files beside the old ones, and the library version changes with them.
 Ingestion and the files' layout are B2's.
 
@@ -98,11 +125,10 @@ Ingestion and the files' layout are B2's.
 
 `tests/helpers/source-library-fixture.ts` is an authored analysis of a short synthetic clip: six hard-cut colour shots of 4 s under a tone, two invented characters, seven sentences, three scenes, and a second, internal-only collection.
 `fixtureSnapshot()` needs nothing installed; `buildFixtureClip(dir)` renders the clip with FFmpeg and keys the analysis to its real hash.
-`tests/source-library-fixture.test.ts` checks that it keeps the contract's guarantees.
+`tests/source-library-fixture.test.ts` checks that it keeps the contract's guarantees, and `tests/source-library.test.ts` holds the in-memory library's tests over it.
 
 ## Not built yet
 
-- The in-memory library that answers the interface over one snapshot ([#406](https://github.com/mk-global/creatorbrio/issues/406)).
 - Ingestion: subtitle import, whisper.cpp transcription, shot detection, scene summaries, the files the library is read from, and the per-collection basis recorded in the media registry (B2).
 - The composition helpers' implementations (B3).
 - Full-series indexing, an external volume and thumbnails (deferred on #398).
