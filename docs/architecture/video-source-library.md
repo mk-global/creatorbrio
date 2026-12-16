@@ -122,7 +122,7 @@ An analyser upgrade writes new files beside the old ones, and the library versio
 
 ## Analyses
 
-Each analyser is a kind of media job (`src/lib/video/library/analysers.ts`), run by the media registry's job runner with the preview job's lifecycle: queued on import and at startup, one job at a time in a process, the media's lock across processes, transient failures tried three times, interrupted jobs queued again, and a person's retry ([video-media-registry.md](video-media-registry.md#the-job)).
+Each analyser is a kind of media job (`src/lib/video/library/analysers.ts`), run by the media registry's job runner with the preview job's lifecycle: queued on import and at startup, one job at a time in a process (previews first: a preview runs ahead of every queued analysis and waits at most for the job already running), the media's lock across processes, transient failures tried three times, interrupted jobs queued again, and a person's retry ([video-media-registry.md](video-media-registry.md#the-job)).
 Analysers run only for imported videos: generated media, sound alone and pictures alone have none.
 A version is published whole into `objects/<mediaId>/analysis/<analyser>@<version>/`, and a new version is queued for every video at the next start and written beside the old one.
 
@@ -139,7 +139,9 @@ The job files record counts only, never subtitle text, and no subtitle text is l
 The subtitles are what the film's makers wrote down for its words, so they are read before speech recognition is considered.
 A stream is usable when FFmpeg reads it as text (SubRip, WebVTT, ASS or mov_text), it is not forced (forced subtitles hold a few lines only), and it is in English or states no language (another language is a translation).
 English comes before unstated, plain before hearing-impaired, then the default stream, then the first.
-FFmpeg converts the chosen stream to SubRip, bounded to 16 MiB, and each cue is cleaned of what is not spoken: markup, sound descriptions in square brackets or in capitals within parentheses, music notes and speaker labels.
+FFmpeg converts the chosen stream to SubRip, bounded to 16 MiB and 50,000 cues, and each cue is cleaned of what is not spoken: markup, sound descriptions in square brackets or in capitals within parentheses, music notes and speaker labels.
+The text is untrusted, so the reading is bounded: only the first 2,000 characters of a cue are read (a real cue is a line or two), every pattern that finds markup runs in time proportional to the text, and a transcript stops at 200,000 words.
+Cues are laid out in batches that give the server's event loop a turn between them, so a hostile file costs about a second of background work, in pieces of a fraction of a second at most, and never freezes the server.
 Each cue's words share its time in proportion to their length, start times never go back where cues overlap, and a sentence ends at its punctuation, at a new speaker's dash, at a silence of two seconds or more, or after 80 words.
 Image subtitles (PGS, DVB, VobSub) are not read.
 

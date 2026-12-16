@@ -10,8 +10,10 @@
  * through a shell, every path goes to FFmpeg with the `file:` protocol, and
  * no subtitle text is logged.
  */
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
+
 import type { Transcript, TranscriptWord } from "@/types/production";
-import { fileUrl, runTool } from "../media/tools";
+import { fileUrl, runTool, ToolError } from "../media/tools";
 
 /** Codecs FFmpeg reads as text; image subtitles (PGS, DVB, VobSub) need recognising their pictures and are left alone. */
 const TEXT_CODECS = new Set(["subrip", "srt", "webvtt", "ass", "ssa", "mov_text", "text"]);
@@ -20,6 +22,22 @@ const ENGLISH = new Set(["en", "eng"]);
 const UNSTATED = new Set(["", "und", "unk", "mis", "zxx"]);
 const MAX_SRT_BYTES = 16 * 1024 * 1024;
 const MAX_CUES = 50_000;
+/**
+ * A cue's text is cut at this many characters before it is cleaned. A real
+ * subtitle cue is a line or two (a few dozen characters, a few hundred at the
+ * most), so nothing spoken is lost, and the cleaning of any one cue, and so of
+ * a whole document of them, stays small however hostile the file is.
+ */
+export const MAX_CUE_CHARS = 2000;
+/**
+ * A transcript holds at most this many words; the cues after them are not read.
+ * It is far above any film (a ten-hour one spoken without a pause is about
+ * 120,000), and keeps a hostile file of one-letter words from building millions
+ * of them in the server's memory and in a transcript no reader could load.
+ */
+export const MAX_WORDS = 200_000;
+/** Cues laid out between two turns of the event loop, so a long document never holds the server for more than a few milliseconds at a time. */
+const CUES_PER_TURN = 200;
 /** A sentence is closed at this many words even without its punctuation, so a transcript without any stays readable. */
 const MAX_SENTENCE_WORDS = 80;
 /** A silence at least this long between cues ends a sentence. */
@@ -112,7 +130,14 @@ export function parseSubRip(srt: string): Cue[] {
     const timing = TIMING.exec(lines[i].trim());
     if (!timing) continue;
     const text: string[] = [];
-    for (i++; i < lines.length && lines[i].trim() !== ""; i++) text.push(lines[i]);
+    let kept = 0;
+    // What `spokenLines` will not read is not kept either, so a cue of millions of lines, or one line of millions of characters, costs one pass and no copy.
+    for (i++; i < lines.length && lines[i].trim() !== ""; i++) {
+      if (kept > MAX_CUE_CHARS) continue;
+      const line = boundedText(lines[i]);
+      text.push(line);
+      kept += line.length + 1;
+    }
     const startUs = micros(timing[1], timing[2], timing[3], timing[4]);
     const endUs = micros(timing[5], timing[6], timing[7], timing[8]);
     if (endUs > startUs) cues.push({ startUs, endUs, text: text.join("\n") });
@@ -126,19 +151,21 @@ const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"'
  * A cue's spoken lines: markup, sound descriptions (`[door creaks]`, an
  * all-capital `(SIGHS)`), music notes and speaker labels (`MARA:`) removed.
  * A line opening with a dialogue dash keeps a leading `-` so a new speaker
- * starts a new sentence. Exported for tests.
+ * starts a new sentence. Only the first `MAX_CUE_CHARS` characters of the text
+ * are read. Exported for tests.
  */
 export function spokenLines(text: string): string[] {
   const lines: string[] = [];
-  const plain = text
-    .replace(/\{[^}]*\}/g, "")
-    .replace(/<[^>]*>/g, "")
+  // Every pattern below excludes its own opener from what it spans, so a cue of unclosed openers is scanned once, not once per opener.
+  const plain = boundedText(text)
+    .replace(/\{[^{}]*\}/g, "")
+    .replace(/<[^<>]*>/g, "")
     .replace(/&(amp|lt|gt|quot|apos|nbsp);/g, (_, name: string) => ENTITIES[name])
     .replace(/\\N/gi, "\n");
   for (const raw of plain.split("\n")) {
     let line = raw
-      .replace(/\[[^\]]*\]/g, " ")
-      .replace(/\(([^)]*)\)/g, (whole, inner: string) => (/\p{Ll}/u.test(inner) ? whole : " "))
+      .replace(/\[[^[\]]*\]/g, " ")
+      .replace(/\(([^()]*)\)/g, (whole, inner: string) => (/\p{Ll}/u.test(inner) ? whole : " "))
       .replace(/[♪♫#]/g, " ")
       .trim();
     const dash = /^[-‐–]\s*/.exec(line);
@@ -149,6 +176,13 @@ export function spokenLines(text: string): string[] {
   return lines;
 }
 
+/** A cue's text cut at `MAX_CUE_CHARS`, never between the two halves of a character outside the Basic Multilingual Plane. */
+function boundedText(text: string): string {
+  if (text.length <= MAX_CUE_CHARS) return text;
+  const last = text.charCodeAt(MAX_CUE_CHARS - 1);
+  return text.slice(0, last >= 0xd800 && last <= 0xdbff ? MAX_CUE_CHARS - 1 : MAX_CUE_CHARS);
+}
+
 const SENTENCE_END = /[.!?…]["'”’)\]]*$/u;
 
 /**
@@ -156,9 +190,11 @@ const SENTENCE_END = /[.!?…]["'”’)\]]*$/u;
  * proportion to their length, start times never go back where cues overlap,
  * and sentences end at their punctuation, at a new speaker's dash, at a
  * silence of two seconds or more, and after at most `MAX_SENTENCE_WORDS`
- * words. Exported for tests.
+ * words. It stops at `MAX_WORDS` words, and gives the event loop a turn every
+ * `CUES_PER_TURN` cues (and stops there when `signal` has been aborted).
+ * Exported for tests.
  */
-export function transcriptFromCues(mediaId: string, cues: Cue[], durationUs: number, language: string, engine: string): Transcript {
+export async function transcriptFromCues(mediaId: string, cues: Cue[], durationUs: number, language: string, engine: string, signal?: AbortSignal): Promise<Transcript> {
   const words: TranscriptWord[] = [];
   const utterances: Transcript["utterances"] = [];
   let sentence: string[] = [];
@@ -168,8 +204,14 @@ export function transcriptFromCues(mediaId: string, cues: Cue[], durationUs: num
   };
   let lastStart = 0;
   let lastEnd = 0;
+  let sinceTurn = 0;
   for (const cue of cues) {
-    if (cue.startUs >= durationUs) break;
+    if (cue.startUs >= durationUs || words.length >= MAX_WORDS) break;
+    if (++sinceTurn >= CUES_PER_TURN) {
+      sinceTurn = 0;
+      await yieldToEventLoop();
+      if (signal?.aborted) throw new ToolError("aborted", "the subtitles were not read to the end because the job runner was stopped");
+    }
     const tokens: Array<{ text: string; newSpeaker: boolean }> = [];
     for (const line of spokenLines(cue.text)) {
       const newSpeaker = line.startsWith("- ");
@@ -186,6 +228,7 @@ export function transcriptFromCues(mediaId: string, cues: Cue[], durationUs: num
     const total = tokens.reduce((sum, t) => sum + t.text.length + 1, 0);
     let before = 0;
     for (const token of tokens) {
+      if (words.length >= MAX_WORDS) break;
       if (token.newSpeaker) close();
       const startUs = start + Math.round(((end - start) * before) / total);
       const endUs = Math.min(end, start + Math.round(((end - start) * (before + token.text.length)) / total));

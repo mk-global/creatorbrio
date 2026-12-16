@@ -16,13 +16,14 @@ import { afterAll, describe, expect, it } from "vitest";
 import { analyserKey, shotsAnalyser, SHOTS, subtitlesAnalyser, SUBTITLES } from "@/lib/video/library/analysers";
 import { cutTimes, shotsFromCuts } from "@/lib/video/library/shots";
 import { readLibrarySnapshot } from "@/lib/video/library/snapshot";
-import { chooseStreams, parseSubRip, spokenLines, transcriptFromCues } from "@/lib/video/library/subtitles";
+import { chooseStreams, MAX_CUE_CHARS, MAX_WORDS, parseSubRip, spokenLines, transcriptFromCues } from "@/lib/video/library/subtitles";
 import { createSourceLibrary } from "@/lib/video/library/source-library";
-import { MediaJobs, PREVIEW, type Builder } from "@/lib/video/media/jobs";
+import { MediaJobs, PREVIEW, type Builder, type JobKind } from "@/lib/video/media/jobs";
 import { MediaRegistry } from "@/lib/video/media/registry";
 import { ToolError, toolPath } from "@/lib/video/media/tools";
+import type { Transcript } from "@/types/production";
 import type { SourceCollection } from "@/types/source-library";
-import { FFMPEG_MISSING } from "./helpers/media-fixtures";
+import { FFMPEG_MISSING, registerMedia } from "./helpers/media-fixtures";
 
 const run = promisify(execFile);
 const quiet = () => undefined;
@@ -65,10 +66,10 @@ describe("a transcript from cues", () => {
   const duration = 60_000_000;
   const t = (cues: Array<[number, number, string]>) =>
     transcriptFromCues("a".repeat(64), cues.map(([s, e, text]) => ({ startUs: s * 1_000_000, endUs: e * 1_000_000, text })), duration, "en", SUBTITLES.id);
-  const sentences = (tr: ReturnType<typeof t>) => tr.utterances.map((u) => u.wordIds.map((id) => tr.words.find((w) => w.id === id)!.text).join(" "));
+  const sentences = (tr: Transcript) => tr.utterances.map((u) => u.wordIds.map((id) => tr.words.find((w) => w.id === id)!.text).join(" "));
 
-  it("times each cue's words inside the cue, in order, and keeps the library's guarantees", () => {
-    const tr = t([[1, 3, "Open the door."], [4, 6, "Then wait."]]);
+  it("times each cue's words inside the cue, in order, and keeps the library's guarantees", async () => {
+    const tr = await t([[1, 3, "Open the door."], [4, 6, "Then wait."]]);
     expect(tr.words.map((w) => w.text)).toEqual(["Open", "the", "door.", "Then", "wait."]);
     for (const w of tr.words.slice(0, 3)) expect(w.startUs >= 1_000_000 && w.endUs <= 3_000_000).toBe(true);
     for (const w of tr.words.slice(3)) expect(w.startUs >= 4_000_000 && w.endUs <= 6_000_000).toBe(true);
@@ -79,14 +80,14 @@ describe("a transcript from cues", () => {
     expect(lib.resolveQuote("a".repeat(64), "open the door")?.range.inUs).toBe(tr.words[0].startUs);
   });
 
-  it("carries a sentence across cues and ends it at its punctuation, a new speaker or a long silence", () => {
-    expect(sentences(t([[1, 2, "I think that"], [2.5, 4, "we should go. Now"], [4.2, 5, "please."]]))).toEqual(["I think that we should go.", "Now please."]);
-    expect(sentences(t([[1, 2, "- Ready?\n- Always"], [2.2, 3, "and forever."]]))).toEqual(["Ready?", "Always and forever."]);
-    expect(sentences(t([[1, 2, "no punctuation"], [10, 11, "after a pause"]]))).toEqual(["no punctuation", "after a pause"]);
+  it("carries a sentence across cues and ends it at its punctuation, a new speaker or a long silence", async () => {
+    expect(sentences(await t([[1, 2, "I think that"], [2.5, 4, "we should go. Now"], [4.2, 5, "please."]]))).toEqual(["I think that we should go.", "Now please."]);
+    expect(sentences(await t([[1, 2, "- Ready?\n- Always"], [2.2, 3, "and forever."]]))).toEqual(["Ready?", "Always and forever."]);
+    expect(sentences(await t([[1, 2, "no punctuation"], [10, 11, "after a pause"]]))).toEqual(["no punctuation", "after a pause"]);
   });
 
-  it("keeps start times from going back where cues overlap, and words inside the media", () => {
-    const tr = t([[10, 14, "One two three four."], [11, 12, "Overlap here."], [59, 70, "Past the end."]]);
+  it("keeps start times from going back where cues overlap, and words inside the media", async () => {
+    const tr = await t([[10, 14, "One two three four."], [11, 12, "Overlap here."], [59, 70, "Past the end."]]);
     tr.words.forEach((w, i) => {
       if (i > 0) expect(w.startUs).toBeGreaterThanOrEqual(tr.words[i - 1].startUs);
       expect(w.endUs).toBeGreaterThanOrEqual(w.startUs);
@@ -94,10 +95,94 @@ describe("a transcript from cues", () => {
     });
   });
 
-  it("closes a sentence of 80 words without punctuation, and joins stray punctuation to the word before", () => {
+  it("closes a sentence of 80 words without punctuation, and joins stray punctuation to the word before", async () => {
     const long = Array.from({ length: 100 }, (_, i) => `w${i}`).join(" ");
-    expect(t([[1, 30, long]]).utterances.map((u) => u.wordIds.length)).toEqual([80, 20]);
-    expect(t([[1, 3, "Wait -- what ?"]]).words.map((w) => w.text)).toEqual(["Wait--", "what?"]);
+    expect((await t([[1, 30, long]])).utterances.map((u) => u.wordIds.length)).toEqual([80, 20]);
+    expect((await t([[1, 3, "Wait -- what ?"]])).words.map((w) => w.text)).toEqual(["Wait--", "what?"]);
+  });
+});
+
+describe("hostile subtitles", () => {
+  const id = "a".repeat(64);
+  const stamp = (seconds: number) => {
+    const two = (n: number) => String(n).padStart(2, "0");
+    return `${two(Math.floor(seconds / 3600))}:${two(Math.floor(seconds / 60) % 60)}:${two(seconds % 60)},000`;
+  };
+  /** A SubRip document of `count` cues, one second each in turn, with the text `text(i)` for the i-th. */
+  const documentOf = (count: number, text: (i: number) => string) =>
+    Array.from({ length: count }, (_, i) => `${i + 1}\n${stamp(i)} --> ${stamp(i + 1)}\n${text(i)}\n\n`).join("");
+  const repeated = (unit: string, chars: number) => unit.repeat(Math.ceil(chars / unit.length)).slice(0, chars);
+  const library = (transcript: Transcript, durationUs: number) =>
+    createSourceLibrary({
+      collections: [collection([id])],
+      analyses: [{ mediaId: id, durationUs, transcript, transcriptOrigin: "subtitles", shots: [{ id: "s1", startUs: 0, endUs: durationUs }], scenes: [], analysers: { transcript: SUBTITLES, shots: SHOTS, scenes: null } }],
+    });
+
+  it("cleans a cue of 200,000 unclosed openers, alone or mixed, in a moment", () => {
+    const started = performance.now();
+    for (const unit of ["<", "{", "[", "(", "<{[(", "([{<", "a <", "- <(", "&", "\\N", "#\n"]) {
+      expect(Array.isArray(spokenLines(repeated(unit, 200_000))), unit).toBe(true);
+    }
+    // The quadratic patterns took 185 s here; a loaded machine or CI runner stays far below this bound.
+    expect(performance.now() - started).toBeLessThan(10_000);
+  });
+
+  it("reads only the first MAX_CUE_CHARS characters of a cue, and never half of a character", () => {
+    expect(spokenLines("a".repeat(MAX_CUE_CHARS + 500))).toEqual(["a".repeat(MAX_CUE_CHARS)]);
+    const pad = (MAX_CUE_CHARS - 1) % 2;
+    const [line] = spokenLines("a".repeat(pad) + "\u{1D400}".repeat(MAX_CUE_CHARS));
+    expect(() => encodeURIComponent(line)).not.toThrow();
+    expect(line.length).toBe(MAX_CUE_CHARS - 1);
+    const [cue] = parseSubRip("1\n00:00:00,000 --> 00:00:01,000\n" + "word\n".repeat(1_000_000) + "\n2\n00:00:02,000 --> 00:00:03,000\n" + "x".repeat(5_000_000));
+    expect(cue.text.length).toBeLessThanOrEqual(2 * MAX_CUE_CHARS + 1);
+    expect(parseSubRip("1\n00:00:00,000 --> 00:00:01,000\n" + "x".repeat(5_000_000))[0].text.length).toBeLessThanOrEqual(MAX_CUE_CHARS);
+  });
+
+  it("parses and lays out a SubRip document of hostile cues near the 16 MiB bound in a short time, into a transcript the library accepts", async () => {
+    const units = ["<", "{", "[", "(", "<{[(", "([{<", "&", "\\N", "#\n", "- <(", "\u{1F600}"];
+    const srt = documentOf(8000, (i) => (i % 100 === 99 ? "Open the door." : repeated(units[i % units.length], MAX_CUE_CHARS)));
+    expect(srt.length).toBeGreaterThan(15 * 1024 * 1024);
+    expect(srt.length).toBeLessThan(16 * 1024 * 1024);
+
+    const started = performance.now();
+    const cues = parseSubRip(srt);
+    const transcript = await transcriptFromCues(id, cues, 9000 * 1_000_000, "en", SUBTITLES.id);
+    // The quadratic patterns took about 12 s here; the fix takes under 3 s on a heavily loaded machine.
+    expect(performance.now() - started).toBeLessThan(8_000);
+
+    expect(cues).toHaveLength(8000);
+    expect(transcript.words.map((w) => w.text).slice(0, 6)).toEqual(["Open", "the", "door.", "Open", "the", "door."]);
+    expect(transcript.words).toHaveLength(80 * 3);
+    expect(library(transcript, 9000 * 1_000_000).resolveQuote(id, "open the door")).not.toBeNull();
+  });
+
+  it("stops at MAX_WORDS words however many a file has, and the library accepts what it read", async () => {
+    const srt = documentOf(1000, () => "a ".repeat(MAX_CUE_CHARS / 2));
+    const started = performance.now();
+    const transcript = await transcriptFromCues(id, parseSubRip(srt), 1000 * 1_000_000, "en", SUBTITLES.id);
+    expect(performance.now() - started).toBeLessThan(10_000);
+    expect(transcript.words).toHaveLength(MAX_WORDS);
+    expect(library(transcript, 1000 * 1_000_000).analysis(id)?.transcript.words).toHaveLength(MAX_WORDS);
+  });
+
+  it("gives the event loop a turn while it lays cues out, and stops when the job runner is stopped", async () => {
+    const cues = parseSubRip(documentOf(4000, () => "Hello there."));
+    let turns = 0;
+    let spinning = true;
+    const spin = () => {
+      if (!spinning) return;
+      turns++;
+      setImmediate(spin);
+    };
+    setImmediate(spin);
+    const transcript = await transcriptFromCues(id, cues, 5000 * 1_000_000, "en", SUBTITLES.id);
+    spinning = false;
+    expect(transcript.words).toHaveLength(8000);
+    expect(turns).toBeGreaterThanOrEqual(10);
+
+    const stopped = new AbortController();
+    stopped.abort();
+    await expect(transcriptFromCues(id, cues, 5000 * 1_000_000, "en", SUBTITLES.id, stopped.signal)).rejects.toMatchObject({ name: "ToolError", reason: "aborted" });
   });
 });
 
@@ -302,5 +387,86 @@ describe.skipIf(FFMPEG_MISSING)(`analysis jobs on clips made by FFmpeg${FFMPEG_M
     expect(built).toBe(0);
     expect((await jobs.read(record.mediaId, counting.key))?.state).toBe("queued");
     await rm(lock);
+  });
+});
+
+describe("the order media jobs run in", () => {
+  const dirs: string[] = [];
+  afterAll(async () => {
+    for (const dir of dirs) await rm(dir, { recursive: true, force: true });
+  });
+  const [A, B, C, D] = ["1", "2", "3", "4"].map((c) => c.repeat(64));
+
+  /** Media whose previews are still to make, a preview builder and a slow analysis kind that record the order they run in, and a gate that holds the first media's analysis. */
+  async function setup(options: { failPreviewOf?: string } = {}) {
+    const root = await realpath(await mkdtemp(path.join(tmpdir(), "cb-job-order-")));
+    dirs.push(root);
+    const dataDir = path.join(root, "data");
+    await registerMedia(dataDir, [A, B, C, D].map((mediaId) => ({ mediaId, kind: "video" as const })));
+    const registry = new MediaRegistry({ dataDir });
+    for (const mediaId of [A, B, C, D]) await rm(path.join(registry.objectDir(mediaId), "job.json"));
+    const events: string[] = [];
+    let failing = options.failPreviewOf;
+    const builder: Builder = async (record) => {
+      events.push(`preview ${record.mediaId[0]}`);
+      if (record.mediaId === failing) throw new Error("synthetic failure");
+      return { files: [], color: "none" };
+    };
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let parked!: () => void;
+    const isParked = new Promise<void>((resolve) => (parked = resolve));
+    const analysis: JobKind = {
+      key: "slow@1",
+      applies: () => true,
+      async build(record) {
+        events.push(`analysis ${record.mediaId[0]}`);
+        if (record.mediaId === A) {
+          parked();
+          await gate;
+        }
+        return { analyser: "slow@1" };
+      },
+      async publish() {},
+      classify: (error) => ({ failureClass: "permanent", code: "internal_error", message: String(error) }),
+    };
+    const jobs = new MediaJobs(registry, { builder, analysers: [analysis], log: quiet });
+    return { jobs, events, release, isParked, heal: () => (failing = undefined) };
+  }
+
+  it("runs a preview ahead of the analyses queued before it, behind the job already running, and keeps the analyses in order", async () => {
+    const { jobs, events, release, isParked } = await setup();
+    await jobs.enqueue(A);
+    await isParked;
+    // The first analysis is running; two imports queue their previews and analyses, then a third arrives.
+    await jobs.enqueue(B);
+    await jobs.enqueue(C);
+    await jobs.enqueue(D);
+    release();
+    await jobs.idle();
+    expect(events).toEqual(["preview 1", "analysis 1", "preview 2", "preview 3", "preview 4", "analysis 2", "analysis 3", "analysis 4"]);
+    for (const mediaId of [A, B, C, D]) {
+      expect((await jobs.read(mediaId))?.state, `preview of ${mediaId[0]}`).toBe("succeeded");
+      expect((await jobs.read(mediaId, "slow@1"))?.state, `analysis of ${mediaId[0]}`).toBe("succeeded");
+    }
+  });
+
+  it("puts a person's retry of a failed preview ahead of the queued analyses too", async () => {
+    const { jobs, events, release, isParked, heal } = await setup({ failPreviewOf: B });
+    await jobs.enqueue(B);
+    await jobs.idle();
+    expect((await jobs.read(B))?.state).toBe("failed");
+    expect((await jobs.read(B, "slow@1"))?.state).toBe("succeeded");
+
+    events.length = 0;
+    heal();
+    await jobs.enqueue(A);
+    await isParked;
+    await jobs.enqueue(C);
+    expect((await jobs.retry(B)).ok).toBe(true);
+    release();
+    await jobs.idle();
+    expect(events).toEqual(["preview 1", "analysis 1", "preview 3", "preview 2", "analysis 3"]);
+    expect((await jobs.read(B))?.state).toBe("succeeded");
   });
 });

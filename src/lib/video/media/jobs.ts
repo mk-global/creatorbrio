@@ -12,6 +12,9 @@
  * - One job runs at a time in a process, whatever its kind, and a `job.lock`
  *   file created exclusively keeps two processes from working on the same
  *   media at once. A lock whose process has stopped is taken over.
+ * - Previews run ahead of queued analyses (a person is waiting for them; an
+ *   analysis can take as long as the video plays), so a preview waits at most
+ *   for the job already running.
  * - A job found `running` without a live owner was interrupted (the server
  *   stopped); `start()` queues it again. Nothing is ever half-published: the
  *   outputs are built in a scratch folder and moved into place only when all
@@ -287,9 +290,21 @@ export class MediaJobs {
     return job.owner.pid !== process.pid && ownerAlive(job.owner) !== false;
   }
 
+  /**
+   * Queues a job once. A preview goes ahead of every queued analysis, after the
+   * previews already queued, so a person waiting for one waits at most for the
+   * job that is running; analyses keep the order they were queued in. Jobs are
+   * not run in two lanes: the media's lock would make a preview treat this
+   * process's own running analysis as a live holder and skip it.
+   */
   private push(mediaId: string, kind: string): void {
     if (this.controller.signal.aborted || this.queue.some((q) => q.mediaId === mediaId && q.kind === kind)) return;
-    this.queue.push({ mediaId, kind });
+    if (kind === PREVIEW) {
+      const firstAnalysis = this.queue.findIndex((q) => q.kind !== PREVIEW);
+      this.queue.splice(firstAnalysis < 0 ? this.queue.length : firstAnalysis, 0, { mediaId, kind });
+    } else {
+      this.queue.push({ mediaId, kind });
+    }
     this.draining ??= this.drain().finally(() => {
       this.draining = null;
     });

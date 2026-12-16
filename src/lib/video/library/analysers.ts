@@ -105,7 +105,7 @@ export function subtitlesAnalyser(identity: AnalyserIdentity = SUBTITLES): JobKi
       if (streams.length > 0) {
         const stream = streams[0];
         const cues = parseSubRip(await extractSubRip(original, stream, signal));
-        const transcript = transcriptFromCues(record.mediaId, cues, record.facts.durationUs!, stream.language, identity.id);
+        const transcript = await transcriptFromCues(record.mediaId, cues, record.facts.durationUs!, stream.language, identity.id, signal);
         const chosen = { index: stream.index, codec: stream.codec, language: stream.language };
         output = transcript.words.length > 0 ? { stream: chosen, transcript, none: null } : { stream: chosen, transcript: null, none: "no-words" };
       }

@@ -106,6 +106,9 @@ queued ──▶ running ──▶ succeeded
 - An import queues its job; when the API starts, any media with a missing, queued or interrupted job is queued too.
 - One job runs at a time in a process, whatever its kind.
   `job.lock`, created exclusively, keeps a second process from working on the same media; a lock whose process has stopped is taken over.
+- Previews run ahead of queued analyses, after the previews already queued, and analyses keep the order they were queued in.
+  A person waiting for a preview, whether of a new import, a narration take or a retry, therefore waits at most for the job already running, not for every analysis behind it (an analysis can take as long as its video plays).
+  The runner never runs two jobs at once to get this: the media's lock would make a preview see its own process's running analysis as a live holder and skip it.
 - A job found `running` whose owner has stopped was interrupted, for example by a server restart, and is queued again.
 - Stopping the job runner also ends this startup recovery: it writes and queues nothing more, and waiting for the runner to be idle includes it.
 - Each attempt builds its files in a scratch folder under `tmp/`, and they are renamed into the media's folder only when all of them exist.
