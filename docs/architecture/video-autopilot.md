@@ -429,8 +429,8 @@ The rubric's own rules are the server's, not the critic's choice:
   The critic judges only against the claims shown, never from what it knows.
   A factual-accuracy finding is always material, whatever severity the critic gave it.
 - **In a run made from a source collection, a reading of the footage follows from its observations (#409).**
-  Such a run's rubric adds `interpretation`: a line that interprets the footage (what a moment means, why someone acts, what a scene shows beyond what is said in it) follows from the observations that line cites and from what their quotes say, read in their context, says nothing they do not support, and never presents its reading as something the footage states.
-  The critic is shown each cited observation with its quotes, and is told the observations were read from the footage's transcript by another model.
+  Such a run's rubric adds `interpretation`: a line that interprets the footage (what a moment means, why someone acts, what a scene shows beyond what is said in it) follows from the observations that line cites and from what their quotes say, says nothing they do not support, and never presents its reading as something the footage states.
+  The critic is shown each cited observation with its quotes, and is told the claims were read from the footage's transcript by another model rather than written from web pages, that the quotes are all it has of the footage, and that a claim marked as the person's own statement has no quotes and is support like any other.
   A line that states no reading is judged by the other items only.
   An interpretation finding fails closed as a factual-accuracy one does: always material, never taken on by the person with the chapter, and settled only once no line automatic production wrote is left in it.
   The interpretation item has its own version (`INTERPRETATION_RUBRIC_VERSION`), named only in such a run's reviews and repairs together with the rubric's, so raising it reviews every source-driven chapter again and no generated one; a generated run's critic gets the same instructions, schema and input as before, and is never offered the item.

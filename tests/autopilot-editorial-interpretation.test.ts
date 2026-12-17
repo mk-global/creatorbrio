@@ -35,10 +35,11 @@ import { Pass } from "@/lib/video/autopilot/pass";
 import { ProductionService } from "@/lib/video/autopilot/service";
 import { DEFAULT_ROUTES, ModelRuntime, type ModelCall } from "@/lib/video/autopilot/runtime";
 import { Ledger } from "@/lib/video/autopilot/ledger";
-import { chapterViews, CRITIC_SYSTEM_PROMPT, parseFindings, RUBRIC_ITEMS, SOURCE_CRITIC_SCHEMA, SOURCE_CRITIC_SYSTEM_PROMPT, SOURCE_RUBRIC_ITEMS, takenOn } from "@/lib/video/autopilot/editorial";
+import { chapterViews, CRITIC_SYSTEM_PROMPT, criticInput, parseFindings, RUBRIC_ITEMS, SOURCE_CRITIC_SCHEMA, SOURCE_CRITIC_SYSTEM_PROMPT, SOURCE_RUBRIC_ITEMS, takenOn } from "@/lib/video/autopilot/editorial";
 import { createSourceLibrary } from "@/lib/video/library/source-library";
 import type { ReconcileReport, RunRecord } from "@/lib/video/autopilot/types";
 import type { Production } from "@/types/production";
+import { claimBasis } from "@/lib/video/production/claims";
 import { AT, BRAND, NARRATED_PAGE, NARRATED_RESEARCH, PRODUCTION_ID as ID, SCRIPT as GENERATED_SCRIPT, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
 import { FIXTURE_COLLECTIONS, fixtureSnapshot } from "./helpers/source-library-fixture";
 
@@ -185,6 +186,17 @@ describe("the critic of a run made from a source collection", () => {
     expect((await doc()).stage).not.toBe("review");
   });
 
+  it("says a whole-chapter interpretation still open is settled only by rewriting every line automatic production wrote", { timeout: 120_000 }, async () => {
+    await ws.create("Make a short film essay about waiting for a signal");
+    const whole = { findings: [{ line: null, rubric: "interpretation", severity: "material", problem: "The chapter reads more into the signal than the footage shows.", fix: "Keep each reading to what its observation shows." }] };
+    for (const nth of [1, 2, 3]) await answer("critic", whole, nth);
+    await answer("repairer", { lines: [{ line: "L2", text: "The dawn signal means they were not alone after all.", claims: ["C1"] }] }, 1);
+    await answer("repairer", { lines: [{ line: "L2", text: "The dawn signal shows they had never been alone.", claims: ["C1"] }] }, 2);
+    const { report } = await pass();
+    const [open] = report.findings.filter((f) => f.code === "editorial_open");
+    expect(open.message).toContain("an edit of one line does not settle it: rewrite every line of this chapter that automatic production wrote");
+  });
+
   it("reviews every source-driven chapter again when the interpretation rubric's version changes", { timeout: 120_000 }, async () => {
     await ws.create("Make a short film essay about waiting for a signal");
     await pass();
@@ -200,10 +212,38 @@ describe("a generated run", () => {
     await answer("director", GENERATED_SCRIPT);
     await ws.create();
     await pass(false);
+    expect(critic.length).toBeGreaterThan(0);
     for (const c of critic) expect(c.systemPrompt).toBe(CRITIC_SYSTEM_PROMPT);
     expect(CRITIC_SYSTEM_PROMPT).not.toContain("interpretation");
     versions.interpretation = 2;
     expect(reviews((await pass(false)).report).every((o) => o === "reused")).toBe(true);
+  });
+});
+
+describe("what the critic reads of the claims a source-driven chapter cites", () => {
+  it("gives every quote of an observation, and none for the person's own statement", { timeout: 120_000 }, async () => {
+    await ws.create("Make a short film essay about waiting for a signal");
+    await pass();
+    const d = await doc();
+    const observation = d.research!.claims.find((c) => c.text === OBSERVATION)!;
+    const quoted = { ...observation, evidence: [...observation.evidence!, { sourceId: observation.evidence![0].sourceId, quote: "Then someone is still out there." }] };
+    // As a verification of the claim with both quotes leaves it: still supported, for its new content.
+    const twoQuotes = { ...quoted, verification: { ...observation.verification!, basis: claimBasis(d, quoted) } };
+    const mine = { id: "claim-mine", text: "I waited for that signal for years.", sourceIds: [], status: "user-asserted" as const, sensitive: false };
+    const [line] = d.script!.sections.flatMap((s) => s.lines).filter((l) => l.text === READING);
+    const edited: Production = {
+      ...d,
+      research: { ...d.research!, claims: [twoQuotes, mine] },
+      script: { ...d.script!, sections: d.script!.sections.map((s) => ({ ...s, lines: s.lines.map((l) => (l.id === line.id ? { ...l, claimIds: [observation.id, "claim-mine"] } : l)) })) },
+    };
+    const view = chapterViews(edited, new Set(edited.script!.sections.flatMap((s) => s.lines.map((l) => l.id))))[0];
+    const input = criticInput(edited, view, [], 150, true);
+    expect(view.lines.map((l) => l.id)).toContain(line.id);
+    const claimsPart = input.slice(input.indexOf("Claims the lines cite (2)"));
+    expect(claimsPart).toContain(`Label: C1\n<untrusted-page-content>\n${OBSERVATION}\n</untrusted-page-content>\nQuotes from the source (2):\n<untrusted-page-content>\n${DAWN}\n</untrusted-page-content>\n<untrusted-page-content>\nThen someone is still out there.\n</untrusted-page-content>`);
+    expect(claimsPart).toContain("Label: C2\nNote: the person's own statement\n<untrusted-page-content>\nI waited for that signal for years.\n</untrusted-page-content>\nQuotes from the source (0):");
+    // A generated run's critic reads none of it.
+    expect(criticInput(edited, view, [], 150)).not.toContain("Quotes from the source");
   });
 });
 
