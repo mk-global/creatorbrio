@@ -119,7 +119,7 @@ The contract also declares the helpers realisation calls (implemented by B3):
 
 ## Storage
 
-The library is plain files keyed by media hash and analyser version, beside the media registry, built by durable background jobs as the registry's preview files are: no database, vector store or knowledge graph.
+The library is plain files keyed by media hash and analyser version, beside the media registry, built by durable background jobs as the registry's preview files are, except the scene summaries, which a person starts (below): no database, vector store or knowledge graph.
 An analyser upgrade writes new files beside the old ones, and the library version changes with them.
 
 ## Analyses
@@ -134,8 +134,8 @@ A version is published whole into `objects/<mediaId>/analysis/<analyser>@<versio
 | `creatorbrio.shots@1` | `shots.json` | FFmpeg's scene-change detection on frames scaled to 256 pixels wide, at a score above 0.3; the shots tile the video. |
 
 `readLibrarySnapshot(registry, collections)` (`src/lib/video/library/snapshot.ts`) reads, for each media of the collections it is given, each analyser's newest published version, and a media is in the snapshot once it has both a transcript and shots.
-It reads the media's scene summaries (`creatorbrio.scenes@<prompt version>.<hash>/scenes.json`, `src/lib/video/library/scenes.ts`, #440) made from exactly that transcript and those shots, of the newest prompt version, and none when a stored file was made from other inputs, is damaged, holds a scene the library's own validation would refuse or does not fit the shots, so one bad file leaves a media without scenes instead of refusing the library.
-A stored scene is read with the contract's fields only, and a character name is kept in a scene only when the media's dialogue holds it as whole words, compared as `searchCharacter` compares.
+It reads the media's [scene summaries](#scene-summaries) (`creatorbrio.scenes@<prompt version>.<hash>/scenes.json`, `src/lib/video/library/scenes.ts`, #440) made from exactly that transcript and those shots, of the newest prompt version, and none when there are none, or when a stored file was made from other inputs, is damaged, is in a folder other than its own version's, holds a scene the library's own validation would refuse or does not fit the shots, so one bad file leaves a media without scenes instead of refusing the library.
+A stored scene is read with the contract's fields only.
 `readStoredLibrarySnapshot(registry)` gives it the collections people created, so media in no collection are left out.
 The job files record counts only, never subtitle text, and no subtitle text is logged.
 
@@ -149,6 +149,68 @@ The text is untrusted, so the reading is bounded: only the first 2,000 character
 Cues are laid out in batches that give the server's event loop a turn between them, so a hostile file costs about a second of background work, in pieces of a fraction of a second at most, and never freezes the server.
 Each cue's words share its time in proportion to their length, start times never go back where cues overlap, and a sentence ends at its punctuation, at a new speaker's dash, at a silence of two seconds or more, or after 80 words.
 Image subtitles (PGS, DVB, VobSub) are not read.
+
+### Scene summaries
+
+Scene summaries group a media's shots into scenes, each with what happens and the characters present (#419, F5 on #398).
+They cost money, so they are not an analysis job: nothing queues them on import or at startup, and only a person starts them, for one collection at a time, with a cap (`src/lib/video/library/scene-run.ts`).
+
+- **One call per media.** The model reads the media's shots, numbered with their times, and its transcript's sentences with their times (`scenes.ts`): never a picture.
+  It answers with each scene's first shot only, so the scenes tile the shots by construction, and the server makes every id and time from the shots.
+  The prompt asks for a summary of what the dialogue shows, and for "No dialogue in this scene." in a scene without dialogue instead of a guess; the server checks the answer's shape, not what a summary says.
+  A character is kept only when the media's own dialogue names it.
+  That is decided once, when an answer is written (`scenesFromAnswer` in `scenes.ts`), and never again when stored scenes are read.
+  The name and the dialogue are folded for case and accents as `searchCharacter` folds a name (`names.ts`, the only part the two share) and cut at everything that is not a letter or a number.
+  A name is kept when its words are consecutive whole words of the dialogue, so "Tom" is not found in "tomorrow" or "Ann" in "announcement".
+  A name in a script written without spaces between words (Han, Hiragana, Katakana, Thai, Lao, Khmer, Myanmar or Tibetan, every letter of it) has no whole words to find, so it is kept when its characters are a run of the folded dialogue, never across a space or sentence of the dialogue.
+  A name inflected in the dialogue (as in Korean, Arabic, Hebrew or Russian) is not found in its other forms.
+  A name that holds a hidden or control character (a left-to-right mark, a zero-width space, an override) is left out, as is any other name the dialogue does not hold, and each is counted in `droppedCharacters`; a paid answer is never refused for a name.
+  A name given again in other case or accents is kept once, as first spelled.
+  An answer that does not start at shot 1, goes backwards, names a shot past the last, or holds a blank or hidden-character summary is refused, and the media is left without scenes.
+  A summary is model text drawn from untrusted dialogue, so any later prompt that reads one treats it as data and never as instructions, as research does with its sources (`src/lib/video/autopilot/source-research.ts`).
+- **What it is written with.** The Claude CLI as structured output (`src/lib/structured-claude.ts`), with the model `claude-sonnet-5-5` at low effort pinned and the variables that would replace them removed from its environment, a budget of US$1 a call and a 5-minute deadline.
+  The CLI checks that budget only between the model's turns, so one call can cost more than US$1; its reported cost is recorded as reported, so a run's total can pass the person's cap by that overshoot, while a call whose cost is not known is counted at US$1.
+  A media whose transcript has no words gets one scene over every shot without a call, and one whose shots and dialogue exceed 200,000 characters is refused as `too_long` (reading it in parts is not built).
+- **Versions.** `creatorbrio.scenes@<prompt version>.<hash>` names the prompt, the model and effort, and the transcript's and shots' analysers, and `scenes.json` records the prompt version, model, effort and inputs with the call's cost.
+  The library reads the summaries whose recorded inputs are the transcript and shots it reads and whose folder is the version those inputs, the file's own prompt version, model name and effort name (`scenesIdentity`), so a file cannot claim another version than its folder's.
+  A file written before the effort was recorded is read as made at the effort of the run, `low`.
+  Of those it reads the newest prompt version and, at that version, the one the current model wrote, then the larger version, so the choice never depends on the order the folders are listed in.
+  A file made from other inputs, damaged, mislabelled, or whose scenes do not fit the shots is passed over, so the media has no scenes (`analysers.scenes: null`) rather than the library refusing them.
+  A media whose transcript or shots change has no scenes until a person summarises it again.
+- **The cap and the ledger.** `data/video-media/scene-summaries/ledger.json` holds an entry for every call: the collection, the media, what it counts for and how it ended.
+  A call is reserved before it is made: an entry `reserved`, counted at the call's cap of US$1, is written durably first, and when it cannot be written no call is made.
+  After the call, and once its scenes are published, the entry is settled in place at the cost the CLI reported, or kept at the cap when no cost was reported (a timeout, a stop or an answer without a cost may have spent all of it).
+  A paid answer that cannot be published or is refused settles as `failed` at its cost.
+  The person's cap is on the ledger's total, what scene summaries may ever spend in this installation, so it holds across runs and restarts; the cap itself is not stored, only the spending is.
+  Every reservation counts at its cap until it is settled, and a call starts only when the total plus US$1 stays within the cap.
+  Otherwise that media is `over_cap`, and so is each later media that would need a call; a media that already has its scenes, has no words or is not analysed yet needs none, and is not.
+  A ledger that cannot be read is never taken as empty: no run starts until it is repaired.
+  A ledger that cannot be read or written during a run ends it at once: no further call is made, and the media not yet reached are `failed` with `ledger_unwritable`.
+  A call whose settlement could not be written stays counted at its cap, which is the safe side: counting a call twice is allowed, never counting it is not.
+- **A run.** One at a time per installation, over the collection's media in order: `waiting` (no transcript and shots yet: not analysed yet, or a video without usable text subtitles, which waits until speech recognition exists (#418), or audio or a picture, which never gets them), `summarised` (now, or already for these inputs, which makes no call), `over_cap`, or `failed` with `call_failed`, `call_uncertain`, `answer_refused`, `too_long`, `publish_failed`, `ledger_unwritable`, `stopped` or `internal_error`.
+  The slot for the run is claimed before anything else is read, so two starts at once never both run: the second is refused as `run_in_progress`.
+  `data/video-media/scene-summaries/run.lock` keeps the rule across processes: it names its owner's process, host and start time, is created exclusively and removed when the run ends, and a start is refused as `run_in_progress` while another live process holds it.
+  A lock whose owner process has gone is taken over.
+  A lock owned on another host, or one that cannot be read, is never broken by a run: once no server is running, an operator deletes the file.
+  Only the process holding the lock writes the ledger.
+  Nothing is retried by itself, so spending again is always a person's decision.
+  Only a summarised media is never called again for the same transcript and shots: a media that failed, was uncertain, was refused or could not be published is called again by the next run a person starts, under the cap.
+- **After a restart.** A server that stops while a call is under way leaves its reservation, counted at the cap, and the call may have been charged and may still be going.
+  The next run over that media's collection marks each such reservation `uncertain`, still counted at its cap, and does not call that media: it is `failed` with `call_uncertain`, saying the call was left unfinished and its cost is not known.
+  A run over another collection leaves it reserved and counted.
+  Until a run over its collection finds it, `GET` shows that media with `callUnsettled: true`, and the total already counts the cap.
+  The person decides what to do with it: once they have checked their Claude usage they may start another run, which treats the media like any other without scenes and makes a new call, reserved and counted at its own cap.
+  Nothing makes that call by itself.
+  Media summarised before the stop are not summarised twice, and the earlier call's cap is never taken out of the total.
+
+| Route | Answers |
+|---|---|
+| `GET /api/video/library/collections/:id/scenes` | `{ collectionId, media, run, spentUsd }`: for each media whether it is analysed, how many scenes it has and from which version, and `callUnsettled` (a call is reserved for it and not settled, under way now or left by a stopped server); the last run started in this process (or null); and the ledger's total (null when it cannot be read). |
+| `POST /api/video/library/collections/:id/scenes` | `{ capUsd }`, 0.01 to 20, starts a run (202, `{ run, spentUsd }`). `invalid_cap` and `invalid_id` are 400, `collection_not_found` 404, and `run_in_progress` (a run is going here or in another process, or the run lock is owned on another host or cannot be read) and `ledger_unreadable` (the ledger cannot be read, or taking the run lock failed) 409; a missing or unknown field is 400. |
+
+Both are a person's, over the Production API's authority; agents are refused.
+No response, ledger entry or log holds dialogue, a summary or a path.
+The log events are `[video library] scenes_run_started`, `scenes_media_summarised`, `scenes_media_failed`, `scenes_call_unsettled`, `scenes_media_error`, `scenes_ledger_error`, `scenes_lock_error`, `scenes_run_error` and `scenes_run_finished`, with ids, states, counts and dollars; a paid call that fails, is uncertain or is refused is logged as `scenes_media_failed` by media id, code and cost only.
 
 ### Reading and retrying analyses
 
@@ -206,6 +268,50 @@ A person reads and creates collections and puts media in them over the Productio
 No response holds a path.
 The log events are `[video library] collection_created` and `media_collected`, with the collection's id and the media's id, and never a title, credit or note.
 
+## Importing a film (runbook)
+
+An operator imports a film into the source library with the running app and its Production API, as the qualification films were imported for #431.
+Nothing here enters the repository: the films stay outside it, and the steps never print the human key.
+
+Before starting, the app is running on 127.0.0.1 (the built server or the development server; the API answers only on a loopback host), FFmpeg and ffprobe are installed where the server finds them, and `<data>` below is the `data/` folder of the checkout the server was started from.
+
+1. **Rights first.** Decide the collection's `basis` and `use` before downloading anything, because they are fixed once the collection exists.
+   For `open-licence`, read the film's official licence or sharing page and write its licence and credits exactly as it asks to be credited; they are published as written in every export's `credits.txt`.
+   For `third-party-exception`, the terms come from the founder's recorded decision (as #450's will), and any licence information is recorded beside the basis as information only, never as what authorizes the use.
+   Material whose terms do not allow publishing what is made from it is `internal-only`.
+   Once a media is put in a collection it cannot be moved or removed until #433, and importing the same file again gives the same media id, so a collection made with the wrong rights cannot be corrected for a film already in it.
+2. **Download from the official source** and check the file a published checksum names against it (`md5 -q <file>`, compared with the `.md5` file beside the download); record when none is published.
+   A checksum may name the file inside an archive rather than the archive (Sintel's `.md5` beside `Sintel.2010.1080p.mkv.zip` names `Sintel.2010.1080p.mkv`), so unpack the archive (`unzip`) first in that case and check what it names.
+3. **Subtitles in the container.** The transcript is read from an English (or unlabelled) text subtitle stream inside the file ([Text subtitles](#text-subtitles)).
+   When the film ships its subtitles as a separate SubRip file, add it as the first subtitle stream, labelled English, copying the video and sound without re-encoding them:
+   `ffmpeg -nostdin -i <film> -i <film>-en.srt -map '0:v' -map '0:a?' -map '1:s' -map '0:s?' -c copy -metadata:s:s:0 language=eng <film>-en.mkv`.
+   Only the video, sound and subtitle streams are kept, so a QuickTime timecode track, which Matroska cannot hold, does not stop it, and the film's own subtitle streams, text or pictures, are copied after the added one; the quotes keep a shell from reading `?` as a pattern.
+   An MP4 or QuickTime film's own subtitles are usually `mov_text`, which Matroska cannot hold, so for such a film that has subtitles add `-c:s srt` after `-c copy`: every subtitle stream is then written as SubRip, and the video and sound are still copied.
+   Then list the subtitle streams and check that the first is the added one and the only one labelled English: `ffprobe -v error -select_streams s -show_entries stream=index:stream_tags=language -of csv=p=0 <film>-en.mkv`.
+   Check the subtitles against the sound at the film's first and last lines (with whisper.cpp, or by listening); a SubRip file made for another cut drifts.
+4. **The human key.** The key file `<data>/video-studio.key` is created by the first request that carries the `x-creatorbrio-human-key` header with any value, which is refused: `curl -s -o /dev/null -H 'x-creatorbrio-human-key: bootstrap' http://127.0.0.1:<port>/api/video/media`.
+   Every later request reads it from the file without printing it or putting it in curl's arguments, where another account could see it in the process list: `-H @<(printf 'x-creatorbrio-human-key: %s\n' "$(cat <data>/video-studio.key)")` in bash or zsh.
+   Every request with a body also sends `-H 'content-type: application/json'`; without it the server answers 415.
+5. **Create the collection** as a person: `POST /api/video/library/collections` with `{ id, title, rights: { basis, licence, credits, use, note } }`.
+6. **Import the file** by its absolute path with `POST /api/video/media` `{ "path": "<absolute path>" }`; the original is copied into the registry, content-addressed and read-only, and the answer `{ status, media }` names it as `media.mediaId`.
+7. **Put it in the collection** with `POST /api/video/library/collections/<id>/media` `{ "mediaId": "<mediaId>" }`.
+8. **Wait for the analyses.** `GET /api/video/library/media/<mediaId>` lists each analysis as `<id>@<version>` (`creatorbrio.subtitles@1`, `creatorbrio.shots@1`) with its state and, once it succeeded, its counts; both reached `succeeded` within minutes for the 12 to 15 minute qualification films.
+   A failed one is retried with `POST /api/video/library/media/<mediaId>/retry` `{ "analyser": "creatorbrio.shots@1" }`, naming it as the list does.
+   A film with no usable text subtitles reads as having no transcript until speech recognition exists (#418).
+9. **Read it back.** `GET /api/video/library/collections/<id>` lists the collection's media, and step 8's counts are the words, sentences and shots the source library reads with `createSourceLibrary(await readStoredLibrarySnapshot(new MediaRegistry({ dataDir })))`.
+   No route serves that read yet, and research reads a library only once the app gives it one (later in #398), so the qualification films were read back with a small script outside the repository that imports those modules.
+
+A render of a production that uses the film then carries the collection's credits, and the internal-use notice when it is `internal-only` ([Credits and internal use](video-rendering.md#credits-and-internal-use)).
+
+The qualification library was imported this way on 2026-12-17:
+
+| Collection | Source | Rights | Subtitles |
+|---|---|---|---|
+| `sintel` "Sintel" | `Sintel.2010.1080p.mkv`, unpacked from `Sintel.2010.1080p.mkv.zip` on download.blender.org (`durian/movies`) and checked against the published MD5 that names it | `open-licence`, CC BY 3.0, `publishable`; credit "© copyright Blender Foundation \| durian.blender.org", the form durian.blender.org/sharing gives | English SubRip stream already in the file |
+| `tears-of-steel` "Tears of Steel" | `tears_of_steel_1080p.mov`, unpacked from `tears_of_steel_1080p.mov.zip` on download.blender.org (`demo/movies/ToS`); no checksum is published | `open-licence`, CC BY 3.0, `internal-only`, because its original soundtrack is CC BY-ND 3.0 (`copyright.txt`); credits "(CC) Blender Foundation \| mango.blender.org" and "Original soundtrack (C) Joram Letwory - www.tearsofsteel.org, CC BY-ND 3.0" | `subtitles/TOS-en.srt` added by stream copy, checked at the first and last lines |
+
+A render of both films' clips, recorded on #431, published `credits.txt` with the internal-use notice first and both collections' credits in order of first use, and a render of Sintel alone published its credit without the notice.
+
 ## The fixture library
 
 `tests/helpers/source-library-fixture.ts` is an authored analysis of a short synthetic clip: six hard-cut colour shots of 4 s under a tone, two invented characters, seven sentences, three scenes, and a second, internal-only collection.
@@ -214,8 +320,8 @@ The log events are `[video library] collection_created` and `media_collected`, w
 
 ## Not built yet
 
-- Whisper.cpp transcription for videos without text subtitles, and scene summaries (B2: #418, #419).
-- Importing the qualification films and then the source approved under F4 ([#431](https://github.com/mk-global/creatorbrio/issues/431)).
+- Whisper.cpp transcription for videos without text subtitles (B2: #418).
+- Importing the source approved under F4 ([#450](https://github.com/mk-global/creatorbrio/issues/450)).
 - Taking a media out of a collection or moving it to another ([#433](https://github.com/mk-global/creatorbrio/issues/433)): a media stays in the collection it was put in, so a collection created with the wrong rights is corrected by a new collection for media not yet put in it.
 - The composition helpers' implementations (B3).
 - Full-series indexing, an external volume and thumbnails (deferred on #398).
