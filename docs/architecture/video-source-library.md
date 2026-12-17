@@ -268,6 +268,50 @@ A person reads and creates collections and puts media in them over the Productio
 No response holds a path.
 The log events are `[video library] collection_created` and `media_collected`, with the collection's id and the media's id, and never a title, credit or note.
 
+## Importing a film (runbook)
+
+An operator imports a film into the source library with the running app and its Production API, as the qualification films were imported for #431.
+Nothing here enters the repository: the films stay outside it, and the steps never print the human key.
+
+Before starting, the app is running on 127.0.0.1 (the built server or the development server; the API answers only on a loopback host), FFmpeg and ffprobe are installed where the server finds them, and `<data>` below is the `data/` folder of the checkout the server was started from.
+
+1. **Rights first.** Decide the collection's `basis` and `use` before downloading anything, because they are fixed once the collection exists.
+   For `open-licence`, read the film's official licence or sharing page and write its licence and credits exactly as it asks to be credited; they are published as written in every export's `credits.txt`.
+   For `third-party-exception`, the terms come from the founder's recorded decision (as #450's will), and any licence information is recorded beside the basis as information only, never as what authorizes the use.
+   Material whose terms do not allow publishing what is made from it is `internal-only`.
+   Once a media is put in a collection it cannot be moved or removed until #433, and importing the same file again gives the same media id, so a collection made with the wrong rights cannot be corrected for a film already in it.
+2. **Download from the official source** and check the file a published checksum names against it (`md5 -q <file>`, compared with the `.md5` file beside the download); record when none is published.
+   A checksum may name the file inside an archive rather than the archive (Sintel's `.md5` beside `Sintel.2010.1080p.mkv.zip` names `Sintel.2010.1080p.mkv`), so unpack the archive (`unzip`) first in that case and check what it names.
+3. **Subtitles in the container.** The transcript is read from an English (or unlabelled) text subtitle stream inside the file ([Text subtitles](#text-subtitles)).
+   When the film ships its subtitles as a separate SubRip file, add it as the first subtitle stream, labelled English, copying the video and sound without re-encoding them:
+   `ffmpeg -nostdin -i <film> -i <film>-en.srt -map '0:v' -map '0:a?' -map '1:s' -map '0:s?' -c copy -metadata:s:s:0 language=eng <film>-en.mkv`.
+   Only the video, sound and subtitle streams are kept, so a QuickTime timecode track, which Matroska cannot hold, does not stop it, and the film's own subtitle streams, text or pictures, are copied after the added one; the quotes keep a shell from reading `?` as a pattern.
+   An MP4 or QuickTime film's own subtitles are usually `mov_text`, which Matroska cannot hold, so for such a film that has subtitles add `-c:s srt` after `-c copy`: every subtitle stream is then written as SubRip, and the video and sound are still copied.
+   Then list the subtitle streams and check that the first is the added one and the only one labelled English: `ffprobe -v error -select_streams s -show_entries stream=index:stream_tags=language -of csv=p=0 <film>-en.mkv`.
+   Check the subtitles against the sound at the film's first and last lines (with whisper.cpp, or by listening); a SubRip file made for another cut drifts.
+4. **The human key.** The key file `<data>/video-studio.key` is created by the first request that carries the `x-creatorbrio-human-key` header with any value, which is refused: `curl -s -o /dev/null -H 'x-creatorbrio-human-key: bootstrap' http://127.0.0.1:<port>/api/video/media`.
+   Every later request reads it from the file without printing it or putting it in curl's arguments, where another account could see it in the process list: `-H @<(printf 'x-creatorbrio-human-key: %s\n' "$(cat <data>/video-studio.key)")` in bash or zsh.
+   Every request with a body also sends `-H 'content-type: application/json'`; without it the server answers 415.
+5. **Create the collection** as a person: `POST /api/video/library/collections` with `{ id, title, rights: { basis, licence, credits, use, note } }`.
+6. **Import the file** by its absolute path with `POST /api/video/media` `{ "path": "<absolute path>" }`; the original is copied into the registry, content-addressed and read-only, and the answer `{ status, media }` names it as `media.mediaId`.
+7. **Put it in the collection** with `POST /api/video/library/collections/<id>/media` `{ "mediaId": "<mediaId>" }`.
+8. **Wait for the analyses.** `GET /api/video/library/media/<mediaId>` lists each analysis as `<id>@<version>` (`creatorbrio.subtitles@1`, `creatorbrio.shots@1`) with its state and, once it succeeded, its counts; both reached `succeeded` within minutes for the 12 to 15 minute qualification films.
+   A failed one is retried with `POST /api/video/library/media/<mediaId>/retry` `{ "analyser": "creatorbrio.shots@1" }`, naming it as the list does.
+   A film with no usable text subtitles reads as having no transcript until speech recognition exists (#418).
+9. **Read it back.** `GET /api/video/library/collections/<id>` lists the collection's media, and step 8's counts are the words, sentences and shots the source library reads with `createSourceLibrary(await readStoredLibrarySnapshot(new MediaRegistry({ dataDir })))`.
+   No route serves that read yet, and research reads a library only once the app gives it one (later in #398), so the qualification films were read back with a small script outside the repository that imports those modules.
+
+A render of a production that uses the film then carries the collection's credits, and the internal-use notice when it is `internal-only` ([Credits and internal use](video-rendering.md#credits-and-internal-use)).
+
+The qualification library was imported this way on 2026-12-17:
+
+| Collection | Source | Rights | Subtitles |
+|---|---|---|---|
+| `sintel` "Sintel" | `Sintel.2010.1080p.mkv`, unpacked from `Sintel.2010.1080p.mkv.zip` on download.blender.org (`durian/movies`) and checked against the published MD5 that names it | `open-licence`, CC BY 3.0, `publishable`; credit "© copyright Blender Foundation \| durian.blender.org", the form durian.blender.org/sharing gives | English SubRip stream already in the file |
+| `tears-of-steel` "Tears of Steel" | `tears_of_steel_1080p.mov`, unpacked from `tears_of_steel_1080p.mov.zip` on download.blender.org (`demo/movies/ToS`); no checksum is published | `open-licence`, CC BY 3.0, `internal-only`, because its original soundtrack is CC BY-ND 3.0 (`copyright.txt`); credits "(CC) Blender Foundation \| mango.blender.org" and "Original soundtrack (C) Joram Letwory - www.tearsofsteel.org, CC BY-ND 3.0" | `subtitles/TOS-en.srt` added by stream copy, checked at the first and last lines |
+
+A render of both films' clips, recorded on #431, published `credits.txt` with the internal-use notice first and both collections' credits in order of first use, and a render of Sintel alone published its credit without the notice.
+
 ## The fixture library
 
 `tests/helpers/source-library-fixture.ts` is an authored analysis of a short synthetic clip: six hard-cut colour shots of 4 s under a tone, two invented characters, seven sentences, three scenes, and a second, internal-only collection.
@@ -277,7 +321,7 @@ The log events are `[video library] collection_created` and `media_collected`, w
 ## Not built yet
 
 - Whisper.cpp transcription for videos without text subtitles (B2: #418).
-- Importing the qualification films and then the source approved under F4 ([#431](https://github.com/mk-global/creatorbrio/issues/431)).
+- Importing the source approved under F4 ([#450](https://github.com/mk-global/creatorbrio/issues/450)).
 - Taking a media out of a collection or moving it to another ([#433](https://github.com/mk-global/creatorbrio/issues/433)): a media stays in the collection it was put in, so a collection created with the wrong rights is corrected by a new collection for media not yet put in it.
 - The composition helpers' implementations (B3).
 - Full-series indexing, an external volume and thumbnails (deferred on #398).
