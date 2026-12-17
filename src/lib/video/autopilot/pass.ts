@@ -31,7 +31,7 @@ import { remainingNarrationCharacters, remainingUsd, type KeptTake, type Ledger 
 import { expectedCharacters, narrateInputs, narrationFile, narrationLabel, narrationText, NARRATION_GENERATOR, sectionDirection, takeTranscript, textSent, voiceToFix, writeNarration, type SceneNarration } from "./narration";
 import { lengthFinding } from "./narration-length";
 import { MAX_WORD_DIFFERENCE, NARRATION_CHECK, wordDifference, type Transcriber } from "./narration-check";
-import { defaultEngine, LOCAL_ENGINE_ENV, NARRATION_ENGINE_CHARGES, requestChanges, voiceSnapshot, type NarrationInstallation } from "@/lib/video/narration/config";
+import { DEFAULT_NARRATION_MODELS, defaultEngine, LOCAL_ENGINE_ENV, NARRATION_ENGINE_CHARGES, requestChanges, voiceSnapshot, type NarrationInstallation } from "@/lib/video/narration/config";
 import { NarrationError, type NarrationEngine, type NarrationTake } from "@/lib/video/narration/types";
 import { wordsOf } from "@/lib/video/narration/transcripts";
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
@@ -47,7 +47,9 @@ import { findSourceLinks, retrieveLinks, withoutSourceLinks, type SourceOutcome 
 import { claimBasis, currentVerification, lineNarratable, narratableClaimIds, needsVerification } from "@/lib/video/production/claims";
 import { isCaptionsClip } from "@/lib/video/capabilities/catalog";
 import { sceneCaption, sceneCaptionSource } from "@/lib/video/production/narration";
-import { estimateMs, isLineRevision, isScriptProposal, lineDigest, narratableClaims, NARRATION_WPM, parseScript, proposedLines, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, scriptInput, scriptOps, wordRange } from "./script";
+import { isLineRevision, isScriptProposal, lineDigest, narratableClaims, parseScript, proposedLines, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, scriptBudget, scriptInput, scriptOps } from "./script";
+import { speechMs } from "./scene-length";
+import { DEFAULT_RATE, measuredRate, type VoiceRate } from "./voice-rate";
 import { citesOf, isWrittenLine, judgeLine, LINE_WRITERS, lineMemories, linksDigest, memoryOutputs, type ClaimBases, type LineMemory } from "./line-memory";
 import { parseRevision, REVISE_PROMPT_VERSION, REVISE_SCHEMA, REVISE_SYSTEM_PROMPT, reviseInput } from "./revise";
 import { chapterViews, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORIAL_PROMPT_VERSION, EDITORIAL_RUBRIC_VERSION, isStoredFindings, keepsOrder, MAX_REPAIR_ROUNDS, parseFindings, takenOn, type ChapterRepair, type ChapterView, type EditorialFinding } from "./editorial";
@@ -191,6 +193,8 @@ export class Pass {
   private readonly heldNarrate = new Map<string, string>();
   /** Presses of "Try once more" (scene to request) this pass used or passed over: saving clears them, keeping any made since (#366). */
   private readonly spentRetries = new Map<string, string>();
+  /** The voice's measured rate, read once a pass when first needed (#396). */
+  private rate: VoiceRate | null = null;
   private readonly startedAt: string;
   private state!: LoadedProduction;
 
@@ -317,6 +321,21 @@ export class Pass {
   private report(kind: StepKind, unit: string, outcome: ReportStep["outcome"], why: string, started: number, cost: number | null = null, model: string | null = null): void {
     this.steps.push({ kind, unit, outcome, why, elapsedMs: Date.now() - started, costUsd: cost, model });
     this.deps.log("step", { productionId: this.productionId, pass: this.run.passes + 1, kind, unit, outcome });
+  }
+
+  /**
+   * The rate of the voice this production will be narrated with (#396): its
+   * own voice, else its brand's, with the engine and model it would be sent
+   * with, measured from the takes this installation already bought; the
+   * default with no voice or engine. Read once a pass, and only by a step
+   * about to write lines or buy a call, so an unchanged pass never reads it.
+   */
+  private async voiceRate(): Promise<VoiceRate> {
+    if (this.rate) return this.rate;
+    const voice = this.doc.voice ?? voiceSnapshot(this.deps.brand.narration);
+    const engine = voice ? (voice.engine ?? defaultEngine(this.deps.narration?.installation ?? NO_ENGINES)) : null;
+    this.rate = voice && engine ? await measuredRate(this.deps.service.storeRoot, { engine, voiceId: voice.voiceId, model: voice.model ?? DEFAULT_NARRATION_MODELS[engine] ?? null }) : { ...DEFAULT_RATE };
+    return this.rate;
   }
 
   private async lastRecord(kind: StepKind, unit: string): Promise<StepRecord | null> {
@@ -965,48 +984,50 @@ export class Pass {
     const unit = this.productionId;
     const claims = narratableClaims(this.doc);
     const brief = this.doc.brief;
-    const fp = fingerprint({
-      kind: "script",
-      unit,
-      inputs: {
-        brief: this.briefInput(),
-        target: brief.targetDurationMs,
-        platform: this.doc.format.platform,
-        brand: this.deps.brand.name,
-        claims: claims.map((c) => [c.id, c.text, c.basis]),
-        prompt: SCRIPT_PROMPT_VERSION,
-        rate: NARRATION_WPM,
-      },
-    });
+    const inputs = {
+      brief: this.briefInput(),
+      target: brief.targetDurationMs,
+      platform: this.doc.format.platform,
+      brand: this.deps.brand.name,
+      claims: claims.map((c) => [c.id, c.text, c.basis]),
+      prompt: SCRIPT_PROMPT_VERSION,
+    };
+    // The voice's rate is an input of a script still to be written only: a script present is never rewritten, so its rate is not read (#396).
+    const sameInputs = (record: StepRecord) => Object.keys(record.inputs).length === Object.keys(inputs).length + 1 && Object.entries(inputs).every(([name, value]) => record.inputs[name] === digest(value));
     if (this.doc.script || this.doc.storyboard) {
       const last = await this.lastRecord("script", unit);
-      if (last && last.fingerprint !== fp.fingerprint && (last.inputs.brief !== fp.inputs.brief || last.inputs.target !== fp.inputs.target)) {
+      if (last && !sameInputs(last) && (last.inputs.brief !== digest(inputs.brief) || last.inputs.target !== digest(inputs.target))) {
         this.findings.push({ code: "instruction_changed", severity: "info", message: "the brief or its target length changed after the script was written; the script is kept as it is" });
       }
-      this.report("script", unit, "reused", last?.fingerprint === fp.fingerprint ? "unchanged" : "a script is present; it is never rewritten whole", started);
+      this.report("script", unit, "reused", last && sameInputs(last) ? "unchanged" : "a script is present; it is never rewritten whole", started);
       return;
     }
     if (!brief.objective?.value) throw new Stop("failed", "the production has no instruction to start from");
-    let record = await this.deps.ledger.readStep(fp.fingerprint);
+    const rate = await this.voiceRate();
+    const fp = fingerprint({ kind: "script", unit, inputs: { ...inputs, rate: rate.wpm } });
+    // A script bought for these inputs at another rate is committed, never bought again: the rate moves as takes are bought (#396).
+    let record = (await this.deps.ledger.readStep(fp.fingerprint)) ?? (await this.deps.ledger.listSteps()).filter((r) => r.kind === "script" && r.unit === unit && (r.status === "committing" || r.status === "succeeded") && sameInputs(r)).sort((a, b) => a.at.localeCompare(b.at)).pop() ?? null;
     let cost: number | null = null;
     let model: string | null = null;
     let why = claims.length === 0 ? "no script yet; no claim may be narrated, so it states no facts" : "no script yet";
     // A record of these exact inputs is used again whatever it holds: a damaged one is stopped on below, never replaced by a new paid call.
     const reusable = record?.status === "committing" || record?.status === "succeeded";
     if (!reusable) {
+      const budget = scriptBudget(this.doc, rate);
       const bought = await this.callModel({
         role: "director.script",
-        fingerprint: fp.fingerprint,
+        // Its attempts are counted without the rate, so a rate that moved between them never allows more.
+        fingerprint: fingerprint({ kind: "script", unit, inputs }).fingerprint,
         step: { kind: "script", unit, started },
         what: "the script",
         exhausted: `the script was attempted ${MAX_ATTEMPTS} times without being kept; ${SCRIPT_RETRY}`,
         systemPrompt: SCRIPT_SYSTEM_PROMPT,
         schema: SCRIPT_SCHEMA,
-        input: scriptInput(this.doc, this.deps.brand.name, claims),
+        input: scriptInput(this.doc, this.deps.brand.name, claims, budget),
       });
       cost = bought.costUsd;
       model = bought.model;
-      const parsed = parseScript(bought.output, claims, wordRange(this.doc), { maxDurationMs: this.doc.format.maxDurationMs, fps: this.doc.format.fps });
+      const parsed = parseScript(bought.output, claims, budget, { maxDurationMs: this.doc.format.maxDurationMs, fps: this.doc.format.fps });
       if (!parsed.ok) {
         this.report("script", unit, "failed", parsed.message, started, cost, model);
         throw new Stop("failed", `the script was not usable: ${parsed.message}; Resume tries again`);
@@ -1020,10 +1041,10 @@ export class Pass {
     if (!isScriptProposal(proposal, this.knownClaimIds())) throw new Stop("failed", STORED_SCRIPT_INVALID);
     const outputs = this.lineOutputsOf(record!, this.knownClaimIds());
     if (claims.length === 0) this.findings.push({ code: "no_narratable_claims", severity: "info", message: "no claim was assessed as supported by its sources, so the script states no facts" });
-    await this.commit("Narrated script", [{ id: record!.changeSetId!, ops: scriptOps(proposal) }]);
+    await this.commit("Narrated script", [{ id: record!.changeSetId!, ops: scriptOps(proposal, rate.wpm) }]);
     await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs: { ...outputs, scenes: digest(this.sceneIds()) }, at: this.deps.now() });
     this.report("script", unit, "ran", why, started, cost, model);
-    await this.advanceStage("storyboard", [fp.fingerprint]);
+    await this.advanceStage("storyboard", [record!.fingerprint]);
   }
 
   /** A line in the document as it is now, with its section; null once it is gone. */
@@ -1201,7 +1222,7 @@ export class Pass {
     const outputs = this.lineOutputsOf(record!, this.knownClaimIds());
     await this.commit(
       "Line revised after a claim it cites changed",
-      [{ id: record!.changeSetId!, ops: [{ op: "editScriptLine", lineId: line.id, text: next.text, claimIds: next.claimIds, estimatedMs: estimateMs(next.text) }] }],
+      [{ id: record!.changeSetId!, ops: [{ op: "editScriptLine", lineId: line.id, text: next.text, claimIds: next.claimIds, estimatedMs: speechMs(next.text, (await this.voiceRate()).wpm) }] }],
       // The scene showing the line is named too: a realized scene changes only when its change names it.
       [{ kind: "script-line", lineId: line.id }, ...holders.map((x) => ({ kind: "scene" as const, sceneId: x.id }))]
     );
@@ -1381,7 +1402,7 @@ export class Pass {
       exhausted: `a chapter's editorial review was attempted ${MAX_ATTEMPTS} times without a usable answer; edit the chapter to try again`,
       systemPrompt: CRITIC_SYSTEM_PROMPT,
       schema: CRITIC_SCHEMA,
-      input: criticInput(this.doc, view, earlier),
+      input: criticInput(this.doc, view, earlier, (await this.voiceRate()).wpm),
     });
     const parsed = parseFindings(bought.output, view);
     if (!parsed.ok) {
@@ -1473,7 +1494,7 @@ export class Pass {
       model = bought.model;
       const before = sectionsOf(view);
       const parsed = parseRepair(bought.output, view, changeable, claims, (n) => `line-r-${fp.fingerprint.slice(0, 16)}-${n + 1}`);
-      const refused = parsed.ok ? tooLong(this.doc, { before, sections: parsed.sections }) : parsed.message;
+      const refused = parsed.ok ? tooLong(this.doc, { before, sections: parsed.sections }, (await this.voiceRate()).wpm) : parsed.message;
       if (!parsed.ok || refused !== null) {
         this.report("repair-chapter", unit, "failed", refused!, started, cost, model);
         throw new Stop("failed", `a chapter's repair was not usable: ${refused}; Resume tries again`);
@@ -1492,12 +1513,12 @@ export class Pass {
     }
     // A stored repair that is not valid is never committed or bought again: the chapter stays as it is, with its findings.
     const proposal = record!.proposal;
-    if (!isChapterRepair(proposal, this.knownClaimIds()) || !canCommit(this.doc, proposal, view, changeable)) {
+    if (!isChapterRepair(proposal, this.knownClaimIds()) || !canCommit(this.doc, proposal, view, changeable, (await this.voiceRate()).wpm)) {
       this.findings.push({ code: "stored_repair_invalid", severity: "material", message: `the repair stored for the chapter "${excerpt(view.chapter.title)}" is not valid, so it was not applied; edit its lines in the Outline` });
       this.report("repair-chapter", unit, "failed", "the stored repair is not valid", started);
       return false;
     }
-    const { ops, lineIds, sceneIds } = repairOps(this.doc, proposal);
+    const { ops, lineIds, sceneIds } = repairOps(this.doc, proposal, (await this.voiceRate()).wpm);
     if (ops.length > 0) {
       // Nothing reloads the document between the decision and here, so this holds; it keeps a later change from rewriting a line that moved or was edited.
       const byId = new Map(view.lines.map((l) => [l.id, l]));
