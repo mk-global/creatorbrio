@@ -220,7 +220,8 @@ export class CollectionStore {
     return ordered;
   }
 
-  private async read(id: string): Promise<StoredCollection | null> {
+  /** One collection as stored, without deriving its media, or null when it does not exist or its file is not one this store wrote; the render pipeline credits collections with it (#430). */
+  async read(id: string): Promise<StoredCollection | null> {
     if (!isCollectionId(id)) return null;
     try {
       const parsed: unknown = JSON.parse(await readFile(this.file(id), "utf-8"));

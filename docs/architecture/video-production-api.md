@@ -216,7 +216,7 @@ A real browser showed exactly that before this was changed.
 | `GET /api/video/productions/:id/renders/:renderId` | human | none | 200: the render's state, attempts, progress, `failure`, `verification` and, once it succeeded, its `files` |
 | `POST /api/video/productions/:id/renders/:renderId/cancel` | human | none | 202 `{ status: "cancelled" \| "cancelling", render }`; while cancelling, the render carries `cancelRequested: true` |
 | `POST /api/video/productions/:id/renders/:renderId/retry` | human | none | 202 `{ status: "queued", render }`: a failed or cancelled render is queued again from its snapshot |
-| `GET`, `HEAD /api/video/productions/:id/renders/:renderId/files/:name` | human; for `video.mp4` also a paired browser's media element | none | 200 or 206: `video.mp4`, `captions.srt`, `captions.vtt` or `manifest.json`, once the render succeeded |
+| `GET`, `HEAD /api/video/productions/:id/renders/:renderId/files/:name` | human; for `video.mp4` also a paired browser's media element | none | 200 or 206: `video.mp4`, `captions.srt`, `captions.vtt`, `manifest.json` or, for a render that credits a source library collection, `credits.txt`, once the render succeeded |
 
 A request compiles the production's current revision first.
 If it cannot be exported, it is refused with 422 `render_refused`, the `revision` and the compiler's `issues`, and nothing is queued; the codes are in [video-rendering.md](video-rendering.md#the-render-plan).

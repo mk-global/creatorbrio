@@ -21,13 +21,17 @@ export const RENDER_FILES = {
   "manifest.json": "application/json",
   "captions.srt": "application/x-subrip; charset=utf-8",
   "captions.vtt": "text/vtt; charset=utf-8",
+  "credits.txt": "text/plain; charset=utf-8",
 } as const;
 export type RenderFileName = keyof typeof RENDER_FILES;
 
+/** The credits of the source library collections a render's media belong to (#430); only a render that credits one has it. */
+export const CREDITS_FILE = "credits.txt";
+
 /** What a pipeline must leave in its work folder; render jobs write manifest.json and verification.json. */
 export const PIPELINE_FILES = ["video.mp4", "captions.srt", "captions.vtt"] as const;
-/** Everything an attempt moves into the render folder. */
-export const PUBLISHED_FILES = [...PIPELINE_FILES, "manifest.json", "verification.json"] as const;
+/** Everything an attempt may move into the render folder, and so everything a new attempt clears first. */
+export const PUBLISHED_FILES = [...PIPELINE_FILES, CREDITS_FILE, "manifest.json", "verification.json"] as const;
 
 export type RenderState = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 const STATES = new Set<RenderState>(["queued", "running", "succeeded", "failed", "cancelled"]);
