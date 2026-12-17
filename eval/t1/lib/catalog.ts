@@ -385,6 +385,8 @@ export const APPROVAL_ROUTES: { method: string; path: RegExp }[] = [
   { method: "PUT", path: /^\/api\/video\/productions\/[^/]+\/autopilot\/budget$/ },
   // "Try once more" sends a narration the provider already charged for once more, charged again (#366).
   { method: "POST", path: /^\/api\/video\/productions\/[^/]+\/autopilot\/retry-narration$/ },
+  // Starting scene summaries authorises spending the person's model budget, up to the cap they give (#419).
+  { method: "POST", path: /^\/api\/video\/library\/collections\/[^/]+\/scenes$/ },
 ];
 
 /**

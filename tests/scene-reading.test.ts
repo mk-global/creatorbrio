@@ -15,6 +15,7 @@ import {
   MAX_CHARACTERS,
   MAX_SUMMARY_CHARS,
   NO_DIALOGUE,
+  SCENES_EFFORT,
   SCENES_MODEL,
   scenesFit,
   scenesFromAnswer,
@@ -372,6 +373,33 @@ describe("the library's scenes", () => {
     expect((await library()).analysis(id(1))).toMatchObject(none);
     await publish(folderOf("1"), output(claimed, { promptVersion: undefined as unknown as string }));
     expect((await library()).analysis(id(1))).toMatchObject(none);
+  });
+
+  it("are read under the effort the file records, and a file that records none under the run's own", async () => {
+    await analysedFilm(id(1), SHOTS_A);
+    await collection([id(1)]);
+    const none = { scenes: [], analysers: { scenes: null } };
+    const high = scenesIdentity(SUBTITLES, SHOTS, SCENES_MODEL, "1", "high").version;
+    expect(high).not.toBe(folderOf("1"));
+    // A file made at another effort is read from the folder that effort names.
+    const folder = await publish(high, output(made, { effort: "high" }));
+    expect((await library()).analysis(id(1))).toMatchObject({ scenes: made, analysers: { scenes: { version: high } } });
+    // It is not read from a folder that effort does not name, nor under an effort it does not record.
+    await publish(high, output(made, { effort: "low" }));
+    expect((await library()).analysis(id(1))).toMatchObject(none);
+    await publish(high, output(made));
+    expect((await library()).analysis(id(1))).toMatchObject(none);
+    await rm(folder, { recursive: true });
+    await publish(folderOf("1"), output(made, { effort: "high" }));
+    expect((await library()).analysis(id(1))).toMatchObject(none);
+    // A file written before the effort was recorded was made at the run's effort.
+    await publish(folderOf("1"), output(made));
+    expect((await library()).analysis(id(1))).toMatchObject({ scenes: made, analysers: { scenes: { version: folderOf("1") } } });
+  });
+
+  it("names a version for the effort too", () => {
+    expect(scenesIdentity(SUBTITLES, SHOTS, SCENES_MODEL, "1", "high")).not.toEqual(scenesIdentity(SUBTITLES, SHOTS));
+    expect(scenesIdentity(SUBTITLES, SHOTS, SCENES_MODEL, "1", SCENES_EFFORT)).toEqual(scenesIdentity(SUBTITLES, SHOTS));
   });
 
   it("are not beaten by a mislabelled file that claims a newer prompt version", async () => {

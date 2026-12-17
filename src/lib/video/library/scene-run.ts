@@ -8,16 +8,20 @@
  *   already, and costs nothing: a second run over the same inputs makes no call;
  * - one with no words is summarised as one silent scene without a call;
  * - otherwise one model call is made, but only when the ledger's total plus
- *   the call's cap stays within the person's cap; when it would not, the media
- *   and every one after it are `over_cap` and no call is made.
- * Every call is recorded in the ledger as soon as it ends, at its reported cost
- * or, when the cost is unknown, at its cap. An answer that cannot be published
- * fails that media and the run goes on; nothing is retried by itself, so a
- * person decides whether to spend again.
+ *   the call's cap stays within the person's cap; when it would not, that media
+ *   (and any after it that would need a call) is `over_cap` and no call is made.
+ * Every call is reserved in the ledger, counted at its cap, before it is made,
+ * and settled after: at its reported cost, or at its cap when the cost is
+ * unknown. If the reservation cannot be written, no call is made, and any
+ * ledger error ends the run at once. An answer that cannot be published fails
+ * that media and the run goes on; nothing is retried by itself, so a person
+ * decides whether to spend again.
  *
- * One run at a time per installation, kept in this process: a run a stopped
- * server left is simply started again, and the media summarised before the
- * stop are not summarised twice.
+ * One run at a time per installation: the slot is claimed before the first
+ * await, and `scene-run-lock.ts` keeps it across processes. A run a stopped
+ * server left is simply started again: the media summarised before the stop are
+ * not summarised twice, and a call it left unsettled stays counted at its cap
+ * and is not made again by the run that finds it.
  */
 import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -29,7 +33,8 @@ import { CollectionStore } from "../media/collections";
 import type { MediaRegistry } from "../media/registry";
 import { analysisDir, analyserKey } from "./analysers";
 import { readAnalysis } from "./snapshot";
-import { round, SceneSpendLedger, type SpendEntry } from "./scene-spend";
+import { SceneRunLock } from "./scene-run-lock";
+import { isLedgerError, round, SceneSpendLedger, type SpendEntry } from "./scene-spend";
 import {
   SCENES_CALL_CAP_USD,
   SCENES_EFFORT,
@@ -65,7 +70,7 @@ export interface MediaProgress {
   mediaId: string;
   state: MediaState;
   /** Why it failed, for `failed`. */
-  code?: "call_failed" | "call_uncertain" | "answer_refused" | "too_long" | "stopped" | "internal_error";
+  code?: "call_failed" | "call_uncertain" | "answer_refused" | "too_long" | "publish_failed" | "ledger_unwritable" | "stopped" | "internal_error";
   message?: string;
   costUsd?: number;
 }
@@ -124,28 +129,42 @@ export interface SceneRunsOptions {
   log?: (event: string, fields: Record<string, unknown>) => void;
 }
 
+/** The slot of the one run this process may have: claimed before anything is awaited, released when the run is over or was refused. */
+interface Slot {
+  controller: AbortController;
+  finished: Promise<void>;
+  release: () => void;
+}
+
 /** The scene summary runs of one installation. */
 export class SceneRuns {
   private readonly ledger: SceneSpendLedger;
+  private readonly lock: SceneRunLock;
   private readonly caller: ScenesCaller;
   private readonly now: () => string;
   private readonly log: (event: string, fields: Record<string, unknown>) => void;
   private readonly runs = new Map<string, SceneRun>();
-  private active: { run: SceneRun; done: Promise<void>; controller: AbortController } | null = null;
+  private slot: Slot | null = null;
 
   constructor(
     private readonly registry: MediaRegistry,
     options: SceneRunsOptions = {}
   ) {
     this.ledger = new SceneSpendLedger(registry);
+    this.lock = new SceneRunLock(path.dirname(this.ledger.file));
     this.caller = options.caller ?? claudeScenesCaller();
     this.now = options.now ?? (() => new Date().toISOString());
     this.log = options.log ?? ((event, fields) => console.info(`[video library] ${event}`, fields));
   }
 
-  /** What has been spent in all, in US dollars. */
+  /** What has been spent in all, in US dollars, every unsettled call counted at its cap. */
   spentUsd(): Promise<number> {
     return this.ledger.spentUsd();
+  }
+
+  /** What has been spent in all, and the media a call is reserved for and not settled. */
+  spend(): Promise<{ spentUsd: number; unsettled: Set<string> }> {
+    return this.ledger.spend();
   }
 
   /** The last run started for the collection in this process, if any. */
@@ -158,57 +177,117 @@ export class SceneRuns {
     if (typeof capUsd !== "number" || !Number.isFinite(capUsd) || capUsd < 0.01 || capUsd > MAX_SCENES_CAP_USD) {
       throw new SceneRunRefused("invalid_cap", `the cap must be a number of US dollars from 0.01 to ${MAX_SCENES_CAP_USD}`);
     }
-    if (this.active?.run.state === "running") throw new SceneRunRefused("run_in_progress", "a scene summary run is already going");
-    const collection = await new CollectionStore(this.registry).get(collectionId);
-    if (!collection) throw new SceneRunRefused("collection_not_found", "no collection with this id");
-    await this.ledger.spentUsd().catch(() => {
-      throw new SceneRunRefused("ledger_unreadable", "the scene summaries' spending ledger cannot be read, so no call is made until it is repaired");
-    });
-    const run: SceneRun = { collectionId, capUsd: round(capUsd), state: "running", startedAt: this.now(), media: collection.mediaIds.map((mediaId) => ({ mediaId, state: "pending" })) };
-    const controller = new AbortController();
-    this.runs.set(collectionId, run);
-    this.log("scenes_run_started", { collectionId, capUsd: run.capUsd, media: run.media.length });
-    const done = this.execute(run, controller.signal).finally(() => {
-      run.state = "finished";
-      run.finishedAt = this.now();
-      this.log("scenes_run_finished", { collectionId, states: run.media.map((m) => m.state) });
-    });
-    this.active = { run, done, controller };
-    return run;
+    if (this.slot) throw new SceneRunRefused("run_in_progress", "a scene summary run is already going");
+    // Claimed before the first await, so two starts at once never both run; every refusal below gives it back.
+    const slot = this.claim();
+    let locked = false;
+    let launched = false;
+    try {
+      const collection = await new CollectionStore(this.registry).get(collectionId);
+      if (!collection) throw new SceneRunRefused("collection_not_found", "no collection with this id");
+      const taken = await this.lock.acquire().catch(() => {
+        throw new SceneRunRefused("ledger_unreadable", "the scene summaries' spending ledger cannot be used, so no call is made until it is repaired");
+      });
+      if (taken === "held") throw new SceneRunRefused("run_in_progress", "a scene summary run is already going in another CreatorBrio process on this data folder, or its lock cannot be read");
+      locked = true;
+      // Only the run holding the lock reserves, so a reservation found now belongs to a run that stopped mid-call.
+      const left = await this.ledger.recoverUnsettled(this.now()).catch((error: unknown) => {
+        if (isLedgerError(error)) throw new SceneRunRefused("ledger_unreadable", error.message);
+        throw error;
+      });
+      for (const entry of left) this.log("scenes_call_unsettled", { collectionId: entry.collectionId, mediaId: entry.mediaId, costUsd: entry.costUsd });
+      const run: SceneRun = { collectionId, capUsd: round(capUsd), state: "running", startedAt: this.now(), media: collection.mediaIds.map((mediaId) => ({ mediaId, state: "pending" })) };
+      this.runs.set(collectionId, run);
+      this.log("scenes_run_started", { collectionId, capUsd: run.capUsd, media: run.media.length });
+      const unsettled = new Set(left.map((entry) => entry.mediaId));
+      void this.execute(run, slot.controller.signal, unsettled)
+        .catch((error: unknown) => this.log("scenes_run_error", { collectionId, error: (error as Error)?.name ?? "Error" }))
+        .then(async () => {
+          try {
+            await this.unlock();
+            run.state = "finished";
+            run.finishedAt = this.now();
+            this.log("scenes_run_finished", { collectionId, states: run.media.map((m) => m.state) });
+          } finally {
+            this.free(slot);
+          }
+        })
+        // The slot is given back in every case, so a failed log line is all that can come of an error here.
+        .catch(() => undefined);
+      launched = true;
+      return run;
+    } finally {
+      if (!launched) {
+        if (locked) await this.unlock();
+        this.free(slot);
+      }
+    }
   }
 
-  /** Resolves when the running run, if any, has finished. */
+  /** Resolves when the running run, if any, has finished and given back its slot and lock. */
   async idle(): Promise<void> {
-    await this.active?.done;
+    while (this.slot) await this.slot.finished;
   }
 
   /** Stops the running run after its current call, which is counted as spent. */
   stop(): void {
-    this.active?.controller.abort();
+    this.slot?.controller.abort();
   }
 
-  private async execute(run: SceneRun, signal: AbortSignal): Promise<void> {
+  private claim(): Slot {
+    let release!: () => void;
+    const finished = new Promise<void>((resolve) => (release = resolve));
+    return (this.slot = { controller: new AbortController(), finished, release });
+  }
+
+  private free(slot: Slot): void {
+    if (this.slot === slot) this.slot = null;
+    slot.release();
+  }
+
+  private async unlock(): Promise<void> {
+    await this.lock.release().catch((error: unknown) => this.log("scenes_lock_error", { error: (error as Error)?.name ?? "Error" }));
+  }
+
+  private async execute(run: SceneRun, signal: AbortSignal, unsettled: ReadonlySet<string>): Promise<void> {
+    let ledgerFailed = false;
     for (const progress of run.media) {
+      if (ledgerFailed) {
+        if (progress.state === "pending") Object.assign(progress, { state: "failed", code: "ledger_unwritable", message: "the run stopped because the spending ledger could not be used" });
+        continue;
+      }
       if (signal.aborted) {
         if (progress.state === "pending") Object.assign(progress, { state: "failed", code: "stopped", message: "the run was stopped" });
         continue;
       }
       try {
-        await this.summarise(run, progress, signal);
+        await this.summarise(run, progress, signal, unsettled);
       } catch (error) {
+        if (isLedgerError(error)) {
+          // Nothing more is called once a spend cannot be recorded; a call already paid for stays counted at its cap.
+          ledgerFailed = true;
+          const published = progress.state === "summarised";
+          Object.assign(progress, {
+            state: "failed",
+            code: "ledger_unwritable",
+            message: published ? "its scenes were published, but the spending ledger could not be used, so the call stays counted at its cap and the run stopped" : "the spending ledger could not be used, so no call is made and the run stopped",
+          });
+          this.log("scenes_ledger_error", { collectionId: run.collectionId, mediaId: progress.mediaId, error: error.name });
+          continue;
+        }
         Object.assign(progress, { state: "failed", code: "internal_error", message: "the scenes could not be written" });
         this.log("scenes_media_error", { collectionId: run.collectionId, mediaId: progress.mediaId, error: (error as Error)?.name ?? "Error" });
       }
     }
   }
 
-  private async summarise(run: SceneRun, progress: MediaProgress, signal: AbortSignal): Promise<void> {
+  private async summarise(run: SceneRun, progress: MediaProgress, signal: AbortSignal, unsettled: ReadonlySet<string>): Promise<void> {
     const analysis = await readAnalysis(this.registry, progress.mediaId);
     if (!analysis) return void (progress.state = "waiting");
     if (analysis.analysers.scenes) return void (progress.state = "summarised");
     const inputs = { transcript: analysis.analysers.transcript, shots: analysis.analysers.shots };
     const identity = scenesIdentity(inputs.transcript, inputs.shots);
-    const base = { promptVersion: SCENES_PROMPT_VERSION, model: SCENES_MODEL, inputs };
+    const base = { promptVersion: SCENES_PROMPT_VERSION, model: SCENES_MODEL, effort: SCENES_EFFORT, inputs };
     if (analysis.transcript.words.length === 0) {
       await this.publish(progress.mediaId, analyserKey(identity), { ...base, costUsd: 0, droppedCharacters: 0, scenes: silentScenes(analysis.shots) });
       return void Object.assign(progress, { state: "summarised", costUsd: 0 });
@@ -217,30 +296,55 @@ export class SceneRuns {
     if (input.length > MAX_SCENES_INPUT_CHARS) {
       return void Object.assign(progress, { state: "failed", code: "too_long", message: "this media's shots and dialogue are longer than one summary call reads" });
     }
+    if (unsettled.has(progress.mediaId)) {
+      // A call a stopped server left may have been charged, and may still be going: it is not made again by this run.
+      return void Object.assign(progress, { state: "failed", code: "call_uncertain", message: "a call for this media was left unfinished when the server stopped, so whether it was charged is not known; it stays counted at its cap and is not made again in this run", costUsd: SCENES_CALL_CAP_USD });
+    }
     if ((await this.ledger.spentUsd()) + SCENES_CALL_CAP_USD > run.capUsd) return void (progress.state = "over_cap");
 
+    // Reserved first, durably, at the call's cap: when this cannot be written no call is made.
+    const reservation = await this.ledger.reserve({ at: this.now(), collectionId: run.collectionId, mediaId: progress.mediaId, capUsd: SCENES_CALL_CAP_USD });
     progress.state = "running";
-    const outcome = await this.caller(input, SCENES_CALL_CAP_USD, signal);
+    const outcome = await this.call(input, signal);
     const costUsd = round(outcome.costUsd ?? SCENES_CALL_CAP_USD);
-    const counted: SpendEntry["counted"] = outcome.costUsd === null ? "cap" : "reported";
-    const entry = (result: SpendEntry["outcome"]): SpendEntry => ({ at: this.now(), collectionId: run.collectionId, mediaId: progress.mediaId, costUsd, counted, outcome: result });
+    const settle = (result: Exclude<SpendEntry["outcome"], "reserved">) => this.ledger.settle(reservation, this.now(), result, outcome.costUsd === null ? null : round(outcome.costUsd));
+    const failed = async (code: NonNullable<MediaProgress["code"]>, message: string, result: Exclude<SpendEntry["outcome"], "reserved" | "summarised">) => {
+      await settle(result);
+      Object.assign(progress, { state: "failed", code, message, costUsd });
+      this.log("scenes_media_failed", { collectionId: run.collectionId, mediaId: progress.mediaId, code, costUsd });
+    };
     if (outcome.status !== "succeeded") {
-      await this.ledger.record(entry(outcome.status === "cancelled" ? "stopped" : outcome.status === "uncertain" ? "uncertain" : "failed"));
-      const code = outcome.status === "cancelled" ? "stopped" : outcome.status === "uncertain" ? "call_uncertain" : "call_failed";
-      return void Object.assign(progress, { state: "failed", code, message: outcome.message, costUsd });
+      if (outcome.status === "cancelled") return failed("stopped", outcome.message, "stopped");
+      return failed(outcome.status === "uncertain" ? "call_uncertain" : "call_failed", outcome.message, outcome.status === "uncertain" ? "uncertain" : "failed");
     }
     let made: ReturnType<typeof scenesFromAnswer>;
     try {
       made = scenesFromAnswer(outcome.output, analysis.shots, analysis.transcript);
     } catch (error) {
-      await this.ledger.record(entry("failed"));
-      if (!(error instanceof ScenesRefused)) throw error;
-      return void Object.assign(progress, { state: "failed", code: "answer_refused", message: error.message, costUsd });
+      if (!(error instanceof ScenesRefused)) {
+        await settle("failed");
+        throw error;
+      }
+      return failed("answer_refused", error.message, "failed");
     }
-    await this.ledger.record(entry("summarised"));
-    await this.publish(progress.mediaId, analyserKey(identity), { ...base, costUsd, ...made });
+    try {
+      await this.publish(progress.mediaId, analyserKey(identity), { ...base, costUsd, ...made });
+    } catch {
+      return failed("publish_failed", "the answer was paid for but its scenes could not be written", "failed");
+    }
+    // Settled only now that the answer is published; if this write fails the reservation stays, counted at its cap.
     Object.assign(progress, { state: "summarised", costUsd });
+    await settle("summarised");
     this.log("scenes_media_summarised", { collectionId: run.collectionId, mediaId: progress.mediaId, scenes: made.scenes.length, droppedCharacters: made.droppedCharacters, costUsd });
+  }
+
+  /** One call; a caller that throws is a call whose outcome is not known, which counts at its cap. */
+  private async call(input: string, signal: AbortSignal): Promise<CallOutcome> {
+    try {
+      return await this.caller(input, SCENES_CALL_CAP_USD, signal);
+    } catch {
+      return { status: "uncertain", costUsd: null, message: "the model call ended unexpectedly" };
+    }
   }
 
   /** Writes `scenes.json` in scratch beside the analyses, then moves the folder into place whole. */

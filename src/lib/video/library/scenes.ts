@@ -16,11 +16,11 @@
  *   found in "tomorrow"; a name in a script written without spaces between
  *   words is found as a run of characters (no face recognition, no character
  *   registry). A name that holds a hidden character is left out.
- * - The version is the prompt's version and a hash of the model and the
- *   transcript and shots it read, so new inputs write a new folder beside the
+ * - The version is the prompt's version and a hash of the model, its effort
+ *   and the transcript and shots it read, so new inputs write a new folder beside the
  *   old; the library reads the summaries whose recorded inputs are the
  *   transcript and shots it reads and whose folder is the version those
- *   inputs, the file's prompt version and its model name, and none when
+ *   inputs, the file's prompt version, model name and effort, and none when
  *   nothing fits them.
  */
 import { createHash } from "node:crypto";
@@ -84,12 +84,12 @@ export const SCENES_SCHEMA = {
 } as const;
 
 /**
- * The scenes analyser's identity for one prompt version, one model and the
- * transcript and shots it reads: what a folder must be named for the library
- * to read the file in it, whatever the file claims.
+ * The scenes analyser's identity for one prompt version, one model and effort
+ * and the transcript and shots it reads: what a folder must be named for the
+ * library to read the file in it, whatever the file claims.
  */
-export function scenesIdentity(transcript: AnalyserIdentity, shots: AnalyserIdentity, model = SCENES_MODEL, promptVersion = SCENES_PROMPT_VERSION): AnalyserIdentity {
-  const inputs = JSON.stringify([model, SCENES_EFFORT, transcript.id, transcript.version, shots.id, shots.version]);
+export function scenesIdentity(transcript: AnalyserIdentity, shots: AnalyserIdentity, model = SCENES_MODEL, promptVersion = SCENES_PROMPT_VERSION, effort = SCENES_EFFORT): AnalyserIdentity {
+  const inputs = JSON.stringify([model, effort, transcript.id, transcript.version, shots.id, shots.version]);
   return { id: SCENES_ID, version: `${promptVersion}.${createHash("sha256").update(inputs).digest("hex").slice(0, 12)}` };
 }
 
@@ -97,6 +97,8 @@ export function scenesIdentity(transcript: AnalyserIdentity, shots: AnalyserIden
 export interface ScenesOutput {
   promptVersion: string;
   model: string;
+  /** The effort the call ran at; absent from a file written before it was recorded, which the library reads as `SCENES_EFFORT`. */
+  effort?: string;
   inputs: { transcript: AnalyserIdentity; shots: AnalyserIdentity };
   /** The call's reported cost; 0 when the media has no dialogue and no call was made. */
   costUsd: number;
