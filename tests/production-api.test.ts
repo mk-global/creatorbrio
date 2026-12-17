@@ -313,6 +313,23 @@ describe("a created document carries nothing only automatic production records (
     await notStored();
   });
 
+  it("refuses a line's authorship stamp, whoever it names, and writes nothing (#380)", async () => {
+    for (const by of ["system", "user"] as const) {
+      const doc = scriptProduction();
+      const [section, ...rest] = doc.script!.sections;
+      const stamped = { ...doc, script: { ...doc.script!, sections: [{ ...section, lines: section.lines.map((l, i) => (i === 0 ? { ...l, author: { by, changeSetId: "cs-made-up" } } : l)) }, ...rest] } };
+      // Admission alone would accept it: only the route's rule refuses it.
+      expect(admitProduction(stamped).ok).toBe(true);
+      const res = await human("collection", { body: { production: stamped } });
+      expect([res.status, res.body.error.code, res.body.error.stage]).toEqual([422, "rejected", "admission"]);
+      expect(res.body.error.issues).toEqual([{ opIndex: null, path: "script.sections[0].lines[0].author", code: "forbidden", message: "a line's authorship stamp is recorded only by the engine, from the change set that decides the line" }]);
+      await notStored();
+    }
+    // The same document without a stamp is created, and its lines stay unstamped until a change set decides them.
+    expect((await human("collection", { body: { production: scriptProduction() } })).status).toBe(201);
+    for (const section of (await read("prod-script")).body.production.script.sections) for (const line of section.lines) expect(line.author).toBeUndefined();
+  });
+
   it("still creates an ordinary document, including claims with evidence and no verdict", async () => {
     expect((await human("collection", { body: { production: withEvidence() } })).status).toBe(201);
     const stored = (await read("prod-script")).body.production;

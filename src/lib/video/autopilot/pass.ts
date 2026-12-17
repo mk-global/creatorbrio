@@ -1160,8 +1160,11 @@ export class Pass {
         continue;
       }
       if (judged.act === "notice") {
-        this.findings.push({ code: "claim_changed_under_edited_line", severity: "material", lineIds: [line.id], message: `a claim cited by a line you wrote or edited changed: "${excerpt(line.text)}"; ${lockedScriptLine(this.doc, line.id) ? `check that line: ${settleAdvice(this.doc, line.id)}` : "check that line, and rewrite it in the Outline to settle this"}` });
-        this.report("revise-line", line.id, "skipped", "this line is yours; it is never rewritten", started);
+        // A line stamped as automatic production's reaches here only when no record of writing these words remains (#380): it is not the person's, and it is not rewritten without that record.
+        const lostOwn = line.author?.by === "system";
+        const whose = lostOwn ? "a line automatic production wrote, whose record of writing it was lost," : "a line you wrote or edited";
+        this.findings.push({ code: "claim_changed_under_edited_line", severity: "material", lineIds: [line.id], message: `a claim cited by ${whose} changed: "${excerpt(line.text)}"; ${lockedScriptLine(this.doc, line.id) ? `check that line: ${settleAdvice(this.doc, line.id)}` : "check that line, and rewrite it in the Outline to settle this"}` });
+        this.report("revise-line", line.id, "skipped", lostOwn ? "the record of writing this line was lost; it is not rewritten" : "this line is yours; it is never rewritten", started);
       }
       if (judged.remember) await this.rememberLine(memories, id, digestNow, links, judged.remember);
     }

@@ -48,7 +48,7 @@ An automatic advance is never an approval; delivery stays the person's decision.
 ## What runs, and what is reused
 
 A step's fingerprint is the SHA-256 of its kind, unit and named inputs, each a canonical JSON slice of the production with sorted keys.
-Server stamps are removed by path, never by key name: the schema version, revisions, creation and update times, provenance, approval times, `advance`, `stageAdvance`, and a realization's `materializedAtRevision` and `diverged`.
+Server stamps are removed by path, never by key name: the schema version, revisions, creation and update times, provenance, approval times, `advance`, `stageAdvance`, and a realization's `materializedAtRevision` and `diverged`, and a script line's authorship stamp (`author`, #380).
 Substantive content, rights, usage intent and claims always count.
 A verification fingerprint also names its validator and version, the policy version and the configuration that changes its verdict, so changing a check invalidates exactly the evidence it produced.
 
@@ -524,6 +524,7 @@ A changed brief does not re-review: an existing script is never rewritten for a 
 
 After a lost ledger the lines nothing attributes to anyone fail closed.
 A stamped line is always attributed (#380): one stamped as automatic production's is reviewed and repaired as before the loss, and a person's or an agent's is not reviewed, so what follows concerns lines from before schema 5.
+One exception: a claim that changes under a cited line stamped as automatic production's, when no record of writing its words remains, is reported (`claim_changed_under_edited_line`, naming the line as automatic production's whose record was lost) rather than revised, since a revision needs what the claims said when the line was written.
 When the script is automatic production's own and the ledger holds no record of it, every line without a record that matches it is reviewed, never changed, and its material findings hold.
 The first memory of a line (taken on the first pass after the loss, for uncited lines too) is its baseline, so the person's edit, with its claim links kept or cleared, makes it theirs and settles it.
 A line the person inserts after the loss is reviewed the same way until they edit it.

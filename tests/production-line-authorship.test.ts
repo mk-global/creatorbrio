@@ -102,15 +102,15 @@ describe("the authorship stamp", () => {
 });
 
 describe("a document a person creates", () => {
-  it("may not carry automatic production's stamp on a line, and may carry anyone else's", () => {
+  it("may not carry any line's authorship stamp, automatic production's or anyone else's", () => {
     const doc = scriptProduction();
     const stamped = (by: string) => {
       const copy = JSON.parse(JSON.stringify(doc)) as Production;
       copy.script!.sections[0].lines[0].author = { by: by as "user", changeSetId: "cs-1" };
       return copy;
     };
-    expect(automaticRecordIssues(stamped("system"))).toEqual([expect.objectContaining({ code: "forbidden", path: "script.sections[0].lines[0].author" })]);
-    expect(automaticRecordIssues(stamped("user"))).toEqual([]);
+    for (const by of ["system", "user", "agent"]) expect(automaticRecordIssues(stamped(by))).toEqual([expect.objectContaining({ code: "forbidden", path: "script.sections[0].lines[0].author" })]);
+    expect(automaticRecordIssues(doc)).toEqual([]);
   });
 });
 

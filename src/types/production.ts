@@ -243,8 +243,9 @@ export interface ScriptLine {
    * other words or other claims than it had, never by a change of its
    * delivery or planned timing, and kept when a line is moved unchanged.
    * Carried by undo, redo and a label restore like any document state.
-   * Absent only on a line from before schema 5, whose author automatic
-   * production reads from its step ledger instead.
+   * Absent on a line from before schema 5, or one in a document a person
+   * created whole, until a change set decides it; automatic production then
+   * reads its author from its step ledger instead. Never supplied by a caller.
    */
   author?: Provenance;
 }

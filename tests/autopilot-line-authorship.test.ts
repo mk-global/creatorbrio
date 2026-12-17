@@ -36,8 +36,8 @@ import { ProductionService } from "@/lib/video/autopilot/service";
 import { DEFAULT_ROUTES, ModelRuntime } from "@/lib/video/autopilot/runtime";
 import { Ledger } from "@/lib/video/autopilot/ledger";
 import type { SourceOutcome } from "@/lib/source-retrieval";
-import type { RunRecord } from "@/lib/video/autopilot/types";
-import type { Production, ScriptLine } from "@/types/production";
+import type { ReconcileReport, RunRecord } from "@/lib/video/autopilot/types";
+import type { Claim, Production, ScriptLine } from "@/types/production";
 import { AT, BRAND, NARRATED_PAGE, NARRATED_RESEARCH, PRODUCTION_ID as ID, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
 
 let ws: AutopilotWorkspace;
@@ -285,3 +285,58 @@ describe("a stamped production whose ledger lost its script", () => {
   });
 });
 
+
+/** A person's correction of the cited claim: its content changes, and its verdict is the verifier's to make again. */
+async function correctTheCitedClaim(text: string) {
+  const claim = (await doc()).research!.claims.find((c) => c.text.startsWith("People who saw"))!;
+  const sent: Claim = { ...claim, text };
+  delete sent.verification;
+  await personChange([{ op: "upsertClaim", claim: sent }]);
+}
+const steps = (report: ReconcileReport, kind: string) => report.steps.filter((s) => s.kind === kind);
+const noticed = (report: ReconcileReport) => report.findings.filter((f) => f.code === "claim_changed_under_edited_line");
+
+describe("a cited line a person made theirs with automatic production's words and claims", () => {
+  it("is never revised when a claim it cites changes, though its words and claims match what automatic production wrote, and the change is reported", { timeout: 180_000 }, async () => {
+    await ws.create();
+    expect((await pass()).run.state).toBe("idle");
+    const target = await lineByText(CITED);
+    const claimIds = target.claimIds;
+    expect(claimIds.length).toBeGreaterThan(0);
+    // The person rewrites the line keeping its claims, then puts automatic production's words back: words and claims are as it wrote them, and the line is the person's.
+    await personChange([{ op: "editScriptLine", lineId: target.id, text: "My own words about the morning light study." }]);
+    await personChange([{ op: "editScriptLine", lineId: target.id, text: CITED }]);
+    expect(await lineById(target.id)).toMatchObject({ text: CITED, claimIds, author: { by: "user" } });
+    await pass();
+
+    await correctTheCitedClaim("In one study of 40 adults, people who saw morning light soon after waking fell asleep earlier that night.");
+    const { report } = await pass();
+    expect(await lineById(target.id)).toMatchObject({ text: CITED, claimIds, author: { by: "user" } });
+    expect(steps(report, "revise-line").map((s) => [s.unit, s.outcome])).toEqual([[target.id, "skipped"]]);
+    expect(noticed(report)).toEqual([expect.objectContaining({ severity: "material", lineIds: [target.id] })]);
+    expect(noticed(report)[0].message).toContain("a line you wrote or edited");
+  });
+});
+
+describe("a cited line automatic production wrote, after its ledger lost the record of writing it", () => {
+  it("is reported, not revised, when a claim it cites changes, and the finding says it is automatic production's line, not the person's", { timeout: 180_000 }, async () => {
+    await ws.create();
+    expect((await pass()).run.state).toBe("idle");
+    const target = await lineByText(CITED);
+    expect(target.author?.by).toBe("system");
+    const ledger = runLedger();
+    for (const record of await ledger.listSteps()) {
+      if (["script", "revise-line", "repair-chapter", "review-chapter", "line-seen"].includes(record.kind)) await rm(path.join(ledger.dir, "steps", `${record.fingerprint}.json`));
+    }
+    await pass();
+
+    await correctTheCitedClaim("In one study of 40 adults, people who saw morning light soon after waking fell asleep earlier that night.");
+    const { report } = await pass();
+    expect((await lineById(target.id)).text).toBe(CITED);
+    expect(steps(report, "revise-line").find((s) => s.unit === target.id)).toMatchObject({ outcome: "skipped", why: "the record of writing this line was lost; it is not rewritten" });
+    const [finding] = noticed(report);
+    expect(finding.lineIds).toEqual([target.id]);
+    expect(finding.message).toContain("a line automatic production wrote, whose record of writing it was lost,");
+    expect(finding.message).not.toContain("you wrote");
+  });
+});

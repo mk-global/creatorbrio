@@ -278,7 +278,7 @@ Both are absent on a voice set before narration existed, which the installation'
 What schema 5 (#380) adds: each script line may carry `author`, `{ by, changeSetId }`, naming who last decided its words or claims and in which change set.
 The engine sets it, never an operation.
 - An `insertScriptLine` or `addScriptSection` whose line carries `author` is refused (`invalid_op`).
-- A document created with `POST /api/video/productions` may carry a person's or an agent's stamp, but not one naming automatic production (`forbidden`, as for its other records).
+- A document created with `POST /api/video/productions` may carry no stamp (`forbidden`, as for automatic production's other records): a stamp names the change set that decided the line, and a created document has none. Its lines are the person's, as a line without a stamp that automatic production has no record of writing always is.
 
 Once every operation of a change set has applied, each line is compared with the line of the same id before it:
 - A line that is new, or whose text or claims differ, is stamped with the change set's actor and id.
@@ -289,7 +289,7 @@ Once every operation of a change set has applied, each line is compared with the
 - "Make this line mine" keeps the words and drops the claims, so it stamps the line as the person's.
 
 Undo, redo, a label restore and a discarded run bring back whole documents, so they bring back the stamps those documents had, however far back the journal has been pruned.
-A line from before schema 5 has no stamp until a change set gives it other words or claims; automatic production then reads who wrote it from its own records ([line memory](video-autopilot.md#script)).
+A line from before schema 5, or one in a document created through that route, has no stamp until a change set gives it other words or claims; automatic production then reads who wrote it from its own records ([line memory](video-autopilot.md#script)).
 
 ## Held lines and caption words
 

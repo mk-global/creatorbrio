@@ -25,8 +25,8 @@ import type { ChangeIssue } from "./types";
 export function automaticRecordIssues(input: unknown): ChangeIssue[] {
   if (!isPlainObject(input)) return [];
   const issues: ChangeIssue[] = [];
-  const refuse = (path: string, what: string): void => {
-    if (issues.length < MAX_REPORTED_ISSUES) issues.push({ opIndex: null, path, code: "forbidden", message: `${what} is recorded only by automatic production` });
+  const refuse = (path: string, what: string, by = "automatic production"): void => {
+    if (issues.length < MAX_REPORTED_ISSUES) issues.push({ opIndex: null, path, code: "forbidden", message: `${what} is recorded only by ${by}` });
   };
 
   if (has(input, "stageAdvance")) refuse("stageAdvance", "an automatic advance");
@@ -38,13 +38,14 @@ export function automaticRecordIssues(input: unknown): ChangeIssue[] {
     });
   }
 
-  // A line stamped as automatic production's would be one it may revise (#380): only the engine stamps it so.
+  // A line's authorship stamp is the engine's alone (#380): one naming automatic production would make the line one it
+  // may revise, and any other would name a change set that never decided it. A line created without one is the person's.
   const sections = isPlainObject(input.script) ? input.script.sections : undefined;
   if (Array.isArray(sections)) {
     sections.forEach((section, i) => {
       if (!isPlainObject(section) || !Array.isArray(section.lines)) return;
       section.lines.forEach((line, j) => {
-        if (isPlainObject(line) && isPlainObject(line.author) && line.author.by === "system") refuse(at(at(at(at(at("script", "sections"), i), "lines"), j), "author"), "a line's authorship by automatic production");
+        if (isPlainObject(line) && has(line, "author")) refuse(at(at(at(at(at("script", "sections"), i), "lines"), j), "author"), "a line's authorship stamp", "the engine, from the change set that decides the line");
       });
     });
   }

@@ -71,6 +71,8 @@ export function productionSlice(doc: Production): unknown {
   return {
     ...without(doc, ["revision", "createdAt", "updatedAt", "stageAdvance", "schemaVersion"]),
     brief: without(doc.brief, ["updatedAt"]),
+    // A line's authorship stamp (#380) is the engine's record of who decided it, not content.
+    script: doc.script && { ...doc.script, sections: doc.script.sections.map((s) => ({ ...s, lines: s.lines.map((l) => without(l, ["author"])) })) },
     storyboard: doc.storyboard && { ...doc.storyboard, scenes: doc.storyboard.scenes.map(sceneSlice) },
     timeline: { ...doc.timeline, tracks: doc.timeline.tracks.map((t) => ({ ...t, clips: (t.clips as Clip[]).map(clipSlice) })) },
   };

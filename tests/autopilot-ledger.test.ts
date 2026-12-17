@@ -468,6 +468,15 @@ describe("fingerprints", () => {
     expect(digest(productionSlice({ ...production, name: "Rest" }))).not.toBe(digest(productionSlice(production)));
   });
 
+  it("do not tell a document from the same content by its lines' authorship stamps (#380)", () => {
+    const line = { id: "l1", speaker: "narrator", text: "Light first.", claimIds: [] };
+    const withLines = (lines: unknown[]) => ({ schemaVersion: PRODUCTION_SCHEMA_VERSION, revision: 3, createdAt: AT, updatedAt: AT, name: "Sleep", brief: { updatedAt: AT }, script: { sections: [{ id: "s1", title: "One", lines }] }, storyboard: null, timeline: { tracks: [] } }) as unknown as Production;
+    const unstamped = digest(productionSlice(withLines([line])));
+    expect(digest(productionSlice(withLines([{ ...line, author: { by: "user", changeSetId: "cs-1" } }])))).toBe(unstamped);
+    expect(digest(productionSlice(withLines([{ ...line, author: { by: "system", changeSetId: "cs-2" } }])))).toBe(unstamped);
+    expect(digest(productionSlice(withLines([{ ...line, text: "Light last." }])))).not.toBe(unstamped);
+  });
+
   it("do not tell a document from the same content under another schema version (#342)", () => {
     // A history hold recorded against a schema 3 or 4 document is compared with the same content once it is read as the current schema (#380 made it 5).
     for (const older of [3, 4]) {
