@@ -85,7 +85,22 @@ describe.skipIf(MISSING)(`the Studio end to end in the built app${MISSING ? ` (s
   /** The timeline clip whose accessible name starts with `prefix`. */
   const timelineClip = (prefix: string, nth = 0) =>
     until(`timeline clip "${prefix}"`, async () => (await page.$$(`[role="button"][aria-label^="${prefix}"]`))[nth] ?? null);
-  const revisionAfter = (id: string, revision: number) => until(`revision ${revision + 1}`, async () => ((await stored(id)).revision > revision ? stored(id) : null));
+  /**
+   * The store's next revision, once the page has finished with the command that made it.
+   * The store answers before the page does: the page re-reads the production and its preview after every
+   * command and declines another one until then (`ProductionSession`), showing "Saving the change" as it
+   * would to a person. A key pressed in that window is dropped, so the next step waits for it to end (#441).
+   */
+  const revisionAfter = async (id: string, revision: number) => {
+    const view = await until(`revision ${revision + 1}`, async () => {
+      const now = await stored(id);
+      return now.revision > revision ? now : null;
+    });
+    await until(`the page to finish saving revision ${view.revision}`, async () =>
+      page.$eval('[role="group"][aria-label="History"]', (el) => !(el.textContent ?? "").includes("Saving the change"))
+    );
+    return view;
+  };
 
   beforeAll(async () => {
     app = await startBuiltApp(PORT, { chromium: CHROMIUM! });
