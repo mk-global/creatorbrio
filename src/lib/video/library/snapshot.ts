@@ -12,6 +12,7 @@ import type { LibrarySnapshot, MediaAnalysis, SourceCollection, AnalyserIdentity
 import { CollectionStore } from "../media/collections";
 import type { MediaRegistry } from "../media/registry";
 import { analysed, SHOTS, SHOTS_FILE, SUBTITLES, TRANSCRIPT_FILE, type ShotsOutput, type SubtitlesOutput } from "./analysers";
+import { SCENES_FILE, SCENES_ID, scenesFit, type ScenesOutput } from "./scenes";
 
 /** The largest analysis file read; a feature film's transcript is a few megabytes. */
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
@@ -55,6 +56,42 @@ async function readJson<T>(registry: MediaRegistry, mediaId: string, identity: A
   }
 }
 
+const sameIdentity = (a: unknown, b: AnalyserIdentity) => !!a && typeof a === "object" && (a as AnalyserIdentity).id === b.id && (a as AnalyserIdentity).version === b.version;
+
+/**
+ * The media's scene summaries made from exactly this transcript and these
+ * shots (#419), or null when none were: every published version is read, and
+ * one whose recorded inputs differ, or whose scenes do not fit the shots, is
+ * passed over, so a stale or damaged file never refuses the library. Of
+ * several that fit, the newest prompt version is read.
+ */
+export async function readScenes(
+  registry: MediaRegistry,
+  mediaId: string,
+  inputs: { transcript: AnalyserIdentity; shots: AnalyserIdentity },
+  shots: ShotsOutput["shots"]
+): Promise<{ scenes: MediaAnalysis["scenes"]; by: AnalyserIdentity } | null> {
+  const names = await readdir(path.join(/*turbopackIgnore: true*/ registry.objectDir(mediaId), "analysis")).catch(() => [] as string[]);
+  let best: { scenes: MediaAnalysis["scenes"]; by: AnalyserIdentity; prompt: string } | null = null;
+  for (const name of names) {
+    let key: string;
+    try {
+      key = decodeURIComponent(name);
+    } catch {
+      continue;
+    }
+    if (!key.startsWith(`${SCENES_ID}@`) || key.length === SCENES_ID.length + 1) continue;
+    const by: AnalyserIdentity = { id: SCENES_ID, version: key.slice(SCENES_ID.length + 1) };
+    const output = await readJson<ScenesOutput>(registry, mediaId, by, SCENES_FILE);
+    if (!output || !sameIdentity(output.inputs?.transcript, inputs.transcript) || !sameIdentity(output.inputs?.shots, inputs.shots)) continue;
+    if (typeof output.promptVersion !== "string" || !scenesFit(output.scenes, shots)) continue;
+    if (!best || newer(output.promptVersion, best.prompt) || (output.promptVersion === best.prompt && by.version > best.by.version)) {
+      best = { scenes: output.scenes, by, prompt: output.promptVersion };
+    }
+  }
+  return best && { scenes: best.scenes, by: best.by };
+}
+
 /** One media's analysis as published, or null while its transcript or shots are missing. */
 export async function readAnalysis(registry: MediaRegistry, mediaId: string): Promise<MediaAnalysis | null> {
   const record = await registry.get(mediaId);
@@ -68,14 +105,15 @@ export async function readAnalysis(registry: MediaRegistry, mediaId: string): Pr
   const subtitles = await readJson<SubtitlesOutput>(registry, mediaId, transcriptBy, TRANSCRIPT_FILE);
   const shots = await readJson<ShotsOutput>(registry, mediaId, shotsBy, SHOTS_FILE);
   if (!subtitles?.transcript || !Array.isArray(shots?.shots)) return null;
+  const scenes = await readScenes(registry, mediaId, { transcript: transcriptBy, shots: shotsBy }, shots.shots);
   return {
     mediaId,
     durationUs: record.facts.durationUs!,
     transcript: subtitles.transcript,
     transcriptOrigin: "subtitles",
     shots: shots.shots,
-    scenes: [],
-    analysers: { transcript: transcriptBy, shots: shotsBy, scenes: null },
+    scenes: scenes?.scenes ?? [],
+    analysers: { transcript: transcriptBy, shots: shotsBy, scenes: scenes?.by ?? null },
   };
 }
 
