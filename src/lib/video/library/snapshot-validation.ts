@@ -80,6 +80,23 @@ function assertAnalysis(value: unknown, position: number): asserts value is Medi
   assertRelations(value as unknown as MediaAnalysis, at);
 }
 
+/**
+ * What is wrong with a scene's own fields, as the message the library refuses
+ * it with (naming `at` and the scene), or null when each is the type the
+ * contract names. The one rule both the library and the reader of stored
+ * scenes (`scenesFit`) apply, so the reader never passes on a scene the
+ * library would refuse the whole snapshot for.
+ */
+export function sceneFault(s: unknown, at: string, position: number): string | null {
+  if (!isRecord(s)) return `${at} has scene #${position} that is not an object`;
+  if (!isId(s.id)) return `${at} has scene #${position} whose id is not text of 1 to ${MAX_ID_CHARS} characters`;
+  if (!(isInt(s.startUs) && isInt(s.endUs))) return `${at} has scene ${s.id} whose times are not whole microseconds`;
+  if (!(Array.isArray(s.shotIds) && s.shotIds.every((id) => typeof id === "string"))) return `${at} has scene ${s.id} without a list of shot ids`;
+  if (!(Array.isArray(s.characters) && s.characters.every(isText))) return `${at} has scene ${s.id} whose characters are not a list of names`;
+  if (!(typeof s.summary === "string" && s.summary.trim().length > 0)) return `${at} has scene ${s.id} without a summary`;
+  return null;
+}
+
 /** Every part of an analysis is the type, enumeration and identifier the contract names. */
 function assertShape(a: Record<string, unknown>, at: string): void {
   check(isInt(a.durationUs) && a.durationUs > 0, `${at} has no positive duration`);
@@ -114,12 +131,8 @@ function assertShape(a: Record<string, unknown>, at: string): void {
 
   check(Array.isArray(scenes), `${at} has no list of scenes`);
   scenes.forEach((s, i) => {
-    check(isRecord(s), `${at} has scene #${i} that is not an object`);
-    check(isId(s.id), `${at} has scene #${i} whose id is not text of 1 to ${MAX_ID_CHARS} characters`);
-    check(isInt(s.startUs) && isInt(s.endUs), `${at} has scene ${s.id} whose times are not whole microseconds`);
-    check(Array.isArray(s.shotIds) && s.shotIds.every((id) => typeof id === "string"), `${at} has scene ${s.id} without a list of shot ids`);
-    check(Array.isArray(s.characters) && s.characters.every(isText), `${at} has scene ${s.id} whose characters are not a list of names`);
-    check(typeof s.summary === "string" && s.summary.trim().length > 0, `${at} has scene ${s.id} without a summary`);
+    const fault = sceneFault(s, at, i);
+    if (fault !== null) throw new SourceLibraryError(fault);
   });
 
   check(isRecord(analysers) && isIdentity(analysers.transcript) && isIdentity(analysers.shots), `${at} has no identity for its transcript or shot analyser`);

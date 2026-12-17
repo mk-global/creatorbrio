@@ -20,6 +20,7 @@
 import { createHash } from "node:crypto";
 
 import { locateQuote } from "@/lib/video/autopilot/verification";
+import { foldName } from "@/lib/video/library/names";
 import { assertSnapshot, check } from "@/lib/video/library/snapshot-validation";
 import { comparableWords } from "@/lib/video/narration/alignment";
 import { canonicalJson } from "@/lib/video/production/changes/realization";
@@ -93,16 +94,6 @@ const clock = (us: number) => {
   const s = Math.floor(us / 1_000_000);
   return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 };
-
-/** Case and accents folded, for character names. */
-const foldName = (name: string) =>
-  name
-    .normalize("NFKD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase()
-    .replace(/\s+/g, " ")
-    .trim();
-
 
 interface Indexed {
   collection: SourceCollection;

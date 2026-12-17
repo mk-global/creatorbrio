@@ -12,7 +12,7 @@ import type { LibrarySnapshot, MediaAnalysis, SourceCollection, AnalyserIdentity
 import { CollectionStore } from "../media/collections";
 import type { MediaRegistry } from "../media/registry";
 import { analysed, SHOTS, SHOTS_FILE, SUBTITLES, TRANSCRIPT_FILE, type ShotsOutput, type SubtitlesOutput } from "./analysers";
-import { SCENES_FILE, SCENES_ID, scenesFit, type ScenesOutput } from "./scenes";
+import { SCENES_FILE, SCENES_ID, sceneOf, scenesFit, type ScenesOutput } from "./scenes";
 
 /** The largest analysis file read; a feature film's transcript is a few megabytes. */
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
@@ -63,7 +63,8 @@ const sameIdentity = (a: unknown, b: AnalyserIdentity) => !!a && typeof a === "o
  * shots (#419), or null when none were: every published version is read, and
  * one whose recorded inputs differ, or whose scenes do not fit the shots, is
  * passed over, so a stale or damaged file never refuses the library. Of
- * several that fit, the newest prompt version is read.
+ * several that fit, the newest prompt version is read, each scene with the
+ * contract's fields only.
  */
 export async function readScenes(
   registry: MediaRegistry,
@@ -86,7 +87,7 @@ export async function readScenes(
     if (!output || !sameIdentity(output.inputs?.transcript, inputs.transcript) || !sameIdentity(output.inputs?.shots, inputs.shots)) continue;
     if (typeof output.promptVersion !== "string" || !scenesFit(output.scenes, shots)) continue;
     if (!best || newer(output.promptVersion, best.prompt) || (output.promptVersion === best.prompt && by.version > best.by.version)) {
-      best = { scenes: output.scenes, by, prompt: output.promptVersion };
+      best = { scenes: output.scenes.map(sceneOf), by, prompt: output.promptVersion };
     }
   }
   return best && { scenes: best.scenes, by: best.by };

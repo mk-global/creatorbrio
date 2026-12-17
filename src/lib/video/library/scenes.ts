@@ -10,9 +10,10 @@
  *   shows, and a scene without dialogue says so instead of guessing.
  * - It answers with each scene's first shot only, so the scenes tile the
  *   shots by construction; the server derives every id and time.
- * - A character is kept only when the media's own dialogue names it, so a name
- *   from outside the film never enters the library (no face recognition, no
- *   character registry).
+ * - A character is kept only when the media's own dialogue names it, as whole
+ *   words (a name of several words as that run of consecutive words), so a
+ *   name from outside the film never enters the library and "Tom" is not
+ *   found in "tomorrow" (no face recognition, no character registry).
  * - The version is the prompt's version and a hash of the model and the
  *   transcript and shots it read, so new inputs write a new folder beside the
  *   old; the library reads the summaries whose recorded inputs are the
@@ -20,6 +21,8 @@
  */
 import { createHash } from "node:crypto";
 
+import { foldedWords, foldName } from "@/lib/video/library/names";
+import { sceneFault } from "@/lib/video/library/snapshot-validation";
 import type { Transcript } from "@/types/production";
 import type { AnalyserIdentity, SceneSummary, Shot } from "@/types/source-library";
 
@@ -138,19 +141,37 @@ export class ScenesRefused extends Error {
 
 const CONTROL = /[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u;
 const isText = (v: unknown, max: number): v is string => typeof v === "string" && v.trim().length > 0 && v.length <= max && !CONTROL.test(v);
-const lower = (s: string) => s.toLocaleLowerCase("en");
+
+/**
+ * Whether a name is in the dialogue as whole words, a name of several words
+ * as that run of consecutive words, by the folding the library searches
+ * characters with. The dialogue is read once, not once per name.
+ */
+function namedIn(dialogue: string): (name: string) => boolean {
+  const spoken = ` ${foldedWords(dialogue).join(" ")} `;
+  const known = new Map<string, boolean>();
+  return (name) => {
+    const words = foldedWords(name);
+    if (words.length === 0) return false;
+    const run = ` ${words.join(" ")} `;
+    let found = known.get(run);
+    if (found === undefined) known.set(run, (found = spoken.includes(run)));
+    return found;
+  };
+}
 
 /**
  * The scenes from the model's answer over `shots`: each scene from its first
  * shot to the shot before the next scene's, its times its shots'. An answer
  * that does not start at shot 1, goes backwards, names a shot past the last,
  * or holds an unreadable summary is refused; a character the dialogue never
- * names is left out and counted.
+ * names as whole words is left out and counted, and a name given again in
+ * other case or accents is kept once, as first spelled.
  */
 export function scenesFromAnswer(answer: unknown, shots: readonly Shot[], transcript: Transcript): { scenes: SceneSummary[]; droppedCharacters: number } {
   const list = (answer as { scenes?: unknown } | null)?.scenes;
   if (!Array.isArray(list) || list.length === 0) throw new ScenesRefused("the answer holds no scenes");
-  const dialogue = lower(sentencesOf(transcript).map((s) => s.text).join(" "));
+  const inDialogue = namedIn(sentencesOf(transcript).map((s) => s.text).join(" "));
   let dropped = 0;
   const firsts: number[] = [];
   const parts: { summary: string; characters: string[] }[] = [];
@@ -161,10 +182,18 @@ export function scenesFromAnswer(answer: unknown, shots: readonly Shot[], transc
     if (!isText(summary, MAX_SUMMARY_CHARS)) throw new ScenesRefused("a scene's summary is empty, too long or holds hidden characters");
     if (!Array.isArray(characters) || characters.length > MAX_CHARACTERS) throw new ScenesRefused("a scene's characters are not a list of names");
     const kept: string[] = [];
+    const folded = new Set<string>();
     for (const name of characters as unknown[]) {
       if (!isText(name, MAX_CHARACTER_CHARS)) throw new ScenesRefused("a scene names a character that is not a name");
-      if (!dialogue.includes(lower(name.trim()))) dropped++;
-      else if (!kept.includes(name.trim())) kept.push(name.trim());
+      if (!inDialogue(name)) {
+        dropped++;
+        continue;
+      }
+      const key = foldName(name);
+      if (!folded.has(key)) {
+        folded.add(key);
+        kept.push(name.trim());
+      }
     }
     firsts.push(firstShot as number);
     parts.push({ summary: summary.trim(), characters: kept });
@@ -184,17 +213,20 @@ export function silentScenes(shots: readonly Shot[]): SceneSummary[] {
 }
 
 /**
- * Whether stored scenes fit `shots` as the library requires: consecutive
- * shots in order, their times, tiling every shot, unique ids, a summary and
- * names. The library reads only scenes that fit, so a stale or damaged file
- * leaves a media without scenes instead of refusing the whole library.
+ * Whether stored scenes fit `shots` as the library requires: each scene's own
+ * fields as the library validates them (`sceneFault`), consecutive shots in
+ * order, their times, tiling every shot, unique ids, a summary and names. The
+ * library reads only scenes that fit, so a stale or damaged file leaves a
+ * media without scenes instead of refusing the whole library.
  */
 export function scenesFit(scenes: unknown, shots: readonly Shot[]): scenes is SceneSummary[] {
   if (!Array.isArray(scenes) || scenes.length === 0) return false;
   const ids = new Set<string>();
   let next = 0;
-  for (const scene of scenes as Partial<SceneSummary>[]) {
-    if (typeof scene?.id !== "string" || ids.has(scene.id) || !Array.isArray(scene.shotIds) || scene.shotIds.length === 0) return false;
+  for (const stored of scenes as unknown[]) {
+    if (sceneFault(stored, "", 0) !== null) return false;
+    const scene = stored as SceneSummary;
+    if (ids.has(scene.id) || scene.shotIds.length === 0) return false;
     ids.add(scene.id);
     if (!scene.shotIds.every((id, k) => shots[next + k]?.id === id)) return false;
     const first = shots[next];
@@ -205,3 +237,13 @@ export function scenesFit(scenes: unknown, shots: readonly Shot[]): scenes is Sc
   }
   return next === shots.length;
 }
+
+/** A stored scene as the contract has it and nothing else, so a field the file holds beyond it never reaches the library. */
+export const sceneOf = (scene: SceneSummary): SceneSummary => ({
+  id: scene.id,
+  startUs: scene.startUs,
+  endUs: scene.endUs,
+  shotIds: [...scene.shotIds],
+  characters: [...scene.characters],
+  summary: scene.summary,
+});

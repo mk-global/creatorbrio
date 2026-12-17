@@ -10,13 +10,26 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { SHOTS, SUBTITLES } from "@/lib/video/library/analysers";
-import { scenesFit, scenesFromAnswer, scenesIdentity, scenesInput, ScenesRefused, sentencesOf, type ScenesOutput } from "@/lib/video/library/scenes";
+import {
+  MAX_CHARACTER_CHARS,
+  MAX_CHARACTERS,
+  MAX_SUMMARY_CHARS,
+  NO_DIALOGUE,
+  scenesFit,
+  scenesFromAnswer,
+  scenesIdentity,
+  scenesInput,
+  ScenesRefused,
+  sentencesOf,
+  silentScenes,
+  type ScenesOutput,
+} from "@/lib/video/library/scenes";
 import { readStoredLibrarySnapshot } from "@/lib/video/library/snapshot";
 import { createSourceLibrary } from "@/lib/video/library/source-library";
 import { MediaRegistry } from "@/lib/video/media/registry";
 import type { Transcript } from "@/types/production";
 import type { SceneSummary, Shot } from "@/types/source-library";
-import { analysedFilm as film, DIALOGUE, filmCollection, objectDir, S, sceneMediaId, SHOTS_A, transcript } from "./helpers/scene-fixtures";
+import { analysedFilm as film, DIALOGUE, filmCollection, objectDir, S, sceneMediaId, SHOTS_A, shotsOf, transcript } from "./helpers/scene-fixtures";
 
 describe("the model's answer as scenes", () => {
   const t = transcript(sceneMediaId(1), DIALOGUE);
@@ -35,10 +48,47 @@ describe("the model's answer as scenes", () => {
     expect(scenesFit(scenes, SHOTS_A)).toBe(true);
   });
 
-  it("leaves out a character the dialogue never names, and a name given twice, and counts what it left out", () => {
-    const { scenes, droppedCharacters } = scenesFromAnswer({ scenes: [{ firstShot: 1, summary: "An argument.", characters: ["Thom", "Barley", "thom", "Thom"] }] }, SHOTS_A, t);
-    expect(scenes[0].characters).toEqual(["Thom", "thom"]);
+  it("leaves out a character the dialogue never names, and a name given again in other case, and counts what it left out", () => {
+    const { scenes, droppedCharacters } = scenesFromAnswer({ scenes: [{ firstShot: 1, summary: "An argument.", characters: ["Thom", "Barley", "thom", "Thom", "THOM"] }] }, SHOTS_A, t);
+    expect(scenes[0].characters).toEqual(["Thom"]);
     expect(droppedCharacters).toBe(1);
+  });
+
+  it("keeps the first spelling of a name given again in other case or accents", () => {
+    const named = transcript(sceneMediaId(1), [{ at: S, words: ["Zoë", "told", "René's", "friend", "to", "wait."] }]);
+    const answer = (characters: string[]) => scenesFromAnswer({ scenes: [{ firstShot: 1, summary: "A message.", characters }] }, SHOTS_A, named);
+    expect(answer(["zoe", "RENE", "Zoë", "René"]).scenes[0].characters).toEqual(["zoe", "RENE"]);
+    expect(answer(["ZOË", "zoe"]).scenes[0].characters).toEqual(["ZOË"]);
+  });
+
+  describe("a character the dialogue names", () => {
+    const said = (words: string[], characters: string[]) =>
+      scenesFromAnswer({ scenes: [{ firstShot: 1, summary: "Talk.", characters }] }, SHOTS_A, transcript(sceneMediaId(1), [{ at: S, words }]));
+
+    it("is a whole word of it, never part of another word", () => {
+      const dialogue = "He wanted the announcement ready tomorrow".split(" ");
+      const { scenes, droppedCharacters } = said(dialogue, ["Ted", "Ann", "Rea", "Tom", "Want", "He", "announcement"]);
+      expect(scenes[0].characters).toEqual(["He", "announcement"]);
+      expect(droppedCharacters).toBe(5);
+    });
+
+    it("is, for a name of several words, that run of consecutive words and no other", () => {
+      const dialogue = ["Mister", "Tom", "Brown", "and", "Tom", "then", "Celia", "Brown", "left."];
+      const { scenes, droppedCharacters } = said(dialogue, ["Tom Brown", "Brown Tom", "Mister Tom", "Mister Brown", "Tom Celia", "Celia  Brown"]);
+      expect(scenes[0].characters).toEqual(["Tom Brown", "Mister Tom", "Celia  Brown"]);
+      expect(droppedCharacters).toBe(3);
+    });
+
+    it("is found whatever its case, accents or punctuation in the dialogue", () => {
+      const dialogue = ["RENÉ,", "said", "Zoë's", "Jean-Luc", "O'Brien."];
+      const { scenes, droppedCharacters } = said(dialogue, ["rené", "Rene", "Zoe", "Jean Luc", "Jean-Luc", "OBrien", "O'Brien", "Zo"]);
+      expect(scenes[0].characters).toEqual(["rené", "Zoe", "Jean Luc", "Jean-Luc", "O'Brien"]);
+      expect(droppedCharacters).toBe(2);
+    });
+
+    it("is dropped when it holds no word at all", () => {
+      expect(said(["Hello", "there."], ["...", "-"]).droppedCharacters).toBe(2);
+    });
   });
 
   it.each([
@@ -49,9 +99,34 @@ describe("the model's answer as scenes", () => {
     ["a blank summary", { scenes: [{ firstShot: 1, summary: "  ", characters: [] }] }],
     ["a summary with a hidden character", { scenes: [{ firstShot: 1, summary: "An‮argument", characters: [] }] }],
     ["characters that are not names", { scenes: [{ firstShot: 1, summary: "x", characters: [3] }] }],
+    ["a first shot that is not a whole number", { scenes: [{ firstShot: 1.5, summary: "x", characters: [] }] }],
+    ["a first shot given as text", { scenes: [{ firstShot: "1", summary: "x", characters: [] }] }],
+    ["a second scene's first shot that is not a whole number", { scenes: [{ firstShot: 1, summary: "x", characters: [] }, { firstShot: 2.5, summary: "y", characters: [] }] }],
+    ["a summary over the maximum", { scenes: [{ firstShot: 1, summary: "x".repeat(MAX_SUMMARY_CHARS + 1), characters: [] }] }],
+    ["more characters than the maximum", { scenes: [{ firstShot: 1, summary: "x", characters: Array.from({ length: MAX_CHARACTERS + 1 }, () => "Thom") }] }],
+    ["characters that are not a list", { scenes: [{ firstShot: 1, summary: "x", characters: "Thom" }] }],
+    ["a character name over the maximum", { scenes: [{ firstShot: 1, summary: "x", characters: ["T".repeat(MAX_CHARACTER_CHARS + 1)] }] }],
     ["nothing at all", null],
   ])("refuses an answer with %s", (_, answer) => {
     expect(() => scenesFromAnswer(answer, SHOTS_A, t)).toThrow(ScenesRefused);
+  });
+
+  it("accepts a summary and as many characters as the maximum", () => {
+    const names = Array.from({ length: MAX_CHARACTERS }, (_, i) => `Name${i}`);
+    const named = transcript(sceneMediaId(1), [{ at: S, words: names }]);
+    const { scenes, droppedCharacters } = scenesFromAnswer({ scenes: [{ firstShot: 1, summary: "x".repeat(MAX_SUMMARY_CHARS), characters: names }] }, SHOTS_A, named);
+    expect(scenes[0].characters).toEqual(names);
+    expect(scenes[0].summary).toHaveLength(MAX_SUMMARY_CHARS);
+    expect(droppedCharacters).toBe(0);
+  });
+
+  it("makes one scene over every shot, saying there is no dialogue, for a media without words", () => {
+    const silent = silentScenes(SHOTS_A);
+    expect(silent).toEqual([{ id: "c0001", startUs: 0, endUs: 16 * S, shotIds: ["t00001", "t00002", "t00003", "t00004"], characters: [], summary: NO_DIALOGUE }]);
+    expect(scenesFit(silent, SHOTS_A)).toBe(true);
+    expect(silentScenes(shotsOf(7))).toEqual([{ id: "c0001", startUs: 0, endUs: 7 * S, shotIds: ["t00001"], characters: [], summary: NO_DIALOGUE }]);
+    expect(scenesFit(silentScenes(shotsOf(7)), shotsOf(7))).toBe(true);
+    expect(scenesFit(silent, shotsOf(4, 4, 4))).toBe(false);
   });
 
   it("gives the model the shots and the dialogue as it reads, corrections applied and breaths left out", () => {
@@ -136,6 +211,57 @@ describe("the library's scenes", () => {
       await publish(version, content);
       expect((await library()).analysis(id(1))).toMatchObject({ scenes: [], analysers: { scenes: null } });
     }
+  });
+
+  it.each([
+    ["an empty id", { id: "" }],
+    ["an id of 200 characters", { id: "c".repeat(200) }],
+    ["an id that is not text", { id: 1 }],
+    ["a start that is not a whole number of microseconds", { startUs: 0.5 }],
+    ["an end that is not a whole number of microseconds", { endUs: 12 * S + 0.5 }],
+    ["a time that is text", { startUs: "0" }],
+    ["a blank summary", { summary: "   " }],
+    ["a summary that is not text", { summary: 3 }],
+    ["characters that are not text", { characters: [7] }],
+    ["a character that is empty", { characters: [""] }],
+    ["characters that are not a list", { characters: "Thom" }],
+    ["shot ids that are not text", { shotIds: [1, 2, 3] }],
+  ])("are none, and the library still reads, when a stored scene has %s", async (_, over) => {
+    await analysedFilm(id(1), SHOTS_A);
+    await collection([id(1)]);
+    await publish(scenesIdentity(SUBTITLES, SHOTS).version, output([{ ...made[0], ...over } as SceneSummary, made[1]]));
+    expect((await library()).analysis(id(1))).toMatchObject({ scenes: [], analysers: { scenes: null } });
+  });
+
+  it("are none when a stored scene is not an object, and the library still reads", async () => {
+    await analysedFilm(id(1), SHOTS_A);
+    await collection([id(1)]);
+    for (const scenes of [[null, made[1]], [made[0], "c0002"], [[], made[1]]]) {
+      await publish(scenesIdentity(SUBTITLES, SHOTS).version, output(scenes as unknown as SceneSummary[]));
+      expect((await library()).analysis(id(1))).toMatchObject({ scenes: [], analysers: { scenes: null } });
+    }
+  });
+
+  it("are read with the contract's fields only, so a field the file holds beyond them neither reaches nor changes the library", async () => {
+    await analysedFilm(id(1), SHOTS_A);
+    await collection([id(1)]);
+    const version = scenesIdentity(SUBTITLES, SHOTS).version;
+    await publish(version, output(made));
+    const clean = await library();
+    await publish(version, output(made.map((m) => ({ ...m, injected: "<script>", nested: { a: 1 } })) as SceneSummary[]));
+    const read = await library();
+    expect(read.analysis(id(1))!.scenes).toEqual(made);
+    for (const scene of read.analysis(id(1))!.scenes) expect(Object.keys(scene).sort()).toEqual(["characters", "endUs", "id", "shotIds", "startUs", "summary"]);
+    expect(read.version).toBe(clean.version);
+  });
+
+  it("are read for a media without words as its one silent scene", async () => {
+    const silent = silentScenes(SHOTS_A);
+    await analysedFilm(id(1), SHOTS_A, []);
+    await collection([id(1)]);
+    const version = scenesIdentity(SUBTITLES, SHOTS).version;
+    await publish(version, output(silent, { costUsd: 0 }));
+    expect((await library()).analysis(id(1))).toMatchObject({ scenes: silent, analysers: { scenes: { version } } });
   });
 
   it("are the newest prompt version's when several fit", async () => {
