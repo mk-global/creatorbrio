@@ -13,15 +13,19 @@
  * - A character is kept only when the media's own dialogue names it, as whole
  *   words (a name of several words as that run of consecutive words), so a
  *   name from outside the film never enters the library and "Tom" is not
- *   found in "tomorrow" (no face recognition, no character registry).
+ *   found in "tomorrow"; a name in a script written without spaces between
+ *   words is found as a run of characters (no face recognition, no character
+ *   registry). A name that holds a hidden character is left out.
  * - The version is the prompt's version and a hash of the model and the
  *   transcript and shots it read, so new inputs write a new folder beside the
  *   old; the library reads the summaries whose recorded inputs are the
- *   transcript and shots it reads, and none when nothing fits them.
+ *   transcript and shots it reads and whose folder is the version those
+ *   inputs, the file's prompt version and its model name, and none when
+ *   nothing fits them.
  */
 import { createHash } from "node:crypto";
 
-import { foldedWords, foldName } from "@/lib/video/library/names";
+import { foldedWords, foldName, writtenWithoutSpaces } from "@/lib/video/library/names";
 import { sceneFault } from "@/lib/video/library/snapshot-validation";
 import type { Transcript } from "@/types/production";
 import type { AnalyserIdentity, SceneSummary, Shot } from "@/types/source-library";
@@ -79,10 +83,14 @@ export const SCENES_SCHEMA = {
   },
 } as const;
 
-/** The scenes analyser's identity for one model and the transcript and shots it reads. */
-export function scenesIdentity(transcript: AnalyserIdentity, shots: AnalyserIdentity, model = SCENES_MODEL): AnalyserIdentity {
+/**
+ * The scenes analyser's identity for one prompt version, one model and the
+ * transcript and shots it reads: what a folder must be named for the library
+ * to read the file in it, whatever the file claims.
+ */
+export function scenesIdentity(transcript: AnalyserIdentity, shots: AnalyserIdentity, model = SCENES_MODEL, promptVersion = SCENES_PROMPT_VERSION): AnalyserIdentity {
   const inputs = JSON.stringify([model, SCENES_EFFORT, transcript.id, transcript.version, shots.id, shots.version]);
-  return { id: SCENES_ID, version: `${SCENES_PROMPT_VERSION}.${createHash("sha256").update(inputs).digest("hex").slice(0, 12)}` };
+  return { id: SCENES_ID, version: `${promptVersion}.${createHash("sha256").update(inputs).digest("hex").slice(0, 12)}` };
 }
 
 /** What `scenes.json` holds: the scenes and what they were made from and cost. */
@@ -92,7 +100,7 @@ export interface ScenesOutput {
   inputs: { transcript: AnalyserIdentity; shots: AnalyserIdentity };
   /** The call's reported cost; 0 when the media has no dialogue and no call was made. */
   costUsd: number;
-  /** Character names the model gave that the dialogue does not hold, left out. */
+  /** Character names the model gave that the dialogue does not hold, or that hold a hidden character, left out. */
   droppedCharacters: number;
   scenes: SceneSummary[];
 }
@@ -143,9 +151,13 @@ const CONTROL = /[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u;
 const isText = (v: unknown, max: number): v is string => typeof v === "string" && v.trim().length > 0 && v.length <= max && !CONTROL.test(v);
 
 /**
- * Whether a name is in the dialogue as whole words, a name of several words
- * as that run of consecutive words, by the folding the library searches
- * characters with. The dialogue is read once, not once per name.
+ * Whether a name is in the dialogue, both folded as the library folds
+ * character names (case and accents, cut at everything that is not a letter
+ * or a number): as whole words, a name of several words as that run of
+ * consecutive words, so "Tom" is not in "tomorrow"; a name written in a
+ * script without spaces between words (`writtenWithoutSpaces`) as a run of
+ * characters, since its dialogue has no words to be whole. The dialogue is
+ * read once, not once per name.
  */
 function namedIn(dialogue: string): (name: string) => boolean {
   const spoken = ` ${foldedWords(dialogue).join(" ")} `;
@@ -153,9 +165,10 @@ function namedIn(dialogue: string): (name: string) => boolean {
   return (name) => {
     const words = foldedWords(name);
     if (words.length === 0) return false;
-    const run = ` ${words.join(" ")} `;
-    let found = known.get(run);
-    if (found === undefined) known.set(run, (found = spoken.includes(run)));
+    const run = words.join(" ");
+    const wanted = writtenWithoutSpaces(name) ? run : ` ${run} `;
+    let found = known.get(wanted);
+    if (found === undefined) known.set(wanted, (found = spoken.includes(wanted)));
     return found;
   };
 }
@@ -164,9 +177,10 @@ function namedIn(dialogue: string): (name: string) => boolean {
  * The scenes from the model's answer over `shots`: each scene from its first
  * shot to the shot before the next scene's, its times its shots'. An answer
  * that does not start at shot 1, goes backwards, names a shot past the last,
- * or holds an unreadable summary is refused; a character the dialogue never
- * names as whole words is left out and counted, and a name given again in
- * other case or accents is kept once, as first spelled.
+ * or holds an unreadable summary is refused. A character the dialogue never
+ * names (`namedIn`), or whose name holds a hidden character, is left out and
+ * counted, never refusing the answer that was paid for, and a name given
+ * again in other case or accents is kept once, as first spelled.
  */
 export function scenesFromAnswer(answer: unknown, shots: readonly Shot[], transcript: Transcript): { scenes: SceneSummary[]; droppedCharacters: number } {
   const list = (answer as { scenes?: unknown } | null)?.scenes;
@@ -184,8 +198,10 @@ export function scenesFromAnswer(answer: unknown, shots: readonly Shot[], transc
     const kept: string[] = [];
     const folded = new Set<string>();
     for (const name of characters as unknown[]) {
-      if (!isText(name, MAX_CHARACTER_CHARS)) throw new ScenesRefused("a scene names a character that is not a name");
-      if (!inDialogue(name)) {
+      if (typeof name !== "string" || name.trim().length === 0 || name.length > MAX_CHARACTER_CHARS) throw new ScenesRefused("a scene names a character that is not a name");
+      // The subtitle reader leaves such a character in the dialogue and the prompt says to copy names exactly, so a model may
+      // return one; a stored scene holding it would fail `scenesFit`, so the name is dropped rather than the answer.
+      if (CONTROL.test(name) || !inDialogue(name)) {
         dropped++;
         continue;
       }
