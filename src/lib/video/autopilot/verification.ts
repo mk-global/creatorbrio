@@ -12,8 +12,16 @@
  * never recorded as supported. A verdict is the model's assessment of the
  * cited passages, never proof; the product calls it "supported by its cited
  * sources (assessed)".
+ *
+ * A passage cited from a source collection's transcript (#408) is shown
+ * instead as the sentences that hold the cited words, up to three sentences
+ * before and after them, and the summary of the scene they are in, read
+ * through the source library, so dialogue is judged with the lines that give
+ * it its meaning. Such a claim's verification also names those windows and a
+ * transcript layout version; a claim citing web pages is verified exactly as
+ * before, with the same instructions, input and fingerprint.
  */
-import { normalizeForQuote } from "@/lib/research/synthesis";
+import { normalizeForQuote, textHash } from "@/lib/research/synthesis";
 import { neutralizePageDelimiters, UNTRUSTED_PAGE_CLOSE, UNTRUSTED_PAGE_OPEN } from "@/lib/source-text";
 import { LIMITS } from "@/lib/video/production/limits";
 import { canonicalJson } from "@/lib/video/production/changes/realization";
@@ -21,6 +29,8 @@ import { Issues } from "@/lib/video/production/primitives";
 import { checkClaimVerification } from "@/lib/video/production/shape-document";
 import { fit } from "./research";
 import { CLAIM_VERDICTS, type Claim, type ClaimVerdict, type ClaimVerification } from "@/types/production";
+import type { ResearchSource } from "@/types/research";
+import type { SourceLibrary, TranscriptChunk } from "@/types/source-library";
 
 /** Raised when the prompt changes. */
 export const VERIFY_PROMPT_VERSION = 2;
@@ -28,6 +38,8 @@ export const VERIFY_PROMPT_VERSION = 2;
 export const VERIFY_RUBRIC_VERSION = 1;
 /** Characters of stored source text shown on each side of a passage. */
 export const CONTEXT_CHARS = 600;
+/** Raised when how a transcript passage is shown, or what the verifier is told about it, changes (#408). */
+export const TRANSCRIPT_LAYOUT_VERSION = 1;
 /** Verifications running at once in one pass. */
 export const VERIFY_CONCURRENCY = 2;
 
@@ -46,6 +58,21 @@ Verdicts:
 
 Give a reason of one or two sentences that names the part of the claim the passages do or do not support.`;
 
+/**
+ * What the verifier is told about a passage cited from a transcript (#408),
+ * added after its instructions only for a claim that cites one, so a claim
+ * citing web pages is given exactly the instructions it always was.
+ */
+export const TRANSCRIPT_VERIFIER_ADDENDUM = `Some passages are cited from the transcript of a person's own footage. Such a passage is shown as the sentences that hold the cited words, the sentences said just before and just after them, and a summary of the scene they are in:
+- The transcript gives the words said, one sentence after another; it does not say who speaks each line, so a claim that names a speaker is supported only when the sentences make the speaker clear.
+- The sentences before and after, and the scene summary, are context for reading the cited words, as a viewer hears a line in its scene. The claim must be established by the transcript's words. The scene summary was written by an earlier model reading of the transcript: use it to understand the scene, never as evidence on its own.
+- A claim about the footage is judged against what is said in it, not against the real world beyond it.`;
+
+/** The instructions for a claim that cites a transcript passage. */
+export const TRANSCRIPT_VERIFIER_SYSTEM_PROMPT = `${VERIFIER_SYSTEM_PROMPT}
+
+${TRANSCRIPT_VERIFIER_ADDENDUM}`;
+
 export const VERIFY_SCHEMA = {
   type: "object",
   additionalProperties: false,
@@ -56,12 +83,59 @@ export const VERIFY_SCHEMA = {
   },
 } as const;
 
-/** One cited passage, located in its source's stored text. */
-export interface LocatedPassage {
-  sourceTitle: string;
-  quote: string;
-  /** The stored text around the passage. */
-  context: string;
+/**
+ * The transcript around a passage cited from a source collection (#408): each
+ * part as sentences, in order. `at` always holds the cited words.
+ */
+export interface TranscriptWindow {
+  /** The summary of the scene the cited words start in; null when the media has no summaries. */
+  scene: string | null;
+  before: string[];
+  at: string[];
+  after: string[];
+}
+
+/** One cited passage: located in its source's stored text, or, for a transcript, read in its window. */
+export type LocatedPassage =
+  | {
+      sourceTitle: string;
+      quote: string;
+      /** The stored text around the passage. */
+      context: string;
+    }
+  | { sourceTitle: string; quote: string; transcript: TranscriptWindow };
+
+/**
+ * Whether a source is a source collection's transcript: research over a
+ * collection (#407) is the only research that stores a `document` it
+ * retrieved itself. Told from the source as stored, never from whether its
+ * text is still in the collection, so a source whose collection changed is a
+ * transcript whose passage is missing, not a page.
+ */
+export function isTranscriptSource(source: Pick<ResearchSource, "kind" | "retrievedBy">): boolean {
+  return source.kind === "document" && source.retrievedBy === "source-retrieval";
+}
+
+/** A collection's research documents by the SHA-256 of their text, as research stores a source's `blob`. */
+export function chunksByBlob(library: SourceLibrary, collectionId: string): Map<string, TranscriptChunk> {
+  return new Map(library.researchDocuments(collectionId).map((chunk) => [textHash(chunk.text), chunk]));
+}
+
+/**
+ * The window a quote cited from a transcript is read in: the quote resolved to
+ * words of the document its source stored, then the library's context of those
+ * words. Null, a missing passage, when the document is no longer one of the
+ * collection's, the quote no longer resolves in it, or the window would not
+ * hold the cited words.
+ */
+export function transcriptWindow(library: SourceLibrary, chunks: ReadonlyMap<string, TranscriptChunk>, blob: string, quote: string): TranscriptWindow | null {
+  const chunk = chunks.get(blob);
+  const span = chunk ? library.resolveChunkQuote(chunk.id, quote) : null;
+  const context = span ? library.contextOf(span.anchor) : null;
+  if (!span || !context) return null;
+  const at = context.at.map((s) => s.text);
+  if (!locateQuote(at.join(" "), span.text)) return null;
+  return { scene: context.scene?.summary ?? null, before: context.before.map((s) => s.text), at, after: context.after.map((s) => s.text) };
 }
 
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -147,18 +221,31 @@ export function contextAround(text: string, at: { start: number; end: number }, 
 export function verifyInput(claim: Pick<Claim, "text">, passages: readonly LocatedPassage[]): string {
   const lines = ["Claim under review:", UNTRUSTED_PAGE_OPEN, neutralizePageDelimiters(claim.text), UNTRUSTED_PAGE_CLOSE, "", `Passages (${passages.length}):`];
   passages.forEach((p, i) => {
-    lines.push(
-      "",
-      `[P${i + 1}]`,
-      UNTRUSTED_PAGE_OPEN,
-      `Source: ${neutralizePageDelimiters(p.sourceTitle)}`,
-      `Cited passage: "${neutralizePageDelimiters(p.quote)}"`,
-      "Surrounding text:",
-      neutralizePageDelimiters(p.context),
-      UNTRUSTED_PAGE_CLOSE
-    );
+    lines.push("", `[P${i + 1}]`, UNTRUSTED_PAGE_OPEN, `Source: ${neutralizePageDelimiters(p.sourceTitle)}`, `Cited passage: "${neutralizePageDelimiters(p.quote)}"`);
+    if ("transcript" in p) lines.push(...transcriptLines(p.transcript));
+    else lines.push("Surrounding text:", neutralizePageDelimiters(p.context));
+    lines.push(UNTRUSTED_PAGE_CLOSE);
   });
   return lines.join("\n");
+}
+
+/** A transcript window as the verifier reads it (#408): the scene's summary, then the sentences before, holding and after the cited words. */
+function transcriptLines(window: TranscriptWindow): string[] {
+  const sentences = (part: string[]) => (part.length > 0 ? part.map(neutralizePageDelimiters) : ["(none)"]);
+  return [
+    `Scene summary: ${window.scene === null ? "(none: this transcript has no scene summaries)" : neutralizePageDelimiters(window.scene)}`,
+    "Sentences said just before:",
+    ...sentences(window.before),
+    "Sentences that hold the cited words:",
+    ...sentences(window.at),
+    "Sentences said just after:",
+    ...sentences(window.after),
+  ];
+}
+
+/** Whether any passage shown is a transcript's, which the transcript instructions are for. */
+export function citesTranscript(passages: readonly LocatedPassage[]): boolean {
+  return passages.some((p) => "transcript" in p);
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);

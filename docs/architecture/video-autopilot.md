@@ -165,6 +165,14 @@ Every claim of a narrated run is assessed once per content, except a person's ow
 - The verifier is a fresh call per claim that holds only the claim and its cited passages, each shown inside about 600 characters on each side of the stored source text around it.
   It never sees the instruction, the script or another claim.
   It is told to judge from the passages alone, not from what it knows.
+- In a run made from a source collection, a passage cited from the collection's transcript (#408) is shown instead in its transcript window, read through the source library ([video-source-library.md](video-source-library.md)).
+  The quote is resolved to words of the document its source stored (`resolveChunkQuote`), and `contextOf` gives the sentences that hold those words, up to three sentences before and after them, crossing scene boundaries, and the summary of the scene the cited words start in.
+  The window always holds the cited words.
+  Such a claim gets the verifier's instructions with a transcript addendum: the transcript does not say who speaks, and the neighbouring sentences and the model-written scene summary are context for reading the cited words, never evidence on their own.
+  A source is a transcript when research over a collection made it (a `document` it retrieved itself), told from the source as stored, so a source whose document is no longer one of the collection's (its transcript was corrected) is a transcript whose passage is missing, never cut from the stored text: today's rules for a missing passage apply.
+  Its verification names the exact windows it was given and a transcript layout version, so a change to the sentences or the summary a window holds verifies it again, while a change to the collection's record alone (its credits or rights) or to another collection buys nothing.
+  A claim citing web pages gets the same instructions, input and fingerprint as before #408.
+  Without the source library, a verdict a transcript claim holds is kept as it is, and a transcript claim with no current verdict waits for the library, as research does: nothing is judged, bought or cleared.
 - The claim, each source's title, each cited passage and its surrounding text are all inside untrusted-content blocks a page cannot close.
   The researcher wrote the claim, title and quote from web pages a hostile author can write.
   The researcher's reliability rating of a source is not shown: the verdict rests on what the passages establish, never on a label a page could steer.
@@ -183,7 +191,7 @@ Every claim of a narrated run is assessed once per content, except a person's ow
   An undo or a label restore can bring back, for the same content, a verdict an earlier version made: the pass then commits again the verdict recorded for the current versions, with no call.
   When that record is damaged, the claim is treated as an exhausted one: it is left unassessed with an information finding, the stale verdict is cleared, and nothing is bought again for the same fingerprint.
   A change to one claim re-verifies only that claim.
-  Raising the prompt or rubric version re-verifies each claim once.
+  Raising the prompt or rubric version re-verifies each claim once; raising the transcript layout version re-verifies each claim that cites a transcript once.
   An undo or restore to content judged before brings its verdict back with the document, and it is reused with no new call when it was made under the current versions.
   A verdict bought but not yet committed is committed on the next pass without a new call.
 - At most two verifications run at once.
