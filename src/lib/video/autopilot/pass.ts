@@ -50,7 +50,7 @@ import { sceneCaption, sceneCaptionSource } from "@/lib/video/production/narrati
 import { isLineRevision, isScriptProposal, lineDigest, narratableClaims, parseScript, proposedLines, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, scriptBudget, scriptInput, scriptOps } from "./script";
 import { narratorSceneMs, speechMs } from "./scene-length";
 import { DEFAULT_RATE, measuredRate, type VoiceRate } from "./voice-rate";
-import { citesOf, isWrittenLine, judgeLine, LINE_WRITERS, lineMemories, linksDigest, memoryOutputs, type ClaimBases, type LineMemory } from "./line-memory";
+import { automaticMayRevise, citesOf, isWrittenLine, judgeLine, LINE_WRITERS, lineMemories, linksDigest, memoryOutputs, type ClaimBases, type LineMemory } from "./line-memory";
 import { parseRevision, REVISE_PROMPT_VERSION, REVISE_SCHEMA, REVISE_SYSTEM_PROMPT, reviseInput } from "./revise";
 import { chapterViews, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORIAL_PROMPT_VERSION, EDITORIAL_RUBRIC_VERSION, isStoredFindings, keepsOrder, MAX_REPAIR_ROUNDS, parseFindings, takenOn, type ChapterRepair, type ChapterView, type EditorialFinding } from "./editorial";
 import { canCommit, isChapterRepair, linesWritten, parseRepair, REPAIR_SCHEMA, REPAIR_SYSTEM_PROMPT, repairInput, repairOps, roomMs, sectionsOf, tooLong } from "./editorial-repair";
@@ -1101,6 +1101,8 @@ export class Pass {
     const out = new Set<string>();
     if (!lost) return out;
     for (const line of this.scriptLines()) {
+      // A stamped line's author is known whatever the ledger lost (#380).
+      if (line.author) continue;
       const seen = memories.get(line.id) ?? [];
       const now = lineDigest(line);
       if (isWrittenLine(seen, now)) continue;
@@ -1145,7 +1147,9 @@ export class Pass {
       const digestNow = lineDigest(line);
       const links = linksDigest(line.claimIds);
       const bases = this.claimBases(line.claimIds);
-      const judged = judgeLine(memories.get(id) ?? [], { line: digestNow, cites: citesOf(line.claimIds, bases), links, claimIds: line.claimIds, bases, ok: this.narratableDigest(line.claimIds, narratable), cited: line.claimIds.length > 0 });
+      const remembered = memories.get(id) ?? [];
+      const revisable = automaticMayRevise(line, remembered, digestNow);
+      const judged = judgeLine(remembered, { line: digestNow, cites: citesOf(line.claimIds, bases), links, claimIds: line.claimIds, bases, ok: this.narratableDigest(line.claimIds, narratable), cited: line.claimIds.length > 0, revisable });
       if (judged.act === "none") {
         // After a lost ledger every line nothing recorded is looked at once, uncited ones too, so an edit of any of them can be told from the line as it was.
         if (lost && line.claimIds.length === 0 && (memories.get(id) ?? []).length === 0) await this.rememberLine(memories, id, digestNow, links, { cites: this.citesDigest([]), bases, noticed: false });
@@ -1156,8 +1160,11 @@ export class Pass {
         continue;
       }
       if (judged.act === "notice") {
-        this.findings.push({ code: "claim_changed_under_edited_line", severity: "material", lineIds: [line.id], message: `a claim cited by a line you wrote or edited changed: "${excerpt(line.text)}"; ${lockedScriptLine(this.doc, line.id) ? `check that line: ${settleAdvice(this.doc, line.id)}` : "check that line, and rewrite it in the Outline to settle this"}` });
-        this.report("revise-line", line.id, "skipped", "this line is yours; it is never rewritten", started);
+        // A line stamped as automatic production's reaches here only when no record of writing these words remains (#380): it is not the person's, and it is not rewritten without that record.
+        const lostOwn = line.author?.by === "system";
+        const whose = lostOwn ? "a line automatic production wrote, whose record of writing it was lost," : "a line you wrote or edited";
+        this.findings.push({ code: "claim_changed_under_edited_line", severity: "material", lineIds: [line.id], message: `a claim cited by ${whose} changed: "${excerpt(line.text)}"; ${lockedScriptLine(this.doc, line.id) ? `check that line: ${settleAdvice(this.doc, line.id)}` : "check that line, and rewrite it in the Outline to settle this"}` });
+        this.report("revise-line", line.id, "skipped", lostOwn ? "the record of writing this line was lost; it is not rewritten" : "this line is yours; it is never rewritten", started);
       }
       if (judged.remember) await this.rememberLine(memories, id, digestNow, links, judged.remember);
     }
@@ -1261,7 +1268,7 @@ export class Pass {
   private async editorialState(): Promise<{ views: ChapterView[]; unattributed: ReadonlySet<string> }> {
     const { memories, lost } = await this.lineMemory();
     const unattributed = this.unattributed(memories, lost);
-    const reviewed = new Set(this.scriptLines().filter((l) => unattributed.has(l.id) || isWrittenLine(memories.get(l.id) ?? [], lineDigest(l))).map((l) => l.id));
+    const reviewed = new Set(this.scriptLines().filter((l) => unattributed.has(l.id) || automaticMayRevise(l, memories.get(l.id) ?? [], lineDigest(l))).map((l) => l.id));
     return { views: chapterViews(this.doc, reviewed), unattributed };
   }
 

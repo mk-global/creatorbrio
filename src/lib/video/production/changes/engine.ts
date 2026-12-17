@@ -8,7 +8,8 @@
  * 2. its base revision must equal the production's revision;
  * 3. agent changes must belong to the open agent run, and actor rules apply;
  * 4. every operation is applied, in order, to a private copy;
- * 5. the engine stamps the server-owned fields (revision, update time);
+ * 5. the engine stamps the server-owned fields (revision, update time, who
+ *    decided each script line's words and claims);
  * 6. the guards check locked, approved and out-of-scope scenes (`scope.ts`);
  * 7. the whole result is admitted with `admitProduction()`.
  *
@@ -24,6 +25,7 @@ import type { InvariantContext } from "../invariants";
 import type { AdmissionIssue } from "../primitives";
 import { applyOp, OpFailure, type ApplyState } from "./apply";
 import { detachedCaptionIssues, keepAutomaticCaptions } from "./caption-ownership";
+import { stampLineAuthors } from "./line-authorship";
 import { canonicalJson, markDivergence, realizationDigest } from "./realization";
 import { checkProtectedScenes, checkScope } from "./scope";
 import { namedScenes, scopeTargets, targetKey, type ScopeTarget } from "./targets";
@@ -327,6 +329,9 @@ export function applyChangeSet(production: Production, input: unknown, options: 
       return { status: "rejected", stage: "operations", issues: [{ opIndex: i, path: error.path, code: error.code, message: error.message }] };
     }
   }
+
+  // The engine owns who decided each script line's words and claims (#380).
+  stampLineAuthors(production, state.draft, { by: cs.by, changeSetId: cs.id });
 
   // A captions clip that still holds the script's words stays in its scene, and one that writes no words stays automatic production's (#345).
   const detached = detachedCaptionIssues(production, state.draft, cs.ops, cs.by);

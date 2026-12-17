@@ -48,7 +48,7 @@ An automatic advance is never an approval; delivery stays the person's decision.
 ## What runs, and what is reused
 
 A step's fingerprint is the SHA-256 of its kind, unit and named inputs, each a canonical JSON slice of the production with sorted keys.
-Server stamps are removed by path, never by key name: the schema version, revisions, creation and update times, provenance, approval times, `advance`, `stageAdvance`, and a realization's `materializedAtRevision` and `diverged`.
+Server stamps are removed by path, never by key name: the schema version, revisions, creation and update times, provenance, approval times, `advance`, `stageAdvance`, and a realization's `materializedAtRevision` and `diverged`, and a script line's authorship stamp (`author`, #380).
 Substantive content, rights, usage intent and claims always count.
 A verification fingerprint also names its validator and version, the policy version and the configuration that changes its verdict, so changing a check invalidates exactly the evidence it produced.
 
@@ -238,6 +238,11 @@ What changes afterwards is handled line by line:
   The same holds when the editorial review that follows the revisions fails or runs into the budget.
 - **A person wrote or edited the line.**
   It is never rewritten.
+  Whether automatic production may revise a line is one rule (`automaticMayRevise` in `src/lib/video/autopilot/line-memory.ts`, #380), which every step that revises, reviews or repairs lines asks.
+  - A line quoted from a source (one with a `spoken` anchor) never qualifies.
+  - A line with an authorship stamp ([Script line authorship](video-production-api.md#script-line-authorship)) qualifies only when automatic production decided its words and claims last.
+    So a person's or an agent's line stays theirs even when its words are ones automatic production once wrote, and an undo or a label restore that brings back automatic production's words brings back its stamp too.
+  - A line from before schema 5, with no stamp, qualifies when the line memory holds exactly its words and claims, as before.
   When a claim it cites changes, a material finding names the line and says to check it and to rewrite it in the Outline to settle it.
   The finding stands on every pass until the person edits the line, and is not raised again for the same claim content.
   A person who changes only which claims the line links to has edited it: that is settled for the claims as they are, and never reported as a claim that changed.
@@ -332,6 +337,7 @@ Any other line is the person's.
 What was last seen of such a line (its text, which claims it links to, and what those claims said) is kept as a `line-seen` record.
 That is how a change under it is reported once, and settled by the person's next edit.
 A lost ledger leaves every line looked at once, as it is, before a change to its claims is reported.
+That holds for a line stamped as automatic production's too (#380): the stamp says who wrote it, not what its claims said then, so a claim corrected after the loss is reported against it, never revised.
 
 ### Length
 
@@ -393,7 +399,7 @@ The review covers what automatic production wrote.
 The critic never sees the story director's reasoning or another chapter's review.
 It sees:
 
-- the chapter's narrated lines that automatic production wrote (the line memory holds exactly their text), each under a label (L1, L2, ...) with its cited claims under labels of their own (C1, ...) and the person's note where a claim is theirs;
+- the chapter's narrated lines automatic production may revise (`automaticMayRevise`, above), each under a label (L1, L2, ...) with its cited claims under labels of their own (C1, ...) and the person's note where a claim is theirs;
 - the titles that automatic production set on the chapter's scenes (a scene whose plan it last changed), under labels (T1, ...), and the chapter's own title as context;
 - the line right before the chapter and the one right after it, as context only and only when automatic production wrote them (a person's line is never shown, and none further off stands in for it), and the brief as data;
 - what the listener has already heard (#386): the narrated lines of the earlier chapters that automatic production wrote, in order, as context only, with how many of the person's are left out;
@@ -474,7 +480,7 @@ What changed is committed in one change set scoped to those lines and the scenes
   The rubric is never lowered to pass.
 - **Repairs follow the script's rules for lines.**
   They work by line id against the document as it is.
-  They may change only a line automatic production wrote (the line memory holds exactly its text, from the script, a revision or an earlier repair), and only when every scene that shows it is one the person has not decided (`heldBy`).
+  They may change only a line automatic production may revise (`automaticMayRevise`, above), and only when every scene that shows it is one the person has not decided (`heldBy`).
   No line of a script the person approved is changed, as no revision changes one.
   A repair naming a line that is not in the chapter, citing a label it was not given (a claim that may not be narrated), or citing more than 6 claims in a line, is refused whole.
   A repair stored before #386 holds only the lines it reworded: it is still read for what it wrote, and never committed again.
@@ -517,6 +523,8 @@ A person's own claim does not count as one that may be cited, for the same reaso
 A changed brief does not re-review: an existing script is never rewritten for a new instruction, so its review is not redone for one either.
 
 After a lost ledger the lines nothing attributes to anyone fail closed.
+A stamped line is always attributed (#380): one stamped as automatic production's is reviewed and repaired as before the loss, and a person's or an agent's is not reviewed, so what follows concerns lines from before schema 5.
+One exception: a claim that changes under a cited line stamped as automatic production's, when no record of writing its words remains, is reported (`claim_changed_under_edited_line`, naming the line as automatic production's whose record was lost) rather than revised, since a revision needs what the claims said when the line was written.
 When the script is automatic production's own and the ledger holds no record of it, every line without a record that matches it is reviewed, never changed, and its material findings hold.
 The first memory of a line (taken on the first pass after the loss, for uncited lines too) is its baseline, so the person's edit, with its claim links kept or cleared, makes it theirs and settles it.
 A line the person inserts after the loss is reviewed the same way until they edit it.
@@ -673,9 +681,10 @@ Files are written atomically; a succeeded step record is replaced only by newer 
 - **A take failed after a charge.** The video is silent with a `narration_take_failed` finding until what the engine is sent changes, as the finding names, or the person presses "Try once more and resume" once for that request; the failure's code, class, characters and the provider's request id are in the take's step record (`autopilot/steps/`) and the `narration_failed` log event.
   A request tried once more that still did not deliver, or whose outcome is unknown, can only be narrated again by changing its lines, voice or delivery, as the finding names.
 - **The ledger is lost.** Delete nothing else: the next pass verifies and records what the production already holds, and makes only what is missing.
-  A script is not made again, but which lines automatic production wrote is lost with its records.
-  Each line is then looked at once as it is, as a person's, and is never revised; a claim corrected afterwards is reported against the lines that cite it, with a material finding that says to check them, instead of revising them.
-  The editorial review fails closed: those lines are reviewed again, never repaired, and their material findings hold the production from review until the person edits the line in the Outline, which makes it theirs ([Editorial review](#editorial-review)).
+  A script is not made again, and a line's authorship stamp (#380) still says who wrote it, but what its claims said when it was written is lost with the records.
+  Each line is then looked at once as it is, and is never revised; a claim corrected afterwards is reported against the lines that cite it, with a material finding that says to check them, instead of revising them.
+  The editorial review still repairs a line stamped as automatic production's.
+  A line from before schema 5 has no stamp, so which lines automatic production wrote is lost with the records, and the editorial review fails closed for them: those lines are reviewed again, never repaired, and their material findings hold the production from review until the person edits the line in the Outline, which makes it theirs ([Editorial review](#editorial-review)).
 - **Stop.** Stop aborts the model call or render in flight, records the attempt as cancelled and leaves the ledger consistent. Once Stop answers, no pass of that production starts or commits until the person presses Resume: a change notice heard while Stop waits for the pass schedules nothing, and a pass about to start finds the run stopped in the same write that would mark it running. Stops and Resumes of one production take turns in the order they were pressed, so a Resume pressed while Stop is still finishing resumes after it, a Stop pressed while Resume is working stops after it, and the later press wins. After the controller shuts down (a test restart), no notice starts a pass. A render of the same revision already in progress is joined rather than duplicated (after a restart it is usually the run's own, queued again), and render records carry no requester, so Stop also cancels a render a person asked for of exactly that revision; rendering again is local. A Resume pressed while that render is still winding down gets a new render, never the one being cancelled.
 
 ## In the app

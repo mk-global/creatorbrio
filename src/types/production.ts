@@ -21,10 +21,11 @@ import type { ResearchDossier } from "./research";
 /**
  * Version 3 (#281) adds the optional automatic-advance records (`stageAdvance`,
  * `Scene.advance`); version 4 (#342) adds claim evidence and verification,
- * script chapters and the narration engine of the voice. Older documents
- * migrate unchanged.
+ * script chapters and the narration engine of the voice; version 5 (#380)
+ * adds a script line's authorship stamp (`ScriptLine.author`). Older
+ * documents migrate unchanged.
  */
-export const PRODUCTION_SCHEMA_VERSION = 4 as const;
+export const PRODUCTION_SCHEMA_VERSION = 5 as const;
 
 export const WORKFLOWS = ["footage", "script", "hybrid"] as const;
 export type Workflow = (typeof WORKFLOWS)[number];
@@ -236,6 +237,17 @@ export interface ScriptLine {
   estimatedMs?: number;
   /** Footage only: where this line was actually spoken. */
   spoken?: SpokenAnchor;
+  /**
+   * Who last decided the line's words or claims, and in which change set
+   * (#380): set by the engine whenever a change set leaves the line with
+   * other words or other claims than it had, never by a change of its
+   * delivery or planned timing, and kept when a line is moved unchanged.
+   * Carried by undo, redo and a label restore like any document state.
+   * Absent on a line from before schema 5, or one in a document a person
+   * created whole, until a change set decides it; automatic production then
+   * reads its author from its step ledger instead. Never supplied by a caller.
+   */
+  author?: Provenance;
 }
 
 export interface SpokenAnchor {

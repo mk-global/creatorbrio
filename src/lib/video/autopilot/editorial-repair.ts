@@ -228,6 +228,13 @@ export function canCommit(doc: Production, repair: ChapterRepair, view: ChapterV
 /** A repair stored before #386: only the lines it reworded. Read for what it wrote (the line memory), never committed again. */
 export const isLineRepairs = (value: unknown, known: ReadonlySet<string>): value is RepairedLine[] => isLines(value) && value.every((l) => isWritable(l, known));
 
+/** A line as an operation may carry it: without its authorship stamp, which only the engine sets. */
+function withoutAuthor(line: ScriptLine): ScriptLine {
+  const { author: _author, ...rest } = line;
+  void _author;
+  return rest;
+}
+
 /** The lines a stored repair wrote, whichever form it was stored in: the ones it reworded and the ones it added. A line kept or only moved was written by an earlier step. */
 export function linesWritten(proposal: unknown, known: ReadonlySet<string>): RepairedLine[] {
   if (isLineRepairs(proposal, known)) return proposal;
@@ -300,7 +307,8 @@ export function repairOps(doc: Production, repair: ChapterRepair, wpm: number): 
         lineIds.add(l.lineId);
         return;
       }
-      const base: ScriptLine = was ?? { id: l.lineId, speaker: "narrator", text: l.text, claimIds: l.claimIds };
+      // Who decided a moved line is the engine's to keep (#380), so its stamp is never sent.
+      const base: ScriptLine = was ? withoutAuthor(was) : { id: l.lineId, speaker: "narrator", text: l.text, claimIds: l.claimIds };
       inserts.push({ op: "insertScriptLine", sectionId: section.sectionId, afterLineId: i === 0 ? null : section.lines[i - 1].lineId, line: { ...base, text: l.text, claimIds: [...l.claimIds], estimatedMs: speechMs(l.text, wpm) } });
     });
   }

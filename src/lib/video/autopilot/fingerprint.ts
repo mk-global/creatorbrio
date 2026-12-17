@@ -10,7 +10,8 @@
  * - `revision`, `schemaVersion`, `createdAt`, `updatedAt`, `brief.updatedAt`, `stageAdvance`;
  * - scene `provenance`, `approvals[].at` and `approvals[].revision`, `advance`,
  *   `realization.materializedAtRevision` and `realization.diverged`;
- * - clip `provenance`.
+ * - clip `provenance`;
+ * - script line `author` (#380), in the whole-document slice.
  *
  * Substantive content, rights, usage intent and claims always stay in. A
  * verification step's fingerprint also names its validator and version, the
@@ -71,6 +72,8 @@ export function productionSlice(doc: Production): unknown {
   return {
     ...without(doc, ["revision", "createdAt", "updatedAt", "stageAdvance", "schemaVersion"]),
     brief: without(doc.brief, ["updatedAt"]),
+    // A line's authorship stamp (#380) is the engine's record of who decided it, not content.
+    script: doc.script && { ...doc.script, sections: doc.script.sections.map((s) => ({ ...s, lines: s.lines.map((l) => without(l, ["author"])) })) },
     storyboard: doc.storyboard && { ...doc.storyboard, scenes: doc.storyboard.scenes.map(sceneSlice) },
     timeline: { ...doc.timeline, tracks: doc.timeline.tracks.map((t) => ({ ...t, clips: (t.clips as Clip[]).map(clipSlice) })) },
   };
