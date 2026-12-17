@@ -17,7 +17,7 @@ import { ProductionStore } from "@/lib/video/production/store";
 import { RenderFailure } from "@/lib/video/render/execute-types";
 import { RenderJobs } from "@/lib/video/render/jobs";
 import { classifyRenderError, type RenderJob, type RenderPipeline } from "@/lib/video/render/render-record";
-import type { Production } from "@/types/production";
+import { PRODUCTION_SCHEMA_VERSION, type Production } from "@/types/production";
 import { footageProduction } from "./helpers/production-fixtures";
 import { CREDITED, deferred, FAILING, fakeManifest, fakePipeline, PASSING, untilAborted, writeOutputs } from "./helpers/render-fixtures";
 
@@ -780,7 +780,7 @@ describe("a schema upgrade (#351)", () => {
     const loaded = await new ProductionStore({ root: storeRoot }).load("auto-1");
     if (loaded.status !== "ok") throw new Error(loaded.status);
     const upgraded = loaded.state.history.labels["auto-assembly-1"].production;
-    expect(upgraded).toMatchObject({ schemaVersion: 4, revision: 7 });
+    expect(upgraded).toMatchObject({ schemaVersion: PRODUCTION_SCHEMA_VERSION, revision: 7 });
 
     const gate = deferred();
     const runner = jobs(fakePipeline(() => gate.promise));

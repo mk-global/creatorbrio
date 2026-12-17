@@ -124,13 +124,17 @@ const deliveryC: Check = (i, v, p) => {
   objectOrNull(i, v, p);
   checkNarrationDirectionEntry(i, v, p);
 };
+/** A script line's authorship stamp is the engine's (#380): an operation never supplies it. */
+const LINE_OWNED = ["author"];
 const sectionC: Check = (i, v, p) => {
   objectC(i, v, p);
   checkSectionEntry(i, v, p);
+  if (isPlainObject(v) && Array.isArray(v.lines)) v.lines.forEach((line, n) => isPlainObject(line) && entity(LINE_OWNED)(i, line, at(at(p, "lines"), n)));
 };
 const lineC: Check = (i, v, p) => {
   objectC(i, v, p);
   checkLineEntry(i, v, p);
+  if (isPlainObject(v)) entity(LINE_OWNED)(i, v, p);
 };
 const newSceneC: Check = (i, v, p) => {
   entity(SCENE_OWNED)(i, v, p);

@@ -5,6 +5,13 @@
  * recorded), what it last looked at. Pure; the pass reads the step ledger,
  * asks `judgeLine` what a line needs and writes what is to be remembered.
  *
+ * Whether automatic production may revise a line at all is one predicate,
+ * `automaticMayRevise` (#380): a line stamped with its author (schema 5) is
+ * automatic production's only when the stamp says so, and never when it is
+ * quoted from a source; a line without a stamp, which only a production from
+ * before schema 5 has, is automatic production's when its words and claims are
+ * ones it wrote, as the ledger records them below.
+ *
  * - A line whose text is one automatic production wrote (any script, revision
  *   or editorial repair record of it, not only the newest, so an undo or a
  *   restore that brings an earlier line back still counts as written) is revised when
@@ -22,6 +29,7 @@
  *   of the line's words, from what each claim said (`bases`, kept with every
  *   memory, #356).
  */
+import type { ScriptLine } from "@/types/production";
 import { digest } from "./fingerprint";
 import type { StepRecord } from "./types";
 
@@ -106,6 +114,8 @@ export interface LineNow {
   ok: string;
   /** Whether the line cites any claim. */
   cited: boolean;
+  /** Whether automatic production may revise the line (`automaticMayRevise`): when not, it is never judged as one it wrote. */
+  revisable: boolean;
 }
 
 export type LineJudgement =
@@ -131,9 +141,22 @@ export function isWrittenLine(memories: readonly LineMemory[], line: string): bo
   return newest(memories, (m) => m.origin === "written" && m.line === line) !== undefined;
 }
 
+/**
+ * Whether automatic production may revise this line (#380), the one rule every step that changes or reviews lines asks:
+ * never a line quoted from a source (one with a `spoken` anchor), whose words are the source's; by its stamp when it has
+ * one, which only automatic production's own changes make `system`; and for a line from before schema 5, which has no
+ * stamp, when its words and claims as they stand (`line`, their digest) are ones a script, revision or repair record holds.
+ */
+export function automaticMayRevise(line: Pick<ScriptLine, "author" | "spoken">, memories: readonly LineMemory[], digestNow: string): boolean {
+  if (line.spoken) return false;
+  if (line.author) return line.author.by === "system";
+  return isWrittenLine(memories, digestNow);
+}
+
 /** What a line needs, from what is remembered about it (oldest first) and what it and its claims are now. */
 export function judgeLine(memories: readonly LineMemory[], now: LineNow): LineJudgement {
-  const written = newest(memories, (m) => m.origin === "written" && m.line === now.line);
+  // A line automatic production may not revise is never judged as one it wrote, whatever words it once wrote that match.
+  const written = now.revisable ? newest(memories, (m) => m.origin === "written" && m.line === now.line) : undefined;
   if (written) return written.cites === now.cites && (written.ok === null || written.ok === now.ok) ? { act: "none" } : { act: "revise" };
   // Not a line automatic production wrote, as it stands: the person's, or one nothing recorded.
   if (!now.cited) return { act: "none" };

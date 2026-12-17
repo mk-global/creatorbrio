@@ -20,6 +20,12 @@ vi.mock("@/lib/video/media/facts", async (importOriginal) => {
   return { ...actual, probeFile: (file: string) => probePngStill(file, actual.UnsupportedMedia) };
 });
 
+// Off only while a test builds a production as one from before schema 5 was: its lines carry no authorship stamp (#380).
+const stamping = vi.hoisted(() => ({ on: true }));
+vi.mock("@/lib/video/production/changes/line-authorship", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/video/production/changes/line-authorship")>();
+  return { ...real, stampLineAuthors: (...args: Parameters<typeof real.stampLineAuthors>) => (stamping.on ? real.stampLineAuthors(...args) : undefined) };
+});
 vi.mock("@/lib/video/autopilot/editorial", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/video/autopilot/editorial")>();
   return {
@@ -1347,8 +1353,17 @@ describe("a ledger that lost its script", () => {
   const repairCalls = async () => (await roles()).filter((r) => r === "repairer").length;
   const open = (report: ReconcileReport) => report.findings.filter((f) => f.code === "editorial_open");
 
-  /** Two findings open after their rounds, then the ledger loses what says who wrote the lines, and the next pass reviews them again. */
+  afterEach(() => {
+    stamping.on = true;
+  });
+
+  /**
+   * Two findings open after their rounds, then the ledger loses what says who wrote the lines, and the next pass reviews
+   * them again. The lines were written before schema 5, so no stamp says who wrote them either (#380); every change from
+   * then on is stamped, as in an upgraded production.
+   */
   async function heldAfterLoss() {
+    stamping.on = false;
     await ws.create();
     await answer("critic", material("L2"), 1);
     await answer("critic", material("L1"), 2);
@@ -1369,6 +1384,8 @@ describe("a ledger that lost its script", () => {
     for (const f of found) expect(f.message).toContain("lost the record of who wrote this line");
     expect((await doc()).stage).not.toBe("review");
     const d = await doc();
+    expect(lines(d).every((l) => l.author === undefined)).toBe(true);
+    stamping.on = true;
     return { uncited: chapterLines(d, 0)[1], cited: chapterLines(d, 1)[0] };
   }
 
