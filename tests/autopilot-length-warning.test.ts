@@ -304,6 +304,49 @@ describe("the warning before narration is bought (#402)", () => {
     expect(warning(narrated)).toBeUndefined();
   });
 
+  it("never accepts a new warning on the strength of an earlier one a report showed: a Resume while the pass that warns again still runs accepts nothing", { timeout: 180_000 }, async () => {
+    const engine = new StandInNarrationEngine({ plan: "creator" });
+    let hold = false;
+    let release!: () => void;
+    let reached!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const rendering = new Promise<void>((r) => (reached = r));
+    const c = await silentRun(engine, {
+      checkRender: async () => {
+        if (!hold) return [];
+        hold = false;
+        reached();
+        await gate;
+        return [];
+      },
+    });
+    await personEdit(c, [{ op: "updateBrief", patch: { targetDurationMs: { min: 60_000, max: 120_000 } } }]);
+    await settled(c);
+    await c.setNarrationBudget(ID, 100_000);
+    const shown = await settled(c);
+    expect(warning(shown)).toBeDefined();
+    const first = (await ledger().readRun())!.lengthWarning!;
+
+    // The person rewrites a line, still outside the target; the pass that follows warns again and is checking its render.
+    const d = await doc();
+    const line = d.script!.sections.flatMap((x) => x.lines).find((l) => l.text !== "")!;
+    hold = true;
+    await personEdit(c, [{ op: "editScriptLine", lineId: line.id, text: `${line.text} It is the habit most people skip.`, claimIds: [] }]);
+    await rendering;
+    const pending = (await ledger().readRun())!.lengthWarning!;
+    expect(pending.key).not.toBe(first.key);
+    expect(pending.pass).toBeGreaterThan(shown.report!.pass);
+    // The latest report still shows the earlier warning; a Resume now must not accept the new one.
+    expect((await c.status(ID))!.report!.pass).toBe(shown.report!.pass);
+    expect((await c.resume(ID)).ok).toBe(true);
+    expect((await ledger().readRun())!.lengthWarning!.accepted).toBe(false);
+    release();
+    const again = await settled(c);
+    expect(engine.requests).toHaveLength(0);
+    expect(warning(again)).toBeDefined();
+    expect((await ledger().readRun())!.lengthWarning!.accepted).toBe(false);
+  });
+
   it("clears a warning not accepted once the script is expected inside its target, and buys in that pass", { timeout: 180_000 }, async () => {
     const engine = new StandInNarrationEngine({ plan: "creator" });
     const c = await silentRun(engine);
