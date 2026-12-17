@@ -105,6 +105,18 @@ export interface RunRecord {
    * granted or sent again, whatever came of it, until what it sends changes.
    */
   narrationRetries?: Record<string, string>;
+  /**
+   * The warning that the narration was expected to miss the brief's length
+   * (#402), given before any of it was bought: the digest of what the narrated
+   * scenes say and of the target (never the voice's rate, and never any text),
+   * the pass whose report gives it, and whether the person went on with Resume
+   * after seeing it: Resume accepts it only while the latest report is that
+   * pass's and shows it, so a warning no report has shown yet is never accepted.
+   * A pass that would buy a take for the same scenes and target buys it once
+   * accepted; any other script or target is warned about again. A warning not
+   * accepted is cleared when the expected length is inside the target.
+   */
+  lengthWarning?: { key: string; pass: number; accepted: boolean };
   createdAt: string;
   updatedAt: string;
 }

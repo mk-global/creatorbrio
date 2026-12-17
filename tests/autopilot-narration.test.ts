@@ -106,6 +106,14 @@ async function current() {
 }
 const doc = async (): Promise<Production> => (await current()).history.current;
 
+/**
+ * A target the stand-in voice's narration of the fixture's script meets (it runs about 26 seconds), set before the first
+ * pass, so a test about narrating again is not held by the warning a script expected to miss its length gets (#402).
+ */
+async function targetTheNarrationMeets() {
+  await personChange([{ op: "updateBrief", patch: { targetDurationMs: { min: 20_000, max: 600_000 } } }]);
+}
+
 async function personChange(ops: unknown[]) {
   const d = await doc();
   const result = await ws.store.apply(ID, { id: `cs-${Math.random().toString(36).slice(2)}`, baseRevision: d.revision, at: AT, by: "user", summary: "Edit", ops } as never);
@@ -271,6 +279,7 @@ describe("a narrated run", () => {
 
   it("re-narrates and re-times only the scene whose line a claim correction rewrote", { timeout: 60_000 }, async () => {
     await ws.create();
+    await targetTheNarrationMeets();
     await pass();
     const d = await doc();
     const scenes = speakingScenes(d);
@@ -297,6 +306,7 @@ describe("a narrated run", () => {
 
   it("re-narrates only the scenes that say a word whose pronunciation changed, with no research, verification or script", { timeout: 60_000 }, async () => {
     await ws.create();
+    await targetTheNarrationMeets();
     await pass();
     const d = await doc();
     const scenes = speakingScenes(d);
@@ -449,6 +459,7 @@ describe("a narrated run", () => {
 
   it("never speaks or captions a line held from narration, even before a pass has run", { timeout: 60_000 }, async () => {
     await ws.create();
+    await targetTheNarrationMeets();
     await pass();
     // The person keeps their own wording, so the line is never revised and only its claim's verdict changes.
     const cited = lines(await doc()).find((l) => l.claimIds.length > 0)!;
@@ -544,6 +555,7 @@ describe("a narrated run", () => {
 
   it("narrates no chapter an editorial finding holds and places nothing until it is settled, while the person may still preview", { timeout: 60_000 }, async () => {
     await ws.create();
+    await targetTheNarrationMeets();
     // Chapter 1 keeps a material finding through both repair rounds; chapter 2 is clean.
     const answer = (role: string, value: unknown, nth: number) => writeFile(path.join(ws.fakeDir, `output-${role}.${nth}.json`), JSON.stringify(value));
     const finding = { findings: [{ line: "L2", rubric: "repetition", severity: "material", problem: "The line restates the hook.", fix: "Say what changes in the evening instead." }] };
@@ -580,6 +592,7 @@ describe("a narrated run", () => {
 
   it("keeps the take of every scene whose words an editorial repair left as they were, and narrates only the one it gave another line", { timeout: 120_000 }, async () => {
     await ws.create();
+    await targetTheNarrationMeets();
     expect((await pass()).run.state).toBe("idle");
     const before = await doc();
     const takes = new Map(speakingScenes(before).map((s) => [s.id, (voiceClip(before, s) as AudioClip).source.mediaId]));
