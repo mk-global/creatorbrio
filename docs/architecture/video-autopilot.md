@@ -166,11 +166,15 @@ Every claim of a narrated run is assessed once per content, except a person's ow
   It never sees the instruction, the script or another claim.
   It is told to judge from the passages alone, not from what it knows.
 - In a run made from a source collection, a passage cited from the collection's transcript (#408) is shown instead in its transcript window, read through the source library ([video-source-library.md](video-source-library.md)).
-  The quote is resolved to words of the document its source stored (`resolveChunkQuote`), and `contextOf` gives the sentences that hold those words, up to three sentences before and after them, crossing scene boundaries, and the summary of the scene the cited words start in.
+  The quote's words are derived, never stored, as the decision register's FD-U keeps evidence anchors out of the document.
+  While the document its source stored is still one of the collection's, the quote is resolved in it as research resolved it (`resolveChunkQuote`).
+  After any change that rewrote or regrouped that document (a corrected word anywhere in it, or scene summaries written after research, which group the documents by scene), the quote is read where the collection's transcript says it as whole words (`searchText`, then the quote check's whole-word rule), once and only once.
+  `contextOf` then gives the sentences that hold those words, up to three sentences before and after them, crossing scene boundaries, and the summary of the scene the cited words start in.
   The window always holds the cited words.
   Such a claim gets the verifier's instructions with a transcript addendum: the transcript does not say who speaks, and the neighbouring sentences and the model-written scene summary are context for reading the cited words, never evidence on their own.
-  A source is a transcript when research over a collection made it (a `document` it retrieved itself), told from the source as stored, so a source whose document is no longer one of the collection's (its transcript was corrected) is a transcript whose passage is missing, never cut from the stored text: today's rules for a missing passage apply.
-  Its verification names the exact windows it was given and a transcript layout version, so a change to the sentences or the summary a window holds verifies it again, while a change to the collection's record alone (its credits or rights) or to another collection buys nothing.
+  A source is a transcript when research over a collection made it (a `document` it retrieved itself), told from the source as stored, never cut from the stored text.
+  Its passage is missing, under today's rules, only when the transcript no longer says the quote, says it in more than one place, or the window would not hold it; the reasons then say the collection's transcript changed.
+  Its verification names the exact windows it was given and a transcript layout version, so a change to the sentences or the summary a window holds verifies it again, a regrouping that changes nothing a window holds keeps the verdict, and a change to the collection's record alone (its credits or rights) or to another collection buys nothing.
   A claim citing web pages gets the same instructions, input and fingerprint as before #408.
   Without the source library, a verdict a transcript claim holds is kept as it is, and a transcript claim with no current verdict waits for the library, as research does: nothing is judged, bought or cleared.
 - The claim, each source's title, each cited passage and its surrounding text are all inside untrusted-content blocks a page cannot close.

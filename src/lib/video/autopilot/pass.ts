@@ -909,7 +909,7 @@ export class Pass {
     return (claim.evidence ?? []).map((e) => {
       const source = sources.get(e.sourceId);
       if (!source || !isTranscriptSource(source)) return null;
-      return transcriptWindow(library, chunks, source.blob, e.quote) ?? "missing";
+      return transcriptWindow(library, chunks, this.run.source!.collectionId, source.blob, e.quote) ?? "missing";
     });
   }
 
@@ -924,13 +924,15 @@ export class Pass {
       return { kind: "verdict", claim, record: stored, why: "the verdict made earlier for this content; no new model call", cost: null, model: null, started, reused: true };
     }
     const passages: LocatedPassage[] = [];
-    let missing = false;
+    // Which kind of passage is missing: when only transcripts are, the reason says the collection changed rather than the stored text (#408).
+    let missingSource = false;
+    let missingTranscript = false;
     for (const [i, evidence] of (claim.evidence ?? []).entries()) {
       const source = this.doc.research!.sources.find((s) => s.id === evidence.sourceId);
       // A transcript passage is read in the window the fingerprint names, never cut from the stored text (#408).
       const window = work.windows?.[i] ?? null;
       if (window === "missing") {
-        missing = true;
+        missingTranscript = true;
         continue;
       }
       if (source && window) {
@@ -940,18 +942,20 @@ export class Pass {
       const text = source ? await this.deps.service.readSourceText(this.productionId, source.blob) : null;
       const at = text ? locateQuote(text, evidence.quote) : null;
       if (!source || !text || !at) {
-        missing = true;
+        missingSource = true;
         continue;
       }
       passages.push({ sourceTitle: source.title, quote: evidence.quote, context: contextAround(text, at) });
     }
+    const missing = missingSource || missingTranscript;
+    const missingFrom = missingTranscript && !missingSource ? "transcript" : "source";
     let verification: ClaimVerification;
     let cost: number | null = null;
     let model: string | null = null;
     let why: string;
     if (passages.length === 0) {
-      verification = unsupportedWithoutPassages(basis, (claim.evidence?.length ?? 0) > 0);
-      why = "no cited passage is in a stored source; unsupported without a model call";
+      verification = unsupportedWithoutPassages(basis, (claim.evidence?.length ?? 0) > 0, missingFrom);
+      why = missingFrom === "transcript" ? "no cited passage is in the source collection's transcript as it is now; unsupported without a model call" : "no cited passage is in a stored source; unsupported without a model call";
     } else {
       // Checked here, not left to the reservation, so a claim out of attempts never stops the claims beside it.
       if ((await this.attemptsMade(fp.fingerprint, "verifier")) >= MAX_ATTEMPTS) return { kind: "unassessed", claim, started, why: `${MAX_ATTEMPTS} attempts did not give a usable verdict` };
@@ -975,7 +979,7 @@ export class Pass {
       cost = bought.costUsd;
       model = bought.model;
       const judged = parseVerdict(bought.output);
-      const verdict = judged ? verificationOf(judged, missing ? "missing" : "found", basis) : null;
+      const verdict = judged ? verificationOf(judged, missing ? "missing" : "found", basis, missingFrom) : null;
       if (!verdict || !isStoredVerification(verdict, basis)) {
         this.report("verify-claim", claim.id, "failed", "the verdict was not in the requested shape", started, cost, model);
         throw new Stop("failed", "a claim's verification was not usable; Resume tries again");

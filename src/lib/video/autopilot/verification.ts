@@ -28,6 +28,7 @@ import { canonicalJson } from "@/lib/video/production/changes/realization";
 import { Issues } from "@/lib/video/production/primitives";
 import { checkClaimVerification } from "@/lib/video/production/shape-document";
 import { fit } from "./research";
+import { wholeWords } from "./source-research";
 import { CLAIM_VERDICTS, type Claim, type ClaimVerdict, type ClaimVerification } from "@/types/production";
 import type { ResearchSource } from "@/types/research";
 import type { SourceLibrary, TranscriptChunk } from "@/types/source-library";
@@ -123,14 +124,19 @@ export function chunksByBlob(library: SourceLibrary, collectionId: string): Map<
 
 /**
  * The window a quote cited from a transcript is read in: the quote resolved to
- * words of the document its source stored, then the library's context of those
- * words. Null, a missing passage, when the document is no longer one of the
- * collection's, the quote no longer resolves in it, or the window would not
- * hold the cited words.
+ * transcript words, then the library's context of those words. The words are
+ * derived, never stored (FD-U keeps evidence anchors out of the document): in
+ * the document its source stored, while that document is still one of the
+ * collection's, exactly as research resolved it; otherwise, after any change
+ * that moved or rewrote that document (a corrected word, scene summaries that
+ * regrouped it), wherever the collection's transcript says the quote as whole
+ * words, once and only once. Null, a missing passage, when the transcript no
+ * longer says it, says it in more than one place, or the window would not hold
+ * the cited words.
  */
-export function transcriptWindow(library: SourceLibrary, chunks: ReadonlyMap<string, TranscriptChunk>, blob: string, quote: string): TranscriptWindow | null {
+export function transcriptWindow(library: SourceLibrary, chunks: ReadonlyMap<string, TranscriptChunk>, collectionId: string, blob: string, quote: string): TranscriptWindow | null {
   const chunk = chunks.get(blob);
-  const span = chunk ? library.resolveChunkQuote(chunk.id, quote) : null;
+  const span = chunk ? library.resolveChunkQuote(chunk.id, quote) : uniqueSpan(library, collectionId, quote);
   const context = span ? library.contextOf(span.anchor) : null;
   if (!span || !context) return null;
   const at = context.at.map((s) => s.text);
@@ -229,6 +235,12 @@ export function verifyInput(claim: Pick<Claim, "text">, passages: readonly Locat
   return lines.join("\n");
 }
 
+/** Where a collection's transcript says a quote as whole words, when it says it in exactly one place. */
+function uniqueSpan(library: SourceLibrary, collectionId: string, quote: string) {
+  const hits = library.searchText(quote, { collectionId, limit: 2 });
+  return hits.length === 1 && wholeWords(quote, hits[0].text) ? hits[0] : null;
+}
+
 /** A transcript window as the verifier reads it (#408): the scene's summary, then the sentences before, holding and after the cited words. */
 function transcriptLines(window: TranscriptWindow): string[] {
   const sentences = (part: string[]) => (part.length > 0 ? part.map(neutralizePageDelimiters) : ["(none)"]);
@@ -262,15 +274,17 @@ export function parseVerdict(output: unknown): { verdict: ClaimVerdict; reason: 
 }
 
 const MISSING_PREFIX = "Not every cited passage is in its stored source. ";
+/** For a claim whose missing passages are all a source collection's transcript (#408): its stored text is unchanged, the collection is not. */
+const TRANSCRIPT_MISSING_PREFIX = "Not every cited passage is in the source collection's transcript as it is now. ";
 
 /**
  * The verification to record: the verdict, capped when the quote check
  * failed (a claim with a missing passage is never supported), with its
  * content basis.
  */
-export function verificationOf(judged: { verdict: ClaimVerdict; reason: string }, quoteCheck: "found" | "missing", basis: string): ClaimVerification {
+export function verificationOf(judged: { verdict: ClaimVerdict; reason: string }, quoteCheck: "found" | "missing", basis: string, missingFrom: "source" | "transcript" = "source"): ClaimVerification {
   if (quoteCheck === "missing" && judged.verdict === "supported") {
-    return { verdict: "partial", reason: fit(MISSING_PREFIX + judged.reason, LIMITS.text.reason), quoteCheck, basis };
+    return { verdict: "partial", reason: fit((missingFrom === "transcript" ? TRANSCRIPT_MISSING_PREFIX : MISSING_PREFIX) + judged.reason, LIMITS.text.reason), quoteCheck, basis };
   }
   return { verdict: judged.verdict, reason: judged.reason, quoteCheck, basis };
 }
@@ -299,10 +313,10 @@ export function sameVerification(proposal: unknown, held: ClaimVerification): bo
 }
 
 /** The verification of a claim no stored passage supports: decided without a model call. */
-export function unsupportedWithoutPassages(basis: string, cited: boolean): ClaimVerification {
+export function unsupportedWithoutPassages(basis: string, cited: boolean, missingFrom: "source" | "transcript" = "source"): ClaimVerification {
   return {
     verdict: "unsupported",
-    reason: cited ? "None of the passages cited for this claim is in its stored source text." : "No passage from a source was cited for this claim.",
+    reason: !cited ? "No passage from a source was cited for this claim." : missingFrom === "transcript" ? "None of the passages cited for this claim is in the source collection's transcript as it is now." : "None of the passages cited for this claim is in its stored source text.",
     quoteCheck: "missing",
     basis,
   };

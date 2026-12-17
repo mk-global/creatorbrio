@@ -73,7 +73,7 @@ function resummarized(snapshot: LibrarySnapshot, sceneId: string): LibrarySnapsh
 /** The window of a quote cited from the collection's first document. */
 function windowOf(quote: string, lib: SourceLibrary = library()): TranscriptWindow | null {
   const chunks = chunksByBlob(lib, COLLECTION);
-  return transcriptWindow(lib, chunks, textHash(lib.researchDocuments(COLLECTION)[0].text), quote);
+  return transcriptWindow(lib, chunks, COLLECTION, textHash(lib.researchDocuments(COLLECTION)[0].text), quote);
 }
 
 describe("a transcript passage's window", () => {
@@ -101,18 +101,29 @@ describe("a transcript passage's window", () => {
     }
   });
 
+  it("after the source's document changed, is read where the collection says the quote, only when it says it once", () => {
+    const lib = library();
+    const chunks = chunksByBlob(lib, COLLECTION);
+    expect(transcriptWindow(lib, chunks, COLLECTION, "a document no longer in the collection", DOOR)).toEqual(windowOf(DOOR));
+    // "close it" is said twice: which one was cited cannot be told, so it is missing.
+    expect(transcriptWindow(lib, chunks, COLLECTION, "a document no longer in the collection", "close it")).toBeNull();
+    // A quote that is not whole words of what the transcript says is missing too, as is one whose punctuation the transcript no longer has.
+    expect(transcriptWindow(lib, chunks, COLLECTION, "a document no longer in the collection", "pen the door, Theo.")).toBeNull();
+    expect(transcriptWindow(lib, chunks, COLLECTION, "a document no longer in the collection", "Open the door Theo.")).toBeNull();
+  });
+
   it("has no scene summary for a transcript without summaries", () => {
     const lib = library(twoDocuments());
     const internal = lib.researchDocuments(COLLECTION)[1];
-    expect(transcriptWindow(lib, chunksByBlob(lib, COLLECTION), textHash(internal.text), OURS)).toEqual({ scene: null, before: [], at: [OURS], after: [] });
+    expect(transcriptWindow(lib, chunksByBlob(lib, COLLECTION), COLLECTION, textHash(internal.text), OURS)).toEqual({ scene: null, before: [], at: [OURS], after: [] });
   });
 
   it("is missing when the source's document is no longer the collection's, or the quote no longer resolves in it", () => {
     const before = library();
     const blob = textHash(before.researchDocuments(COLLECTION)[0].text);
     const after = library(reworded(fixtureSnapshot(), FIXTURE_MEDIA.clip, "dawn.", "dusk."));
-    expect(transcriptWindow(after, chunksByBlob(after, COLLECTION), blob, DAWN)).toBeNull();
-    expect(transcriptWindow(before, chunksByBlob(before, COLLECTION), blob, "nobody in the fixture says these words")).toBeNull();
+    expect(transcriptWindow(after, chunksByBlob(after, COLLECTION), COLLECTION, blob, DAWN)).toBeNull();
+    expect(transcriptWindow(before, chunksByBlob(before, COLLECTION), COLLECTION, blob, "nobody in the fixture says these words")).toBeNull();
   });
 });
 
@@ -256,6 +267,19 @@ describe("verification in a run made from a source collection", () => {
     expect(calls.at(-1)!.input).toContain(`Scene summary: ${SCENE_3} (rewritten)`);
   });
 
+  it("verifies a claim again when a word of a neighbouring sentence is corrected, with the corrected sentence in its window", { timeout: 120_000 }, async () => {
+    await ws.create("Make a short film essay about waiting for a signal");
+    await researcherSays({ claims: [claim(AT_DAWN, ["D1", DAWN])] });
+    await pass();
+    expect(calls).toHaveLength(1);
+    // "still" is in the sentence after the quote: the document's text and hash change, the quote still says what it said.
+    const { report } = await pass(library(reworded(fixtureSnapshot(), FIXTURE_MEDIA.clip, "still", "yet")));
+    expect(calls).toHaveLength(2);
+    expect(calls[1].input).toContain("Then someone is yet out there.");
+    expect(verifySteps(report)[0]).toMatchObject({ outcome: "ran", why: "the transcript or scene summary its passages are read in changed since it was verified" });
+    expect(claimOf(await doc(), AT_DAWN).verification).toMatchObject({ verdict: "supported", quoteCheck: "found" });
+  });
+
   it("treats a quote that no longer resolves as a missing passage: unsupported with no call when none is left, never supported when one is", { timeout: 120_000 }, async () => {
     await ws.create("Make a short film essay about waiting for a signal");
     await researcherSays({ claims: [claim(AT_DAWN, ["D1", DAWN], ["D2", OURS]), claim("Someone says the signal is theirs now.", ["D2", OURS])] });
@@ -268,8 +292,9 @@ describe("verification in a run made from a source collection", () => {
     expect(calls[2].input).not.toContain(OURS);
     const d = await doc();
     expect(claimOf(d, AT_DAWN).verification).toMatchObject({ verdict: "partial", quoteCheck: "missing" });
-    expect(claimOf(d, "Someone says the signal is theirs now.").verification).toMatchObject({ verdict: "unsupported", quoteCheck: "missing" });
-    expect(verifySteps(report).find((s) => s.unit === claimOf(d, "Someone says the signal is theirs now.").id)!.why).toBe("no cited passage is in a stored source; unsupported without a model call");
+    expect(claimOf(d, AT_DAWN).verification!.reason.startsWith("Not every cited passage is in the source collection's transcript as it is now. ")).toBe(true);
+    expect(claimOf(d, "Someone says the signal is theirs now.").verification).toMatchObject({ verdict: "unsupported", quoteCheck: "missing", reason: "None of the passages cited for this claim is in the source collection's transcript as it is now." });
+    expect(verifySteps(report).find((s) => s.unit === claimOf(d, "Someone says the signal is theirs now.").id)!.why).toBe("no cited passage is in the source collection's transcript as it is now; unsupported without a model call");
   });
 
   it("waits for the source library to judge a claim with no verdict, keeping every other verdict and buying nothing", { timeout: 120_000 }, async () => {
@@ -285,5 +310,72 @@ describe("verification in a run made from a source collection", () => {
     expect(offline.run.reason).toContain("no source library is available");
     expect(calls).toHaveLength(2);
     expect(claimOf(await doc(), OPEN_DOOR).verification).toMatchObject({ verdict: "supported" });
+  });
+});
+
+/** The fixture with its clip's transcript replaced by `n` numbered sentences and no scene summaries: several research documents. */
+function longTranscript(n: number, lengthen?: number): LibrarySnapshot {
+  const snapshot = fixtureSnapshot();
+  return {
+    ...snapshot,
+    analyses: snapshot.analyses.map((a) => {
+      if (a.mediaId !== FIXTURE_MEDIA.clip) return a;
+      const words: typeof a.transcript.words = [];
+      const utterances: typeof a.transcript.utterances = [];
+      for (let k = 1; k <= n; k++) {
+        const texts = ["Report", String(k), k === lengthen ? "arrived-at-the-harbour-office-after-a-very-long-delay" : "arrived", "at", "the", "harbour."];
+        const ids = texts.map((text) => {
+          const id = `w${String(words.length + 1).padStart(5, "0")}`;
+          const at = words.length * 300_000;
+          words.push({ id, text, startUs: at, endUs: at + 250_000, kind: "word" });
+          return id;
+        });
+        utterances.push({ id: `s${String(k).padStart(4, "0")}`, wordIds: ids });
+      }
+      const durationUs = words.length * 300_000 + 1_000_000;
+      return { ...a, durationUs, transcript: { ...a.transcript, words, utterances }, shots: [{ id: "shot001", startUs: 0, endUs: durationUs }], scenes: [], analysers: { ...a.analysers, scenes: null } };
+    }),
+  };
+}
+
+describe("when the collection's documents are regrouped", () => {
+  it("keeps a verdict when its quote's document moved but nothing its window holds changed", { timeout: 120_000 }, async () => {
+    const quote = "Report 398 arrived at the harbour.";
+    const before = library(longTranscript(400));
+    const after = library(longTranscript(400, 3));
+    const holding = (lib: SourceLibrary) => lib.researchDocuments(COLLECTION).find((c) => c.text.includes(quote))!;
+    // The precondition: a word early in the film moved the document that holds the quote.
+    expect(before.researchDocuments(COLLECTION).length).toBeGreaterThan(1);
+    expect(textHash(holding(after).text)).not.toBe(textHash(holding(before).text));
+
+    await ws.create("Make a short film essay about waiting for a signal");
+    const label = `D${before.researchDocuments(COLLECTION).indexOf(holding(before)) + 1}`;
+    await researcherSays({ claims: [claim("Someone says report 398 arrived at the harbour.", [label, quote])] });
+    await pass(before);
+    expect(calls).toHaveLength(1);
+    const { report } = await pass(after);
+    expect(calls).toHaveLength(1);
+    expect(verifySteps(report).map((s) => s.outcome)).toEqual(["reused"]);
+  });
+
+  it("verifies a claim again, with its scene's summary, when summaries are written after research", { timeout: 120_000 }, async () => {
+    const snapshot = fixtureSnapshot();
+    const unsummarized: LibrarySnapshot = { ...snapshot, analyses: snapshot.analyses.map((a) => ({ ...a, scenes: [], analysers: { ...a.analysers, scenes: null } })) };
+    await ws.create("Make a short film essay about waiting for a signal");
+    await researcherSays({ claims: [claim(OPEN_DOOR, ["D1", DOOR])] });
+    await pass(library(unsummarized));
+    expect(calls[0].input).toContain("Scene summary: (none: this transcript has no scene summaries)");
+    const { report } = await pass(library(snapshot));
+    expect(calls).toHaveLength(2);
+    expect(calls[1].input).toContain(`Scene summary: ${SCENE_2}`);
+    expect(verifySteps(report)[0].outcome).toBe("ran");
+  });
+
+  it("names the transcript windows and their layout version only in a claim that cites a transcript", { timeout: 120_000 }, async () => {
+    await ws.create("Make a short film essay about waiting for a signal");
+    await researcherSays({ claims: [claim(AT_DAWN, ["D1", DAWN])] });
+    await pass();
+    const [record] = (await ledger().listSteps()).filter((r) => r.kind === "verify-claim");
+    expect(Object.keys(record.inputs).sort()).toEqual(["basis", "layout", "prompt", "rubric", "transcripts"]);
   });
 });
