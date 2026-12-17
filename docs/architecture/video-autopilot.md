@@ -428,6 +428,12 @@ The rubric's own rules are the server's, not the critic's choice:
   A statement of fact in a line that cites no claim, or that its cited claims do not say, is unsupported however well known it is.
   The critic judges only against the claims shown, never from what it knows.
   A factual-accuracy finding is always material, whatever severity the critic gave it.
+- **In a run made from a source collection, a reading of the footage follows from its observations (#409).**
+  Such a run's rubric adds `interpretation`: a line that interprets the footage (what a moment means, why someone acts, what a scene shows beyond what is said in it) follows from the observations that line cites and from what their quotes say, read in their context, says nothing they do not support, and never presents its reading as something the footage states.
+  The critic is shown each cited observation with its quotes, and is told the observations were read from the footage's transcript by another model.
+  A line that states no reading is judged by the other items only.
+  An interpretation finding fails closed as a factual-accuracy one does: always material, never taken on by the person with the chapter, and settled only once no line automatic production wrote is left in it.
+  The interpretation item has its own version (`INTERPRETATION_RUBRIC_VERSION`), named only in such a run's reviews and repairs together with the rubric's, so raising it reviews every source-driven chapter again and no generated one; a generated run's critic gets the same instructions, schema and input as before, and is never offered the item.
 - **A video with no claim it may cite states no fact.**
   The director still writes a script of the target length, which pushes it toward facts of its own.
   The critic is told the video has no claim to cite, so every statement of fact in it is a material finding, and the repair takes the fact out rather than keeping or replacing it.
@@ -516,7 +522,7 @@ A review made of at least the items left, in the same order and context, still h
 Its report says how many lines or titles it covered are no longer in the review, because they are the person's now or are held from narration.
 A change to automatic content (a revised or repaired line, a corrected claim, a claim that may now be cited) is a new item and reviews that chapter again, and only that chapter.
 So is a chapter a repair took a line out of, although its earlier review covers every line left: it reads differently because automatic production changed it.
-A new rubric version re-reviews every chapter.
+A new rubric version re-reviews every chapter; a new interpretation version re-reviews every chapter of a run made from a source collection (#409).
 A new prompt version re-reviews only the chapters whose review found something material: a review made under the version just before it, with the same rubric and content, that found nothing material is kept (#386).
 A narrated production made before the editorial review existed is reviewed on its next pass (a change a person or an agent makes notifies an idle run), which may repair lines automatic production wrote and spends from its budget.
 A person's own claim does not count as one that may be cited, for the same reason.

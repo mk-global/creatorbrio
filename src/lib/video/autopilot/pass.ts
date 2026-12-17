@@ -52,7 +52,7 @@ import { narratorSceneMs, speechMs } from "./scene-length";
 import { DEFAULT_RATE, measuredRate, type VoiceRate } from "./voice-rate";
 import { automaticMayRevise, citesOf, isWrittenLine, judgeLine, LINE_WRITERS, lineMemories, linksDigest, memoryOutputs, type ClaimBases, type LineMemory } from "./line-memory";
 import { parseRevision, REVISE_PROMPT_VERSION, REVISE_SCHEMA, REVISE_SYSTEM_PROMPT, reviseInput } from "./revise";
-import { chapterViews, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORIAL_PROMPT_VERSION, EDITORIAL_RUBRIC_VERSION, isStoredFindings, keepsOrder, MAX_REPAIR_ROUNDS, parseFindings, takenOn, type ChapterRepair, type ChapterView, type EditorialFinding } from "./editorial";
+import { chapterViews, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORIAL_PROMPT_VERSION, EDITORIAL_RUBRIC_VERSION, editorialRubricVersion, INTERPRETATION_RUBRIC_VERSION, failsClosed, isStoredFindings, keepsOrder, MAX_REPAIR_ROUNDS, parseFindings, RUBRIC_ITEMS, SOURCE_CRITIC_SCHEMA, SOURCE_CRITIC_SYSTEM_PROMPT, SOURCE_RUBRIC_ITEMS, takenOn, type ChapterRepair, type ChapterView, type EditorialFinding } from "./editorial";
 import { canCommit, isChapterRepair, linesWritten, parseRepair, REPAIR_SCHEMA, REPAIR_SYSTEM_PROMPT, repairInput, repairOps, roomMs, sectionsOf, tooLong } from "./editorial-repair";
 import { contextAround, isStoredVerification, locateQuote, parseVerdict, sameVerification, unsupportedWithoutPassages, verificationOf, VERIFIER_SYSTEM_PROMPT, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, VERIFY_SCHEMA, verifyInput, type LocatedPassage } from "./verification";
 import { fit, hasResearch, isResearchProposal, parseResearch, RESEARCH_PROMPT_VERSION, RESEARCH_SCHEMA, RESEARCHER_SYSTEM_PROMPT, researchInput, researchOps, SEARCH_CAP_USD, storableUrl, type ResearchProposal } from "./research";
@@ -1322,6 +1322,17 @@ export class Pass {
     }
   }
 
+  /** Whether this run is made from a source collection (#407), whose editorial review adds the interpretation item (#409). */
+  private sourceDriven(): boolean {
+    return (this.run.source?.collectionId ?? null) !== null;
+  }
+
+  /** The rubric version this run's reviews and repairs name (#409): a generated run's is unchanged. */
+  private rubricVersion(): number | string {
+    // The versions are read here, as imported, so a change to either reaches every review and repair this pass names.
+    return editorialRubricVersion(this.sourceDriven(), EDITORIAL_RUBRIC_VERSION, INTERPRETATION_RUBRIC_VERSION);
+  }
+
   /**
    * What a chapter's repair rounds follow, and how many it has used. The anchor is the script and the revisions of the
    * chapter's lines, by fingerprint: the writes automatic production made for a reason other than a repair. A repair
@@ -1343,7 +1354,7 @@ export class Pass {
     const records = (await this.deps.ledger.listSteps()).filter((r) => r.status === "succeeded");
     const written = records.filter((r) => r.kind === "script" || r.kind === "revise-line");
     const anchor = written.filter((r) => r.kind === "script" || ids.has(r.unit)).map((r) => r.fingerprint).sort();
-    const rubric = digest(EDITORIAL_RUBRIC_VERSION);
+    const rubric = digest(this.rubricVersion());
     const prompt = digest(EDITORIAL_PROMPT_VERSION);
     const repairs = records.filter((r) => r.kind === "repair-chapter" && r.unit === view.chapter.id);
     const namedBy = (r: StepRecord) => (typeof r.outputs.anchor === "string" ? r.outputs.anchor.split(",") : []);
@@ -1399,7 +1410,7 @@ export class Pass {
     const fp = fingerprint({
       kind: "review-chapter",
       unit,
-      inputs: { chapter: digest(items), title: view.chapter.title, claimsToCite: narratableClaims(this.doc).some((c) => c.basis === "assessed"), rubric: EDITORIAL_RUBRIC_VERSION, prompt: EDITORIAL_PROMPT_VERSION },
+      inputs: { chapter: digest(items), title: view.chapter.title, claimsToCite: narratableClaims(this.doc).some((c) => c.basis === "assessed"), rubric: this.rubricVersion(), prompt: EDITORIAL_PROMPT_VERSION },
     });
     const kept = await this.keptReview(unit, fp, items, buy);
     if (kept) {
@@ -1417,11 +1428,11 @@ export class Pass {
       step: { kind: "review-chapter", unit, started },
       what: "a chapter's editorial review",
       exhausted: `a chapter's editorial review was attempted ${MAX_ATTEMPTS} times without a usable answer; edit the chapter to try again`,
-      systemPrompt: CRITIC_SYSTEM_PROMPT,
-      schema: CRITIC_SCHEMA,
-      input: criticInput(this.doc, view, earlier, (await this.voiceRate()).wpm),
+      systemPrompt: this.sourceDriven() ? SOURCE_CRITIC_SYSTEM_PROMPT : CRITIC_SYSTEM_PROMPT,
+      schema: this.sourceDriven() ? SOURCE_CRITIC_SCHEMA : CRITIC_SCHEMA,
+      input: criticInput(this.doc, view, earlier, (await this.voiceRate()).wpm, this.sourceDriven()),
     });
-    const parsed = parseFindings(bought.output, view);
+    const parsed = parseFindings(bought.output, view, this.sourceDriven() ? SOURCE_RUBRIC_ITEMS : RUBRIC_ITEMS);
     if (!parsed.ok) {
       this.report("review-chapter", unit, "failed", parsed.message, started, bought.costUsd, bought.model);
       throw new Stop("failed", `a chapter's editorial review was not usable: ${parsed.message}; Resume tries again`);
@@ -1488,7 +1499,7 @@ export class Pass {
         anchor: history.named,
         // The earlier rounds change the answer, so they are an input; the earlier chapters' lines are context and are not.
         earlier: history.earlier,
-        rubric: EDITORIAL_RUBRIC_VERSION,
+        rubric: this.rubricVersion(),
         prompt: EDITORIAL_PROMPT_VERSION,
       },
     });
@@ -1632,7 +1643,7 @@ export class Pass {
   private settling(view: ChapterView, f: EditorialFinding): string {
     const lines = view.lines.length > 0;
     const retitle = "retitle every scene of this chapter whose title automatic production set";
-    if (f.rubric !== "factual-accuracy") return lines ? "edit any line of this chapter in the Outline to settle this" : `${retitle}, in the Outline`;
+    if (!failsClosed(f.rubric)) return lines ? "edit any line of this chapter in the Outline to settle this" : `${retitle}, in the Outline`;
     const rewrite = "rewrite every line of this chapter that automatic production wrote";
     return `${lines ? "an edit of one line does not settle it: " : ""}${[...(lines ? [rewrite] : []), ...(view.titles.length > 0 ? [retitle] : [])].join(" and ")}, in the Outline`;
   }
