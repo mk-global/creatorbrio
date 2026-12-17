@@ -9,6 +9,7 @@
  */
 import { COLLECTION_RIGHTS_BASES, COLLECTION_USES } from "@/types/source-library";
 import type { LibrarySnapshot, MediaAnalysis, SourceCollection } from "@/types/source-library";
+import { isCollectionId } from "./collection-id";
 
 /** A snapshot that breaks the contract's guarantees; the message names the collection or media, never a path. */
 export class SourceLibraryError extends Error {
@@ -24,10 +25,8 @@ export function check(condition: boolean, message: string): asserts condition {
 
 /** The longest word, sentence, shot or scene id. */
 const MAX_ID_CHARS = 128;
-const MAX_COLLECTION_ID_CHARS = 64;
 /** The media registry's media id: the SHA-256 of the file's bytes, in lowercase hex (`src/lib/video/media/registry.ts`). */
 const MEDIA_ID = /^[0-9a-f]{64}$/;
-const COLLECTION_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 /** A correction's text: words separated by single spaces. */
 const CORRECTION_TEXT = /^\S+(?: \S+)*$/u;
 const WORD_KINDS: readonly unknown[] = ["word", "filler", "breath"];
@@ -53,7 +52,7 @@ export function assertSnapshot(snapshot: unknown): asserts snapshot is LibrarySn
 function assertCollection(value: unknown, position: number): asserts value is SourceCollection {
   check(isRecord(value), `collection #${position} is not an object`);
   const { id, title, rights, mediaIds, createdAt } = value;
-  check(typeof id === "string" && COLLECTION_ID.test(id) && id.length <= MAX_COLLECTION_ID_CHARS, `collection id ${shown(id)} is not a valid id`);
+  check(isCollectionId(id), `collection id ${shown(id)} is not a valid id`);
   const at = `collection ${id}`;
   check(isText(title), `${at} has no title`);
   check(isRecord(rights), `${at} has no rights`);
