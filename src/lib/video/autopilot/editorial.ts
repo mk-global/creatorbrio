@@ -30,7 +30,8 @@ import { isBoundedText } from "@/lib/creative-brief";
 import { FORBIDDEN_TEXT } from "@/lib/video/capabilities/params";
 import { heldBy } from "@/lib/video/production/changes";
 import type { Production, ScriptChapter, ScriptLine } from "@/types/production";
-import { estimateMs, lineDigest, narratableClaims, untrustedBlock } from "./script";
+import { speechMs } from "./scene-length";
+import { lineDigest, narratableClaims, untrustedBlock } from "./script";
 
 /** Raised when a rubric item, its meaning or a severity rule changes: every chapter is reviewed again. */
 export const EDITORIAL_RUBRIC_VERSION = 2;
@@ -335,7 +336,7 @@ export function earlierRounds(view: ChapterView, rounds: readonly ChapterRepair[
  * title, what was heard before it, its boundary lines, the titles shown, its lines, the claims they cite and its earlier
  * repair rounds, every text inside an untrusted block.
  */
-export function criticInput(doc: Production, view: ChapterView, rounds: readonly ChapterRepair[] = []): string {
+export function criticInput(doc: Production, view: ChapterView, rounds: readonly ChapterRepair[], wpm: number): string {
   const claims = new Map((doc.research?.claims ?? []).map((c) => [c.id, c]));
   const basis = new Map(narratableClaims(doc).map((c) => [c.id, c.basis]));
   const cited = [...new Set(view.lines.flatMap((l) => l.claimIds))];
@@ -365,7 +366,7 @@ export function criticInput(doc: Production, view: ChapterView, rounds: readonly
     ...neighbour("The line before the chapter (context only):", view.before),
     "",
     `Lines of the chapter (${view.lines.length}), in order, each under its label:`,
-    ...view.lines.flatMap((l, i) => ["", `Label: ${lineLabel(i)}`, `About ${Math.round(estimateMs(l.text) / 1000)} seconds`, `Cites: ${l.claimIds.length > 0 ? l.claimIds.map((id) => ref.get(id)!).join(", ") : "nothing"}`, untrustedBlock(l.text)]),
+    ...view.lines.flatMap((l, i) => ["", `Label: ${lineLabel(i)}`, `About ${Math.round(speechMs(l.text, wpm) / 1000)} seconds`, `Cites: ${l.claimIds.length > 0 ? l.claimIds.map((id) => ref.get(id)!).join(", ") : "nothing"}`, untrustedBlock(l.text)]),
     ...neighbour("The line after the chapter (context only):", view.after),
     "",
     `Claims the lines cite (${cited.length}), each under its label:`,

@@ -404,3 +404,38 @@ export class Ledger {
     return last ? readJson<ReconcileReport>(path.join(this.dir, "reports", last)) : null;
   }
 }
+
+const isPlainObject = (value: unknown): boolean => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** A step record that is a narrate step with the inputs and outputs a take's rate is read from. */
+const isNarrateStep = (step: StepRecord | null): step is StepRecord => step !== null && step.kind === "narrate" && isPlainObject(step.inputs) && isPlainObject(step.outputs);
+
+/** A narration take kept on this installation, with the succeeded step that registered it. */
+export interface InstallationTake {
+  take: KeptTake;
+  step: StepRecord;
+}
+
+/**
+ * Every narration take kept on this installation whose step succeeded, read
+ * only, for a voice's measured rate (#396): each production's
+ * `autopilot/takes/<fingerprint>.json` with its `steps/<fingerprint>.json`.
+ * Both are replaced whole by rename, so no half-written file is read; one
+ * that cannot be read, or is not a take and its narrate step (a step whose
+ * `inputs` or `outputs` is not an object is not one), is passed over.
+ */
+export async function installationTakes(storeRoot: string): Promise<InstallationTake[]> {
+  const out: InstallationTake[] = [];
+  for (const id of await readdir(storeRoot).catch(() => [] as string[])) {
+    if (!ID_PATTERN.test(id)) continue;
+    const dir = path.join(/*turbopackIgnore: true*/ storeRoot, id, "autopilot");
+    for (const name of await readdir(path.join(dir, "takes")).catch(() => [] as string[])) {
+      const fingerprint = name.slice(0, -".json".length);
+      if (!name.endsWith(".json") || !FINGERPRINT.test(fingerprint)) continue;
+      const take = await readJson<unknown>(path.join(dir, "takes", name)).catch(() => null);
+      const step = await readJson<StepRecord>(path.join(dir, "steps", name)).catch(() => null);
+      if (isKeptTake(take) && isNarrateStep(step) && step.status === "succeeded" && step.fingerprint === fingerprint) out.push({ take, step });
+    }
+  }
+  return out;
+}

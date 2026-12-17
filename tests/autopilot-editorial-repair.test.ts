@@ -27,7 +27,7 @@ import { Ledger } from "@/lib/video/autopilot/ledger";
 import { digest } from "@/lib/video/autopilot/fingerprint";
 import { chapterViews, criticInput, EDITORIAL_PROMPT_VERSION, repairChanges, stayingLines, type ChapterRepair } from "@/lib/video/autopilot/editorial";
 import { canCommit, parseRepair, REPAIR_SCHEMA, repairOps, sectionsOf, tooLong } from "@/lib/video/autopilot/editorial-repair";
-import { sectionMs } from "@/lib/video/autopilot/script";
+import { DEFAULT_WPM, sectionMs } from "@/lib/video/autopilot/scene-length";
 import type { SourceOutcome } from "@/lib/source-retrieval";
 import type { ReconcileReport, RunRecord, StepRecord } from "@/lib/video/autopilot/types";
 import type { Claim, Production } from "@/types/production";
@@ -188,7 +188,7 @@ describe("a repair that changes which lines a chapter has", () => {
       expect(scene.scriptLineIds).toEqual(section.lines.map((l) => l.id));
       expect(scene.provenance?.by).toBe("system");
       expect(scene.status).toBe("realized");
-      expect(scene.durationTargetMs.max).toBe(sectionMs(section.lines));
+      expect(scene.durationTargetMs.max).toBe(sectionMs(section.lines, DEFAULT_WPM));
     }
     // One round, one change, a second review of what it made, and the run goes on to review.
     expect(outcomes(report, "repair-chapter")).toEqual([["ch-2", "ran"]]);
@@ -416,7 +416,7 @@ describe("what the listener has already heard", () => {
     const d = await doc();
     const view = viewOf(d, 1, ["line-2"]);
     expect(view.earlier.lines.map((l) => l.id)).toEqual(["line-1", "line-3"]);
-    const input = criticInput(d, view);
+    const input = criticInput(d, view, [], DEFAULT_WPM);
     expect(outsideBlocks(input)).toContain("context only (2; the person's own lines among them, left out: 1):");
     expect(input).not.toContain(lines(d)[1].text);
   });
@@ -459,17 +459,46 @@ describe("a section a repair may only reword", () => {
     const before = sectionsOf(viewOf(d, 1));
     const long = { lineId: "line-r-1", text: "One more thing to say about the light in the morning and the hours that follow it, slowly, all day long.".repeat(2), claimIds: [] };
     const after = before.map((s, i) => (i === 1 ? { ...s, lines: [...s.lines, long] } : s));
-    expect(tooLong(d, { before, sections: after })).toBeNull();
+    expect(tooLong(d, { before, sections: after }, DEFAULT_WPM)).toBeNull();
     const tight = structuredClone(d);
     tight.format.maxDurationMs = tight.storyboard!.scenes.reduce((sum, s) => sum + s.durationTargetMs.max, 0) + 1_000;
-    expect(tooLong(tight, { before, sections: after })).toMatch(/longer than the \d+ seconds this format allows/);
+    expect(tooLong(tight, { before, sections: after }, DEFAULT_WPM)).toMatch(/longer than the \d+ seconds this format allows/);
     // A repair stored while the video still had room is held to the length it has now.
     const stored = { findings: [], before, sections: after };
-    expect(canCommit(d, stored, viewOf(d, 1), all(d))).toBe(true);
-    expect(canCommit(tight, stored, viewOf(tight, 1), all(tight))).toBe(false);
+    expect(canCommit(d, stored, viewOf(d, 1), all(d), DEFAULT_WPM)).toBe(true);
+    expect(canCommit(tight, stored, viewOf(tight, 1), all(tight), DEFAULT_WPM)).toBe(false);
     tight.format.maxDurationMs = 5_000;
-    expect(tooLong(tight, { before, sections: before })).toBeNull();
-    expect(repairOps(d, { findings: [], before, sections: before }).ops).toEqual([]);
+    expect(tooLong(tight, { before, sections: before }, DEFAULT_WPM)).toBeNull();
+    expect(repairOps(d, { findings: [], before, sections: before }, DEFAULT_WPM).ops).toEqual([]);
+  });
+
+  it("is held to the lengths the scenes were planned at, whatever the rate the repair is sized at (#396)", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await pass();
+    const d = await doc();
+    // A video planned at 150 words a minute, with one second of room under what the format allows.
+    const tight = structuredClone(d);
+    tight.format.maxDurationMs = tight.storyboard!.scenes.reduce((sum, s) => sum + s.durationTargetMs.max, 0) + 1_000;
+    const before = sectionsOf(viewOf(d, 1));
+    const scene = tight.storyboard!.scenes.find((x) => x.scriptLineIds.includes(before[1].lines[0].lineId))!;
+    expect(scene.durationTargetMs.max).toBe(sectionMs(before[1].lines, DEFAULT_WPM));
+    // The voice has since been measured at 120 words a minute: the same words take a quarter longer.
+    expect(sectionMs(before[1].lines, 120)).toBeGreaterThan(scene.durationTargetMs.max + 1_000);
+
+    // A repair that moves lines and adds no words changes no scene's length, so the video is no longer than it was.
+    const reordered = before.map((s, i) => (i === 1 ? { ...s, lines: [...s.lines].reverse() } : s));
+    expect(tooLong(tight, { before, sections: reordered }, 120)).toBeNull();
+    expect(tooLong(tight, { before, sections: reordered }, DEFAULT_WPM)).toBeNull();
+    expect(canCommit(tight, { findings: [], before, sections: reordered }, viewOf(tight, 1), all(tight), 120)).toBe(true);
+    // What is committed is the length that was checked.
+    const edit = repairOps(tight, { findings: [], before, sections: reordered }, 120).ops.find((op) => op.op === "editScene");
+    expect(edit).toMatchObject({ sceneId: scene.id, patch: { durationTargetMs: { min: scene.durationTargetMs.max, max: scene.durationTargetMs.max } } });
+
+    // One that adds enough words to pass the format's limit is still refused, at either rate.
+    const long = { lineId: "line-r-1", text: "One more thing to say about the light in the morning and the hours that follow it, slowly, all day long.".repeat(2), claimIds: [] };
+    const longer = before.map((s, i) => (i === 1 ? { ...s, lines: [...s.lines, long] } : s));
+    for (const wpm of [DEFAULT_WPM, 120]) expect(tooLong(tight, { before, sections: longer }, wpm), `${wpm} words a minute`).toMatch(/longer than the \d+ seconds this format allows/);
+    expect(canCommit(tight, { findings: [], before, sections: longer }, viewOf(tight, 1), all(tight), 120)).toBe(false);
   });
 });
 

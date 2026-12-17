@@ -26,7 +26,7 @@ Research (#343) runs first in a `narrated` run, and within a narration budget th
 |---|---|---|---|
 | `research` (narrated runs only) | web search, page reading and model (`researcher`) | the instruction, the links in it and the brief's questions | sources and claims with quoted evidence in the research dossier, in one change set, and each cited page's text as a side file; see [Research](#research) |
 | `verify-claim` (per claim, narrated runs only) | model (`verifier`), or deterministic | the claim's content basis (its text, sources, evidence and their stored text), the prompt and rubric versions | the claim's verdict, reason and quote check, through the service-only verdict operation; see [Claim verification](#claim-verification) |
-| `script` (narrated runs only) | model (`director.script`) | the brief, its target length, the format, the brand name and the claims that may be narrated | the chaptered script with its hooks, and one title-card scene per section titled by its chapter, in one change set; see [Script](#script) |
+| `script` (narrated runs only) | model (`director.script`) | the brief, its target length, the format, the brand name, the claims that may be narrated and the voice's measured rate ([Length](#length)) | the chaptered script with its hooks, and one title-card scene per section titled by its chapter, in one change set; see [Script](#script) |
 | `revise-line` (per line, narrated runs only) | model (`director.script`) | the line, its neighbours, what the claims it cites say now and the claims it may cite | that one line rewritten, in a change set scoped to the line and its scene; only after a claim it cites changed, and never for a line a person edited or in a scene they locked |
 | `review-chapter` (per chapter, narrated runs only) | model (`critic.editorial`) | the lines automatic production wrote in the chapter, the titles it set on its scenes, the chapter's own title and the claims those lines cite, whether any claim assessed as supported may be cited at all, the rubric and prompt versions; the brief, the neighbouring lines, the earlier chapters' lines and the chapter's earlier repair rounds are read as context only | findings against the editorial rubric, kept in the step ledger; see [Editorial review](#editorial-review) |
 | `repair-chapter` (per chapter and round, narrated runs only) | model (`director.script`) | the chapter's lines in their sections with what may change marked, its material findings, the claims it may cite, what its earlier rounds found and changed and the rubric and prompt versions; the earlier chapters' lines are read as context only | the chapter as it should read: lines reworded, added, split, moved and removed, in one change set scoped to those lines and the scenes that show them, and remembered as written like the script's lines; at most two rounds per chapter |
@@ -182,7 +182,7 @@ So a "supported" verdict means that the cited passage, read in its place, suppor
 ## Script
 
 The story director writes the narration once per production, as research is made once (#345).
-It sees the brief (the instruction, audience, message, call to action, tone, must-include and must-avoid), the target length as words at 150 a minute, the format, the brand name, and the claims that may be narrated, each under a label (C1, C2, ...):
+It sees the brief (the instruction, audience, message, call to action, tone, must-include and must-avoid), the target length and its time budget in words (see [Length](#length)), the format, the brand name, and the claims that may be narrated, each under a label (C1, C2, ...):
 
 - a claim whose verdict is current and `supported`;
 - a person's own assertion, marked as theirs.
@@ -193,9 +193,8 @@ The researcher wrote each claim from web pages a hostile author can write, and t
 The label is printed exactly as the director must cite it, and the label and note are the server's, outside the block.
 The director returns one to three hooks and two to eight chapters of sections and lines, each line citing by label the claims it states a fact from.
 A chapter's title is a label (the topic, a question or a promise) that states no fact: a title cites no claim, and the scenes show it on screen.
-The server refuses the whole answer, as a failed step that Resume retries, when a line cites a label it was not given, when text is empty, too long or carries control characters, when the script's words at 150 a minute fall more than 20% outside the target, or when the scenes it becomes would run longer than the format exports.
-That last check counts as the scenes are made: each section's estimated length, but at least three seconds, in whole frames, against the format's `maxDurationMs`.
-The 20% tolerance alone let a 90 second Reel reach 105 seconds, which the export refuses; a script that is within the tolerance and over the limit is refused with how long it would run.
+The server refuses the whole answer, as a failed step that Resume retries, when a line cites a label it was not given, when text is empty, too long or carries control characters, when its expected narrated length is outside the target ([Length](#length)), or when the scenes it becomes would run longer than the format exports.
+That last check counts as the scenes are made: each section's estimated length, but at least three seconds, in whole frames, against the format's `maxDurationMs`, so a script of many short sections that would narrate within the target is still refused when its title cards would not fit.
 The script is committed with its hooks (the first selected), sections, lines (each with its claims and estimated length), chapters, and the storyboard bridge: one title-card scene per section, titled by its chapter and as long as its lines are estimated to take.
 That bridge keeps realization, layout, the checks and the render working until the scene author of #275 replaces it.
 
@@ -306,6 +305,59 @@ What was last seen of such a line (its text, which claims it links to, and what 
 That is how a change under it is reported once, and settled by the person's next edit.
 A lost ledger leaves every line looked at once, as it is, before a change to its claims is reported.
 
+### Length
+
+A scene's length has one authority (#396): a narrated scene lasts as long as its take and 400 ms (`sceneMs`), and any other scene as long as it is laid out (`narratedFrames`).
+Before a take exists, one estimator gives a narrator scene's expected length (`src/lib/video/autopilot/scene-length.ts`): its words at the voice's rate, counted as narration counts them, plus the same 400 ms.
+The same module gives a scene's planned length (`durationTargetMs`), the length of its title card while it has no take and of the silent version: its words at the same rate, at least three seconds, without the 400 ms.
+Both are built on one estimate of a line's words at the rate.
+A measured length always replaces the estimate; dialogue and beat scenes join this estimator in the source-driven work of #398, so there is no second timing system.
+
+The voice's rate is measured, never assumed (`voice-rate.ts`): the median words a minute of the takes this installation already bought with the same engine, voice and model, each timed by its registered audio.
+The takes are read from every production's `autopilot/takes/` with their narrate step records, and matched by what the step asked for (the engine the pass chose, the voice and the model), never by what an engine says of itself.
+With fewer than 3 takes of at least 8 words it is 150 words a minute.
+The voice is the production's own, else its brand's, with the engine and model it would be narrated with; with no voice or no engine it is 150.
+The rate is derived whenever it is needed, never stored in the production, and nothing is bought to measure it.
+The 12 takes of the first real run (#274) said 137 words a minute pooled and 143 as the median of their own rates, against the 150 the script had been sized at.
+The median reads faster than the pooled pace because short takes run fast, so a script accepted at the very top of the target can still run past it, and the director is told the words that hold for a voice somewhat slower or faster than the rate, not only the words the check accepts (below).
+
+A new script is written to a time budget: the brief's target at the voice's rate, less the 400 ms each scene keeps after its take.
+The budget assumes one section, and so one scene, about every 15 seconds of the target's middle, from 2 sections up to the 32 a script may have.
+The director is told the rate (`wordsPerMinute`), the number of sections the word limits assume (`sectionsAssumed`), what a section more or fewer moves them by (`wordsPerPause`), and two word ranges.
+The range to aim for (`targetWords`) is the middle half of the target, narrowed to the words that keep the expected narrated length inside the target whatever the voice's true pace, within a stated uncertainty of the rate.
+The uncertainty is 10% while the rate is the 150 default (the first real run spoke 9% slower) and 5% once it is measured (in that run the median of the takes' own rates read about 4.6% faster than their pooled pace).
+So the lowest words to aim for are those that reach the start of the target at a voice faster than the rate by the uncertainty, and the highest are those that stay inside its end at a voice slower by it.
+For a target of 153 to 207 seconds, which assumes 12 sections, the words to aim for are 408 to 454 at the default 150 (the middle half alone would be 404 to 472, and 472 words at 137 words a minute run about 211 seconds), and 369 to 431 at a measured 137.
+When the target is too narrow for that, as for a 15 second Reel or a 90 second one, the director is told one count, given as both ends, and it errs short.
+It is the middle of the target, but never more words than stay inside the target's end at the slowest pace within the uncertainty, and never fewer than the limits below accept.
+Running past a target whose end is the format's maximum is what this guards against, because a video longer than its format exports is left silent after its takes were paid for (`narration_too_long`).
+A 90 second Reel has a target of 77 to 90 seconds and assumes 6 sections, which keep 2.4 seconds of pauses.
+The middle of that target is 203 words, which at the 137 words a minute of the first real run is 88.9 seconds of speech, 91.3 with the pauses, 1.3 seconds past the 90 the format exports.
+The director is told 197 words instead, 89.96 seconds with the pauses at the slowest pace of 135, inside the 187 to 219 words that are accepted.
+A 15 second Reel (15 to 17 seconds, 2 sections) is told 36 words at the default 150 rather than the 38 of the middle, which would run 17.7 seconds at 135, and 36 is also the fewest words it accepts.
+The limits (`acceptedWords`) are the words at which the expected narrated length at the rate reaches the start and the end of the target, and the director is told that a script outside them is refused.
+They matter most for a short target, where the accepted window is a few words and each miss is a paid attempt that fails the step, and the words to aim for always lie inside them.
+Every section keeps a 400 ms pause, so both ranges and both limits hold for the sections the director is told they assume, and not for any number of sections.
+For each section a script has beyond them, `wordsPerPause` words come off the minimum and the maximum of both, and for each one fewer the same number is added.
+`wordsPerPause` is the 400 ms at the rate, in words to a hundredth: 1 at 150 words a minute, 0.91 at 137.
+The told limits, at the default 150 and at a measured 137:
+
+| Target | Sections | Aim for at 150 | Accepted at 150 | Aim for at 137 | Accepted at 137 |
+| --- | --- | --- | --- | --- | --- |
+| 15 second Reel (15 to 17 s) | 2 | 36 | 36 to 40 | 35 | 33 to 36 |
+| 90 second Reel (77 to 90 s) | 6 | 197 | 187 to 219 | 179 to 190 | 171 to 200 |
+| 153 to 207 seconds | 12 | 408 to 454 | 371 to 505 | 369 to 431 | 339 to 461 |
+
+So a 15 second Reel with 4 sections is accepted from 34 to 38 words at 150, and the 153 to 207 second target with 16 sections from 367 to 501.
+At 150 words a minute the arithmetic is exact, a word is 400 ms, and a count one word outside a limit is refused and one on it is accepted.
+At any other rate each line's length is rounded to a tenth of a second, and a limit is a whole number of words rounded from a fraction, so a count within a few words of a limit can go either way; the director's instructions say so, and the tests hold a count one word inside to be accepted and three words outside to be refused.
+The margin for the voice's pace is built for the sections the budget assumes; with others the words to aim for move by the same words as the limits, which keeps that margin to within a tenth of a word for each section of difference.
+A script whose expected narrated length (each section's words at the rate, plus its 400 ms) is outside the target is refused; that check is the target at the rate itself, not widened or narrowed by the uncertainty.
+New lines' estimated lengths (`estimatedMs`) and new scenes' planned lengths (`durationTargetMs`), whether the script, a revised line or a chapter repair writes them, and the critic's view of a line's length, are estimates at the same rate.
+The rate only sizes what is newly written or shown: no narration, line-revision or editorial fingerprint includes it, and a step reads it only when it is about to write lines or buy a call, so a pass over an unchanged production never reads it, and a change of the rate alone buys, revises, reviews and commits nothing.
+The script's fingerprint includes it, so a script still to be written is sized at the rate of the moment.
+A script already bought for the same inputs at another rate is committed without a new call, its lines and scenes planned at the rate of the moment and its length not checked again, and the script's attempts are counted without the rate, so a moving rate never allows more than three.
+
 ## Editorial review
 
 Before narration spends anything on it, each chapter of a narrated script is reviewed by the critic in a fresh call (#346), the critic role's editorial task in the architecture's routing.
@@ -368,6 +420,7 @@ What changed is committed in one change set scoped to those lines and the scenes
   Lines are added, split, moved and removed only in a section that exactly one scene shows, where that scene shows exactly its lines, automatic production planned the scene last, the person has not decided it, no line of the section is left out of the review, and none carries a comment or a delivery direction, which automatic production never sets.
   Any other section is only reworded, its lines staying the ones they are, in their order.
   A scene given other lines gets their planned length too, returns to `proposed`, and is realized again in the same pass.
+  That length is the one the scene has, moved by the words the repair adds or takes out, both timed at the voice's rate of the moment, so a scene planned at another rate is neither stretched nor cut by a repair that changes no words, and the check against the format's length counts exactly the lengths that are committed (#396).
 - **A line keeps its id however it is reworded or moved.**
   A scene whose words a repair leaves as they were keeps its narration.
   A new line's id comes from the repair's fingerprint, so a repair committed after a crash is the same change set.
@@ -498,7 +551,7 @@ A scene is a script section, so its take is its section's narration; the engines
 - **Placing.**
   The service adds the narration track (`t-narration`, an audio track of role `voice`) when missing, and each take's media with role `narration`, labelled with the words it says, in one change set.
   Realization places the whole take at the scene's start, makes the scene's clips as long as the take and 400 ms of silence, and times its captions from the take's words as the compiler does (`wordCues`); a scene whose words cannot all be captioned is reported (`captions_unfit`) and not realized.
-  The planned length (`durationTargetMs`) stays the script's estimate at 150 words a minute, and later scenes ripple as for any change of length.
+  The planned length (`durationTargetMs`) stays the estimate made when the scene's lines were written, at the voice's rate then ([Length](#length)), and later scenes ripple as for any change of length.
 - **Never half spoken.**
   When a scene that needs a new take cannot get one (no engine, a take charged and not delivered, a video longer than the format), the whole video is silent this pass with the finding that says why, and the takes bought are kept; a scene whose text cannot be shown, and the chapters an editorial finding holds, wait while the takes already placed stay.
 - **Unchanged, nothing is spent.**
@@ -560,6 +613,7 @@ data/video/<productionId>/autopilot/
   reports/<n>.json          the newest 50 reconcile reports
 ```
 
+Kept takes are also read, never written, across productions for a voice's measured rate ([Length](#length)).
 Research source text lives beside it, in `data/video/<productionId>/sources/<sha256>.txt` ([Research](#research)), and each narration take's word timings in `data/video/<productionId>/transcripts/<mediaId>.json` ([Narration](#narration)); a take's audio is in the media registry.
 The store's collection sweeps only its own folders, so none of these folders is ever collected.
 Files are written atomically; a succeeded step record is replaced only by newer succeeded evidence for the same inputs.
@@ -599,7 +653,8 @@ If the run cannot be started after the production was created (its run record ca
 - Each commit section is one undo step, under the store's 100-step history limit.
 - Automatic labels beyond the newest ten that the run created are removed; a person's labels, and `auto-` labels a person made before #280, are never removed.
 - The outline and the script are never regenerated whole, so a changed instruction does not change an existing video; only lines whose claims changed are revised.
-- In the silent version, and in a scene with no take heard, a scene's length and its caption timing are estimates at 150 words a minute, not measured speech.
+- In the silent version, and in a scene with no take heard, a scene's length and its caption timing are estimates at the voice's rate when its lines were written ([Length](#length)), not measured speech.
+- The voice's rate is one median per engine, voice and model; it does not separate takes bought at another delivery rate, so a voice narrated often at a rate other than 1 is measured at the mix of its rates.
 - A take covers a whole scene, so a line's own rate, energy and pitch, and a scene's own pauses and emphasis, are not applied; ElevenLabs applies no pauses or emphasis at all and names them in the take's provenance.
 - A take's media stays in the production's media list after the scene is narrated again, unused, so an undo can bring it back.
 - Editorial review and repair spend model budget per chapter.
