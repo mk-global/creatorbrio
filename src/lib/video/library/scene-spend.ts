@@ -144,11 +144,11 @@ export class SceneSpendLedger {
    * one found before a run starts belongs to a run that stopped mid-call: its
    * call may have been charged, and may still be.
    */
-  async recoverUnsettled(at: string): Promise<SpendEntry[]> {
+  async recoverUnsettled(at: string, collectionId: string): Promise<SpendEntry[]> {
     const found: SpendEntry[] = [];
     await this.change((entries) => {
       const next = entries.map((e) => {
-        if (e.outcome !== "reserved") return e;
+        if (e.outcome !== "reserved" || e.collectionId !== collectionId) return e;
         const recovered: SpendEntry = { ...e, settledAt: at, outcome: "uncertain", counted: "cap" };
         found.push(recovered);
         return recovered;

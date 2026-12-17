@@ -374,6 +374,55 @@ describe("a call reserved before it is made", () => {
     expect(more.lastRun("film")!.media.map((m) => m.state)).toEqual(["over_cap", "summarised"]);
   });
 
+  it("leaves another collection's call left by a stopped server reserved and counted, for that collection's own run to show", async () => {
+    await analysedFilm(id(1), SHOTS_A);
+    await analysedFilm(id(2), SHOTS_A);
+    await collection([id(1)]);
+    await filmCollection(dataDir, [id(2)], "other");
+    // A server stopped during its call for the other collection's media.
+    await seedLedger([{ ...reserved(id(2)), collectionId: "other" }]);
+
+    const { caller, calls } = stub();
+    const scenes = runs(caller);
+    await scenes.start("film", 3);
+    await scenes.idle();
+    expect(calls).toHaveLength(1);
+    // The other collection's reservation is untouched: still reserved, still counted at its cap, still shown as unsettled.
+    expect((await ledger().entries()).map((e) => [e.collectionId, e.mediaId, e.outcome, e.costUsd])).toEqual([
+      ["other", id(2), "reserved", SCENES_CALL_CAP_USD],
+      ["film", id(1), "summarised", 0.12],
+    ]);
+    expect((await scenes.spend()).unsettled).toEqual(new Set([id(2)]));
+    expect(await scenes.spentUsd()).toBe(1.12);
+
+    // Its own collection's run finds it, shows it, and does not call it.
+    await scenes.start("other", 3);
+    await scenes.idle();
+    expect(calls).toHaveLength(1);
+    expect(scenes.lastRun("other")!.media).toEqual([
+      { mediaId: id(2), state: "failed", code: "call_uncertain", message: expect.stringMatching(/left unfinished when the server stopped/), costUsd: SCENES_CALL_CAP_USD },
+    ]);
+    expect((await ledger().entries()).map((e) => [e.mediaId, e.outcome])).toEqual([[id(2), "uncertain"], [id(1), "summarised"]]);
+  });
+
+  it("says a call was made and stays counted at its cap when its outcome cannot be recorded", async () => {
+    await analysedFilm(id(1), SHOTS_A);
+    await collection([id(1)]);
+    const settle = vi.spyOn(SceneSpendLedger.prototype, "settle").mockRejectedValue(new SpendLedgerUnwritable());
+    try {
+      const scenes = runs(async () => ({ status: "failed", costUsd: 0.3, message: "the model call did not return a usable answer" }));
+      await scenes.start("film", 5);
+      await scenes.idle();
+      expect(scenes.lastRun("film")!.media).toEqual([
+        { mediaId: id(1), state: "failed", code: "ledger_unwritable", message: expect.stringMatching(/the call was made, but the spending ledger could not record its outcome, so it stays counted at its cap/), costUsd: SCENES_CALL_CAP_USD },
+      ]);
+    } finally {
+      settle.mockRestore();
+    }
+    // The reservation is all the ledger holds for it, at its cap.
+    expect((await ledger().entries()).map((e) => [e.mediaId, e.outcome, e.costUsd])).toEqual([[id(1), "reserved", SCENES_CALL_CAP_USD]]);
+  });
+
   it("is not made when its reservation cannot be written, and the run ends", async () => {
     // A collection lists media added in one millisecond by id, so the ids are taken in that order.
     const [a, b, c] = [id(1), id(2), id(3)].sort();

@@ -157,7 +157,7 @@ They cost money, so they are not an analysis job: nothing queues them on import 
 
 - **One call per media.** The model reads the media's shots, numbered with their times, and its transcript's sentences with their times (`scenes.ts`): never a picture.
   It answers with each scene's first shot only, so the scenes tile the shots by construction, and the server makes every id and time from the shots.
-  A summary says what the dialogue shows, and a scene without dialogue says "No dialogue in this scene." instead of guessing.
+  The prompt asks for a summary of what the dialogue shows, and for "No dialogue in this scene." in a scene without dialogue instead of a guess; the server checks the answer's shape, not what a summary says.
   A character is kept only when the media's own dialogue names it.
   That is decided once, when an answer is written (`scenesFromAnswer` in `scenes.ts`), and never again when stored scenes are read.
   The name and the dialogue are folded for case and accents as `searchCharacter` folds a name (`names.ts`, the only part the two share) and cut at everything that is not a letter or a number.
@@ -168,7 +168,8 @@ They cost money, so they are not an analysis job: nothing queues them on import 
   A name given again in other case or accents is kept once, as first spelled.
   An answer that does not start at shot 1, goes backwards, names a shot past the last, or holds a blank or hidden-character summary is refused, and the media is left without scenes.
   A summary is model text drawn from untrusted dialogue, so any later prompt that reads one treats it as data and never as instructions, as research does with its sources (`src/lib/video/autopilot/source-research.ts`).
-- **What it is written with.** The Claude CLI as structured output (`src/lib/structured-claude.ts`), with the model `claude-sonnet-5-5` at low effort pinned and the variables that would replace them removed from its environment, at most US$1 a call and a 5-minute deadline.
+- **What it is written with.** The Claude CLI as structured output (`src/lib/structured-claude.ts`), with the model `claude-sonnet-5-5` at low effort pinned and the variables that would replace them removed from its environment, a budget of US$1 a call and a 5-minute deadline.
+  The CLI checks that budget only between the model's turns, so one call can cost more than US$1; its reported cost is recorded as reported, so a run's total can pass the person's cap by that overshoot, while a call whose cost is not known is counted at US$1.
   A media whose transcript has no words gets one scene over every shot without a call, and one whose shots and dialogue exceed 200,000 characters is refused as `too_long` (reading it in parts is not built).
 - **Versions.** `creatorbrio.scenes@<prompt version>.<hash>` names the prompt, the model and effort, and the transcript's and shots' analysers, and `scenes.json` records the prompt version, model, effort and inputs with the call's cost.
   The library reads the summaries whose recorded inputs are the transcript and shots it reads and whose folder is the version those inputs, the file's own prompt version, model name and effort name (`scenesIdentity`), so a file cannot claim another version than its folder's.
@@ -180,22 +181,24 @@ They cost money, so they are not an analysis job: nothing queues them on import 
   A call is reserved before it is made: an entry `reserved`, counted at the call's cap of US$1, is written durably first, and when it cannot be written no call is made.
   After the call, and once its scenes are published, the entry is settled in place at the cost the CLI reported, or kept at the cap when no cost was reported (a timeout, a stop or an answer without a cost may have spent all of it).
   A paid answer that cannot be published or is refused settles as `failed` at its cost.
-  The person's cap is on the ledger's total, what scene summaries may ever spend in this installation, so it holds across runs and restarts.
+  The person's cap is on the ledger's total, what scene summaries may ever spend in this installation, so it holds across runs and restarts; the cap itself is not stored, only the spending is.
   Every reservation counts at its cap until it is settled, and a call starts only when the total plus US$1 stays within the cap.
   Otherwise that media is `over_cap`, and so is each later media that would need a call; a media that already has its scenes, has no words or is not analysed yet needs none, and is not.
   A ledger that cannot be read is never taken as empty: no run starts until it is repaired.
   A ledger that cannot be read or written during a run ends it at once: no further call is made, and the media not yet reached are `failed` with `ledger_unwritable`.
   A call whose settlement could not be written stays counted at its cap, which is the safe side: counting a call twice is allowed, never counting it is not.
-- **A run.** One at a time per installation, over the collection's media in order: `waiting` (not analysed yet), `summarised` (now, or already for these inputs, which makes no call), `over_cap`, or `failed` with `call_failed`, `call_uncertain`, `answer_refused`, `too_long`, `publish_failed`, `ledger_unwritable`, `stopped` or `internal_error`.
+- **A run.** One at a time per installation, over the collection's media in order: `waiting` (no transcript and shots yet: not analysed yet, or a video without usable text subtitles, which waits until speech recognition exists (#418), or audio or a picture, which never gets them), `summarised` (now, or already for these inputs, which makes no call), `over_cap`, or `failed` with `call_failed`, `call_uncertain`, `answer_refused`, `too_long`, `publish_failed`, `ledger_unwritable`, `stopped` or `internal_error`.
   The slot for the run is claimed before anything else is read, so two starts at once never both run: the second is refused as `run_in_progress`.
   `data/video-media/scene-summaries/run.lock` keeps the rule across processes: it names its owner's process, host and start time, is created exclusively and removed when the run ends, and a start is refused as `run_in_progress` while another live process holds it.
   A lock whose owner process has gone is taken over.
   A lock owned on another host, or one that cannot be read, is never broken by a run: once no server is running, an operator deletes the file.
   Only the process holding the lock writes the ledger.
   Nothing is retried by itself, so spending again is always a person's decision.
+  Only a summarised media is never called again for the same transcript and shots: a media that failed, was uncertain, was refused or could not be published is called again by the next run a person starts, under the cap.
 - **After a restart.** A server that stops while a call is under way leaves its reservation, counted at the cap, and the call may have been charged and may still be going.
-  The next run to start marks each such reservation `uncertain`, still counted at its cap, and does not call that media: it is `failed` with `call_uncertain`, saying the call was left unfinished and its cost is not known.
-  Until a run finds it, `GET` shows that media with `callUnsettled: true`, and the total already counts the cap.
+  The next run over that media's collection marks each such reservation `uncertain`, still counted at its cap, and does not call that media: it is `failed` with `call_uncertain`, saying the call was left unfinished and its cost is not known.
+  A run over another collection leaves it reserved and counted.
+  Until a run over its collection finds it, `GET` shows that media with `callUnsettled: true`, and the total already counts the cap.
   The person decides what to do with it: once they have checked their Claude usage they may start another run, which treats the media like any other without scenes and makes a new call, reserved and counted at its own cap.
   Nothing makes that call by itself.
   Media summarised before the stop are not summarised twice, and the earlier call's cap is never taken out of the total.
@@ -203,7 +206,7 @@ They cost money, so they are not an analysis job: nothing queues them on import 
 | Route | Answers |
 |---|---|
 | `GET /api/video/library/collections/:id/scenes` | `{ collectionId, media, run, spentUsd }`: for each media whether it is analysed, how many scenes it has and from which version, and `callUnsettled` (a call is reserved for it and not settled, under way now or left by a stopped server); the last run started in this process (or null); and the ledger's total (null when it cannot be read). |
-| `POST /api/video/library/collections/:id/scenes` | `{ capUsd }`, 0.01 to 20, starts a run (202, `{ run, spentUsd }`). `invalid_cap` and `invalid_id` are 400, `collection_not_found` 404, and `run_in_progress` (a run is going here or in another process) and `ledger_unreadable` (the ledger or the run lock cannot be used) 409; a missing or unknown field is 400. |
+| `POST /api/video/library/collections/:id/scenes` | `{ capUsd }`, 0.01 to 20, starts a run (202, `{ run, spentUsd }`). `invalid_cap` and `invalid_id` are 400, `collection_not_found` 404, and `run_in_progress` (a run is going here or in another process, or the run lock is owned on another host or cannot be read) and `ledger_unreadable` (the ledger cannot be read, or taking the run lock failed) 409; a missing or unknown field is 400. |
 
 Both are a person's, over the Production API's authority; agents are refused.
 No response, ledger entry or log holds dialogue, a summary or a path.

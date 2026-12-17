@@ -191,7 +191,8 @@ export class SceneRuns {
       if (taken === "held") throw new SceneRunRefused("run_in_progress", "a scene summary run is already going in another CreatorBrio process on this data folder, or its lock cannot be read");
       locked = true;
       // Only the run holding the lock reserves, so a reservation found now belongs to a run that stopped mid-call.
-      const left = await this.ledger.recoverUnsettled(this.now()).catch((error: unknown) => {
+      // Only this collection's are recovered, so another collection's stay reserved, counted at their cap, until its own run shows them.
+      const left = await this.ledger.recoverUnsettled(this.now(), collectionId).catch((error: unknown) => {
         if (isLedgerError(error)) throw new SceneRunRefused("ledger_unreadable", error.message);
         throw error;
       });
@@ -267,10 +268,16 @@ export class SceneRuns {
           // Nothing more is called once a spend cannot be recorded; a call already paid for stays counted at its cap.
           ledgerFailed = true;
           const published = progress.state === "summarised";
+          const called = published || progress.state === "running";
           Object.assign(progress, {
             state: "failed",
             code: "ledger_unwritable",
-            message: published ? "its scenes were published, but the spending ledger could not be used, so the call stays counted at its cap and the run stopped" : "the spending ledger could not be used, so no call is made and the run stopped",
+            message: published
+              ? "its scenes were published, but the spending ledger could not be used, so the call stays counted at its cap and the run stopped"
+              : called
+                ? "the call was made, but the spending ledger could not record its outcome, so it stays counted at its cap and the run stopped"
+                : "the spending ledger could not be used, so no call is made and the run stopped",
+            ...(called && !published ? { costUsd: SCENES_CALL_CAP_USD } : {}),
           });
           this.log("scenes_ledger_error", { collectionId: run.collectionId, mediaId: progress.mediaId, error: error.name });
           continue;
