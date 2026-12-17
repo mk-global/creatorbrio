@@ -134,6 +134,8 @@ A version is published whole into `objects/<mediaId>/analysis/<analyser>@<versio
 | `creatorbrio.shots@1` | `shots.json` | FFmpeg's scene-change detection on frames scaled to 256 pixels wide, at a score above 0.3; the shots tile the video. |
 
 `readLibrarySnapshot(registry, collections)` (`src/lib/video/library/snapshot.ts`) reads, for each media of the collections it is given, each analyser's newest published version, and a media is in the snapshot once it has both a transcript and shots.
+It reads the media's scene summaries (`creatorbrio.scenes@<prompt version>.<hash>/scenes.json`, `src/lib/video/library/scenes.ts`, #440) made from exactly that transcript and those shots, of the newest prompt version, and none when a stored file was made from other inputs, is damaged, holds a scene the library's own validation would refuse or does not fit the shots, so one bad file leaves a media without scenes instead of refusing the library.
+A stored scene is read with the contract's fields only, and a character name is kept in a scene only when the media's dialogue holds it as whole words, compared as `searchCharacter` compares.
 `readStoredLibrarySnapshot(registry)` gives it the collections people created, so media in no collection are left out.
 The job files record counts only, never subtitle text, and no subtitle text is logged.
 
