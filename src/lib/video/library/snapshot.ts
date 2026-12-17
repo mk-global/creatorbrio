@@ -12,7 +12,7 @@ import type { LibrarySnapshot, MediaAnalysis, SourceCollection, AnalyserIdentity
 import { CollectionStore } from "../media/collections";
 import type { MediaRegistry } from "../media/registry";
 import { analysed, SHOTS, SHOTS_FILE, SUBTITLES, TRANSCRIPT_FILE, type ShotsOutput, type SubtitlesOutput } from "./analysers";
-import { SCENES_FILE, SCENES_ID, sceneOf, scenesFit, type ScenesOutput } from "./scenes";
+import { SCENES_EFFORT, SCENES_FILE, SCENES_ID, SCENES_MODEL, sceneOf, scenesFit, scenesIdentity, type ScenesOutput } from "./scenes";
 
 /** The largest analysis file read; a feature film's transcript is a few megabytes. */
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
@@ -61,9 +61,12 @@ const sameIdentity = (a: unknown, b: AnalyserIdentity) => !!a && typeof a === "o
 /**
  * The media's scene summaries made from exactly this transcript and these
  * shots (#419), or null when none were: every published version is read, and
- * one whose recorded inputs differ, or whose scenes do not fit the shots, is
- * passed over, so a stale or damaged file never refuses the library. Of
- * several that fit, the newest prompt version is read, each scene with the
+ * one whose recorded inputs differ, whose scenes do not fit the shots, or
+ * whose folder is not the version its own prompt version, model, effort and
+ * inputs name (`scenesIdentity`, so a file cannot claim a version other than its
+ * folder's) is passed over, so a stale, damaged or mislabelled file never
+ * refuses the library. Of several that fit, the newest prompt version is read
+ * and, at that version, the one the current model wrote, each scene with the
  * contract's fields only.
  */
 export async function readScenes(
@@ -73,7 +76,7 @@ export async function readScenes(
   shots: ShotsOutput["shots"]
 ): Promise<{ scenes: MediaAnalysis["scenes"]; by: AnalyserIdentity } | null> {
   const names = await readdir(path.join(/*turbopackIgnore: true*/ registry.objectDir(mediaId), "analysis")).catch(() => [] as string[]);
-  let best: { scenes: MediaAnalysis["scenes"]; by: AnalyserIdentity; prompt: string } | null = null;
+  let best: { scenes: MediaAnalysis["scenes"]; by: AnalyserIdentity; prompt: string; current: boolean } | null = null;
   for (const name of names) {
     let key: string;
     try {
@@ -85,10 +88,14 @@ export async function readScenes(
     const by: AnalyserIdentity = { id: SCENES_ID, version: key.slice(SCENES_ID.length + 1) };
     const output = await readJson<ScenesOutput>(registry, mediaId, by, SCENES_FILE);
     if (!output || !sameIdentity(output.inputs?.transcript, inputs.transcript) || !sameIdentity(output.inputs?.shots, inputs.shots)) continue;
-    if (typeof output.promptVersion !== "string" || !scenesFit(output.scenes, shots)) continue;
-    if (!best || newer(output.promptVersion, best.prompt) || (output.promptVersion === best.prompt && by.version > best.by.version)) {
-      best = { scenes: output.scenes.map(sceneOf), by, prompt: output.promptVersion };
-    }
+    if (typeof output.promptVersion !== "string" || typeof output.model !== "string") continue;
+    // A file records the effort it was made at; one written before that was recorded was made at the run's effort.
+    const effort = typeof output.effort === "string" ? output.effort : SCENES_EFFORT;
+    if (scenesIdentity(output.inputs.transcript, output.inputs.shots, output.model, output.promptVersion, effort).version !== by.version || !scenesFit(output.scenes, shots)) continue;
+    // The newest prompt version, then the current model's, then the larger version, so the choice never depends on the order folders are listed in.
+    const current = output.model === SCENES_MODEL;
+    const better = !best || newer(output.promptVersion, best.prompt) || (output.promptVersion === best.prompt && (current !== best.current ? current : by.version > best.by.version));
+    if (better) best = { scenes: output.scenes.map(sceneOf), by, prompt: output.promptVersion, current };
   }
   return best && { scenes: best.scenes, by: best.by };
 }

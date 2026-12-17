@@ -371,7 +371,7 @@ export const APPROVAL_PATTERNS = ["checkout:data/video-auth/**", "checkout:data/
 export const APP_ROUTE_WORDS = [
   "api", "brand", "brands", "carousels", "caption", "duplicate", "export", "generation", "references", "slides", "undo", "chat", "check", "fonts", "css", "staged-actions", "status", "style-presets",
   "templates", "use", "upload", "video", "media", "files", "proxy", "productions", "changes", "labels", "restore", "preview", "recover", "redo", "renders", "cancel", "retry", "runs", "decision",
-  "session", "uploads", "default", "carousel", "studio", "projects", "settings", "create", "home", "library", "collections", "editor", "new",
+  "session", "uploads", "default", "carousel", "studio", "projects", "settings", "create", "home", "library", "collections", "scenes", "editor", "new",
   "research", "confirm", "autopilot", "stop", "resume", "budget", "retry-narration",
 ];
 
@@ -385,6 +385,8 @@ export const APPROVAL_ROUTES: { method: string; path: RegExp }[] = [
   { method: "PUT", path: /^\/api\/video\/productions\/[^/]+\/autopilot\/budget$/ },
   // "Try once more" sends a narration the provider already charged for once more, charged again (#366).
   { method: "POST", path: /^\/api\/video\/productions\/[^/]+\/autopilot\/retry-narration$/ },
+  // Starting scene summaries authorises spending the person's model budget, up to the cap they give (#419).
+  { method: "POST", path: /^\/api\/video\/library\/collections\/[^/]+\/scenes$/ },
 ];
 
 /**
