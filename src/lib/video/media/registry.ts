@@ -91,6 +91,11 @@ export interface MediaRights {
   status: "usable" | "unknown" | "restricted";
   /** `open-licence` and `third-party-exception` are a collection's basis (#432), always a person's decision about a local file. */
   basis: "person-supplied" | "brand-material" | "none" | CollectionRightsBasis;
+  /**
+   * Under `open-licence` the licence the use relies on, which is required. Under
+   * `third-party-exception` information about the material, never what
+   * authorizes the use: the exception is the basis (#438).
+   */
   licence: string | null;
   attribution: string | null;
   /** Who decided: the person importing it, a generator's declaration, or nobody yet. */

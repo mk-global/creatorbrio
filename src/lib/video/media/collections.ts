@@ -58,17 +58,20 @@ export const MAX_NOTE_CHARS = 2000;
 /**
  * The characters a collection's text may not hold, because they would hide or
  * reorder what a person reads or change where a line ends, in a credit that is
- * published: the control characters (a note may still hold a line feed),
- * U+061C, U+180E, U+200B, the bidirectional marks, embeddings, overrides and
- * isolates, the line and paragraph separators, U+2060 to U+2064 and U+2066 to
- * U+206F, the byte order mark, the interlinear annotation characters and lone
- * surrogates. Every other format character stays allowed: the zero-width
- * non-joiner and joiner and the soft hyphen, because Persian and the Indic
- * scripts spell words with them and emoji sequences are joined by them, and
- * also U+0600 to U+0605, U+1D173 to U+1D17A and the other format characters
- * not named here.
+ * published, apart from the tag block (`TAG`, below): the control characters
+ * (a note may still hold a line feed), U+061C, U+180E, U+200B, the
+ * bidirectional marks U+200E and U+200F, the bidirectional embeddings and
+ * overrides U+202A to U+202E, the line and paragraph separators U+2028 and
+ * U+2029, U+2060 to U+2064, the bidirectional isolates and deprecated format
+ * characters U+2066 to U+206F, the byte order mark, the interlinear annotation
+ * characters U+FFF9 to U+FFFB and unpaired surrogates. Every other character
+ * is allowed, and so is every format character this list does not name: the
+ * zero-width non-joiner and joiner and the soft hyphen, because Persian and
+ * the Indic scripts spell words with them and emoji sequences are joined by
+ * them, and also U+0600 to U+0605, U+1D173 to U+1D17A and U+FE0F, so that a
+ * credit is kept as its author wrote it.
  *
- * This is a copy of `PRONUNCIATION_REFUSED` in
+ * Outside the tag block this is a copy of `PRONUNCIATION_REFUSED` in
  * `src/lib/video/production/shape-narration.ts`, which is not exported and
  * lives in a module this one does not edit. `tests/collection-store.test.ts`
  * holds the two to the same answer for every code point outside the tag block,
@@ -80,19 +83,22 @@ const REFUSED = /[\p{Cc}\u061c\u180e\u200b\u200e\u200f\u2028\u2029\u202a-\u202e\
 const TAG = /[\u{e0000}-\u{e007f}]/u;
 
 /**
- * A subdivision flag, the one valid use of tag characters (#438): the black
- * flag U+1F3F4, then a subdivision id written in tag characters (a region of
- * two tag letters or three tag digits, then one to four tag letters or
- * digits, such as "gbeng" for England), then the cancel tag U+E007F.
+ * The one valid use of tag characters (#438): the three subdivision flags that
+ * UTS #51 recommends for general interchange (RGI) and that are drawn as flags,
+ * each the black flag U+1F3F4, the lowercase tag letters of a subdivision id,
+ * then the cancel tag U+E007F: England (g b e n g), Scotland (g b s c t) and
+ * Wales (g b w l s). A well-formed id that is not one of these, such as the
+ * made-up "zzzzzz", is not a flag and would be published unseen.
  */
-const SUBDIVISION_FLAG = /\u{1f3f4}(?:[\u{e0061}-\u{e007a}]{2}|[\u{e0030}-\u{e0039}]{3})[\u{e0030}-\u{e0039}\u{e0061}-\u{e007a}]{1,4}\u{e007f}/gu;
+const RGI_SUBDIVISION_FLAGS =
+  /\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}|\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}|\u{1f3f4}\u{e0067}\u{e0062}\u{e0077}\u{e006c}\u{e0073}\u{e007f}/gu;
 
-/** Whether `text` holds a tag character outside a subdivision flag, where it would be published unseen. */
+/** Whether `text` holds a tag character outside the three subdivision flags, where it would be published unseen. */
 export function hasStrayTag(text: string): boolean {
-  return TAG.test(text.replace(SUBDIVISION_FLAG, ""));
+  return TAG.test(text.replace(RGI_SUBDIVISION_FLAGS, ""));
 }
 
-/** Whether a collection's text holds a character it may not hold; a note's line feeds are removed before it is asked. */
+/** Whether a collection's text holds a character it may not hold. It is asked of one line: a line feed must never join what it separates, so a note is asked line by line. */
 export function refusesCollectionText(text: string): boolean {
   return REFUSED.test(text) || hasStrayTag(text);
 }
@@ -117,7 +123,7 @@ function parseRights(value: unknown): Pick<CollectionRights, "basis" | "licence"
     refuse("invalid_credits", `credits must be 1 to ${MAX_CREDITS} lines of 1 to ${MAX_CREDIT_CHARS} characters`);
   }
   if (!(COLLECTION_USES as readonly unknown[]).includes(use)) refuse("invalid_use", `the use must be ${COLLECTION_USES.join(" or ")}`);
-  if (note !== null && !(typeof note === "string" && note.length > 0 && note.length <= MAX_NOTE_CHARS && note.trim().length > 0 && !refusesCollectionText(note.replaceAll("\n", "")))) {
+  if (note !== null && !(typeof note === "string" && note.length > 0 && note.length <= MAX_NOTE_CHARS && note.trim().length > 0 && !note.split("\n").some((line) => refusesCollectionText(line)))) {
     refuse("invalid_note", `the note must be null or text of 1 to ${MAX_NOTE_CHARS} characters`);
   }
   return { basis: basis as CollectionRightsBasis, licence: licence as string | null, credits: [...(credits as string[])], use: use as CollectionUse, note: note as string | null };

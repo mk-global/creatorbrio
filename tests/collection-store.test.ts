@@ -316,9 +316,19 @@ const ALL_CODE_POINTS = Array.from({ length: 0x110000 }, (_, i) => i);
 /** Every code point the store is asked about through a request: the Basic Multilingual Plane, the tag block and every supplementary format character. */
 const STORE_CODE_POINTS = ALL_CODE_POINTS.filter((code) => code < 0x10000 || inTagBlock(code) || /\p{Cf}/u.test(char(code)));
 const among = (code: number) => `a${char(code)}b`;
-/** England's, Scotland's and Wales's flags: the black flag, the tag characters of "gbeng", "gbsct" or "gbwls", then the cancel tag. */
-const flag = (id: string) => `${char(0x1f3f4)}${[...id].map((c) => char(0xe0000 + c.charCodeAt(0))).join("")}${char(0xe007f)}`;
+const BLACK_FLAG = char(0x1f3f4);
+const CANCEL_TAG = char(0xe007f);
+/** Text written in tag characters: each ASCII character moved into the tag block. */
+const tags = (text: string) => [...text].map((c) => char(0xe0000 + c.charCodeAt(0))).join("");
+/** A subdivision flag sequence: the black flag, the tag characters of an id, then the cancel tag. Only "gbeng", "gbsct" and "gbwls" are flags. */
+const flag = (subdivision: string) => `${BLACK_FLAG}${tags(subdivision)}${CANCEL_TAG}`;
 const [ENGLAND, SCOTLAND, WALES] = [flag("gbeng"), flag("gbsct"), flag("gbwls")];
+const RGI_IDS = ["gbeng", "gbsct", "gbwls"];
+/** What creating a collection with these rights answers: the failure's code, or "created". */
+const answerFor = (over: Record<string, unknown>, collection = NEW.id) =>
+  store()
+    .create({ ...NEW, id: collection, rights: { ...RIGHTS, ...over } })
+    .then(() => "created", (e: unknown) => (e as CollectionFailure).code);
 
 /** Whether the store refuses a title, reaching no disk: a title it accepts goes on to the rights, which are left empty and refused. */
 async function titleRefused(collections: CollectionStore, title: string): Promise<boolean> {
@@ -367,38 +377,66 @@ describe("the characters a collection's text refuses", () => {
     expect(wrong).toEqual([]);
   }, 30_000);
 
-  it("allow tag characters only inside a subdivision flag (#438)", async () => {
-    const tags = (text: string) => [...text].map((c) => char(0xe0000 + c.charCodeAt(0))).join("");
-    const kept = [ENGLAND, SCOTLAND, WALES, `Filmed in ${WALES} and ${ENGLAND}.`, `${ENGLAND}${SCOTLAND}`, flag("us001"), char(0x1f3f4)];
-    const refused = [
-      `a${char(0xe0001)}b`, // the language tag, always
-      `${char(0xe0001)}${tags("en")}`, // a language tag sequence
-      `Credit${tags("hidden")}`, // hidden ASCII after a word
-      `a${tags("gbeng")}${char(0xe007f)}`, // a flag's tags after a letter, not the black flag
-      `${char(0x1f3f4)}${tags("gbeng")}`, // no cancel tag
-      `${char(0x1f3f4)}${char(0xe007f)}`, // a cancel tag with no subdivision id
-      `${char(0x1f3f4)}${tags("gb")}${char(0xe007f)}`, // a region with no subdivision
-      `${char(0x1f3f4)}${tags("gbengla")}${char(0xe007f)}`, // a subdivision of five characters
-      `${char(0x1f3f4)}${tags("GBENG")}${char(0xe007f)}`, // tag capitals
-      `${char(0x1f3f4)}${char(0xfe0f)}${tags("gbeng")}${char(0xe007f)}`, // a variation selector between the flag and its tags
-      `${ENGLAND}${char(0xe0067)}`, // a stray tag after a whole flag
-      `${ENGLAND.slice(0, -2)}${tags(" ")}${char(0xe007f)}`, // a tag space inside the id
-      `${char(0xe007f)}`, // a cancel tag alone
+  it("allow tag characters only inside England's, Scotland's and Wales's flags (#438)", async () => {
+    const kept = [ENGLAND, SCOTLAND, WALES, `Filmed in ${WALES} and ${ENGLAND}.`, `${ENGLAND}${SCOTLAND}${WALES}`, `${ENGLAND}${ENGLAND}`, BLACK_FLAG];
+    const refused: [string, string][] = [
+      ["the language tag", `a${char(0xe0001)}b`],
+      ["a language tag sequence", `${char(0xe0001)}${tags("en")}`],
+      ["hidden ASCII after a word", `Credit${tags("hidden")}`],
+      ["a flag's tags after a letter, not the black flag", `a${tags("gbeng")}${CANCEL_TAG}`],
+      ["no cancel tag", `${BLACK_FLAG}${tags("gbeng")}`],
+      ["a cancel tag with no subdivision id", `${BLACK_FLAG}${CANCEL_TAG}`],
+      ["a region with no subdivision", flag("gb")],
+      ["a well-formed id that is no RGI flag", flag("ustx")],
+      ["a made-up id of six characters", flag("zzzzzz")],
+      ["a made-up region and number", flag("us001")],
+      ["a made-up region and four digits", flag("ab1234")],
+      ["a bare three-digit region", flag("001")],
+      ["England's id with a character more", flag("gbengx")],
+      ["England's id with a character less", flag("gben")],
+      ["a subdivision of five characters", flag("gbengla")],
+      ["tag capitals", flag("GBENG")],
+      ["tag capitals in Wales's id", flag("gbWLS")],
+      ["a variation selector between the flag and its tags", `${BLACK_FLAG}${char(0xfe0f)}${tags("gbeng")}${CANCEL_TAG}`],
+      ["a stray tag after a whole flag", `${ENGLAND}${char(0xe0067)}`],
+      ["a stray cancel tag after a whole flag", `${WALES}${CANCEL_TAG}`],
+      ["a tag space inside the id", flag("gb eng")],
+      ["a cancel tag alone", CANCEL_TAG],
+      ["a flag broken open by a whole flag", `${BLACK_FLAG}${tags("gb")}${SCOTLAND}${tags("ct")}${CANCEL_TAG}`],
     ];
     expect(kept.filter((text) => refusesCollectionText(text))).toEqual([]);
-    expect(refused.filter((text) => !refusesCollectionText(text))).toEqual([]);
-    for (const [field, value, code] of [
-      ["title", refused[2], "invalid_title"],
-      ["licence", refused[3], "invalid_licence"],
-      ["credits", [refused[4]], "invalid_credits"],
-      ["note", `${ENGLAND}\n${refused[0]}`, "invalid_note"],
-    ] as const) {
-      const input = field === "title" ? { ...NEW, title: value } : { ...NEW, rights: { ...RIGHTS, [field]: value } };
-      expect(await store().create(input).then(() => "created", (e: unknown) => (e as CollectionFailure).code)).toBe(code);
-    }
+    expect(refused.filter(([, text]) => !refusesCollectionText(text)).map(([why]) => why)).toEqual([]);
+    const hidden = `Credit${tags("hidden")}`;
+    expect(await store().create({ ...NEW, title: hidden }).then(() => "created", (e: unknown) => (e as CollectionFailure).code)).toBe("invalid_title");
+    expect(await answerFor({ licence: hidden })).toBe("invalid_licence");
+    expect(await answerFor({ credits: [hidden] })).toBe("invalid_credits");
+    expect(await answerFor({ credits: [ENGLAND, flag("ustx")] })).toBe("invalid_credits");
+    expect(await answerFor({ note: `${ENGLAND}\n${flag("zzzzzz")}` })).toBe("invalid_note");
     const credits = [`Filmed in ${WALES} and ${ENGLAND}.`, `${SCOTLAND} Edinburgh unit`];
     await store().create({ ...NEW, title: `Alpha ${ENGLAND}`, rights: { ...RIGHTS, credits, note: `${WALES}\nshot on location` } });
     expect(await store().get("alpha")).toMatchObject({ title: `Alpha ${ENGLAND}`, rights: { credits, note: `${WALES}\nshot on location` } });
+  });
+
+  it("keep exactly England, Scotland and Wales out of every subdivision id of the shape a flag could have (#438)", () => {
+    const alphanumeric = [..."abcdefghijklmnopqrstuvwxyz0123456789"];
+    const suffixes = alphanumeric.flatMap((a) => [a, ...alphanumeric.flatMap((b) => [a + b, ...alphanumeric.map((c) => a + b + c)])]);
+    const kept = ["gb", "us", "zz", "ab", "001", "gx"].flatMap((region) => suffixes.map((suffix) => region + suffix)).filter((id) => !refusesCollectionText(flag(id)));
+    expect(kept.sort()).toEqual(RGI_IDS);
+  });
+
+  it("check a note one line at a time, so a line feed never joins the pieces of a broken sequence (#438)", async () => {
+    const broken: [string, string][] = [
+      ["a line feed after the black flag", `${BLACK_FLAG}\n${tags("gbeng")}${CANCEL_TAG}`],
+      ["a line feed inside the tags", `${BLACK_FLAG}${tags("gb")}\n${tags("eng")}${CANCEL_TAG}`],
+      ["a line feed before the cancel tag", `${BLACK_FLAG}${tags("gbeng")}\n${CANCEL_TAG}`],
+      ["a line feed between two lone surrogates", "a\ud800\n\udc00b"],
+    ];
+    const answers: [string, string][] = [];
+    for (const [n, [why, note]] of broken.entries()) answers.push([why, await answerFor({ note }, `line-feed-${n}`)]);
+    expect(answers).toEqual(broken.map(([why]) => [why, "invalid_note"]));
+    const note = `${ENGLAND}\n${SCOTLAND}\n\nFilmed in ${WALES}\n${BLACK_FLAG} alone`;
+    await store().create({ ...NEW, rights: { ...RIGHTS, note } });
+    expect((await store().get("alpha"))?.rights.note).toBe(note);
   });
 
   it("keep multilingual credits exactly as their authors wrote them", async () => {
