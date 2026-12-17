@@ -189,7 +189,7 @@ They cost money, so they are not an analysis job: nothing queues them on import 
   A ledger that cannot be read is never taken as empty: no run starts until it is repaired.
   A ledger that cannot be read or written during a run ends it at once: no further call is made, and the media not yet reached are `failed` with `ledger_unwritable`.
   A call whose settlement could not be written stays counted at its cap, which is the safe side: counting a call twice is allowed, never counting it is not.
-- **A run.** One at a time per installation, over the collection's media in order: `waiting` (no transcript and shots yet: not analysed yet, or a video without usable text subtitles, which waits until speech recognition exists (#418), or audio or a picture, which never gets them), `summarised` (now, or already for these inputs, which makes no call), `over_cap`, or `failed` with `call_failed`, `call_uncertain`, `answer_refused`, `too_long`, `publish_failed`, `ledger_unwritable`, `stopped` or `internal_error`.
+- **A run.** One at a time per installation, over the collection's media in order: `waiting` (no transcript and shots yet: not analysed yet, a video whose speech recognition cannot run here (whisper.cpp or its model missing), or audio or a picture, which never gets them), `summarised` (now, or already for these inputs, which makes no call), `over_cap`, or `failed` with `call_failed`, `call_uncertain`, `answer_refused`, `too_long`, `publish_failed`, `ledger_unwritable`, `stopped` or `internal_error`.
   The slot for the run is claimed before anything else is read, so two starts at once never both run: the second is refused as `run_in_progress`.
   `data/video-media/scene-summaries/run.lock` keeps the rule across processes: it names its owner's process, host and start time, is created exclusively and removed when the run ends, and a start is refused as `run_in_progress` while another live process holds it.
   A lock whose owner process has gone is taken over.
@@ -245,7 +245,7 @@ A person reads a media's analyses and retries a failed one over the Production A
 
 | Route | Answers |
 |---|---|
-| `GET /api/video/library/media/:mediaId` | `{ mediaId, analyses }`: for each analyser version that applies, its state, attempts, failure class, code and message, and, once it succeeded, the counts it recorded (words, sentences, shots, or why there is no transcript). Media with nothing to analyse has none. |
+| `GET /api/video/library/media/:mediaId` | `{ mediaId, analyses }`: for each analyser version that applies, its state, attempts, failure class, code and message, and, once it succeeded, the counts it recorded (words, sentences, shots, and why none were found: no text subtitles, no words, text subtitles that speech recognition leaves to the subtitles, or no sound). Media with nothing to analyse has none. |
 | `POST /api/video/library/media/:mediaId/retry` | `{ analyser }`, named as the list names it, queues a failed analysis again with its attempts reset (202). An analysis that has not failed is `job_not_failed` (409); an analyser that does not apply to the media, or does not exist, is `analysis_not_found` (404); one not named as `<id>@<version>` is `invalid_analyser` (400). |
 
 On both routes a media id that is not a SHA-256 digest in lowercase hex is `invalid_id` (400), and one that is not registered is `media_not_found` (404).
@@ -324,9 +324,9 @@ Before starting, the app is running on 127.0.0.1 (the built server or the develo
 5. **Create the collection** as a person: `POST /api/video/library/collections` with `{ id, title, rights: { basis, licence, credits, use, note } }`.
 6. **Import the file** by its absolute path with `POST /api/video/media` `{ "path": "<absolute path>" }`; the original is copied into the registry, content-addressed and read-only, and the answer `{ status, media }` names it as `media.mediaId`.
 7. **Put it in the collection** with `POST /api/video/library/collections/<id>/media` `{ "mediaId": "<mediaId>" }`.
-8. **Wait for the analyses.** `GET /api/video/library/media/<mediaId>` lists each analysis as `<id>@<version>` (`creatorbrio.subtitles@1`, `creatorbrio.shots@1`) with its state and, once it succeeded, its counts; both reached `succeeded` within minutes for the 12 to 15 minute qualification films.
+8. **Wait for the analyses.** `GET /api/video/library/media/<mediaId>` lists each analysis as `<id>@<version>` (`creatorbrio.subtitles@1`, `creatorbrio.shots@1`, `creatorbrio.speech@1`) with its state and, once it succeeded, its counts; for the 12 to 15 minute qualification films, which have English subtitles, all three reached `succeeded` within minutes, speech recognition leaving them to their subtitles.
    A failed one is retried with `POST /api/video/library/media/<mediaId>/retry` `{ "analyser": "creatorbrio.shots@1" }`, naming it as the list does.
-   A film with no usable text subtitles reads as having no transcript until speech recognition exists (#418).
+   A film with no usable text subtitles is heard by [speech recognition](#speech-recognition) once whisper.cpp and its model are set up, which takes minutes more.
 9. **Read it back.** `GET /api/video/library/collections/<id>` lists the collection's media, and step 8's counts are the words, sentences and shots the source library reads with `createSourceLibrary(await readStoredLibrarySnapshot(new MediaRegistry({ dataDir })))`.
    No route serves that read yet, and research reads a library only once the app gives it one (later in #398), so the qualification films were read back with a small script outside the repository that imports those modules.
 

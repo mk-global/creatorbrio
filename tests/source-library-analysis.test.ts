@@ -300,13 +300,14 @@ describe.skipIf(FFMPEG_MISSING)(`analysis jobs on clips made by FFmpeg${FFMPEG_M
     expect(analysis.shots.at(-1)!.endUs).toBe(record.facts.durationUs);
   });
 
-  it("finds no transcript in a video without subtitles, leaves it out of the snapshot, and analyses no audio file", async () => {
+  it("finds no subtitles' transcript in a video without subtitles, leaves it out of the snapshot without speech recognition, and analyses no audio file", async () => {
     const { root, registry } = await setup();
     const video = (await registry.importPath(await clip(root, "plain.mp4", false))).record;
     const wav = path.join(root, "tone.wav");
     await run(toolPath("ffmpeg")!, ["-v", "error", "-f", "lavfi", "-i", "sine=duration=1", wav]);
     const audio = (await registry.importPath(wav)).record;
-    const jobs = new MediaJobs(registry, { builder: noPreview, log: quiet });
+    // Only the subtitles and shots: what speech recognition makes of such a video is tested in tests/speech-transcripts.test.ts.
+    const jobs = new MediaJobs(registry, { builder: noPreview, log: quiet, analysers: [subtitlesAnalyser(), shotsAnalyser()] });
     await jobs.start();
     await jobs.idle();
     expect((await jobs.read(video.mediaId, analyserKey(SUBTITLES)))?.output).toMatchObject({ words: 0, none: "no-text-subtitles" });

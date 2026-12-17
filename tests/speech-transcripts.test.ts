@@ -195,6 +195,17 @@ describe.skipIf(SPEECH_MISSING)(`speech recognition with whisper.cpp${SPEECH_MIS
     expect(starts).toEqual([...starts].sort((a, b) => a - b));
   });
 
+  it("gives a video whose sound holds no words a transcript with no words, so the library reads its shots", { timeout: 240_000 }, async () => {
+    const { root, registry } = await setup();
+    const { record } = await registry.importPath(await clip(root, "tone.mp4", { seconds: 4 }));
+    const jobs = new MediaJobs(registry, { builder: noPreview, log: quiet, analysers: [subtitlesAnalyser(), shotsAnalyser(), speechAnalyser(SPEECH, { env: { [WHISPER_MODEL_ENV]: MODEL } })] });
+    await jobs.start();
+    await jobs.idle();
+    expect(await jobs.read(record.mediaId, key)).toMatchObject({ state: "succeeded", output: { words: 0, none: "no-words" } });
+    const snapshot = await readLibrarySnapshot(registry, [collection([record.mediaId])]);
+    expect(snapshot.analyses[0]).toMatchObject({ transcriptOrigin: "speech-recognition", transcript: { words: [] }, analysers: { transcript: SPEECH } });
+  });
+
   it("keeps the media's timeline for a sound stream that starts late", { timeout: 240_000 }, async () => {
     const { root, registry } = await setup();
     // The speech starts 1 s into a sound stream that starts 3 s into the file.
