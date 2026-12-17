@@ -1887,9 +1887,9 @@ export class Pass {
    * every other scene to narrate by its words at the voice's rate, with the
    * tail. Outside the brief's target, the run records that it warned for
    * these scenes' words and this target, never for the rate, and the person
-   * decides; once they press Resume after the warning, the same scenes and
-   * target are narrated without another. Inside the target, any warning is
-   * cleared. With no target there is nothing to miss.
+   * decides; once they press Resume after seeing the warning, the same scenes
+   * and target are narrated without another. Inside the target, a warning not
+   * accepted is cleared. With no target there is nothing to miss.
    */
   private async expectedOffTarget(
     speaking: ReadonlyArray<{ scene: Scene; text: string }>,
@@ -1915,7 +1915,8 @@ export class Pass {
     }
     const ms = expectedNarratedMs(this.doc, known, estimates);
     if (ms >= target.min && ms <= target.max) {
-      if (this.run.lengthWarning) {
+      // A warning the person accepted stands, so a later estimate back outside the target does not warn for the same scenes again.
+      if (this.run.lengthWarning && !this.run.lengthWarning.accepted) {
         delete this.run.lengthWarning;
         this.lengthWarningWritten = true;
         await this.save();
@@ -1925,9 +1926,9 @@ export class Pass {
     const key = digest({ scenes: speaking.map((o) => [o.scene.id, o.text]), target: [target.min, target.max] });
     const standing = (await this.deps.ledger.readRun())?.lengthWarning;
     if (standing?.key === key && standing.accepted) return null;
-    this.run.lengthWarning = { key, accepted: false };
+    // Named by this pass, whose report shows it; Resume accepts it only once that report is the latest.
+    this.run.lengthWarning = { key, pass: this.run.passes + 1, accepted: false };
     this.lengthWarningWritten = true;
-    // Saved at once, so a Resume pressed while the rest of this pass runs finds the warning standing and accepts it.
     await this.save();
     this.deps.log("narration_length_warned", { productionId: this.productionId, expectedMs: Math.round(ms), targetMinMs: target.min, targetMaxMs: target.max, wpm: rate.wpm, rateTakes: rate.takes });
     return expectedLengthFinding(ms, target, rate);

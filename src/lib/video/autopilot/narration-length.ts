@@ -47,6 +47,9 @@ export function expectedNarratedMs(doc: Production, takes: ReadonlyMap<string, S
 
 const seconds = (ms: number) => String(Math.round(ms / 100) / 10);
 
+/** The code of the warning before narration is bought (#402), which Resume accepts once a report shows it. */
+export const LENGTH_WARNING = "narration_expected_off_target";
+
 /**
  * The warning before narration is bought (#402): material, so the person
  * decides, with the expected length, the target, the rate the estimate used
@@ -56,7 +59,7 @@ export function expectedLengthFinding(ms: number, target: { min: number; max: nu
   const off = ms < target.min ? `${seconds(target.min - ms)} seconds shorter than` : `${seconds(ms - target.max)} seconds longer than`;
   const from = rate.takes > 0 ? `measured from ${rate.takes} takes of this voice` : `the default, since this voice has fewer than ${MIN_TAKES} takes long enough to measure`;
   return {
-    code: "narration_expected_off_target",
+    code: LENGTH_WARNING,
     severity: "material",
     message: `The narration is expected to make the video ${seconds(ms)} seconds long, ${off} the ${seconds(target.min)} to ${seconds(target.max)} seconds the brief asks for, counting the takes already bought as they are and the other lines at ${rate.wpm} words a minute (${from}). Nothing more is narrated and the video is silent until you decide: change the lines in the Outline, or press Resume to narrate it as it is`,
   };

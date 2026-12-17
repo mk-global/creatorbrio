@@ -31,6 +31,7 @@ import { expectedCharacters, narrationText, sectionDirection } from "@/lib/video
 import { measuredRate } from "@/lib/video/autopilot/voice-rate";
 import { DEFAULT_NARRATION_MODELS, voiceSnapshot } from "@/lib/video/narration/config";
 import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
+import { NarrationError, type NarrationRequest, type NarrationTake } from "@/lib/video/narration/types";
 import { narratableClaimIds } from "@/lib/video/production/claims";
 import type { Production } from "@/types/production";
 import { BRAND, NARRATED_PAGE, NARRATED_RESEARCH, PRODUCTION_ID as ID, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
@@ -148,7 +149,7 @@ describe("the warning before narration is bought (#402)", () => {
     expect(warned.report!.steps.filter((s) => s.kind === "narrate").map((s) => s.outcome)).toContain("skipped");
     // The run records the warning as a digest, never the lines.
     const record = (await ledger().readRun())!;
-    expect(record.lengthWarning).toEqual({ key: expect.stringMatching(/^[0-9a-f]{64}$/), accepted: false });
+    expect(record.lengthWarning).toEqual({ key: expect.stringMatching(/^[0-9a-f]{64}$/), pass: warned.report!.pass, accepted: false });
     expect(JSON.stringify(record)).not.toContain("morning light");
 
     // A pass the person did not start with Resume, over the same script, still buys nothing.
@@ -163,7 +164,7 @@ describe("the warning before narration is bought (#402)", () => {
     expect(engine.requests).toHaveLength(speaking(await doc()).length);
     expect(warning(narrated)).toBeUndefined();
     expect(narrated.report!.findings).toContainEqual(expect.objectContaining({ code: "narration_off_target", severity: "info" }));
-    expect((await ledger().readRun())!.lengthWarning).toEqual({ key: record.lengthWarning!.key, accepted: true });
+    expect((await ledger().readRun())!.lengthWarning).toMatchObject({ key: record.lengthWarning!.key, accepted: true });
 
     // A later pass over the unchanged production buys nothing and warns of nothing.
     const bought = engine.requests.length;
@@ -223,7 +224,7 @@ describe("the warning before narration is bought (#402)", () => {
     expect(engine.requests).toHaveLength(0);
     expect(warning(warned)!.message).toContain("the 50 to 120 seconds");
     const again = (await ledger().readRun())!.lengthWarning!;
-    expect(again).toEqual({ key: expect.not.stringMatching(accepted.key), accepted: false });
+    expect(again).toMatchObject({ key: expect.not.stringMatching(accepted.key), accepted: false });
 
     await c.resume(ID);
     await settled(c);
@@ -260,7 +261,7 @@ describe("the warning before narration is bought (#402)", () => {
     expect(warning(narrated)).toBeUndefined();
   });
 
-  it("keeps a Resume pressed after the warning while the pass that gave it is still running", { timeout: 180_000 }, async () => {
+  it("never accepts a warning no report has shown yet: a Resume pressed while the pass that gave it still runs is followed by the warning again", { timeout: 180_000 }, async () => {
     const engine = new StandInNarrationEngine({ plan: "creator" });
     let hold = false;
     let release!: () => void;
@@ -290,11 +291,72 @@ describe("the warning before narration is bought (#402)", () => {
     expect((await ledger().readRun())!.lengthWarning!.accepted).toBe(false);
     expect((await c.resume(ID)).ok).toBe(true);
     release();
+    // The person had not seen the warning when they pressed Resume, so the pass after it warns again and buys nothing.
+    const again = await settled(c);
+    expect(engine.requests).toHaveLength(0);
+    expect(warning(again)).toBeDefined();
+    expect((await ledger().readRun())!.lengthWarning).toMatchObject({ pass: again.report!.pass, accepted: false });
+    // A Resume once the warning is shown goes on.
+    await c.resume(ID);
     const narrated = await settled(c);
     expect(narrated.run.state, narrated.run.reason ?? "").toBe("idle");
     expect(engine.requests.length).toBeGreaterThan(0);
     expect(warning(narrated)).toBeUndefined();
-    expect((await ledger().readRun())!.lengthWarning!.accepted).toBe(true);
+  });
+
+  it("clears a warning not accepted once the script is expected inside its target, and buys in that pass", { timeout: 180_000 }, async () => {
+    const engine = new StandInNarrationEngine({ plan: "creator" });
+    const c = await silentRun(engine);
+    await personEdit(c, [{ op: "updateBrief", patch: { targetDurationMs: { min: 60_000, max: 120_000 } } }]);
+    await settled(c);
+    await c.setNarrationBudget(ID, 100_000);
+    expect(warning(await settled(c))).toBeDefined();
+    expect((await ledger().readRun())!.lengthWarning).toBeDefined();
+
+    await personEdit(c, [{ op: "updateBrief", patch: { targetDurationMs: { min: 20_000, max: 120_000 } } }]);
+    const narrated = await settled(c);
+    expect(engine.requests.length).toBeGreaterThan(0);
+    expect(warning(narrated)).toBeUndefined();
+    expect((await ledger().readRun())!.lengthWarning).toBeUndefined();
+  });
+
+  it("leaves the person's Try once more unspent when the pass it starts warns, and sends it after Resume", { timeout: 180_000 }, async () => {
+    // The first take fails after the engine charged for it; every later one is made.
+    const engine = new (class extends StandInNarrationEngine {
+      calls = 0;
+      override async narrate(request: NarrationRequest): Promise<NarrationTake> {
+        if (++this.calls > 1) return super.narrate(request);
+        this.requests.push(request);
+        throw new NarrationError("permanent", "audio_invalid", "the narration engine's audio could not be read", 37);
+      }
+    })({ plan: "creator" });
+    const c = await silentRun(engine);
+    await personEdit(c, [{ op: "updateBrief", patch: { targetDurationMs: { min: 60_000, max: 120_000 } } }]);
+    await settled(c);
+    await c.setNarrationBudget(ID, 100_000);
+    expect(warning(await settled(c))).toBeDefined();
+    await c.resume(ID);
+    const failed = await settled(c);
+    expect(failed.run.state).toBe("failed");
+    const sceneId = failed.report!.findings.find((f) => f.code === "narration_take_failed" && f.retryCharacters !== undefined)!.sceneId!;
+    expect(engine.requests).toHaveLength(1);
+
+    // The person rewrites a line of another scene, still outside the target, then presses Try once more.
+    const d = await doc();
+    const other = speaking(d).find((o) => o.scene.id !== sceneId)!.scene;
+    const lineId = other.scriptLineIds.find((id) => d.script!.sections.flatMap((s) => s.lines).some((l) => l.id === id && l.text !== ""))!;
+    await personEdit(c, [{ op: "editScriptLine", lineId, text: "The evening decides more of the night than we think.", claimIds: [] }]);
+    expect((await c.retryNarration(ID, sceneId)).ok).toBe(true);
+    const warned = await settled(c);
+    expect(warning(warned)).toBeDefined();
+    expect(engine.requests).toHaveLength(1);
+    expect((await ledger().readRun())!.narrationRetries).toEqual({ [sceneId]: expect.any(String) });
+
+    await c.resume(ID);
+    const narrated = await settled(c);
+    expect(narrated.run.state, narrated.run.reason ?? "").toBe("idle");
+    expect(engine.requests).toHaveLength(1 + speaking(await doc()).length);
+    expect((await ledger().readRun())!.narrationRetries).toBeUndefined();
   });
 
   it("never accepts a warning with a Resume pressed before it was given", { timeout: 180_000 }, async () => {

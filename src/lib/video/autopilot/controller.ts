@@ -35,6 +35,7 @@ import type { ProductionStore } from "@/lib/video/production/store/store";
 import type { MediaRegistry } from "@/lib/video/media/registry";
 import type { RenderJobs } from "@/lib/video/render/jobs";
 import { Ledger } from "./ledger";
+import { LENGTH_WARNING } from "./narration-length";
 import { Pass, type PassDeps } from "./pass";
 import { loadRoutes, ModelRuntime, type ModelRole, type RoleRoute } from "./runtime";
 import { ProductionService } from "./service";
@@ -309,9 +310,10 @@ export class AutopilotController {
    * that pass ends in waits for a Resume pressed after it (#366). Stops and
    * Resumes of one production take turns in the order they were pressed, so
    * the later press wins. A warning that the narration is expected to miss
-   * the brief's length, standing when Resume is pressed, is accepted, so the
-   * next pass narrates those scenes as they are (#402); one given after the
-   * press waits for another.
+   * the brief's length is accepted when the latest report is the pass's that
+   * gave it and shows it, so the next pass narrates those scenes as they are
+   * (#402); a warning no report has shown yet (a pass still running, or one a
+   * restart interrupted) is not, and waits for a Resume after it is shown.
    */
   async resume(productionId: string): Promise<ControlResult> {
     const e = this.entry(productionId);
@@ -330,12 +332,14 @@ export class AutopilotController {
     const loaded = await this.service.load(productionId);
     if (loaded.status !== "ok") return { ok: false, code: "not_found", message: "no such production" };
     const active = status.active;
+    // The person accepts the length warning only by a Resume after its report shows it (#402).
+    const shown = status.report?.findings.some((f) => f.code === LENGTH_WARNING) ? status.report.pass : null;
     await ledger.updateRun((run) => ({
       ...run!,
       ...(active ? {} : { state: "running" as const, reason: null }),
       continuedAtGeneration: Math.max(run!.continuedAtGeneration, loaded.state.generation),
       historyHold: null,
-      ...(run!.lengthWarning ? { lengthWarning: { ...run!.lengthWarning, accepted: true } } : {}),
+      ...(run!.lengthWarning && run!.lengthWarning.pass === shown ? { lengthWarning: { ...run!.lengthWarning, accepted: true } } : {}),
       updatedAt: this.now(),
     }));
     log("run_resumed", { productionId, from: status.run.state });
