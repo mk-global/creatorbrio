@@ -71,6 +71,7 @@ A person can put an imported media in a collection of the [source library](video
 The collection records one rights basis for all of its media, so the media's rights are the collection's:
 
 - `basis` is `open-licence` or `third-party-exception`, added to the registry's basis set, with the collection's `licence`, `status: "usable"`, no attribution and `decidedBy: "person"`.
+  The basis is what the use rests on: under `third-party-exception` a recorded licence is information about the material, never what authorizes its use ([the library's rule](video-source-library.md#what-it-holds), #438).
   A record with either basis is refused when it is read unless a person decided it and its origin is a local file.
   Whether a collection may be published stays on the collection, which the render reads, so `restricted` stays free for the rights policy of [#275](https://github.com/mk-global/creatorbrio/issues/275).
 - The record gains an optional top level `collection: { id, at }`, the collection's id and the ISO time of the assignment.
