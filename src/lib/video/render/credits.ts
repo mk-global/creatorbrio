@@ -84,6 +84,20 @@ export async function creditsFor(
   return { collections, internalOnly: collections.some((c) => c.use === "internal-only") };
 }
 
+/** The line naming a collection's rights basis; a new basis fails to compile here until it is worded. */
+function basisLine({ basis, licence }: Pick<CreditedCollection, "basis" | "licence">): string {
+  switch (basis) {
+    case "open-licence":
+      return `Licence: ${licence}`;
+    case "third-party-exception":
+      return "Used under a copyright exception";
+    default: {
+      const unreachable: never = basis;
+      throw new Error(`unknown collection rights basis: ${String(unreachable)}`);
+    }
+  }
+}
+
 /**
  * The text of `credits.txt`: the internal notice when it applies, then one
  * block per collection in order of first use, separated by a blank line.
@@ -94,7 +108,7 @@ export async function creditsFor(
 export function creditsText(credits: RenderCredits): string {
   const blocks = credits.collections.map((c) => [
     c.title,
-    c.basis === "open-licence" ? `Licence: ${c.licence}` : "Used under a copyright exception",
+    basisLine(c),
     ...(c.use === "internal-only" ? ["Internal use only"] : []),
     ...c.credits,
   ]);
