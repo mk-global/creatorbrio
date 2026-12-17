@@ -10,7 +10,8 @@
  * - `revision`, `schemaVersion`, `createdAt`, `updatedAt`, `brief.updatedAt`, `stageAdvance`;
  * - scene `provenance`, `approvals[].at` and `approvals[].revision`, `advance`,
  *   `realization.materializedAtRevision` and `realization.diverged`;
- * - clip `provenance`.
+ * - clip `provenance`;
+ * - script line `author` (#380), in the whole-document slice.
  *
  * Substantive content, rights, usage intent and claims always stay in. A
  * verification step's fingerprint also names its validator and version, the
