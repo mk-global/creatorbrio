@@ -23,7 +23,9 @@ import type { SourceRange, SpokenAnchor, Transcript } from "./production";
  * - `open-licence`: the owner's own licence permits it (Creative Commons and
  *   the like), with the licence named and its attribution kept as credits.
  * - `third-party-exception`: third-party material used under a copyright
- *   exception, as the person decided at import.
+ *   exception, as the person decided at import. The exception is the basis:
+ *   a licence the person records alongside it is information about the
+ *   material, never what authorizes the use (#438).
  */
 export const COLLECTION_RIGHTS_BASES = ["open-licence", "third-party-exception"] as const;
 export type CollectionRightsBasis = (typeof COLLECTION_RIGHTS_BASES)[number];
@@ -38,7 +40,13 @@ export type CollectionUse = (typeof COLLECTION_USES)[number];
 
 export interface CollectionRights {
   basis: CollectionRightsBasis;
-  /** The licence's name and version, such as "CC BY 3.0"; null for a copyright exception. */
+  /**
+   * The licence's name and version, such as "CC BY 3.0", or null. Under
+   * `open-licence` it is the licence the use relies on, and it is required.
+   * Under `third-party-exception` it is optional information, such as the
+   * licence the owner offers the material under: it is not the basis of the
+   * use and never implies that the licence authorizes it (#438).
+   */
   licence: string | null;
   /** The lines the export package credits, in order; at least one. */
   credits: string[];
