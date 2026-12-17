@@ -37,7 +37,7 @@ export function takeTranscript(mediaId: string, take: NarrationTake): Transcript
 }
 
 /** The script lines a scene says, in order: those `sceneLines` shows (they may be narrated now) that hold a word. */
-function spokenLines(doc: Production, scene: Scene, ok: ReadonlySet<string>): ScriptLine[] {
+export function spokenLines(doc: Production, scene: Scene, ok: ReadonlySet<string>): ScriptLine[] {
   const lines = new Map((doc.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
   return scene.scriptLineIds.map((id) => lines.get(id)).filter((l): l is ScriptLine => l !== undefined && l.text !== "" && lineNarratable(doc, l.claimIds, ok) && spokenWords(l.text).length > 0);
 }

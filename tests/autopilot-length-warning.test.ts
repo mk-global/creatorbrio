@@ -1,0 +1,330 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
+
+// The warning before narration is bought (#402, under #398): through the run controller, with the real store, media
+// registry and render jobs on the shared setup (helpers/autopilot-fixtures.ts), the model a subprocess standing in for the
+// Claude CLI and narration the stand-in engine, so no network, model or provider is needed. Where FFmpeg is missing,
+// ffprobe is stood in for on the generated stills and narration takes only (helpers/probe-stand-in.ts).
+
+const cli = vi.hoisted(() => ({ path: "" }));
+vi.mock("@/lib/claude-path", () => ({ isClaudeAvailable: () => true, getClaudePath: () => cli.path }));
+
+const providers = vi.hoisted(() => ({ urls: [] as string[] }));
+vi.mock("@/lib/research/providers", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/research/providers")>();
+  return { ...actual, configuredSearchProviders: () => [{ name: "brave" as const, search: async () => ({ ok: true as const, urls: providers.urls }) }] };
+});
+
+vi.mock("@/lib/video/media/facts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/video/media/facts")>();
+  const { toolPath } = await vi.importActual<typeof import("@/lib/video/media/tools")>("@/lib/video/media/tools");
+  if (toolPath("ffprobe")) return actual;
+  const { probeGenerated } = await import("./helpers/probe-stand-in");
+  return { ...actual, probeFile: (file: string) => probeGenerated(file, actual.UnsupportedMedia) };
+});
+
+import { AutopilotController } from "@/lib/video/autopilot/controller";
+import { DEFAULT_ROUTES } from "@/lib/video/autopilot/runtime";
+import { Ledger } from "@/lib/video/autopilot/ledger";
+import { expectedCharacters, narrationText, sectionDirection } from "@/lib/video/autopilot/narration";
+import { measuredRate } from "@/lib/video/autopilot/voice-rate";
+import { DEFAULT_NARRATION_MODELS, voiceSnapshot } from "@/lib/video/narration/config";
+import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
+import { narratableClaimIds } from "@/lib/video/production/claims";
+import type { Production } from "@/types/production";
+import { BRAND, NARRATED_PAGE, NARRATED_RESEARCH, PRODUCTION_ID as ID, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
+
+let ws: AutopilotWorkspace;
+const controllers: AutopilotController[] = [];
+
+const VOICE = { engine: "elevenlabs" as const, voiceId: "voice-1" };
+const voiced = async () => ({ ...BRAND, narration: VOICE });
+const narratedPage = async (urls: string[]) => urls.map((url) => ({ url, host: NARRATED_PAGE.host, ok: true as const, title: NARRATED_PAGE.title, text: NARRATED_PAGE.text, truncated: false }));
+const narrating = (engine: StandInNarrationEngine) => () => ({
+  installation: { elevenlabs: { configured: true }, local: { configured: false } },
+  engine: () => engine,
+  transcriber: { ready: async () => ({ ok: false as const, reason: "no check in this test" }), transcribe: async () => "" },
+});
+
+function controller(engine: StandInNarrationEngine, overrides: Partial<ConstructorParameters<typeof AutopilotController>[0]> = {}): AutopilotController {
+  const c = new AutopilotController({
+    dataDir: ws.workdir,
+    store: ws.store,
+    media: ws.media,
+    renders: ws.renders,
+    now: () => new Date().toISOString(),
+    brand: voiced,
+    routes: async () => ({ ok: true, routes: DEFAULT_ROUTES }),
+    debounceMs: 10,
+    pollMs: 10,
+    checkRender: async () => [],
+    retrieve: narratedPage,
+    narration: narrating(engine),
+    ...overrides,
+  });
+  controllers.push(c);
+  return c;
+}
+
+const ledger = () => new Ledger(path.join(ws.workdir, "video"), ID, "test-instance");
+
+async function doc(): Promise<Production> {
+  const loaded = await ws.store.load(ID);
+  if (loaded.status !== "ok") throw new Error("the production did not load");
+  return loaded.state.history.current;
+}
+
+/** A person's change, committed as the Studio would and announced to the controller. */
+async function personEdit(c: AutopilotController, ops: unknown[]) {
+  const d = await doc();
+  const result = await ws.store.apply(ID, { id: `cs-${Math.random().toString(36).slice(2)}`, baseRevision: d.revision, at: new Date().toISOString(), by: "user", summary: "Edit", ops } as never);
+  expect(result.status).toBe("applied");
+  c.notify(ID);
+}
+
+async function settled(c: AutopilotController) {
+  await c.idle(ID);
+  await new Promise((r) => setTimeout(r, 50));
+  await c.idle(ID);
+  return (await c.status(ID))!;
+}
+
+type Status = Awaited<ReturnType<typeof settled>>;
+const warning = (status: Status) => status.report!.findings.find((f) => f.code === "narration_expected_off_target");
+
+/** The scenes that say something, in order, with what each would cost to narrate. */
+function speaking(d: Production) {
+  const ok = narratableClaimIds(d);
+  const voice = d.voice ?? voiceSnapshot(VOICE)!;
+  return (d.storyboard?.scenes ?? [])
+    .map((scene) => ({ scene, text: narrationText(d, scene, ok) }))
+    .filter((o) => o.text !== "")
+    .map((o) => ({ ...o, characters: expectedCharacters(o.text, sectionDirection(voice, d, o.scene, ok)) }));
+}
+
+/** A run that made the silent version first (no narration cap), so the script is written before the target is changed. */
+async function silentRun(engine: StandInNarrationEngine, overrides: Partial<ConstructorParameters<typeof AutopilotController>[0]> = {}) {
+  const c = controller(engine, overrides);
+  await c.start(ID, 5, { pipeline: "narrated" });
+  const silent = await settled(c);
+  expect(silent.run.state, silent.run.reason ?? "").toBe("idle");
+  expect(engine.requests).toHaveLength(0);
+  return c;
+}
+
+beforeEach(async () => {
+  ws = await autopilotWorkspace();
+  cli.path = ws.claudePath;
+  providers.urls = [NARRATED_PAGE.url];
+  await writeFile(path.join(ws.fakeDir, "output-researcher.json"), JSON.stringify(NARRATED_RESEARCH));
+  await ws.create("Explain why morning light helps you sleep");
+});
+
+afterEach(async () => {
+  for (const c of controllers.splice(0)) {
+    await c.stop(ID).catch(() => undefined);
+    await c.idle(ID);
+  }
+  await ws.dispose();
+});
+
+describe("the warning before narration is bought (#402)", () => {
+  it("buys nothing for a script expected to miss its target, says how long it will be and why, and narrates it as it is after Resume", { timeout: 180_000 }, async () => {
+    const engine = new StandInNarrationEngine({ plan: "creator" });
+    const c = await silentRun(engine);
+    // The script runs about half a minute; the person asks for one to two minutes.
+    await personEdit(c, [{ op: "updateBrief", patch: { targetDurationMs: { min: 60_000, max: 120_000 } } }]);
+    await settled(c);
+    expect((await c.setNarrationBudget(ID, 100_000)).ok).toBe(true);
+
+    const warned = await settled(c);
+    expect(engine.requests).toHaveLength(0);
+    expect(warned.run.state).toBe("idle");
+    expect(warning(warned)).toMatchObject({
+      severity: "material",
+      message: expect.stringMatching(/^The narration is expected to make the video \d+(\.\d)? seconds long, \d+(\.\d)? seconds shorter than the 60 to 120 seconds the brief asks for, counting the takes already bought as they are and the other lines at 150 words a minute \(the default, since this voice has fewer than 3 takes long enough to measure\)\. .*press Resume to narrate it as it is$/),
+    });
+    expect(warned.report!.steps.filter((s) => s.kind === "narrate").map((s) => s.outcome)).toContain("skipped");
+    // The run records the warning as a digest, never the lines.
+    const record = (await ledger().readRun())!;
+    expect(record.lengthWarning).toEqual({ key: expect.stringMatching(/^[0-9a-f]{64}$/), accepted: false });
+    expect(JSON.stringify(record)).not.toContain("morning light");
+
+    // A pass the person did not start with Resume, over the same script, still buys nothing.
+    c.notify(ID);
+    const unchanged = await settled(c);
+    expect(engine.requests).toHaveLength(0);
+    expect(warning(unchanged)).toBeDefined();
+
+    expect((await c.resume(ID)).ok).toBe(true);
+    const narrated = await settled(c);
+    expect(narrated.run.state, narrated.run.reason ?? "").toBe("idle");
+    expect(engine.requests).toHaveLength(speaking(await doc()).length);
+    expect(warning(narrated)).toBeUndefined();
+    expect(narrated.report!.findings).toContainEqual(expect.objectContaining({ code: "narration_off_target", severity: "info" }));
+    expect((await ledger().readRun())!.lengthWarning).toEqual({ key: record.lengthWarning!.key, accepted: true });
+
+    // A later pass over the unchanged production buys nothing and warns of nothing.
+    const bought = engine.requests.length;
+    c.notify(ID);
+    const later = await settled(c);
+    expect(engine.requests).toHaveLength(bought);
+    expect(warning(later)).toBeUndefined();
+  });
+
+  it("warns again when what a scene says changes while still outside the target, and buys only that take after Resume", { timeout: 180_000 }, async () => {
+    const engine = new StandInNarrationEngine({ plan: "creator" });
+    const c = await silentRun(engine);
+    await personEdit(c, [{ op: "updateBrief", patch: { targetDurationMs: { min: 60_000, max: 120_000 } } }]);
+    await settled(c);
+    await c.setNarrationBudget(ID, 100_000);
+    const first = (await settled(c)).run.lengthWarning!;
+    await c.resume(ID);
+    await settled(c);
+    const bought = engine.requests.length;
+
+    const d = await doc();
+    const line = d.script!.sections.flatMap((s) => s.lines).find((l) => l.text !== "" && l.claimIds.length === 0) ?? d.script!.sections[0].lines[0];
+    await personEdit(c, [{ op: "editScriptLine", lineId: line.id, text: `${line.text} It is the habit most people skip.`, claimIds: [] }]);
+    const warned = await settled(c);
+    expect(engine.requests).toHaveLength(bought);
+    expect(warning(warned)).toMatchObject({ severity: "material" });
+    // The measured rate of the takes bought is the one this estimate uses now.
+    expect(warning(warned)!.message).toMatch(/words a minute \(measured from \d+ takes of this voice\)/);
+    const again = (await ledger().readRun())!.lengthWarning!;
+    expect(again.accepted).toBe(false);
+    expect(again.key).not.toBe(first.key);
+
+    await c.resume(ID);
+    const narrated = await settled(c);
+    expect(engine.requests).toHaveLength(bought + 1);
+    expect(warning(narrated)).toBeUndefined();
+  });
+
+  it("warns again for a changed target, though the person had gone on for the target of before", { timeout: 180_000 }, async () => {
+    const engine = new StandInNarrationEngine({ plan: "creator" });
+    const c = await silentRun(engine);
+    await personEdit(c, [{ op: "updateBrief", patch: { targetDurationMs: { min: 60_000, max: 120_000 } } }]);
+    await settled(c);
+    // Room for no take at all, so the person's Resume is accepted and nothing is bought yet.
+    await c.setNarrationBudget(ID, 1);
+    expect(warning(await settled(c))!.message).toContain("the 60 to 120 seconds");
+    await c.resume(ID);
+    expect((await settled(c)).run.state).toBe("budget_exhausted");
+    const accepted = (await ledger().readRun())!.lengthWarning!;
+    expect(accepted.accepted).toBe(true);
+
+    await personEdit(c, [{ op: "updateBrief", patch: { targetDurationMs: { min: 50_000, max: 120_000 } } }]);
+    await c.setNarrationBudget(ID, 100_000);
+    await c.resume(ID);
+    // The Resume accepted the warning of before; the target now is another, so the pass warns again and buys nothing.
+    const warned = await settled(c);
+    expect(engine.requests).toHaveLength(0);
+    expect(warning(warned)!.message).toContain("the 50 to 120 seconds");
+    const again = (await ledger().readRun())!.lengthWarning!;
+    expect(again).toEqual({ key: expect.not.stringMatching(accepted.key), accepted: false });
+
+    await c.resume(ID);
+    await settled(c);
+    expect(engine.requests.length).toBeGreaterThan(0);
+  });
+
+  it("goes on after a stop at the narration cap without warning again, though the voice's measured rate moved with the takes bought", { timeout: 180_000 }, async () => {
+    const engine = new StandInNarrationEngine({ plan: "creator" });
+    const c = await silentRun(engine);
+    await personEdit(c, [{ op: "updateBrief", patch: { targetDurationMs: { min: 60_000, max: 120_000 } } }]);
+    await settled(c);
+    const scenes = speaking(await doc());
+    expect(scenes.length).toBeGreaterThanOrEqual(4);
+    // Room for the first three takes and not the fourth.
+    const three = scenes.slice(0, 3).reduce((sum, s) => sum + s.characters, 0);
+    await c.setNarrationBudget(ID, three + Math.floor(scenes[3].characters / 2));
+    expect(warning(await settled(c))).toBeDefined();
+    expect(engine.requests).toHaveLength(0);
+
+    await c.resume(ID);
+    const capped = await settled(c);
+    expect(capped.run.state).toBe("budget_exhausted");
+    expect(engine.requests).toHaveLength(3);
+    const voice = (await doc()).voice!;
+    const rate = await measuredRate(path.join(ws.workdir, "video"), { engine: voice.engine!, voiceId: voice.voiceId, model: voice.model ?? DEFAULT_NARRATION_MODELS[voice.engine!] ?? null });
+    expect(rate.takes).toBe(3);
+    expect(rate.wpm).not.toBe(150);
+
+    await c.setNarrationBudget(ID, 100_000);
+    await c.resume(ID);
+    const narrated = await settled(c);
+    expect(narrated.run.state, narrated.run.reason ?? "").toBe("idle");
+    expect(engine.requests).toHaveLength(scenes.length);
+    expect(warning(narrated)).toBeUndefined();
+  });
+
+  it("keeps a Resume pressed after the warning while the pass that gave it is still running", { timeout: 180_000 }, async () => {
+    const engine = new StandInNarrationEngine({ plan: "creator" });
+    let hold = false;
+    let release!: () => void;
+    let reached!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const rendering = new Promise<void>((r) => (reached = r));
+    // New brand colours give the warning pass a new background, so it renders and its render check can be held.
+    let colors = BRAND.colors;
+    const c = await silentRun(engine, {
+      brand: async () => ({ ...BRAND, colors, narration: VOICE }),
+      checkRender: async () => {
+        if (!hold) return [];
+        hold = false;
+        reached();
+        await gate;
+        return [];
+      },
+    });
+    await personEdit(c, [{ op: "updateBrief", patch: { targetDurationMs: { min: 60_000, max: 120_000 } } }]);
+    await settled(c);
+    hold = true;
+    colors = { primary: "#664422", secondary: "#553311" };
+    await c.setNarrationBudget(ID, 100_000);
+    // The pass has warned and is checking its render when the person presses Resume.
+    await rendering;
+    expect((await c.status(ID))!.run.state).toBe("running");
+    expect((await ledger().readRun())!.lengthWarning!.accepted).toBe(false);
+    expect((await c.resume(ID)).ok).toBe(true);
+    release();
+    const narrated = await settled(c);
+    expect(narrated.run.state, narrated.run.reason ?? "").toBe("idle");
+    expect(engine.requests.length).toBeGreaterThan(0);
+    expect(warning(narrated)).toBeUndefined();
+    expect((await ledger().readRun())!.lengthWarning!.accepted).toBe(true);
+  });
+
+  it("never accepts a warning with a Resume pressed before it was given", { timeout: 180_000 }, async () => {
+    const engine = new StandInNarrationEngine({ plan: "creator" });
+    const c = await silentRun(engine);
+    await personEdit(c, [{ op: "updateBrief", patch: { targetDurationMs: { min: 60_000, max: 120_000 } } }]);
+    await settled(c);
+    // A Resume pressed before any warning stands accepts nothing.
+    await c.resume(ID);
+    await settled(c);
+    expect((await ledger().readRun())!.lengthWarning).toBeUndefined();
+    await c.setNarrationBudget(ID, 100_000);
+    const warned = await settled(c);
+    expect(warning(warned)).toBeDefined();
+    expect(engine.requests).toHaveLength(0);
+    // The warning stands; Resume accepts it and the pass it starts narrates.
+    await c.resume(ID);
+    await settled(c);
+    expect(engine.requests.length).toBeGreaterThan(0);
+  });
+
+  it("buys in the same pass, with no warning and no record of one, when the script is expected inside its target", { timeout: 180_000 }, async () => {
+    const engine = new StandInNarrationEngine({ plan: "creator" });
+    const c = await silentRun(engine);
+    await personEdit(c, [{ op: "updateBrief", patch: { targetDurationMs: { min: 20_000, max: 120_000 } } }]);
+    await settled(c);
+    await c.setNarrationBudget(ID, 100_000);
+    const narrated = await settled(c);
+    expect(engine.requests.length).toBeGreaterThan(0);
+    expect(warning(narrated)).toBeUndefined();
+    expect((await ledger().readRun())!.lengthWarning).toBeUndefined();
+  });
+});

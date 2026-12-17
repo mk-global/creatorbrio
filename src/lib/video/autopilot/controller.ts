@@ -308,7 +308,10 @@ export class AutopilotController {
    * if the running pass left the run listening: a failure, budget stop or stop
    * that pass ends in waits for a Resume pressed after it (#366). Stops and
    * Resumes of one production take turns in the order they were pressed, so
-   * the later press wins.
+   * the later press wins. A warning that the narration is expected to miss
+   * the brief's length, standing when Resume is pressed, is accepted, so the
+   * next pass narrates those scenes as they are (#402); one given after the
+   * press waits for another.
    */
   async resume(productionId: string): Promise<ControlResult> {
     const e = this.entry(productionId);
@@ -327,7 +330,14 @@ export class AutopilotController {
     const loaded = await this.service.load(productionId);
     if (loaded.status !== "ok") return { ok: false, code: "not_found", message: "no such production" };
     const active = status.active;
-    await ledger.updateRun((run) => ({ ...run!, ...(active ? {} : { state: "running" as const, reason: null }), continuedAtGeneration: Math.max(run!.continuedAtGeneration, loaded.state.generation), historyHold: null, updatedAt: this.now() }));
+    await ledger.updateRun((run) => ({
+      ...run!,
+      ...(active ? {} : { state: "running" as const, reason: null }),
+      continuedAtGeneration: Math.max(run!.continuedAtGeneration, loaded.state.generation),
+      historyHold: null,
+      ...(run!.lengthWarning ? { lengthWarning: { ...run!.lengthWarning, accepted: true } } : {}),
+      updatedAt: this.now(),
+    }));
     log("run_resumed", { productionId, from: status.run.state });
     this.schedule(productionId, "resume", 0);
     return { ok: true, status: (await this.status(productionId))! };

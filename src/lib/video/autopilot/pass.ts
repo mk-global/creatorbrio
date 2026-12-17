@@ -28,8 +28,8 @@ import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_
 import { CHECK_POLICY, checkRender, checkScene, RENDER_VALIDATOR, SCENE_VALIDATOR, type RenderEvidence } from "./checks";
 import { changedInputs, clipSlice, digest, fingerprint, productionSlice, sceneSlice } from "./fingerprint";
 import { remainingNarrationCharacters, remainingUsd, type KeptTake, type Ledger } from "./ledger";
-import { expectedCharacters, narrateInputs, narrationFile, narrationLabel, narrationText, NARRATION_GENERATOR, sectionDirection, takeTranscript, textSent, voiceToFix, writeNarration, type SceneNarration } from "./narration";
-import { lengthFinding } from "./narration-length";
+import { expectedCharacters, narrateInputs, narrationFile, narrationLabel, narrationText, NARRATION_GENERATOR, sectionDirection, spokenLines, takeTranscript, textSent, voiceToFix, writeNarration, type SceneNarration } from "./narration";
+import { expectedLengthFinding, expectedNarratedMs, lengthFinding } from "./narration-length";
 import { MAX_WORD_DIFFERENCE, NARRATION_CHECK, wordDifference, type Transcriber } from "./narration-check";
 import { DEFAULT_NARRATION_MODELS, defaultEngine, LOCAL_ENGINE_ENV, NARRATION_ENGINE_CHARGES, requestChanges, voiceSnapshot, type NarrationInstallation } from "@/lib/video/narration/config";
 import { NarrationError, type NarrationEngine, type NarrationTake } from "@/lib/video/narration/types";
@@ -48,7 +48,7 @@ import { claimBasis, currentVerification, lineNarratable, narratableClaimIds, ne
 import { isCaptionsClip } from "@/lib/video/capabilities/catalog";
 import { sceneCaption, sceneCaptionSource } from "@/lib/video/production/narration";
 import { isLineRevision, isScriptProposal, lineDigest, narratableClaims, parseScript, proposedLines, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, scriptBudget, scriptInput, scriptOps } from "./script";
-import { speechMs } from "./scene-length";
+import { narratorSceneMs, speechMs } from "./scene-length";
 import { DEFAULT_RATE, measuredRate, type VoiceRate } from "./voice-rate";
 import { citesOf, isWrittenLine, judgeLine, LINE_WRITERS, lineMemories, linksDigest, memoryOutputs, type ClaimBases, type LineMemory } from "./line-memory";
 import { parseRevision, REVISE_PROMPT_VERSION, REVISE_SCHEMA, REVISE_SYSTEM_PROMPT, reviseInput } from "./revise";
@@ -195,6 +195,8 @@ export class Pass {
   private readonly spentRetries = new Map<string, string>();
   /** The voice's measured rate, read once a pass when first needed (#396). */
   private rate: VoiceRate | null = null;
+  /** Whether this pass wrote the length warning (#402); until it does, the one on disk is adopted, Resume's acceptance included. */
+  private lengthWarningWritten = false;
   private readonly startedAt: string;
   private state!: LoadedProduction;
 
@@ -287,6 +289,14 @@ export class Pass {
         for (const [sceneId, fp] of this.spentRetries) if (granted[sceneId] === fp) delete granted[sceneId];
         if (Object.keys(granted).length > 0) this.run.narrationRetries = granted;
         else delete this.run.narrationRetries;
+        // The length warning (#402): the person accepts it with Resume, perhaps during this pass, so their acceptance of the warning this pass gave is kept.
+        const warned = onDisk.lengthWarning;
+        if (!this.lengthWarningWritten) {
+          if (warned) this.run.lengthWarning = warned;
+          else delete this.run.lengthWarning;
+        } else if (this.run.lengthWarning && warned?.accepted && warned.key === this.run.lengthWarning.key) {
+          this.run.lengthWarning = { ...this.run.lengthWarning, accepted: true };
+        }
       }
       // A Continue pressed during this pass: adopt it rather than write over it.
       if (onDisk && onDisk.continuedAtGeneration > this.run.continuedAtGeneration) {
@@ -1755,6 +1765,7 @@ export class Pass {
     const pending = new Set(speaking.filter((o) => !waits(o.scene)).map((o) => o.scene.id));
     let engine: NarrationEngine | null = null;
     let stoppedBuying = false;
+    let lengthChecked = false;
     for (const { scene, text } of speaking) {
       if (waits(scene)) continue;
       this.checkAbort();
@@ -1805,6 +1816,16 @@ export class Pass {
       if (lengthFinding(this.doc, takes, pending)?.severity === "material") {
         stoppedBuying = true;
         break;
+      }
+      // Before the first take this pass would buy, the person is told when the video is expected to miss its length (#402);
+      // checked before anything is spent, a "Try once more" press included.
+      if (!lengthChecked) {
+        lengthChecked = true;
+        const warning = await this.expectedOffTarget(speaking, waits, takes, engineName, voice, ok);
+        if (warning) {
+          this.report("narrate", scene.id, "skipped", "the video is expected to miss its length, so nothing is bought until you decide", at);
+          return this.silent(warning.code, warning.message, started);
+        }
       }
       if (!installation[engineName].configured || !this.deps.narration) {
         const why = engineName === "elevenlabs" ? "add ELEVENLABS_API_KEY to .env.local, restart CreatorBrio and press Resume" : `${installation.local.reason ?? `set ${LOCAL_ENGINE_ENV}`}; then press Resume`;
@@ -1857,6 +1878,59 @@ export class Pass {
       if (text === "" || !held || this.placedTake(scene.id) !== null) continue;
       this.findings.push({ code: "held_scene_not_narrated", severity: "material", sceneId: scene.id, message: `this scene was ${held}, so automatic production does not narrate it and it stays silent while the rest of the video speaks; narrate it yourself, or undo what made it yours` });
     }
+  }
+
+  /**
+   * The warning to give before the first take of a pass is bought, or null to
+   * buy it (#402). The video's expected length counts the takes there are as
+   * they are (those this pass has and those recorded for later scenes) and
+   * every other scene to narrate by its words at the voice's rate, with the
+   * tail. Outside the brief's target, the run records that it warned for
+   * these scenes' words and this target, never for the rate, and the person
+   * decides; once they press Resume after the warning, the same scenes and
+   * target are narrated without another. Inside the target, any warning is
+   * cleared. With no target there is nothing to miss.
+   */
+  private async expectedOffTarget(
+    speaking: ReadonlyArray<{ scene: Scene; text: string }>,
+    waits: (scene: Scene) => boolean,
+    takes: ReadonlyMap<string, SceneNarration>,
+    engineName: NarrationEngineName,
+    voice: VoiceSettings,
+    ok: ReadonlySet<string>
+  ): Promise<Finding | null> {
+    const target = this.doc.brief.targetDurationMs;
+    if (!target) return null;
+    const rate = await this.voiceRate();
+    const known = new Map(takes);
+    const estimates = new Map<string, number>();
+    for (const { scene, text } of speaking) {
+      if (waits(scene) || known.has(scene.id)) continue;
+      // A take recorded for this exact request is reused, so it counts as it is; reading it buys nothing.
+      const fp = fingerprint({ kind: "narrate", unit: scene.id, inputs: narrateInputs(engineName, voice, sectionDirection(voice, this.doc, scene, ok), text) });
+      const record = await this.deps.ledger.readStep(fp.fingerprint);
+      const reused = record?.status === "succeeded" ? await this.recordedTake(record) : null;
+      if (reused) known.set(scene.id, reused);
+      else estimates.set(scene.id, narratorSceneMs(spokenLines(this.doc, scene, ok), rate.wpm));
+    }
+    const ms = expectedNarratedMs(this.doc, known, estimates);
+    if (ms >= target.min && ms <= target.max) {
+      if (this.run.lengthWarning) {
+        delete this.run.lengthWarning;
+        this.lengthWarningWritten = true;
+        await this.save();
+      }
+      return null;
+    }
+    const key = digest({ scenes: speaking.map((o) => [o.scene.id, o.text]), target: [target.min, target.max] });
+    const standing = (await this.deps.ledger.readRun())?.lengthWarning;
+    if (standing?.key === key && standing.accepted) return null;
+    this.run.lengthWarning = { key, accepted: false };
+    this.lengthWarningWritten = true;
+    // Saved at once, so a Resume pressed while the rest of this pass runs finds the warning standing and accepts it.
+    await this.save();
+    this.deps.log("narration_length_warned", { productionId: this.productionId, expectedMs: Math.round(ms), targetMinMs: target.min, targetMaxMs: target.max, wpm: rate.wpm, rateTakes: rate.takes });
+    return expectedLengthFinding(ms, target, rate);
   }
 
   /** Chapters with an editorial finding open about their lines are silent (#346); the others keep the takes already placed, and none is placed anew until all are clear. */
