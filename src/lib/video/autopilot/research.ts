@@ -163,21 +163,13 @@ export function parseResearch(output: unknown, pages: readonly SynthesisPage[], 
     rated.set(entry.page, { reliability, ...(publisher ? { publisher } : {}) });
   }
 
-  const checked = new Map<string, string>();
-  const checkedText = (page: SynthesisPage) => {
-    let text = checked.get(page.id);
-    if (text === undefined) checked.set(page.id, (text = checkedTextOf(page)));
-    return text;
-  };
-
-  const sources = new Map<string, ResearchSource>();
-  const sourceOf = (page: SynthesisPage): ResearchSource => {
-    const blob = textHash(page.text);
-    const id = sourceIdFor(blob);
-    let source = sources.get(id);
-    if (!source) {
-      const rating = rated.get(page.id);
-      source = {
+  const readable = new Map<string, Readable>();
+  for (const page of byLabel.values()) {
+    const rating = rated.get(page.id);
+    readable.set(page.id, {
+      text: page.text,
+      blob: textHash(page.text),
+      source: (id, blob) => ({
         id,
         kind: "url",
         url: page.url,
@@ -187,15 +179,48 @@ export function parseResearch(output: unknown, pages: readonly SynthesisPage[], 
         blob,
         reliability: rating?.reliability ?? "unverified",
         retrievedBy: "source-retrieval",
-      };
-      sources.set(id, source);
-    }
+      }),
+    });
+  }
+  return proposalFrom(output.claims, "page", readable, "research found no claim the pages support");
+}
+
+/** A text the researcher was given under a label: the source a quote from it cites, and any further rule its quotes must meet. */
+export interface Readable {
+  text: string;
+  /** SHA-256 of `text`, the source's `blob`. */
+  blob: string;
+  source: (id: string, blob: string) => ResearchSource;
+  /** Beyond the quote check: false drops the quote as one not found. */
+  accepts?: (quote: string) => boolean;
+}
+
+/**
+ * The claims of a research answer with the quote check made against the texts
+ * the researcher was given, shared by web and source-driven research so both
+ * keep and drop quotes by one rule. `labelKey` names the evidence field that
+ * holds a text's label. A source read twice under two labels is one source,
+ * made from the first label a quote names.
+ */
+export function proposalFrom(entries: readonly unknown[], labelKey: "page" | "document", texts: ReadonlyMap<string, Readable>, none: string): { ok: true; proposal: ResearchProposal } | { ok: false; message: string } {
+  const checked = new Map<string, string>();
+  const checkedText = (label: string, r: Readable) => {
+    let text = checked.get(label);
+    if (text === undefined) checked.set(label, (text = checkedTextOf(r)));
+    return text;
+  };
+
+  const sources = new Map<string, ResearchSource>();
+  const sourceOf = (r: Readable): ResearchSource => {
+    const id = sourceIdFor(r.blob);
+    let source = sources.get(id);
+    if (!source) sources.set(id, (source = r.source(id, r.blob)));
     return source;
   };
 
   const claims = new Map<string, Claim>();
   const quotes = { offered: 0, found: 0 };
-  for (const entry of output.claims.slice(0, MAX_RESEARCH_CLAIMS)) {
+  for (const entry of entries.slice(0, MAX_RESEARCH_CLAIMS)) {
     if (!isRecord(entry) || typeof entry.text !== "string" || !Array.isArray(entry.evidence)) continue;
     const text = fit(entry.text, LIMITS.text.line);
     if (!text) continue;
@@ -204,16 +229,18 @@ export function parseResearch(output: unknown, pages: readonly SynthesisPage[], 
     const cited: string[] = [];
     const evidence: { sourceId: string; quote: string }[] = [];
     for (const e of entry.evidence.slice(0, MAX_QUOTES)) {
-      if (!isRecord(e) || typeof e.page !== "string" || typeof e.quote !== "string") continue;
-      const page = byLabel.get(e.page);
-      if (!page) continue;
+      if (!isRecord(e) || typeof e[labelKey] !== "string" || typeof e.quote !== "string") continue;
+      const label = e[labelKey] as string;
+      const r = texts.get(label);
+      if (!r) continue;
       quotes.offered += 1;
-      const source = sourceOf(page);
+      const source = sourceOf(r);
       if (!cited.includes(source.id)) cited.push(source.id);
-      // Evidence is a quote exactly as stored: within the document's length limits as admission counts them, found in the page once normalized.
+      // Evidence is a quote exactly as stored: within the document's length limits as admission counts them, found in the text once normalized.
       const quote = tidy(e.quote);
       const needle = normalizeForQuote(quote);
-      if (!isBoundedText(quote, LIMITS.text.quote) || quote.length < LIMITS.text.quoteMin || needle.length < MIN_QUOTE_CHARS || !checkedText(page).includes(needle)) continue;
+      if (!isBoundedText(quote, LIMITS.text.quote) || quote.length < LIMITS.text.quoteMin || needle.length < MIN_QUOTE_CHARS || !checkedText(label, r).includes(needle)) continue;
+      if (r.accepts && !r.accepts(quote)) continue;
       if (evidence.some((x) => x.sourceId === source.id && normalizeForQuote(x.quote) === needle)) continue;
       quotes.found += 1;
       evidence.push({ sourceId: source.id, quote });
@@ -223,14 +250,14 @@ export function parseResearch(output: unknown, pages: readonly SynthesisPage[], 
     claims.set(id, {
       id,
       text,
-      // A claim with found quotes cites the pages they came from; one with none keeps the pages it named, so the person can look.
+      // A claim with found quotes cites the sources they came from; one with none keeps the sources it named, so the person can look.
       sourceIds: found ? [...new Set(evidence.map((e) => e.sourceId))] : cited,
       status: found ? "supported" : "unsupported",
       sensitive: entry.sensitive === true,
       ...(found ? { evidence } : {}),
     });
   }
-  if (claims.size === 0) return { ok: false, message: "research found no claim the pages support" };
+  if (claims.size === 0) return { ok: false, message: none };
   const used = new Set([...claims.values()].flatMap((c) => c.sourceIds));
   return { ok: true, proposal: { sources: [...sources.values()].filter((s) => used.has(s.id)), claims: [...claims.values()], quotes } };
 }

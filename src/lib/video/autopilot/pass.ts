@@ -56,6 +56,8 @@ import { chapterViews, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORI
 import { canCommit, isChapterRepair, linesWritten, parseRepair, REPAIR_SCHEMA, REPAIR_SYSTEM_PROMPT, repairInput, repairOps, roomMs, sectionsOf, tooLong } from "./editorial-repair";
 import { contextAround, isStoredVerification, locateQuote, parseVerdict, sameVerification, unsupportedWithoutPassages, verificationOf, VERIFIER_SYSTEM_PROMPT, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, VERIFY_SCHEMA, verifyInput, type LocatedPassage } from "./verification";
 import { fit, hasResearch, isResearchProposal, parseResearch, RESEARCH_PROMPT_VERSION, RESEARCH_SCHEMA, RESEARCHER_SYSTEM_PROMPT, researchInput, researchOps, SEARCH_CAP_USD, storableUrl, type ResearchProposal } from "./research";
+import { parseSourceResearch, readCollection, SOURCE_RESEARCH_SCHEMA, SOURCE_RESEARCHER_SYSTEM_PROMPT, sourceResearchInputs, type SourceReading } from "./source-research";
+import type { SourceLibrary } from "@/types/source-library";
 import { LIMITS } from "@/lib/video/production/limits";
 import { CLAIM_VERDICTS, PRODUCTION_STAGES, type Claim, type ClaimVerification, type NarrationDirection, type NarrationEngineName, type Production, type ProductionStage, type Scene, type VoiceSettings } from "@/types/production";
 import type { BrandNarration } from "@/types/brand";
@@ -90,6 +92,8 @@ const SEARCH_EXHAUSTED = `web search found no pages research could read after ${
 /** Resume reads the same stored proposal again, so the message names what does get past it. */
 const SCRIPT_RETRY = "start a new production to write it again, or change the instruction or the target length through the Production API and then press Resume";
 const STORED_SCRIPT_INVALID = `the stored script is not valid, so Resume would stop here again; ${SCRIPT_RETRY}`;
+/** A run made from a source collection researches only that collection: with no library to read it from, it waits for the person. */
+const NO_SOURCE_LIBRARY = "this run researches a source collection, but no source library is available to read it from; Resume once the library is set up";
 const STORED_RESEARCH_INVALID = "the stored research proposal is not valid, so Resume would stop here again; start a new production to research again, or change the instruction through the Production API and then press Resume";
 /**
  * What the person can do about a claim that could not be verified. The Studio does not edit claims; the Production API does, and a claim
@@ -115,6 +119,8 @@ export interface PassDeps {
   retrieve?: (urls: string[]) => Promise<SourceOutcome[]>;
   /** Narration (#348): the engines set up (never a key), the engine for a name and the check's transcriber; absent, a capped run is made silent. */
   narration?: { installation: NarrationInstallation; engine: (name: NarrationEngineName) => NarrationEngine; transcriber: Transcriber };
+  /** The source library (C1 of #403) a run made from a source collection researches (#407); a run without a collection never reads it. */
+  library?: SourceLibrary;
 }
 
 const NO_ENGINES: NarrationInstallation = { elevenlabs: { configured: false }, local: { configured: false } };
@@ -555,34 +561,56 @@ export class Pass {
    * Research present is kept; a changed instruction is reported, as for the
    * outline. Its fingerprint is what the person controls (the instruction,
    * its links and the brief's questions), never what a search returned.
+   *
+   * A run made from a source collection (#407) instead reads that collection's
+   * transcripts through the source library and nothing else; its fingerprint
+   * adds exactly the documents the researcher reads, and a collection that
+   * changed after research is reported, never researched again.
    */
   private async research(): Promise<void> {
     if (this.run.pipeline !== "narrated") return;
     const started = Date.now();
     const unit = this.productionId;
     const instruction = this.doc.brief.objective?.value ?? "";
-    const links = findSourceLinks(instruction).slice(0, MAX_RESEARCH_LINKS);
-    const fp = fingerprint({ kind: "research", unit, inputs: { instruction, links, questions: this.doc.research?.questions ?? [], prompt: RESEARCH_PROMPT_VERSION } });
+    // A run made from a source collection (#407) researches only that collection and never the web; any other run researches the web as it always has.
+    const collectionId = this.run.source?.collectionId ?? null;
+    const reading: SourceReading | null = collectionId === null ? null : this.deps.library ? readCollection(this.doc, this.deps.library, collectionId) : { ok: false, reason: NO_SOURCE_LIBRARY };
+    const links = collectionId === null ? findSourceLinks(instruction).slice(0, MAX_RESEARCH_LINKS) : [];
+    const fp =
+      reading === null
+        ? fingerprint({ kind: "research", unit, inputs: { instruction, links, questions: this.doc.research?.questions ?? [], prompt: RESEARCH_PROMPT_VERSION } })
+        : reading.ok
+          ? fingerprint({ kind: "research", unit, inputs: sourceResearchInputs(this.doc, collectionId!, reading) })
+          : null;
     if (hasResearch(this.doc)) {
       const last = await this.lastRecord("research", unit);
-      if (last && last.fingerprint !== fp.fingerprint) {
-        this.findings.push({ code: "instruction_changed", severity: "info", message: "the instruction changed after research was done; the research is kept as it is" });
+      // What a collection's research read can only be compared while the library can be read; the research is kept either way.
+      if (fp && last && last.fingerprint !== fp.fingerprint) {
+        if (reading !== null && changedInputs(last.inputs, fp.inputs).includes("documents")) {
+          this.findings.push({ code: "source_collection_changed", severity: "info", message: "the source collection's transcripts or scene summaries changed after research was done; the research is kept as it is, and a new production researches them again" });
+        } else {
+          this.findings.push({ code: "instruction_changed", severity: "info", message: "the instruction changed after research was done; the research is kept as it is" });
+        }
       }
-      this.report("research", unit, "reused", last?.fingerprint === fp.fingerprint ? "unchanged" : "research is present; it is never redone", started);
+      this.report("research", unit, "reused", fp && last?.fingerprint === fp.fingerprint ? "unchanged" : "research is present; it is never redone", started);
       return;
     }
     if (!instruction) throw new Stop("failed", "the production has no instruction to start from");
-    let record = await this.deps.ledger.readStep(fp.fingerprint);
+    if (reading !== null && !reading.ok) {
+      this.report("research", unit, "failed", "the source collection cannot be researched", started);
+      throw new Stop("failed", reading.reason);
+    }
+    let record = await this.deps.ledger.readStep(fp!.fingerprint);
     let cost: number | null = null;
     let model: string | null = null;
     let why = "no research yet";
     // A record of these exact inputs that was kept or is being committed is used again, valid or not: a damaged one stops the run below, it never buys research again.
     const reusable = record?.status === "committing" || record?.status === "succeeded";
     if (!reusable) {
-      const bought = await this.buyResearch(fp.fingerprint, instruction, links, started);
+      const bought = reading?.ok ? await this.buySourceResearch(fp!.fingerprint, reading, started) : await this.buyResearch(fp!.fingerprint, instruction, links, started);
       cost = bought.costUsd;
       model = bought.model;
-      record = this.record("research", unit, fp, { status: "committing", proposal: bought.proposal, changeSetId: `cs-research-${fp.fingerprint.slice(0, 16)}`, costUsd: cost, model });
+      record = this.record("research", unit, fp!, { status: "committing", proposal: bought.proposal, changeSetId: `cs-research-${fp!.fingerprint.slice(0, 16)}`, costUsd: cost, model });
       await this.deps.ledger.writeStep(record);
     } else {
       why = record!.status === "succeeded" ? "the research made earlier for this instruction; no new search or model call" : "committing the research found before the server stopped; no new search or model call";
@@ -591,17 +619,17 @@ export class Pass {
     if (!isResearchProposal(record!.proposal)) throw new Stop("failed", STORED_RESEARCH_INVALID);
     const proposal = record!.proposal;
     const ops = researchOps(this.doc, proposal);
-    if (ops.length > 0) await this.commit("Research from the instruction", [{ id: record!.changeSetId!, ops }]);
+    if (ops.length > 0) await this.commit(reading === null ? "Research from the instruction" : "Research from the source collection", [{ id: record!.changeSetId!, ops }]);
     await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs: { sources: digest(proposal.sources.map((s) => s.id)) }, at: this.deps.now() });
     const unsupported = proposal.claims.filter((c) => c.status === "unsupported").length;
     if (proposal.quotes.found < proposal.quotes.offered) {
       this.findings.push({
         code: "research_quotes_not_found",
         severity: "info",
-        message: `${proposal.quotes.offered - proposal.quotes.found} of the ${proposal.quotes.offered} passages the researcher quoted are not in its pages and were left out${unsupported > 0 ? `; ${unsupported} claim${unsupported === 1 ? " is" : "s are"} kept as unsupported and will not be narrated` : ""}`,
+        message: `${proposal.quotes.offered - proposal.quotes.found} of the ${proposal.quotes.offered} passages the researcher quoted are not in its ${reading === null ? "pages" : "transcripts"} and were left out${unsupported > 0 ? `; ${unsupported} claim${unsupported === 1 ? " is" : "s are"} kept as unsupported and will not be narrated` : ""}`,
       });
     }
-    this.deps.log("research_committed", { productionId: unit, sources: proposal.sources.length, claims: proposal.claims.length, unsupported, quotesOffered: proposal.quotes.offered, quotesFound: proposal.quotes.found });
+    this.deps.log("research_committed", { productionId: unit, collection: reading !== null, sources: proposal.sources.length, claims: proposal.claims.length, unsupported, quotesOffered: proposal.quotes.offered, quotesFound: proposal.quotes.found });
     this.report("research", unit, "ran", why, started, cost, model);
   }
 
@@ -684,6 +712,32 @@ export class Pass {
     const texts = new Map(pages.map((p) => [textHash(p.text), p.text]));
     for (const source of parsed.proposal.sources) await this.deps.service.writeSourceText(this.productionId, texts.get(source.blob)!);
     return { proposal: parsed.proposal, costUsd, model: bought.model };
+  }
+
+  /**
+   * Asks the researcher about a source collection's transcripts (#407): no
+   * search and no page is read. The text of each cited document is stored
+   * before the proposal is returned, as for a page.
+   */
+  private async buySourceResearch(fingerprint: string, reading: Extract<SourceReading, { ok: true }>, started: number): Promise<{ proposal: ResearchProposal; costUsd: number; model: string }> {
+    const bought = await this.callModel({
+      role: "researcher",
+      fingerprint,
+      step: { kind: "research", unit: this.productionId, started },
+      what: "research",
+      exhausted: RESEARCHER_EXHAUSTED,
+      systemPrompt: SOURCE_RESEARCHER_SYSTEM_PROMPT,
+      schema: SOURCE_RESEARCH_SCHEMA,
+      input: reading.input,
+    });
+    const parsed = parseSourceResearch(bought.output, reading.chunks, this.deps.library!, this.deps.now());
+    if (!parsed.ok) {
+      this.report("research", this.productionId, "failed", parsed.message, started, bought.costUsd, bought.model);
+      throw new Stop("failed", `research was not usable: ${parsed.message}; Resume tries again`);
+    }
+    const texts = new Map(reading.chunks.map(({ chunk }) => [textHash(chunk.text), chunk.text]));
+    for (const source of parsed.proposal.sources) await this.deps.service.writeSourceText(this.productionId, texts.get(source.blob)!);
+    return { proposal: parsed.proposal, costUsd: bought.costUsd, model: bought.model };
   }
 
   /** Settles with `work`, or ends the pass as stopped the moment the person stops the run; anything else `work` throws is left to throw. */

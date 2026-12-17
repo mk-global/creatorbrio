@@ -88,6 +88,13 @@ export interface RunRecord {
    */
   pipeline?: "narrated";
   /**
+   * The source collection a narrated run researches (#407): its transcripts,
+   * read through the source library, instead of the web. Set when the run
+   * starts and kept for its life, like the pipeline; the production document
+   * does not hold it. Absent: research reads the web.
+   */
+  source?: { collectionId: string };
+  /**
    * The person's "Try once more" presses (#366), by scene id: each names the
    * exact request (its narrate fingerprint) of a take the narration engine
    * charged for and did not deliver. The next pass that narrates sends it once
