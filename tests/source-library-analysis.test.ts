@@ -13,7 +13,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { analyserKey, shotsAnalyser, SHOTS, subtitlesAnalyser, SUBTITLES } from "@/lib/video/library/analysers";
+import { analyserKey, shotsAnalyser, SHOTS, SPEECH, subtitlesAnalyser, SUBTITLES } from "@/lib/video/library/analysers";
 import { cutTimes, shotsFromCuts } from "@/lib/video/library/shots";
 import { readLibrarySnapshot } from "@/lib/video/library/snapshot";
 import { chooseStreams, MAX_CUE_CHARS, MAX_WORDS, parseSubRip, spokenLines, transcriptFromCues } from "@/lib/video/library/subtitles";
@@ -335,7 +335,7 @@ describe.skipIf(FFMPEG_MISSING)(`analysis jobs on clips made by FFmpeg${FFMPEG_M
     await upgraded.start();
     await upgraded.idle();
     expect(await readdir(path.join(registry.objectDir(record.mediaId), "analysis"))).toEqual(
-      [analyserKey(SHOTS), analyserKey(raised), analyserKey(SUBTITLES)].map(encodeURIComponent).sort()
+      [analyserKey(SHOTS), analyserKey(raised), analyserKey(SPEECH), analyserKey(SUBTITLES)].map(encodeURIComponent).sort()
     );
     const after = await read();
     expect(after.analysis(record.mediaId)!.analysers.shots).toEqual(raised);

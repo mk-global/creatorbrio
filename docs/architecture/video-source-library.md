@@ -132,12 +132,14 @@ A version is published whole into `objects/<mediaId>/analysis/<analyser>@<versio
 |---|---|---|
 | `creatorbrio.subtitles@1` | `transcript.json` | Reads the video's text subtitles as its transcript (below), or records that it has none. |
 | `creatorbrio.shots@1` | `shots.json` | FFmpeg's scene-change detection on frames scaled to 256 pixels wide, at a score above 0.3; the shots tile the video. |
+| `creatorbrio.speech@1` | `transcript.json` | Hears the speech of a video that has no text subtitles it could read, with whisper.cpp ([below](#speech-recognition)); a video with no sound, or in which no words were heard, gets a transcript with no words; a video with text subtitles is not transcribed. It runs last, because it is the slow one. |
 
 `readLibrarySnapshot(registry, collections)` (`src/lib/video/library/snapshot.ts`) reads, for each media of the collections it is given, each analyser's newest published version, and a media is in the snapshot once it has both a transcript and shots.
+Its transcript is its text subtitles' when they hold one (`transcriptOrigin: "subtitles"`), and otherwise the speech recognized in it (`"speech-recognition"`), and `analysers.transcript` names the analyser it came from.
 It reads the media's [scene summaries](#scene-summaries) (`creatorbrio.scenes@<prompt version>.<hash>/scenes.json`, `src/lib/video/library/scenes.ts`, #440) made from exactly that transcript and those shots, of the newest prompt version, and none when there are none, or when a stored file was made from other inputs, is damaged, is in a folder other than its own version's, holds a scene the library's own validation would refuse or does not fit the shots, so one bad file leaves a media without scenes instead of refusing the library.
 A stored scene is read with the contract's fields only.
 `readStoredLibrarySnapshot(registry)` gives it the collections people created, so media in no collection are left out.
-The job files record counts only, never subtitle text, and no subtitle text is logged.
+The job files record counts only, never subtitle text or heard words, and neither is logged.
 
 ### Text subtitles
 
@@ -212,6 +214,31 @@ Both are a person's, over the Production API's authority; agents are refused.
 No response, ledger entry or log holds dialogue, a summary or a path.
 The log events are `[video library] scenes_run_started`, `scenes_media_summarised`, `scenes_media_failed`, `scenes_call_unsettled`, `scenes_media_error`, `scenes_ledger_error`, `scenes_lock_error`, `scenes_run_error` and `scenes_run_finished`, with ids, states, counts and dollars; a paid call that fails, is uncertain or is refused is logged as `scenes_media_failed` by media id, code and cost only.
 
+### Speech recognition
+
+A video with no text subtitle stream it could read is transcribed once, by whisper.cpp running locally (`src/lib/video/library/speech.ts`, #418); a video with one is never transcribed, whatever its subtitles hold.
+No paid speech service is used, and only English is heard.
+whisper.cpp's `whisper-cli` is found like FFmpeg (`CREATORBRIO_WHISPER_CLI`, else the usual places), and the model is the ggml file named by `CREATORBRIO_WHISPER_MODEL`, the one narration's check uses (`ggml-medium.en` is the one tested).
+
+- **Reading a film.** The sound is extracted once to 16 kHz mono on the media's own timeline (a sound stream that starts late is padded, `aresample=async=1:first_pts=0`), nothing is read past the end of the sound, and FFmpeg's `silencedetect` finds its silences (quieter than -35 dB for 0.3 s) and its quiet stretches (-25 dB for 0.15 s), since a soundtrack can leave no silence at all.
+  It is read in segments of about ten minutes, each written to its own file and read by its own whisper.cpp call, with a deadline of three times its length (at least five minutes), at most 4 MiB of output, and the job's abort.
+  whisper.cpp runs with `-mc 0`, so the text it heard before never conditions what it hears next: without it, it repeated one line through a music passage of a real film.
+  A segment is cut at the middle of the longest silence within a minute of its nominal end, else of the longest quiet stretch there, else of the first of either after it, and no segment is longer than twice the nominal length: with no quiet at all by then, it is cut there.
+  So no word is split, heard twice or lost at a cut unless a film has no stretch quieter than -25 dB for twenty minutes, where a forced cut may split one word.
+  Overlapping windows or a window into one long file do not work: whisper.cpp's word times are too loose near a window's edge to tell which of two windows a word belongs to, and given a window it reads past its end.
+  A segment's file starts where the silence it begins in ends, because whisper.cpp dates its first words from the file's start.
+- **The transcript.** whisper.cpp reports each word with its own time (one word per line, `-ml 1 -sow`); the words are held inside their segment and in order, and a word said to start in a silence it outlasts starts where the silence ends.
+  Its annotations of sounds, in square brackets or parentheses over up to eight of its words ("[MUSIC PLAYING]", "(suspenseful music)"), and music notes are left out.
+  They become the transcript by the same rules as subtitle cues (sentences at punctuation, a new speaker's dash, a silence of two seconds or 80 words), so the library treats both alike.
+  Word times are close to the speech, not exact.
+  On the first four minutes of Tears of Steel with its subtitles taken out, `ggml-medium.en` heard 88% of the official subtitles' words, 85% of what it heard matched them (most differences are spellings, such as "Tom" for "Thom"), the two runs gave the same transcript, and each took about ten seconds on this Mac; no silence under the soundtrack was quiet enough to cut in, so it was one segment.
+- **What is recorded.** `transcript.json` holds the transcript with its source: whisper.cpp's version line, the model's file name and SHA-256, the segment length and where it was cut.
+  The analyser's version stays `1` across models: a model with another name does not transcribe again by itself; raising the version does, and each transcript says which model heard it.
+- **Failures.** A missing `whisper-cli` is `tool_missing` and a model that is not set or not a file is `model_missing`, both configuration failures naming what is missing.
+  A model file put where the setting names is found by a person's retry; installing `whisper-cli` or changing the setting needs a restart first, because the server finds its tools and reads its environment once.
+  A timeout or an abort is transient, a tool that fails is `tool_failed`, and a segment with more words than whisper.cpp's parser holds is `too_many_words`.
+  A film is long and the work CPU-heavy, so it runs as one media job at a time, after the media's other analyses.
+
 ### Reading and retrying analyses
 
 A person reads a media's analyses and retries a failed one over the Production API's authority, as for media; agents are refused (#422, `src/lib/video/library/api.ts`).
@@ -219,7 +246,9 @@ A person reads a media's analyses and retries a failed one over the Production A
 | Route | Answers |
 |---|---|
 | `GET /api/video/library/media/:mediaId` | `{ mediaId, analyses }`: for each analyser version that applies, its state, attempts, failure class, code and message, and, once it succeeded, the counts it recorded (words, sentences, shots, or why there is no transcript). Media with nothing to analyse has none. |
-| `POST /api/video/library/media/:mediaId/retry` | `{ analyser }`, named as the list names it, queues a failed analysis again with its attempts reset (202). An analysis that has not failed is `job_not_failed` (409); an analyser that does not apply to the media, or does not exist, is `analysis_not_found` (404). |
+| `POST /api/video/library/media/:mediaId/retry` | `{ analyser }`, named as the list names it, queues a failed analysis again with its attempts reset (202). An analysis that has not failed is `job_not_failed` (409); an analyser that does not apply to the media, or does not exist, is `analysis_not_found` (404); one not named as `<id>@<version>` is `invalid_analyser` (400). |
+
+On both routes a media id that is not a SHA-256 digest in lowercase hex is `invalid_id` (400), and one that is not registered is `media_not_found` (404).
 
 Neither route returns an analysis's content, a path or an owner.
 
@@ -320,7 +349,6 @@ A render of both films' clips, recorded on #431, published `credits.txt` with th
 
 ## Not built yet
 
-- Whisper.cpp transcription for videos without text subtitles (B2: #418).
 - Importing the source approved under F4 ([#450](https://github.com/mk-global/creatorbrio/issues/450)).
 - Taking a media out of a collection or moving it to another ([#433](https://github.com/mk-global/creatorbrio/issues/433)): a media stays in the collection it was put in, so a collection created with the wrong rights is corrected by a new collection for media not yet put in it.
 - The composition helpers' implementations (B3).
