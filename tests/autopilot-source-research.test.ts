@@ -422,19 +422,29 @@ describe("what research over a collection reuses", () => {
     expect(stepOf(again.report, "research")).toMatchObject({ outcome: "reused", why: "unchanged" });
 
     // The scene summaries were written again: the research is kept, and the change is reported.
+    // Each claim whose passages are read with a scene summary is verified again (#408); research is not.
     const snapshot = fixtureSnapshot();
     const rewritten: LibrarySnapshot = { ...snapshot, analyses: snapshot.analyses.map((a) => (a.mediaId === FIXTURE_MEDIA.clip ? { ...a, scenes: a.scenes.map((s) => ({ ...s, summary: `${s.summary} (rewritten)` })) } : a)) };
     const before = (await doc()).research;
+    const researched = (await roles()).filter((r) => r === "researcher").length;
+    const verified = (await roles()).filter((r) => r === "verifier").length;
     const changed = await pass({ library: fixtureLibrary(rewritten) });
-    expect(await ws.modelCalls()).toBe(calls);
+    expect((await roles()).filter((r) => r === "researcher").length).toBe(researched);
+    const again2 = changed.report.steps.filter((s) => s.kind === "verify-claim" && s.outcome === "ran");
+    expect(again2.length).toBeGreaterThan(0);
+    expect((await roles()).filter((r) => r === "verifier").length).toBe(verified + again2.length);
+    for (const step of again2) expect(step.why).toBe("the transcript or scene summary its passages are read in changed since it was verified");
     expect(stepOf(changed.report, "research")).toMatchObject({ outcome: "reused", why: "research is present; it is never redone" });
     expect(changed.report.findings).toContainEqual(expect.objectContaining({ code: "source_collection_changed", severity: "info" }));
-    expect((await doc()).research).toEqual(before);
+    expect((await doc()).research!.sources).toEqual(before!.sources);
+    expect((await doc()).research!.claims.map((c) => [c.id, c.text, c.evidence])).toEqual(before!.claims.map((c) => [c.id, c.text, c.evidence]));
 
-    // Without the library the research is still kept, and nothing is compared or bought.
+    // Without the library the research and every verdict are kept, and nothing is compared or bought.
+    const settled = await ws.modelCalls();
     const offline = await pass({ library: null });
-    expect(await ws.modelCalls()).toBe(calls);
+    expect(await ws.modelCalls()).toBe(settled);
     expect(stepOf(offline.report, "research")).toMatchObject({ outcome: "reused", why: "research is present; it is never redone" });
+    expect(offline.report.steps.filter((s) => s.kind === "verify-claim").every((s) => s.outcome === "reused")).toBe(true);
   });
 
   it("reports a changed instruction as the instruction, not as the collection", { timeout: 60_000 }, async () => {

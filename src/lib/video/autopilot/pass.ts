@@ -54,10 +54,10 @@ import { automaticMayRevise, citesOf, isWrittenLine, judgeLine, LINE_WRITERS, li
 import { parseRevision, REVISE_PROMPT_VERSION, REVISE_SCHEMA, REVISE_SYSTEM_PROMPT, reviseInput } from "./revise";
 import { chapterViews, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORIAL_PROMPT_VERSION, EDITORIAL_RUBRIC_VERSION, isStoredFindings, keepsOrder, MAX_REPAIR_ROUNDS, parseFindings, takenOn, type ChapterRepair, type ChapterView, type EditorialFinding } from "./editorial";
 import { canCommit, isChapterRepair, linesWritten, parseRepair, REPAIR_SCHEMA, REPAIR_SYSTEM_PROMPT, repairInput, repairOps, roomMs, sectionsOf, tooLong } from "./editorial-repair";
-import { contextAround, isStoredVerification, locateQuote, parseVerdict, sameVerification, unsupportedWithoutPassages, verificationOf, VERIFIER_SYSTEM_PROMPT, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, VERIFY_SCHEMA, verifyInput, type LocatedPassage } from "./verification";
+import { chunksByBlob, citesTranscript, contextAround, isStoredVerification, isTranscriptSource, locateQuote, parseVerdict, sameVerification, TRANSCRIPT_LAYOUT_VERSION, TRANSCRIPT_VERIFIER_SYSTEM_PROMPT, transcriptWindow, unsupportedWithoutPassages, verificationOf, VERIFIER_SYSTEM_PROMPT, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, VERIFY_SCHEMA, verifyInput, type LocatedPassage, type TranscriptWindow } from "./verification";
 import { fit, hasResearch, isResearchProposal, parseResearch, RESEARCH_PROMPT_VERSION, RESEARCH_SCHEMA, RESEARCHER_SYSTEM_PROMPT, researchInput, researchOps, SEARCH_CAP_USD, storableUrl, type ResearchProposal } from "./research";
 import { parseSourceResearch, readCollection, SOURCE_RESEARCH_SCHEMA, SOURCE_RESEARCHER_SYSTEM_PROMPT, sourceResearchInputs, type SourceReading } from "./source-research";
-import type { SourceLibrary } from "@/types/source-library";
+import type { SourceLibrary, TranscriptChunk } from "@/types/source-library";
 import { LIMITS } from "@/lib/video/production/limits";
 import { CLAIM_VERDICTS, PRODUCTION_STAGES, type Claim, type ClaimVerification, type NarrationDirection, type NarrationEngineName, type Production, type ProductionStage, type Scene, type VoiceSettings } from "@/types/production";
 import type { BrandNarration } from "@/types/brand";
@@ -145,6 +145,27 @@ interface VerifyWork {
   fp: { fingerprint: string; inputs: Record<string, string> };
   started: number;
   records: StepRecord[];
+  /**
+   * For a claim citing a source collection's transcript (#408), each piece of
+   * evidence's window in order: null for evidence that is not a transcript's,
+   * "missing" for one whose quote no longer resolves. Null for any other claim.
+   */
+  windows: TranscriptWindows | null;
+}
+
+type TranscriptWindows = Array<TranscriptWindow | "missing" | null>;
+
+/**
+ * Why a claim whose content is unchanged is verified again: what changed among
+ * the inputs its last verification named, a transcript window (#408) or the
+ * verifier's own versions.
+ */
+function unchangedClaimWhy(work: VerifyWork): string {
+  const last = work.records.reduce<StepRecord | null>((newest, r) => (newest === null || r.at > newest.at ? r : newest), null);
+  const changed = last ? changedInputs(last.inputs, work.fp.inputs) : [];
+  if (changed.includes("transcripts")) return "the transcript or scene summary its passages are read in changed since it was verified";
+  if (changed.includes("layout")) return "how a transcript passage is shown to the verifier changed since it was verified";
+  return "the verifier's prompt or rubric changed since it was verified";
 }
 
 /** A verdict to commit: bought now, or recorded earlier for these exact inputs and used again. */
@@ -806,16 +827,33 @@ export class Pass {
     const earlier = new Map<string, StepRecord[]>();
     for (const record of await this.deps.ledger.listSteps()) if (record.kind === "verify-claim") earlier.set(record.unit, [...(earlier.get(record.unit) ?? []), record]);
     const pending: VerifyWork[] = [];
-    for (const claim of this.doc.research?.claims ?? []) {
-      if (!needsVerification(claim)) continue;
+    // A run made from a source collection reads a transcript passage in its window through the source library (#408).
+    // Without the library a verdict a transcript claim holds is kept as it is, and one with none waits for the library, as research does: nothing is judged, bought or cleared.
+    const collectionId = this.run.source?.collectionId ?? null;
+    const claims = (this.doc.research?.claims ?? []).filter(needsVerification);
+    const offline = collectionId !== null && !this.deps.library;
+    if (offline && claims.some((c) => this.citesTranscriptSource(c) && !currentVerification(this.doc, c))) {
+      this.report("verify-claim", this.productionId, "failed", "the source library is not available to read the transcript passages", Date.now());
+      throw new Stop("failed", NO_SOURCE_LIBRARY);
+    }
+    const chunks = collectionId !== null && this.deps.library ? chunksByBlob(this.deps.library, collectionId) : null;
+    for (const claim of claims) {
       const started = Date.now();
-      const fp = fingerprint({ kind: "verify-claim", unit: claim.id, inputs: { basis: claimBasis(this.doc, claim), prompt: VERIFY_PROMPT_VERSION, rubric: VERIFY_RUBRIC_VERSION } });
+      if (offline && this.citesTranscriptSource(claim)) {
+        this.report("verify-claim", claim.id, "reused", "kept as it is: the source library is not available to read the transcript it is read in", started);
+        continue;
+      }
+      const windows = chunks && this.deps.library ? this.transcriptWindows(claim, this.deps.library, chunks) : null;
+      // Only a claim citing a transcript names its windows: every other claim's fingerprint is exactly what it was before #408.
+      const inputs: Record<string, unknown> = { basis: claimBasis(this.doc, claim), prompt: VERIFY_PROMPT_VERSION, rubric: VERIFY_RUBRIC_VERSION };
+      if (windows) Object.assign(inputs, { transcripts: windows, layout: TRANSCRIPT_LAYOUT_VERSION });
+      const fp = fingerprint({ kind: "verify-claim", unit: claim.id, inputs });
       const records = earlier.get(claim.id) ?? [];
       const made = records.find((r) => r.status === "succeeded" && r.fingerprint === fp.fingerprint);
       const held = currentVerification(this.doc, claim);
       // The document's verdict is current only if it is the one made under these versions: an undo or a restore can bring back an older version's verdict for the same content.
       if (held && (made ? sameVerification(made.proposal, held) : records.length === 0)) this.report("verify-claim", claim.id, "reused", made ? "unchanged" : "assessed before this ledger; kept as it is", started);
-      else pending.push({ claim, fp, started, records });
+      else pending.push({ claim, fp, started, records, windows });
     }
     if (pending.length === 0) return;
     const outcome = await eachLimited(pending, VERIFY_CONCURRENCY, (work, stopped) => this.verifyClaim(work, stopped));
@@ -855,6 +893,26 @@ export class Pass {
     if (commitFailure) throw commitFailure;
   }
 
+  /** Whether a claim cites a source collection's transcript (#408). */
+  private citesTranscriptSource(claim: Claim): boolean {
+    const sources = new Map((this.doc.research?.sources ?? []).map((s) => [s.id, s]));
+    return (claim.evidence ?? []).some((e) => {
+      const source = sources.get(e.sourceId);
+      return source !== undefined && isTranscriptSource(source);
+    });
+  }
+
+  /** Each piece of a claim's evidence read in its transcript window (#408), or null when the claim cites no transcript. */
+  private transcriptWindows(claim: Claim, library: SourceLibrary, chunks: ReadonlyMap<string, TranscriptChunk>): TranscriptWindows | null {
+    if (!this.citesTranscriptSource(claim)) return null;
+    const sources = new Map((this.doc.research?.sources ?? []).map((s) => [s.id, s]));
+    return (claim.evidence ?? []).map((e) => {
+      const source = sources.get(e.sourceId);
+      if (!source || !isTranscriptSource(source)) return null;
+      return transcriptWindow(library, chunks, this.run.source!.collectionId, source.blob, e.quote) ?? "missing";
+    });
+  }
+
   /** One claim's verdict: recorded earlier for this content, decided without a call when no passage is stored, or the verifier's. */
   private async verifyClaim(work: VerifyWork, stopped: () => boolean): Promise<VerifyResult> {
     const { claim, fp, started } = work;
@@ -866,24 +924,38 @@ export class Pass {
       return { kind: "verdict", claim, record: stored, why: "the verdict made earlier for this content; no new model call", cost: null, model: null, started, reused: true };
     }
     const passages: LocatedPassage[] = [];
-    let missing = false;
-    for (const evidence of claim.evidence ?? []) {
+    // Which kind of passage is missing: when only transcripts are, the reason says the collection changed rather than the stored text (#408).
+    let missingSource = false;
+    let missingTranscript = false;
+    for (const [i, evidence] of (claim.evidence ?? []).entries()) {
       const source = this.doc.research!.sources.find((s) => s.id === evidence.sourceId);
+      // A transcript passage is read in the window the fingerprint names, never cut from the stored text (#408).
+      const window = work.windows?.[i] ?? null;
+      if (window === "missing") {
+        missingTranscript = true;
+        continue;
+      }
+      if (source && window) {
+        passages.push({ sourceTitle: source.title, quote: evidence.quote, transcript: window });
+        continue;
+      }
       const text = source ? await this.deps.service.readSourceText(this.productionId, source.blob) : null;
       const at = text ? locateQuote(text, evidence.quote) : null;
       if (!source || !text || !at) {
-        missing = true;
+        missingSource = true;
         continue;
       }
       passages.push({ sourceTitle: source.title, quote: evidence.quote, context: contextAround(text, at) });
     }
+    const missing = missingSource || missingTranscript;
+    const missingFrom = missingTranscript && !missingSource ? "transcript" : "source";
     let verification: ClaimVerification;
     let cost: number | null = null;
     let model: string | null = null;
     let why: string;
     if (passages.length === 0) {
-      verification = unsupportedWithoutPassages(basis, (claim.evidence?.length ?? 0) > 0);
-      why = "no cited passage is in a stored source; unsupported without a model call";
+      verification = unsupportedWithoutPassages(basis, (claim.evidence?.length ?? 0) > 0, missingFrom);
+      why = missingFrom === "transcript" ? "no cited passage is in the source collection's transcript as it is now; unsupported without a model call" : "no cited passage is in a stored source; unsupported without a model call";
     } else {
       // Checked here, not left to the reservation, so a claim out of attempts never stops the claims beside it.
       if ((await this.attemptsMade(fp.fingerprint, "verifier")) >= MAX_ATTEMPTS) return { kind: "unassessed", claim, started, why: `${MAX_ATTEMPTS} attempts did not give a usable verdict` };
@@ -895,7 +967,7 @@ export class Pass {
           step: { kind: "verify-claim", unit: claim.id, started },
           what: "a claim's verification",
           exhausted: `a claim's verification was attempted ${MAX_ATTEMPTS} times without a usable verdict; ${CLAIM_RETRY}`,
-          systemPrompt: VERIFIER_SYSTEM_PROMPT,
+          systemPrompt: citesTranscript(passages) ? TRANSCRIPT_VERIFIER_SYSTEM_PROMPT : VERIFIER_SYSTEM_PROMPT,
           schema: VERIFY_SCHEMA,
           input: verifyInput(claim, passages),
           unless: stopped,
@@ -907,14 +979,14 @@ export class Pass {
       cost = bought.costUsd;
       model = bought.model;
       const judged = parseVerdict(bought.output);
-      const verdict = judged ? verificationOf(judged, missing ? "missing" : "found", basis) : null;
+      const verdict = judged ? verificationOf(judged, missing ? "missing" : "found", basis, missingFrom) : null;
       if (!verdict || !isStoredVerification(verdict, basis)) {
         this.report("verify-claim", claim.id, "failed", "the verdict was not in the requested shape", started, cost, model);
         throw new Stop("failed", "a claim's verification was not usable; Resume tries again");
       }
       verification = verdict;
       // An edit clears a claim's verdict, so a claim with none was edited when the ledger holds records of it; one that keeps a current verdict is here because the versions changed.
-      why = claim.verification ? (currentVerification(this.doc, claim) ? "the verifier's prompt or rubric changed since it was verified" : "the claim changed since it was verified") : work.records.length > 0 ? "the claim changed since it was verified" : "not verified yet";
+      why = claim.verification ? (currentVerification(this.doc, claim) ? unchangedClaimWhy(work) : "the claim changed since it was verified") : work.records.length > 0 ? "the claim changed since it was verified" : "not verified yet";
     }
     const record = this.record("verify-claim", claim.id, fp, { status: "committing", proposal: verification, changeSetId: `cs-verify-${fp.fingerprint.slice(0, 16)}`, costUsd: cost, model });
     await this.deps.ledger.writeStep(record);

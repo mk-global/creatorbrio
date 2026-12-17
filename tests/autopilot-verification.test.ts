@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import path from "node:path";
 
@@ -446,6 +447,44 @@ const FIVE = {
     "The light was automated in 1987",
   ].map((quote) => ({ text: `${quote}.`, sensitive: false, evidence: [{ page: "S1", quote }] })),
 };
+
+describe("a claim citing web pages, after #408", () => {
+  // Recorded from the code before #408 (12ba5f6): a web claim's verification is unchanged, so no verdict is bought again.
+  const BEFORE = {
+    fingerprints: [
+      ["claim-1e9b6e721d6e0743", "61b24726a90d67bd42d0a66c4843d53c9fbf4cc9fda4e1d516b55722a55a79ae"],
+      ["claim-45ec3e6e6b737c7b", "449268aea6c6745e47b08758aa152f614c58c856b7ea5798760894dec1e7c4d6"],
+      ["claim-598f0cd443af00da", "666e0cd006322006ec6360d672c9e2c210057bc9bbca177032f463b94bc7d8ad"],
+      ["claim-84938f0bab3a27f0", "def57aca9e0f29b5543249fbd820a1c73e4553ae380f33f506f1f2b81345fc06"],
+      ["claim-c9b6e77a4279a966", "83f73c457cfb4eb648901bc86bae433e661dc69b56d262ed69adbe16cad975b3"],
+    ],
+    inputs: [
+      "0fe3ccc889e3804a70d02fae37eb5ccf1fc7bf42d889df4563d1b68167ecdf3e",
+      "6ecfb119cdfeb690b9019e9b620b97db4d9c0e3ae0b96718576c6d0c86148b8f",
+      "928f2a5374d14d6ed14690b662ffba55c85f518ae4788fe40ce3343d011e2c4e",
+      "983fd684019c496d069ee981199adc0a054d8873e95ad4f563080217ead97b9e",
+      "9e76ea0d3172aae7af19ff2c8b08cad133d0ca594f99e2c0e44981d498ca9fc0",
+    ],
+    instructions: "366f4cea135cbaa257a22a1f44916e34b48aea2501296f5434f25ff998071a11",
+  };
+  const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+
+  it("has the same fingerprint, the same verifier input and the same instructions as before", { timeout: 60_000 }, async () => {
+    await ws.create("Tell the story of the Port Elm lighthouse");
+    const instructions: string[] = [];
+    const { runtime, seen } = stubRuntime({
+      verify: (call) => {
+        instructions.push(call.systemPrompt);
+        return { status: "succeeded", output: { verdict: "supported", reason: "It says so." }, costUsd: 0.04, model: "stub" };
+      },
+    });
+    await pass(runtime);
+    const recorded = (await ledger().listSteps()).filter((r) => r.kind === "verify-claim").map((r) => [r.unit, r.fingerprint]).sort();
+    expect(recorded).toEqual(BEFORE.fingerprints);
+    expect(seen.inputs.map(sha).sort()).toEqual(BEFORE.inputs);
+    expect([...new Set(instructions.map(sha))]).toEqual([BEFORE.instructions]);
+  });
+});
 
 describe("how verification spends", () => {
   it(`runs at most ${VERIFY_CONCURRENCY} verifications at once`, { timeout: 60_000 }, async () => {
