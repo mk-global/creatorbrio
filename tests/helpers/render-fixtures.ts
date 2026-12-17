@@ -6,6 +6,7 @@
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import { creditsText, type RenderCredits } from "@/lib/video/render/credits";
 import type { RenderManifest } from "@/lib/video/render/manifest";
 import type { RenderPipeline, RenderPipelineInput } from "@/lib/video/render/render-record";
 import type { VerificationReport } from "@/lib/video/render/verify";
@@ -26,11 +27,17 @@ export const FAILING: VerificationReport = {
   ],
 };
 
-export function fakeManifest(input: RenderPipelineInput, verification: VerificationReport): RenderManifest {
+/** One internal-only collection's credits, for a render that credits a source library collection (#430). */
+export const CREDITED: RenderCredits = {
+  collections: [{ id: "a-film", title: "A Film", basis: "open-licence", licence: "CC BY 3.0", use: "internal-only", credits: ["(CC) Example Foundation | example.org"] }],
+  internalOnly: true,
+};
+
+export function fakeManifest(input: RenderPipelineInput, verification: VerificationReport, credits: RenderCredits = { collections: [], internalOnly: false }): RenderManifest {
   const { request } = input;
   const format = request.production.format;
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     renderId: request.renderId,
     productionId: request.productionId,
     revision: request.revision,
@@ -47,6 +54,8 @@ export function fakeManifest(input: RenderPipelineInput, verification: Verificat
     workers: 1,
     loudness: { targetLufs: -14, truePeakCeilingDb: -1, measured: null, normalisation: "no-audio" },
     verification,
+    collections: credits.collections,
+    internalOnly: credits.internalOnly,
     outputs: [],
     timings: { overlayMs: 0, videoMs: 0, audioMs: 0, executeMs: 0, verifyMs: 0 },
     createdAt: "2026-11-06T00:00:00.000Z",
@@ -67,9 +76,11 @@ export interface FakePipeline extends RenderPipeline {
 /**
  * A pipeline that runs `step` (when given) and then writes its outputs and
  * returns `verification`. `step` may throw to fail the attempt or wait on the
- * signal to model a long render.
+ * signal to model a long render. With `credits` that credit a collection it
+ * also writes `credits.txt` and credits them in its manifest, as the real
+ * pipeline does (#430).
  */
-export function fakePipeline(step?: (input: RenderPipelineInput, call: number) => Promise<void>, verification: VerificationReport = PASSING): FakePipeline {
+export function fakePipeline(step?: (input: RenderPipelineInput, call: number) => Promise<void>, verification: VerificationReport = PASSING, credits?: RenderCredits): FakePipeline {
   const calls: RenderPipelineInput[] = [];
   return {
     calls,
@@ -77,7 +88,8 @@ export function fakePipeline(step?: (input: RenderPipelineInput, call: number) =
       calls.push(input);
       await step?.(input, calls.length);
       await writeOutputs(input.workDir);
-      return { manifest: fakeManifest(input, verification), verification };
+      if (credits?.collections.length) await writeFile(path.join(input.workDir, "credits.txt"), creditsText(credits));
+      return { manifest: fakeManifest(input, verification, credits), verification };
     },
   };
 }

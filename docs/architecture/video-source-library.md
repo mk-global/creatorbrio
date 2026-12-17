@@ -19,7 +19,7 @@ A change to the contract is agreed on #403 first.
   Under `third-party-exception` the exception is the basis, and a licence the person records is information about the material, such as the licence its owner offers it under: it is optional, and recording it never implies that the licence authorizes the use (#438).
   `use` is `publishable` or `internal-only`, with a note saying why, for material whose terms forbid publishing what is made from it (a soundtrack under a no-derivatives licence, for example).
   The basis is always the person's decision, and covers every clip from the collection: there is no per-clip approval.
-  Carrying the credits and the internal-only marking into the export package is [#430](https://github.com/mk-global/creatorbrio/issues/430).
+  A render of a collection's media carries its credits and internal-only marking in its export package ([rendering](video-rendering.md#credits-and-internal-use), #430).
 - **An analysis per media**:
   - a transcript, the production's own `Transcript` type unchanged, from the media's text subtitles or from speech recognition;
   - shots, which tile the media from start to end without gaps;
@@ -134,6 +134,8 @@ A version is published whole into `objects/<mediaId>/analysis/<analyser>@<versio
 | `creatorbrio.shots@1` | `shots.json` | FFmpeg's scene-change detection on frames scaled to 256 pixels wide, at a score above 0.3; the shots tile the video. |
 
 `readLibrarySnapshot(registry, collections)` (`src/lib/video/library/snapshot.ts`) reads, for each media of the collections it is given, each analyser's newest published version, and a media is in the snapshot once it has both a transcript and shots.
+It reads the media's scene summaries (`creatorbrio.scenes@<prompt version>.<hash>/scenes.json`, `src/lib/video/library/scenes.ts`, #440) made from exactly that transcript and those shots, of the newest prompt version, and none when a stored file was made from other inputs, is damaged, holds a scene the library's own validation would refuse or does not fit the shots, so one bad file leaves a media without scenes instead of refusing the library.
+A stored scene is read with the contract's fields only, and a character name is kept in a scene only when the media's dialogue holds it as whole words, compared as `searchCharacter` compares.
 `readStoredLibrarySnapshot(registry)` gives it the collections people created, so media in no collection are left out.
 The job files record counts only, never subtitle text, and no subtitle text is logged.
 
@@ -213,7 +215,7 @@ The log events are `[video library] collection_created` and `media_collected`, w
 ## Not built yet
 
 - Whisper.cpp transcription for videos without text subtitles, and scene summaries (B2: #418, #419).
-- The collections' credits and internal-only marking in the export package ([#430](https://github.com/mk-global/creatorbrio/issues/430)), and importing the qualification films and then the source approved under F4 ([#431](https://github.com/mk-global/creatorbrio/issues/431)).
+- Importing the qualification films and then the source approved under F4 ([#431](https://github.com/mk-global/creatorbrio/issues/431)).
 - Taking a media out of a collection or moving it to another ([#433](https://github.com/mk-global/creatorbrio/issues/433)): a media stays in the collection it was put in, so a collection created with the wrong rights is corrected by a new collection for media not yet put in it.
 - The composition helpers' implementations (B3).
 - Full-series indexing, an external volume and thumbnails (deferred on #398).

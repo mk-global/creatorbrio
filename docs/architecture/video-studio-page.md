@@ -24,6 +24,7 @@ It is a client of the [Production API](video-production-api.md) and nothing else
 5. **Preview** with Space or the transport: the picture, its sound and the music play together, with the captions and graphics the export draws.
    In a narrow window the Inspector, and below that the media bin too, give up width only as far as the preview needs to keep its transport whole, and the transport puts its timecode on a row of its own under the buttons (#368).
 6. **Export** from the header: the render is verified against the checks of the profile its canvas takes (Instagram Reel, or YouTube video for a 16:9 production) before the MP4, the SRT and WebVTT captions and the manifest can be downloaded.
+   A **Credits** download (`credits.txt`) is offered only when the render's files include it, which is when its media belong to a source library collection (#430).
 
 ## How it is built
 

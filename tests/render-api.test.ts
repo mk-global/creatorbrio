@@ -7,7 +7,7 @@
  * pipeline end to end on synthetic media.
  */
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, realpath, rm, symlink } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -15,6 +15,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { ApiContext } from "@/lib/video/production/api/handlers";
 import { COMPILER_VERSION } from "@/lib/video/render/compile";
+import { creditsText } from "@/lib/video/render/credits";
+import type { RenderManifest, RenderManifestV1 } from "@/lib/video/render/manifest";
 import { RenderFailure } from "@/lib/video/render/execute-types";
 import { RenderJobs } from "@/lib/video/render/jobs";
 import type { RenderPipeline } from "@/lib/video/render/render-record";
@@ -22,7 +24,7 @@ import type { GraphicsClip, Production } from "@/types/production";
 import { FFMPEG_MISSING, makeMedia, registerFixtureMedia } from "./helpers/media-fixtures";
 import { chromiumPath } from "./helpers/native-pdf";
 import { footageProduction, MEDIA } from "./helpers/production-fixtures";
-import { deferred, FAILING, fakePipeline, untilAborted } from "./helpers/render-fixtures";
+import { CREDITED, deferred, FAILING, fakePipeline, PASSING, untilAborted } from "./helpers/render-fixtures";
 import { restartApi } from "./helpers/api-contexts";
 
 const run = promisify(execFile);
@@ -338,7 +340,7 @@ describe("files", () => {
     const manifest = await send(files.GET, { human: true, range: "bytes=0-1" }, params(id, "manifest.json"));
     expect(manifest.status).toBe(200);
     expect(manifest.headers.get("accept-ranges")).toBeNull();
-    expect(manifest.body).toMatchObject({ schemaVersion: 1, renderId: id, productionId: PRODUCTION_ID });
+    expect(manifest.body).toMatchObject({ schemaVersion: 2, renderId: id, productionId: PRODUCTION_ID });
     expect((await send(files.GET, { human: true }, params(id, "captions.srt"))).headers.get("content-type")).toBe("application/x-subrip; charset=utf-8");
     expect((await send(files.GET, { human: true }, params(id, "captions.vtt"))).buffer.toString()).toMatch(/^WEBVTT/);
 
@@ -348,6 +350,43 @@ describe("files", () => {
       expect(res.body.error.code).toBe("file_not_found");
     }
     expect((await send(files.GET, { human: true }, params("render-none", "video.mp4"))).body.error.code).toBe("render_not_found");
+  });
+
+  it("serves a crediting render's credits.txt as text, and lists it only for a render that has one (#430)", async () => {
+    const ctx = usePipeline(fakePipeline(undefined, PASSING, CREDITED));
+    await createProduction();
+    const { body } = await requestRender();
+    await ctx.renders.idle();
+    const id = body.render.renderId;
+    expect((await send(one.GET, { human: true }, params(id))).body).toMatchObject({ state: "succeeded", files: ["video.mp4", "manifest.json", "captions.srt", "captions.vtt", "credits.txt"] });
+    const credits = await send(files.GET, { human: true }, params(id, "credits.txt"));
+    expect(credits.status).toBe(200);
+    expect(credits.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    expect(credits.headers.get("content-disposition")).toBe(`attachment; filename="${PRODUCTION_ID}-${id}-credits.txt"`);
+    expect(credits.buffer.toString("utf-8")).toBe(creditsText(CREDITED));
+    expect((await send(files.GET, { human: true }, params(id, "manifest.json"))).body).toMatchObject({ collections: CREDITED.collections, internalOnly: true });
+  });
+
+  it("still lists and serves a render published before credits, with its schema 1 manifest and four files (#430)", async () => {
+    const ctx = usePipeline(fakePipeline());
+    await createProduction();
+    const { body } = await requestRender();
+    await ctx.renders.idle();
+    const id = body.render.renderId;
+    // The render folder as a render before schema 2 left it: a schema 1 manifest without credits.
+    const file = ctx.renders.filePath(PRODUCTION_ID, id, "manifest.json");
+    const current = JSON.parse(await readFile(file, "utf-8")) as Partial<RenderManifest>;
+    delete current.collections;
+    delete current.internalOnly;
+    const older = { ...current, schemaVersion: 1 } as RenderManifestV1;
+    await writeFile(file, JSON.stringify(older, null, 2) + "\n");
+
+    expect((await send(one.GET, { human: true }, params(id))).body).toMatchObject({ state: "succeeded", files: ["video.mp4", "manifest.json", "captions.srt", "captions.vtt"] });
+    const manifest = await send(files.GET, { human: true }, params(id, "manifest.json"));
+    expect(manifest.status).toBe(200);
+    expect(manifest.body).toMatchObject({ schemaVersion: 1, renderId: id });
+    expect(manifest.body).not.toHaveProperty("collections");
+    expect((await send(files.GET, { human: true }, params(id, "video.mp4"))).status).toBe(200);
   });
 
   it("never serves the files of a render that failed verification", async () => {
@@ -471,7 +510,7 @@ describe.skipIf(E2E_MISSING)(`the real pipeline through the API${E2E_MISSING ? `
 
     const manifest = (await send(files.GET, { human: true }, params(id, "manifest.json"))).body;
     expect(manifest).toMatchObject({
-      schemaVersion: 1,
+      schemaVersion: 2,
       productionId: PRODUCTION_ID,
       revision: 7,
       profile: { id: "instagram", version: 1 },
@@ -508,6 +547,6 @@ describe.skipIf(E2E_MISSING)(`a real 16:9 export${E2E_MISSING ? ` (skipped: ${E2
     const done = await send(one.GET, { human: true }, params(id));
     expect(done.body, JSON.stringify(done.body)).toMatchObject({ state: "succeeded", verification: { ok: true, failedChecks: [] } });
     const manifest = (await send(files.GET, { human: true }, params(id, "manifest.json"))).body;
-    expect(manifest).toMatchObject({ profile: { id: "youtube", version: 1 }, canvas: { width: 1920, height: 1080, fps: 30 }, inputs: [], verification: { ok: true } });
+    expect(manifest).toMatchObject({ profile: { id: "youtube", version: 1 }, canvas: { width: 1920, height: 1080, fps: 30 }, inputs: [], verification: { ok: true }, collections: [], internalOnly: false });
   });
 });

@@ -19,7 +19,7 @@ import { RenderJobs } from "@/lib/video/render/jobs";
 import { classifyRenderError, type RenderJob, type RenderPipeline } from "@/lib/video/render/render-record";
 import type { Production } from "@/types/production";
 import { footageProduction } from "./helpers/production-fixtures";
-import { deferred, FAILING, fakePipeline, untilAborted } from "./helpers/render-fixtures";
+import { CREDITED, deferred, FAILING, fakeManifest, fakePipeline, PASSING, untilAborted, writeOutputs } from "./helpers/render-fixtures";
 
 const quiet = () => undefined;
 let root: string;
@@ -85,7 +85,7 @@ describe("a render that succeeds", () => {
     const dir = runner.renderDir(job.productionId, job.renderId);
     expect((await readdir(dir)).sort()).toEqual(["captions.srt", "captions.vtt", "job.json", "manifest.json", "request.json", "verification.json", "video.mp4"]);
     const manifest = JSON.parse(await readFile(path.join(dir, "manifest.json"), "utf-8"));
-    expect(manifest).toMatchObject({ schemaVersion: 1, renderId: job.renderId, productionId: production.id, revision: production.revision });
+    expect(manifest).toMatchObject({ schemaVersion: 2, renderId: job.renderId, productionId: production.id, revision: production.revision });
     expect(JSON.stringify(manifest)).not.toContain(root);
     expect(pipeline.calls[0].request.production).toEqual(production);
     expect((await readdir(root)).sort()).toEqual([".staging", production.id]);
@@ -816,5 +816,64 @@ describe("a schema upgrade (#351)", () => {
     expect(same).toMatchObject({ created: false, job: { renderId: legacy.renderId } });
     expect(editedAgain).toMatchObject({ created: false, job: { renderId: edited.job.renderId } });
     expect(await runner.list(base.id)).toHaveLength(3);
+  });
+});
+
+describe("credits in the package (#430)", () => {
+  it("publishes credits.txt beside a manifest that credits a collection, and serves it", async () => {
+    const runner = jobs(fakePipeline(undefined, PASSING, CREDITED));
+    await runner.start();
+    const { job } = await runner.request(footageProduction(), "instagram");
+    const done = await finished(runner, job);
+    expect(done).toMatchObject({ state: "succeeded" });
+    expect(done.outputs!.map((o) => o.name)).toEqual(["video.mp4", "manifest.json", "captions.srt", "captions.vtt", "credits.txt"]);
+    const dir = runner.renderDir(job.productionId, job.renderId);
+    expect(await readFile(path.join(dir, "credits.txt"), "utf-8")).toMatch(/^INTERNAL USE ONLY/);
+    expect(JSON.parse(await readFile(path.join(dir, "manifest.json"), "utf-8"))).toMatchObject({ collections: CREDITED.collections, internalOnly: true });
+  });
+
+  it.each([
+    ["credits a collection without writing credits.txt", true, false, /did not produce credits\.txt/],
+    ["writes credits.txt without crediting a collection", false, true, /produced credits\.txt without crediting/],
+  ])("fails a render whose pipeline %s, and publishes nothing", async (_, credits, file, message) => {
+    const pipeline: RenderPipeline = {
+      async run(input) {
+        await writeOutputs(input.workDir);
+        if (file) await writeFile(path.join(input.workDir, "credits.txt"), "Credits\n");
+        return { manifest: fakeManifest(input, PASSING, credits ? CREDITED : undefined), verification: PASSING };
+      },
+    };
+    const runner = jobs(pipeline);
+    await runner.start();
+    const { job } = await runner.request(footageProduction(), "instagram");
+    const done = await finished(runner, job);
+    expect(done).toMatchObject({ state: "failed", failure: { failureClass: "permanent", code: "internal_error", message: expect.stringMatching(message) } });
+    expect(done.outputs).toBeUndefined();
+    expect((await readdir(runner.renderDir(job.productionId, job.renderId))).sort()).toEqual(["job.json", "request.json"]);
+  });
+
+  it("clears an earlier attempt's credits.txt before a retry that credits nothing", async () => {
+    let credit = true;
+    const pipeline: RenderPipeline = {
+      async run(input) {
+        await writeOutputs(input.workDir);
+        if (credit) await writeFile(path.join(input.workDir, "credits.txt"), "Credits\n");
+        const verification = credit ? FAILING : PASSING;
+        return { manifest: fakeManifest(input, verification, credit ? CREDITED : undefined), verification };
+      },
+    };
+    const runner = jobs(pipeline);
+    await runner.start();
+    const { job } = await runner.request(footageProduction(), "instagram");
+    expect(await finished(runner, job)).toMatchObject({ state: "failed", failure: { code: "verification_failed" } });
+    const dir = runner.renderDir(job.productionId, job.renderId);
+    expect(await readdir(dir)).toContain("credits.txt");
+
+    credit = false;
+    expect(await runner.retry(job.productionId, job.renderId)).toMatchObject({ ok: true });
+    const done = await finished(runner, job);
+    expect(done).toMatchObject({ state: "succeeded" });
+    expect(done.outputs!.map((o) => o.name)).toEqual(["video.mp4", "manifest.json", "captions.srt", "captions.vtt"]);
+    expect(await readdir(dir)).not.toContain("credits.txt");
   });
 });
