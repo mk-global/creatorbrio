@@ -1,5 +1,6 @@
 import type { ApiContext } from "@/lib/video/production/api/handlers";
 import type { AutopilotController } from "@/lib/video/autopilot/controller";
+import type { SceneRuns } from "@/lib/video/library/scene-run";
 
 /**
  * A server restart for API tests: stops the media and render runners of every
@@ -15,6 +16,12 @@ export async function restartApi(): Promise<void> {
   const autopilots = (globalThis as { __creatorbrioAutopilot?: Map<string, AutopilotController> }).__creatorbrioAutopilot;
   for (const controller of autopilots?.values() ?? []) await controller.shutdown();
   autopilots?.clear();
+  const sceneRuns = (globalThis as { __creatorbrioSceneRuns?: Map<string, SceneRuns> }).__creatorbrioSceneRuns;
+  for (const runs of sceneRuns?.values() ?? []) {
+    runs.stop();
+    await runs.idle();
+  }
+  sceneRuns?.clear();
   const contexts = (globalThis as { __creatorbrioProductionApi?: Map<string, ApiContext> }).__creatorbrioProductionApi;
   for (const ctx of contexts?.values() ?? []) {
     ctx.jobs.stop();

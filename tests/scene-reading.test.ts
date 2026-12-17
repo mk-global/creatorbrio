@@ -15,6 +15,8 @@ import {
   MAX_CHARACTERS,
   MAX_SUMMARY_CHARS,
   NO_DIALOGUE,
+  SCENES_EFFORT,
+  SCENES_MODEL,
   scenesFit,
   scenesFromAnswer,
   scenesIdentity,
@@ -89,6 +91,79 @@ describe("the model's answer as scenes", () => {
     it("is dropped when it holds no word at all", () => {
       expect(said(["Hello", "there."], ["...", "-"]).droppedCharacters).toBe(2);
     });
+
+    it("is found as a run of characters when it is written in a script without spaces between words", () => {
+      const japanese = said(["トトロはどこ？"], ["トトロ", "ネコ", "トトロは", "ト"]);
+      expect(japanese.scenes[0].characters).toEqual(["トトロ", "トトロは", "ト"]);
+      expect(japanese.droppedCharacters).toBe(1);
+      const chinese = said(["小明你好吗？"], ["小明", "小红", "你好"]);
+      expect(chinese.scenes[0].characters).toEqual(["小明", "你好"]);
+      expect(chinese.droppedCharacters).toBe(1);
+      const thai = said(["สมชายไปไหน"], ["สมชาย", "สมหญิง"]);
+      expect(thai.scenes[0].characters).toEqual(["สมชาย"]);
+      expect(thai.droppedCharacters).toBe(1);
+    });
+
+    it("is found in such a script whatever the marks it ends in, and as several words when the name is", () => {
+      expect(said(["ルーシーはどこ？"], ["ルーシー", "ルシ"]).scenes[0].characters).toEqual(["ルーシー"]);
+      expect(said(["ジョン・スミスさん"], ["ジョン・スミス", "スミスさん", "ジョンスミス"]).scenes[0].characters).toEqual(["ジョン・スミス", "スミスさん"]);
+      expect(said(["ສົມຊາຍໄປໃສ", "សុខាទៅណា", "ཀུན་དགའ་ནི།", "မောင်မောင်ဘယ်မှာလဲ"], ["ສົມຊາຍ", "សុខា", "ཀུན", "မောင်မောင်"]).scenes[0].characters).toEqual(["ສົມຊາຍ", "សុខា", "ཀུན", "မောင်မောင်"]);
+    });
+
+    it("is, in such a script, never found across a sentence's end or a space of the dialogue", () => {
+      const crossing = scenesFromAnswer(
+        { scenes: [{ firstShot: 1, summary: "Talk.", characters: ["小明", "明天"] }] },
+        SHOTS_A,
+        transcript(sceneMediaId(1), [{ at: S, words: ["你好小"] }, { at: 5 * S, words: ["明天见"] }])
+      );
+      expect(crossing.scenes[0].characters).toEqual(["明天"]);
+      expect(crossing.droppedCharacters).toBe(1);
+    });
+
+    it("stays whole words for every other script, in a film that also holds an unspaced one", () => {
+      const dialogue = ["tomorrow", "announcement", "トトロはどこ？", "Tom小明は来る"];
+      const { scenes, droppedCharacters } = said(dialogue, ["Tom", "Ann", "トトロ", "Tom小明", "tomorrow"]);
+      // "Tom小明" mixes in a Latin letter, so it is compared as whole words and the dialogue's word is "tom小明は来る".
+      expect(scenes[0].characters).toEqual(["トトロ", "tomorrow"]);
+      expect(droppedCharacters).toBe(3);
+    });
+  });
+
+  describe("a character name holding a hidden character", () => {
+    const answer = (characters: string[], summary = "An argument.") => scenesFromAnswer({ scenes: [{ firstShot: 1, summary, characters }] }, SHOTS_A, t);
+
+    it.each([
+      ["a left-to-right mark", "Thom\u200E"],
+      ["a zero-width space", "Cel\u200Bia"],
+      ["a right-to-left override", "\u202EThom"],
+      ["a byte order mark", "\uFEFFCelia"],
+      ["a word joiner", "Thom\u2060"],
+      ["a line separator", "Thom\u2028"],
+      ["a control character", "Thom\u0007"],
+      ["a tag character", "Thom\u{E0041}"],
+    ])("is dropped and counted, not the answer, with %s", (_, name) => {
+      const { scenes, droppedCharacters } = answer([name, "Celia"]);
+      expect(scenes[0].characters).toEqual(["Celia"]);
+      expect(droppedCharacters).toBe(1);
+      expect(scenesFit(scenes, SHOTS_A)).toBe(true);
+    });
+
+    it("is counted once with the names the dialogue does not hold, and the other names are kept in order", () => {
+      const { scenes, droppedCharacters } = answer(["Thom\u200E", "Barley", "Celia", "Thom\u200B", "Thom"]);
+      expect(scenes[0].characters).toEqual(["Celia", "Thom"]);
+      expect(droppedCharacters).toBe(3);
+    });
+
+    it("leaves the summary held to its own rule: a hidden character there still refuses the answer", () => {
+      expect(() => answer(["Thom\u200E"], "An\u200Eargument")).toThrow(ScenesRefused);
+      expect(() => answer(["Thom"], "An\u200Bargument")).toThrow(ScenesRefused);
+    });
+
+    it("still refuses a name that is not text, blank or over the maximum, which no model following the schema gives", () => {
+      expect(() => answer([3 as unknown as string])).toThrow(ScenesRefused);
+      expect(() => answer(["   "])).toThrow(ScenesRefused);
+      expect(() => answer(["T".repeat(MAX_CHARACTER_CHARS + 1)])).toThrow(ScenesRefused);
+    });
   });
 
   it.each([
@@ -146,6 +221,9 @@ describe("the model's answer as scenes", () => {
     expect(one).toEqual({ id: "creatorbrio.scenes", version: expect.stringMatching(/^1\.[0-9a-f]{12}$/) });
     expect(scenesIdentity({ ...SUBTITLES, version: "2" }, SHOTS)).not.toEqual(one);
     expect(scenesIdentity(SUBTITLES, SHOTS, "another-model")).not.toEqual(one);
+    const later = scenesIdentity(SUBTITLES, SHOTS, SCENES_MODEL, "9");
+    expect(later.version).toMatch(/^9\.[0-9a-f]{12}$/);
+    expect(later.version.slice(2)).toBe(one.version.slice(2));
   });
 });
 
@@ -264,13 +342,89 @@ describe("the library's scenes", () => {
     expect((await library()).analysis(id(1))).toMatchObject({ scenes: silent, analysers: { scenes: { version } } });
   });
 
+  /** The folder a file made by `model` at `prompt` belongs in, from the inputs it records. */
+  const folderOf = (prompt: string, model = SCENES_MODEL) => scenesIdentity(SUBTITLES, SHOTS, model, prompt).version;
+
   it("are the newest prompt version's when several fit", async () => {
     await analysedFilm(id(1), SHOTS_A);
     await collection([id(1)]);
-    await publish("1.aaaaaaaaaaaa", output(made));
+    await publish(folderOf("1"), output(made));
     const newer = [{ ...made[0], summary: "A newer summary." }, made[1]];
-    await publish("10.bbbbbbbbbbbb", output(newer, { promptVersion: "10" }));
-    await publish("9.cccccccccccc", output(made, { promptVersion: "9" }));
-    expect((await library()).analysis(id(1))).toMatchObject({ scenes: newer, analysers: { scenes: { version: "10.bbbbbbbbbbbb" } } });
+    await publish(folderOf("10"), output(newer, { promptVersion: "10" }));
+    await publish(folderOf("9"), output(made, { promptVersion: "9" }));
+    expect((await library()).analysis(id(1))).toMatchObject({ scenes: newer, analysers: { scenes: { version: folderOf("10") } } });
+  });
+
+  it("are read only from the folder their own prompt version, model and inputs name, whatever the file claims", async () => {
+    await analysedFilm(id(1), SHOTS_A);
+    await collection([id(1)]);
+    const none = { scenes: [], analysers: { scenes: null } };
+    const claimed = [{ ...made[0], summary: "A claim of a newer version." }, made[1]];
+    // A folder that is not its own version's, though the file claims a newer prompt version than the one it was made at.
+    await publish("1.aaaaaaaaaaaa", output(claimed, { promptVersion: "99" }));
+    expect((await library()).analysis(id(1))).toMatchObject(none);
+    // The right hash with a prompt version other than the folder's, and the right prompt version with a model other than the one hashed.
+    await publish(folderOf("1"), output(claimed, { promptVersion: "2" }));
+    expect((await library()).analysis(id(1))).toMatchObject(none);
+    await publish(folderOf("1"), output(claimed, { model: "another-model" }));
+    expect((await library()).analysis(id(1))).toMatchObject(none);
+    // A file with no model or prompt version is not read either.
+    await publish(folderOf("1"), output(claimed, { model: undefined as unknown as string }));
+    expect((await library()).analysis(id(1))).toMatchObject(none);
+    await publish(folderOf("1"), output(claimed, { promptVersion: undefined as unknown as string }));
+    expect((await library()).analysis(id(1))).toMatchObject(none);
+  });
+
+  it("are read under the effort the file records, and a file that records none under the run's own", async () => {
+    await analysedFilm(id(1), SHOTS_A);
+    await collection([id(1)]);
+    const none = { scenes: [], analysers: { scenes: null } };
+    const high = scenesIdentity(SUBTITLES, SHOTS, SCENES_MODEL, "1", "high").version;
+    expect(high).not.toBe(folderOf("1"));
+    // A file made at another effort is read from the folder that effort names.
+    const folder = await publish(high, output(made, { effort: "high" }));
+    expect((await library()).analysis(id(1))).toMatchObject({ scenes: made, analysers: { scenes: { version: high } } });
+    // It is not read from a folder that effort does not name, nor under an effort it does not record.
+    await publish(high, output(made, { effort: "low" }));
+    expect((await library()).analysis(id(1))).toMatchObject(none);
+    await publish(high, output(made));
+    expect((await library()).analysis(id(1))).toMatchObject(none);
+    await rm(folder, { recursive: true });
+    await publish(folderOf("1"), output(made, { effort: "high" }));
+    expect((await library()).analysis(id(1))).toMatchObject(none);
+    // A file written before the effort was recorded was made at the run's effort.
+    await publish(folderOf("1"), output(made));
+    expect((await library()).analysis(id(1))).toMatchObject({ scenes: made, analysers: { scenes: { version: folderOf("1") } } });
+  });
+
+  it("names a version for the effort too", () => {
+    expect(scenesIdentity(SUBTITLES, SHOTS, SCENES_MODEL, "1", "high")).not.toEqual(scenesIdentity(SUBTITLES, SHOTS));
+    expect(scenesIdentity(SUBTITLES, SHOTS, SCENES_MODEL, "1", SCENES_EFFORT)).toEqual(scenesIdentity(SUBTITLES, SHOTS));
+  });
+
+  it("are not beaten by a mislabelled file that claims a newer prompt version", async () => {
+    await analysedFilm(id(1), SHOTS_A);
+    await collection([id(1)]);
+    await publish(folderOf("1"), output(made));
+    await publish("1.ffffffffffff", output([{ ...made[0], summary: "Claimed newer." }, made[1]], { promptVersion: "99" }));
+    await publish(folderOf("2"), output([{ ...made[0], summary: "Claimed as 3." }, made[1]], { promptVersion: "3" }));
+    expect((await library()).analysis(id(1))).toMatchObject({ scenes: made, analysers: { scenes: { version: folderOf("1") } } });
+  });
+
+  it("are the current model's when another model's fit at the same prompt version, whichever version sorts later", async () => {
+    await analysedFilm(id(1), SHOTS_A);
+    await collection([id(1)]);
+    // A model whose version sorts after the current model's, which the larger version alone would have chosen.
+    let other = "another-model-0";
+    for (let i = 1; folderOf("1", other) <= folderOf("1"); i++) other = `another-model-${i}`;
+    const theirs = [{ ...made[0], summary: "Written by another model." }, made[1]];
+    await publish(folderOf("1", other), output(theirs, { model: other }));
+    // Alone, another model's summaries are read: they were made from these inputs.
+    expect((await library()).analysis(id(1))).toMatchObject({ scenes: theirs, analysers: { scenes: { version: folderOf("1", other) } } });
+    await publish(folderOf("1"), output(made));
+    expect((await library()).analysis(id(1))).toMatchObject({ scenes: made, analysers: { scenes: { version: folderOf("1") } } });
+    // A newer prompt version still comes first, whoever wrote it.
+    await publish(folderOf("2", other), output(theirs, { model: other, promptVersion: "2" }));
+    expect((await library()).analysis(id(1))).toMatchObject({ scenes: theirs, analysers: { scenes: { version: folderOf("2", other) } } });
   });
 });
