@@ -269,14 +269,18 @@ export function parseSourceResearch(output: unknown, chunks: readonly LabelledCh
 
 /**
  * A passage without what may open or close it and is not part of its words:
- * opening quotes and brackets at the start; closing quotes, brackets and
- * sentence punctuation at the end. A sign, a percent mark or a combining mark
- * is never trimmed, so "40" never stands for "-40" nor "100" for "100%".
+ * opening quotes and brackets, a leading ellipsis, and a dash before a word at
+ * the start; closing quotes, brackets, sentence punctuation and dashes at the
+ * end. Subtitles keep such marks joined to the word beside them ("...and",
+ * "-Open", "you--"), so a quote that leaves them out still names its words. A
+ * sign, a percent mark or a combining mark is never trimmed, and a dash is
+ * trimmed at the start only before a letter, so "40" never stands for "-40"
+ * nor "100" for "100%".
  */
 const edges = (text: string) =>
   normalizeForQuote(text)
-    .replace(/^[\s"'(\[{\p{Ps}\p{Pi}¡¿]+/u, "")
-    .replace(/[\s"')\]}.,;:!?\p{Pe}\p{Pf}]+$/u, "");
+    .replace(/^(?:[\s"'(\[{\p{Ps}\p{Pi}¡¿]|\.\.\.|-+(?=\s*\p{L}))+/u, "")
+    .replace(/[\s"')\]}.,;:!?\p{Pe}\p{Pf}-]+$/u, "");
 
 /**
  * Whether a quote is whole words of its chunk: the words the library resolves

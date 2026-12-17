@@ -206,7 +206,7 @@ describe("research over a source collection", () => {
         "",
         "Scene 2 (characters: Theo, Mara): Theo counts twenty-one silent days; Mara asks him to open the door.",
         "Transcript:",
-        "Twenty-one days without a word — and now this? Open the door, Theo.",
+        "Twenty-one days without a word \u2014 and now this? Open the door, Theo.",
         "",
         "Scene 3 (characters: Théo, Mara): Théo warns that an opened door cannot be closed again; Mara decides to leave it open.",
         "Transcript:",
@@ -335,7 +335,18 @@ describe("the whole-word rule and the scene layout", () => {
     expect(wholeWords("the price went up about 100", "the price went up about 100%")).toBe(false);
     expect(wholeWords("वह कल सुबह चला गय", "वह कल सुबह चला गया")).toBe(false);
     expect(wholeWords("(Open the door, Theo)", "Open the door, Theo.")).toBe(true);
-    expect(wholeWords("— and now this", "— and now this?")).toBe(true);
+    expect(wholeWords("\u2014 and now this", "\u2014 and now this?")).toBe(true);
+    // Subtitles keep an ellipsis or a dash joined to the word beside it; a quote that leaves it out names the same words.
+    expect(wholeWords("and then we ran for the door", "...and then we ran for the door")).toBe(true);
+    expect(wholeWords("and then we ran for the door", "…and then we ran for the door")).toBe(true);
+    expect(wholeWords("Open the door, Theo", "\u2014Open the door, Theo.")).toBe(true);
+    expect(wholeWords("and now this", "\u2014 and now this?")).toBe(true);
+    expect(wholeWords("I never told you", "I never told you--")).toBe(true);
+    expect(wholeWords("how are you", "how are you.-")).toBe(true);
+    // A dash before a digit is a sign, and a word inside a word is still refused.
+    expect(wholeWords("40 below zero out there tonight", "-40 below zero out there tonight")).toBe(false);
+    expect(wholeWords("40 below zero out there tonight", "- 40 below zero out there tonight")).toBe(false);
+    expect(wholeWords("ever told you", "\u2014never told you")).toBe(false);
   });
 
   it("gives a document uncut when the scenes it would be cut into are not the chunk's own", () => {
