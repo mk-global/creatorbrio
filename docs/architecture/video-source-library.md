@@ -107,7 +107,7 @@ Research reads a line of dialogue with its scene and the exchanges around it bef
 - Without summaries, the whole transcript is cut the same way.
 - Only a single sentence longer than a document is cut between words.
 
-`contextOf` gives the verifier and the researcher a cited passage with its surrounding lines; its `at` always holds the anchored words.
+`contextOf` gives the verifier and the researcher a cited passage with its surrounding lines; its `at` always holds the anchored words. The claim verifier reads each transcript passage through it (#408, [video-autopilot.md](video-autopilot.md#claim-verification)).
 
 ## Composition helpers
 
