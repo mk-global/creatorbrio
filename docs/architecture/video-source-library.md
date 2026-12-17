@@ -15,6 +15,8 @@ A change to the contract is agreed on #403 first.
   Each media is in at most one collection.
 - **The rights basis, once per collection** (F2 on #398).
   `open-licence` names the licence and keeps its attribution as credits; `third-party-exception` records material used under a copyright exception, as the person decided at import.
+  The licence is what the use relies on only under `open-licence`, where it is required.
+  Under `third-party-exception` the exception is the basis, and a licence the person records is information about the material, such as the licence its owner offers it under: it is optional, and recording it never implies that the licence authorizes the use (#438).
   `use` is `publishable` or `internal-only`, with a note saying why, for material whose terms forbid publishing what is made from it (a soundtrack under a no-derivatives licence, for example).
   The basis is always the person's decision, and covers every clip from the collection: there is no per-clip approval.
   Carrying the credits and the internal-only marking into the export package is [#430](https://github.com/mk-global/creatorbrio/issues/430).
@@ -179,12 +181,15 @@ data/video-media/collections/<id>.json    { id, title, rights, createdAt }
   - The credits are 1 to 50 lines of 1 to 500 characters, and the note is null or at most 2,000 characters and may hold newlines.
   - No text may be blank.
     The title, the licence, each credit and the note refuse exactly these characters, which hide or reorder what a person reads or change where a line ends: the control characters U+0000 to U+001F and U+007F to U+009F (a note may still hold a line feed, U+000A, and no other), U+061C (the Arabic letter mark), U+180E (the Mongolian vowel separator), U+200B (the zero-width space), U+200E and U+200F (the left-to-right and right-to-left marks), U+2028 and U+2029 (the line and paragraph separators), U+202A to U+202E (the bidirectional embeddings and overrides), U+2060 to U+2064 (the word joiner and the invisible operators), U+2066 to U+206F (the bidirectional isolates and the deprecated format characters), U+FEFF (the byte order mark), U+FFF9 to U+FFFB (the interlinear annotation characters) and unpaired surrogates.
-    This is the set a pronunciation's word is held to (`PRONUNCIATION_REFUSED` in `src/lib/video/production/shape-narration.ts`), and `tests/collection-store.test.ts` holds the two to the same answer for every character of the Basic Multilingual Plane and for the tag and musical format characters.
-    Every other character is allowed, whether or not it is invisible.
-  - The zero-width non-joiner (U+200C), the zero-width joiner (U+200D) and the soft hyphen (U+00AD) are allowed because Persian, the Indic scripts and emoji sequences are spelled with them.
-    The tag characters (U+E0001 and U+E0020 to U+E007F) are allowed because the subdivision flag emoji, such as the flags of England, Scotland and Wales, are a black flag followed by tag characters.
-    A tag character is invisible, so a stray one in a credit would be published unseen: whether the published credits refuse one is decided with the export package under [#430](https://github.com/mk-global/creatorbrio/issues/430).
-    The other format characters the list does not name are allowed too, for example U+0600 to U+0605 (the Arabic number marks) and U+1D173 to U+1D17A (the musical format characters).
+    Outside the tag block this is the set a pronunciation's word is held to (`PRONUNCIATION_REFUSED` in `src/lib/video/production/shape-narration.ts`), and `tests/collection-store.test.ts` holds the two to the same answer for every code point outside it.
+  - The tag block, U+E0000 to U+E007F, is refused except inside one of three subdivision flags (#438).
+    Tag characters are invisible and can spell hidden text, so a stray one in a credit would be published unseen.
+    The three flags are the ones UTS #51 recommends for general interchange (RGI) and that are drawn as flags: England, the black flag U+1F3F4, then the lowercase tag letters g, b, e, n, g (U+E0067, U+E0062, U+E0065, U+E006E, U+E0067), then the cancel tag U+E007F; Scotland, the black flag, then the tag letters g, b, s, c, t, then the cancel tag; and Wales, the black flag, then the tag letters g, b, w, l, s, then the cancel tag.
+    Every other tag character is refused, including the tags of a well-formed subdivision id that is not one of these three (a made-up id such as "zzzzzz", or an assigned one such as "ustx" for Texas), a bare region such as "001", tag capitals, a flag missing its cancel tag, a cancel tag alone and U+E0001 (the language tag).
+    A note is checked one line at a time, so a line feed never joins the pieces of a broken sequence into a flag.
+  - Every other character is allowed, whether or not it is invisible, so multilingual credits are kept as their authors wrote them.
+    The zero-width non-joiner (U+200C), the zero-width joiner (U+200D) and the soft hyphen (U+00AD) are allowed because Persian, the Indic scripts and emoji sequences are spelled with them.
+    The other format characters the list does not name are allowed too, for example U+0600 to U+0605 (the Arabic number marks), U+1D173 to U+1D17A (the musical format characters) and U+FE0F (a variation selector).
   - A file in the folder that is not a valid collection is ignored, as the registry ignores a malformed record.
 
 A person reads and creates collections and puts media in them over the Production API's authority, as for media; agents are refused, and a caller with no credential is refused with 401.
