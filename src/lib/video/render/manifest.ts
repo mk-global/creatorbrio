@@ -4,15 +4,23 @@
  * to the exact production revision, code versions, tools, fonts and overlay
  * document that produced it, and checked against its own hashes.
  *
- * It holds identifiers, versions, hashes and measurements only: never a file
- * path, a media file name or any text from the production.
+ * It holds identifiers, versions, hashes and measurements, and never a file
+ * path, a media file name or any text from the production. The one published
+ * text it carries is the credits of the source library collections the
+ * render's media belong to (#430): their titles, bases, licences, uses and
+ * credit lines, exactly as the person stated them.
+ *
+ * Schema 2 added `collections` and `internalOnly`. A schema 1 manifest, which
+ * every render before it wrote, is still valid and is never rewritten: it
+ * predates collections' credits and says nothing about them.
  */
+import type { CreditedCollection, RenderCredits } from "./credits";
 import type { ExecuteResult, FontAsset, LoudnessResult, OverlayDocument } from "./execute-types";
 import type { RenderPlan } from "./plan";
 import type { ExportProfile } from "./profile";
 import type { VerificationReport } from "./verify";
 
-export const MANIFEST_SCHEMA_VERSION = 1;
+export const MANIFEST_SCHEMA_VERSION = 2;
 
 /** A published file of the render, by name, with its size and SHA-256. */
 export interface RenderOutput {
@@ -47,11 +55,18 @@ export interface RenderManifest {
   workers: number;
   loudness: LoudnessResult & { targetLufs: number; truePeakCeilingDb: number };
   verification: VerificationReport;
-  /** The video and caption sidecars; the manifest cannot carry its own hash. */
+  /** The source library collections the render's media belong to, in order of first use on the timeline (#430). */
+  collections: CreditedCollection[];
+  /** Whether any of them is internal-only: then the render may not be published, and `credits.txt` says so first. */
+  internalOnly: boolean;
+  /** The video, caption sidecars and `credits.txt` when there is one; the manifest cannot carry its own hash. */
   outputs: RenderOutput[];
   timings: { overlayMs: number; videoMs: number; audioMs: number; executeMs: number; verifyMs: number };
   createdAt: string;
 }
+
+/** A manifest a render wrote before schema 2: the same record without credits or internal use. */
+export type RenderManifestV1 = Omit<RenderManifest, "schemaVersion" | "collections" | "internalOnly"> & { schemaVersion: 1 };
 
 export interface ManifestInput {
   renderId: string;
@@ -63,6 +78,7 @@ export interface ManifestInput {
   execution: ExecuteResult;
   verification: VerificationReport;
   outputs: readonly RenderOutput[];
+  credits: RenderCredits;
   verifyMs: number;
   createdAt: string;
   /** Defaults to this process's Node.js version. */
@@ -93,6 +109,8 @@ export function buildManifest(input: ManifestInput): RenderManifest {
     workers: execution.workers,
     loudness: { targetLufs: plan.loudness.targetLufs, truePeakCeilingDb: profile.loudness.truePeakDb, ...execution.loudness },
     verification: input.verification,
+    collections: input.credits.collections.map((c) => ({ ...c, credits: [...c.credits] })),
+    internalOnly: input.credits.internalOnly,
     outputs: input.outputs.map((o) => ({ name: o.name, sha256: o.sha256, bytes: o.bytes })),
     timings: {
       overlayMs: execution.timings.overlayMs,

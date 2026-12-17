@@ -21,7 +21,7 @@ import { insertGraphic } from "@/lib/video/studio/clip-placement";
 import { ProductionSession } from "@/lib/video/studio/production-session";
 import { RENDER_DOWNLOADS } from "@/lib/video/studio/render-status";
 import { restartApi } from "./helpers/api-contexts";
-import { fakePipeline } from "./helpers/render-fixtures";
+import { CREDITED, fakePipeline, PASSING } from "./helpers/render-fixtures";
 import { routeFetch } from "./helpers/studio-routes";
 
 const run = promisify(execFile);
@@ -65,11 +65,11 @@ beforeEach(async () => {
 });
 
 /** The routes' context with a render runner that uses a fake pipeline, so no FFmpeg or Chrome is needed. */
-async function useFakePipeline(): Promise<ApiContext> {
+async function useFakePipeline(credits?: typeof CREDITED): Promise<ApiContext> {
   const { apiContext } = await import("@/lib/video/production/api/handlers");
   const ctx = apiContext();
   ctx.renders.stop();
-  ctx.renders = new RenderJobs({ root: path.join(dataDir, "video-renders"), pipeline: fakePipeline(), backoff: () => 1, log: () => undefined });
+  ctx.renders = new RenderJobs({ root: path.join(dataDir, "video-renders"), pipeline: fakePipeline(undefined, PASSING, credits), backoff: () => 1, log: () => undefined });
   void ctx.renders.start();
   return ctx;
 }
@@ -87,10 +87,11 @@ async function succeededRender(ctx: ApiContext): Promise<string> {
 }
 
 describe("render downloads through the Studio API", () => {
-  it("returns the exact bytes of each of a succeeded render's four files", async () => {
-    const ctx = await useFakePipeline();
+  it("returns the exact bytes of each of a succeeded render's files, its credits included (#430)", async () => {
+    const ctx = await useFakePipeline(CREDITED);
     const renderId = await succeededRender(ctx);
-    expect(RENDER_DOWNLOADS.map((d) => d.name)).toEqual(["video.mp4", "captions.srt", "captions.vtt", "manifest.json"]);
+    expect(RENDER_DOWNLOADS.map((d) => d.name)).toEqual(["video.mp4", "captions.srt", "captions.vtt", "manifest.json", "credits.txt"]);
+    expect(await api.render(ID, renderId)).toMatchObject({ files: ["video.mp4", "manifest.json", "captions.srt", "captions.vtt", "credits.txt"] });
     for (const { name } of RENDER_DOWNLOADS) {
       const blob = await api.renderFile(ID, renderId, name);
       const onDisk = await readFile(ctx.renders.filePath(ID, renderId, name));

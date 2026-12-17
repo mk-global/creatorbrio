@@ -88,7 +88,7 @@ export interface RenderView {
   attempts: number;
   requestedAt: string;
   updatedAt: string;
-  files: ("video.mp4" | "captions.srt" | "captions.vtt" | "manifest.json")[];
+  files: ("video.mp4" | "captions.srt" | "captions.vtt" | "manifest.json" | "credits.txt")[];
   progress?: RenderProgress & { at?: string };
   failure?: { failureClass: "transient" | "permanent" | "configuration"; code: string; message: string };
   verification?: { ok: boolean; failedChecks: string[] };

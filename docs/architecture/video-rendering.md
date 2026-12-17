@@ -2,7 +2,7 @@
 
 [← Architecture](README.md) · API: [video-production-api.md](video-production-api.md) · Store: [video-production-store.md](video-production-store.md) · Media: [video-media-registry.md](video-media-registry.md) · ADR: [decision 3](adr-creatorbrio-video-studio.md)
 
-Rendering turns one admitted production revision into a verified MP4 (Instagram, or YouTube for a 16:9 canvas) with SRT and WebVTT captions and a manifest (#144, WS4 #81 and WS17 #94, with parts of WS3 #80 and WS5 #82).
+Rendering turns one admitted production revision into a verified MP4 (Instagram, or YouTube for a 16:9 canvas) with SRT and WebVTT captions and a manifest (#144, WS4 #81 and WS17 #94, with parts of WS3 #80 and WS5 #82), and, when it uses media from the source library's collections, their credits (#430).
 It lives in `src/lib/video/render/` and `src/lib/video/capabilities/`, and owns `data/video-renders/`.
 It is the single renderer of ADR decision 3: the Studio preview follows the same compiled plan and the same overlay document, so nothing here depends on where it is played.
 
@@ -17,7 +17,7 @@ It is the single renderer of ADR decision 3: the Studio preview follows the same
    Before compiling, it admits the snapshot with `admitProduction()`, as the store reads a stored document, so a snapshot taken before a [schema upgrade](video-production-store.md#schema-upgrades-and-rollback) is compiled migrated to the current schema (#374).
    A snapshot that cannot be admitted, for example one written by a newer CreatorBrio, fails the render as `snapshot_invalid` and is never compiled.
 5. The file is verified against the profile with ffprobe and a loudness measurement.
-6. The video, captions, manifest and verification report are published together, and only then is the render `succeeded` and its files served.
+6. The video, captions, credits when there are any, manifest and verification report are published together, and only then is the render `succeeded` and its files served.
 
 ## The render plan
 
@@ -189,8 +189,28 @@ Cancelling kills every browser and FFmpeg process of the render.
 Each check records what was expected and what was found.
 A file that fails any check fails the render permanently as `verification_failed`; its files and `verification.json` stay for inspection but are never served.
 
-`manifest.json` (`manifest.ts`, schema version 1) records the render and production ids, revision, profile and its version, plan and compiler versions, canvas, frame count, the input media hashes, fonts with their hashes, the overlay document's hash and captured-frame digest, the tool versions, the Chromium flags hash, worker count, loudness measurements, the verification outcome and the size and SHA-256 of the video and both caption files.
+`manifest.json` (`manifest.ts`, schema version 2) records the render and production ids, revision, profile and its version, plan and compiler versions, canvas, frame count, the input media hashes, fonts with their hashes, the overlay document's hash and captured-frame digest, the tool versions, the Chromium flags hash, worker count, loudness measurements, the verification outcome, the collections it credits and whether it is internal-only, and the size and SHA-256 of the video, both caption files and `credits.txt` when there is one.
 It never holds a path, a media file name or any text from the production.
+The one published text it carries is the collections' credits (below), exactly as the person stated them.
+Schema 2 added `collections` and `internalOnly` (#430); a schema 1 manifest, which every earlier render wrote, stays valid and is never rewritten, and says nothing about credits.
+
+## Credits and internal use
+
+A render whose media belong to [source library collections](video-source-library.md#collections) carries their credits in its package (#430, F2 on #398).
+`credits.ts` reads them right after compiling, before any work, through the collection store the media registry holds.
+
+- **Which and in what order.** A collection is credited when any media the plan reads belongs to it, in order of first use: the earliest frame at which one of its media is seen or heard, picture and sound alike, then by collection id.
+  A media read without being placed is credited after every placed one; media in no collection are not credited.
+- **In the manifest.** `collections` lists each credited collection as `{ id, title, basis, licence, use, credits }`, and `internalOnly` is true when any of them is `internal-only`.
+  A render of no collection's media has `collections: []` and `internalOnly: false`, which says nothing about whether it may be published.
+- **`credits.txt`.** Written only when the render credits a collection, as UTF-8 lines ending in `\n`: the internal notice first when the render is internal-only ("INTERNAL USE ONLY: this video uses material whose terms do not allow publishing what is made from it. Do not publish it."), then `Credits`, then one block per collection, separated by blank lines.
+  A block is the title, the basis, `Internal use only` for an internal-only collection, then the credit lines in order.
+  The basis is `Licence: <licence>` under `open-licence`, and `Used under a copyright exception` under `third-party-exception`.
+  A licence recorded beside a copyright exception is information only ([#438](https://github.com/mk-global/creatorbrio/issues/438)): the manifest keeps it under `licence`, apart from `basis`, and `credits.txt` leaves it out, so no published line reads as if the licence granted the use.
+- **Exactly as stated.** Titles, licences and credit lines are printed as the person wrote them; the collection store has already refused any character that would hide or reorder them or end a line.
+- **Fails closed.** A media whose record names a collection that cannot be read fails the render permanently as `collection_unreadable` before any work, so a package is never published without the credits or the internal marking it owes.
+  Render jobs publish `credits.txt` exactly when the manifest credits a collection, and fail the attempt as `internal_error` otherwise.
+- **When it is read.** Credits are read by each attempt, so a render queued or retried after its media were put in a collection carries them; a new request joins only a render still queued or running, never a finished one.
 
 ## Render jobs
 
@@ -203,6 +223,7 @@ data/video-renders/
     job.lock                present only while a process runs the render
     work/                   the running attempt's scratch folder
     video.mp4, captions.srt, captions.vtt, manifest.json, verification.json
+    credits.txt             only when the render credits a source library collection
 ```
 
 ```text
@@ -240,7 +261,7 @@ failed, cancelled ──retry──▶ queued
 | Failure class | Codes | What happens |
 |---|---|---|
 | Transient | `timeout`, `interrupted`, `io_error` (disk full or busy) | Retried up to three attempts in all, then `failed`; an `io_error` writing the job record fails at once |
-| Permanent | `tool_failed`, `overlay_navigation`, `overlay_request_blocked`, `overlay_font_failed`, `verification_failed`, `snapshot_invalid` (the snapshot is missing or damaged, cannot be admitted in the current schema, its media is no longer registered, or it no longer compiles), `internal_error` | `failed` at once |
+| Permanent | `tool_failed`, `overlay_navigation`, `overlay_request_blocked`, `overlay_font_failed`, `verification_failed`, `snapshot_invalid` (the snapshot is missing or damaged, cannot be admitted in the current schema, its media is no longer registered, or it no longer compiles), `collection_unreadable` (a collection the render's media belong to cannot be read, so its credits cannot be published), `internal_error` | `failed` at once |
 | Configuration | `tool_missing`, `ffmpeg_too_old`, `encoder_missing`, `browser_missing`, `browser_sandbox_disabled`, `hdr_conversion_unavailable`, `font_bundle_missing`, `font_bundle_mismatch` | `failed` at once; fix the installation, then retry |
 
 Failure messages never contain paths, tool output or production text.

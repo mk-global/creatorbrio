@@ -14,6 +14,7 @@ export const RENDER_DOWNLOADS: readonly { name: RenderFileName; label: string }[
   { name: "captions.srt", label: "SRT" },
   { name: "captions.vtt", label: "WebVTT" },
   { name: "manifest.json", label: "Manifest" },
+  { name: "credits.txt", label: "Credits" },
 ];
 
 /** The name a render file is saved under, as the server's `Content-Disposition` names it. */

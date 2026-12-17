@@ -9,7 +9,8 @@
  *   job.lock          held exclusively while a process runs the render
  *   work/             the running attempt's scratch folder
  *   video.mp4, manifest.json, captions.srt, captions.vtt, verification.json
- *                     the published render
+ *                     the published render, with credits.txt when it credits
+ *                     a source library collection (#430)
  *
  *   queued ──▶ running ──▶ succeeded
  *     │           │  ▲
@@ -83,6 +84,7 @@ import type { ExportProfileId } from "./profile";
 import {
   classifyRenderError,
   MAX_RENDER_ATTEMPTS,
+  CREDITS_FILE,
   PIPELINE_FILES,
   PUBLISHED_FILES,
   RENDER_FILES,
@@ -704,15 +706,24 @@ export class RenderJobs {
       if (!request) throw new RenderFailure("permanent", "snapshot_invalid", "the render's snapshot of the production is missing or damaged");
       const result = await this.pipeline.run({ request, workDir: work, signal, onProgress });
       if (signal.aborted) return { ok: false, failure: { failureClass: "transient", code: "interrupted", message: "the render was stopped" } };
-      for (const name of PIPELINE_FILES) {
+      // The package carries credits.txt exactly when its manifest credits a collection (#430), so credits are never published apart from their manifest.
+      const credited = result.manifest.collections.length > 0;
+      const produced: string[] = [...PIPELINE_FILES, ...(credited ? [CREDITS_FILE] : [])];
+      for (const name of produced) {
         const info = await stat(path.join(/*turbopackIgnore: true*/ work, name)).catch(() => null);
         if (!info?.isFile()) throw new RenderFailure("permanent", "internal_error", `the render did not produce ${name}`);
       }
+      if (!credited && (await stat(path.join(/*turbopackIgnore: true*/ work, CREDITS_FILE)).catch(() => null))) {
+        throw new RenderFailure("permanent", "internal_error", `the render produced ${CREDITS_FILE} without crediting a collection`);
+      }
       await writeFile(path.join(/*turbopackIgnore: true*/ work, "manifest.json"), JSON.stringify(result.manifest, null, 2) + "\n", { mode: 0o644 });
       await writeFile(path.join(/*turbopackIgnore: true*/ work, "verification.json"), JSON.stringify(result.verification, null, 2) + "\n", { mode: 0o644 });
-      for (const name of PUBLISHED_FILES) await rename(path.join(/*turbopackIgnore: true*/ work, name), path.join(/*turbopackIgnore: true*/ dir, name));
+      const published = [...produced, "manifest.json", "verification.json"];
+      for (const name of published) await rename(path.join(/*turbopackIgnore: true*/ work, name), path.join(/*turbopackIgnore: true*/ dir, name));
       const outputs: NonNullable<RenderJob["outputs"]> = [];
-      for (const name of Object.keys(RENDER_FILES) as RenderFileName[]) outputs.push({ name, bytes: (await stat(path.join(/*turbopackIgnore: true*/ dir, name))).size });
+      for (const name of (Object.keys(RENDER_FILES) as RenderFileName[]).filter((n) => published.includes(n))) {
+        outputs.push({ name, bytes: (await stat(path.join(/*turbopackIgnore: true*/ dir, name))).size });
+      }
       return { ok: true, verification: result.verification, outputs };
     } catch (error) {
       return { ok: false, failure: classifyRenderError(error) };

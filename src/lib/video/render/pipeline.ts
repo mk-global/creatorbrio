@@ -16,12 +16,17 @@
  *      job's signal aborts);
  *   5. `verifyExport` against the plan, the profile and the production's
  *      `format.maxDurationMs`;
- *   6. the SRT and WebVTT sidecars from the plan's caption cues;
- *   7. `buildManifest` with the SHA-256 of every output.
+ *   6. the SRT and WebVTT sidecars from the plan's caption cues, and
+ *      `credits.txt` when the plan's media belong to source library
+ *      collections, whose credits are read right after compiling, before any
+ *      work, so a collection that cannot be read fails the render at once as
+ *      `collection_unreadable` (#430);
+ *   7. `buildManifest` with the credits and the SHA-256 of every output.
  *
- * It leaves `PIPELINE_FILES` in the work folder and returns the manifest and
- * the verification report; render jobs decide whether the render succeeded
- * and publish it.
+ * It leaves `PIPELINE_FILES`, and `credits.txt` when the manifest credits a
+ * collection, in the work folder and returns the manifest and the
+ * verification report; render jobs decide whether the render succeeded and
+ * publish it.
  */
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -29,17 +34,19 @@ import path from "node:path";
 import type { Production } from "@/types/production";
 import { DEFAULT_CATALOG } from "../capabilities/catalog";
 import type { CapabilityCatalog } from "../capabilities/types";
+import { CollectionStore } from "../media/collections";
 import { hashFile, type MediaRecord, type MediaRegistry } from "../media/registry";
 import { takeWordsOf } from "../narration/transcripts";
 import { admitProduction } from "../production/admit";
 import { compile, COMPILER_VERSION } from "./compile";
+import { creditsFor, creditsText } from "./credits";
 import { executeRender } from "./execute";
 import { RenderFailure, type ExecuteOptions } from "./execute-types";
 import { bundledFonts } from "./fonts";
 import { buildManifest, type RenderOutput } from "./manifest";
 import { buildOverlay } from "./overlay";
 import { EXPORT_PROFILES } from "./profile";
-import { PIPELINE_FILES, type RenderPipeline } from "./render-record";
+import { CREDITS_FILE, PIPELINE_FILES, type RenderPipeline } from "./render-record";
 import { toSrt, toVtt } from "./sidecars";
 import { verifyExport } from "./verify";
 
@@ -94,6 +101,9 @@ export function createRenderPipeline(options: PipelineOptions): RenderPipeline {
         throw new RenderFailure("permanent", "snapshot_invalid", message);
       }
       const plan = compiled.plan;
+      // The store is opened only when a media names a collection, so a render of no collection's media reads nothing more.
+      let collections: CollectionStore | null = null;
+      const credits = await creditsFor(plan, records, (id) => (collections ??= new CollectionStore(options.media)).read(id));
       const fonts = await bundledFonts();
       const overlay = buildOverlay(plan, { catalog, fonts, target: "export" });
       const media: ExecuteOptions["media"] = new Map(
@@ -118,8 +128,10 @@ export function createRenderPipeline(options: PipelineOptions): RenderPipeline {
 
       await writeFile(path.join(/*turbopackIgnore: true*/ workDir, "captions.srt"), toSrt(plan.captions, plan.canvas.fps), { mode: 0o644 });
       await writeFile(path.join(/*turbopackIgnore: true*/ workDir, "captions.vtt"), toVtt(plan.captions, plan.canvas.fps), { mode: 0o644 });
+      const credited = credits.collections.length > 0;
+      if (credited) await writeFile(path.join(/*turbopackIgnore: true*/ workDir, CREDITS_FILE), creditsText(credits), { mode: 0o644 });
       const outputs: RenderOutput[] = [];
-      for (const name of PIPELINE_FILES) {
+      for (const name of [...PIPELINE_FILES, ...(credited ? [CREDITS_FILE] : [])]) {
         const { sha256, size } = await hashFile(path.join(/*turbopackIgnore: true*/ workDir, name));
         outputs.push({ name, sha256, bytes: size });
       }
@@ -133,6 +145,7 @@ export function createRenderPipeline(options: PipelineOptions): RenderPipeline {
         execution,
         verification,
         outputs,
+        credits,
         verifyMs,
         createdAt: now(),
       });
