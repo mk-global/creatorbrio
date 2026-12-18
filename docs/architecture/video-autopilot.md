@@ -165,6 +165,19 @@ Every claim of a narrated run is assessed once per content, except a person's ow
 - The verifier is a fresh call per claim that holds only the claim and its cited passages, each shown inside about 600 characters on each side of the stored source text around it.
   It never sees the instruction, the script or another claim.
   It is told to judge from the passages alone, not from what it knows.
+- In a run made from a source collection, a passage cited from the collection's transcript (#408) is shown instead in its transcript window, read through the source library ([video-source-library.md](video-source-library.md)).
+  The quote's words are derived, never stored, as the decision register's FD-U keeps evidence anchors out of the document.
+  While the document its source stored is still one of the collection's, the quote is resolved in it as research resolved it (`resolveChunkQuote`).
+  After any change that rewrote or regrouped that document (a corrected word anywhere in it, or scene summaries written after research, which group the documents by scene), the quote is read where the collection's transcript says it as whole words (`searchText`, then the quote check's whole-word rule), once and only once.
+  `contextOf` then gives the sentences that hold those words, up to three sentences before and after them, crossing scene boundaries, and the summary of the scene the cited words start in.
+  The window always holds the cited words.
+  Such a claim gets the verifier's instructions with a transcript addendum: the transcript does not say who speaks, and the neighbouring sentences and the model-written scene summary are context for reading the cited words, never evidence on their own.
+  A source is a transcript when research over a collection made it (a `document` it retrieved itself), told from the source as stored, never cut from the stored text.
+  Its passage is missing, under today's rules, only when the transcript no longer says the quote, says it in more than one place, or the window would not hold it; the reasons then say the collection's transcript changed.
+  The place read is then the one the collection says it now, which is the place research cited unless that occurrence of a line said in more than one place was itself corrected and exactly one other remains: the verifier then judges the quote in that other place, a changed window, so it is verified again.
+  Its verification names the exact windows it was given and a transcript layout version, so a change to the sentences or the summary a window holds verifies it again, a regrouping that changes nothing a window holds keeps the verdict, and a change to the collection's record alone (its credits or rights) or to another collection buys nothing.
+  A claim citing web pages gets the same instructions, input and fingerprint as before #408.
+  Without the source library, a verdict a transcript claim holds is kept as it is, and a transcript claim with no current verdict waits for the library, as research does: nothing is judged, bought or cleared.
 - The claim, each source's title, each cited passage and its surrounding text are all inside untrusted-content blocks a page cannot close.
   The researcher wrote the claim, title and quote from web pages a hostile author can write.
   The researcher's reliability rating of a source is not shown: the verdict rests on what the passages establish, never on a label a page could steer.
@@ -183,7 +196,7 @@ Every claim of a narrated run is assessed once per content, except a person's ow
   An undo or a label restore can bring back, for the same content, a verdict an earlier version made: the pass then commits again the verdict recorded for the current versions, with no call.
   When that record is damaged, the claim is treated as an exhausted one: it is left unassessed with an information finding, the stale verdict is cleared, and nothing is bought again for the same fingerprint.
   A change to one claim re-verifies only that claim.
-  Raising the prompt or rubric version re-verifies each claim once.
+  Raising the prompt or rubric version re-verifies each claim once; raising the transcript layout version re-verifies each claim that cites a transcript once.
   An undo or restore to content judged before brings its verdict back with the document, and it is reused with no new call when it was made under the current versions.
   A verdict bought but not yet committed is committed on the next pass without a new call.
 - At most two verifications run at once.
@@ -428,6 +441,12 @@ The rubric's own rules are the server's, not the critic's choice:
   A statement of fact in a line that cites no claim, or that its cited claims do not say, is unsupported however well known it is.
   The critic judges only against the claims shown, never from what it knows.
   A factual-accuracy finding is always material, whatever severity the critic gave it.
+- **In a run made from a source collection, a reading of the footage follows from its observations (#409).**
+  Such a run's rubric adds `interpretation`: a line that interprets the footage (what a moment means, why someone acts, what a scene shows beyond what is said in it) follows from the observations that line cites and from what their quotes say, says nothing they do not support, and never presents its reading as something the footage states.
+  The critic is shown each cited observation with its quotes, and is told the claims were read from the footage's transcript by another model rather than written from web pages, that the quotes are all it has of the footage, and that a claim marked as the person's own statement has no quotes and is support like any other.
+  A line that states no reading is judged by the other items only.
+  An interpretation finding fails closed as a factual-accuracy one does: always material, never taken on by the person with the chapter, and settled only once no line automatic production wrote is left in it.
+  The interpretation item has its own version (`INTERPRETATION_RUBRIC_VERSION`), named only in such a run's reviews and repairs together with the rubric's, so raising it reviews every source-driven chapter again and no generated one; a generated run's critic gets the same instructions, schema and input as before, and is never offered the item.
 - **A video with no claim it may cite states no fact.**
   The director still writes a script of the target length, which pushes it toward facts of its own.
   The critic is told the video has no claim to cite, so every statement of fact in it is a material finding, and the repair takes the fact out rather than keeping or replacing it.
@@ -516,7 +535,7 @@ A review made of at least the items left, in the same order and context, still h
 Its report says how many lines or titles it covered are no longer in the review, because they are the person's now or are held from narration.
 A change to automatic content (a revised or repaired line, a corrected claim, a claim that may now be cited) is a new item and reviews that chapter again, and only that chapter.
 So is a chapter a repair took a line out of, although its earlier review covers every line left: it reads differently because automatic production changed it.
-A new rubric version re-reviews every chapter.
+A new rubric version re-reviews every chapter; a new interpretation version re-reviews every chapter of a run made from a source collection (#409).
 A new prompt version re-reviews only the chapters whose review found something material: a review made under the version just before it, with the same rubric and content, that found nothing material is kept (#386).
 A narrated production made before the editorial review existed is reviewed on its next pass (a change a person or an agent makes notifies an idle run), which may repair lines automatic production wrote and spends from its budget.
 A person's own claim does not count as one that may be cited, for the same reason.
