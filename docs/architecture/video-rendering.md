@@ -268,8 +268,8 @@ Failure messages never contain paths, tool output or production text.
 
 **Recovery.** A person retries a failed or cancelled render with `POST …/renders/:renderId/retry`, which queues it again from its snapshot with its attempts reset.
 `job.json` keeps the last 20 events for investigation.
-Log events are `[video render] render_requested`, `render_refused`, `render_started`, `render_retrying`, `render_failed`, `render_succeeded`, `render_cancelled`, `render_interrupted`, `render_retried`, `render_unreadable` and `render_error`, with ids, attempt and codes only.
-`render_retrying` and `render_failed` also carry the failure's message, so a failed render names its tool and reason in the server's log (#472); a failure message holds no path, tool output or production text.
+Log events are `[video render] render_requested`, `render_refused`, `render_started`, `render_retrying`, `render_failed`, `render_succeeded`, `render_cancelled`, `render_interrupted`, `render_retried`, `render_unreadable` and `render_error`, with ids, attempt and codes, and no path or production text.
+`render_retrying` and `render_failed` also carry the failure's message, so a failed render names its tool and reason in the server's log (#472); a failure message holds no path, tool output or production text, and a browser failure names only the error's class, such as `ProtocolError`.
 
 ## HTTP
 

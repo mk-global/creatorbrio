@@ -105,6 +105,12 @@ async function within<T>(work: Promise<T>, ms: number): Promise<Outcome<T>> {
 
 export const interrupted = () => new RenderFailure("transient", "interrupted", "the render was cancelled");
 
+/** The error's class name (such as ProtocolError or TargetCloseError), which tells causes apart in a failure message and holds no path or payload. */
+function errorKind(error: unknown): string {
+  const name = (error as Error | null)?.name;
+  return typeof name === "string" && /^[A-Za-z]{1,40}$/.test(name) ? ` (${name})` : "";
+}
+
 /** Maps an error from the browser side to a typed failure; messages never carry paths or URLs. */
 export function browserFailure(error: unknown): RenderFailure {
   if (error instanceof RenderFailure) return error;
@@ -118,7 +124,7 @@ export function browserFailure(error: unknown): RenderFailure {
   if ((error as Error | null)?.name === "ProtocolError" && /\btimed out\b/.test((error as Error).message)) {
     return new RenderFailure("transient", "timeout", "the overlay browser did not answer in time");
   }
-  return new RenderFailure("permanent", "tool_failed", "the overlay browser failed");
+  return new RenderFailure("permanent", "tool_failed", `the overlay browser failed${errorKind(error)}`);
 }
 
 export function servedFiles(overlay: OverlayDocument, fonts: readonly FontAsset[]): Map<string, Served> {
@@ -206,7 +212,7 @@ export class OverlayBrowser {
     } catch (error) {
       if ((error as Error | null)?.name === "TimeoutError") throw new RenderFailure("transient", "timeout", "the overlay browser did not start in time");
       const mapped = browserFailure(error);
-      throw mapped.code === "tool_failed" ? new RenderFailure("permanent", "tool_failed", "the overlay browser could not be started") : mapped;
+      throw mapped.code === "tool_failed" ? new RenderFailure("permanent", "tool_failed", `the overlay browser could not be started${errorKind(error)}`) : mapped;
     }
     instance.browser = browser;
     const child = browser.process();

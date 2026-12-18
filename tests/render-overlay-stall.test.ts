@@ -73,7 +73,13 @@ describe("the protocol timeout", () => {
   it("reads Puppeteer's protocol timeout as a transient timeout, and any other protocol error as the browser failing", () => {
     const timedOut = new ProtocolError("Browser.getVersion timed out. Increase the 'protocolTimeout' setting in launch/connect calls for a higher timeout if needed.");
     expect(browserFailure(timedOut)).toMatchObject({ failureClass: "transient", code: "timeout" });
-    expect(browserFailure(new ProtocolError("Protocol error (Target.createTarget): Target closed"))).toMatchObject({ failureClass: "permanent", code: "tool_failed" });
+    expect(browserFailure(new ProtocolError("Protocol error (Target.createTarget): Target closed"))).toMatchObject({ failureClass: "permanent", code: "tool_failed", message: "the overlay browser failed (ProtocolError)" });
+  });
+
+  it("names the error's class in a browser failure, and never its message, which may hold a path", () => {
+    expect(browserFailure(new Error("/private/profile/browser-0 is locked")).message).toBe("the overlay browser failed (Error)");
+    expect(browserFailure(Object.assign(new Error("x"), { name: "Weird name: /path" })).message).toBe("the overlay browser failed");
+    expect(browserFailure("not an error").message).toBe("the overlay browser failed");
   });
 });
 
