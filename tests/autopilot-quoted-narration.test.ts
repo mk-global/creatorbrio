@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
 
@@ -16,6 +16,12 @@ vi.mock("@/lib/video/media/facts", async (importOriginal) => {
   const { probeGenerated } = await import("./helpers/probe-stand-in");
   return { ...actual, probeFile: (file: string) => probeGenerated(file, actual.UnsupportedMedia) };
 });
+// Lines from before schema 5 carry no authorship stamp; a test that needs one switches the engine's stamping off.
+const stamping = vi.hoisted(() => ({ on: true }));
+vi.mock("@/lib/video/production/changes/line-authorship", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/video/production/changes/line-authorship")>();
+  return { ...real, stampLineAuthors: (...args: Parameters<typeof real.stampLineAuthors>) => (stamping.on ? real.stampLineAuthors(...args) : undefined) };
+});
 
 import { Pass, type PassDeps } from "@/lib/video/autopilot/pass";
 import { ProductionService } from "@/lib/video/autopilot/service";
@@ -23,7 +29,7 @@ import { DEFAULT_ROUTES, ModelRuntime } from "@/lib/video/autopilot/runtime";
 import { Ledger } from "@/lib/video/autopilot/ledger";
 import { isNarratorLine, narrationText, spokenLines, type SceneNarration } from "@/lib/video/autopilot/narration";
 import { expectedNarratedMs } from "@/lib/video/autopilot/narration-length";
-import { narratorSceneMs } from "@/lib/video/autopilot/scene-length";
+import { expectedSceneMs, narratorSceneMs } from "@/lib/video/autopilot/scene-length";
 import { measuredRate } from "@/lib/video/autopilot/voice-rate";
 import type { Transcriber } from "@/lib/video/autopilot/narration-check";
 import { narratableClaimIds } from "@/lib/video/production/claims";
@@ -36,7 +42,7 @@ import type { RunRecord } from "@/lib/video/autopilot/types";
 import type { BrandNarration } from "@/types/brand";
 import type { Clip, Production } from "@/types/production";
 import { registerMedia } from "./helpers/media-fixtures";
-import { AT, BRAND, NARRATED_PAGE, NARRATED_RESEARCH, PRODUCTION_ID as ID, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
+import { AT, BRAND, NARRATED_PAGE, NARRATED_RESEARCH, PRODUCTION_ID as ID, REVISION, SCRIPT, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
 
 const NARRATION: BrandNarration = { engine: "elevenlabs", voiceId: "voice-1" };
 
@@ -59,6 +65,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  stamping.on = true;
   vi.restoreAllMocks();
   await ws.dispose();
 });
@@ -66,11 +73,11 @@ afterEach(async () => {
 const ledger = () => new Ledger(path.join(ws.workdir, "video"), ID, "test-instance");
 const retrieve = async (urls: string[]): Promise<SourceOutcome[]> => urls.map((url) => ({ url, host: NARRATED_PAGE.host, ok: true, title: NARRATED_PAGE.title, text: NARRATED_PAGE.text, truncated: false }));
 
-async function pass() {
+async function pass(options: { cap?: number } = {}) {
   const l = ledger();
   let run: RunRecord | null = await l.readRun();
   if (!run) {
-    run = l.newRun(5, AT, 100_000);
+    run = l.newRun(5, AT, options.cap ?? 100_000);
     run.pipeline = "narrated";
   }
   const deps: PassDeps = {
@@ -138,30 +145,30 @@ describe("a generated narrated run, after #474", () => {
 });
 
 
+const SOURCE = createHash("sha256").update("synthetic source clip").digest("hex");
+const QUOTE = "The signal came back at dawn.";
+/** A quotation of about half a minute at narrator pace: far longer than any margin a target here leaves. */
+const LONG_QUOTE = "The signal came back at dawn and every one of us heard it plainly. ".repeat(6).trim();
+const quoted = (id: string, text = QUOTE) => ({ id, speaker: "on-camera", text, claimIds: [], spoken: { mediaId: SOURCE, fromWordId: "w-1", toWordId: "w-6" } });
+const lineIds = (d: Production, sceneId: string) => d.storyboard!.scenes.find((s) => s.id === sceneId)!.scriptLineIds;
+const sectionOf = (d: Production, lineId: string) => d.script!.sections.find((s) => s.lines.some((l) => l.id === lineId))!;
+const takeOf = (d: Production, sceneId: string) => d.timeline.tracks.flatMap((t): Clip[] => t.clips).find((c) => c.kind === "audio" && c.sceneId === sceneId);
+const said = (d: Production, sceneId: string) => narrationText(d, d.storyboard!.scenes.find((s) => s.id === sceneId)!, narratableClaimIds(d));
+
+/** A hybrid production, as a run made from a source collection makes, with one source clip it may quote, narrated once. */
+async function narratedHybrid(options: { cap?: number } = {}): Promise<Production> {
+  await registerMedia(ws.workdir, [{ mediaId: SOURCE, kind: "video", durationUs: 24_000_000 }]);
+  const created = await ws.store.create(newAutopilotProduction({ id: ID, name: "Signal", at: AT, format: "youtube", instruction: "Explain why morning light helps you sleep", fromCollection: true }));
+  expect(created.status).toBe("applied");
+  await targetTheNarrationMeets();
+  await personChange([{ op: "addMedia", media: { mediaId: SOURCE, role: "a-roll", label: "Source clip" } }]);
+  const { run } = await pass(options);
+  expect(run.state).toBe("idle");
+  return doc();
+}
+
 describe("a quoted line (#474)", () => {
-  const SOURCE = createHash("sha256").update("synthetic source clip").digest("hex");
-  const QUOTE = "The signal came back at dawn.";
-  /** A quotation of about half a minute at narrator pace: far longer than any margin a target here leaves. */
-  const LONG_QUOTE = "The signal came back at dawn and every one of us heard it plainly. ".repeat(6).trim();
-  const quoted = (id: string, text = QUOTE) => ({ id, speaker: "on-camera", text, claimIds: [], spoken: { mediaId: SOURCE, fromWordId: "w-1", toWordId: "w-6" } });
-  const lineIds = (d: Production, sceneId: string) => d.storyboard!.scenes.find((s) => s.id === sceneId)!.scriptLineIds;
-  const sectionOf = (d: Production, lineId: string) => d.script!.sections.find((s) => s.lines.some((l) => l.id === lineId))!;
-  const takeOf = (d: Production, sceneId: string) => d.timeline.tracks.flatMap((t): Clip[] => t.clips).find((c) => c.kind === "audio" && c.sceneId === sceneId);
-  const said = (d: Production, sceneId: string) => narrationText(d, d.storyboard!.scenes.find((s) => s.id === sceneId)!, narratableClaimIds(d));
-
-  /** A hybrid production, as a run made from a source collection makes, with one source clip it may quote, narrated once. */
-  async function narratedHybrid(): Promise<Production> {
-    await registerMedia(ws.workdir, [{ mediaId: SOURCE, kind: "video", durationUs: 24_000_000 }]);
-    const created = await ws.store.create(newAutopilotProduction({ id: ID, name: "Signal", at: AT, format: "youtube", instruction: "Explain why morning light helps you sleep", fromCollection: true }));
-    expect(created.status).toBe("applied");
-    await targetTheNarrationMeets();
-    await personChange([{ op: "addMedia", media: { mediaId: SOURCE, role: "a-roll", label: "Source clip" } }]);
-    const { run } = await pass();
-    expect(run.state).toBe("idle");
-    return doc();
-  }
-
-  it("is never narrated: a scene that says only a quoted line buys nothing and plays no take", { timeout: 60_000 }, async () => {
+  it("is never narrated: a scene that says only a quoted line buys nothing and places no new take", { timeout: 60_000 }, async () => {
     const before = await narratedHybrid();
     const [first, ...rest] = lineIds(before, "scene-3");
     const section = sectionOf(before, first);
@@ -181,7 +188,8 @@ describe("a quoted line (#474)", () => {
     expect(engine.requests.length).toBe(requests);
     expect(engine.requests.some((r) => r.text.includes(QUOTE))).toBe(false);
     expect((await ledger().readRun())!.budget.narrationCharacters).toBe(charged);
-    expect(takeOf(d, "scene-3")).toBeUndefined();
+    // The scene keeps what it had: a dialogue scene is never laid out again until it can be realized (#476).
+    expect(takeOf(d, "scene-3")).toEqual(takeOf(before, "scene-3"));
   });
 
   it("is left out of a scene's narration beside narrator lines, which keep their take", { timeout: 60_000 }, async () => {
@@ -208,7 +216,7 @@ describe("a quoted line (#474)", () => {
     expect(report.findings.filter((f) => f.code.startsWith("narration_"))).toEqual([]);
   });
 
-  it("does not count a quoted line in the length expected before narration is bought", { timeout: 60_000 }, async () => {
+  it("counts only the narrator's lines in the length expected before narration is bought", { timeout: 60_000 }, async () => {
     const before = await narratedHybrid();
     const [first, ...rest] = lineIds(before, "scene-2");
     const section = sectionOf(before, first);
@@ -246,16 +254,17 @@ describe("a quoted line (#474)", () => {
     expect(ifQuotesCounted).toBeGreaterThan(target.max + 10_000);
     await personChange([{ op: "updateBrief", patch: { targetDurationMs: target } }]);
 
+    // The estimate the pass makes of scene 2 is the narrator's words alone (`expectedSceneMs`, which the pass calls).
+    const scene2 = d.storyboard!.scenes.find((s) => s.id === "scene-2")!;
+    expect(expectedSceneMs(d, scene2, narratableClaimIds(d), rate.wpm)).toBe(narratorSceneMs(narratorLines, rate.wpm));
+    expect(narratorText).not.toContain("signal came back at dawn");
+    // Until A5, the production holding the quotations is held, so nothing is bought at all (#476).
     const requests = engine.requests.length;
     const { run, report } = await pass();
     expect(run.state, run.reason ?? "").toBe("idle");
-    // Nothing is held for the person to decide, and the scene is narrated: the narrator's words only.
+    expect(engine.requests.length).toBe(requests);
     expect(report.findings.find((f) => f.code === "narration_expected_off_target")).toBeUndefined();
-    expect((await ledger().readRun())!.lengthWarning).toBeUndefined();
-    expect(engine.requests.slice(requests).map((r) => r.text)).toEqual([narratorText]);
-    expect(engine.requests.some((r) => r.text.includes("signal came back at dawn"))).toBe(false);
-    expect(said(await doc(), "scene-2")).toBe(narratorText);
-    expect(takeOf(await doc(), "scene-2")).toBeDefined();
+    expect(report.findings.some((f) => f.code === "dialogue_not_realized" && f.severity === "material")).toBe(true);
   });
 
   it("is chosen by speaker and anchor alone", () => {
@@ -263,5 +272,153 @@ describe("a quoted line (#474)", () => {
     expect(isNarratorLine({ speaker: "narrator", spoken: { mediaId: SOURCE, fromWordId: "w-1", toWordId: "w-2" } })).toBe(false);
     expect(isNarratorLine({ speaker: "character" })).toBe(false);
     expect(isNarratorLine({ speaker: "on-camera" })).toBe(false);
+  });
+});
+
+describe("a production with a dialogue scene, until A5 (#476)", () => {
+  const renders = (report: { steps: Array<{ kind: string; outcome: string; why: string }> }) => report.steps.filter((x) => x.kind === "render").map((x) => [x.outcome, x.why]);
+  const realizedOf = (report: { steps: Array<{ kind: string; unit: string; outcome: string; why: string }> }, sceneId: string) => report.steps.find((x) => x.kind === "realize" && x.unit === sceneId);
+
+  /** The person makes scene 3, already realized, narrated and rendered, say a quotation and nothing else. */
+  async function quoteScene3(before: Production) {
+    const [first, ...rest] = lineIds(before, "scene-3");
+    await personChange([
+      { op: "insertScriptLine", sectionId: sectionOf(before, first).id, afterLineId: null, line: quoted("line-q1") },
+      { op: "editScene", sceneId: "scene-3", patch: { scriptLineIds: ["line-q1"] } },
+      ...[first, ...rest].map((lineId) => ({ op: "removeScriptLine", lineId })),
+    ]);
+  }
+
+  it("is held on every pass: nothing is narrated, the dialogue scene is not laid out again, and nothing is rendered, even from a realization made before the quotation", { timeout: 60_000 }, async () => {
+    const before = await narratedHybrid();
+    expect(before.storyboard!.scenes.every((x) => x.realization)).toBe(true);
+    const realization = before.storyboard!.scenes.find((x) => x.id === "scene-3")!.realization;
+    await quoteScene3(before);
+    // And scene 2, a narrator scene, now says something new, which only the hold keeps from being bought.
+    const [first, ...rest] = lineIds(before, "scene-2");
+    await personChange([
+      { op: "insertScriptLine", sectionId: sectionOf(before, first).id, afterLineId: first, line: { id: "line-n1", speaker: "narrator", text: "Nobody on the crew had expected the dawn to bring it back.", claimIds: [] } },
+      { op: "editScene", sceneId: "scene-2", patch: { scriptLineIds: [first, "line-n1", ...rest] } },
+    ]);
+    const requests = engine.requests.length;
+    for (const nth of [1, 2]) {
+      const { run, report } = await pass();
+      expect(run.state, `pass ${nth}`).toBe("idle");
+      expect(engine.requests.length, `pass ${nth}`).toBe(requests);
+      expect(report.findings.filter((f) => f.code === "dialogue_not_realized").map((f) => [f.severity, f.sceneId ?? null])).toEqual([["material", null], ["material", "scene-3"]]);
+      expect(realizedOf(report, "scene-3")).toMatchObject({ outcome: "skipped", why: "dialogue_not_realized" });
+      // Every scene still holds a realization (scene 3's is the one made before the quotation), and none of it is rendered.
+      expect(renders(report)).toEqual([["skipped", "dialogue_not_realized"]]);
+      const d = await doc();
+      expect(d.storyboard!.scenes.find((x) => x.id === "scene-3")!.realization).toEqual(realization);
+    }
+  });
+
+  it("is held with no narration budget too: the silent version is not rendered", { timeout: 60_000 }, async () => {
+    const before = await narratedHybrid({ cap: 0 });
+    await quoteScene3(before);
+    const { report } = await pass();
+    expect(engine.requests).toEqual([]);
+    expect(report.findings.some((f) => f.code === "dialogue_not_realized" && f.sceneId === "scene-3")).toBe(true);
+    expect(renders(report)).toEqual([["skipped", "dialogue_not_realized"]]);
+  });
+
+  it("never shows a quoted line to the critic or revises it, even when the claim it cites is corrected", { timeout: 60_000 }, async () => {
+    const before = await narratedHybrid();
+    const claim = before.research!.claims.find((c) => c.text.startsWith("People who saw"))!;
+    const [first] = lineIds(before, "scene-2");
+    await personChange([
+      { op: "insertScriptLine", sectionId: sectionOf(before, first).id, afterLineId: first, line: { ...quoted("line-q1"), claimIds: [claim.id] } },
+      { op: "editScene", sceneId: "scene-2", patch: { scriptLineIds: [first, "line-q1", ...lineIds(before, "scene-2").slice(1)] } },
+    ]);
+    const corrected = { ...claim, text: "In one study of 40 adults, people who saw morning light soon after waking fell asleep earlier that night." };
+    delete (corrected as { verification?: unknown }).verification;
+    await personChange([{ op: "upsertClaim", claim: corrected }]);
+    await writeFile(path.join(ws.fakeDir, "stdin-critic"), "");
+    const { report } = await pass();
+    const line = (await doc()).script!.sections.flatMap((x) => x.lines).find((l) => l.id === "line-q1")!;
+    expect(line).toMatchObject({ text: QUOTE, speaker: "on-camera", claimIds: [claim.id], spoken: quoted("line-q1").spoken });
+    // The correction reached the lines citing the claim: the narrator's line was revised, the quotation was not.
+    expect(report.steps.filter((x) => x.kind === "revise-line" && x.outcome === "ran").map((x) => x.unit)).not.toContain("line-q1");
+    expect(report.steps.some((x) => x.kind === "revise-line" && x.outcome === "ran")).toBe(true);
+    // The chapter was reviewed again, and its critic was not shown the quotation.
+    const critic = await readFile(path.join(ws.fakeDir, "stdin-critic"), "utf8");
+    expect(critic).not.toBe("");
+    expect(critic).not.toContain(QUOTE);
+  });
+
+  const scriptLines = (d: Production) => d.script!.sections.flatMap((x) => x.lines);
+  const clearCritic = async () => {
+    for (const name of await readdir(ws.fakeDir)) if (name.startsWith("stdin-critic")) await rm(path.join(ws.fakeDir, name));
+  };
+  /** Everything the critic was shown since `clearCritic`, over every chapter it reviewed. */
+  const criticInput = async () => (await Promise.all((await readdir(ws.fakeDir)).filter((n) => /^stdin-critic-\d+$/.test(n)).map((n) => readFile(path.join(ws.fakeDir, n), "utf8")))).join("\n");
+  const corrected = (d: Production) => {
+    const claim = d.research!.claims.find((c) => c.text.startsWith("People who saw"))!;
+    const next = { ...claim, text: "In one study of 40 adults, people who saw morning light soon after waking fell asleep earlier that night." };
+    delete (next as { verification?: unknown }).verification;
+    return { claim, next };
+  };
+
+  it("never revises or shows to the critic a line automatic production wrote that a person gave to someone else's voice, though its stamp is still automatic production's", { timeout: 60_000 }, async () => {
+    // The director cites the claim in two lines of the second chapter, so correcting it makes the critic review that chapter again.
+    const script = structuredClone(SCRIPT);
+    script.chapters[1].sections[0].lines[1].claims = ["C1"];
+    await writeFile(path.join(ws.fakeDir, "output-director.json"), JSON.stringify(script));
+    const before = await narratedHybrid();
+    const { claim, next } = corrected(before);
+    const [voiced, narrated] = scriptLines(before).filter((l) => l.claimIds.includes(claim.id));
+    expect([voiced.author?.by, narrated.author?.by]).toEqual(["system", "system"]);
+    // The person takes the first line out and puts it back as it was, but spoken by someone on camera: the same id, words and claims.
+    const section = sectionOf(before, voiced.id);
+    const asWritten = { ...voiced };
+    delete asWritten.author;
+    await personChange([
+      { op: "removeScriptLine", lineId: voiced.id },
+      { op: "insertScriptLine", sectionId: section.id, afterLineId: section.lines[section.lines.indexOf(voiced) - 1]?.id ?? null, line: { ...asWritten, speaker: "on-camera" } },
+    ]);
+    // The engine keeps the stamp it had, because neither the words nor the claims changed: only the speaker did.
+    expect(scriptLines(await doc()).find((l) => l.id === voiced.id)).toMatchObject({ speaker: "on-camera", text: voiced.text, claimIds: voiced.claimIds, author: voiced.author });
+    await personChange([{ op: "upsertClaim", claim: next }]);
+    await clearCritic();
+
+    const { report } = await pass();
+    expect(scriptLines(await doc()).find((l) => l.id === voiced.id)).toMatchObject({ speaker: "on-camera", text: voiced.text, claimIds: voiced.claimIds, author: voiced.author });
+    // The correction reached the narrator's line, which was revised; it did not reach the other one.
+    expect(report.steps.filter((x) => x.kind === "revise-line" && x.outcome === "ran").map((x) => x.unit)).toEqual([narrated.id]);
+    // The chapter was reviewed again, and its critic saw the narrator's line and not the other one.
+    const critic = await criticInput();
+    expect(critic).toContain(REVISION.text);
+    expect(critic).not.toContain(voiced.text);
+  });
+
+  it("never shows a line that is not the narrator's to the critic after the ledger lost the record of who wrote the lines, whether or not it is anchored to source speech", { timeout: 60_000 }, async () => {
+    stamping.on = false;
+    const before = await narratedHybrid();
+    expect(scriptLines(before).every((l) => l.author === undefined)).toBe(true);
+    const claim = before.research!.claims.find((c) => c.text.startsWith("People who saw"))!;
+    const [first] = lineIds(before, "scene-2");
+    const anchored = { ...quoted("line-q1"), claimIds: [claim.id] };
+    const voiced = { id: "line-q2", speaker: "on-camera", text: "Honestly, I slept better the very next night.", claimIds: [] };
+    await personChange([
+      { op: "insertScriptLine", sectionId: sectionOf(before, first).id, afterLineId: first, line: anchored },
+      { op: "insertScriptLine", sectionId: sectionOf(before, first).id, afterLineId: "line-q1", line: voiced },
+      { op: "editScene", sceneId: "scene-2", patch: { scriptLineIds: [first, "line-q1", "line-q2", ...lineIds(before, "scene-2").slice(1)] } },
+    ]);
+    // The ledger loses every record of who wrote a line, so the unstamped lines are ones nothing attributes to anyone.
+    for (const record of await ledger().listSteps()) {
+      if (["script", "revise-line", "repair-chapter", "review-chapter", "line-seen"].includes(record.kind)) await rm(path.join(ledger().dir, "steps", `${record.fingerprint}.json`));
+    }
+    await clearCritic();
+
+    await pass();
+    const after = scriptLines(await doc());
+    expect(after.find((l) => l.id === "line-q1")).toMatchObject({ text: QUOTE, speaker: "on-camera" });
+    expect(after.find((l) => l.id === "line-q2")).toMatchObject({ text: voiced.text, speaker: "on-camera" });
+    // The critic did review the chapter, and was shown the lines nothing attributes that are the narrator's, but neither of these.
+    const critic = await criticInput();
+    expect(critic).toContain(scriptLines(before).find((l) => l.id === first)!.text);
+    expect(critic).not.toContain(QUOTE);
+    expect(critic).not.toContain(voiced.text);
   });
 });

@@ -19,7 +19,8 @@
  * take's words are matched in and its rate is measured in.
  */
 import { spokenWords } from "@/lib/video/production/narration";
-import { NARRATION_TAIL_MS } from "./narration";
+import type { Production, Scene } from "@/types/production";
+import { NARRATION_TAIL_MS, spokenLines } from "./narration";
 
 /** The rate estimates use, in words a minute, while a voice has too few takes to measure (#396). */
 export const DEFAULT_WPM = 150;
@@ -40,3 +41,11 @@ export const MIN_SECTION_MS = 3_000;
 /** A section's planned scene length: its lines' words at `wpm`, at least three seconds. */
 export const sectionMs = (lines: ReadonlyArray<{ text: string }>, wpm: number): number =>
   Math.max(MIN_SECTION_MS, lines.reduce((sum, line) => sum + speechMs(line.text, wpm), 0));
+
+/**
+ * The length a scene without a take is expected to run before narration is bought (#396): what its narration says, at
+ * the voice's rate, plus the tail. A quoted line is never part of it (#474).
+ */
+export function expectedSceneMs(doc: Production, scene: Scene, ok: ReadonlySet<string>, wpm: number): number {
+  return narratorSceneMs(spokenLines(doc, scene, ok), wpm);
+}

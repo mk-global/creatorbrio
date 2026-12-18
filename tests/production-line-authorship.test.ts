@@ -116,21 +116,29 @@ describe("a document a person creates", () => {
 
 describe("whether automatic production may revise a line", () => {
   const written: LineMemory = { origin: "written", line: "digest-x", cites: "c", links: null, bases: null, ok: null, noticed: false, at: AT };
+  const narrator = { speaker: "narrator" } as const;
 
   it("follows the stamp when there is one, whatever words automatic production once wrote", () => {
-    expect(automaticMayRevise({ author: { by: "system", changeSetId: "a" } }, [], "digest-x")).toBe(true);
-    expect(automaticMayRevise({ author: { by: "user", changeSetId: "a" } }, [written], "digest-x")).toBe(false);
-    expect(automaticMayRevise({ author: { by: "agent", changeSetId: "a" } }, [written], "digest-x")).toBe(false);
+    expect(automaticMayRevise({ ...narrator, author: { by: "system", changeSetId: "a" } }, [], "digest-x")).toBe(true);
+    expect(automaticMayRevise({ ...narrator, author: { by: "user", changeSetId: "a" } }, [written], "digest-x")).toBe(false);
+    expect(automaticMayRevise({ ...narrator, author: { by: "agent", changeSetId: "a" } }, [written], "digest-x")).toBe(false);
   });
 
   it("is never true for a line quoted from a source", () => {
     const spoken = { mediaId: "a".repeat(64), fromWordId: "w1", toWordId: "w2" };
-    expect(automaticMayRevise({ author: { by: "system", changeSetId: "a" }, spoken }, [written], "digest-x")).toBe(false);
+    expect(automaticMayRevise({ ...narrator, author: { by: "system", changeSetId: "a" }, spoken }, [written], "digest-x")).toBe(false);
+  });
+
+  it("is never true for a line anyone but the narrator speaks, whatever its stamp or the ledger says (#476)", () => {
+    for (const speaker of ["on-camera", "character"] as const) {
+      expect(automaticMayRevise({ speaker, author: { by: "system", changeSetId: "a" } }, [written], "digest-x")).toBe(false);
+      expect(automaticMayRevise({ speaker }, [written], "digest-x")).toBe(false);
+    }
   });
 
   it("reads the ledger for a line without a stamp, as before schema 5", () => {
-    expect(automaticMayRevise({}, [written], "digest-x")).toBe(true);
-    expect(automaticMayRevise({}, [written], "digest-y")).toBe(false);
-    expect(automaticMayRevise({}, [], "digest-x")).toBe(false);
+    expect(automaticMayRevise(narrator, [written], "digest-x")).toBe(true);
+    expect(automaticMayRevise(narrator, [written], "digest-y")).toBe(false);
+    expect(automaticMayRevise(narrator, [], "digest-x")).toBe(false);
   });
 });
