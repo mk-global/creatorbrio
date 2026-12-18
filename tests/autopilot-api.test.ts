@@ -7,7 +7,7 @@
  * commands, recovery and run decisions reach it at once, and a person cannot resume
  * automatic production's own run as an agent run.
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -19,7 +19,7 @@ import { DEFAULT_BUDGET_USD } from "@/lib/video/autopilot/budget-limits";
 import { isCaptionsClip } from "@/lib/video/capabilities/catalog";
 import { planTrim } from "@/lib/video/studio/edits";
 import type { Clip, Production } from "@/types/production";
-import { registerFixtureMedia } from "./helpers/media-fixtures";
+import { registerFixtureMedia, registerMedia } from "./helpers/media-fixtures";
 import { fakePipeline } from "./helpers/render-fixtures";
 
 let claudePath = "";
@@ -382,6 +382,91 @@ describe("starting from one instruction", () => {
     const missing = await human("read", of("nothing-here"));
     expect(missing.status).toBe(404);
     expect(missing.body.error.code).toBe("not_found");
+  });
+});
+
+describe("starting from a source collection (#471)", () => {
+  // Each test has its own collection and media: membership lives on the media's records, which stay in the shared data folder.
+  let made = 0;
+  let COLLECTION = "";
+  const media = (n: number) => createHash("sha256").update(`synthetic source media ${n}`).digest("hex");
+  const dataDir = () => path.join(workdir, "data");
+
+  /** A collection holding the given media, and the fixture's analysis published for the ones transcribed, as the analysers publish it. */
+  async function collection(ids: string[], transcribed: string[]): Promise<void> {
+    const { CollectionStore } = await import("@/lib/video/media/collections");
+    const { analyserKey, SHOTS, SHOTS_FILE, SUBTITLES, TRANSCRIPT_FILE } = await import("@/lib/video/library/analysers");
+    const { fixtureSnapshot } = await import("./helpers/source-library-fixture");
+    await registerMedia(dataDir(), ids.map((mediaId) => ({ mediaId, kind: "video" as const, durationUs: 24_000_000 })));
+    const store = new CollectionStore(handlers.apiContext().media);
+    COLLECTION = `signal-shorts-${++made}`;
+    await store.create({ id: COLLECTION, title: "Signal shorts", rights: { basis: "open-licence", licence: "CC BY 4.0", credits: ["Synthetic clips, no real film"], use: "internal-only", note: null } });
+    for (const id of ids) await store.addMedia(COLLECTION, id);
+    for (const id of transcribed) {
+      const analysis = fixtureSnapshot(id).analyses[0];
+      const place = (identity: { id: string; version: string }) => path.join(dataDir(), "video-media", "objects", id, "analysis", encodeURIComponent(analyserKey(identity)));
+      await mkdir(place(SUBTITLES), { recursive: true });
+      await mkdir(place(SHOTS), { recursive: true });
+      await writeFile(path.join(place(SUBTITLES), TRANSCRIPT_FILE), JSON.stringify({ stream: null, transcript: analysis.transcript, none: null }));
+      await writeFile(path.join(place(SHOTS), SHOTS_FILE), JSON.stringify({ threshold: 0.3, shots: analysis.shots }));
+    }
+  }
+
+  const runOf = async (id: string) => {
+    const { Ledger } = await import("@/lib/video/autopilot/ledger");
+    return new Ledger(handlers.apiContext().store.root, id, "test").readRun();
+  };
+
+  it("creates a hybrid production whose run keeps the collection, and researches the collection's transcripts", { timeout: 60_000 }, async () => {
+    await collection([media(1)], [media(1)]);
+    await writeFile(path.join(fakeDir, "output-researcher.json"), JSON.stringify({ claims: [] }));
+    try {
+      const id = await start({ instruction: "Make a short film essay about waiting for a signal", format: "youtube", collectionId: COLLECTION });
+      await controller().idle(id);
+      const production = (await human("production", of(id))).body.production;
+      expect(production).toMatchObject({ workflow: "hybrid", brandId: "default" });
+      expect((await runOf(id))!.source).toEqual({ collectionId: COLLECTION });
+      // The researcher was given the collection's transcript, never a web page.
+      const input = await readFile(path.join(fakeDir, "stdin-researcher"), "utf-8");
+      expect(input).toContain("The signal came back at dawn.");
+      expect(input).not.toContain("sleep.example");
+    } finally {
+      await writeFile(path.join(fakeDir, "output-researcher.json"), JSON.stringify(NARRATED_RESEARCH));
+    }
+  });
+
+  it("refuses an unknown or malformed collection, and one with no transcribed media, before creating anything", async () => {
+    await collection([media(3), media(4)], []);
+    const productions = async () => (await readdir(path.join(dataDir(), "video")).catch(() => [] as string[])).filter((name) => name.startsWith("auto"));
+    const before = await productions();
+    for (const [collectionId, message] of [
+      ["no-such-collection", /one of your source collections/],
+      ["../escape", /one of your source collections/],
+      [5, /one of your source collections/],
+      ["", /one of your source collections/],
+      [COLLECTION, /no transcribed media yet/],
+    ] as const) {
+      const res = await human("start", { body: { instruction: "A video", format: "youtube", collectionId } });
+      expect(res.status, String(collectionId)).toBe(400);
+      expect(res.body.error.code).toBe("invalid_field");
+      expect(res.body.error.message).toMatch(message);
+    }
+    expect(await productions()).toEqual(before);
+  });
+
+  it("leaves a start without a collection as it was: a script production, a run with no source, the same model calls", { timeout: 60_000 }, async () => {
+    await collection([media(5)], [media(5)]);
+    const id = await start();
+    await controller().idle(id);
+    const production = (await human("production", of(id))).body.production;
+    expect(production.workflow).toBe("script");
+    const run = (await runOf(id))!;
+    expect("source" in run).toBe(false);
+    expect(run.pipeline).toBe("narrated");
+    expect(await calls()).toBe(FIRST_RUN_CALLS);
+    // Research read the web page, not the collection.
+    const input = await readFile(path.join(fakeDir, "stdin-researcher"), "utf-8");
+    expect(input).not.toContain("The signal came back at dawn.");
   });
 });
 
