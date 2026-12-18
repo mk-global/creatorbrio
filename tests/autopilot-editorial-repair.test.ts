@@ -187,12 +187,21 @@ describe("a generated run's editorial review, after #409", () => {
     criticSchema: "56bc9bdc633a4e0dbb6576fc01166448a8fc77f6b3b5b34f7550e6017ce1d831",
     repairPrompt: "4ad8fb4d9d602c3da279a538ce693ff305b5e1df6d5cdeef1dfc6d413e36b1a5",
     repairSchema: "8ca047a172a331c902fc61f9fffeca9a6993ce07a49229a169bbb1646990120e",
+    // Recorded from the code before #460 (d065244): a production without a beat scene realizes every scene as before.
+    realize: [
+      ["scene-1", "ea3c3df503b1d36dadb966f9f81d90b26762fe067cc48907f06982450a77dcb9"],
+      ["scene-2", "abbf74575be621cc655419f213793687c8cb0a4d251d92227519d23d410a1ab8"],
+      ["scene-3", "8040c0c864253f7f49c0010fbd93237c64f785b0a281d1cea26f32407dd90875"],
+      ["scene-4", "ca91065672ff659febfc8470964583a63ea4691dea7e96269c46f8c03e90d5eb"],
+      ["scene-5", "b86a1ee3c97e4edb4d0f1059938d5dfa4d8961dd97a6735e13cf5a3248683ccc"],
+    ],
   };
 
   it("has the same instructions, inputs and fingerprints as before", { timeout: 120_000 }, async () => {
     await restructured();
     const records = (await ledger().listSteps()).filter((r) => r.kind === "review-chapter" || r.kind === "repair-chapter").map((r) => [r.kind, r.unit, r.fingerprint]).sort();
     expect(records).toEqual(BEFORE.records);
+    expect((await ledger().listSteps()).filter((r) => r.kind === "realize").map((r) => [r.unit, r.fingerprint]).sort()).toEqual(BEFORE.realize);
     expect((await inputsOf("critic")).map(sha).sort()).toEqual(BEFORE.critic);
     expect((await inputsOf("repairer")).map(sha).sort()).toEqual(BEFORE.repairer);
     expect([sha(CRITIC_SYSTEM_PROMPT), sha(JSON.stringify(CRITIC_SCHEMA)), sha(REPAIR_SYSTEM_PROMPT), sha(JSON.stringify(REPAIR_SCHEMA))]).toEqual([BEFORE.criticPrompt, BEFORE.criticSchema, BEFORE.repairPrompt, BEFORE.repairSchema]);
