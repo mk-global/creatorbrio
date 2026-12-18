@@ -181,7 +181,7 @@ describe("a beat scene a person adds, for the review", () => {
     await addBeat((await doc()).storyboard!.scenes[0].id);
     const { report } = await pass();
     expect(await ws.modelCalls()).toBe(calls);
-    expect(report.steps.filter((s) => s.kind === "review-chapter").map((s) => s.outcome).every((o) => o === "reused")).toBe(true);
+    expect(report.steps.filter((s) => s.kind === "review-chapter").map((s) => s.outcome)).toEqual(["reused", "reused"]);
   });
 
   it("joins the chapter of the last line heard before it, when the scene before it spans two chapters", { timeout: 120_000 }, async () => {

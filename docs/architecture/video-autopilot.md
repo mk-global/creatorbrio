@@ -243,7 +243,7 @@ A beat scene is a storyboard scene with no script lines, a pause at its planned 
 Automatic production does not make one yet: a person can, and the source-driven script will (A4 of #398).
 It is realized with its visual (the background and its title card) at its planned length, with no caption clip and no narration, and nothing refuses it for having no caption.
 It counts at its planned length in the narration estimate, the realized length and the repair's length guard.
-It belongs to the chapter of the last line heard before it (the nearest scene before it in the storyboard whose lines belong to a chapter, by its last such line), or, when none comes before, of the first such scene after it, so a title automatic production set on it is reviewed with that chapter, and a chapter repair, which changes only the scenes that show the sections it changes, leaves it where it is and at its length.
+It belongs to the chapter of the last line heard before it (the nearest scene before it in the storyboard whose lines belong to a chapter, by its last such line), or, when none comes before, of the first line heard after it (the first such scene after it, by its first such line), so a title automatic production set on it is reviewed with that chapter, and a chapter repair, which changes only the scenes that show the sections it changes, leaves it where it is and at its length.
 
 A script present is never rewritten whole; a changed brief or target length is reported as `instruction_changed` and the script is kept.
 What changes afterwards is handled line by line:

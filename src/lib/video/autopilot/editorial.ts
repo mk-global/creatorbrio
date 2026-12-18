@@ -213,14 +213,14 @@ function isOpenSection(doc: Production, lines: readonly ScriptLine[], shown: num
 /**
  * The chapter of each beat scene, a scene with no script lines (#460): the chapter of the last line heard before it,
  * that is of the nearest scene before it in the storyboard whose lines belong to a chapter, by its last such line; or,
- * when none comes before, of the first such scene after it. A beat is heard where it sits, so it is reviewed with the
+ * when none comes before, of the first line heard after it (the first such scene after it, by its first such line). A beat is heard where it sits, so it is reviewed with the
  * chapter around it. A storyboard with no scene whose lines belong to a chapter gives its beats no chapter.
  */
 export function beatChapters(doc: Production): Map<string, string> {
   const chapterOfSection = new Map((doc.script?.chapters ?? []).flatMap((c) => c.sectionIds.map((id) => [id, c.id] as const)));
   const sectionOfLine = new Map((doc.script?.sections ?? []).flatMap((s) => s.lines.map((l) => [l.id, s.id] as const)));
   const chapterOf = (lineIds: readonly string[]) => {
-    for (const id of [...lineIds].reverse()) {
+    for (const id of lineIds) {
       const chapter = chapterOfSection.get(sectionOfLine.get(id) ?? "");
       if (chapter) return chapter;
     }
@@ -231,8 +231,10 @@ export function beatChapters(doc: Production): Map<string, string> {
   let current: string | null = null;
   for (const scene of doc.storyboard?.scenes ?? []) {
     if (scene.scriptLineIds.length > 0) {
-      current = chapterOf(scene.scriptLineIds) ?? current;
-      if (current !== null) for (const id of waiting.splice(0)) out.set(id, current);
+      // Beats before it are heard just before its first line; beats after it, just after its last.
+      const first = chapterOf(scene.scriptLineIds);
+      if (first !== null) for (const id of waiting.splice(0)) out.set(id, first);
+      current = chapterOf([...scene.scriptLineIds].reverse()) ?? current;
       continue;
     }
     if (current !== null) out.set(scene.id, current);
