@@ -34,6 +34,10 @@ import { configuredSearchProviders } from "@/lib/research/providers";
 import type { ProductionStore } from "@/lib/video/production/store/store";
 import type { MediaRegistry } from "@/lib/video/media/registry";
 import type { RenderJobs } from "@/lib/video/render/jobs";
+import { CollectionStore } from "@/lib/video/media/collections";
+import { readLibrarySnapshot } from "@/lib/video/library/snapshot";
+import { createSourceLibrary } from "@/lib/video/library/source-library";
+import type { SourceLibrary } from "@/types/source-library";
 import { Ledger } from "./ledger";
 import { LENGTH_WARNING } from "./narration-length";
 import { Pass, type PassDeps } from "./pass";
@@ -93,6 +97,13 @@ export interface ControllerOptions {
   retrieve?: PassDeps["retrieve"];
   /** Narration engines and the narration check; defaults to the installation's (#348). Tests pass stand-ins. */
   narration?: () => NonNullable<PassDeps["narration"]>;
+  /**
+   * Reads the source library a run made from a collection researches (#471),
+   * once before each of its passes; defaults to that collection as the media
+   * registry holds it now. Null when it cannot be read: the pass then stops
+   * for want of a library and buys nothing. Tests pass a fixture library.
+   */
+  library?: (collectionId: string) => Promise<SourceLibrary | null>;
 }
 
 export interface RunStatus {
@@ -160,10 +171,12 @@ export class AutopilotController {
   // Only what the controller needs, in true private fields: it never keeps the
   // store itself, so the store's history commands are not reachable through it.
   readonly #tuning: Pick<ControllerOptions, "debounceMs" | "maxWaitMs" | "pollMs" | "checkRender" | "search" | "retrieve" | "narration">;
+  readonly #library: (collectionId: string) => Promise<SourceLibrary | null>;
 
   constructor(options: ControllerOptions) {
     this.#tuning = { debounceMs: options.debounceMs, maxWaitMs: options.maxWaitMs, pollMs: options.pollMs, checkRender: options.checkRender, search: options.search, retrieve: options.retrieve, narration: options.narration };
     this.now = options.now ?? (() => new Date().toISOString());
+    this.#library = options.library ?? ((collectionId) => readCollectionLibrary(options.media, collectionId));
     this.service = new ProductionService(options.store, options.media, options.renders, this.now);
     this.brand =
       options.brand ??
@@ -200,7 +213,7 @@ export class AutopilotController {
   }
 
   /** Creates the run for a production that has none and starts its first pass. */
-  async start(productionId: string, capUsd = DEFAULT_BUDGET_USD, options: { pipeline?: "narrated"; narrationCapCharacters?: number } = {}): Promise<ControlResult> {
+  async start(productionId: string, capUsd = DEFAULT_BUDGET_USD, options: { pipeline?: "narrated"; narrationCapCharacters?: number; source?: { collectionId: string } } = {}): Promise<ControlResult> {
     if (!validBudget(capUsd)) return { ok: false, code: "invalid_budget", message: `the budget must be more than $0 and at most $${MAX_BUDGET_USD}` };
     const narrationCap = options.narrationCapCharacters;
     if (narrationCap !== undefined && !validNarrationCap(narrationCap)) return { ok: false, code: "invalid_budget", message: NARRATION_CAP_RULE };
@@ -212,8 +225,10 @@ export class AutopilotController {
     run.continuedAtGeneration = loaded.state.generation;
     run.state = "running";
     if (options.pipeline === "narrated") run.pipeline = "narrated";
+    // Kept for the run's life, like the pipeline (#471).
+    if (options.source) run.source = { collectionId: options.source.collectionId };
     await ledger.writeRun(run);
-    log("run_started", { productionId, capUsd, narrationCapCharacters: narrationCap ?? null, pipeline: run.pipeline ?? "outline" });
+    log("run_started", { productionId, capUsd, narrationCapCharacters: narrationCap ?? null, pipeline: run.pipeline ?? "outline", collectionId: run.source?.collectionId ?? null });
     this.schedule(productionId, "start", 0);
     return { ok: true, status: (await this.status(productionId))! };
   }
@@ -487,6 +502,16 @@ export class AutopilotController {
     }, Math.max(0, plan.fireAt - now));
   }
 
+  /** The run's collection as the library holds it now, or null when it cannot be read; the failure is logged by name only. */
+  private async readLibrary(productionId: string, collectionId: string): Promise<SourceLibrary | null> {
+    try {
+      return await this.#library(collectionId);
+    } catch (error) {
+      log("library_unreadable", { productionId, collectionId, name: error instanceof Error ? error.name : "unknown" });
+      return null;
+    }
+  }
+
   /** Runs passes until one ends without a concurrent change, holding the production's lease. */
   private async drive(productionId: string, trigger: string, signal: AbortSignal): Promise<void> {
     const ledger = this.ledger(productionId);
@@ -509,6 +534,8 @@ export class AutopilotController {
         const loaded = await this.service.load(productionId);
         const brandId = loaded.status === "ok" ? loaded.state.history.current.brandId : "default";
         const brand = (await this.brand(brandId)) ?? { name: "Brand", colors: null };
+        // A run made from a collection reads it once per pass, so a pass never sees two versions of it; a run without one reads nothing.
+        const library = run.source ? await this.readLibrary(productionId, run.source.collectionId) : null;
         const pass = new Pass(
           {
             service: this.service,
@@ -523,6 +550,7 @@ export class AutopilotController {
             search: this.#tuning.search ?? (() => configuredSearchProviders({ claudeAvailable: isClaudeAvailable() })),
             retrieve: this.#tuning.retrieve,
             narration: (this.#tuning.narration ?? defaultNarration)(),
+            ...(library ? { library } : {}),
           },
           run,
           productionId,
@@ -537,6 +565,12 @@ export class AutopilotController {
       await ledger.release();
     }
   }
+}
+
+/** The source library holding one collection as the registry has it now (#471): the collection's record and its media's analyses. A collection no longer stored reads as an empty library, which research reports in its own words. */
+export async function readCollectionLibrary(media: MediaRegistry, collectionId: string): Promise<SourceLibrary> {
+  const collection = await new CollectionStore(media).get(collectionId);
+  return createSourceLibrary(await readLibrarySnapshot(media, collection ? [collection] : []));
 }
 
 const NARRATION_CAP_RULE = `the narration cap must be a whole number of characters from 1 to ${MAX_NARRATION_CHARACTERS}`;

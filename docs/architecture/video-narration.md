@@ -161,7 +161,7 @@ The adapter (`elevenlabs.ts`) follows the API as documented on 2026-12-04:
 
 ### What is sent to ElevenLabs
 
-For each section: its text with respellings applied, the neighbouring sections' text, the voice id (in the path), the model (`model_id`), the output format (`wav_24000`), the seed, and the voice settings `speed` and `stability`.
+For each section: its text with respellings applied (the narrator's lines only; a quoted line is never sent, #474), the neighbouring sections' text, the voice id (in the path), the model (`model_id`), the output format (`wav_24000`), the seed, and the voice settings `speed` and `stability`.
 Four settings are fixed and never come from a production or a brand: `similarity_boost` 0.75, `style` 0, `use_speaker_boost` true, and, outside the voice settings, `apply_text_normalization` `"auto"`.
 Nothing else from the production, the brand or the research is sent.
 
