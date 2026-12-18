@@ -50,6 +50,21 @@ export function spokenLines(doc: Production, scene: Scene, ok: ReadonlySet<strin
 /** Whether automatic production may narrate a line at all: the narrator's, with no anchor to source speech (#474). */
 export const isNarratorLine = (line: Pick<ScriptLine, "speaker" | "spoken">): boolean => line.speaker === "narrator" && line.spoken === undefined;
 
+/**
+ * Whether a scene holds a line that is not a narrator line: a dialogue scene, which automatic production cannot realize
+ * yet (#476). Until it can (A5 under #398), such a production is held before narration, realization and render.
+ */
+export function hasQuotedLine(doc: Production, scene: Scene): boolean {
+  const lines = new Map((doc.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
+  return scene.scriptLineIds.some((id) => {
+    const line = lines.get(id);
+    return line !== undefined && !isNarratorLine(line);
+  });
+}
+
+/** What the person is told while a production holds a dialogue scene (#476). */
+export const DIALOGUE_NOT_REALIZED = "scenes that quote the source footage cannot be made into video yet, so nothing is narrated, laid out or rendered for this video until they can be; the takes already bought are kept";
+
 /** What a scene says: its spoken lines' text, joined by single spaces, in NFC. Empty when it says nothing. */
 export function narrationText(doc: Production, scene: Scene, ok: ReadonlySet<string>): string {
   return spokenLines(doc, scene, ok)

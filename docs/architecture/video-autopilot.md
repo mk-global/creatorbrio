@@ -137,7 +137,7 @@ The collection must exist and the library must hold the analysis of at least one
 Its production is a `hybrid` production, which admission lets hold quoted lines anchored to footage, and stays one for its life; a production started without a collection is a `script` production, as before.
 Before each pass of such a run the controller reads the collection as the media registry holds it then (its record and its media's analyses) and gives the pass a library built from that read, so a pass never sees two versions of the collection and a media transcribed later is in the next pass's library.
 A read that fails gives the pass no library, and the pass stops for want of one, buying nothing; a run without a collection reads nothing.
-The script is still the narrator-only script of a generated run; quoted lines, dialogue and beat scenes made from the collection come next under #398 (A4).
+The script is still the narrator-only script of a generated run; quoted lines, dialogue and beat scenes made from the collection come next under #398 (A4), and a production holding a dialogue scene is held before narration, realization and render until A5 ([Narration](#narration), #476).
 
 The researcher (`src/lib/video/autopilot/source-research.ts`, its own prompt and version) reads the collection's research documents, labelled D1, D2 and on.
 Each holds whole scenes of one media's transcript, and a long scene's documents overlap by up to three sentences, so a line of dialogue is read in its context (the founder's decision of 2026-12-15 on #398).
@@ -561,8 +561,12 @@ A scene is a script section, so its take is its section's narration; the engines
 
 - **What a scene says.**
   Its script lines that may be narrated now (`lineNarratable`), joined by single spaces in Unicode NFC (`narrationText`), never the hooks; a held line is never sent or spoken, and a scene whose every line is held stays silent.
-  Only the narrator's own lines are narrated (`spokenLines`, #474): a quoted line, one anchored to words someone says in source footage (`spoken`) or spoken by anyone but the narrator, is never sent to the engine, placed as a take, charged or counted in the length estimate, because the source's own sound says it; a scene that says nothing else stays silent, and a scene mixing both narrates the narrator's lines alone.
+  Only the narrator's own lines are narrated (`spokenLines`, #474): a quoted line, one anchored to words someone says in source footage (`spoken`) or spoken by anyone but the narrator, is never sent to the engine, placed as a take, charged or counted in the length estimate (`expectedSceneMs`), because the source's own sound says it; a scene that says nothing else stays silent, and a scene mixing both narrates the narrator's lines alone.
   This is automatic production's choice of what to narrate only: the shared caption and take rules (`captionShown`, `takeSaysOnly`) are unchanged, and captions of quoted lines come with the realization of dialogue scenes (A5 under #398).
+- **A dialogue scene holds the production (#476).**
+  A scene with any line that is not a narrator line (`hasQuotedLine`) cannot be realized yet: its footage, its span snapped to the source and the a-roll track come with A5 under #398.
+  Until then the production is held with the material finding `dialogue_not_realized` on every pass and after Resume, with or without a narration cap: narration buys nothing (the other scenes keep the takes already placed, as while a scene's text cannot be shown), the dialogue scene is not laid out again, and no render is requested, even when every scene holds a realization made before the quotation was added.
+  A quoted line is never in an editorial review's view and its section stays fixed for chapter repair, because automatic production may never revise it (`automaticMayRevise`); the critic is not shown it, and claim-driven revision leaves it as it is.
 - **No budget, no narration.**
   A run without a narration cap makes the silent version with an information finding (`narration_budget_not_set`), since narration spends the person's provider credits, and reaches `review` with estimated timings.
   The cap is set at start (`narrationCharacters`) or through the budget route; one set on an idle or waiting run narrates at once, one set while a pass runs is acted on by one more pass unless that pass failed or stopped at a cap, and each take's cap check reads the caps from disk.

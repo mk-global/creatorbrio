@@ -28,7 +28,7 @@ import { canonicalJson } from "@/lib/video/production/changes";
 import { playedWords, sceneCaption, sceneLines, wordCues } from "@/lib/video/production/narration";
 import { framesToSourceSpanUs, MICROSECONDS_PER_SECOND } from "@/lib/video/production/time";
 import { clipSlice, digest } from "./fingerprint";
-import { NARRATION_TAIL_MS, type SceneNarration } from "./narration";
+import { DIALOGUE_NOT_REALIZED, hasQuotedLine, NARRATION_TAIL_MS, type SceneNarration } from "./narration";
 import type { Finding } from "./types";
 
 export const BACKGROUND_GENERATOR = { generator: "creatorbrio.brand-background", generatorVersion: "1" } as const;
@@ -112,6 +112,8 @@ function timelineEnd(doc: Production): number {
 /** What would stop a scene from being realized, as findings. */
 export function realizeBlockers(doc: Production, scene: Scene, narration: SceneNarration | null = null): Finding[] {
   const findings: Finding[] = [];
+  // A dialogue scene is never realized as a title card: its footage comes with A5 (#476).
+  if (hasQuotedLine(doc, scene)) return [{ code: "dialogue_not_realized", severity: "material", sceneId: scene.id, message: DIALOGUE_NOT_REALIZED }];
   const { shown, held } = sceneLines(doc, scene);
   const caption = shown.join(" ");
   if (scene.title.trim().length === 0 || textLength(scene.title) > TITLE_CARD_LIMITS.title) {
