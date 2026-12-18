@@ -15,10 +15,13 @@ import type { MediaRecord, MediaRegistry } from "../media/registry";
 import { ioFailure } from "../media/io-failure";
 import { ToolError } from "../media/tools";
 import { detectShots, SCENE_THRESHOLD } from "./shots";
+import { speechUnready, TooManyWords, transcribeSpeech, type SpeechOptions, type SpeechSource } from "./speech";
 import { extractSubRip, parseSubRip, subtitleStreams, transcriptFromCues, type SubtitleStream } from "./subtitles";
 
 export const SUBTITLES: AnalyserIdentity = { id: "creatorbrio.subtitles", version: "1" };
 export const SHOTS: AnalyserIdentity = { id: "creatorbrio.shots", version: "1" };
+/** Speech recognition, for videos without text subtitles (#418); the model it used is recorded in each transcript. */
+export const SPEECH: AnalyserIdentity = { id: "creatorbrio.speech", version: "1" };
 
 /** The file each analyser writes. */
 export const TRANSCRIPT_FILE = "transcript.json";
@@ -30,6 +33,19 @@ export interface SubtitlesOutput {
   transcript: Transcript | null;
   /** Why there is no transcript; null when there is one. */
   none: "no-text-subtitles" | "no-words" | null;
+}
+
+/**
+ * What speech recognition found: a transcript heard with `source`; for a
+ * video without sound or in which no words were heard, a transcript with no
+ * words (the contract's "a media with no speech"), saying why; and none for
+ * a video whose text subtitles are its transcript.
+ */
+export interface SpeechOutput {
+  source: SpeechSource | null;
+  transcript: Transcript | null;
+  /** Why no words were heard; null when some were. */
+  none: "has-text-subtitles" | "no-audio" | "no-words" | null;
 }
 
 export interface ShotsOutput {
@@ -66,11 +82,12 @@ export class AnalysisFailure extends Error {
 function classifier(what: string): (error: unknown) => JobFailure {
   return (error) => {
     if (error instanceof AnalysisFailure) return { failureClass: error.failureClass, code: error.code, message: error.message };
+    if (error instanceof TooManyWords) return { failureClass: "permanent", code: "too_many_words", message: error.message };
     if (error instanceof ToolError) {
       if (error.reason === "missing") return { failureClass: "configuration", code: "tool_missing", message: error.message };
       if (error.reason === "timeout") return { failureClass: "transient", code: "timeout", message: error.message };
       if (error.reason === "aborted") return { failureClass: "transient", code: "interrupted", message: error.message };
-      return { failureClass: "permanent", code: "tool_failed", message: `FFmpeg could not read this file's ${what}` };
+      return { failureClass: "permanent", code: "tool_failed", message: what === "speech" ? "FFmpeg or whisper.cpp could not read this file's speech" : `FFmpeg could not read this file's ${what}` };
     }
     const io = ioFailure(error);
     if (io) return io;
@@ -133,5 +150,33 @@ export function shotsAnalyser(identity: AnalyserIdentity = SHOTS): JobKind<Analy
   };
 }
 
-/** Every analyser the media jobs run, in the order they run for a media. */
-export const ANALYSERS: readonly JobKind[] = [subtitlesAnalyser() as JobKind, shotsAnalyser() as JobKind];
+/**
+ * The speech analyser, as a media job kind: a video with a text subtitle
+ * stream it could read is never transcribed, and one without sound has no
+ * transcript. `identity` and `options` are the shipped ones except in tests.
+ */
+export function speechAnalyser(identity: AnalyserIdentity = SPEECH, options: SpeechOptions = {}): JobKind<AnalysisSummary> {
+  const key = analyserKey(identity);
+  return {
+    key,
+    applies: analysed,
+    async build(record, original, dir, signal) {
+      let output: SpeechOutput;
+      if ((await subtitleStreams(original, signal)).length > 0) output = { source: null, transcript: null, none: "has-text-subtitles" };
+      else if (!record.facts.audio) output = { source: null, transcript: await transcriptFromCues(record.mediaId, [], record.facts.durationUs!, "en", identity.id, signal), none: "no-audio" };
+      else {
+        const unready = await speechUnready(options.env);
+        if (unready) throw new AnalysisFailure("configuration", unready.code, unready.message);
+        const { transcript, source } = await transcribeSpeech(original, record.mediaId, record.facts.durationUs!, identity.id, signal, options);
+        output = { source, transcript, none: transcript.words.length > 0 ? null : "no-words" };
+      }
+      await writeJson(dir, TRANSCRIPT_FILE, output);
+      return { analyser: key, words: output.transcript?.words.length ?? 0, sentences: output.transcript?.utterances.length ?? 0, none: output.none };
+    },
+    publish: (registry, record, dir) => publishDir(registry, record, key, dir),
+    classify: classifier("speech"),
+  };
+}
+
+/** Every analyser the media jobs run, in the order they run for a media: speech, the slow one, last. */
+export const ANALYSERS: readonly JobKind[] = [subtitlesAnalyser() as JobKind, shotsAnalyser() as JobKind, speechAnalyser() as JobKind];

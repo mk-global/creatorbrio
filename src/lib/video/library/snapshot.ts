@@ -8,10 +8,11 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 
+import type { Transcript } from "@/types/production";
 import type { LibrarySnapshot, MediaAnalysis, SourceCollection, AnalyserIdentity } from "@/types/source-library";
 import { CollectionStore } from "../media/collections";
 import type { MediaRegistry } from "../media/registry";
-import { analysed, SHOTS, SHOTS_FILE, SUBTITLES, TRANSCRIPT_FILE, type ShotsOutput, type SubtitlesOutput } from "./analysers";
+import { analysed, SHOTS, SHOTS_FILE, SPEECH, SUBTITLES, TRANSCRIPT_FILE, type ShotsOutput, type SpeechOutput, type SubtitlesOutput } from "./analysers";
 import { SCENES_EFFORT, SCENES_FILE, SCENES_ID, SCENES_MODEL, sceneOf, scenesFit, scenesIdentity, type ScenesOutput } from "./scenes";
 
 /** The largest analysis file read; a feature film's transcript is a few megabytes. */
@@ -100,25 +101,47 @@ export async function readScenes(
   return best && { scenes: best.scenes, by: best.by };
 }
 
+/**
+ * The media's transcript: from its own text subtitles when they hold one,
+ * otherwise from speech recognition (#418), which runs only when there are
+ * no text subtitles to read; null while neither has published one.
+ */
+async function readTranscript(
+  registry: MediaRegistry,
+  mediaId: string,
+  versions: Map<string, string>
+): Promise<{ transcript: Transcript; transcriptOrigin: MediaAnalysis["transcriptOrigin"]; by: AnalyserIdentity } | null> {
+  const subtitlesVersion = versions.get(SUBTITLES.id);
+  if (subtitlesVersion !== undefined) {
+    const by: AnalyserIdentity = { id: SUBTITLES.id, version: subtitlesVersion };
+    const output = await readJson<SubtitlesOutput>(registry, mediaId, by, TRANSCRIPT_FILE);
+    if (output?.transcript) return { transcript: output.transcript, transcriptOrigin: "subtitles", by };
+  }
+  const speechVersion = versions.get(SPEECH.id);
+  if (speechVersion === undefined) return null;
+  const by: AnalyserIdentity = { id: SPEECH.id, version: speechVersion };
+  const output = await readJson<SpeechOutput>(registry, mediaId, by, TRANSCRIPT_FILE);
+  return output?.transcript ? { transcript: output.transcript, transcriptOrigin: "speech-recognition", by } : null;
+}
+
 /** One media's analysis as published, or null while its transcript or shots are missing. */
 export async function readAnalysis(registry: MediaRegistry, mediaId: string): Promise<MediaAnalysis | null> {
   const record = await registry.get(mediaId);
   if (!record || !analysed(record)) return null;
   const versions = await publishedVersions(registry, mediaId);
-  const subtitlesVersion = versions.get(SUBTITLES.id);
   const shotsVersion = versions.get(SHOTS.id);
-  if (subtitlesVersion === undefined || shotsVersion === undefined) return null;
-  const transcriptBy: AnalyserIdentity = { id: SUBTITLES.id, version: subtitlesVersion };
+  if (shotsVersion === undefined) return null;
   const shotsBy: AnalyserIdentity = { id: SHOTS.id, version: shotsVersion };
-  const subtitles = await readJson<SubtitlesOutput>(registry, mediaId, transcriptBy, TRANSCRIPT_FILE);
+  const heard = await readTranscript(registry, mediaId, versions);
   const shots = await readJson<ShotsOutput>(registry, mediaId, shotsBy, SHOTS_FILE);
-  if (!subtitles?.transcript || !Array.isArray(shots?.shots)) return null;
+  if (!heard || !Array.isArray(shots?.shots)) return null;
+  const { transcript, transcriptOrigin, by: transcriptBy } = heard;
   const scenes = await readScenes(registry, mediaId, { transcript: transcriptBy, shots: shotsBy }, shots.shots);
   return {
     mediaId,
     durationUs: record.facts.durationUs!,
-    transcript: subtitles.transcript,
-    transcriptOrigin: "subtitles",
+    transcript,
+    transcriptOrigin,
     shots: shots.shots,
     scenes: scenes?.scenes ?? [],
     analysers: { transcript: transcriptBy, shots: shotsBy, scenes: scenes?.by ?? null },

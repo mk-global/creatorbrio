@@ -21,6 +21,7 @@ const VIDEO = "a".repeat(64);
 const AUDIO = "b".repeat(64);
 const SUBTITLES = "creatorbrio.subtitles@1";
 const SHOTS = "creatorbrio.shots@1";
+const SPEECH = "creatorbrio.speech@1";
 
 type Handler = (request: Request, context?: { params: Promise<Record<string, string>> }) => Promise<Response>;
 type Module = Record<string, Handler>;
@@ -102,7 +103,7 @@ async function writeAnalysisJob(mediaId: string, key: string, job: Record<string
   await writeFile(path.join(dir, `${encodeURIComponent(key)}.json`), JSON.stringify({ ...base, ...job }));
 }
 
-/** A video whose subtitles analysis succeeded and whose shots analysis failed, and a sound file. */
+/** A video whose subtitles analysis succeeded, whose shots analysis failed and whose speech was not transcribed because it has subtitles, and a sound file. */
 async function library(): Promise<void> {
   await registerMedia(dataDir, [
     { mediaId: VIDEO, kind: "video" },
@@ -114,6 +115,7 @@ async function library(): Promise<void> {
     attempts: 3,
     failure: { failureClass: "permanent", code: "tool_failed", message: "FFmpeg could not read this file's shots" },
   });
+  await writeAnalysisJob(VIDEO, SPEECH, { state: "succeeded", output: { analyser: SPEECH, words: 0, sentences: 0, none: "has-text-subtitles" } });
 }
 
 describe("reading a media's analyses", () => {
@@ -132,6 +134,7 @@ describe("reading a media's analyses", () => {
           updatedAt: "2026-12-16T00:00:00.000Z",
           failure: { failureClass: "permanent", code: "tool_failed", message: "FFmpeg could not read this file's shots" },
         },
+        { analyser: SPEECH, state: "succeeded", attempts: 1, updatedAt: "2026-12-16T00:00:00.000Z", counts: { words: 0, sentences: 0, none: "has-text-subtitles" } },
       ],
     });
     expect(res.text).not.toContain(dataDir);
@@ -142,7 +145,7 @@ describe("reading a media's analyses", () => {
     const cookie = await pairedCookie();
     const res = await send(analyses.GET, { cookie, studioHeader: true, fetchSite: "same-origin" }, VIDEO);
     expect(res.status).toBe(200);
-    expect(res.body.analyses.map((a: { analyser: string }) => a.analyser)).toEqual([SUBTITLES, SHOTS]);
+    expect(res.body.analyses.map((a: { analyser: string }) => a.analyser)).toEqual([SUBTITLES, SHOTS, SPEECH]);
     expect((await send(analyses.GET, { human: true }, AUDIO)).body).toEqual({ mediaId: AUDIO, analyses: [] });
   });
 
