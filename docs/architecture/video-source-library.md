@@ -136,7 +136,7 @@ An unknown media, a range that is empty or lies outside its media, and a footage
 - Candidates come nearest first: by `distanceUs`, then by relation, then by time.
   Footage that spans several shots and shows less than half a second of one at an edge (a flash of it) comes after all footage that does not.
   None overlaps one offered before it, and at most `limit` come (5 by default, at most 50).
-- Only the shots of the evidence's scene and its neighbours (or, without summaries, those within reach of the evidence's shots) are looked at, each found by search, so a call stays well under a millisecond on a feature-length film.
+- Only the shots of the evidence's scene and its neighbours, and those within reach of every shot the evidence spans, are looked at, each found by search, so a call stays well under a millisecond on a feature-length film.
 
 ### Verifying dialogue
 

@@ -176,6 +176,8 @@ describe("snapRange", () => {
     expect(snapRange(library, range(4_020, 4_100))).toEqual(range(4_000, 4_100));
     // A range shorter than its handles, just before a cut: the start cannot take a cut past the range's end, so the end takes it.
     expect(snapRange(library, range(3_900, 3_950))).toEqual(range(3_900, 4_000));
+    // A range ending exactly on a cut: the start may not take that cut, or the range would be empty.
+    expect(snapRange(library, range(3_900, 4_000))).toEqual(range(3_900, 4_000));
   });
 
   it("refuses an unknown media, an empty range and a range outside its media", () => {
@@ -300,6 +302,43 @@ describe("footageCandidates", () => {
     const offered = footageCandidates(cuts, range(8_100, 8_200), { durationUs: 3_000_000, limit: 50 }).map((c) => c.range);
     expect(offered).toEqual(expect.arrayContaining([range(6_000, 9_000), range(9_000, 12_000)]));
     expect(footageCandidates(cuts, range(20_100, 20_300), { durationUs: 5_000_000, exclude: [range(18_000, 19_500)] })).toEqual([]);
+  });
+
+  it("never calls footage two scenes away adjacent, even when the evidence's shots reach toward it", () => {
+    // Shots every second; scenes of 0 to 4 s, 4 to 5 s and 5 to 24 s; evidence in the first.
+    const close = variant((a) => {
+      a.shots = shotsAt(Array.from({ length: 23 }, (_, i) => (i + 1) * 1_000));
+      const scene = (id: string, from: number, to: number) => ({ id, startUs: ms(from * 1_000), endUs: ms(to * 1_000), shotIds: a.shots.slice(from, to).map((x) => x.id), characters: [], summary: id });
+      a.scenes = [scene("one", 0, 4), scene("two", 4, 5), scene("three", 5, 24)];
+    });
+    const candidates = footageCandidates(close, range(3_200, 3_800), { durationUs: 3_000_000, limit: 50 });
+    expect(candidates.length).toBeGreaterThan(0);
+    expect(candidates.some((c) => c.sceneId === "three")).toBe(false);
+  });
+
+  it("reaches footage beside every shot of evidence that spans several scenes", () => {
+    // Evidence from 7.5 to 17 s spans scenes 1 to 3 of the fixture; the footage just after it, in scene 3, is offered.
+    const offered = footageCandidates(library, range(7_500, 17_000), { durationUs: 2_000_000, limit: 50 }).map((c) => c.range);
+    expect(offered).toContainEqual(range(18_000, 20_000));
+  });
+
+  it("orders footage of one relation at one distance by time", () => {
+    // One shot over the whole media, evidence from 2 to 22 s: the shot's first and last windows and the one centred on the evidence all overlap it.
+    const one = variant((a) => {
+      a.shots = shotsAt([20_000]).slice(0, 1).map((x) => ({ ...x, endUs: 24_000_000 }));
+      a.scenes = [];
+    });
+    const offered = footageCandidates(one, range(2_000, 22_000), { durationUs: 4_000_000, limit: 3 }).map((c) => c.range);
+    expect(offered).toEqual([range(0, 4_000), range(10_000, 14_000), range(20_000, 24_000)]);
+  });
+
+  it("without scene summaries, reaches the shots after the evidence's last one", () => {
+    const cuts = variant((a) => {
+      a.shots = shotsAt([4_000, 6_000, 8_000, 12_000, 14_000, 20_000]);
+      a.scenes = [];
+    });
+    const first = footageCandidates(cuts, range(11_500, 11_900), { durationUs: 3_000_000, exclude: [range(9_000, 9_500)] })[0];
+    expect(first.range).toEqual(range(11_000, 14_000));
   });
 
   it("puts footage that flashes a sliver of another shot after footage that does not", () => {
