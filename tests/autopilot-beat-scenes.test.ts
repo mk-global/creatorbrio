@@ -23,7 +23,7 @@ import { Pass } from "@/lib/video/autopilot/pass";
 import { ProductionService } from "@/lib/video/autopilot/service";
 import { DEFAULT_ROUTES, ModelRuntime } from "@/lib/video/autopilot/runtime";
 import { Ledger } from "@/lib/video/autopilot/ledger";
-import { beatChapters, chapterViews, type ChapterRepair } from "@/lib/video/autopilot/editorial";
+import { beatChapters, chapterViews } from "@/lib/video/autopilot/editorial";
 import { repairOps, roomMs, sectionsOf } from "@/lib/video/autopilot/editorial-repair";
 import { ownedClips, sceneMs } from "@/lib/video/autopilot/materialize";
 import { expectedNarratedMs } from "@/lib/video/autopilot/narration-length";
@@ -110,7 +110,8 @@ describe("a beat scene a person adds", () => {
     const clips = ownedClips(d, "beat-1").map((o) => o.clip);
     expect(clips.map((c) => c.id).sort()).toEqual(["beat-1-bg", "beat-1-title"]);
     for (const clip of clips) expect(clip.duration).toBe(Math.round((BEAT_MS / 1000) * d.format.fps));
-    expect(report.steps.filter((s) => s.kind === "render").map((s) => s.outcome)).not.toContain("failed");
+    expect(report.steps.filter((s) => s.kind === "render").map((s) => s.outcome)).toEqual(["ran"]);
+    expect(d.stage).toBe("review");
   });
 });
 
@@ -146,22 +147,53 @@ describe("a beat scene's chapter", () => {
 });
 
 describe("a chapter repair next to a beat scene", () => {
-  it("never moves or resizes the beat", { timeout: 120_000 }, async () => {
+  it("resizes the scenes on either side of it and never moves or resizes the beat", { timeout: 120_000 }, async () => {
     await ws.create();
     await pass();
     const scenes = (await doc()).storyboard!.scenes;
+    // The beat sits between the first chapter's two sections' scenes.
     await addBeat(scenes[0].id);
     const d = await doc();
     const view = chapterViews(d, new Set(d.script!.sections.flatMap((s) => s.lines.map((l) => l.id))))[0];
     const before = sectionsOf(view);
-    // The repair rewords every line of the chapter, longer, so each section's scene is resized.
-    const sections = before.map((s) => ({ ...s, lines: s.lines.map((l) => ({ ...l, text: `${l.text} And then some more words.` })) }));
-    const repair: ChapterRepair = { findings: [], before, sections };
-    const { ops, sceneIds } = repairOps(d, repair, DEFAULT_WPM);
-    expect(ops.length).toBeGreaterThan(0);
+    expect(before.length).toBe(2);
+    // The repair moves the second section's first line across the beat, into the first section.
+    const [first, second] = before;
+    const sections = [
+      { ...first, lines: [...first.lines, second.lines[0]] },
+      { ...second, lines: second.lines.slice(1) },
+    ];
+    const { ops, sceneIds } = repairOps(d, { findings: [], before, sections }, DEFAULT_WPM);
+    const resized = ops.filter((o): o is Extract<typeof o, { op: "editScene" }> => o.op === "editScene").map((o) => o.sceneId).sort();
+    const showing = (sectionId: string) => d.storyboard!.scenes.find((x) => x.scriptLineIds.includes(d.script!.sections.find((y) => y.id === sectionId)!.lines[0].id))!.id;
+    expect(resized).toEqual([showing(first.sectionId), showing(second.sectionId)].sort());
     expect(JSON.stringify(ops)).not.toContain("beat-1");
     expect(sceneIds).not.toContain("beat-1");
     expect(ops.some((o) => o.op === "reorderScenes" || o.op === "removeScene" || o.op === "addScene")).toBe(false);
+  });
+});
+
+describe("a beat scene a person adds, for the review", () => {
+  it("buys no review: its title is theirs, and no chapter's review changes", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await pass();
+    const calls = await ws.modelCalls();
+    await addBeat((await doc()).storyboard!.scenes[0].id);
+    const { report } = await pass();
+    expect(await ws.modelCalls()).toBe(calls);
+    expect(report.steps.filter((s) => s.kind === "review-chapter").map((s) => s.outcome).every((o) => o === "reused")).toBe(true);
+  });
+
+  it("joins the chapter of the last line heard before it, when the scene before it spans two chapters", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await pass();
+    await addBeat((await doc()).storyboard!.scenes[0].id);
+    const d = await doc();
+    const chapters = d.script!.chapters!;
+    const lastLineOfChapter2 = d.script!.sections.find((x) => x.id === chapters[1].sectionIds[0])!.lines[0].id;
+    // The scene before the beat is made to show a line of each chapter, the second chapter's last.
+    const spanning: Production = { ...d, storyboard: { ...d.storyboard!, scenes: d.storyboard!.scenes.map((x, i) => (i === 0 ? { ...x, scriptLineIds: [...x.scriptLineIds, lastLineOfChapter2] } : x)) } };
+    expect(beatChapters(spanning).get("beat-1")).toBe(chapters[1].id);
   });
 });
 

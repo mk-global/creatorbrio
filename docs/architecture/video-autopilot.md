@@ -237,13 +237,13 @@ A chapter's title is a label (the topic, a question or a promise) that states no
 The server refuses the whole answer, as a failed step that Resume retries, when a line cites a label it was not given, when text is empty, too long or carries control characters, when its expected narrated length is outside the target ([Length](#length)), or when the scenes it becomes would run longer than the format exports.
 That last check counts as the scenes are made: each section's estimated length, but at least three seconds, in whole frames, against the format's `maxDurationMs`, so a script of many short sections that would narrate within the target is still refused when its title cards would not fit.
 The script is committed with its hooks (the first selected), sections, lines (each with its claims and estimated length), chapters, and the storyboard bridge: one title-card scene per section, titled by its chapter and as long as its lines are estimated to take.
+That bridge keeps realization, layout, the checks and the render working until the scene author of #275 replaces it.
 
 A beat scene is a storyboard scene with no script lines, a pause at its planned length (#460; the decision register records that a pause is a scene with no lines).
 Automatic production does not make one yet: a person can, and the source-driven script will (A4 of #398).
 It is realized with its visual (the background and its title card) at its planned length, with no caption clip and no narration, and nothing refuses it for having no caption.
 It counts at its planned length in the narration estimate, the realized length and the repair's length guard.
-It belongs to the chapter of the scene before it in the storyboard, or of the scene after it when no scene with lines comes before, so a title automatic production set on it is reviewed with that chapter, and a chapter repair, which changes only the scenes that show the sections it changes, leaves it where it is and at its length.
-That bridge keeps realization, layout, the checks and the render working until the scene author of #275 replaces it.
+It belongs to the chapter of the last line heard before it (the nearest scene before it in the storyboard whose lines belong to a chapter, by its last such line), or, when none comes before, of the first such scene after it, so a title automatic production set on it is reviewed with that chapter, and a chapter repair, which changes only the scenes that show the sections it changes, leaves it where it is and at its length.
 
 A script present is never rewritten whole; a changed brief or target length is reported as `instruction_changed` and the script is kept.
 What changes afterwards is handled line by line:
