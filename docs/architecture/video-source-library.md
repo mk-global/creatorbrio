@@ -112,8 +112,8 @@ Research reads a line of dialogue with its scene and the exchanges around it bef
 ## Composition helpers
 
 The contract declares the helpers realisation calls (B3).
-`snapRange` and `footageCandidates` are implemented in `src/lib/video/library/composition.ts` (#461); `VerifyDialogue` is not built yet.
-Both read only the public `SourceLibrary`, pure and synchronous: a sentence is what `contextOf` says it is, and shots and scenes are the media's analysis, so they agree with search, quotes and research documents.
+`snapRange` and `footageCandidates` are implemented in `src/lib/video/library/composition.ts` (#461), and `VerifyDialogue` by `createDialogueVerifier` in `src/lib/video/library/dialogue-check.ts` (#462).
+The first two read only the public `SourceLibrary`, pure and synchronous: a sentence is what `contextOf` says it is, and shots and scenes are the media's analysis, so they agree with search, quotes and research documents.
 An unknown media, a range that is empty or lies outside its media, and a footage duration that is not a positive whole number of microseconds are refused with a `RangeError`.
 
 ### Snapping a range
@@ -140,8 +140,17 @@ An unknown media, a range that is empty or lies outside its media, and a footage
 
 ### Verifying dialogue
 
-`VerifyDialogue` will transcribe a placed dialogue clip's range again and compare it with its anchored words by the narration check's word difference ([#462](https://github.com/mk-global/creatorbrio/issues/462)).
-A check this environment cannot run is `not-run` with its reason, never `passed`.
+`createDialogueVerifier({ registry, hearer?, threshold? })` in `src/lib/video/library/dialogue-check.ts` returns the contract's `VerifyDialogue` (#462); the library holds no file paths, so the verifier is given the media registry that holds the originals.
+- It reads the anchor's words through `spanOf`, cuts the clip's own source range from the original's first audio stream with FFmpeg (16 kHz mono), and hears it with the source library's speech runner (`hearSpeech` in `speech.ts`: English, no text from one window conditioning the next, whisper.cpp's annotations of sounds left out), the same way every speech transcript is heard.
+- It compares the words heard with the anchored words by `wordDifference` (the narration check's: word edit distance over the anchored words' count) and passes a clip whose difference is at most `MAX_DIALOGUE_DIFFERENCE`, 0.5; the result carries what it expected and heard and `transcriber`, the tool and model.
+- It is `not-run`, never `passed`, when whisper.cpp or its model is not set up, when the registry does not hold the clip's media, or when the clip's sound cannot be read; a media without sound fails, since it says nothing.
+- An anchor naming words the library does not have, a source and anchor of different media, a range outside its media and a clip over 120 s are refused with a `RangeError`; the caller's abort stops it.
+
+The threshold was measured on the qualification films ([#462](https://github.com/mk-global/creatorbrio/issues/462)), each sentence's clip snapped with its handles:
+- No clip shifted onto the next sentence, or anchored to that sentence's words, scored below 0.67 (138 clips).
+- Lines of four or more words passed in 28 of 30 at 0.5, against 19 at the narration check's 0.2, because names and contractions are heard differently ("Thom" as "Tom").
+- Lines of one to three words passed in 16 of 39: recognition misses short shouts, and a subtitle cue timed early leaves its clip short of the words. A failed short line is weaker evidence than a failed long one.
+- A check takes under a second (median 0.86 s with `ggml-medium.en`).
 
 ## Storage
 
