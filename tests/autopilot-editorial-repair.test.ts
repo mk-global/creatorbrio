@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { createHash } from "node:crypto";
 
 // The editorial repair loop (#386): a repair returns the chapter as it should
 // read, so it can add, split, move and remove lines; the critic and the
@@ -25,8 +26,8 @@ import { ProductionService } from "@/lib/video/autopilot/service";
 import { DEFAULT_ROUTES, ModelRuntime } from "@/lib/video/autopilot/runtime";
 import { Ledger } from "@/lib/video/autopilot/ledger";
 import { digest } from "@/lib/video/autopilot/fingerprint";
-import { chapterViews, criticInput, EDITORIAL_PROMPT_VERSION, repairChanges, stayingLines, type ChapterRepair } from "@/lib/video/autopilot/editorial";
-import { canCommit, parseRepair, REPAIR_SCHEMA, repairOps, sectionsOf, tooLong } from "@/lib/video/autopilot/editorial-repair";
+import { chapterViews, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORIAL_PROMPT_VERSION, repairChanges, stayingLines, type ChapterRepair } from "@/lib/video/autopilot/editorial";
+import { canCommit, parseRepair, REPAIR_SCHEMA, REPAIR_SYSTEM_PROMPT, repairOps, sectionsOf, tooLong } from "@/lib/video/autopilot/editorial-repair";
 import { DEFAULT_WPM, sectionMs } from "@/lib/video/autopilot/scene-length";
 import type { SourceOutcome } from "@/lib/source-retrieval";
 import type { ReconcileReport, RunRecord, StepRecord } from "@/lib/video/autopilot/types";
@@ -168,6 +169,35 @@ async function restructured(expected = "idle") {
   expect(result.run.state, result.run.reason ?? "").toBe(expected);
   return result;
 }
+
+describe("a generated run's editorial review, after #409", () => {
+  // Recorded from the code before #409 (12ba5f6): a run made from the web keeps its critic's and repairer's instructions,
+  // inputs and fingerprints, so no chapter of a generated production is reviewed or repaired again.
+  const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+  const BEFORE = {
+    records: [
+      ["repair-chapter", "ch-2", "d7cd9c53b75dd545405038eeaa7f6392ae5950b299e275360d78ad6d398151a1"],
+      ["review-chapter", "ch-1", "78f2d06a85722cba6046cf79888f81b1d83895d8cd9933aa83dbd53d7b4e6846"],
+      ["review-chapter", "ch-2", "26a9be25fff6fe91311836a76d39af32a18f275ef35ee03a367b18ba3545e383"],
+      ["review-chapter", "ch-2", "bde4ae8acae7fcf15287644f9fb0aa1548d0e8b2bb0ecf0fa281dad6f1131ae8"],
+    ],
+    critic: ["23791d0a4b9d4c814b7e0f7ab6b6166f3577286f5fb0af77effefd9920b8ba77", "2f77ba8021964fb34e38a6dcf4e9283c0712c3141d17abba76829941254e30a3", "7c9b8cfafe747f282e063c4f779b68a663a87068a98951ca79cfd1981c13b017"],
+    repairer: ["d097826af431e720e4d2e1dcdfffb02033930537763adaeafeda2091a66fa8b6"],
+    criticPrompt: "4b933b51526624541e9e5142de605c2c1e67907c6f4bf086f9477bd3a2e8275c",
+    criticSchema: "56bc9bdc633a4e0dbb6576fc01166448a8fc77f6b3b5b34f7550e6017ce1d831",
+    repairPrompt: "4ad8fb4d9d602c3da279a538ce693ff305b5e1df6d5cdeef1dfc6d413e36b1a5",
+    repairSchema: "8ca047a172a331c902fc61f9fffeca9a6993ce07a49229a169bbb1646990120e",
+  };
+
+  it("has the same instructions, inputs and fingerprints as before", { timeout: 120_000 }, async () => {
+    await restructured();
+    const records = (await ledger().listSteps()).filter((r) => r.kind === "review-chapter" || r.kind === "repair-chapter").map((r) => [r.kind, r.unit, r.fingerprint]).sort();
+    expect(records).toEqual(BEFORE.records);
+    expect((await inputsOf("critic")).map(sha).sort()).toEqual(BEFORE.critic);
+    expect((await inputsOf("repairer")).map(sha).sort()).toEqual(BEFORE.repairer);
+    expect([sha(CRITIC_SYSTEM_PROMPT), sha(JSON.stringify(CRITIC_SCHEMA)), sha(REPAIR_SYSTEM_PROMPT), sha(JSON.stringify(REPAIR_SCHEMA))]).toEqual([BEFORE.criticPrompt, BEFORE.criticSchema, BEFORE.repairPrompt, BEFORE.repairSchema]);
+  });
+});
 
 describe("a repair that changes which lines a chapter has", () => {
   it("adds, splits, moves and removes lines in one change, keeps the id of every line kept, and gives each scene its lines", { timeout: 120_000 }, async () => {
