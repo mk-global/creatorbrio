@@ -111,11 +111,37 @@ Research reads a line of dialogue with its scene and the exchanges around it bef
 
 ## Composition helpers
 
-The contract also declares the helpers realisation calls (implemented by B3):
-- `SnapRange`: moves a range's edges to sentence ends and, where a cut lies within the handles, onto the cut, never shortening the words it holds or leaving the media;
-- `FootageCandidates`: footage near a piece of evidence, made of whole shots where it can be, nearest first, for narration about that evidence;
-- `VerifyDialogue`: transcribes a placed dialogue clip's range again and compares it with its anchored words by the narration check's word difference.
-  A check this environment cannot run is `not-run` with its reason, never `passed`.
+The contract declares the helpers realisation calls (B3).
+`snapRange` and `footageCandidates` are implemented in `src/lib/video/library/composition.ts` (#461); `VerifyDialogue` is not built yet.
+Both read only the public `SourceLibrary`, pure and synchronous: a sentence is what `contextOf` says it is, and shots and scenes are the media's analysis, so they agree with search, quotes and research documents.
+An unknown media, a range that is empty or lies outside its media, and a footage duration that is not a positive whole number of microseconds are refused with a `RangeError`.
+
+### Snapping a range
+
+`snapRange(library, range, { to, handlesUs })` moves a clip's edges so it starts and ends cleanly:
+- The words a range holds are the readable words overlapping it, and the result always holds each of them whole.
+- With sentences (`to` is `sentences`, or `both`, the default), the edges move to the start of the first held word's sentence and the end of the last held word's sentence, then out by the handles (`handlesUs`, 120 ms by default, at most 2 s).
+  A handle never reaches into the readable word before or after those sentences, and never beyond the media.
+- With shots as well (`both`), a shot cut inside that room becomes the edge, the cut nearest the words, so the clip shows no frame of the shot before or after.
+- With shots alone (`shots`), or with `both` when the range holds no word, an edge moves onto the cut nearest it within the handles, never shortening a held word and never onto a cut inside a word; the start's cut is chosen first and the end's must lie after it, so the range never collapses. With `sentences`, a range holding no word keeps its edges.
+- Words may overlap (nested subtitle cues give such words), so a sentence or a set of held words is measured from its earliest start to its latest end.
+
+### Footage near the evidence
+
+`footageCandidates(library, evidence, { durationUs, limit, exclude })` offers footage to show under narration about a piece of evidence, such as a quote's range:
+- Each candidate runs exactly `durationUs`, lies inside the media and, where the media has scenes, inside one scene.
+  It starts or ends at a shot cut, or lies inside a shot of the evidence long enough to hold it, nearest the evidence or right beside a range in `exclude` (such as the evidence's own dialogue clip, already placed).
+- `relation` says how it relates to the evidence: `same-shot` (it shares a shot with it), `same-scene`, or `adjacent-scene` (the scene before or after); without scene summaries only `same-shot` footage is offered.
+- Footage overlapping a range in `exclude` (such as footage already placed) is left out.
+- Candidates come nearest first: by `distanceUs`, then by relation, then by time.
+  Footage that spans several shots and shows less than half a second of one at an edge (a flash of it) comes after all footage that does not.
+  None overlaps one offered before it, and at most `limit` come (5 by default, at most 50).
+- Only the shots of the evidence's scene and its neighbours, and those within reach of every shot the evidence spans, are looked at, each found by search, so a call stays well under a millisecond on a feature-length film.
+
+### Verifying dialogue
+
+`VerifyDialogue` will transcribe a placed dialogue clip's range again and compare it with its anchored words by the narration check's word difference ([#462](https://github.com/mk-global/creatorbrio/issues/462)).
+A check this environment cannot run is `not-run` with its reason, never `passed`.
 
 ## Storage
 
@@ -351,5 +377,5 @@ A render of both films' clips, recorded on #431, published `credits.txt` with th
 
 - Importing the source approved under F4 ([#450](https://github.com/mk-global/creatorbrio/issues/450)).
 - Taking a media out of a collection or moving it to another ([#433](https://github.com/mk-global/creatorbrio/issues/433)): a media stays in the collection it was put in, so a collection created with the wrong rights is corrected by a new collection for media not yet put in it.
-- The composition helpers' implementations (B3).
+- Dialogue verification, the last composition helper ([#462](https://github.com/mk-global/creatorbrio/issues/462)).
 - Full-series indexing, an external volume and thumbnails (deferred on #398).
