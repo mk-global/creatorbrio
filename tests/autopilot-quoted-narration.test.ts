@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
 
@@ -15,6 +15,12 @@ vi.mock("@/lib/video/media/facts", async (importOriginal) => {
   if (toolPath("ffprobe")) return actual;
   const { probeGenerated } = await import("./helpers/probe-stand-in");
   return { ...actual, probeFile: (file: string) => probeGenerated(file, actual.UnsupportedMedia) };
+});
+// Lines from before schema 5 carry no authorship stamp; a test that needs one switches the engine's stamping off.
+const stamping = vi.hoisted(() => ({ on: true }));
+vi.mock("@/lib/video/production/changes/line-authorship", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/lib/video/production/changes/line-authorship")>();
+  return { ...real, stampLineAuthors: (...args: Parameters<typeof real.stampLineAuthors>) => (stamping.on ? real.stampLineAuthors(...args) : undefined) };
 });
 
 import { Pass, type PassDeps } from "@/lib/video/autopilot/pass";
@@ -36,7 +42,7 @@ import type { RunRecord } from "@/lib/video/autopilot/types";
 import type { BrandNarration } from "@/types/brand";
 import type { Clip, Production } from "@/types/production";
 import { registerMedia } from "./helpers/media-fixtures";
-import { AT, BRAND, NARRATED_PAGE, NARRATED_RESEARCH, PRODUCTION_ID as ID, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
+import { AT, BRAND, NARRATED_PAGE, NARRATED_RESEARCH, PRODUCTION_ID as ID, REVISION, SCRIPT, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
 
 const NARRATION: BrandNarration = { engine: "elevenlabs", voiceId: "voice-1" };
 
@@ -59,6 +65,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  stamping.on = true;
   vi.restoreAllMocks();
   await ws.dispose();
 });
@@ -338,5 +345,80 @@ describe("a production with a dialogue scene, until A5 (#476)", () => {
     const critic = await readFile(path.join(ws.fakeDir, "stdin-critic"), "utf8");
     expect(critic).not.toBe("");
     expect(critic).not.toContain(QUOTE);
+  });
+
+  const scriptLines = (d: Production) => d.script!.sections.flatMap((x) => x.lines);
+  const clearCritic = async () => {
+    for (const name of await readdir(ws.fakeDir)) if (name.startsWith("stdin-critic")) await rm(path.join(ws.fakeDir, name));
+  };
+  /** Everything the critic was shown since `clearCritic`, over every chapter it reviewed. */
+  const criticInput = async () => (await Promise.all((await readdir(ws.fakeDir)).filter((n) => /^stdin-critic-\d+$/.test(n)).map((n) => readFile(path.join(ws.fakeDir, n), "utf8")))).join("\n");
+  const corrected = (d: Production) => {
+    const claim = d.research!.claims.find((c) => c.text.startsWith("People who saw"))!;
+    const next = { ...claim, text: "In one study of 40 adults, people who saw morning light soon after waking fell asleep earlier that night." };
+    delete (next as { verification?: unknown }).verification;
+    return { claim, next };
+  };
+
+  it("never revises or shows to the critic a line automatic production wrote that a person gave to someone else's voice, though its stamp is still automatic production's", { timeout: 60_000 }, async () => {
+    // The director cites the claim in two lines of the second chapter, so correcting it makes the critic review that chapter again.
+    const script = structuredClone(SCRIPT);
+    script.chapters[1].sections[0].lines[1].claims = ["C1"];
+    await writeFile(path.join(ws.fakeDir, "output-director.json"), JSON.stringify(script));
+    const before = await narratedHybrid();
+    const { claim, next } = corrected(before);
+    const [voiced, narrated] = scriptLines(before).filter((l) => l.claimIds.includes(claim.id));
+    expect([voiced.author?.by, narrated.author?.by]).toEqual(["system", "system"]);
+    // The person takes the first line out and puts it back as it was, but spoken by someone on camera: the same id, words and claims.
+    const section = sectionOf(before, voiced.id);
+    const asWritten = { ...voiced };
+    delete asWritten.author;
+    await personChange([
+      { op: "removeScriptLine", lineId: voiced.id },
+      { op: "insertScriptLine", sectionId: section.id, afterLineId: section.lines[section.lines.indexOf(voiced) - 1]?.id ?? null, line: { ...asWritten, speaker: "on-camera" } },
+    ]);
+    // The engine keeps the stamp it had, because neither the words nor the claims changed: only the speaker did.
+    expect(scriptLines(await doc()).find((l) => l.id === voiced.id)).toMatchObject({ speaker: "on-camera", text: voiced.text, claimIds: voiced.claimIds, author: voiced.author });
+    await personChange([{ op: "upsertClaim", claim: next }]);
+    await clearCritic();
+
+    const { report } = await pass();
+    expect(scriptLines(await doc()).find((l) => l.id === voiced.id)).toMatchObject({ speaker: "on-camera", text: voiced.text, claimIds: voiced.claimIds, author: voiced.author });
+    // The correction reached the narrator's line, which was revised; it did not reach the other one.
+    expect(report.steps.filter((x) => x.kind === "revise-line" && x.outcome === "ran").map((x) => x.unit)).toEqual([narrated.id]);
+    // The chapter was reviewed again, and its critic saw the narrator's line and not the other one.
+    const critic = await criticInput();
+    expect(critic).toContain(REVISION.text);
+    expect(critic).not.toContain(voiced.text);
+  });
+
+  it("never shows a line that is not the narrator's to the critic after the ledger lost the record of who wrote the lines, whether or not it is anchored to source speech", { timeout: 60_000 }, async () => {
+    stamping.on = false;
+    const before = await narratedHybrid();
+    expect(scriptLines(before).every((l) => l.author === undefined)).toBe(true);
+    const claim = before.research!.claims.find((c) => c.text.startsWith("People who saw"))!;
+    const [first] = lineIds(before, "scene-2");
+    const anchored = { ...quoted("line-q1"), claimIds: [claim.id] };
+    const voiced = { id: "line-q2", speaker: "on-camera", text: "Honestly, I slept better the very next night.", claimIds: [] };
+    await personChange([
+      { op: "insertScriptLine", sectionId: sectionOf(before, first).id, afterLineId: first, line: anchored },
+      { op: "insertScriptLine", sectionId: sectionOf(before, first).id, afterLineId: "line-q1", line: voiced },
+      { op: "editScene", sceneId: "scene-2", patch: { scriptLineIds: [first, "line-q1", "line-q2", ...lineIds(before, "scene-2").slice(1)] } },
+    ]);
+    // The ledger loses every record of who wrote a line, so the unstamped lines are ones nothing attributes to anyone.
+    for (const record of await ledger().listSteps()) {
+      if (["script", "revise-line", "repair-chapter", "review-chapter", "line-seen"].includes(record.kind)) await rm(path.join(ledger().dir, "steps", `${record.fingerprint}.json`));
+    }
+    await clearCritic();
+
+    await pass();
+    const after = scriptLines(await doc());
+    expect(after.find((l) => l.id === "line-q1")).toMatchObject({ text: QUOTE, speaker: "on-camera" });
+    expect(after.find((l) => l.id === "line-q2")).toMatchObject({ text: voiced.text, speaker: "on-camera" });
+    // The critic did review the chapter, and was shown the lines nothing attributes that are the narrator's, but neither of these.
+    const critic = await criticInput();
+    expect(critic).toContain(scriptLines(before).find((l) => l.id === first)!.text);
+    expect(critic).not.toContain(QUOTE);
+    expect(critic).not.toContain(voiced.text);
   });
 });

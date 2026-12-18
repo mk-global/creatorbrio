@@ -28,7 +28,7 @@ import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_
 import { CHECK_POLICY, checkRender, checkScene, RENDER_VALIDATOR, SCENE_VALIDATOR, type RenderEvidence } from "./checks";
 import { changedInputs, clipSlice, digest, fingerprint, productionSlice, sceneSlice } from "./fingerprint";
 import { remainingNarrationCharacters, remainingUsd, type KeptTake, type Ledger } from "./ledger";
-import { expectedCharacters, hasQuotedLine, narrateInputs, narrationFile, narrationLabel, narrationText, NARRATION_GENERATOR, sectionDirection, takeTranscript, textSent, voiceToFix, writeNarration, DIALOGUE_NOT_REALIZED, type SceneNarration } from "./narration";
+import { expectedCharacters, hasQuotedLine, isNarratorLine, narrateInputs, narrationFile, narrationLabel, narrationText, NARRATION_GENERATOR, sectionDirection, takeTranscript, textSent, voiceToFix, writeNarration, DIALOGUE_NOT_REALIZED, type SceneNarration } from "./narration";
 import { expectedLengthFinding, expectedNarratedMs, lengthFinding } from "./narration-length";
 import { MAX_WORD_DIFFERENCE, NARRATION_CHECK, wordDifference, type Transcriber } from "./narration-check";
 import { DEFAULT_NARRATION_MODELS, defaultEngine, LOCAL_ENGINE_ENV, NARRATION_ENGINE_CHARGES, requestChanges, voiceSnapshot, type NarrationInstallation } from "@/lib/video/narration/config";
@@ -1164,10 +1164,11 @@ export class Pass {
   }
 
   /**
-   * The lines nothing in the ledger attributes to anyone after it lost its script: no record of automatic production
-   * matches them, and they are as the pass first looked at them (or were never looked at). Only the person's edit makes
-   * such a line theirs, and the first memory is the baseline for it: the newest would be replaced by a later look at a line
-   * edited with its claim links kept.
+   * The narrator's lines nothing in the ledger attributes to anyone after it lost its script: no record of automatic
+   * production matches them, and they are as the pass first looked at them (or were never looked at). Only the person's
+   * edit makes such a line theirs, and the first memory is the baseline for it: the newest would be replaced by a later look
+   * at a line edited with its claim links kept. A line that is not the narrator's (#476) is never in them: it is never
+   * reviewed or changed, whoever wrote it.
    */
   private unattributed(memories: ReadonlyMap<string, LineMemory[]>, lost: boolean): Set<string> {
     const out = new Set<string>();
@@ -1175,6 +1176,7 @@ export class Pass {
     for (const line of this.scriptLines()) {
       // A stamped line's author is known whatever the ledger lost (#380).
       if (line.author) continue;
+      if (!isNarratorLine(line)) continue;
       const seen = memories.get(line.id) ?? [];
       const now = lineDigest(line);
       if (isWrittenLine(seen, now)) continue;

@@ -258,7 +258,7 @@ What changes afterwards is handled line by line:
 - **A person wrote or edited the line.**
   It is never rewritten.
   Whether automatic production may revise a line is one rule (`automaticMayRevise` in `src/lib/video/autopilot/line-memory.ts`, #380), which every step that revises, reviews or repairs lines asks.
-  - A line quoted from a source (one with a `spoken` anchor) never qualifies.
+  - A line that is not the narrator's (`isNarratorLine`, #476: a line quoted from a source, one with a `spoken` anchor, or spoken by anyone but the narrator) never qualifies, whatever its stamp or the ledger says: a person can give a line automatic production wrote to another speaker without changing the words or claims its stamp follows.
   - A line with an authorship stamp ([Script line authorship](video-production-api.md#script-line-authorship)) qualifies only when automatic production decided its words and claims last.
     So a person's or an agent's line stays theirs even when its words are ones automatic production once wrote, and an undo or a label restore that brings back automatic production's words brings back its stamp too.
   - A line from before schema 5, with no stamp, qualifies when the line memory holds exactly its words and claims, as before.
@@ -550,7 +550,7 @@ A changed brief does not re-review: an existing script is never rewritten for a 
 After a lost ledger the lines nothing attributes to anyone fail closed.
 A stamped line is always attributed (#380): one stamped as automatic production's is reviewed and repaired as before the loss, and a person's or an agent's is not reviewed, so what follows concerns lines from before schema 5.
 One exception: a claim that changes under a cited line stamped as automatic production's, when no record of writing its words remains, is reported (`claim_changed_under_edited_line`, naming the line as automatic production's whose record was lost) rather than revised, since a revision needs what the claims said when the line was written.
-When the script is automatic production's own and the ledger holds no record of it, every line without a record that matches it is reviewed, never changed, and its material findings hold.
+When the script is automatic production's own and the ledger holds no record of it, every narrator line without a record that matches it is reviewed, never changed, and its material findings hold; a line that is not the narrator's is not reviewed at all.
 The first memory of a line (taken on the first pass after the loss, for uncited lines too) is its baseline, so the person's edit, with its claim links kept or cleared, makes it theirs and settles it.
 A line the person inserts after the loss is reviewed the same way until they edit it.
 
