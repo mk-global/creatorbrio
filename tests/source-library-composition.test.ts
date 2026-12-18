@@ -147,6 +147,16 @@ describe("snapRange", () => {
     expect(snapRange(nested, range(5_800, 6_200), { to: "shots" }).outUs).toBe(ms(6_800));
   });
 
+  it("never cuts a neighbouring sentence's word that overlaps the sentence held", () => {
+    // "dawn." made to end at 2,300 ms (inside "Then", which starts at 2,000) and "there." at 4,700 ms (inside "We", from 4,500).
+    const crossing = variant((a) => {
+      a.transcript.words.find((w) => w.text === "dawn.")!.endUs = 2_300_000;
+      a.transcript.words.find((w) => w.text === "there.")!.endUs = 4_700_000;
+    });
+    const still = crossing.analysis(clip)!.transcript.words.find((w) => w.text === "still")!;
+    expect(snapRange(crossing, { mediaId: clip, inUs: still.startUs, outUs: still.endUs })).toEqual(range(2_000, 4_700));
+  });
+
   it("treats breath words as no words: they are never held and never stop a handle", () => {
     const breathing = variant((a) => {
       const at = a.transcript.words.findIndex((w) => w.text === "Twenty-one");
@@ -161,8 +171,11 @@ describe("snapRange", () => {
 
   it("keeps a range starting before the media inside it, and never turns a range around", () => {
     expect(snapRange(library, { mediaId: clip, inUs: -500_000, outUs: 50_000 }).inUs).toBe(0);
-    // Both edges are near the same cut at 4,000 ms: only the end moves onto it, so the range never collapses.
-    expect(snapRange(library, range(3_950, 4_050))).toEqual(range(3_950, 4_000));
+    // Both edges are near the same cut at 4,000 ms: the start takes it and the end, needing a cut after the start, keeps its place.
+    expect(snapRange(library, range(3_950, 4_050))).toEqual(range(4_000, 4_050));
+    expect(snapRange(library, range(4_020, 4_100))).toEqual(range(4_000, 4_100));
+    // A range shorter than its handles, just before a cut: the start cannot take a cut past the range's end, so the end takes it.
+    expect(snapRange(library, range(3_900, 3_950))).toEqual(range(3_900, 4_000));
   });
 
   it("refuses an unknown media, an empty range and a range outside its media", () => {
@@ -268,6 +281,25 @@ describe("footageCandidates", () => {
     const beside = footageCandidates(long, evidence, { durationUs: 4_000_000, exclude: [placed] });
     expect(beside[0]).toMatchObject({ range: range(25_880, 29_880), distanceUs: 120_000, relation: "same-shot" });
     expect(beside[1]).toMatchObject({ range: range(32_120, 36_120), distanceUs: 120_000 });
+  });
+
+  it("orders footage at the same distance by relation, then by time", () => {
+    // Inside the evidence's shot, two footage windows touch it: earliest first.
+    const near = footageCandidates(library, evidence, { durationUs: 2_000_000, limit: 3 });
+    expect(near.slice(0, 2).map((c) => c.range)).toEqual([range(8_000, 10_000), range(10_000, 12_000)]);
+    // With the evidence's shot partly excluded, same-shot footage after it comes before same-scene footage as near before it.
+    const partly = footageCandidates(library, range(8_500, 9_000), { durationUs: 2_500_000, exclude: [range(8_000, 9_500)] });
+    expect(partly[0]).toMatchObject({ range: range(9_500, 12_000), relation: "same-shot" });
+  });
+
+  it("without scene summaries, reaches every shot a window overlapping the evidence's shot can start in, and never past the media", () => {
+    const cuts = variant((a) => {
+      a.shots = shotsAt([4_000, 6_000, 8_000, 12_000, 16_000, 20_000]);
+      a.scenes = [];
+    });
+    const offered = footageCandidates(cuts, range(8_100, 8_200), { durationUs: 3_000_000, limit: 50 }).map((c) => c.range);
+    expect(offered).toEqual(expect.arrayContaining([range(6_000, 9_000), range(9_000, 12_000)]));
+    expect(footageCandidates(cuts, range(20_100, 20_300), { durationUs: 5_000_000, exclude: [range(18_000, 19_500)] })).toEqual([]);
   });
 
   it("puts footage that flashes a sliver of another shot after footage that does not", () => {

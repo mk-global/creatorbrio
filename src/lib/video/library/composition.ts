@@ -102,10 +102,11 @@ export const snapRange: SnapRange = (library, range, options = {}) => {
   let outUs = Math.max(clamped.outUs, lastHeld);
   const nearest = (at: number, fits: (c: number) => boolean) =>
     cuts.filter((c) => Math.abs(c - at) <= handles && fits(c) && !insideAWord(words, c)).sort((a, b) => Math.abs(a - at) - Math.abs(b - at) || a - b)[0];
-  const startCut = nearest(inUs, (c) => c <= firstHeld);
-  const endCut = nearest(outUs, (c) => c >= lastHeld);
-  if (startCut !== undefined && startCut < (endCut ?? outUs)) inUs = startCut;
-  if (endCut !== undefined && endCut > inUs) outUs = endCut;
+  // The start's cut first, then an end's cut after it, so the two never meet or cross.
+  const startCut = nearest(inUs, (c) => c <= firstHeld && c < outUs);
+  if (startCut !== undefined) inUs = startCut;
+  const endCut = nearest(outUs, (c) => c >= lastHeld && c > inUs);
+  if (endCut !== undefined) outUs = endCut;
   return { mediaId: range.mediaId, inUs, outUs };
 };
 
@@ -135,9 +136,7 @@ function partition<T>(items: readonly T[], before: (item: T) => boolean): number
  * (`same-shot`), lies in the evidence's scene (`same-scene`) or in the scene
  * before or after it (`adjacent-scene`); without scene summaries only
  * `same-shot` footage is offered. Footage overlapping an excluded range is
- * left out. The rest comes nearest first (by the gap between it and the
- * evidence, then by relation, then by how far its middle is from the
- * evidence's, then by time),
+ * left out. The rest comes nearest first (then by relation, then by time),
  * except that footage showing less than MIN_SHOT_PIECE_US of a shot at an
  * edge, a flash of it, comes after all footage that does not; no candidate
  * overlaps one offered before it.
@@ -170,11 +169,15 @@ export const footageCandidates: FootageCandidates = (library, evidence, options)
   const evidenceScene = sceneIndexAt(ev.inUs);
   const exclude = (options.exclude ?? []).filter((r) => r.mediaId === evidence.mediaId);
 
-  // Only footage in the evidence's scene and its neighbours, or overlapping one of its shots, can qualify.
+  // Only footage in the evidence's scene and its neighbours, or overlapping one of its shots (however many scenes they span), can qualify.
+  const nearShots = { inUs: evidenceShots[0].startUs - duration, outUs: evidenceShots[evidenceShots.length - 1].endUs + duration };
   const reach =
     evidenceScene >= 0
-      ? { inUs: scenes[Math.max(0, evidenceScene - 1)].startUs, outUs: scenes[Math.min(scenes.length - 1, evidenceScene + 1)].endUs }
-      : { inUs: evidenceShots[0].startUs - duration, outUs: evidenceShots[evidenceShots.length - 1].endUs + duration };
+      ? {
+          inUs: Math.min(nearShots.inUs, scenes[Math.max(0, evidenceScene - 1)].startUs),
+          outUs: Math.max(nearShots.outUs, scenes[Math.min(scenes.length - 1, evidenceScene + 1)].endUs),
+        }
+      : nearShots;
   const starts = new Set<number>();
   for (const s of shotsIn(reach)) {
     starts.add(s.startUs);
@@ -188,7 +191,7 @@ export const footageCandidates: FootageCandidates = (library, evidence, options)
     for (const at of beside) starts.add(Math.max(s.startUs, Math.min(s.endUs - duration, at)));
   }
 
-  const found: Array<{ candidate: FootageCandidate; flash: boolean; offset: number }> = [];
+  const found: Array<{ candidate: FootageCandidate; flash: boolean }> = [];
   for (const inUs of starts) {
     const window = { inUs, outUs: inUs + duration };
     if (window.inUs < 0 || window.outUs > analysis.durationUs) continue;
@@ -209,7 +212,7 @@ export const footageCandidates: FootageCandidates = (library, evidence, options)
     const flash =
       covered.length > 1 && (covered[0].endUs - window.inUs < MIN_SHOT_PIECE_US || window.outUs - covered[covered.length - 1].startUs < MIN_SHOT_PIECE_US);
     const distanceUs = Math.max(0, ev.inUs - window.outUs, window.inUs - ev.outUs);
-    found.push({ candidate: { range: { mediaId: evidence.mediaId, ...window }, shotIds: covered.map((s) => s.id), sceneId: scene?.id ?? null, relation, distanceUs }, flash, offset: Math.abs(window.inUs + window.outUs - ev.inUs - ev.outUs) });
+    found.push({ candidate: { range: { mediaId: evidence.mediaId, ...window }, shotIds: covered.map((s) => s.id), sceneId: scene?.id ?? null, relation, distanceUs }, flash });
   }
 
   found.sort(
@@ -217,7 +220,6 @@ export const footageCandidates: FootageCandidates = (library, evidence, options)
       Number(a.flash) - Number(b.flash) ||
       a.candidate.distanceUs - b.candidate.distanceUs ||
       RELATION_RANK[a.candidate.relation] - RELATION_RANK[b.candidate.relation] ||
-      a.offset - b.offset ||
       a.candidate.range.inUs - b.candidate.range.inUs
   );
   const offered: FootageCandidate[] = [];
