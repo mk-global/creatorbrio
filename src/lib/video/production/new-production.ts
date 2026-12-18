@@ -111,6 +111,12 @@ export interface NewAutopilotProductionInput extends NewProductionInput {
   durationSeconds?: number;
   /** The brand's narration default, snapshotted as the production's voice (#347); none when the brand has none. */
   voice?: VoiceSettings | null;
+  /**
+   * Whether the run is made from a source collection (#471): its production is
+   * then a `hybrid` production, which may hold quoted lines anchored to the
+   * collection's footage; otherwise a `script` production, which may not.
+   */
+  fromCollection?: boolean;
 }
 
 /** How far a stated length may stretch either way, as the brief's target range. */
@@ -130,15 +136,17 @@ export function targetForDuration(formatId: NewProductionFormat, seconds: number
 
 /**
  * A production automatic production starts from (#283): the script workflow
- * at its first stage, with the person's instruction as the brief's objective
+ * at its first stage, or the hybrid workflow for a run made from a source
+ * collection (#471), with the person's instruction as the brief's objective
  * and nothing else decided. Brand and format are fixed here, as for any
- * production; the run fills in the rest.
+ * production; the run fills in the rest. The workflow is fixed for the
+ * production's life.
  */
 export function newAutopilotProduction(input: NewAutopilotProductionInput): Production {
   const base = newEditProduction(input);
   return {
     ...base,
-    workflow: "script",
+    workflow: input.fromCollection ? "hybrid" : "script",
     stage: "brief",
     brief: {
       ...base.brief,
