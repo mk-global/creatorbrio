@@ -123,15 +123,20 @@ An unknown media, a range that is empty or lies outside its media, and a footage
 - With sentences (`to` is `sentences`, or `both`, the default), the edges move to the start of the first held word's sentence and the end of the last held word's sentence, then out by the handles (`handlesUs`, 120 ms by default, at most 2 s).
   A handle never reaches into the readable word before or after those sentences, and never beyond the media.
 - With shots as well (`both`), a shot cut inside that room becomes the edge, the cut nearest the words, so the clip shows no frame of the shot before or after.
-- With shots alone (`shots`), or when the range holds no word, an edge moves onto the cut nearest it within the handles, never shortening a held word and never onto a cut inside a word.
+- With shots alone (`shots`), or with `both` when the range holds no word, an edge moves onto the cut nearest it within the handles, never shortening a held word and never onto a cut inside a word; with `sentences`, a range holding no word keeps its edges.
+- Words may overlap (nested subtitle cues give such words), so a sentence or a set of held words is measured from its earliest start to its latest end.
 
 ### Footage near the evidence
 
 `footageCandidates(library, evidence, { durationUs, limit, exclude })` offers footage to show under narration about a piece of evidence, such as a quote's range:
-- Each candidate runs exactly `durationUs`, starts or ends at a shot cut (or, inside a shot of the evidence long enough to hold it, sits nearest the evidence), lies inside the media and, where the media has scenes, inside one scene.
+- Each candidate runs exactly `durationUs`, lies inside the media and, where the media has scenes, inside one scene.
+  It starts or ends at a shot cut, or lies inside a shot of the evidence long enough to hold it, nearest the evidence or right beside a range in `exclude` (such as the evidence's own dialogue clip, already placed).
 - `relation` says how it relates to the evidence: `same-shot` (it shares a shot with it), `same-scene`, or `adjacent-scene` (the scene before or after); without scene summaries only `same-shot` footage is offered.
 - Footage overlapping a range in `exclude` (such as footage already placed) is left out.
-- Candidates come nearest first by `distanceUs`, then by relation, then by time; none overlaps one offered before it, and at most `limit` come (5 by default, at most 50).
+- Candidates come nearest first: by `distanceUs`, then by relation, then by how far the candidate's middle is from the evidence's, then by time.
+  Footage that spans several shots and shows less than half a second of one at an edge (a flash of it) comes after all footage that does not.
+  None overlaps one offered before it, and at most `limit` come (5 by default, at most 50).
+- Only the shots of the evidence's scene and its neighbours (or, without summaries, those within reach of the evidence's shots) are looked at, each found by search, so a call stays well under a millisecond on a feature-length film.
 
 ### Verifying dialogue
 

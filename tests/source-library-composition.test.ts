@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import { footageCandidates, MAX_HANDLES_US, snapRange } from "@/lib/video/library/composition";
 import { createSourceLibrary } from "@/lib/video/library/source-library";
 import type { SourceRange } from "@/types/production";
-import type { FootageCandidate, LibrarySnapshot } from "@/types/source-library";
+import type { FootageCandidate, LibrarySnapshot, MediaAnalysis, Shot } from "@/types/source-library";
 
 import { FIXTURE_MEDIA, fixtureSnapshot } from "./helpers/source-library-fixture";
 
@@ -19,6 +19,15 @@ const range = (inMs: number, outMs: number, mediaId: string = clip): SourceRange
 /** The fixture's word times, from its sentences and 40 ms gaps. */
 const words = () => library.analysis(clip)!.transcript.words;
 const word = (text: string, nth = 0) => words().filter((w) => w.text === text)[nth];
+/** Shots that tile the fixture clip, cut at these milliseconds. */
+const shotsAt = (cutsMs: number[], durationUs = 24_000_000): Shot[] =>
+  [0, ...cutsMs.map(ms), durationUs].slice(0, -1).map((startUs, i, starts) => ({ id: `cut${i}`, startUs, endUs: starts[i + 1] ?? durationUs }));
+/** The fixture library with its clip's analysis changed (scenes dropped unless the change keeps them). */
+function variant(change: (analysis: MediaAnalysis) => void): ReturnType<typeof createSourceLibrary> {
+  const snapshot = fixtureSnapshot();
+  change(snapshot.analyses.find((a) => a.mediaId === clip)!);
+  return createSourceLibrary(snapshot);
+}
 
 describe("snapRange", () => {
   it("snaps a range inside a sentence to the whole sentence with its handles", () => {
@@ -91,6 +100,69 @@ describe("snapRange", () => {
     expect(snapRange(cutInWord, range(600, 640), { to: "shots", handlesUs: 200_000 }).inUs).toBe(ms(320));
     // From 705 ms (just after "signal") to inside "at": the cut 205 ms before the start lies inside "signal", so the start stays.
     expect(snapRange(cutInWord, range(705, 1_400), { to: "shots", handlesUs: 250_000 })).toEqual(range(705, 1_460));
+  });
+
+  it("ends a clip at the start of the next sentence when the handle would reach into it", () => {
+    // "The signal came back at dawn." ends at 1,920 ms and the next sentence starts at 2,000 ms.
+    const came = word("came");
+    expect(snapRange(library, { mediaId: clip, inUs: came.startUs, outUs: came.endUs }).outUs).toBe(ms(2_000));
+  });
+
+  it("ends on a cut that lies within the handles after the words", () => {
+    // "Then someone is still out there." ends at 3,820 ms; shot 2 starts at 4,000 ms.
+    const someone = word("someone");
+    expect(snapRange(library, { mediaId: clip, inUs: someone.startUs, outUs: someone.endUs }, { handlesUs: 200_000 }).outUs).toBe(ms(4_000));
+    expect(snapRange(library, { mediaId: clip, inUs: someone.startUs, outUs: someone.endUs }, { handlesUs: 200_000, to: "sentences" }).outUs).toBe(ms(4_020));
+  });
+
+  it("chooses the cut nearest the words, and with shots alone the cut nearest each edge", () => {
+    const cuts = variant((a) => {
+      a.shots = shotsAt([6_900, 7_150, 7_400, 7_650, 7_950, 8_100, 11_150, 11_300]);
+      a.scenes = [];
+    });
+    // "Twenty-one days ... this?" runs 8,300 to 11,080 ms: cuts at 7,950 and 8,100 before it, 11,150 and 11,300 after.
+    const twenty = cuts.analysis(clip)!.transcript.words.find((w) => w.text === "Twenty-one")!;
+    expect(snapRange(cuts, { mediaId: clip, inUs: twenty.startUs, outUs: twenty.endUs }, { handlesUs: 400_000 })).toEqual(range(8_100, 11_150));
+    // Silence from 7,000 to 7,500 ms: the nearest cuts are 6,900 (not 7,150) and 7,400 (not 7,650).
+    expect(snapRange(cuts, range(7_000, 7_500), { to: "shots", handlesUs: 200_000 })).toEqual(range(6_900, 7_400));
+  });
+
+  it("with shots alone, never moves an edge onto a cut that would shorten a held word", () => {
+    // Cuts in the gaps after "didn’t" (ends 5,000 ms) and after "build" (ends 5,300 ms); the range starts inside "didn’t" and ends inside "this".
+    const cuts = variant((a) => {
+      a.shots = shotsAt([5_020, 5_320]);
+      a.scenes = [];
+    });
+    expect(snapRange(cuts, range(4_750, 5_450), { to: "shots", handlesUs: 400_000 })).toEqual(range(4_700, 5_560));
+  });
+
+  it("holds a word that overlaps the next one whole, and measures a sentence by its latest end", () => {
+    // "listen" made to end at 6,800 ms, after "alone." (6,540 ms), as nested subtitle cues give.
+    const nested = variant((a) => {
+      a.transcript.words.find((w) => w.text === "listen")!.endUs = 6_800_000;
+    });
+    const build = nested.analysis(clip)!.transcript.words.find((w) => w.text === "build")!;
+    expect(snapRange(nested, { mediaId: clip, inUs: build.startUs, outUs: build.endUs })).toEqual(range(4_380, 6_920));
+    // Holding "listen" and "alone.", the range ends at the later end of the two, not the last word's.
+    expect(snapRange(nested, range(5_800, 6_200), { to: "shots" }).outUs).toBe(ms(6_800));
+  });
+
+  it("treats breath words as no words: they are never held and never stop a handle", () => {
+    const breathing = variant((a) => {
+      const at = a.transcript.words.findIndex((w) => w.text === "Twenty-one");
+      a.transcript.words.splice(at, 0, { id: "breath1", text: "(breath)", startUs: 7_950_000, endUs: 8_250_000, kind: "breath" });
+      a.shots = shotsAt([]);
+      a.scenes = [];
+    });
+    const twenty = breathing.analysis(clip)!.transcript.words.find((w) => w.text === "Twenty-one")!;
+    expect(snapRange(breathing, { mediaId: clip, inUs: twenty.startUs, outUs: twenty.endUs }, { handlesUs: 400_000 }).inUs).toBe(ms(7_900));
+    expect(snapRange(breathing, range(8_000, 8_200), { to: "sentences" })).toEqual(range(8_000, 8_200));
+  });
+
+  it("keeps a range starting before the media inside it, and never turns a range around", () => {
+    expect(snapRange(library, { mediaId: clip, inUs: -500_000, outUs: 50_000 }).inUs).toBe(0);
+    // Both edges are near the same cut at 4,000 ms: only the end moves onto it, so the range never collapses.
+    expect(snapRange(library, range(3_950, 4_050))).toEqual(range(3_950, 4_000));
   });
 
   it("refuses an unknown media, an empty range and a range outside its media", () => {
@@ -171,6 +243,48 @@ describe("footageCandidates", () => {
     expect(footageCandidates(library, evidence, { durationUs: 2_000_000, limit: 0 })).toEqual([]);
     // Scenes last 8 s: a 9 s window fits in none.
     expect(footageCandidates(library, evidence, { durationUs: 9_000_000 })).toEqual([]);
+  });
+
+  it("offers the scenes beside the evidence's own, never one further away", () => {
+    const first = library.searchText("the signal came back at dawn")[0].range;
+    const candidates = footageCandidates(library, first, { durationUs: 3_000_000, limit: 50 });
+    expectWellFormed(candidates, first, 3_000_000);
+    expect(new Set(candidates.filter((c) => c.relation === "adjacent-scene").map((c) => c.sceneId))).toEqual(new Set(["scene002"]));
+  });
+
+  it("inside a long shot, offers footage nearest the evidence, and right beside an excluded clip of it", () => {
+    // One sentence at 30 to 32 s inside a 60 s shot of an 80 s media.
+    const snapshot = fixtureSnapshot();
+    const a = snapshot.analyses.find((x) => x.mediaId === clip)!;
+    a.durationUs = 80_000_000;
+    a.transcript.words = [{ id: "w1", text: "Look.", startUs: 30_000_000, endUs: 32_000_000, kind: "word" }];
+    a.transcript.utterances = [{ id: "s1", wordIds: ["w1"] }];
+    a.shots = shotsAt([10_000, 70_000], 80_000_000);
+    a.scenes = [];
+    const long = createSourceLibrary(snapshot);
+    const evidence = range(30_000, 32_000);
+    expect(footageCandidates(long, evidence, { durationUs: 4_000_000 })[0]).toMatchObject({ range: range(29_000, 33_000), distanceUs: 0 });
+    const placed = range(29_880, 32_120);
+    const beside = footageCandidates(long, evidence, { durationUs: 4_000_000, exclude: [placed] });
+    expect(beside[0]).toMatchObject({ range: range(25_880, 29_880), distanceUs: 120_000, relation: "same-shot" });
+    expect(beside[1]).toMatchObject({ range: range(32_120, 36_120), distanceUs: 120_000 });
+  });
+
+  it("puts footage that flashes a sliver of another shot after footage that does not", () => {
+    // A 200 ms shot at 4.0 s: 4.1 s windows from 0 or ending at 4.2 s show a sliver of it.
+    const snapshot = fixtureSnapshot();
+    const a = snapshot.analyses.find((x) => x.mediaId === clip)!;
+    a.shots = shotsAt([4_000, 4_200]);
+    a.scenes = [{ id: "all", startUs: 0, endUs: 24_000_000, shotIds: a.shots.map((s) => s.id), characters: [], summary: "Everything." }];
+    const sliver = createSourceLibrary(snapshot);
+    const first = sliver.searchText("the signal came back at dawn")[0].range;
+    const candidates = footageCandidates(sliver, first, { durationUs: 4_100_000, limit: 50 });
+    const clean = (c: FootageCandidate) => c.shotIds.length === 1;
+    expect(candidates.length).toBeGreaterThan(1);
+    expect(clean(candidates[0])).toBe(true);
+    const firstFlash = candidates.findIndex((c) => !clean(c));
+    expect(firstFlash).toBeGreaterThan(0);
+    expect(candidates.slice(firstFlash).every((c) => !clean(c))).toBe(true);
   });
 
   it("refuses a duration that is not a positive whole number of microseconds, and an unknown media", () => {
