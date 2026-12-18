@@ -13,7 +13,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { afterAll, describe, expect, it } from "vitest";
 
-import { analyserKey, shotsAnalyser, SHOTS, subtitlesAnalyser, SUBTITLES } from "@/lib/video/library/analysers";
+import { analyserKey, shotsAnalyser, SHOTS, SPEECH, subtitlesAnalyser, SUBTITLES } from "@/lib/video/library/analysers";
 import { cutTimes, shotsFromCuts } from "@/lib/video/library/shots";
 import { readLibrarySnapshot } from "@/lib/video/library/snapshot";
 import { chooseStreams, MAX_CUE_CHARS, MAX_WORDS, parseSubRip, spokenLines, transcriptFromCues } from "@/lib/video/library/subtitles";
@@ -300,13 +300,14 @@ describe.skipIf(FFMPEG_MISSING)(`analysis jobs on clips made by FFmpeg${FFMPEG_M
     expect(analysis.shots.at(-1)!.endUs).toBe(record.facts.durationUs);
   });
 
-  it("finds no transcript in a video without subtitles, leaves it out of the snapshot, and analyses no audio file", async () => {
+  it("finds no subtitles' transcript in a video without subtitles, leaves it out of the snapshot without speech recognition, and analyses no audio file", async () => {
     const { root, registry } = await setup();
     const video = (await registry.importPath(await clip(root, "plain.mp4", false))).record;
     const wav = path.join(root, "tone.wav");
     await run(toolPath("ffmpeg")!, ["-v", "error", "-f", "lavfi", "-i", "sine=duration=1", wav]);
     const audio = (await registry.importPath(wav)).record;
-    const jobs = new MediaJobs(registry, { builder: noPreview, log: quiet });
+    // Only the subtitles and shots: what speech recognition makes of such a video is tested in tests/speech-transcripts.test.ts.
+    const jobs = new MediaJobs(registry, { builder: noPreview, log: quiet, analysers: [subtitlesAnalyser(), shotsAnalyser()] });
     await jobs.start();
     await jobs.idle();
     expect((await jobs.read(video.mediaId, analyserKey(SUBTITLES)))?.output).toMatchObject({ words: 0, none: "no-text-subtitles" });
@@ -335,7 +336,7 @@ describe.skipIf(FFMPEG_MISSING)(`analysis jobs on clips made by FFmpeg${FFMPEG_M
     await upgraded.start();
     await upgraded.idle();
     expect(await readdir(path.join(registry.objectDir(record.mediaId), "analysis"))).toEqual(
-      [analyserKey(SHOTS), analyserKey(raised), analyserKey(SUBTITLES)].map(encodeURIComponent).sort()
+      [analyserKey(SHOTS), analyserKey(raised), analyserKey(SPEECH), analyserKey(SUBTITLES)].map(encodeURIComponent).sort()
     );
     const after = await read();
     expect(after.analysis(record.mediaId)!.analysers.shots).toEqual(raised);
