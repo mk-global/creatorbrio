@@ -30,6 +30,7 @@ import { isBoundedText } from "@/lib/creative-brief";
 import { FORBIDDEN_TEXT } from "@/lib/video/capabilities/params";
 import { heldBy } from "@/lib/video/production/changes";
 import type { Claim, Production, ScriptChapter, ScriptLine } from "@/types/production";
+import { isNarratorLine } from "./narration";
 import { speechMs } from "./scene-length";
 import { lineDigest, narratableClaims, untrustedBlock } from "./script";
 
@@ -277,7 +278,8 @@ export function chapterViews(doc: Production, written: ReadonlySet<string>): Cha
       if (shown) shown.sceneIds.push(scene.id);
       else titles.push({ text: scene.title, sceneIds: [scene.id] });
     }
-    const theirs = (list: readonly ScriptLine[]) => list.filter((l) => narrated(l) && !written.has(l.id)).length;
+    // The person's own lines are narrator lines automatic production did not write: a quoted line is the source's words, never the person's (#477).
+    const theirs = (list: readonly ScriptLine[]) => list.filter((l) => isNarratorLine(l) && narrated(l) && !written.has(l.id)).length;
     const chapterSections = chapter.sectionIds.flatMap((id) => {
       const all = sections.get(id)?.lines ?? [];
       const shown = all.filter(reviewed);
