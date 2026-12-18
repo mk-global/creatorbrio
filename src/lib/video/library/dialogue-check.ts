@@ -71,6 +71,21 @@ export interface DialogueVerifierOptions {
 
 const never = new AbortController().signal;
 
+/**
+ * Why a check could not run, by the step that failed and how: a fixed sentence
+ * that names the tool, never the tool's own output, which can hold paths.
+ */
+function notRunReason(step: "cut" | "hear", reason: Exclude<ToolError["reason"], "aborted">, transcriber: string): string {
+  if (step === "cut") {
+    if (reason === "missing") return "FFmpeg is not installed, so the clip's sound could not be cut from its original";
+    if (reason === "timeout") return "FFmpeg took too long to cut the clip's sound from its original";
+    return "FFmpeg could not cut the clip's sound from its original";
+  }
+  if (reason === "missing") return `the speech recognizer (${transcriber}) is not installed, so the clip could not be heard`;
+  if (reason === "timeout") return `the speech recognizer (${transcriber}) took too long to hear the clip`;
+  return `the speech recognizer (${transcriber}) could not hear the clip`;
+}
+
 /** A `VerifyDialogue` over the originals the registry holds. */
 export function createDialogueVerifier(options: DialogueVerifierOptions): VerifyDialogue {
   const hearer = options.hearer ?? speechHearer();
@@ -100,6 +115,7 @@ export function createDialogueVerifier(options: DialogueVerifierOptions): Verify
     if (!record.facts.audio) return result("");
 
     const dir = await mkdtemp(path.join(tmpdir(), "creatorbrio-dialogue-"));
+    let step: "cut" | "hear" = "cut";
     try {
       const wav = path.join(dir, "clip.wav");
       const lengthMs = Math.ceil((source.outUs - source.inUs) / 1000);
@@ -109,10 +125,13 @@ export function createDialogueVerifier(options: DialogueVerifierOptions): Verify
         ["-nostdin", "-v", "error", "-ss", `${source.inUs}us`, "-i", fileUrl(options.registry.originalPath(record)), "-t", `${source.outUs - source.inUs}us`, "-map", "0:a:0", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav],
         { timeoutMs: 120_000, signal }
       );
+      step = "hear";
       return result((await hearer.hear(wav, lengthMs, signal)).join(" "));
     } catch (error) {
-      if (error instanceof ToolError && error.reason === "aborted") throw error;
-      if (error instanceof ToolError) return { status: "not-run", reason: `the clip's sound could not be heard (${error.reason})` };
+      if (error instanceof ToolError) {
+        if (error.reason === "aborted") throw error;
+        return { status: "not-run", reason: notRunReason(step, error.reason, hearer.identity()) };
+      }
       // More words than any clip this long holds: whisper.cpp ran away (as it can through music), so the clip is not heard saying its words.
       if (error instanceof TooManyWords) return { status: "failed", expected, heard: "", difference: 1, threshold, transcriber: hearer.identity() };
       throw error;

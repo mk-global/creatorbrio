@@ -76,7 +76,6 @@ describe("silences and where a media is cut", () => {
   });
 });
 
-/** A video under gray of `seconds`, with `text` spoken from 1 s by `say` when given, an English SubRip stream when asked, and no sound when `silent`. */
 const dirs: string[] = [];
 afterAll(async () => {
   for (const dir of dirs) await rm(dir, { recursive: true, force: true });
