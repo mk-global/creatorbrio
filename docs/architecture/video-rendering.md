@@ -145,7 +145,7 @@ Each browser:
 - runs with page JavaScript off and the pinned G1 software-raster flags plus background networking, component updates, domain reliability and extensions disabled (`chrome.ts`); `chromeArgsSha256` in the manifest records them;
 - loads the document at the synthetic origin `https://overlay.creatorbrio.invalid` under `default-src 'none'; style-src 'unsafe-inline'; font-src 'self'`;
 - intercepts every request at the browser target and answers only the document and the six font files from memory: any other request fails the render as `overlay_request_blocked`, and any navigation, frame or new page as `overlay_navigation`;
-- has a 30 s deadline to start and load and a 10 s deadline per frame, after which it is killed and the render fails as `timeout`;
+- has a 30 s deadline to start and load and a 10 s deadline per frame, after which it is killed and the render fails as `timeout`; each DevTools call has a protocol timeout 5 s beyond the longer of the two, a backstop that never fires first where one of these deadlines governs, and a call that reaches it fails as `timeout` too (#472: derived from the frame deadline alone, it failed a slow start at 15 s as a permanent `tool_failed`);
 - is killed as a whole process group, as the export browser is, and the render waits until no process of the group is left: on Linux a child of Chrome, such as its network service, does not exit with the browser (#142).
 
 Frames outside the plan's active graphics ranges are known to be transparent and are not captured.
@@ -269,6 +269,7 @@ Failure messages never contain paths, tool output or production text.
 **Recovery.** A person retries a failed or cancelled render with `POST …/renders/:renderId/retry`, which queues it again from its snapshot with its attempts reset.
 `job.json` keeps the last 20 events for investigation.
 Log events are `[video render] render_requested`, `render_refused`, `render_started`, `render_retrying`, `render_failed`, `render_succeeded`, `render_cancelled`, `render_interrupted`, `render_retried`, `render_unreadable` and `render_error`, with ids, attempt and codes only.
+`render_retrying` and `render_failed` also carry the failure's message, so a failed render names its tool and reason in the server's log (#472); a failure message holds no path, tool output or production text.
 
 ## HTTP
 
