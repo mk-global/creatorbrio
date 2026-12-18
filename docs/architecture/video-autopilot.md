@@ -245,6 +245,12 @@ That last check counts as the scenes are made: each section's estimated length, 
 The script is committed with its hooks (the first selected), sections, lines (each with its claims and estimated length), chapters, and the storyboard bridge: one title-card scene per section, titled by its chapter and as long as its lines are estimated to take.
 That bridge keeps realization, layout, the checks and the render working until the scene author of #275 replaces it.
 
+A beat scene is a storyboard scene with no script lines, a pause at its planned length (#460; the decision register records that a pause is a scene with no lines).
+Automatic production does not make one yet: a person can, and the source-driven script will (A4 of #398).
+It is realized with its visual (the background and its title card) at its planned length, with no caption clip and no narration, and nothing refuses it for having no caption.
+It counts at its planned length in the narration estimate, the realized length and the repair's length guard.
+It belongs to the chapter of the last line heard before it (the nearest scene before it in the storyboard whose lines belong to a chapter, by its last such line), or, when none comes before, of the first line heard after it (the first such scene after it, by its first such line), so a title automatic production set on it is reviewed with that chapter, and a chapter repair, which changes only the scenes that show the sections it changes, leaves it where it is and at its length.
+
 A script present is never rewritten whole; a changed brief or target length is reported as `instruction_changed` and the script is kept.
 What changes afterwards is handled line by line:
 
@@ -419,7 +425,7 @@ The critic never sees the story director's reasoning or another chapter's review
 It sees:
 
 - the chapter's narrated lines automatic production may revise (`automaticMayRevise`, above), each under a label (L1, L2, ...) with its cited claims under labels of their own (C1, ...) and the person's note where a claim is theirs;
-- the titles that automatic production set on the chapter's scenes (a scene whose plan it last changed), under labels (T1, ...), and the chapter's own title as context;
+- the titles that automatic production set on the chapter's scenes (a scene whose plan it last changed), including a beat scene the chapter holds by its place in the storyboard ([Script](#script)), under labels (T1, ...), and the chapter's own title as context;
 - the line right before the chapter and the one right after it, as context only and only when automatic production wrote them (a person's line is never shown, and none further off stands in for it), and the brief as data;
 - what the listener has already heard (#386): the narrated lines of the earlier chapters that automatic production wrote, in order, as context only, with how many of the person's are left out;
 - what the chapter's earlier repair rounds found and changed (#386);
@@ -589,7 +595,7 @@ A scene is a script section, so its take is its section's narration; the engines
   A chapter whose review has an `editorial_open` finding about one of its lines or the chapter as a whole is not narrated (one about a title holds `review` but not narration): its scenes stay silent with an information finding (`narration_waits_for_editorial`), and the run does not reach `review`.
   The other chapters' takes are bought and kept, and no take is placed anew until every chapter is clear, while a take already placed stays as it is; the compiler reads no editorial finding, so the person may preview and render meanwhile.
 - **A scene whose text cannot be shown holds all new narration.**
-  While a scene's title or lines are ones realization would refuse (`title_too_long`, `caption_too_long`, `unusable_text`), nothing is bought or placed, with an information finding (`narration_waits_for_text`) naming the scenes; the realize step's own finding holds review, and the takes already bought are kept.
+  While a scene's title or lines are ones realization would refuse (`title_too_long`, `caption_too_long` for a scene with lines, `unusable_text`), nothing is bought or placed, with an information finding (`narration_waits_for_text`) naming the scenes; the realize step's own finding holds review, and the takes already bought are kept.
   Every other scene whose current take is already placed keeps it, as with an editorial finding, so no scene is laid out silent and narrated again while the text waits, and fixing it lays out only that scene (#366); with no take placed yet, the video is silent until then.
 - **Never longer than the format.**
   A narrated scene runs as long as its take and 400 ms, so after the takes are made and before any is placed the narrated length (narrated scenes as their takes, every other scene as laid out) is checked against `format.maxDurationMs`.

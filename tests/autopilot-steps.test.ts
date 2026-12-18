@@ -40,6 +40,7 @@ const { FFMPEG_MISSING } = await import("./helpers/media-fixtures");
 const { toolPath } = await vi.importActual<typeof import("@/lib/video/media/tools")>("@/lib/video/media/tools");
 import type { ProductionOp } from "@/lib/video/production/changes";
 import type { Production } from "@/types/production";
+import { CAPTION_LIMITS } from "@/lib/video/capabilities/captions";
 
 const { backgroundInput, BACKGROUND_GENERATOR, BACKGROUND_LABEL, layoutOps, ownedClips, realizeBlockers, realizedAsDesired, realizeOps, writeBackground } = materialize;
 
@@ -193,7 +194,11 @@ describe("realizing scenes through the engine", () => {
     const scene = d.storyboard!.scenes[0];
     expect(realizeBlockers(d, scene)).toEqual([]);
     expect(realizeBlockers(d, { ...scene, title: "x".repeat(200) }).map((f) => f.code)).toEqual(["title_too_long"]);
-    expect(realizeBlockers(d, { ...scene, scriptLineIds: [] }).map((f) => f.code)).toEqual(["caption_too_long"]);
+    // A beat scene has no lines by design and gets no caption: nothing stops it (#460). Too many words still does.
+    expect(realizeBlockers(d, { ...scene, scriptLineIds: [] })).toEqual([]);
+    const long = d.script!.sections.flatMap((s) => s.lines)[0];
+    const wordy = { ...d, script: { ...d.script!, sections: d.script!.sections.map((s) => ({ ...s, lines: s.lines.map((l) => (l.id === long.id ? { ...l, text: Array.from({ length: CAPTION_LIMITS.words + 1 }, (_, i) => `word${i}`).join(" ") } : l)) })) } };
+    expect(realizeBlockers(wordy, { ...scene, scriptLineIds: [long.id] }).map((f) => f.code)).toEqual(["caption_too_long"]);
     // A title a person typed with a line break cannot go on a title card: said, not silently stuck.
     expect(realizeBlockers(d, { ...scene, title: "Two\nlines" }).map((f) => f.code)).toEqual(["unusable_text"]);
   });
