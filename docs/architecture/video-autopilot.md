@@ -561,6 +561,8 @@ A scene is a script section, so its take is its section's narration; the engines
 
 - **What a scene says.**
   Its script lines that may be narrated now (`lineNarratable`), joined by single spaces in Unicode NFC (`narrationText`), never the hooks; a held line is never sent or spoken, and a scene whose every line is held stays silent.
+  Only the narrator's own lines are narrated (`spokenLines`, #474): a quoted line, one anchored to words someone says in source footage (`spoken`) or spoken by anyone but the narrator, is never sent to the engine, placed as a take, charged or counted in the length estimate, because the source's own sound says it; a scene that says nothing else stays silent, and a scene mixing both narrates the narrator's lines alone.
+  This is automatic production's choice of what to narrate only: the shared caption and take rules (`captionShown`, `takeSaysOnly`) are unchanged, and captions of quoted lines come with the realization of dialogue scenes (A5 under #398).
 - **No budget, no narration.**
   A run without a narration cap makes the silent version with an information finding (`narration_budget_not_set`), since narration spends the person's provider credits, and reaches `review` with estimated timings.
   The cap is set at start (`narrationCharacters`) or through the budget route; one set on an idle or waiting run narrates at once, one set while a pass runs is acted on by one more pass unless that pass failed or stopped at a cap, and each take's cap check reads the caps from disk.

@@ -36,11 +36,19 @@ export function takeTranscript(mediaId: string, take: NarrationTake): Transcript
   return { mediaId, engine: take.provenance.engine, language: "und", words, utterances: [{ id: "u-1", wordIds: words.map((w) => w.id) }], corrections: [] };
 }
 
-/** The script lines a scene says, in order: those `sceneLines` shows (they may be narrated now) that hold a word. */
+/**
+ * The script lines a scene's narration says, in order: those `sceneLines` shows (they may be narrated now) that hold a
+ * word and are the narrator's own (#474). A quoted line, one anchored to words someone says in source footage or
+ * spoken by anyone but the narrator, is never narrated: it is never sent to the engine, placed as a take, charged or
+ * sized at narrator pace, because the source's own sound says it.
+ */
 export function spokenLines(doc: Production, scene: Scene, ok: ReadonlySet<string>): ScriptLine[] {
   const lines = new Map((doc.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
-  return scene.scriptLineIds.map((id) => lines.get(id)).filter((l): l is ScriptLine => l !== undefined && l.text !== "" && lineNarratable(doc, l.claimIds, ok) && spokenWords(l.text).length > 0);
+  return scene.scriptLineIds.map((id) => lines.get(id)).filter((l): l is ScriptLine => l !== undefined && isNarratorLine(l) && l.text !== "" && lineNarratable(doc, l.claimIds, ok) && spokenWords(l.text).length > 0);
 }
+
+/** Whether automatic production may narrate a line at all: the narrator's, with no anchor to source speech (#474). */
+export const isNarratorLine = (line: Pick<ScriptLine, "speaker" | "spoken">): boolean => line.speaker === "narrator" && line.spoken === undefined;
 
 /** What a scene says: its spoken lines' text, joined by single spaces, in NFC. Empty when it says nothing. */
 export function narrationText(doc: Production, scene: Scene, ok: ReadonlySet<string>): string {

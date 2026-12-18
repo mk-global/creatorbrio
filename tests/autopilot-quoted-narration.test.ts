@@ -21,13 +21,17 @@ import { Pass, type PassDeps } from "@/lib/video/autopilot/pass";
 import { ProductionService } from "@/lib/video/autopilot/service";
 import { DEFAULT_ROUTES, ModelRuntime } from "@/lib/video/autopilot/runtime";
 import { Ledger } from "@/lib/video/autopilot/ledger";
+import { isNarratorLine, narrationText } from "@/lib/video/autopilot/narration";
 import type { Transcriber } from "@/lib/video/autopilot/narration-check";
+import { narratableClaimIds } from "@/lib/video/production/claims";
+import { newAutopilotProduction } from "@/lib/video/production/new-production";
 import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
 import { readTranscript } from "@/lib/video/narration/transcripts";
 import type { SourceOutcome } from "@/lib/source-retrieval";
 import type { RunRecord } from "@/lib/video/autopilot/types";
 import type { BrandNarration } from "@/types/brand";
-import type { Production } from "@/types/production";
+import type { Clip, Production } from "@/types/production";
+import { registerMedia } from "./helpers/media-fixtures";
 import { AT, BRAND, NARRATED_PAGE, NARRATED_RESEARCH, PRODUCTION_ID as ID, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
 
 const NARRATION: BrandNarration = { engine: "elevenlabs", voiceId: "voice-1" };
@@ -129,3 +133,79 @@ describe("a generated narrated run, after #474", () => {
   });
 });
 
+
+describe("a quoted line (#474)", () => {
+  const SOURCE = createHash("sha256").update("synthetic source clip").digest("hex");
+  const QUOTE = "The signal came back at dawn.";
+  const quoted = (id: string) => ({ id, speaker: "on-camera", text: QUOTE, claimIds: [], spoken: { mediaId: SOURCE, fromWordId: "w-1", toWordId: "w-6" } });
+  const lineIds = (d: Production, sceneId: string) => d.storyboard!.scenes.find((s) => s.id === sceneId)!.scriptLineIds;
+  const sectionOf = (d: Production, lineId: string) => d.script!.sections.find((s) => s.lines.some((l) => l.id === lineId))!;
+  const takeOf = (d: Production, sceneId: string) => d.timeline.tracks.flatMap((t): Clip[] => t.clips).find((c) => c.kind === "audio" && c.sceneId === sceneId);
+  const said = (d: Production, sceneId: string) => narrationText(d, d.storyboard!.scenes.find((s) => s.id === sceneId)!, narratableClaimIds(d));
+
+  /** A hybrid production, as a run made from a source collection makes, with one source clip it may quote, narrated once. */
+  async function narratedHybrid(): Promise<Production> {
+    await registerMedia(ws.workdir, [{ mediaId: SOURCE, kind: "video", durationUs: 24_000_000 }]);
+    const created = await ws.store.create(newAutopilotProduction({ id: ID, name: "Signal", at: AT, format: "youtube", instruction: "Explain why morning light helps you sleep", fromCollection: true }));
+    expect(created.status).toBe("applied");
+    await targetTheNarrationMeets();
+    await personChange([{ op: "addMedia", media: { mediaId: SOURCE, role: "a-roll", label: "Source clip" } }]);
+    const { run } = await pass();
+    expect(run.state).toBe("idle");
+    return doc();
+  }
+
+  it("is never narrated: a scene that says only a quoted line buys nothing and plays no take", { timeout: 60_000 }, async () => {
+    const before = await narratedHybrid();
+    const [first, ...rest] = lineIds(before, "scene-3");
+    const section = sectionOf(before, first);
+    // The person makes the scene say a quotation and nothing else.
+    await personChange([
+      { op: "insertScriptLine", sectionId: section.id, afterLineId: null, line: quoted("line-q1") },
+      { op: "editScene", sceneId: "scene-3", patch: { scriptLineIds: ["line-q1"] } },
+      ...[first, ...rest].map((lineId) => ({ op: "removeScriptLine", lineId })),
+    ]);
+    const requests = engine.requests.length;
+    const charged = (await ledger().readRun())!.budget.narrationCharacters;
+    const { run } = await pass();
+    expect(run.state).toBe("idle");
+    const d = await doc();
+    expect(lineIds(d, "scene-3")).toEqual(["line-q1"]);
+    expect(said(d, "scene-3")).toBe("");
+    expect(engine.requests.length).toBe(requests);
+    expect(engine.requests.some((r) => r.text.includes(QUOTE))).toBe(false);
+    expect((await ledger().readRun())!.budget.narrationCharacters).toBe(charged);
+    expect(takeOf(d, "scene-3")).toBeUndefined();
+  });
+
+  it("is left out of a scene's narration beside narrator lines, which keep their take", { timeout: 60_000 }, async () => {
+    const before = await narratedHybrid();
+    const text = said(before, "scene-2");
+    const take = takeOf(before, "scene-2");
+    expect(take).toBeDefined();
+    const [first] = lineIds(before, "scene-2");
+    // A quotation, and a line said on camera with no anchor, beside the narrator's lines.
+    await personChange([
+      { op: "insertScriptLine", sectionId: sectionOf(before, first).id, afterLineId: first, line: quoted("line-q1") },
+      { op: "insertScriptLine", sectionId: sectionOf(before, first).id, afterLineId: "line-q1", line: { id: "line-c1", speaker: "on-camera", text: "I heard it too, plainly.", claimIds: [] } },
+      { op: "editScene", sceneId: "scene-2", patch: { scriptLineIds: [first, "line-q1", "line-c1", ...lineIds(before, "scene-2").slice(1)] } },
+    ]);
+    const requests = engine.requests.length;
+    const { run, report } = await pass();
+    expect(run.state).toBe("idle");
+    const d = await doc();
+    expect(lineIds(d, "scene-2")).toContain("line-q1");
+    // What the scene's narration says is the narrator's lines alone, as before, so nothing is bought again and its take stays.
+    expect(said(d, "scene-2")).toBe(text);
+    expect(engine.requests.length).toBe(requests);
+    expect(takeOf(d, "scene-2")).toEqual(take);
+    expect(report.findings.filter((f) => f.code.startsWith("narration_"))).toEqual([]);
+  });
+
+  it("is chosen by speaker and anchor alone", () => {
+    expect(isNarratorLine({ speaker: "narrator" })).toBe(true);
+    expect(isNarratorLine({ speaker: "narrator", spoken: { mediaId: SOURCE, fromWordId: "w-1", toWordId: "w-2" } })).toBe(false);
+    expect(isNarratorLine({ speaker: "character" })).toBe(false);
+    expect(isNarratorLine({ speaker: "on-camera" })).toBe(false);
+  });
+});
