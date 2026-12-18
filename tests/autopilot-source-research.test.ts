@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 // Research over a source collection (#407, A3 of #398): a narrated run made
-// from a person's own footage reads the collection's transcripts through the
+// from a source collection reads the collection's transcripts through the
 // source library (C1, #403) instead of the web, and commits `document`
 // sources whose stored texts are the transcript chunks, with claims whose
 // every quote resolves to exact transcript words. The library is the

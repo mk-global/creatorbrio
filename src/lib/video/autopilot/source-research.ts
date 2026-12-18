@@ -1,6 +1,6 @@
 /**
  * Research over a source collection (#407, A3 of #398): what the researcher
- * reads when a narrated run is made from a person's own footage, what it must
+ * reads when a narrated run is made from a source collection, what it must
  * answer, and how its answer becomes `document` sources and claims. Pure; the
  * pass reads the source library, calls the model and commits.
  *

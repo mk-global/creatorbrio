@@ -128,10 +128,16 @@ Resume reads the same record again, because a research step is identified by its
 
 ### Research over a source collection
 
-A narrated run can be made from a person's own footage (#407, under #398): its run record names a source collection (`source: { collectionId }`), set when the run starts and kept for the run's life like the pipeline; the production document does not hold it.
+A narrated run can be made from a source collection, footage used under its recorded open licence or copyright exception (#407, under #398): its run record names the collection (`source: { collectionId }`), set when the run starts and kept for the run's life like the pipeline; the production document does not hold it.
 Such a run researches only that collection, read through the source library (`docs/architecture/video-source-library.md`) that the pass is given, and never searches the web or reads a page.
 A run without a collection researches the web exactly as above, with or without a library: its fingerprint and its researcher's input are unchanged.
-Starting a run from a collection, and giving the controller a library to pass on, come later in #398 (A6 and B2).
+
+A person starts one through `POST /api/video/autopilot` with `collectionId` (#471).
+The collection must exist and the library must hold the analysis of at least one of its media, or the start is refused with 400 before anything is created; research still waits until every media in the collection is transcribed (below).
+Its production is a `hybrid` production, which admission lets hold quoted lines anchored to footage, and stays one for its life; a production started without a collection is a `script` production, as before.
+Before each pass of such a run the controller reads the collection as the media registry holds it then (its record and its media's analyses) and gives the pass a library built from that read, so a pass never sees two versions of the collection and a media transcribed later is in the next pass's library.
+A read that fails gives the pass no library, and the pass stops for want of one, buying nothing; a run without a collection reads nothing.
+The script is still the narrator-only script of a generated run; quoted lines, dialogue and beat scenes made from the collection come next under #398 (A4).
 
 The researcher (`src/lib/video/autopilot/source-research.ts`, its own prompt and version) reads the collection's research documents, labelled D1, D2 and on.
 Each holds whole scenes of one media's transcript, and a long scene's documents overlap by up to three sentences, so a line of dialogue is read in its context (the founder's decision of 2026-12-15 on #398).

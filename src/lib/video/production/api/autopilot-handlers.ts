@@ -17,9 +17,10 @@
 import { getBrandById, getDefaultBrandId } from "@/lib/brand";
 import { voiceSnapshot } from "@/lib/video/narration/config";
 import { BRIEF_LIMITS } from "@/lib/creative-brief";
-import { autopilotController, MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS, type ControlResult, type RunStatus } from "../../autopilot/controller";
+import { autopilotController, readCollectionLibrary, MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS, type ControlResult, type RunStatus } from "../../autopilot/controller";
 import { durationRange, NEW_PRODUCTION_FORMATS, newAutopilotProduction, type NewProductionFormat } from "../new-production";
 import { ID_PATTERN } from "../primitives";
+import { isCollectionId } from "../../library/collection-id";
 import type { ApiContext } from "./handlers";
 import { authorize, run } from "./handlers";
 import { errorResponse, failureResponse, HttpFailure, okResponse, readJsonObject, selectFields } from "./http";
@@ -110,7 +111,7 @@ function nameFrom(instruction: string): string {
 export function startAutopilot(request: Request): Promise<Response> {
   return run(async () => {
     const { ctx } = await authorize(request, null, { human: true });
-    const fields = selectFields(await readJsonObject(request), ["instruction", "format"], ["brandId", "budgetUsd", "durationSeconds", "narrationCharacters"]);
+    const fields = selectFields(await readJsonObject(request), ["instruction", "format"], ["brandId", "budgetUsd", "durationSeconds", "narrationCharacters", "collectionId"]);
     const instruction = normalizeInstruction(fields.instruction);
     if (typeof fields.format !== "string" || !Object.prototype.hasOwnProperty.call(NEW_PRODUCTION_FORMATS, fields.format)) {
       throw invalid(`format must be one of: ${Object.keys(NEW_PRODUCTION_FORMATS).join(", ")}`);
@@ -133,14 +134,24 @@ export function startAutopilot(request: Request): Promise<Response> {
       throw invalid(`durationSeconds must be a whole number of seconds from ${range.min} to ${range.max} for this format`);
     }
 
+    // A run made from a source collection (#471): the collection must exist, and the library must hold the analysis of at least one of its media.
+    const collectionId = fields.collectionId;
+    if (collectionId !== undefined) {
+      if (!isCollectionId(collectionId)) throw invalid("collectionId must name one of your source collections");
+      const library = await readCollectionLibrary(ctx.media, collectionId);
+      const collection = library.collection(collectionId);
+      if (!collection) throw invalid("collectionId must name one of your source collections");
+      if (!collection.mediaIds.some((mediaId) => library.analysis(mediaId) !== null)) throw invalid("the source collection has no transcribed media yet; start once at least one of its media is transcribed");
+    }
+
     const productionId = ctx.newId("auto");
     const created = await ctx.store.create(
       // The brand's narration default becomes the production's own voice, fixed from here on (#347).
-      newAutopilotProduction({ id: productionId, name: nameFrom(instruction), at: ctx.now(), format, brandId: brand.id, instruction, voice: voiceSnapshot(brand.narration), ...(seconds === undefined ? {} : { durationSeconds: seconds as number }) })
+      newAutopilotProduction({ id: productionId, name: nameFrom(instruction), at: ctx.now(), format, brandId: brand.id, instruction, voice: voiceSnapshot(brand.narration), ...(seconds === undefined ? {} : { durationSeconds: seconds as number }), ...(collectionId === undefined ? {} : { fromCollection: true }) })
     );
     if (created.status !== "applied") return failureResponse(created);
     // A new run researches, checks and scripts (#345); a run started before keeps its own pipeline.
-    const started = await autopilotFor(ctx).start(productionId, (budget as number | undefined) ?? undefined, { pipeline: "narrated", ...(narrationCharacters === undefined ? {} : { narrationCapCharacters: narrationCharacters }) });
+    const started = await autopilotFor(ctx).start(productionId, (budget as number | undefined) ?? undefined, { pipeline: "narrated", ...(narrationCharacters === undefined ? {} : { narrationCapCharacters: narrationCharacters }), ...(collectionId === undefined ? {} : { source: { collectionId } }) });
     if (!started.ok) return controlResponse(started);
     return okResponse({ status: "started", productionId, run: runView(started.status) }, 201);
   });
