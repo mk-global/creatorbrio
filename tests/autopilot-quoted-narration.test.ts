@@ -21,10 +21,14 @@ import { Pass, type PassDeps } from "@/lib/video/autopilot/pass";
 import { ProductionService } from "@/lib/video/autopilot/service";
 import { DEFAULT_ROUTES, ModelRuntime } from "@/lib/video/autopilot/runtime";
 import { Ledger } from "@/lib/video/autopilot/ledger";
-import { isNarratorLine, narrationText } from "@/lib/video/autopilot/narration";
+import { isNarratorLine, narrationText, spokenLines, type SceneNarration } from "@/lib/video/autopilot/narration";
+import { expectedNarratedMs } from "@/lib/video/autopilot/narration-length";
+import { narratorSceneMs } from "@/lib/video/autopilot/scene-length";
+import { measuredRate } from "@/lib/video/autopilot/voice-rate";
 import type { Transcriber } from "@/lib/video/autopilot/narration-check";
 import { narratableClaimIds } from "@/lib/video/production/claims";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
+import { DEFAULT_NARRATION_MODELS } from "@/lib/video/narration/config";
 import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
 import { readTranscript } from "@/lib/video/narration/transcripts";
 import type { SourceOutcome } from "@/lib/source-retrieval";
@@ -137,7 +141,9 @@ describe("a generated narrated run, after #474", () => {
 describe("a quoted line (#474)", () => {
   const SOURCE = createHash("sha256").update("synthetic source clip").digest("hex");
   const QUOTE = "The signal came back at dawn.";
-  const quoted = (id: string) => ({ id, speaker: "on-camera", text: QUOTE, claimIds: [], spoken: { mediaId: SOURCE, fromWordId: "w-1", toWordId: "w-6" } });
+  /** A quotation of about half a minute at narrator pace: far longer than any margin a target here leaves. */
+  const LONG_QUOTE = "The signal came back at dawn and every one of us heard it plainly. ".repeat(6).trim();
+  const quoted = (id: string, text = QUOTE) => ({ id, speaker: "on-camera", text, claimIds: [], spoken: { mediaId: SOURCE, fromWordId: "w-1", toWordId: "w-6" } });
   const lineIds = (d: Production, sceneId: string) => d.storyboard!.scenes.find((s) => s.id === sceneId)!.scriptLineIds;
   const sectionOf = (d: Production, lineId: string) => d.script!.sections.find((s) => s.lines.some((l) => l.id === lineId))!;
   const takeOf = (d: Production, sceneId: string) => d.timeline.tracks.flatMap((t): Clip[] => t.clips).find((c) => c.kind === "audio" && c.sceneId === sceneId);
@@ -200,6 +206,56 @@ describe("a quoted line (#474)", () => {
     expect(engine.requests.length).toBe(requests);
     expect(takeOf(d, "scene-2")).toEqual(take);
     expect(report.findings.filter((f) => f.code.startsWith("narration_"))).toEqual([]);
+  });
+
+  it("does not count a quoted line in the length expected before narration is bought", { timeout: 60_000 }, async () => {
+    const before = await narratedHybrid();
+    const [first, ...rest] = lineIds(before, "scene-2");
+    const section = sectionOf(before, first);
+    // The person adds a narrator line to scene 2, so its take is not reused and what it will say must be estimated.
+    await personChange([
+      { op: "insertScriptLine", sectionId: section.id, afterLineId: first, line: { id: "line-n1", speaker: "narrator", text: "Nobody on the crew had expected the dawn to bring it back.", claimIds: [] } },
+      { op: "editScene", sceneId: "scene-2", patch: { scriptLineIds: [first, "line-n1", ...rest] } },
+    ]);
+    // What the scene says now is the narrator's words alone: it holds no quotation yet.
+    const withNarrator = await doc();
+    const narratorLines = spokenLines(withNarrator, withNarrator.storyboard!.scenes.find((s) => s.id === "scene-2")!, narratableClaimIds(withNarrator));
+    const narratorText = said(withNarrator, "scene-2");
+    expect(narratorLines.map((l) => l.id)).toContain("line-n1");
+    // Then long quotations, which a scene's narration must not count.
+    await personChange([
+      { op: "insertScriptLine", sectionId: section.id, afterLineId: "line-n1", line: quoted("line-q1", LONG_QUOTE) },
+      { op: "insertScriptLine", sectionId: section.id, afterLineId: "line-q1", line: quoted("line-q2", LONG_QUOTE) },
+      { op: "editScene", sceneId: "scene-2", patch: { scriptLineIds: [first, "line-n1", "line-q1", "line-q2", ...rest] } },
+    ]);
+    const d = await doc();
+    expect(lineIds(d, "scene-2")).toEqual([first, "line-n1", "line-q1", "line-q2", ...rest]);
+
+    // The estimate the pass makes, from the code's own functions: the takes bought for the other scenes as they are, the
+    // voice's rate as the pass measures it, and scene 2 by the words it would say.
+    const voice = d.voice!;
+    const rate = await measuredRate(service.storeRoot, { engine: voice.engine!, voiceId: voice.voiceId, model: voice.model ?? DEFAULT_NARRATION_MODELS[voice.engine!] ?? null });
+    const bought = (await ledger().listSteps()).filter((r) => r.kind === "narrate" && r.status === "succeeded" && r.unit !== "scene-2");
+    expect(bought.length).toBeGreaterThan(0);
+    const known = new Map<string, SceneNarration>(bought.map((r) => [r.unit, { mediaId: r.outputs.mediaId, durationUs: Number(r.outputs.durationUs), words: [] }]));
+    const expectedMs = (lines: ReadonlyArray<{ text: string }>) => expectedNarratedMs(d, known, new Map([["scene-2", narratorSceneMs(lines, rate.wpm)]]));
+    const asNarrated = expectedMs(narratorLines);
+    const ifQuotesCounted = expectedMs([...narratorLines, { text: LONG_QUOTE }, { text: LONG_QUOTE }]);
+    // A target the video meets only while the quotations are left out of the estimate.
+    const target = { min: Math.floor(asNarrated) - 2_000, max: Math.ceil(asNarrated) + 2_000 };
+    expect(ifQuotesCounted).toBeGreaterThan(target.max + 10_000);
+    await personChange([{ op: "updateBrief", patch: { targetDurationMs: target } }]);
+
+    const requests = engine.requests.length;
+    const { run, report } = await pass();
+    expect(run.state, run.reason ?? "").toBe("idle");
+    // Nothing is held for the person to decide, and the scene is narrated: the narrator's words only.
+    expect(report.findings.find((f) => f.code === "narration_expected_off_target")).toBeUndefined();
+    expect((await ledger().readRun())!.lengthWarning).toBeUndefined();
+    expect(engine.requests.slice(requests).map((r) => r.text)).toEqual([narratorText]);
+    expect(engine.requests.some((r) => r.text.includes("signal came back at dawn"))).toBe(false);
+    expect(said(await doc(), "scene-2")).toBe(narratorText);
+    expect(takeOf(await doc(), "scene-2")).toBeDefined();
   });
 
   it("is chosen by speaker and anchor alone", () => {
