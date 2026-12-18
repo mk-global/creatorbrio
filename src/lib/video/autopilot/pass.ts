@@ -28,7 +28,7 @@ import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_
 import { CHECK_POLICY, checkRender, checkScene, RENDER_VALIDATOR, SCENE_VALIDATOR, type RenderEvidence } from "./checks";
 import { changedInputs, clipSlice, digest, fingerprint, productionSlice, sceneSlice } from "./fingerprint";
 import { remainingNarrationCharacters, remainingUsd, type KeptTake, type Ledger } from "./ledger";
-import { expectedCharacters, narrateInputs, narrationFile, narrationLabel, narrationText, NARRATION_GENERATOR, sectionDirection, spokenLines, takeTranscript, textSent, voiceToFix, writeNarration, type SceneNarration } from "./narration";
+import { expectedCharacters, hasQuotedLine, isNarratorLine, narrateInputs, narrationFile, narrationLabel, narrationText, NARRATION_GENERATOR, sectionDirection, takeTranscript, textSent, voiceToFix, writeNarration, DIALOGUE_NOT_REALIZED, type SceneNarration } from "./narration";
 import { expectedLengthFinding, expectedNarratedMs, lengthFinding } from "./narration-length";
 import { MAX_WORD_DIFFERENCE, NARRATION_CHECK, wordDifference, type Transcriber } from "./narration-check";
 import { DEFAULT_NARRATION_MODELS, defaultEngine, LOCAL_ENGINE_ENV, NARRATION_ENGINE_CHARGES, requestChanges, voiceSnapshot, type NarrationInstallation } from "@/lib/video/narration/config";
@@ -48,7 +48,7 @@ import { claimBasis, currentVerification, lineNarratable, narratableClaimIds, ne
 import { isCaptionsClip } from "@/lib/video/capabilities/catalog";
 import { sceneCaption, sceneCaptionSource } from "@/lib/video/production/narration";
 import { isLineRevision, isScriptProposal, lineDigest, narratableClaims, parseScript, proposedLines, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, scriptBudget, scriptInput, scriptOps } from "./script";
-import { narratorSceneMs, speechMs } from "./scene-length";
+import { expectedSceneMs, speechMs } from "./scene-length";
 import { DEFAULT_RATE, measuredRate, type VoiceRate } from "./voice-rate";
 import { automaticMayRevise, citesOf, isWrittenLine, judgeLine, LINE_WRITERS, lineMemories, linksDigest, memoryOutputs, type ClaimBases, type LineMemory } from "./line-memory";
 import { parseRevision, REVISE_PROMPT_VERSION, REVISE_SCHEMA, REVISE_SYSTEM_PROMPT, reviseInput } from "./revise";
@@ -1164,10 +1164,11 @@ export class Pass {
   }
 
   /**
-   * The lines nothing in the ledger attributes to anyone after it lost its script: no record of automatic production
-   * matches them, and they are as the pass first looked at them (or were never looked at). Only the person's edit makes
-   * such a line theirs, and the first memory is the baseline for it: the newest would be replaced by a later look at a line
-   * edited with its claim links kept.
+   * The narrator's lines nothing in the ledger attributes to anyone after it lost its script: no record of automatic
+   * production matches them, and they are as the pass first looked at them (or were never looked at). Only the person's
+   * edit makes such a line theirs, and the first memory is the baseline for it: the newest would be replaced by a later look
+   * at a line edited with its claim links kept. A line that is not the narrator's (#476) is never in them: it is never
+   * reviewed or changed, whoever wrote it.
    */
   private unattributed(memories: ReadonlyMap<string, LineMemory[]>, lost: boolean): Set<string> {
     const out = new Set<string>();
@@ -1175,6 +1176,7 @@ export class Pass {
     for (const line of this.scriptLines()) {
       // A stamped line's author is known whatever the ledger lost (#380).
       if (line.author) continue;
+      if (!isNarratorLine(line)) continue;
       const seen = memories.get(line.id) ?? [];
       const now = lineDigest(line);
       if (isWrittenLine(seen, now)) continue;
@@ -1846,6 +1848,9 @@ export class Pass {
     for (const { scene, text } of order) {
       if (text !== "" && heldBy(this.doc, scene)) this.heldNarrate.set(scene.id, fingerprint({ kind: "narrate", unit: scene.id, inputs: narrateInputs(engineName, voice, sectionDirection(voice, this.doc, scene, ok), text) }).fingerprint);
     }
+    // A production with a dialogue scene is held: nothing is bought, and the narrator scenes keep their takes (#476).
+    const dialogue = scenes.filter((s) => hasQuotedLine(this.doc, s));
+    if (dialogue.length > 0) return this.waitForDialogue(dialogue, speaking, waits, engineName, voice, ok, fix, started);
     // A scene whose text cannot be shown is never realized, so nothing new is narrated until it can be;
     // the scenes already narrated keep their takes, so none is laid out again meanwhile (#366).
     const unfit = speaking.filter((o) => !waits(o.scene) && realizeBlockers(this.doc, o.scene).length > 0);
@@ -2001,7 +2006,7 @@ export class Pass {
       const record = await this.deps.ledger.readStep(fp.fingerprint);
       const reused = record?.status === "succeeded" ? await this.recordedTake(record) : null;
       if (reused) known.set(scene.id, reused);
-      else estimates.set(scene.id, narratorSceneMs(spokenLines(this.doc, scene, ok), rate.wpm));
+      else estimates.set(scene.id, expectedSceneMs(this.doc, scene, ok, rate.wpm));
     }
     const ms = expectedNarratedMs(this.doc, known, estimates);
     if (ms >= target.min && ms <= target.max) {
@@ -2046,20 +2051,36 @@ export class Pass {
    * scene and no other is laid out silent and narrated again (#366).
    */
   private async waitForText(unfit: Scene[], speaking: ReadonlyArray<{ scene: Scene; text: string }>, waits: (scene: Scene) => boolean, engineName: NarrationEngineName, voice: VoiceSettings, ok: ReadonlySet<string>, fix: { voice: VoiceSettings; dropped: number } | null, started: number): Promise<void> {
+    await this.keepPlacedTakes(unfit, speaking, waits, engineName, voice, ok, fix);
+    const scenes = this.doc.storyboard?.scenes ?? [];
+    const names = unfit.map((scene) => `scene ${scenes.indexOf(scene) + 1}`).join(", ");
+    const kept = this.narration.size > 0 ? "nothing new is narrated until that is fixed; the scenes already narrated keep their narration, and the takes already bought are kept" : "the video is silent until that is fixed; the takes already bought are kept";
+    this.findings.push({ code: "narration_waits_for_text", severity: "info", message: `${names} ${unfit.length === 1 ? "has" : "have"} a title or lines that cannot be shown, so ${kept}` });
+    this.report("narrate", this.productionId, "skipped", "narration_waits_for_text", started);
+  }
+
+  /**
+   * While a scene quotes the source footage, nothing is bought or placed: dialogue scenes cannot be realized yet (A5
+   * under #398), so the video cannot be finished. The other scenes keep the takes already placed, as `waitForText`
+   * keeps them, so nothing is laid out silent and narrated again once the hold is lifted (#476).
+   */
+  private async waitForDialogue(dialogue: Scene[], speaking: ReadonlyArray<{ scene: Scene; text: string }>, waits: (scene: Scene) => boolean, engineName: NarrationEngineName, voice: VoiceSettings, ok: ReadonlySet<string>, fix: { voice: VoiceSettings; dropped: number } | null, started: number): Promise<void> {
+    await this.keepPlacedTakes(dialogue, speaking, waits, engineName, voice, ok, fix);
+    this.findings.push({ code: "dialogue_not_realized", severity: "material", message: DIALOGUE_NOT_REALIZED });
+    this.report("narrate", this.productionId, "skipped", "dialogue_not_realized", started);
+  }
+
+  /** Keeps, for this pass, the current take of each speaking scene not excluded or waiting whose take is already placed; buys nothing. */
+  private async keepPlacedTakes(excluded: readonly Scene[], speaking: ReadonlyArray<{ scene: Scene; text: string }>, waits: (scene: Scene) => boolean, engineName: NarrationEngineName, voice: VoiceSettings, ok: ReadonlySet<string>, fix: { voice: VoiceSettings; dropped: number } | null): Promise<void> {
     this.narration.clear();
     for (const { scene, text } of speaking) {
-      if (waits(scene) || unfit.includes(scene)) continue;
+      if (waits(scene) || excluded.includes(scene)) continue;
       const fp = fingerprint({ kind: "narrate", unit: scene.id, inputs: narrateInputs(engineName, voice, sectionDirection(voice, this.doc, scene, ok), text) });
       const record = await this.deps.ledger.readStep(fp.fingerprint);
       const take = record?.status === "succeeded" ? await this.recordedTake(record) : null;
       if (take && this.placedTake(scene.id) === take.mediaId) this.narration.set(scene.id, take);
     }
     if (this.narration.size > 0) await this.fixVoice(fix);
-    const scenes = this.doc.storyboard?.scenes ?? [];
-    const names = unfit.map((scene) => `scene ${scenes.indexOf(scene) + 1}`).join(", ");
-    const kept = this.narration.size > 0 ? "nothing new is narrated until that is fixed; the scenes already narrated keep their narration, and the takes already bought are kept" : "the video is silent until that is fixed; the takes already bought are kept";
-    this.findings.push({ code: "narration_waits_for_text", severity: "info", message: `${names} ${unfit.length === 1 ? "has" : "have"} a title or lines that cannot be shown, so ${kept}` });
-    this.report("narrate", this.productionId, "skipped", "narration_waits_for_text", started);
   }
 
   /** The take on a scene's own narration clip, by media id, or null when it has none. */
@@ -2552,6 +2573,11 @@ export class Pass {
   private async renderAndCheck(): Promise<void> {
     const scenes = this.doc.storyboard?.scenes ?? [];
     if (scenes.length === 0 || !scenes.every((s) => s.realization)) return;
+    // A realization made before a scene quoted the source is not what the scene says now, and a dialogue scene cannot be rendered yet (#476).
+    if (scenes.some((s) => hasQuotedLine(this.doc, s))) {
+      this.report("render", this.productionId, "skipped", "dialogue_not_realized", Date.now());
+      return;
+    }
     const started = Date.now();
     const compiled = await this.deps.service.preview(this.doc);
     if (!compiled.ok) {

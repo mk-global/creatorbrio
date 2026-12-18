@@ -28,7 +28,7 @@ import { canonicalJson } from "@/lib/video/production/changes";
 import { playedWords, sceneCaption, sceneLines, wordCues } from "@/lib/video/production/narration";
 import { framesToSourceSpanUs, MICROSECONDS_PER_SECOND } from "@/lib/video/production/time";
 import { clipSlice, digest } from "./fingerprint";
-import { NARRATION_TAIL_MS, type SceneNarration } from "./narration";
+import { DIALOGUE_NOT_REALIZED, hasQuotedLine, NARRATION_TAIL_MS, type SceneNarration } from "./narration";
 import type { Finding } from "./types";
 
 export const BACKGROUND_GENERATOR = { generator: "creatorbrio.brand-background", generatorVersion: "1" } as const;
@@ -112,6 +112,8 @@ function timelineEnd(doc: Production): number {
 /** What would stop a scene from being realized, as findings. */
 export function realizeBlockers(doc: Production, scene: Scene, narration: SceneNarration | null = null): Finding[] {
   const findings: Finding[] = [];
+  // A dialogue scene is never realized as a title card: its footage comes with A5 (#476).
+  if (hasQuotedLine(doc, scene)) return [{ code: "dialogue_not_realized", severity: "material", sceneId: scene.id, message: DIALOGUE_NOT_REALIZED }];
   const { shown, held } = sceneLines(doc, scene);
   const caption = shown.join(" ");
   if (scene.title.trim().length === 0 || textLength(scene.title) > TITLE_CARD_LIMITS.title) {
@@ -119,7 +121,8 @@ export function realizeBlockers(doc: Production, scene: Scene, narration: SceneN
   }
   const words = caption.split(/\s+/).filter(Boolean).length;
   // A scene whose every line is held has no caption to show, which is not a fault: it keeps its title card until a line is released.
-  if ((caption.length === 0 && held === 0) || words > CAPTION_LIMITS.words) {
+  // Nor is a beat scene's (#460): it has no lines by design, a pause at its planned length, and gets no caption.
+  if ((caption.length === 0 && held === 0 && scene.scriptLineIds.length > 0) || words > CAPTION_LIMITS.words) {
     findings.push({ code: "caption_too_long", severity: "material", sceneId: scene.id, message: `the scene's lines must have 1 to ${CAPTION_LIMITS.words} words of captions` });
   }
   if (FORBIDDEN_TEXT.test(scene.title) || FORBIDDEN_TEXT.test(caption)) {

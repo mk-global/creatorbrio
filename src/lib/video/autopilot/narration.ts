@@ -36,11 +36,34 @@ export function takeTranscript(mediaId: string, take: NarrationTake): Transcript
   return { mediaId, engine: take.provenance.engine, language: "und", words, utterances: [{ id: "u-1", wordIds: words.map((w) => w.id) }], corrections: [] };
 }
 
-/** The script lines a scene says, in order: those `sceneLines` shows (they may be narrated now) that hold a word. */
+/**
+ * The script lines a scene's narration says, in order: those `sceneLines` shows (they may be narrated now) that hold a
+ * word and are the narrator's own (#474). A quoted line, one anchored to words someone says in source footage or
+ * spoken by anyone but the narrator, is never narrated: it is never sent to the engine, placed as a take, charged or
+ * sized at narrator pace, because the source's own sound says it.
+ */
 export function spokenLines(doc: Production, scene: Scene, ok: ReadonlySet<string>): ScriptLine[] {
   const lines = new Map((doc.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
-  return scene.scriptLineIds.map((id) => lines.get(id)).filter((l): l is ScriptLine => l !== undefined && l.text !== "" && lineNarratable(doc, l.claimIds, ok) && spokenWords(l.text).length > 0);
+  return scene.scriptLineIds.map((id) => lines.get(id)).filter((l): l is ScriptLine => l !== undefined && isNarratorLine(l) && l.text !== "" && lineNarratable(doc, l.claimIds, ok) && spokenWords(l.text).length > 0);
 }
+
+/** Whether automatic production may narrate a line at all: the narrator's, with no anchor to source speech (#474). */
+export const isNarratorLine = (line: Pick<ScriptLine, "speaker" | "spoken">): boolean => line.speaker === "narrator" && line.spoken === undefined;
+
+/**
+ * Whether a scene holds a line that is not a narrator line: a dialogue scene, which automatic production cannot realize
+ * yet (#476). Until it can (A5 under #398), such a production is held before narration, realization and render.
+ */
+export function hasQuotedLine(doc: Production, scene: Scene): boolean {
+  const lines = new Map((doc.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
+  return scene.scriptLineIds.some((id) => {
+    const line = lines.get(id);
+    return line !== undefined && !isNarratorLine(line);
+  });
+}
+
+/** What the person is told while a production holds a dialogue scene (#476). */
+export const DIALOGUE_NOT_REALIZED = "scenes that quote the source footage cannot be made into video yet, so nothing is narrated, laid out or rendered for this video until they can be; the takes already bought are kept";
 
 /** What a scene says: its spoken lines' text, joined by single spaces, in NFC. Empty when it says nothing. */
 export function narrationText(doc: Production, scene: Scene, ok: ReadonlySet<string>): string {

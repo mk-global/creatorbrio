@@ -7,10 +7,11 @@
  *
  * Whether automatic production may revise a line at all is one predicate,
  * `automaticMayRevise` (#380): a line stamped with its author (schema 5) is
- * automatic production's only when the stamp says so, and never when it is
- * quoted from a source; a line without a stamp, which only a production from
- * before schema 5 has, is automatic production's when its words and claims are
- * ones it wrote, as the ledger records them below.
+ * automatic production's only when the stamp says so, and never when it is not
+ * the narrator's (#476: one quoted from a source, or spoken by anyone else); a
+ * line without a stamp, which only a production from before schema 5 has, is
+ * automatic production's when its words and claims are ones it wrote, as the
+ * ledger records them below.
  *
  * - A line whose text is one automatic production wrote (any script, revision
  *   or editorial repair record of it, not only the newest, so an undo or a
@@ -31,6 +32,7 @@
  */
 import type { ScriptLine } from "@/types/production";
 import { digest } from "./fingerprint";
+import { isNarratorLine } from "./narration";
 import type { StepRecord } from "./types";
 
 /** The claims a line links to, as one digest: what changes when a person adds, removes or swaps a link, whatever the claims say. */
@@ -143,12 +145,14 @@ export function isWrittenLine(memories: readonly LineMemory[], line: string): bo
 
 /**
  * Whether automatic production may revise this line (#380), the one rule every step that changes or reviews lines asks:
- * never a line quoted from a source (one with a `spoken` anchor), whose words are the source's; by its stamp when it has
- * one, which only automatic production's own changes make `system`; and for a line from before schema 5, which has no
- * stamp, when its words and claims as they stand (`line`, their digest) are ones a script, revision or repair record holds.
+ * never a line that is not the narrator's (`isNarratorLine`, #476), a quoted line, whose words are a source's or another
+ * speaker's, whatever its stamp or the ledger says, since a person can make a line automatic production wrote someone
+ * else's without changing the words or claims that its stamp follows; by its stamp when it has one, which only automatic
+ * production's own changes make `system`; and for a line from before schema 5, which has no stamp, when its words and
+ * claims as they stand (`line`, their digest) are ones a script, revision or repair record holds.
  */
-export function automaticMayRevise(line: Pick<ScriptLine, "author" | "spoken">, memories: readonly LineMemory[], digestNow: string): boolean {
-  if (line.spoken) return false;
+export function automaticMayRevise(line: Pick<ScriptLine, "author" | "speaker" | "spoken">, memories: readonly LineMemory[], digestNow: string): boolean {
+  if (!isNarratorLine(line)) return false;
   if (line.author) return line.author.by === "system";
   return isWrittenLine(memories, digestNow);
 }

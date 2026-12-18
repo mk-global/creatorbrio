@@ -137,7 +137,7 @@ The collection must exist and the library must hold the analysis of at least one
 Its production is a `hybrid` production, which admission lets hold quoted lines anchored to footage, and stays one for its life; a production started without a collection is a `script` production, as before.
 Before each pass of such a run the controller reads the collection as the media registry holds it then (its record and its media's analyses) and gives the pass a library built from that read, so a pass never sees two versions of the collection and a media transcribed later is in the next pass's library.
 A read that fails gives the pass no library, and the pass stops for want of one, buying nothing; a run without a collection reads nothing.
-The script is still the narrator-only script of a generated run; quoted lines, dialogue and beat scenes made from the collection come next under #398 (A4).
+The script is still the narrator-only script of a generated run; quoted lines, dialogue and beat scenes made from the collection come next under #398 (A4), and a production holding a dialogue scene is held before narration, realization and render until A5 ([Narration](#narration), #476).
 
 The researcher (`src/lib/video/autopilot/source-research.ts`, its own prompt and version) reads the collection's research documents, labelled D1, D2 and on.
 Each holds whole scenes of one media's transcript, and a long scene's documents overlap by up to three sentences, so a line of dialogue is read in its context (the founder's decision of 2026-12-15 on #398).
@@ -245,6 +245,12 @@ That last check counts as the scenes are made: each section's estimated length, 
 The script is committed with its hooks (the first selected), sections, lines (each with its claims and estimated length), chapters, and the storyboard bridge: one title-card scene per section, titled by its chapter and as long as its lines are estimated to take.
 That bridge keeps realization, layout, the checks and the render working until the scene author of #275 replaces it.
 
+A beat scene is a storyboard scene with no script lines, a pause at its planned length (#460; the decision register records that a pause is a scene with no lines).
+Automatic production does not make one yet: a person can, and the source-driven script will (A4 of #398).
+It is realized with its visual (the background and its title card) at its planned length, with no caption clip and no narration, and nothing refuses it for having no caption.
+It counts at its planned length in the narration estimate, the realized length and the repair's length guard.
+It belongs to the chapter of the last line heard before it (the nearest scene before it in the storyboard whose lines belong to a chapter, by its last such line), or, when none comes before, of the first line heard after it (the first such scene after it, by its first such line), so a title automatic production set on it is reviewed with that chapter, and a chapter repair, which changes only the scenes that show the sections it changes, leaves it where it is and at its length.
+
 A script present is never rewritten whole; a changed brief or target length is reported as `instruction_changed` and the script is kept.
 What changes afterwards is handled line by line:
 
@@ -258,7 +264,7 @@ What changes afterwards is handled line by line:
 - **A person wrote or edited the line.**
   It is never rewritten.
   Whether automatic production may revise a line is one rule (`automaticMayRevise` in `src/lib/video/autopilot/line-memory.ts`, #380), which every step that revises, reviews or repairs lines asks.
-  - A line quoted from a source (one with a `spoken` anchor) never qualifies.
+  - A line that is not the narrator's (`isNarratorLine`, #476: a line quoted from a source, one with a `spoken` anchor, or spoken by anyone but the narrator) never qualifies, whatever its stamp or the ledger says: a person can give a line automatic production wrote to another speaker without changing the words or claims its stamp follows.
   - A line with an authorship stamp ([Script line authorship](video-production-api.md#script-line-authorship)) qualifies only when automatic production decided its words and claims last.
     So a person's or an agent's line stays theirs even when its words are ones automatic production once wrote, and an undo or a label restore that brings back automatic production's words brings back its stamp too.
   - A line from before schema 5, with no stamp, qualifies when the line memory holds exactly its words and claims, as before.
@@ -419,7 +425,7 @@ The critic never sees the story director's reasoning or another chapter's review
 It sees:
 
 - the chapter's narrated lines automatic production may revise (`automaticMayRevise`, above), each under a label (L1, L2, ...) with its cited claims under labels of their own (C1, ...) and the person's note where a claim is theirs;
-- the titles that automatic production set on the chapter's scenes (a scene whose plan it last changed), under labels (T1, ...), and the chapter's own title as context;
+- the titles that automatic production set on the chapter's scenes (a scene whose plan it last changed), including a beat scene the chapter holds by its place in the storyboard ([Script](#script)), under labels (T1, ...), and the chapter's own title as context;
 - the line right before the chapter and the one right after it, as context only and only when automatic production wrote them (a person's line is never shown, and none further off stands in for it), and the brief as data;
 - what the listener has already heard (#386): the narrated lines of the earlier chapters that automatic production wrote, in order, as context only, with how many of the person's are left out;
 - what the chapter's earlier repair rounds found and changed (#386);
@@ -550,7 +556,7 @@ A changed brief does not re-review: an existing script is never rewritten for a 
 After a lost ledger the lines nothing attributes to anyone fail closed.
 A stamped line is always attributed (#380): one stamped as automatic production's is reviewed and repaired as before the loss, and a person's or an agent's is not reviewed, so what follows concerns lines from before schema 5.
 One exception: a claim that changes under a cited line stamped as automatic production's, when no record of writing its words remains, is reported (`claim_changed_under_edited_line`, naming the line as automatic production's whose record was lost) rather than revised, since a revision needs what the claims said when the line was written.
-When the script is automatic production's own and the ledger holds no record of it, every line without a record that matches it is reviewed, never changed, and its material findings hold.
+When the script is automatic production's own and the ledger holds no record of it, every narrator line without a record that matches it is reviewed, never changed, and its material findings hold; a line that is not the narrator's is not reviewed at all.
 The first memory of a line (taken on the first pass after the loss, for uncited lines too) is its baseline, so the person's edit, with its claim links kept or cleared, makes it theirs and settles it.
 A line the person inserts after the loss is reviewed the same way until they edit it.
 
@@ -561,6 +567,12 @@ A scene is a script section, so its take is its section's narration; the engines
 
 - **What a scene says.**
   Its script lines that may be narrated now (`lineNarratable`), joined by single spaces in Unicode NFC (`narrationText`), never the hooks; a held line is never sent or spoken, and a scene whose every line is held stays silent.
+  Only the narrator's own lines are narrated (`spokenLines`, #474): a quoted line, one anchored to words someone says in source footage (`spoken`) or spoken by anyone but the narrator, is never sent to the engine, placed as a take, charged or counted in the length estimate (`expectedSceneMs`), because the source's own sound says it; a scene that says nothing else stays silent, and a scene mixing both narrates the narrator's lines alone.
+  This is automatic production's choice of what to narrate only: the shared caption and take rules (`captionShown`, `takeSaysOnly`) are unchanged, and captions of quoted lines come with the realization of dialogue scenes (A5 under #398).
+- **A dialogue scene holds the production (#476).**
+  A scene with any line that is not a narrator line (`hasQuotedLine`) cannot be realized yet: its footage, its span snapped to the source and the a-roll track come with A5 under #398.
+  Until then the production is held with the material finding `dialogue_not_realized` on every pass and after Resume, with or without a narration cap: narration buys nothing (the other scenes keep the takes already placed, as while a scene's text cannot be shown), the dialogue scene is not laid out again, and no render is requested, even when every scene holds a realization made before the quotation was added.
+  A quoted line is never in an editorial review's view and its section stays fixed for chapter repair, because automatic production may never revise it (`automaticMayRevise`); the critic is not shown it, and claim-driven revision leaves it as it is.
 - **No budget, no narration.**
   A run without a narration cap makes the silent version with an information finding (`narration_budget_not_set`), since narration spends the person's provider credits, and reaches `review` with estimated timings.
   The cap is set at start (`narrationCharacters`) or through the budget route; one set on an idle or waiting run narrates at once, one set while a pass runs is acted on by one more pass unless that pass failed or stopped at a cap, and each take's cap check reads the caps from disk.
@@ -583,7 +595,7 @@ A scene is a script section, so its take is its section's narration; the engines
   A chapter whose review has an `editorial_open` finding about one of its lines or the chapter as a whole is not narrated (one about a title holds `review` but not narration): its scenes stay silent with an information finding (`narration_waits_for_editorial`), and the run does not reach `review`.
   The other chapters' takes are bought and kept, and no take is placed anew until every chapter is clear, while a take already placed stays as it is; the compiler reads no editorial finding, so the person may preview and render meanwhile.
 - **A scene whose text cannot be shown holds all new narration.**
-  While a scene's title or lines are ones realization would refuse (`title_too_long`, `caption_too_long`, `unusable_text`), nothing is bought or placed, with an information finding (`narration_waits_for_text`) naming the scenes; the realize step's own finding holds review, and the takes already bought are kept.
+  While a scene's title or lines are ones realization would refuse (`title_too_long`, `caption_too_long` for a scene with lines, `unusable_text`), nothing is bought or placed, with an information finding (`narration_waits_for_text`) naming the scenes; the realize step's own finding holds review, and the takes already bought are kept.
   Every other scene whose current take is already placed keeps it, as with an editorial finding, so no scene is laid out silent and narrated again while the text waits, and fixing it lays out only that scene (#366); with no take placed yet, the video is silent until then.
 - **Never longer than the format.**
   A narrated scene runs as long as its take and 400 ms, so after the takes are made and before any is placed the narrated length (narrated scenes as their takes, every other scene as laid out) is checked against `format.maxDurationMs`.
