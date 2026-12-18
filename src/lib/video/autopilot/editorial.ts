@@ -211,6 +211,36 @@ function isOpenSection(doc: Production, lines: readonly ScriptLine[], shown: num
 }
 
 /**
+ * The chapter of each beat scene, a scene with no script lines (#460): the chapter of the scene before it in the
+ * storyboard, or of the scene after it when no scene with lines comes before. A beat is heard where it sits, so it is
+ * reviewed with the chapter around it. A storyboard with no scene that has lines gives its beats no chapter.
+ */
+export function beatChapters(doc: Production): Map<string, string> {
+  const chapterOfSection = new Map((doc.script?.chapters ?? []).flatMap((c) => c.sectionIds.map((id) => [id, c.id] as const)));
+  const sectionOfLine = new Map((doc.script?.sections ?? []).flatMap((s) => s.lines.map((l) => [l.id, s.id] as const)));
+  const chapterOf = (lineIds: readonly string[]) => {
+    for (const id of lineIds) {
+      const chapter = chapterOfSection.get(sectionOfLine.get(id) ?? "");
+      if (chapter) return chapter;
+    }
+    return null;
+  };
+  const out = new Map<string, string>();
+  const waiting: string[] = [];
+  let current: string | null = null;
+  for (const scene of doc.storyboard?.scenes ?? []) {
+    if (scene.scriptLineIds.length > 0) {
+      current = chapterOf(scene.scriptLineIds) ?? current;
+      if (current !== null) for (const id of waiting.splice(0)) out.set(id, current);
+      continue;
+    }
+    if (current !== null) out.set(scene.id, current);
+    else waiting.push(scene.id);
+  }
+  return out;
+}
+
+/**
  * The chapters as the review sees them. `written` is the ids of the lines whose text is one automatic production wrote
  * (the line memory holds it); a scene's title is automatic production's while the last change to the scene's plan was
  * its own, as its provenance says.
@@ -218,6 +248,7 @@ function isOpenSection(doc: Production, lines: readonly ScriptLine[], shown: num
 export function chapterViews(doc: Production, written: ReadonlySet<string>): ChapterView[] {
   const script = doc.script;
   if (!script?.chapters) return [];
+  const beats = beatChapters(doc);
   const narratable = new Set(narratableClaims(doc).map((c) => c.id));
   const narrated = (l: ScriptLine) => l.claimIds.every((id) => narratable.has(id));
   const reviewed = (l: ScriptLine) => narrated(l) && written.has(l.id);
@@ -234,7 +265,7 @@ export function chapterViews(doc: Production, written: ReadonlySet<string>): Cha
     const titles: ShownTitle[] = [];
     let ownTitles = 0;
     for (const scene of doc.storyboard?.scenes ?? []) {
-      if (!scene.scriptLineIds.some((id) => ids.has(id))) continue;
+      if (!scene.scriptLineIds.some((id) => ids.has(id)) && beats.get(scene.id) !== chapter.id) continue;
       if (scene.provenance?.by !== "system") {
         ownTitles += 1;
         continue;
