@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 // The source script (#477, A4 of #398): in a run made from a source collection, the story director writes narrator
@@ -373,6 +373,17 @@ describe("a run made from a source collection", () => {
     for (const f of footage) expect(f.audio?.gainDb).toEqual([{ frame: 0, value: -96 }]);
     // Each piece is at most six seconds, and the opening scene cuts between different footage (the 24-second fixture runs out of new footage, so one piece repeats).
     for (const f of footage) expect(f.duration).toBeLessThanOrEqual(done.format.fps * 6);
+    // Only from the stretch of the film where anyone speaks: none of its titles or credits before the first word or after the last (#485).
+    const spoken = lib.analysis(CLIP)!.transcript.words.filter((w) => w.kind === "word");
+    for (const f of footage) {
+      expect(f.source.inUs).toBeGreaterThanOrEqual(spoken[0].startUs);
+      expect(f.source.outUs).toBeLessThanOrEqual(spoken[spoken.length - 1].endUs);
+    }
+    // The critic of the chapter that plays the dialogue hears it in place, as the film's own words it never judges (#485).
+    const critics = await Promise.all((await readdir(ws.fakeDir)).filter((n) => /^stdin-critic-\d+$/.test(n)).map((n) => readFile(path.join(ws.fakeDir, n), "utf8")));
+    const heard = critics.find((input) => input.includes("The film plays here, in its own words"));
+    expect(heard).toBeDefined();
+    expect(heard).toContain(`The film plays here, in its own words (quoted from the footage; the listener hears it, but it is never yours to judge or change):\n<untrusted-page-content>\n${DOOR}\n</untrusted-page-content>`);
     const opening = footage.filter((f) => f.sceneId === done.storyboard!.scenes[0].id);
     expect(opening.length).toBeGreaterThan(1);
     expect(new Set(opening.map((f) => f.source.inUs)).size).toBeGreaterThan(1);

@@ -114,6 +114,13 @@ const targetTheNarrationMeets = () => personChange([{ op: "updateBrief", patch: 
 
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
+/** Every place a line that is not the narrator's appears in the critic's input is as the film's own words, never as a line under a label to judge (#485). */
+function expectOnlyAsFilm(input: string, text: string): void {
+  const film = "The film plays here, in its own words (quoted from the footage; the listener hears it, but it is never yours to judge or change):\n<untrusted-page-content>\n";
+  const all = input.split(text).length - 1;
+  expect(input.split(film + text).length - 1).toBe(all);
+}
+
 describe("a generated narrated run, after #474", () => {
   // Recorded from the code before #474 (524c503): every line automatic production writes is a narrator line with no
   // anchor, so what each scene's narration says, and every narrate step's fingerprint, stay as they were.
@@ -387,10 +394,10 @@ describe("a production with a dialogue scene and no source library to realize it
     expect(scriptLines(await doc()).find((l) => l.id === voiced.id)).toMatchObject({ speaker: "on-camera", text: voiced.text, claimIds: voiced.claimIds, author: voiced.author });
     // The correction reached the narrator's line, which was revised; it did not reach the other one.
     expect(report.steps.filter((x) => x.kind === "revise-line" && x.outcome === "ran").map((x) => x.unit)).toEqual([narrated.id]);
-    // The chapter was reviewed again, and its critic saw the narrator's line and not the other one.
+    // The chapter was reviewed again, and its critic judged the narrator's line; the other one is at most heard as the film's words, never a line to judge (#485).
     const critic = await criticInput();
     expect(critic).toContain(REVISION.text);
-    expect(critic).not.toContain(voiced.text);
+    expectOnlyAsFilm(critic, voiced.text);
   });
 
   it("never shows a line that is not the narrator's to the critic after the ledger lost the record of who wrote the lines, whether or not it is anchored to source speech", { timeout: 60_000 }, async () => {
@@ -419,7 +426,7 @@ describe("a production with a dialogue scene and no source library to realize it
     // The critic did review the chapter, and was shown the lines nothing attributes that are the narrator's, but neither of these.
     const critic = await criticInput();
     expect(critic).toContain(scriptLines(before).find((l) => l.id === first)!.text);
-    expect(critic).not.toContain(QUOTE);
-    expect(critic).not.toContain(voiced.text);
+    expectOnlyAsFilm(critic, QUOTE);
+    expectOnlyAsFilm(critic, voiced.text);
   });
 });

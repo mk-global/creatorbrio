@@ -2501,6 +2501,16 @@ export class Pass {
     });
     const filled = evidence.map((e, i) => e ?? [...evidence.slice(0, i)].reverse().find((x) => x !== null) ?? evidence.slice(i + 1).find((x) => x !== null) ?? null);
     const placed: SourceRange[] = [];
+    // Footage only from the stretch of each film where anyone speaks (#485): its opening titles and end credits are outside it.
+    const silentEnds = new Map<string, SourceRange[]>();
+    const outsideSpeech = (mediaId: string): SourceRange[] => {
+      if (!silentEnds.has(mediaId)) {
+        const analysis = library.analysis(mediaId);
+        const words = analysis?.transcript.words.filter((w) => w.kind === "word") ?? [];
+        silentEnds.set(mediaId, analysis && words.length > 0 ? [{ mediaId, inUs: 0, outUs: words[0].startUs }, { mediaId, inUs: words[words.length - 1].endUs, outUs: analysis.durationUs }].filter((r) => r.outUs > r.inUs) : []);
+      }
+      return silentEnds.get(mediaId)!;
+    };
     scenes.forEach((scene, i) => {
       try {
         if (hasQuotedLine(this.doc, scene)) {
@@ -2522,7 +2532,7 @@ export class Pass {
         const pieces: SourceRange[] = [];
         for (const frames of footagePieces(this.doc, framesFor(this.doc, sceneMs(scene, this.narration.get(scene.id) ?? null)))) {
           const durationUs = framesToSourceSpanUs(frames, this.doc.format.fps);
-          const [best] = [placed, pieces, []].flatMap((exclude) => footageCandidates(library, near, { durationUs, exclude, limit: 1 }));
+          const [best] = [placed, pieces, []].flatMap((exclude) => footageCandidates(library, near, { durationUs, exclude: [...exclude, ...outsideSpeech(near.mediaId)], limit: 1 }));
           if (!best) return;
           pieces.push(best.range);
           placed.push(best.range);
