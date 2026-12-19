@@ -18,6 +18,9 @@ vi.mock("@/lib/video/media/facts", async (importOriginal) => {
 });
 
 import { Pass, type PassDeps } from "@/lib/video/autopilot/pass";
+import { desiredClips } from "@/lib/video/autopilot/materialize";
+import { DIALOGUE_MIXED } from "@/lib/video/autopilot/narration";
+import { durationMatchesSourceSpan } from "@/lib/video/production/time";
 import { ProductionService } from "@/lib/video/autopilot/service";
 import { DEFAULT_ROUTES, ModelRuntime, type ModelCall } from "@/lib/video/autopilot/runtime";
 import { Ledger } from "@/lib/video/autopilot/ledger";
@@ -33,7 +36,7 @@ import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
 import { textHash } from "@/lib/research/synthesis";
 import type { RunRecord } from "@/lib/video/autopilot/types";
 import type { BrandNarration } from "@/types/brand";
-import type { Production, ScriptLine } from "@/types/production";
+import type { Production, ScriptLine, VideoClip } from "@/types/production";
 import type { LibrarySnapshot, SourceLibrary, WordSpan } from "@/types/source-library";
 import { registerMedia } from "./helpers/media-fixtures";
 import { AT, BRAND, PRODUCTION_ID as ID, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
@@ -321,6 +324,13 @@ const lines = (d: Production): ScriptLine[] => d.script!.sections.flatMap((s) =>
 const roles = async () => (await readFile(path.join(ws.fakeDir, "roles"), "utf8").catch(() => "")).split("\n").filter(Boolean);
 const directorCalls = async () => (await roles()).filter((r) => r === "director").length;
 const scriptRecord = async () => (await ledger().listSteps()).find((r) => r.kind === "script");
+const clipsOf = (d: Production, sceneId: string) => d.timeline.tracks.flatMap((t) => t.clips.filter((c) => c.sceneId === sceneId));
+const renders = (report: { steps: Array<{ kind: string; outcome: string; why: string }> }) => report.steps.filter((x) => x.kind === "render").map((x) => [x.outcome, x.why]);
+async function personChange(ops: unknown[]) {
+  const d = await doc();
+  const result = await ws.store.apply(ID, { id: `cs-${Math.random().toString(36).slice(2)}`, baseRevision: d.revision, at: AT, by: "user", summary: "Edit", ops } as never);
+  expect(result.status, JSON.stringify(result)).toBe("applied");
+}
 /** The script's own commit fails once, as a crash would: its record is left committing with its proposal. */
 function failScriptCommitOnce(): void {
   const apply = service.apply.bind(service);
@@ -331,7 +341,7 @@ function failScriptCommitOnce(): void {
 }
 
 describe("a run made from a source collection", () => {
-  it("commits a script whose quoted lines are the transcript's words, anchored, on camera, citing their claim, with the footage as a-roll, then holds before narration", { timeout: 120_000 }, async () => {
+  it("commits a script whose quoted lines are the transcript's words, anchored, on camera, citing their claim, with the footage as a-roll, then realizes the dialogue as the film (#483)", { timeout: 120_000 }, async () => {
     const { report } = await pass();
     const d = await doc();
     const lib = library();
@@ -354,9 +364,93 @@ describe("a run made from a source collection", () => {
     expect(directed).toHaveLength(1);
     expect(directed[0].systemPrompt).toBe(SOURCE_SCRIPT_SYSTEM_PROMPT);
     expect(directed[0].schema).toBe(SOURCE_SCRIPT_SCHEMA);
-    // Then #476's hold: nothing is narrated while a scene quotes the footage.
-    expect(engine.requests).toHaveLength(0);
-    expect(report.findings).toContainEqual(expect.objectContaining({ code: "dialogue_not_realized", severity: "material" }));
+    // No hold (#483): the narrator's lines are narrated, never the quoted ones (#474).
+    expect(engine.requests.length).toBeGreaterThan(0);
+    for (const request of engine.requests) expect(request.text).not.toMatch(/Theo|close it again/);
+    expect(report.findings.filter((f) => f.code === "dialogue_not_realized")).toEqual([]);
+    // The dialogue scene is the film saying its words: one a-roll clip covering both quoted lines, with its own sound and nothing over it.
+    const done = await doc();
+    const own = done.timeline.tracks.flatMap((t) => t.clips.filter((c) => c.sceneId === scene.id).map((c) => ({ track: t.id, clip: c })));
+    expect(own.map((o) => [o.track, o.clip.kind])).toEqual([["t-footage", "video"]]);
+    const film = own[0].clip as VideoClip;
+    expect(film.source.mediaId).toBe(CLIP);
+    expect(film.source.inUs).toBeLessThanOrEqual(door.range.inUs);
+    expect(film.source.outUs).toBeGreaterThanOrEqual(again.range.outUs);
+    expect(film.audio).toBeUndefined();
+    // A narrator scene shows the film near its evidence on the b-roll track, muted under the narration, and no footage is shown twice.
+    const footage = done.timeline.tracks.find((t) => t.id === "t-images")!.clips.filter((c): c is VideoClip => c.kind === "video");
+    expect(footage.length).toBeGreaterThan(0);
+    for (const f of footage) expect(f.audio?.gainDb).toEqual([{ frame: 0, value: -96 }]);
+    // Each piece is at most six seconds, and the opening scene cuts between different footage (the 24-second fixture runs out of new footage, so one piece repeats).
+    for (const f of footage) expect(f.duration).toBeLessThanOrEqual(done.format.fps * 6);
+    const opening = footage.filter((f) => f.sceneId === done.storyboard!.scenes[0].id);
+    expect(opening.length).toBeGreaterThan(1);
+    expect(new Set(opening.map((f) => f.source.inUs)).size).toBeGreaterThan(1);
+  });
+
+  it("registers the film as b-roll when no quoted line anchors to it, and shows it under the narrator scenes (#483)", { timeout: 120_000 }, async () => {
+    // A script with narrator sections only: no dialogue, so the script step registered no footage.
+    const narratorOnly = { hooks: [HOOK], chapters: [{ title: "A door left closed", sections: [narrator("hook", NARRATOR_LINES, { 1: ["C4"] })] }, { title: "What they choose", sections: [narrator("point", CLOSING_LINES, { 0: ["C2"], 1: ["C3"] })] }] };
+    await writeFile(path.join(ws.fakeDir, "output-director.json"), JSON.stringify(narratorOnly));
+    const { run } = await pass();
+    expect([run.state, run.reason]).toEqual(["idle", null]);
+    const done = await doc();
+    expect(lines(done).filter((l) => l.speaker !== "narrator")).toEqual([]);
+    expect(done.media).toContainEqual({ mediaId: CLIP, role: "b-roll", label: "Source footage 1" });
+    expect(done.media.filter((m) => m.mediaId === CLIP)).toHaveLength(1);
+    expect(done.storyboard!.scenes.every((s) => s.realization)).toBe(true);
+    const footage = done.timeline.tracks.find((t) => t.id === "t-images")!.clips.filter((c): c is VideoClip => c.kind === "video");
+    expect(footage.length).toBeGreaterThan(0);
+    for (const f of footage) {
+      expect(f.source.mediaId).toBe(CLIP);
+      expect(f.audio?.gainDb).toEqual([{ frame: 0, value: -96 }]);
+    }
+    for (const scene of done.storyboard!.scenes) expect(footage.some((f) => f.sceneId === scene.id)).toBe(true);
+  });
+
+  it("holds a scene a person gave both a quoted line and narrator lines, keeping its take and captions, and does not render (#489)", { timeout: 120_000 }, async () => {
+    await pass();
+    const before = await doc();
+    const opening = before.storyboard!.scenes[0];
+    const kept = clipsOf(before, opening.id);
+    expect(kept.map((c) => c.id)).toEqual(expect.arrayContaining([`${opening.id}-voice`, `${opening.id}-cap`]));
+    const quote = lines(before).find((l) => l.speaker !== "narrator")!;
+    const [first, ...rest] = opening.scriptLineIds;
+    const section = before.script!.sections.find((s) => s.lines.some((l) => l.id === first))!;
+    await personChange([
+      { op: "insertScriptLine", sectionId: section.id, afterLineId: first, line: { id: "line-q9", speaker: quote.speaker, text: quote.text, claimIds: quote.claimIds, spoken: quote.spoken } },
+      { op: "editScene", sceneId: opening.id, patch: { scriptLineIds: [first, "line-q9", ...rest] } },
+    ]);
+    const { report } = await pass();
+    expect(report.findings).toContainEqual(expect.objectContaining({ code: "dialogue_not_realized", sceneId: opening.id, message: DIALOGUE_MIXED }));
+    // Not realized as the film: the scene keeps the take it paid for and its captions.
+    expect(clipsOf(await doc(), opening.id)).toEqual(kept);
+    expect(renders(report)).toEqual([["skipped", "dialogue_not_realized"]]);
+  });
+
+  it("does not render from a dialogue clip an earlier pass left when this pass cannot realize the scene (#489)", { timeout: 120_000 }, async () => {
+    await pass();
+    const d0 = await doc();
+    const quoted = new Set(lines(d0).filter((l) => l.speaker !== "narrator").map((l) => l.id));
+    const scene = d0.storyboard!.scenes.find((s) => s.scriptLineIds.some((id) => quoted.has(id)))!;
+    expect(clipsOf(await doc(), scene.id).map((c) => c.id)).toEqual([`${scene.id}-dialogue`]);
+    // Without the library the dialogue cannot be realized now, though its clip from the first pass is still there.
+    const { report } = await pass(null);
+    expect(report.findings).toContainEqual(expect.objectContaining({ code: "dialogue_not_realized", sceneId: scene.id }));
+    expect(clipsOf(await doc(), scene.id).map((c) => c.id)).toEqual([`${scene.id}-dialogue`]);
+    expect(renders(report)).toEqual([["skipped", "dialogue_not_realized"]]);
+  });
+
+  it("cuts a dialogue clip to the snapped span's whole frames, so its source never ends after the range (#489)", { timeout: 120_000 }, async () => {
+    await pass();
+    const d = await doc();
+    const scene = d.storyboard!.scenes[0];
+    // 1_983_500 µs is 59.505 frames at 30 fps: rounded up, the clip would claim 16.5 ms past the range's end.
+    const source = { mediaId: CLIP, inUs: 8_016_500, outUs: 10_000_000 };
+    const [{ clip }] = desiredClips({ ...d, format: { ...d.format, fps: 30 } }, scene, "bg", 0, null, { kind: "dialogue", source });
+    const film = clip as VideoClip;
+    expect(film.source.outUs).toBeLessThanOrEqual(source.outUs);
+    expect(durationMatchesSourceSpan(film.duration, film.source.inUs, film.source.outUs, 30)).toBe(true);
   });
 
   it("makes no model call on a second pass, and its line memory holds each quoted line's words, also when rebuilt from the proposal", { timeout: 120_000 }, async () => {
