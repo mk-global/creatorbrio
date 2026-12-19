@@ -596,14 +596,15 @@ A scene is a script section, so its take is its section's narration; the engines
 
 - **What a scene says.**
   Its script lines that may be narrated now (`lineNarratable`), joined by single spaces in Unicode NFC (`narrationText`), never the hooks; a held line is never sent or spoken, and a scene whose every line is held stays silent.
-  Only the narrator's own lines are narrated (`spokenLines`, #474): a quoted line, one anchored to words someone says in source footage (`spoken`) or spoken by anyone but the narrator, is never sent to the engine, placed as a take, charged or counted in the length estimate (`expectedSceneMs`), because the source's own sound says it; a scene that says nothing else stays silent, and a scene mixing both narrates the narrator's lines alone.
+  Only the narrator's own lines are narrated (`spokenLines`, #474): a quoted line, one anchored to words someone says in source footage (`spoken`) or spoken by anyone but the narrator, is never sent to the engine, placed as a take, charged or counted in the length estimate (`expectedSceneMs`), because the source's own sound says it; a scene that says nothing else stays silent, and a scene mixing both is held (below).
   This is automatic production's choice of what to narrate only: the shared caption and take rules (`captionShown`, `takeSaysOnly`) are unchanged, and a dialogue scene is the film with nothing over it, so its quoted lines have no captions (#483).
 - **A dialogue scene is the film (#483).**
   A scene with any line that is not a narrator line (`hasQuotedLine`) is a dialogue scene, and it is never narrated.
-  In a run made from a source collection it is realized as one a-roll clip of the film at its quoted lines' anchored words, snapped with `snapRange`, with its own sound and nothing over it.
+  In a run made from a source collection it is realized as one a-roll clip of the film at its quoted lines' anchored words, snapped with `snapRange`, with its own sound and nothing over it; the clip is the snapped span's whole frames, rounded down, so it never runs past the media.
+  A scene that also holds narrator lines is not realized: it is held with the material finding `dialogue_not_realized` naming the reason, so its take and captions stay as they are, and narration waits for it (#489).
   A narrator scene shows the film's footage near the evidence of the first observation it cites (`footageCandidates`) on the b-roll track, in pieces of at most 6 s, muted at -96 dB, under its narration and captions, and keeps the brand background and title card when no footage is found.
   Footage media the production does not use yet are registered as b-roll first.
-  The render waits only while a dialogue scene lacks its film clip (the material finding `dialogue_not_realized`, for example without the source library), and the narrator's scenes are still narrated.
+  The render waits while a dialogue scene lacks its film clip, or while the pass reports one it cannot realize (the material finding `dialogue_not_realized`, for example without the source library), even when an earlier pass left its clip; the narrator's scenes are still narrated unless a mixed scene holds narration.
   A quoted line is never in an editorial review's view and its section stays fixed for chapter repair, because automatic production may never revise it (`automaticMayRevise`); the critic is not shown it, and claim-driven revision leaves it as it is.
 - **No budget, no narration.**
   A run without a narration cap makes the silent version with an information finding (`narration_budget_not_set`), since narration spends the person's provider credits, and reaches `review` with estimated timings.

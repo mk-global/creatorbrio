@@ -2694,8 +2694,10 @@ export class Pass {
     const scenes = this.doc.storyboard?.scenes ?? [];
     if (scenes.length === 0 || !scenes.every((s) => s.realization)) return;
     // A dialogue scene is rendered only as the film saying its words (#483): one realized before it quoted the source, or
-    // left as it was because the library could not be read, is not what the scene says now (#476).
-    if (scenes.some((s) => hasQuotedLine(this.doc, s) && !ownedClips(this.doc, s.id).some((o) => o.clip.id === `${s.id}-dialogue`))) {
+    // left as it was because the library could not be read, is not what the scene says now (#476). A dialogue clip an
+    // earlier pass left is not enough when this pass found the scene cannot be realized (#489).
+    const unrealized = this.findings.some((f) => f.code === "dialogue_not_realized");
+    if (unrealized || scenes.some((s) => hasQuotedLine(this.doc, s) && !ownedClips(this.doc, s.id).some((o) => o.clip.id === `${s.id}-dialogue`))) {
       this.report("render", this.productionId, "skipped", "dialogue_not_realized", Date.now());
       return;
     }
