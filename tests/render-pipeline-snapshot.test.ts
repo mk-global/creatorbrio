@@ -218,7 +218,7 @@ describe("the render pipeline's snapshot (#374)", () => {
 
     expect(seen.plans).toEqual([planOf(renderable(-16))]);
     expect(await runner.read(tooNew.productionId, tooNew.renderId)).toMatchObject({ state: "failed", attempts: 1, failure: { failureClass: "permanent", code: "snapshot_invalid" } });
-    expect(events).toContainEqual({ event: "render_failed", fields: { productionId: tooNew.productionId, renderId: tooNew.renderId, attempt: 1, failureClass: "permanent", code: "snapshot_invalid" } });
+    expect(events).toContainEqual({ event: "render_failed", fields: { productionId: tooNew.productionId, renderId: tooNew.renderId, attempt: 1, failureClass: "permanent", code: "snapshot_invalid", message: "the production snapshot was written by a newer CreatorBrio" } });
     // The snapshot itself is kept as it was requested.
     expect(JSON.parse(await readFile(path.join(dir, "request.json"), "utf-8")).production).toEqual(JSON.parse(JSON.stringify(older(-16))));
   });

@@ -332,7 +332,7 @@ export class RenderJobs {
           if (!next) continue;
           const ids = { productionId: job.productionId, renderId: job.renderId, attempt: job.attempts };
           this.log("render_interrupted", ids);
-          if (next === "failed") this.log("render_failed", { ...ids, failureClass: "transient", code: "interrupted" });
+          if (next === "failed") this.log("render_failed", { ...ids, failureClass: "transient", code: "interrupted", message: "the server stopped during the render's last attempt" });
           else this.push(job.productionId, job.renderId);
         }
       }
@@ -629,7 +629,7 @@ export class RenderJobs {
     delete disk.owner;
     await this.write(this.event(disk, "failed", { attempt: disk.attempts, code: failure.code }));
     this.active.delete(job.renderId);
-    this.log("render_failed", { productionId: job.productionId, renderId: job.renderId, attempt: disk.attempts, failureClass: failure.failureClass, code: failure.code });
+    this.log("render_failed", { productionId: job.productionId, renderId: job.renderId, attempt: disk.attempts, failureClass: failure.failureClass, code: failure.code, message: failure.message });
   }
 
   /**
@@ -676,14 +676,14 @@ export class RenderJobs {
       // Waiting for the next attempt: the owner stays, so other processes see the render as taken.
       job.state = "queued";
       await this.write(this.event(job, "failed", { attempt: job.attempts, code: failure.code }));
-      this.log("render_retrying", { ...ids, code: failure.code });
+      this.log("render_retrying", { ...ids, code: failure.code, message: failure.message });
       return "retry";
     }
     job.state = "failed";
     delete job.owner;
     await this.write(this.event(job, "failed", { attempt: job.attempts, code: failure.code }));
     this.active.delete(job.renderId);
-    this.log("render_failed", { ...ids, failureClass: failure.failureClass, code: failure.code });
+    this.log("render_failed", { ...ids, failureClass: failure.failureClass, code: failure.code, message: failure.message });
     return "done";
   }
 

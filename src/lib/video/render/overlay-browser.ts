@@ -49,8 +49,18 @@ import { PngShapeError } from "./overlay-png";
 export const DEFAULT_FRAME_DEADLINE_MS = 10_000;
 /** How long launching a browser, loading the document and its fonts may take. */
 export const DEFAULT_LOAD_DEADLINE_MS = 30_000;
-/** DevTools calls time out this long after the frame deadline, so the renderer's own deadline normally fires first. */
+/**
+ * DevTools calls time out this long after the longer of the load and frame
+ * deadlines, so the renderer's own deadline fires first wherever one governs
+ * (#472: derived from the frame deadline alone, it cut a slow start off at
+ * 15 s, before its 30 s load deadline, and as a permanent failure).
+ */
 const PROTOCOL_GRACE_MS = 5_000;
+
+/** The DevTools protocol timeout for a browser with these deadlines: a backstop behind both. */
+export function protocolTimeoutMs(settings: Pick<BrowserSettings, "frameDeadlineMs" | "loadDeadlineMs">): number {
+  return Math.max(settings.frameDeadlineMs, settings.loadDeadlineMs) + PROTOCOL_GRACE_MS;
+}
 /** A clean close gets this long before the browser is killed. */
 const CLOSE_GRACE_MS = 2_000;
 /** How long to wait for a killed browser to exit. */
@@ -95,6 +105,12 @@ async function within<T>(work: Promise<T>, ms: number): Promise<Outcome<T>> {
 
 export const interrupted = () => new RenderFailure("transient", "interrupted", "the render was cancelled");
 
+/** The error's class name (such as ProtocolError or TargetCloseError), which tells causes apart in a failure message and holds no path or payload. */
+function errorKind(error: unknown): string {
+  const name = (error as Error | null)?.name;
+  return typeof name === "string" && /^[A-Za-z]{1,40}$/.test(name) ? ` (${name})` : "";
+}
+
 /** Maps an error from the browser side to a typed failure; messages never carry paths or URLs. */
 export function browserFailure(error: unknown): RenderFailure {
   if (error instanceof RenderFailure) return error;
@@ -104,7 +120,11 @@ export function browserFailure(error: unknown): RenderFailure {
     return new RenderFailure("transient", "io_error", `the overlay browser could not use the disk (${code})`);
   }
   if ((error as Error | null)?.name === "TimeoutError") return new RenderFailure("transient", "timeout", "the overlay browser did not respond in time");
-  return new RenderFailure("permanent", "tool_failed", "the overlay browser failed");
+  // Puppeteer rejects a DevTools call that outlived its protocol timeout as a ProtocolError, not a TimeoutError (#472).
+  if ((error as Error | null)?.name === "ProtocolError" && /\btimed out\b/.test((error as Error).message)) {
+    return new RenderFailure("transient", "timeout", "the overlay browser did not answer in time");
+  }
+  return new RenderFailure("permanent", "tool_failed", `the overlay browser failed${errorKind(error)}`);
 }
 
 export function servedFiles(overlay: OverlayDocument, fonts: readonly FontAsset[]): Map<string, Served> {
@@ -183,7 +203,7 @@ export class OverlayBrowser {
         pipe: true,
         args: [...OVERLAY_CHROME_ARGS],
         userDataDir: path.join(/*turbopackIgnore: true*/ settings.profileDir, `browser-${index}`),
-        protocolTimeout: settings.frameDeadlineMs + PROTOCOL_GRACE_MS,
+        protocolTimeout: protocolTimeoutMs(settings),
         timeout: settings.loadDeadlineMs,
         handleSIGINT: false,
         handleSIGTERM: false,
@@ -192,7 +212,7 @@ export class OverlayBrowser {
     } catch (error) {
       if ((error as Error | null)?.name === "TimeoutError") throw new RenderFailure("transient", "timeout", "the overlay browser did not start in time");
       const mapped = browserFailure(error);
-      throw mapped.code === "tool_failed" ? new RenderFailure("permanent", "tool_failed", "the overlay browser could not be started") : mapped;
+      throw mapped.code === "tool_failed" ? new RenderFailure("permanent", "tool_failed", `the overlay browser could not be started${errorKind(error)}`) : mapped;
     }
     instance.browser = browser;
     const child = browser.process();
