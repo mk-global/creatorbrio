@@ -55,6 +55,13 @@ export const SCRIPT = {
   ],
 };
 
+/**
+ * A narrator-only script as the story director answers it for a run made from a source collection (#477): the same
+ * chapters, each section declared a narrator section, as the source script's schema requires.
+ */
+export function asSourceScript<T extends { chapters: ReadonlyArray<{ sections: ReadonlyArray<object> }> }>(script: T): T {
+  return { ...script, chapters: script.chapters.map((c) => ({ ...c, sections: c.sections.map((s) => ({ kind: "narrator", ...s })) })) };
+}
 /** The stand-in critic's answer when a chapter has nothing to report (#346). */
 export const NO_FINDINGS = { findings: [] };
 

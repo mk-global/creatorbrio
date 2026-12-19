@@ -36,7 +36,7 @@ import type { SourceOutcome } from "@/lib/source-retrieval";
 import type { ReconcileReport, RunRecord } from "@/lib/video/autopilot/types";
 import type { Production } from "@/types/production";
 import type { LibrarySnapshot, SourceLibrary, TranscriptChunk } from "@/types/source-library";
-import { AT, BRAND, PRODUCTION_ID as ID, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
+import { AT, BRAND, PRODUCTION_ID as ID, SCRIPT, asSourceScript, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
 import { FIXTURE_COLLECTIONS, FIXTURE_MEDIA, fixtureSnapshot } from "./helpers/source-library-fixture";
 
 const COLLECTION = FIXTURE_COLLECTIONS.shorts;
@@ -68,6 +68,8 @@ beforeEach(async () => {
   searches = [];
   reads = [];
   await researcherSays(RESEARCH);
+  // A run made from a collection writes a source script (#477): the stand-in director answers in its shape.
+  await writeFile(path.join(ws.fakeDir, "output-director.json"), JSON.stringify(asSourceScript(SCRIPT)));
 });
 
 afterEach(async () => {
