@@ -52,10 +52,10 @@ import { parseSourceScript, resolveEvidence, sourceOffer, sourceScriptInput, sou
 import { expectedSceneMs, speechMs } from "./scene-length";
 import { DEFAULT_RATE, measuredRate, type VoiceRate } from "./voice-rate";
 import { automaticMayRevise, citesOf, isWrittenLine, judgeLine, LINE_WRITERS, lineMemories, linksDigest, memoryOutputs, type ClaimBases, type LineMemory } from "./line-memory";
-import { parseRevision, REVISE_PROMPT_VERSION, REVISE_SCHEMA, REVISE_SYSTEM_PROMPT, reviseInput } from "./revise";
-import { chapterViews, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORIAL_PROMPT_VERSION, EDITORIAL_RUBRIC_VERSION, editorialRubricVersion, INTERPRETATION_RUBRIC_VERSION, failsClosed, isStoredFindings, keepsOrder, MAX_REPAIR_ROUNDS, parseFindings, RUBRIC_ITEMS, SOURCE_CRITIC_SCHEMA, SOURCE_CRITIC_SYSTEM_PROMPT, SOURCE_RUBRIC_ITEMS, takenOn, type ChapterRepair, type ChapterView, type EditorialFinding } from "./editorial";
-import { canCommit, isChapterRepair, linesWritten, parseRepair, REPAIR_SCHEMA, REPAIR_SYSTEM_PROMPT, repairInput, repairOps, roomMs, sectionsOf, tooLong } from "./editorial-repair";
-import { chunksByBlob, citesTranscript, contextAround, isStoredVerification, isTranscriptSource, locateQuote, parseVerdict, sameVerification, TRANSCRIPT_LAYOUT_VERSION, TRANSCRIPT_VERIFIER_SYSTEM_PROMPT, transcriptWindow, unsupportedWithoutPassages, verificationOf, VERIFIER_SYSTEM_PROMPT, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, VERIFY_SCHEMA, verifyInput, type LocatedPassage, type TranscriptWindow } from "./verification";
+import { parseRevision, REVISE_PROMPT_VERSION, REVISE_SCHEMA, REVISE_SYSTEM_PROMPT, reviseInput, SOURCE_REVISE_PROMPT_VERSION, SOURCE_REVISE_SYSTEM_PROMPT } from "./revise";
+import { chapterViews, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORIAL_PROMPT_VERSION, EDITORIAL_RUBRIC_VERSION, editorialPromptVersion, editorialRubricVersion, previousEditorialPromptVersions, SOURCE_EDITORIAL_PROMPT_VERSION, INTERPRETATION_RUBRIC_VERSION, failsClosed, isStoredFindings, keepsOrder, MAX_REPAIR_ROUNDS, parseFindings, RUBRIC_ITEMS, SOURCE_CRITIC_SCHEMA, SOURCE_CRITIC_SYSTEM_PROMPT, SOURCE_RUBRIC_ITEMS, takenOn, type ChapterRepair, type ChapterView, type EditorialFinding } from "./editorial";
+import { canCommit, isChapterRepair, linesWritten, parseRepair, REPAIR_SCHEMA, REPAIR_SYSTEM_PROMPT, repairInput, repairOps, roomMs, sectionsOf, SOURCE_REPAIR_SYSTEM_PROMPT, tooLong } from "./editorial-repair";
+import { chunksByBlob, citesTranscript, contextAround, isStoredVerification, isTranscriptSource, locateQuote, parseVerdict, sameVerification, TRANSCRIPT_LAYOUT_VERSION, TRANSCRIPT_VERIFIER_SYSTEM_PROMPT, transcriptWindow, unsupportedWithoutPassages, verificationOf, VERIFIER_SYSTEM_PROMPT, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, VERIFY_SCHEMA, verifyInput, type LocatedPassage, type TranscriptWindows } from "./verification";
 import { fit, hasResearch, isResearchProposal, parseResearch, RESEARCH_PROMPT_VERSION, RESEARCH_SCHEMA, RESEARCHER_SYSTEM_PROMPT, researchInput, researchOps, SEARCH_CAP_USD, storableUrl, type ResearchProposal } from "./research";
 import { parseSourceResearch, readCollection, SOURCE_RESEARCH_SCHEMA, SOURCE_RESEARCHER_SYSTEM_PROMPT, sourceResearchInputs, type SourceReading } from "./source-research";
 import type { SourceLibrary, TranscriptChunk } from "@/types/source-library";
@@ -97,6 +97,8 @@ const STORED_SCRIPT_INVALID = `the stored script is not valid, so Resume would s
 const NO_SOURCE_LIBRARY = "this run researches a source collection, but no source library is available to read it from; Resume once the library is set up";
 const NO_SOURCE_LIBRARY_SCRIPT = "this run writes its script from a source collection, but no source library is available to read it from; Resume once the library is set up";
 const NO_SOURCE_COLLECTION_SCRIPT = "this run writes its script from a source collection that is no longer in the source library; Resume once the collection is back";
+/** A run made from a source collection reviews, repairs and revises its lines with the transcript around each observation's quotes (#482). */
+const NO_SOURCE_LIBRARY_EDITORIAL = "this run reviews and revises its script against its source collection's transcript, but no source library is available to read it from; Resume once the library is set up";
 const STORED_RESEARCH_INVALID = "the stored research proposal is not valid, so Resume would stop here again; start a new production to research again, or change the instruction through the Production API and then press Resume";
 /**
  * What the person can do about a claim that could not be verified. The Studio does not edit claims; the Production API does, and a claim
@@ -142,6 +144,17 @@ class Retry extends Error {}
 /** A call that was not started because a sibling's failure had already stopped the work it belonged to. */
 class Skipped extends Error {}
 
+/** The windows a review recorded, by observation (#482), or null when the record does not hold them in that shape. */
+function storedWindows(value: string): Map<string, string> | null {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (!Array.isArray(parsed) || !parsed.every((e) => Array.isArray(e) && e.length === 2 && typeof e[0] === "string" && typeof e[1] === "string")) return null;
+    return new Map(parsed as Array<[string, string]>);
+  } catch {
+    return null;
+  }
+}
+
 /** A claim whose verdict this pass settles, with the step records the ledger holds for it. */
 interface VerifyWork {
   claim: Claim;
@@ -155,8 +168,6 @@ interface VerifyWork {
    */
   windows: TranscriptWindows | null;
 }
-
-type TranscriptWindows = Array<TranscriptWindow | "missing" | null>;
 
 /**
  * Why a claim whose content is unchanged is verified again: what changed among
@@ -219,6 +230,8 @@ export class Pass {
   private readonly spentRetries = new Map<string, string>();
   /** The voice's measured rate, read once a pass when first needed (#396). */
   private rate: VoiceRate | null = null;
+  /** A source collection's research documents by the hash research stores, read once a pass when first needed (#482). */
+  private chunks: ReadonlyMap<string, TranscriptChunk> | null = null;
   /** Whether this pass wrote the length warning (#402); until it does, the one on disk is adopted, Resume's acceptance included. */
   private lengthWarningWritten = false;
   private readonly startedAt: string;
@@ -916,6 +929,26 @@ export class Pass {
     });
   }
 
+  /**
+   * The observations' quotes in the transcript windows the verifier reads them in (#482), for what a source-driven run's
+   * critic, repairer and reviser read and name: by claim id, for each claim given that is in the dossier. Null in a run
+   * made from the web; "unavailable" when the run is made from a source collection and no library is available.
+   */
+  private observationWindows(claimIds: readonly string[]): { byClaim: Map<string, TranscriptWindows | null>; claims: Map<string, Claim>; digest: unknown; perClaim: Array<[string, string]> } | "unavailable" | null {
+    const collectionId = this.run.source?.collectionId ?? null;
+    if (collectionId === null) return null;
+    const library = this.deps.library;
+    if (!library) return "unavailable";
+    this.chunks ??= chunksByBlob(library, collectionId);
+    const claims = new Map((this.doc.research?.claims ?? []).map((c) => [c.id, c]));
+    const byClaim = new Map<string, TranscriptWindows | null>();
+    for (const id of [...new Set(claimIds)].sort()) {
+      const claim = claims.get(id);
+      if (claim) byClaim.set(id, this.transcriptWindows(claim, library, this.chunks));
+    }
+    return { byClaim, claims, digest: [TRANSCRIPT_LAYOUT_VERSION, [...byClaim]], perClaim: [...byClaim].map(([id, w]) => [id, digest([TRANSCRIPT_LAYOUT_VERSION, w])]) };
+  }
+
   /** One claim's verdict: recorded earlier for this content, decided without a call when no passage is stored, or the verifier's. */
   private async verifyClaim(work: VerifyWork, stopped: () => boolean): Promise<VerifyResult> {
     const { claim, fp, started } = work;
@@ -1300,8 +1333,15 @@ export class Pass {
     const claims = narratableClaims(this.doc);
     const narratable = new Set(claims.map((c) => c.id));
     const byId = new Map((this.doc.research?.claims ?? []).map((c) => [c.id, c]));
-    const cited = line.claimIds.filter((id) => byId.has(id)).map((id) => ({ text: byId.get(id)!.text, narratable: narratable.has(id) }));
-    const fp = fingerprint({ kind: "revise-line", unit: line.id, inputs: { line: lineDigest(line), cites: this.citesDigest(line.claimIds), ok: this.narratableDigest(line.claimIds, narratable), claims: claims.map((c) => [c.id, c.text]), prompt: REVISE_PROMPT_VERSION } });
+    const cited = line.claimIds.filter((id) => byId.has(id)).map((id) => ({ id, text: byId.get(id)!.text, narratable: narratable.has(id) }));
+    // A source-driven revision reads the observations, cited and citable, in the transcript around their quotes, under a prompt version of its own (#482); a generated one's inputs are unchanged.
+    const windows = this.observationWindows([...line.claimIds, ...claims.map((c) => c.id)]);
+    if (windows === "unavailable") {
+      this.report("revise-line", line.id, "failed", "the source library is not available to read the transcript around the observations", started);
+      throw new Stop("failed", NO_SOURCE_LIBRARY_EDITORIAL);
+    }
+    const source = windows === null ? {} : { prompt: `${REVISE_PROMPT_VERSION}+source.${SOURCE_REVISE_PROMPT_VERSION}`, transcripts: windows.digest };
+    const fp = fingerprint({ kind: "revise-line", unit: line.id, inputs: { line: lineDigest(line), cites: this.citesDigest(line.claimIds), ok: this.narratableDigest(line.claimIds, narratable), claims: claims.map((c) => [c.id, c.text]), prompt: REVISE_PROMPT_VERSION, ...source } });
     let record = await this.deps.ledger.readStep(fp.fingerprint);
     let cost: number | null = null;
     let model: string | null = null;
@@ -1314,9 +1354,9 @@ export class Pass {
         step: { kind: "revise-line", unit: line.id, started },
         what: "a line's revision",
         exhausted: `a line's revision was attempted ${MAX_ATTEMPTS} times without being kept; rewrite the line in the Outline to settle it`,
-        systemPrompt: REVISE_SYSTEM_PROMPT,
+        systemPrompt: windows === null ? REVISE_SYSTEM_PROMPT : SOURCE_REVISE_SYSTEM_PROMPT,
         schema: REVISE_SCHEMA,
-        input: reviseInput({ line: line.text, before: section.lines[index - 1]?.text ?? null, after: section.lines[index + 1]?.text ?? null, cited, claims }),
+        input: reviseInput({ line: line.text, before: section.lines[index - 1]?.text ?? null, after: section.lines[index + 1]?.text ?? null, cited, claims, ...(windows === null ? {} : { source: { claims: windows.claims, passages: windows.byClaim } }) }),
       });
       cost = bought.costUsd;
       model = bought.model;
@@ -1441,6 +1481,11 @@ export class Pass {
     return editorialRubricVersion(this.sourceDriven(), EDITORIAL_RUBRIC_VERSION, INTERPRETATION_RUBRIC_VERSION);
   }
 
+  /** The prompt version this run's reviews and repairs name (#482): a generated run's is unchanged. */
+  private promptVersion(): number | string {
+    return editorialPromptVersion(this.sourceDriven(), EDITORIAL_PROMPT_VERSION, SOURCE_EDITORIAL_PROMPT_VERSION);
+  }
+
   /**
    * What a chapter's repair rounds follow, and how many it has used. The anchor is the script and the revisions of the
    * chapter's lines, by fingerprint: the writes automatic production made for a reason other than a repair. A repair
@@ -1463,7 +1508,7 @@ export class Pass {
     const written = records.filter((r) => r.kind === "script" || r.kind === "revise-line");
     const anchor = written.filter((r) => r.kind === "script" || ids.has(r.unit)).map((r) => r.fingerprint).sort();
     const rubric = digest(this.rubricVersion());
-    const prompt = digest(EDITORIAL_PROMPT_VERSION);
+    const prompt = digest(this.promptVersion());
     const repairs = records.filter((r) => r.kind === "repair-chapter" && r.unit === view.chapter.id);
     const namedBy = (r: StepRecord) => (typeof r.outputs.anchor === "string" ? r.outputs.anchor.split(",") : []);
     const follows = (r: StepRecord) => {
@@ -1515,12 +1560,17 @@ export class Pass {
     // script, so it does not re-review or repair one either (the script step reports the change).
     // Whether any claim assessed as supported may be cited is: with none, every statement of fact is unsupported, and the
     // critic is told so. A person's own assertion does not count, as nothing of theirs does.
+    // A source-driven chapter's review names the transcript windows of the observations it cites, which the critic reads (#482): a change to the collection that moves one is reviewed again.
+    const windows = this.observationWindows(view.lines.flatMap((l) => l.claimIds));
     const fp = fingerprint({
       kind: "review-chapter",
       unit,
-      inputs: { chapter: digest(items), title: view.chapter.title, claimsToCite: narratableClaims(this.doc).some((c) => c.basis === "assessed"), rubric: this.rubricVersion(), prompt: EDITORIAL_PROMPT_VERSION },
+      inputs: { chapter: digest(items), title: view.chapter.title, claimsToCite: narratableClaims(this.doc).some((c) => c.basis === "assessed"), rubric: this.rubricVersion(), prompt: this.promptVersion(), ...(windows === null ? {} : { transcripts: windows === "unavailable" ? "unavailable" : windows.digest }) },
     });
-    const kept = await this.keptReview(unit, fp, items, buy);
+    // Without the library no review is bought: one made for these lines that needs no re-buy still holds, whatever transcript it read,
+    // and one that does (it covers a line a repair took out, or is a material one from the previous prompt version) stops the run below.
+    const offline = windows === "unavailable";
+    const kept = await this.keptReview(unit, fp, items, buy, windows === null || windows === "unavailable" ? windows : windows.perClaim);
     if (kept) {
       const gone = kept.removed;
       this.report("review-chapter", unit, "reused", gone === 0 ? "unchanged since its review" : `${gone} line${gone === 1 ? "" : "s"} or title${gone === 1 ? "" : "s"} it covered ${gone === 1 ? "is" : "are"} no longer in the review (yours now, or held from narration); the rest is unchanged`, started);
@@ -1529,6 +1579,10 @@ export class Pass {
       return { findings: kept.findings.filter((f) => (f.lineId === null && f.title === null) || (f.lineId !== null && lines.has(f.lineId)) || (f.title !== null && titles.has(f.title))) };
     }
     if (!buy) return null;
+    if (offline) {
+      this.report("review-chapter", unit, "failed", "the source library is not available to read the transcript around the observations", started);
+      throw new Stop("failed", NO_SOURCE_LIBRARY_EDITORIAL);
+    }
     const last = await this.lastRecord("review-chapter", unit);
     const bought = await this.callModel({
       role: "critic.editorial",
@@ -1538,7 +1592,7 @@ export class Pass {
       exhausted: `a chapter's editorial review was attempted ${MAX_ATTEMPTS} times without a usable answer; edit the chapter to try again`,
       systemPrompt: this.sourceDriven() ? SOURCE_CRITIC_SYSTEM_PROMPT : CRITIC_SYSTEM_PROMPT,
       schema: this.sourceDriven() ? SOURCE_CRITIC_SCHEMA : CRITIC_SCHEMA,
-      input: criticInput(this.doc, view, earlier, (await this.voiceRate()).wpm, this.sourceDriven()),
+      input: criticInput(this.doc, view, earlier, (await this.voiceRate()).wpm, windows === null ? null : windows.byClaim),
     });
     const parsed = parseFindings(bought.output, view, this.sourceDriven() ? SOURCE_RUBRIC_ITEMS : RUBRIC_ITEMS);
     if (!parsed.ok) {
@@ -1546,7 +1600,9 @@ export class Pass {
       throw new Stop("failed", `a chapter's editorial review was not usable: ${parsed.message}; Resume tries again`);
     }
     const open = parsed.findings.filter((f) => f.severity === "material").length;
-    await this.deps.ledger.writeStep(this.record("review-chapter", unit, fp, { proposal: parsed.findings, outputs: { material: String(open), items: items.join(",") }, costUsd: bought.costUsd, model: bought.model }));
+    // Each observation's window is recorded on its own, so a review still holds for the observations a chapter cites after a person's edit took others out of it (#482).
+    const read: Record<string, string> = windows === null ? {} : { transcripts: JSON.stringify(windows.perClaim) };
+    await this.deps.ledger.writeStep(this.record("review-chapter", unit, fp, { proposal: parsed.findings, outputs: { material: String(open), items: items.join(","), ...read }, costUsd: bought.costUsd, model: bought.model }));
     this.report("review-chapter", unit, "ran", last ? `its ${changedInputs(last.inputs, fp.inputs).join(" and ")} changed` : "not reviewed yet", started, bought.costUsd, bought.model);
     return { findings: parsed.findings };
   }
@@ -1561,21 +1617,31 @@ export class Pass {
    * that version that found nothing material holds, so a better prompt never buys a clean chapter's review again (#386).
    * Neither rule applies when no review can be made (`buy` false): what the review found about the chapter's titles is then
    * still all there is, and dropping it would let the production past a title that states a fact.
+   * Without the source library (`windows` "unavailable") both rules still apply, so a review that would be bought again
+   * is not kept: the caller stops the run for the library instead of letting a chapter pass unreviewed.
    */
-  private async keptReview(unit: string, fp: { fingerprint: string; inputs: Record<string, string> }, items: readonly string[], buy: boolean): Promise<{ findings: EditorialFinding[]; removed: number } | null> {
+  private async keptReview(unit: string, fp: { fingerprint: string; inputs: Record<string, string> }, items: readonly string[], buy: boolean, windows: ReadonlyArray<[string, string]> | "unavailable" | null = null): Promise<{ findings: EditorialFinding[]; removed: number } | null> {
     const exact = await this.deps.ledger.readStep(fp.fingerprint);
     if (exact?.status === "succeeded" && isStoredFindings(exact.proposal)) return { findings: exact.proposal, removed: 0 };
     const records = (await this.deps.ledger.listSteps()).filter((r) => r.unit === unit && r.status === "succeeded");
     const takenOut = new Set(records.filter((r) => r.kind === "repair-chapter").flatMap((r) => (r.outputs.removed ?? "").split(",")).filter((item) => item !== "" && !items.includes(item)));
-    const previous = digest(EDITORIAL_PROMPT_VERSION - 1);
+    const previous = new Set(previousEditorialPromptVersions(this.sourceDriven(), EDITORIAL_PROMPT_VERSION, SOURCE_EDITORIAL_PROMPT_VERSION).map((v) => digest(v)));
+    // What a source-driven review read of the transcript is compared per observation still cited (#482), so a person's edit that takes the only line citing one out of the chapter costs nothing.
+    // A generated review read none; with no library nothing can say what the transcript is now, and a review made for these lines holds; one made before #482 recorded none and counts as made under the version before.
+    const readSame = (review: StepRecord) => {
+      if (windows === null || windows === "unavailable") return true;
+      if (review.outputs.transcripts === undefined) return previous.has(review.inputs.prompt) && review.inputs.transcripts === undefined;
+      const stored = storedWindows(review.outputs.transcripts);
+      return stored !== null && windows.every(([id, read]) => stored.get(id) === read);
+    };
     for (const review of records.filter((r) => r.kind === "review-chapter").sort((a, b) => b.at.localeCompare(a.at))) {
-      if (!isStoredFindings(review.proposal) || ["title", "claimsToCite", "rubric"].some((k) => review.inputs[k] !== fp.inputs[k])) continue;
-      if (review.inputs.prompt !== fp.inputs.prompt && review.inputs.prompt !== previous) continue;
+      if (!isStoredFindings(review.proposal) || ["title", "claimsToCite", "rubric"].some((k) => review.inputs[k] !== fp.inputs[k]) || !readSame(review)) continue;
+      if (review.inputs.prompt !== fp.inputs.prompt && !previous.has(review.inputs.prompt)) continue;
       const held = (review.outputs.items ?? "").split(",");
       // The items left must be the earlier ones in their earlier order: a reordered chapter reads differently.
       if (!keepsOrder(items, held)) continue;
       if (buy && held.some((item) => takenOut.has(item))) return null;
-      if (buy && review.inputs.prompt === previous && review.proposal.some((f) => f.severity === "material")) return null;
+      if (buy && previous.has(review.inputs.prompt) && review.proposal.some((f) => f.severity === "material")) return null;
       return { findings: review.proposal, removed: held.length - items.length };
     }
     return null;
@@ -1593,6 +1659,12 @@ export class Pass {
     const started = Date.now();
     const unit = view.chapter.id;
     const claims = narratableClaims(this.doc);
+    // A source-driven repair reads every observation it may cite in the transcript around its quotes (#482), and names those windows.
+    const windows = this.observationWindows(claims.map((c) => c.id));
+    if (windows === "unavailable") {
+      this.report("repair-chapter", unit, "failed", "the source library is not available to read the transcript around the observations", started);
+      throw new Stop("failed", NO_SOURCE_LIBRARY_EDITORIAL);
+    }
     const fp = fingerprint({
       kind: "repair-chapter",
       unit,
@@ -1608,7 +1680,8 @@ export class Pass {
         // The earlier rounds change the answer, so they are an input; the earlier chapters' lines are context and are not.
         earlier: history.earlier,
         rubric: this.rubricVersion(),
-        prompt: EDITORIAL_PROMPT_VERSION,
+        prompt: this.promptVersion(),
+        ...(windows === null ? {} : { transcripts: windows.digest }),
       },
     });
     let record = await this.deps.ledger.readStep(fp.fingerprint);
@@ -1622,9 +1695,9 @@ export class Pass {
         step: { kind: "repair-chapter", unit, started },
         what: "a chapter's repair",
         exhausted: `a chapter's repair was attempted ${MAX_ATTEMPTS} times without being kept; edit the chapter yourself to settle its findings`,
-        systemPrompt: REPAIR_SYSTEM_PROMPT,
+        systemPrompt: windows === null ? REPAIR_SYSTEM_PROMPT : SOURCE_REPAIR_SYSTEM_PROMPT,
         schema: REPAIR_SCHEMA,
-        input: repairInput(view, material, changeable, claims, { rounds: history.earlier, roomMs: roomMs(this.doc) }),
+        input: repairInput(view, material, changeable, claims, { rounds: history.earlier, roomMs: roomMs(this.doc), ...(windows === null ? {} : { source: { claims: windows.claims, passages: windows.byClaim } }) }),
       });
       cost = bought.costUsd;
       model = bought.model;
