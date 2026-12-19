@@ -40,7 +40,7 @@ import { createSourceLibrary } from "@/lib/video/library/source-library";
 import type { ReconcileReport, RunRecord } from "@/lib/video/autopilot/types";
 import type { Production } from "@/types/production";
 import { claimBasis } from "@/lib/video/production/claims";
-import { AT, BRAND, NARRATED_PAGE, NARRATED_RESEARCH, PRODUCTION_ID as ID, SCRIPT as GENERATED_SCRIPT, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
+import { AT, BRAND, NARRATED_PAGE, NARRATED_RESEARCH, PRODUCTION_ID as ID, SCRIPT as GENERATED_SCRIPT, asSourceScript, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
 import { FIXTURE_COLLECTIONS, fixtureSnapshot } from "./helpers/source-library-fixture";
 
 const DAWN = "The signal came back at dawn.";
@@ -85,7 +85,7 @@ beforeEach(async () => {
   service = new ProductionService(ws.store, ws.media, ws.renders);
   critic = [];
   await answer("researcher", { claims: [{ text: OBSERVATION, sensitive: false, evidence: [{ document: "D1", quote: DAWN }] }] });
-  await answer("director", SCRIPT);
+  await answer("director", asSourceScript(SCRIPT));
 });
 
 afterEach(async () => {

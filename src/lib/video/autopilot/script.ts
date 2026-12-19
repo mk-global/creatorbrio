@@ -28,9 +28,11 @@ import {
   HOOK_TECHNIQUES,
   SECTION_ROLES,
   type Production,
+  type SourceRange,
+  type SpokenAnchor,
 } from "@/types/production";
 import { NARRATION_TAIL_MS } from "./narration";
-import { MIN_SECTION_MS, narratorSceneMs, sectionMs, speechMs } from "./scene-length";
+import { dialogueSceneMs, MIN_SECTION_MS, narratorSceneMs, sectionMs, speechMs } from "./scene-length";
 import { SCRIPT_LIMITS } from "./script-limits";
 import type { VoiceRate } from "./voice-rate";
 
@@ -250,8 +252,25 @@ export function scriptInput(
   claims: readonly NarratableClaim[],
   budget: ScriptBudget,
 ): string {
+  const facts = scriptFacts(doc, brandName, budget);
+  return [
+    "The brief, as data describing the video:",
+    JSON.stringify(facts),
+    "",
+    `Claims you may cite (${claims.length}), each under its label:`,
+    ...claims.flatMap((c) => [
+      "",
+      `Label: ${c.ref}`,
+      ...(c.basis === "person" ? ["Note: the person's own statement"] : []),
+      untrustedBlock(c.text),
+    ]),
+  ].join("\n");
+}
+
+/** The brief and the target as the story director reads them, one JSON value: the same for a generated and a source script. */
+export function scriptFacts(doc: Production, brandName: string, budget: ScriptBudget) {
   const brief = doc.brief;
-  const facts = {
+  return {
     instruction: brief.objective?.value ?? "",
     audience: brief.audience?.value ?? null,
     centralMessage: brief.centralMessage?.value ?? null,
@@ -271,18 +290,31 @@ export function scriptInput(
     sectionsAssumed: budget.sections,
     wordsPerPause: budget.wordsPerPause,
   };
-  return [
-    "The brief, as data describing the video:",
-    JSON.stringify(facts),
-    "",
-    `Claims you may cite (${claims.length}), each under its label:`,
-    ...claims.flatMap((c) => [
-      "",
-      `Label: ${c.ref}`,
-      ...(c.basis === "person" ? ["Note: the person's own statement"] : []),
-      untrustedBlock(c.text),
-    ]),
-  ].join("\n");
+}
+
+/**
+ * What a quoted line of a source script (#477) resolved to, in the pass that bought it: the quotation the director
+ * wrote, the anchor naming the transcript words it resolved to, and their source range. The line's text is those words.
+ * Stored with the proposal, so committing it, or rebuilding its line memory, reads no library.
+ */
+export interface QuotedLine {
+  quotation: string;
+  spoken: SpokenAnchor;
+  range: SourceRange;
+}
+
+export interface ScriptLineProposal {
+  text: string;
+  claimIds: string[];
+  /** Only on a line of a dialogue section: what its quotation resolved to. */
+  quote?: QuotedLine;
+}
+
+export interface ScriptSectionProposal {
+  role: (typeof SECTION_ROLES)[number];
+  /** "dialogue" for a section that quotes the source (#477); absent for a narrator section, as every generated one is. */
+  kind?: "dialogue";
+  lines: ScriptLineProposal[];
 }
 
 export interface ScriptProposal {
@@ -293,11 +325,41 @@ export interface ScriptProposal {
   }>;
   chapters: Array<{
     title: string;
-    sections: Array<{
-      role: (typeof SECTION_ROLES)[number];
-      lines: Array<{ text: string; claimIds: string[] }>;
-    }>;
+    sections: ScriptSectionProposal[];
   }>;
+}
+
+/** The bounds of a dialogue section (#477): its lines, the words of each quotation, and the stretch of one media it plays. */
+export const DIALOGUE_LIMITS = {
+  linesPerSection: 3,
+  minWords: 4,
+  /** At most this long between one line's end and the next line's start. */
+  gapUs: 5_000_000,
+  /** At most this long from the first line's start to the last line's end. */
+  stretchUs: 20_000_000,
+} as const;
+
+/** Why a dialogue section's quoted lines break its bounds, or null when they keep them: one media, in order, without overlap, within one bounded stretch. */
+export function dialogueBoundsBroken(quotes: ReadonlyArray<Pick<QuotedLine, "range">>): string | null {
+  for (let i = 1; i < quotes.length; i++) {
+    const prev = quotes[i - 1].range;
+    const next = quotes[i].range;
+    if (next.mediaId !== prev.mediaId) return "its lines quote two different footage files";
+    if (next.inUs < prev.outUs) return "its lines are not in the order they are said, or overlap";
+    if (next.inUs - prev.outUs > DIALOGUE_LIMITS.gapUs) return `its lines are more than ${DIALOGUE_LIMITS.gapUs / 1_000_000} seconds apart in the footage`;
+  }
+  if (quotes.length > 0 && quotes[quotes.length - 1].range.outUs - quotes[0].range.inUs > DIALOGUE_LIMITS.stretchUs) return `it plays more than ${DIALOGUE_LIMITS.stretchUs / 1_000_000} seconds of the footage`;
+  return null;
+}
+
+/** A section's planned scene length: a dialogue section's stretch of its source in whole frames, a narrator section's words at `wpm`, at least three seconds. */
+export function plannedSectionMs(section: ScriptSectionProposal, wpm: number, fps: number): number {
+  return section.kind === "dialogue" ? dialogueSceneMs(section.lines.map((l) => l.quote!), fps) : sectionMs(section.lines, wpm);
+}
+
+/** A section's expected length before narration is bought: a dialogue section's planned length, a narrator section's words at `wpm` and the tail. */
+function expectedSectionMs(section: ScriptSectionProposal, wpm: number, fps: number): number {
+  return section.kind === "dialogue" ? plannedSectionMs(section, wpm, fps) : narratorSceneMs(section.lines, wpm);
 }
 
 const CONTROL = /[\x00-\x1f\x7f‪-‮⁦-⁩]/;
@@ -317,14 +379,84 @@ export function parseScript(
   claims: readonly NarratableClaim[],
   budget: Pick<ScriptBudget, "wpm" | "targetMs">,
   format?: { maxDurationMs: number; fps: number },
-): { ok: true; proposal: ScriptProposal } | { ok: false; message: string } {
+): ParsedScript {
+  const byRef = new Map(claims.map((c) => [c.ref, c.id]));
+  return parseScriptWith(output, (s) => parseNarratorSection(s, byRef), budget, format);
+}
+
+export type ParsedScript = { ok: true; proposal: ScriptProposal } | { ok: false; message: string };
+export type ParsedSection = { ok: true; section: ScriptSectionProposal } | { ok: false; message: string };
+
+/** One narrator section of an answer, checked: its role and 1 to 8 lines, each citing only labels it was given. */
+export function parseNarratorSection(s: unknown, byRef: ReadonlyMap<string, string>): ParsedSection {
+  if (
+    !isRecord(s) ||
+    !(SECTION_ROLES as readonly string[]).includes(s.role as string) ||
+    !Array.isArray(s.lines) ||
+    s.lines.length < 1 ||
+    s.lines.length > SCRIPT_LIMITS.linesPerSection
+  )
+    return {
+      ok: false,
+      message: "a section is not { role, lines } with 1 to 8 lines",
+    };
+  const lines: Array<{ text: string; claimIds: string[] }> = [];
+  for (const l of s.lines) {
+    if (
+      !isRecord(l) ||
+      typeof l.text !== "string" ||
+      !Array.isArray(l.claims)
+    )
+      return { ok: false, message: "a line is not { text, claims }" };
+    const text = l.text.trim();
+    if (!usable(text, SCRIPT_LIMITS.line))
+      return {
+        ok: false,
+        message: "a line is empty, too long or contains control characters",
+      };
+    if (l.claims.length > SCRIPT_LIMITS.claimsPerLine)
+      return {
+        ok: false,
+        message: `a line cites ${l.claims.length} claims, more than the ${SCRIPT_LIMITS.claimsPerLine} a line may cite`,
+      };
+    const claimIds: string[] = [];
+    for (const ref of l.claims) {
+      const id =
+        typeof ref === "string" ? byRef.get(ref.trim()) : undefined;
+      if (!id)
+        return {
+          ok: false,
+          message: `a line cites ${typeof ref === "string" ? `"${ref.slice(0, 12)}"` : "something"}, which is not a claim it may cite`,
+        };
+      if (!claimIds.includes(id)) claimIds.push(id);
+    }
+    lines.push({ text, claimIds });
+  }
+  return {
+    ok: true,
+    section: {
+      role: s.role as ScriptSectionProposal["role"],
+      lines,
+    },
+  };
+}
+
+/**
+ * Checks an answer's hooks, chapters, titles and length strictly, each section by `section`: a generated script's are
+ * narrator sections, a source script's (#477) narrator or dialogue sections. Anything unusable refuses the whole script.
+ */
+export function parseScriptWith(
+  output: unknown,
+  section: (s: unknown) => ParsedSection,
+  budget: Pick<ScriptBudget, "wpm" | "targetMs">,
+  format?: { maxDurationMs: number; fps: number },
+): ParsedScript {
   if (
     !isRecord(output) ||
     !Array.isArray(output.hooks) ||
     !Array.isArray(output.chapters)
   )
     return { ok: false, message: "the script is not { hooks, chapters }" };
-  const byRef = new Map(claims.map((c) => [c.ref, c.id]));
   const hooks: ScriptProposal["hooks"] = [];
   for (const h of output.hooks.slice(0, SCRIPT_LIMITS.hooks)) {
     if (
@@ -392,66 +524,27 @@ export function parseScript(
         ok: false,
         message: "a chapter has the wrong number of sections",
       };
-    const sections: ScriptProposal["chapters"][number]["sections"] = [];
+    const sections: ScriptSectionProposal[] = [];
     for (const s of c.sections) {
-      if (
-        !isRecord(s) ||
-        !(SECTION_ROLES as readonly string[]).includes(s.role as string) ||
-        !Array.isArray(s.lines) ||
-        s.lines.length < 1 ||
-        s.lines.length > SCRIPT_LIMITS.linesPerSection
-      )
-        return {
-          ok: false,
-          message: "a section is not { role, lines } with 1 to 8 lines",
-        };
-      const lines: Array<{ text: string; claimIds: string[] }> = [];
-      for (const l of s.lines) {
-        if (
-          !isRecord(l) ||
-          typeof l.text !== "string" ||
-          !Array.isArray(l.claims)
-        )
-          return { ok: false, message: "a line is not { text, claims }" };
-        const text = l.text.trim();
-        if (!usable(text, SCRIPT_LIMITS.line))
-          return {
-            ok: false,
-            message: "a line is empty, too long or contains control characters",
-          };
-        if (l.claims.length > SCRIPT_LIMITS.claimsPerLine)
-          return {
-            ok: false,
-            message: `a line cites ${l.claims.length} claims, more than the ${SCRIPT_LIMITS.claimsPerLine} a line may cite`,
-          };
-        const claimIds: string[] = [];
-        for (const ref of l.claims) {
-          const id =
-            typeof ref === "string" ? byRef.get(ref.trim()) : undefined;
-          if (!id)
-            return {
-              ok: false,
-              message: `a line cites ${typeof ref === "string" ? `"${ref.slice(0, 12)}"` : "something"}, which is not a claim it may cite`,
-            };
-          if (!claimIds.includes(id)) claimIds.push(id);
-        }
-        lines.push({ text, claimIds });
-      }
-      sections.push({
-        role: s.role as ScriptProposal["chapters"][number]["sections"][number]["role"],
-        lines,
-      });
+      const parsed = section(s);
+      if (!parsed.ok) return parsed;
+      sections.push(parsed.section);
     }
     chapters.push({ title, sections });
   }
   const sections = chapters.flatMap((c) => c.sections);
-  const expected = sections.reduce((sum, section) => sum + narratorSceneMs(section.lines, budget.wpm), 0);
+  // A dialogue section only comes with the format, whose frames its planned length is counted in (#477).
+  const fps = format?.fps ?? 1;
+  const expected = sections.reduce((sum, section) => sum + expectedSectionMs(section, budget.wpm, fps), 0);
   const { min, max } = budget.targetMs;
   if (expected < min || expected > max) {
-    const words = sections.flatMap((s) => s.lines).reduce((sum, l) => sum + spokenWords(l.text).length, 0);
+    const narrated = sections.filter((s) => s.kind !== "dialogue");
+    const words = narrated.flatMap((s) => s.lines).reduce((sum, l) => sum + spokenWords(l.text).length, 0);
+    const quotedMs = expected - narrated.reduce((sum, s) => sum + narratorSceneMs(s.lines, budget.wpm), 0);
+    const quoted = narrated.length < sections.length ? ` and about ${Math.round(quotedMs / 1000)} seconds of quoted footage` : "";
     return {
       ok: false,
-      message: `the script has ${words} words, about ${Math.round(expected / 1000)} seconds at ${budget.wpm} words a minute with the pause after each section, outside the target of ${Math.round(min / 1000)} to ${Math.round(max / 1000)} seconds`,
+      message: `the script has ${words} words${quoted}, about ${Math.round(expected / 1000)} seconds at ${budget.wpm} words a minute with the pause after each section, outside the target of ${Math.round(min / 1000)} to ${Math.round(max / 1000)} seconds`,
     };
   }
   // Every section takes at least MIN_SECTION_MS, so the scenes a script becomes can add up to more than the format
@@ -463,7 +556,7 @@ export function parseScript(
       .reduce(
         (sum, section) =>
           sum +
-          Math.max(1, Math.round((sectionMs(section.lines, budget.wpm) * format.fps) / 1000)),
+          Math.max(1, Math.round((plannedSectionMs(section, budget.wpm, format.fps) * format.fps) / 1000)),
         0,
       );
     const scenesMs = Math.round((frames * 1000) / format.fps);
@@ -512,20 +605,39 @@ export function isScriptProposal(
     )
       return false;
     for (const sec of c.sections) {
+      const dialogue = isRecord(sec) && sec.kind === "dialogue";
       if (
         !isRecord(sec) ||
+        (sec.kind !== undefined && !dialogue) ||
         !(SECTION_ROLES as readonly string[]).includes(sec.role as string) ||
         !Array.isArray(sec.lines) ||
         sec.lines.length < 1 ||
-        sec.lines.length > SCRIPT_LIMITS.linesPerSection
+        sec.lines.length > (dialogue ? DIALOGUE_LIMITS.linesPerSection : SCRIPT_LIMITS.linesPerSection)
       )
         return false;
       for (const l of sec.lines) {
         if (!isRecord(l) || typeof l.text !== "string" || !usable(l.text, SCRIPT_LIMITS.line) || !isClaimIds(l.claimIds, known)) return false;
+        // A narrator line quotes nothing; a quoted line cites the one observation it quotes and holds what its quotation resolved to.
+        if (dialogue ? (l.claimIds as string[]).length !== 1 || !isQuotedLine(l.quote) || spokenWords(l.text).length < DIALOGUE_LIMITS.minWords : l.quote !== undefined) return false;
       }
+      if (dialogue && dialogueBoundsBroken((sec.lines as ScriptLineProposal[]).map((l) => l.quote!)) !== null) return false;
     }
   }
   return true;
+}
+
+const SHA256 = /^[0-9a-f]{64}$/;
+const wordId = (v: unknown) => typeof v === "string" && v.length > 0 && v.length <= 200;
+const micros = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+
+/** Whether a stored quoted line's resolution has the shape a line can carry: a usable quotation, a `spoken` anchor and its range in one media. */
+function isQuotedLine(value: unknown): value is QuotedLine {
+  if (!isRecord(value) || typeof value.quotation !== "string" || !usable(value.quotation, SCRIPT_LIMITS.line)) return false;
+  const { spoken, range } = value;
+  if (!isRecord(spoken) || !isRecord(range)) return false;
+  const anchorKeys = Object.keys(spoken).every((k) => ["mediaId", "fromWordId", "toWordId", "takeGroupId"].includes(k));
+  if (!anchorKeys || typeof spoken.mediaId !== "string" || !SHA256.test(spoken.mediaId) || !wordId(spoken.fromWordId) || !wordId(spoken.toWordId) || (spoken.takeGroupId !== undefined && !wordId(spoken.takeGroupId))) return false;
+  return Object.keys(range).length === 3 && range.mediaId === spoken.mediaId && micros(range.inUs) && micros(range.outUs) && range.outUs > range.inUs;
 }
 
 /** Claim ids a stored line cites: strings, none repeated, each in the dossier. */
@@ -568,8 +680,18 @@ const HOOK_ID = (i: number) => `hook-${i + 1}`;
  * titled by its chapter) and its structure, in one change set. Lines and
  * scenes are planned at the voice's rate `wpm`.
  */
-export function scriptOps(proposal: ScriptProposal, wpm: number): ProductionOp[] {
+export function scriptOps(
+  proposal: ScriptProposal,
+  wpm: number,
+  footage?: { fps: number; present: ReadonlySet<string> },
+): ProductionOp[] {
+  const quoted = [...new Set(proposal.chapters.flatMap((c) => c.sections).flatMap((s) => s.lines).flatMap((l) => (l.quote ? [l.quote.spoken.mediaId] : [])))];
+  if (quoted.length > 0 && !footage) throw new Error("a script that quotes footage needs the format's frame rate");
   const ops: ProductionOp[] = [
+    // The footage a quoted line anchors to is the production's own a-roll (#477); one it already uses keeps its role.
+    ...quoted
+      .filter((mediaId) => !footage!.present.has(mediaId))
+      .map((mediaId, i): ProductionOp => ({ op: "addMedia", media: { mediaId, role: "a-roll", label: `Quoted footage ${i + 1}` } })),
     { op: "initScript", origin: "generated" },
     {
       op: "setHookOptions",
@@ -590,6 +712,7 @@ export function scriptOps(proposal: ScriptProposal, wpm: number): ProductionOp[]
     role: (typeof SECTION_ROLES)[number];
     lineIds: string[];
     ms: number;
+    dialogue: boolean;
   }> = [];
   let s = 0;
   let l = 0;
@@ -609,13 +732,23 @@ export function scriptOps(proposal: ScriptProposal, wpm: number): ProductionOp[]
           op: "insertScriptLine",
           sectionId: id,
           afterLineId: k === 0 ? null : LINE_ID(l - 1),
-          line: {
-            id: lineId,
-            speaker: "narrator",
-            text: line.text,
-            claimIds: line.claimIds,
-            estimatedMs: speechMs(line.text, wpm),
-          },
+          // A quoted line is the source's own words, said on camera where its anchor names them (#477); the transcript does not say who speaks.
+          line: line.quote
+            ? {
+                id: lineId,
+                speaker: "on-camera",
+                text: line.text,
+                claimIds: line.claimIds,
+                estimatedMs: Math.max(1, Math.round((line.quote.range.outUs - line.quote.range.inUs) / 1000)),
+                spoken: line.quote.spoken,
+              }
+            : {
+                id: lineId,
+                speaker: "narrator",
+                text: line.text,
+                claimIds: line.claimIds,
+                estimatedMs: speechMs(line.text, wpm),
+              },
         });
         lineIds.push(lineId);
         l += 1;
@@ -625,7 +758,8 @@ export function scriptOps(proposal: ScriptProposal, wpm: number): ProductionOp[]
         title: chapter.title,
         role: section.role,
         lineIds,
-        ms: sectionMs(section.lines, wpm),
+        ms: section.kind === "dialogue" ? plannedSectionMs(section, wpm, footage!.fps) : sectionMs(section.lines, wpm),
+        dialogue: section.kind === "dialogue",
       });
       sectionIds.push(id);
       s += 1;
@@ -646,8 +780,9 @@ export function scriptOps(proposal: ScriptProposal, wpm: number): ProductionOp[]
         durationTargetMs: { min: scene.ms, max: scene.ms },
         visual: {
           mode: "title-card",
-          description:
-            "Chapter title on the brand background (until #275 authors scenes)",
+          description: scene.dialogue
+            ? "Quoted source footage (until dialogue scenes can be made into video)"
+            : "Chapter title on the brand background (until #275 authors scenes)",
           layers: [],
         },
         audio: { sfx: [] },
