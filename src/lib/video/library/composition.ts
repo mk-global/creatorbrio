@@ -12,8 +12,8 @@
 import type { SourceRange, TranscriptWord } from "@/types/production";
 import type { FootageCandidate, FootageCandidates, MediaAnalysis, SceneSummary, Shot, SnapRange, SourceLibrary } from "@/types/source-library";
 
-/** Room left before the first and after the last word by default, in microseconds. */
-export const DEFAULT_HANDLES_US = 120_000;
+/** Room left before the first and after the last word by default, in microseconds: subtitle cues often end before the speech does or start after it (#487). */
+export const DEFAULT_HANDLES_US = 500_000;
 /** The most room a snap leaves: handles are room around words, not a way to widen a clip. */
 export const MAX_HANDLES_US = 2_000_000;
 export const DEFAULT_FOOTAGE_LIMIT = 5;
