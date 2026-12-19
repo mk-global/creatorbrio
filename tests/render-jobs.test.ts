@@ -202,6 +202,22 @@ describe("failures", () => {
     expect(await finished(runner, job)).toMatchObject({ state: "failed", attempts: 3, failure: { failureClass: "transient", code: "io_error" } });
   });
 
+  it("logs why an attempt is retried and why a render failed, so a failure is diagnosable from the log (#472)", async () => {
+    const logged: Array<[string, Record<string, unknown>]> = [];
+    const runner = jobs(
+      fakePipeline(async (_input, call) => {
+        if (call === 1) throw new RenderFailure("transient", "timeout", "the overlay document did not load within 30 s");
+        throw new RenderFailure("permanent", "tool_failed", "the overlay browser failed");
+      }),
+      { log: (event, fields) => logged.push([event, fields]) }
+    );
+    await runner.start();
+    const { job } = await runner.request(footageProduction(), "instagram");
+    await finished(runner, job);
+    expect(logged.find(([e]) => e === "render_retrying")?.[1]).toMatchObject({ attempt: 1, code: "timeout", message: "the overlay document did not load within 30 s" });
+    expect(logged.find(([e]) => e === "render_failed")?.[1]).toMatchObject({ attempt: 2, failureClass: "permanent", code: "tool_failed", message: "the overlay browser failed" });
+  });
+
   it("fails permanent and configuration problems at once", async () => {
     for (const [error, failureClass, code] of [
       [new RenderFailure("permanent", "overlay_navigation", "the overlay document tried to navigate"), "permanent", "overlay_navigation"],
