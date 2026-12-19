@@ -246,18 +246,22 @@ describe("the source script's instructions", () => {
   });
 });
 
-describe("a source-driven review under an earlier prompt version", () => {
-  /** Rewrites the ledger's reviews as `prompt` made them, with the findings given per chapter; `transcripts: false` drops the windows, as before #482. */
-  async function as(prompt: number | string, findings: Record<string, unknown[]>, transcripts = true) {
-    for (const record of await recordsOf("review-chapter")) {
-      const inputs: Record<string, string> = { ...record.inputs, prompt: digest(prompt) };
-      if (!transcripts) delete inputs.transcripts;
-      await rm(path.join(ws.workdir, "video", ID, "autopilot", "steps", `${record.fingerprint}.json`));
-      await ledger().writeStep({ ...record, inputs, fingerprint: digest({ kind: record.kind, unit: record.unit, inputs }), proposal: findings[record.unit] ?? [] } as StepRecord);
+/** Rewrites the ledger's reviews as `prompt` made them, with the findings given per chapter; `transcripts: false` drops the windows from both places a review records them, as every review made before #482 did. */
+async function as(prompt: number | string, findings: Record<string, unknown[]>, transcripts = true) {
+  for (const record of await recordsOf("review-chapter")) {
+    const inputs: Record<string, string> = { ...record.inputs, prompt: digest(prompt) };
+    const outputs: Record<string, string> = { ...record.outputs };
+    if (!transcripts) {
+      delete inputs.transcripts;
+      delete outputs.transcripts;
     }
+    await rm(path.join(ws.workdir, "video", ID, "autopilot", "steps", `${record.fingerprint}.json`));
+    await ledger().writeStep({ ...record, inputs, outputs, fingerprint: digest({ kind: record.kind, unit: record.unit, inputs }), proposal: findings[record.unit] ?? [] } as StepRecord);
   }
-  const stored = (severity: "material" | "minor") => ({ lineId: null, title: null, rubric: "structure", severity, problem: "A problem.", fix: "A fix." });
+}
+const stored = (severity: "material" | "minor") => ({ lineId: null, title: null, rubric: "structure", severity, problem: "A problem.", fix: "A fix." });
 
+describe("a source-driven review under an earlier prompt version", () => {
   it("names the generated prompt version and the source one, and the versions one step back", () => {
     expect(editorialPromptVersion(false, 7, 1)).toBe(7);
     expect(editorialPromptVersion(true, 7, 1)).toBe("7+source.1");
@@ -344,6 +348,42 @@ describe("a source-driven run without the source library", () => {
     expect(run.reason).toContain("no source library is available");
     expect(outcomes(report, "review-chapter")).toEqual(["reused"]);
     expect(failedAt(report)).toEqual(["repair-chapter"]);
+    expect(calls.slice(before)).toEqual([]);
+  });
+
+  it("stops at the review of a chapter whose review covers a line a repair took out, and reviews it again once the library is back", { timeout: 180_000 }, async () => {
+    // A repair takes a line out of the first chapter, and the pass ends before the chapter is reviewed again.
+    await ws.create("Make a short film essay about waiting for a signal");
+    await answer("critic", material("L2"), 1);
+    await answer("repairer", { sections: [{ section: "S1", lines: [{ line: "L1", text: null, claims: [] }] }, { section: "S2", lines: [{ line: "L3", text: null, claims: [] }] }] }, 1);
+    await pass();
+    const reviews = (await recordsOf("review-chapter")).filter((r) => r.unit === "ch-1").sort((a, b) => a.at.localeCompare(b.at));
+    expect(reviews).toHaveLength(2);
+    expect((await recordsOf("repair-chapter"))[0]!.outputs.removed?.split(",").filter(Boolean)).toHaveLength(1);
+    for (const r of reviews.slice(1)) await rm(path.join(ws.workdir, "video", ID, "autopilot", "steps", `${r.fingerprint}.json`));
+    // Without the library, what is left of the first review covers a line that is gone because the chapter was changed, not because a person took it out: it is not kept.
+    const before = calls.length;
+    const { run, report } = await pass(null);
+    expect(run.state).toBe("failed");
+    expect(run.reason).toContain("reviews and revises its script against its source collection's transcript, but no source library is available");
+    expect(failedAt(report)).toEqual(["review-chapter"]);
+    expect(calls.slice(before)).toEqual([]);
+    // With the library, the same state reviews the chapter again.
+    expect(outcomes((await pass()).report, "review-chapter")).toEqual(["ran", "reused"]);
+    expect(calls.slice(before).filter((c) => c.role === "critic.editorial")).toHaveLength(1);
+  });
+
+  it("stops at the review a material one made under the previous prompt version needs, and keeps a clean one", { timeout: 120_000 }, async () => {
+    await ws.create("Make a short film essay about waiting for a signal");
+    await pass();
+    versions.sourcePrompt = 2;
+    await as(`${EDITORIAL_PROMPT_VERSION}+source.1`, { "ch-2": [stored("material")] });
+    const before = calls.length;
+    const { run, report } = await pass(null);
+    expect(run.state).toBe("failed");
+    expect(run.reason).toContain("no source library is available");
+    expect(outcomes(report, "review-chapter")).toEqual(["reused", "failed"]);
+    expect(failedAt(report)).toEqual(["review-chapter"]);
     expect(calls.slice(before)).toEqual([]);
   });
 });

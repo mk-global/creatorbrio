@@ -144,7 +144,6 @@ class Retry extends Error {}
 /** A call that was not started because a sibling's failure had already stopped the work it belonged to. */
 class Skipped extends Error {}
 
-/** A claim whose verdict this pass settles, with the step records the ledger holds for it. */
 /** The windows a review recorded, by observation (#482), or null when the record does not hold them in that shape. */
 function storedWindows(value: string): Map<string, string> | null {
   try {
@@ -156,6 +155,7 @@ function storedWindows(value: string): Map<string, string> | null {
   }
 }
 
+/** A claim whose verdict this pass settles, with the step records the ledger holds for it. */
 interface VerifyWork {
   claim: Claim;
   fp: { fingerprint: string; inputs: Record<string, string> };
@@ -1567,9 +1567,10 @@ export class Pass {
       unit,
       inputs: { chapter: digest(items), title: view.chapter.title, claimsToCite: narratableClaims(this.doc).some((c) => c.basis === "assessed"), rubric: this.rubricVersion(), prompt: this.promptVersion(), ...(windows === null ? {} : { transcripts: windows === "unavailable" ? "unavailable" : windows.digest }) },
     });
-    // Without the library a review made for these lines still holds, whatever transcript it read, and none is bought.
+    // Without the library no review is bought: one made for these lines that needs no re-buy still holds, whatever transcript it read,
+    // and one that does (it covers a line a repair took out, or is a material one from the previous prompt version) stops the run below.
     const offline = windows === "unavailable";
-    const kept = await this.keptReview(unit, fp, items, buy && !offline, windows === null || windows === "unavailable" ? windows : windows.perClaim);
+    const kept = await this.keptReview(unit, fp, items, buy, windows === null || windows === "unavailable" ? windows : windows.perClaim);
     if (kept) {
       const gone = kept.removed;
       this.report("review-chapter", unit, "reused", gone === 0 ? "unchanged since its review" : `${gone} line${gone === 1 ? "" : "s"} or title${gone === 1 ? "" : "s"} it covered ${gone === 1 ? "is" : "are"} no longer in the review (yours now, or held from narration); the rest is unchanged`, started);
@@ -1616,6 +1617,8 @@ export class Pass {
    * that version that found nothing material holds, so a better prompt never buys a clean chapter's review again (#386).
    * Neither rule applies when no review can be made (`buy` false): what the review found about the chapter's titles is then
    * still all there is, and dropping it would let the production past a title that states a fact.
+   * Without the source library (`windows` "unavailable") both rules still apply, so a review that would be bought again
+   * is not kept: the caller stops the run for the library instead of letting a chapter pass unreviewed.
    */
   private async keptReview(unit: string, fp: { fingerprint: string; inputs: Record<string, string> }, items: readonly string[], buy: boolean, windows: ReadonlyArray<[string, string]> | "unavailable" | null = null): Promise<{ findings: EditorialFinding[]; removed: number } | null> {
     const exact = await this.deps.ledger.readStep(fp.fingerprint);
