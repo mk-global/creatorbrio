@@ -2548,17 +2548,23 @@ export class Pass {
   /**
    * Registers, as b-roll, the film media the scenes' footage is taken from that the production does not use yet (#483): a
    * narrator scene shows the film near its evidence, which no quoted line need anchor to, so the script step did not
-   * register it. A media the production already has (a-roll, say) is left as it is.
+   * register it. A media the production already has (a-roll, say) is left as it is. Returns the footage to use, without
+   * the scenes whose film the media registry does not hold as video, which are realized as they would be without footage.
    */
-  private async registerFootage(footageOf: Map<string, SceneFootage>): Promise<void> {
+  private async registerFootage(footageOf: Map<string, SceneFootage>): Promise<Map<string, SceneFootage>> {
+    const rangesOf = (footage: SceneFootage) => (footage.kind === "dialogue" ? [footage.source] : footage.pieces);
+    const mediaIds = [...new Set([...footageOf.values()].flatMap((footage) => rangesOf(footage).map((range) => range.mediaId)))];
+    const kinds = new Map(await Promise.all(mediaIds.map(async (id) => [id, await this.deps.service.mediaKind(id)] as const)));
+    const usable = new Map([...footageOf].filter(([, footage]) => rangesOf(footage).every((range) => kinds.get(range.mediaId) === "video")));
     const have = new Set(this.doc.media.map((m) => m.mediaId));
     const wanted = new Set<string>();
-    for (const footage of footageOf.values()) for (const range of footage.kind === "dialogue" ? [footage.source] : footage.pieces) if (!have.has(range.mediaId)) wanted.add(range.mediaId);
-    if (wanted.size === 0) return;
+    for (const footage of usable.values()) for (const range of rangesOf(footage)) if (!have.has(range.mediaId)) wanted.add(range.mediaId);
+    if (wanted.size === 0) return usable;
     const labelled = this.doc.media.flatMap((m) => /^Source footage (\d+)$/.exec(m.label)?.[1] ?? []).map(Number);
     const first = Math.max(0, ...labelled) + 1;
     const ops: ProductionOp[] = [...wanted].map((mediaId, i) => ({ op: "addMedia", media: { mediaId, role: "b-roll", label: `Source footage ${first + i}` } }));
     await this.commit("Source footage", [{ id: `cs-footage-${digest([...wanted]).slice(0, 16)}`, ops }]);
+    return usable;
   }
 
   /**
@@ -2572,8 +2578,7 @@ export class Pass {
     if (!backgroundId || scenes.length === 0) return;
     const batches: Array<{ id: string; ops: ProductionOp[]; scope: { sceneIds: string[] } }> = [];
     const pending: Array<{ sceneId: string; changeSetId: string; fp: ReturnType<Pass["realizeFingerprint"]>; started: number; why: string }> = [];
-    const footageOf = this.sceneFootage();
-    await this.registerFootage(footageOf);
+    const footageOf = await this.registerFootage(this.sceneFootage());
     // Each scene is realized against the document as the earlier scenes' changes leave it.
     let working = this.doc;
     for (const scene of scenes) {
