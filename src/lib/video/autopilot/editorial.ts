@@ -29,7 +29,7 @@
 import { isBoundedText } from "@/lib/creative-brief";
 import { FORBIDDEN_TEXT } from "@/lib/video/capabilities/params";
 import { heldBy } from "@/lib/video/production/changes";
-import type { Claim, Production, ScriptChapter, ScriptLine } from "@/types/production";
+import type { Production, ScriptChapter, ScriptLine } from "@/types/production";
 import { isNarratorLine } from "./narration";
 import { speechMs } from "./scene-length";
 import { lineDigest, narratableClaims, untrustedBlock } from "./script";

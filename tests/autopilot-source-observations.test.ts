@@ -204,11 +204,26 @@ describe("the reviser of a run made from a source collection", () => {
     expect(SOURCE_REVISE_SYSTEM_PROMPT).toContain("cites every observation its reading rests on");
     const [input] = await inputsOf("reviser");
     const passage = await verifiedPassage();
-    expect(input).toContain(`Still citable: yes\n<untrusted-page-content>\nSomeone says the signal returned at dawn.\n</untrusted-page-content>\n${shown(passage)}`);
+    // Still citable, so shown with its quotes once, under its label.
+    expect(input).toContain(`Still citable: yes\n<untrusted-page-content>\nSomeone says the signal returned at dawn.\n</untrusted-page-content>\n\nClaims you may cite`);
     expect(input).toContain(`Label: C1\n<untrusted-page-content>\nSomeone says the signal returned at dawn.\n</untrusted-page-content>\n${shown(passage)}`);
     const [record] = await recordsOf("revise-line");
     expect(record.inputs.prompt).toBe(digest("2+source.1"));
     expect(record.inputs.transcripts).toEqual(expect.any(String));
+  });
+});
+
+describe("the reviser of a line citing an observation the collection no longer says", () => {
+  it("is shown the observation among the claims the line cited, its quote marked as no longer in the transcript", { timeout: 120_000 }, async () => {
+    await ws.create("Make a short film essay about waiting for a signal");
+    await pass();
+    await answer("reviser", { text: "Something changed in the room that morning.", claims: [] });
+    // The quoted words are no longer said: the observation is unsupported without a call, and the line citing it is revised.
+    const { report } = await pass(reworded("dawn.", "noon."));
+    expect(outcomes(report, "revise-line")).toContain("ran");
+    const [input] = await inputsOf("reviser");
+    expect(input).toContain(`Still citable: no\n<untrusted-page-content>\n${OBSERVATION}\n</untrusted-page-content>\nQuotes from the source (1), each with the transcript around it:\n\nQuote 1: no longer in the collection's transcript; only the quote is shown\n<untrusted-page-content>\nCited passage: "${DAWN}"\n</untrusted-page-content>`);
+    expect(input).toContain("Claims you may cite (0), each under its label:");
   });
 });
 
@@ -281,6 +296,21 @@ describe("a change to the source collection", () => {
     const { report } = await pass(reworded("someone", "nobody"));
     expect(outcomes(report, "review-chapter")).toEqual(["ran", "reused"]);
     expect((await inputsOf("critic")).at(-1)).toContain("Then nobody is still out there.");
+  });
+});
+
+describe("a person's edit in a source-driven chapter", () => {
+  it("costs no review when it takes the only line citing an observation out of the chapter's review", { timeout: 120_000 }, async () => {
+    await ws.create("Make a short film essay about waiting for a signal");
+    await pass();
+    const d = await doc();
+    const reading = d.script!.sections.flatMap((s) => s.lines).find((l) => l.text === READING)!;
+    const result = await ws.store.apply(ID, { id: "cs-mine", baseRevision: d.revision, at: AT, by: "user", summary: "My own line", ops: [{ op: "editScriptLine", lineId: reading.id, text: "I still remember that morning.", claimIds: [] }] } as never);
+    expect(result.status).toBe("applied");
+    const before = calls.length;
+    const { report } = await pass();
+    expect(outcomes(report, "review-chapter")).toEqual(["reused", "reused"]);
+    expect(calls.slice(before).filter((c) => c.role === "critic.editorial")).toEqual([]);
   });
 });
 

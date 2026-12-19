@@ -57,8 +57,9 @@ export const REVISE_SCHEMA = {
  * lines restate them one step on, so none reaches the prompt outside one. The
  * labels the line may cite are ours, printed outside the blocks exactly as
  * they must come back. In a run made from a source collection (`source`,
- * #482) each claim that is an observation, cited or citable, is shown with
- * its quotes in the transcript windows the verifier read them in.
+ * #482) each observation is shown once with its quotes in the transcript
+ * windows the verifier read them in: under its label when it may be cited,
+ * else among the claims the line cited.
  */
 export function reviseInput(args: {
   line: string;
@@ -87,7 +88,8 @@ export function reviseInput(args: {
       "",
       `Still citable: ${c.narratable ? "yes" : "no"}`,
       untrustedBlock(c.text),
-      ...passages(c.id),
+      // A claim still citable is shown with its quotes once, under its label below.
+      ...(c.narratable ? [] : passages(c.id)),
     ]),
     "",
     `Claims you may cite (${args.claims.length}), each under its label:`,
