@@ -137,7 +137,7 @@ The collection must exist and the library must hold the analysis of at least one
 Its production is a `hybrid` production, which admission lets hold quoted lines anchored to footage, and stays one for its life; a production started without a collection is a `script` production, as before.
 Before each pass of such a run the controller reads the collection as the media registry holds it then (its record and its media's analyses) and gives the pass a library built from that read, so a pass never sees two versions of the collection and a media transcribed later is in the next pass's library.
 A read that fails gives the pass no library, and the pass stops for want of one, buying nothing; a run without a collection reads nothing.
-Its script is a source script, whose dialogue sections quote the footage ([Script and the source collection](#script-and-the-source-collection), #477); beat scenes made from the collection come next under #398 (A4), and a production holding a dialogue scene is held before narration, realization and render until A5 ([Narration](#narration), #476).
+Its script is a source script, whose dialogue sections quote the footage ([Script and the source collection](#script-and-the-source-collection), #477); beat scenes made from the collection come next under #398 (A4), and its scenes are realized with the film's footage ([Narration](#narration), #483).
 
 The researcher (`src/lib/video/autopilot/source-research.ts`, its own prompt and version) reads the collection's research documents, labelled D1, D2 and on.
 Each holds whole scenes of one media's transcript, and a long scene's documents overlap by up to three sentences, so a line of dialogue is read in its context (the founder's decision of 2026-12-15 on #398).
@@ -387,7 +387,7 @@ The commit, and a rebuild of the line memory from the proposal, read no library,
 The step's fingerprint gains the source prompt version and each evidence quote with where it resolves now (its anchor, words and source range, whether it is offered, or that it does not resolve), never the library's version.
 A collection change that leaves those passages where they were buys no new script and lets a script recorded as committing be committed without a model call; one that moves or rewrites a passage is a new input, so a script recorded for the old passages is never committed with stale anchors.
 While a script is due, a pass whose library cannot be read, or no longer holds the collection, stops with a reason the person sees before any model call; a script present never reads the library.
-A production whose script holds a dialogue scene is then held before narration, realization and render until A5 ([Narration](#narration), #476).
+A dialogue scene is then realized as the film saying its words, and the render waits while one lacks its film clip or while the pass reports one it cannot realize (`dialogue_not_realized`, for example without the source library, or a scene that also holds narrator lines; [Narration](#narration), #483, #489).
 Beat scenes in a source script come next under #398.
 
 ### Length
@@ -596,11 +596,15 @@ A scene is a script section, so its take is its section's narration; the engines
 
 - **What a scene says.**
   Its script lines that may be narrated now (`lineNarratable`), joined by single spaces in Unicode NFC (`narrationText`), never the hooks; a held line is never sent or spoken, and a scene whose every line is held stays silent.
-  Only the narrator's own lines are narrated (`spokenLines`, #474): a quoted line, one anchored to words someone says in source footage (`spoken`) or spoken by anyone but the narrator, is never sent to the engine, placed as a take, charged or counted in the length estimate (`expectedSceneMs`), because the source's own sound says it; a scene that says nothing else stays silent, and a scene mixing both narrates the narrator's lines alone.
-  This is automatic production's choice of what to narrate only: the shared caption and take rules (`captionShown`, `takeSaysOnly`) are unchanged, and captions of quoted lines come with the realization of dialogue scenes (A5 under #398).
-- **A dialogue scene holds the production (#476).**
-  A scene with any line that is not a narrator line (`hasQuotedLine`) cannot be realized yet: its footage, its span snapped to the source and the a-roll track come with A5 under #398.
-  Until then the production is held with the material finding `dialogue_not_realized` on every pass and after Resume, with or without a narration cap: narration buys nothing (the other scenes keep the takes already placed, as while a scene's text cannot be shown), the dialogue scene is not laid out again, and no render is requested, even when every scene holds a realization made before the quotation was added.
+  Only the narrator's own lines are narrated (`spokenLines`, #474): a quoted line, one anchored to words someone says in source footage (`spoken`) or spoken by anyone but the narrator, is never sent to the engine, placed as a take, charged or counted in the length estimate (`expectedSceneMs`), because the source's own sound says it; a scene that says nothing else stays silent, and a scene mixing both is held (below).
+  This is automatic production's choice of what to narrate only: the shared caption and take rules (`captionShown`, `takeSaysOnly`) are unchanged, and a dialogue scene is the film with nothing over it, so its quoted lines have no captions (#483).
+- **A dialogue scene is the film (#483).**
+  A scene with any line that is not a narrator line (`hasQuotedLine`) is a dialogue scene, and it is never narrated.
+  In a run made from a source collection it is realized as one a-roll clip of the film at its quoted lines' anchored words, snapped with `snapRange`, with its own sound and nothing over it; the clip is the snapped span's whole frames, rounded down, so it never runs past the media.
+  A scene that also holds narrator lines is not realized: it is held with the material finding `dialogue_not_realized` naming the reason, so its take and captions stay as they are, and narration waits for it (#489).
+  A narrator scene shows the film's footage near the evidence of the first observation it cites (`footageCandidates`) on the b-roll track, in pieces of at most 6 s, muted at -96 dB, under its narration and captions, and keeps the brand background and title card when no footage is found.
+  Footage media the production does not use yet are registered as b-roll first.
+  The render waits while a dialogue scene lacks its film clip, or while the pass reports one it cannot realize (the material finding `dialogue_not_realized`, for example without the source library), even when an earlier pass left its clip; the narrator's scenes are still narrated unless a mixed scene holds narration.
   A quoted line is never in an editorial review's view and its section stays fixed for chapter repair, because automatic production may never revise it (`automaticMayRevise`); the critic is not shown it, and claim-driven revision leaves it as it is.
 - **No budget, no narration.**
   A run without a narration cap makes the silent version with an information finding (`narration_budget_not_set`), since narration spends the person's provider credits, and reaches `review` with estimated timings.
