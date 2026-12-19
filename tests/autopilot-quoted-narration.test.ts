@@ -188,7 +188,7 @@ describe("a quoted line (#474)", () => {
     expect(engine.requests.length).toBe(requests);
     expect(engine.requests.some((r) => r.text.includes(QUOTE))).toBe(false);
     expect((await ledger().readRun())!.budget.narrationCharacters).toBe(charged);
-    // The scene keeps what it had: a dialogue scene is never laid out again until it can be realized (#476).
+    // The scene keeps what it had: without the source library a dialogue scene is never laid out again (#476, #483).
     expect(takeOf(d, "scene-3")).toEqual(takeOf(before, "scene-3"));
   });
 
@@ -259,7 +259,7 @@ describe("a quoted line (#474)", () => {
     const scene2 = d.storyboard!.scenes.find((s) => s.id === "scene-2")!;
     expect(expectedSceneMs(d, scene2, narratableClaimIds(d), rate.wpm)).toBe(narratorSceneMs(narratorLines, rate.wpm));
     expect(narratorText).not.toContain("signal came back at dawn");
-    // Until A5, the production holding the quotations is held, so nothing is bought at all (#476).
+    // Without the source library the scene holding the quotations cannot be realized as the film, so nothing new is narrated (#483).
     const requests = engine.requests.length;
     const { run, report } = await pass();
     expect(run.state, run.reason ?? "").toBe("idle");

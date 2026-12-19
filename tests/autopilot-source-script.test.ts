@@ -378,6 +378,26 @@ describe("a run made from a source collection", () => {
     expect(new Set(opening.map((f) => f.source.inUs)).size).toBeGreaterThan(1);
   });
 
+  it("registers the film as b-roll when no quoted line anchors to it, and shows it under the narrator scenes (#483)", { timeout: 120_000 }, async () => {
+    // A script with narrator sections only: no dialogue, so the script step registered no footage.
+    const narratorOnly = { hooks: [HOOK], chapters: [{ title: "A door left closed", sections: [narrator("hook", NARRATOR_LINES, { 1: ["C4"] })] }, { title: "What they choose", sections: [narrator("point", CLOSING_LINES, { 0: ["C2"], 1: ["C3"] })] }] };
+    await writeFile(path.join(ws.fakeDir, "output-director.json"), JSON.stringify(narratorOnly));
+    const { run } = await pass();
+    expect([run.state, run.reason]).toEqual(["idle", null]);
+    const done = await doc();
+    expect(lines(done).filter((l) => l.speaker !== "narrator")).toEqual([]);
+    expect(done.media).toContainEqual({ mediaId: CLIP, role: "b-roll", label: "Source footage 1" });
+    expect(done.media.filter((m) => m.mediaId === CLIP)).toHaveLength(1);
+    expect(done.storyboard!.scenes.every((s) => s.realization)).toBe(true);
+    const footage = done.timeline.tracks.find((t) => t.id === "t-images")!.clips.filter((c): c is VideoClip => c.kind === "video");
+    expect(footage.length).toBeGreaterThan(0);
+    for (const f of footage) {
+      expect(f.source.mediaId).toBe(CLIP);
+      expect(f.audio?.gainDb).toEqual([{ frame: 0, value: -96 }]);
+    }
+    for (const scene of done.storyboard!.scenes) expect(footage.some((f) => f.sceneId === scene.id)).toBe(true);
+  });
+
   it("makes no model call on a second pass, and its line memory holds each quoted line's words, also when rebuilt from the proposal", { timeout: 120_000 }, async () => {
     await pass();
     const calls = (await roles()).length;

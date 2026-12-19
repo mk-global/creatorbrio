@@ -2536,6 +2536,22 @@ export class Pass {
   }
 
   /**
+   * Registers, as b-roll, the film media the scenes' footage is taken from that the production does not use yet (#483): a
+   * narrator scene shows the film near its evidence, which no quoted line need anchor to, so the script step did not
+   * register it. A media the production already has (a-roll, say) is left as it is.
+   */
+  private async registerFootage(footageOf: Map<string, SceneFootage>): Promise<void> {
+    const have = new Set(this.doc.media.map((m) => m.mediaId));
+    const wanted = new Set<string>();
+    for (const footage of footageOf.values()) for (const range of footage.kind === "dialogue" ? [footage.source] : footage.pieces) if (!have.has(range.mediaId)) wanted.add(range.mediaId);
+    if (wanted.size === 0) return;
+    const labelled = this.doc.media.flatMap((m) => /^Source footage (\d+)$/.exec(m.label)?.[1] ?? []).map(Number);
+    const first = Math.max(0, ...labelled) + 1;
+    const ops: ProductionOp[] = [...wanted].map((mediaId, i) => ({ op: "addMedia", media: { mediaId, role: "b-roll", label: `Source footage ${first + i}` } }));
+    await this.commit("Source footage", [{ id: `cs-footage-${digest([...wanted]).slice(0, 16)}`, ops }]);
+  }
+
+  /**
    * Realizes every scene the person does not hold, with its take when it is
    * narrated (#348). With `keepNarrated` (a pass that stops before narration
    * is settled) a scene that has a take on the narration track is left as it is.
@@ -2546,9 +2562,10 @@ export class Pass {
     if (!backgroundId || scenes.length === 0) return;
     const batches: Array<{ id: string; ops: ProductionOp[]; scope: { sceneIds: string[] } }> = [];
     const pending: Array<{ sceneId: string; changeSetId: string; fp: ReturnType<Pass["realizeFingerprint"]>; started: number; why: string }> = [];
+    const footageOf = this.sceneFootage();
+    await this.registerFootage(footageOf);
     // Each scene is realized against the document as the earlier scenes' changes leave it.
     let working = this.doc;
-    const footageOf = this.sceneFootage();
     for (const scene of scenes) {
       const started = Date.now();
       // The engine's rule: a scene the person marked, edited by hand or filled
