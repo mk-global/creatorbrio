@@ -31,7 +31,7 @@ import { fit } from "./research";
 import { wholeWords } from "./source-research";
 import { CLAIM_VERDICTS, type Claim, type ClaimVerdict, type ClaimVerification } from "@/types/production";
 import type { ResearchSource } from "@/types/research";
-import type { SourceLibrary, TranscriptChunk } from "@/types/source-library";
+import type { SourceLibrary, TranscriptChunk, WordSpan } from "@/types/source-library";
 
 /** Raised when the prompt changes. */
 export const VERIFY_PROMPT_VERSION = 2;
@@ -135,13 +135,23 @@ export function chunksByBlob(library: SourceLibrary, collectionId: string): Map<
  * the cited words.
  */
 export function transcriptWindow(library: SourceLibrary, chunks: ReadonlyMap<string, TranscriptChunk>, collectionId: string, blob: string, quote: string): TranscriptWindow | null {
-  const chunk = chunks.get(blob);
-  const span = chunk ? library.resolveChunkQuote(chunk.id, quote) : uniqueSpan(library, collectionId, quote);
+  const span = evidenceSpan(library, chunks, collectionId, blob, quote);
   const context = span ? library.contextOf(span.anchor) : null;
   if (!span || !context) return null;
   const at = context.at.map((s) => s.text);
   if (!locateQuote(at.join(" "), span.text)) return null;
   return { scene: context.scene?.summary ?? null, before: context.before.map((s) => s.text), at, after: context.after.map((s) => s.text) };
+}
+
+/**
+ * The transcript words a quote cited from a source collection resolves to now: in the document its source stored
+ * (found by the source's `blob`), while that document is still one of the collection's, exactly as research resolved
+ * it; otherwise wherever the collection's transcript says the quote as whole words, once and only once. Null when it
+ * resolves nowhere. Verification reads a passage's window from it, and the source script (#477) quotes inside it.
+ */
+export function evidenceSpan(library: SourceLibrary, chunks: ReadonlyMap<string, TranscriptChunk>, collectionId: string, blob: string, quote: string): WordSpan | null {
+  const chunk = chunks.get(blob);
+  return chunk ? library.resolveChunkQuote(chunk.id, quote) : uniqueSpan(library, collectionId, quote);
 }
 
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });

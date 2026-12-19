@@ -34,7 +34,7 @@ import type { GeneratedOrigin, ImportResult, MediaRegistry } from "@/lib/video/m
 import { AUTO_LABEL_PREFIX, type ProductionOp, type ScopeTarget } from "@/lib/video/production/changes";
 import type { LoadResult, MutationResult, ProductionStore } from "@/lib/video/production/store/store";
 import { readTranscript, takeWordsOf, writeTranscript } from "@/lib/video/narration/transcripts";
-import type { Production, Transcript } from "@/types/production";
+import type { MediaKind, Production, Transcript } from "@/types/production";
 
 import { SERVICE_RUN_PREFIX, isServiceRunId } from "./run-ids";
 import { readSourceText, writeSourceText } from "./source-files";
@@ -151,6 +151,11 @@ export class ProductionService {
   /** A narration take's word timings, or null when none are kept for it. */
   readTranscript(productionId: string, mediaId: string): Promise<Transcript | null> {
     return readTranscript(this.#store.root, productionId, mediaId);
+  }
+
+  /** The kind of a registered media (video, audio or image), or null when it is not registered: what a quoted line may anchor to (#477). */
+  async mediaKind(mediaId: string): Promise<MediaKind | null> {
+    return (await this.#media.get(mediaId))?.kind ?? null;
   }
 
   /** The stored original of a registered media, to read it (the narration check, #348); null when it is not registered. */

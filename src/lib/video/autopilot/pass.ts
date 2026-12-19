@@ -47,7 +47,8 @@ import { findSourceLinks, retrieveLinks, withoutSourceLinks, type SourceOutcome 
 import { claimBasis, currentVerification, lineNarratable, narratableClaimIds, needsVerification } from "@/lib/video/production/claims";
 import { isCaptionsClip } from "@/lib/video/capabilities/catalog";
 import { sceneCaption, sceneCaptionSource } from "@/lib/video/production/narration";
-import { isLineRevision, isScriptProposal, lineDigest, narratableClaims, parseScript, proposedLines, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, scriptBudget, scriptInput, scriptOps } from "./script";
+import { isLineRevision, isScriptProposal, lineDigest, narratableClaims, parseScript, proposedLines, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, scriptBudget, scriptInput, scriptOps, type NarratableClaim } from "./script";
+import { parseSourceScript, resolveEvidence, sourceOffer, sourceScriptInput, sourceScriptInputs, SOURCE_SCRIPT_SCHEMA, SOURCE_SCRIPT_SYSTEM_PROMPT, type SourceOffer } from "./source-script";
 import { expectedSceneMs, speechMs } from "./scene-length";
 import { DEFAULT_RATE, measuredRate, type VoiceRate } from "./voice-rate";
 import { automaticMayRevise, citesOf, isWrittenLine, judgeLine, LINE_WRITERS, lineMemories, linksDigest, memoryOutputs, type ClaimBases, type LineMemory } from "./line-memory";
@@ -94,6 +95,8 @@ const SCRIPT_RETRY = "start a new production to write it again, or change the in
 const STORED_SCRIPT_INVALID = `the stored script is not valid, so Resume would stop here again; ${SCRIPT_RETRY}`;
 /** A run made from a source collection researches only that collection: with no library to read it from, it waits for the person. */
 const NO_SOURCE_LIBRARY = "this run researches a source collection, but no source library is available to read it from; Resume once the library is set up";
+const NO_SOURCE_LIBRARY_SCRIPT = "this run writes its script from a source collection, but no source library is available to read it from; Resume once the library is set up";
+const NO_SOURCE_COLLECTION_SCRIPT = "this run writes its script from a source collection that is no longer in the source library; Resume once the collection is back";
 const STORED_RESEARCH_INVALID = "the stored research proposal is not valid, so Resume would stop here again; start a new production to research again, or change the instruction through the Production API and then press Resume";
 /**
  * What the person can do about a claim that could not be verified. The Studio does not edit claims; the Production API does, and a claim
@@ -1075,20 +1078,27 @@ export class Pass {
       prompt: SCRIPT_PROMPT_VERSION,
     };
     // The voice's rate is an input of a script still to be written only: a script present is never rewritten, so its rate is not read (#396).
-    const sameInputs = (record: StepRecord) => Object.keys(record.inputs).length === Object.keys(inputs).length + 1 && Object.entries(inputs).every(([name, value]) => record.inputs[name] === digest(value));
+    const keysMatch = (record: StepRecord, all: Record<string, unknown>) => Object.keys(record.inputs).length === Object.keys(all).length + 1 && Object.entries(all).every(([name, value]) => record.inputs[name] === digest(value));
+    const sameInputs = (record: StepRecord) => keysMatch(record, inputs);
+    // A run made from a source collection writes a source script (#477), whose record also names the passages it may quote; they are read only while a script is due.
+    const collectionId = this.run.source?.collectionId ?? null;
     if (this.doc.script || this.doc.storyboard) {
       const last = await this.lastRecord("script", unit);
-      if (last && !sameInputs(last) && (last.inputs.brief !== digest(inputs.brief) || last.inputs.target !== digest(inputs.target))) {
+      const unchanged = (record: StepRecord) => (collectionId === null ? sameInputs(record) : Object.entries(inputs).every(([name, value]) => record.inputs[name] === digest(value)));
+      if (last && !unchanged(last) && (last.inputs.brief !== digest(inputs.brief) || last.inputs.target !== digest(inputs.target))) {
         this.findings.push({ code: "instruction_changed", severity: "info", message: "the brief or its target length changed after the script was written; the script is kept as it is" });
       }
-      this.report("script", unit, "reused", last && sameInputs(last) ? "unchanged" : "a script is present; it is never rewritten whole", started);
+      this.report("script", unit, "reused", last && unchanged(last) ? "unchanged" : "a script is present; it is never rewritten whole", started);
       return;
     }
     if (!brief.objective?.value) throw new Stop("failed", "the production has no instruction to start from");
+    const source = collectionId === null ? null : await this.sourceOffer(claims, collectionId, started);
+    const all: Record<string, unknown> = source ? { ...inputs, ...sourceScriptInputs(source.offer) } : inputs;
+    const sameAll = (record: StepRecord) => keysMatch(record, all);
     const rate = await this.voiceRate();
-    const fp = fingerprint({ kind: "script", unit, inputs: { ...inputs, rate: rate.wpm } });
+    const fp = fingerprint({ kind: "script", unit, inputs: { ...all, rate: rate.wpm } });
     // A script bought for these inputs at another rate is committed, never bought again: the rate moves as takes are bought (#396).
-    let record = (await this.deps.ledger.readStep(fp.fingerprint)) ?? (await this.deps.ledger.listSteps()).filter((r) => r.kind === "script" && r.unit === unit && (r.status === "committing" || r.status === "succeeded") && sameInputs(r)).sort((a, b) => a.at.localeCompare(b.at)).pop() ?? null;
+    let record = (await this.deps.ledger.readStep(fp.fingerprint)) ?? (await this.deps.ledger.listSteps()).filter((r) => r.kind === "script" && r.unit === unit && (r.status === "committing" || r.status === "succeeded") && sameAll(r)).sort((a, b) => a.at.localeCompare(b.at)).pop() ?? null;
     let cost: number | null = null;
     let model: string | null = null;
     let why = claims.length === 0 ? "no script yet; no claim may be narrated, so it states no facts" : "no script yet";
@@ -1099,17 +1109,19 @@ export class Pass {
       const bought = await this.callModel({
         role: "director.script",
         // Its attempts are counted without the rate, so a rate that moved between them never allows more.
-        fingerprint: fingerprint({ kind: "script", unit, inputs }).fingerprint,
+        fingerprint: fingerprint({ kind: "script", unit, inputs: all }).fingerprint,
         step: { kind: "script", unit, started },
         what: "the script",
         exhausted: `the script was attempted ${MAX_ATTEMPTS} times without being kept; ${SCRIPT_RETRY}`,
-        systemPrompt: SCRIPT_SYSTEM_PROMPT,
-        schema: SCRIPT_SCHEMA,
-        input: scriptInput(this.doc, this.deps.brand.name, claims, budget),
+        systemPrompt: source ? SOURCE_SCRIPT_SYSTEM_PROMPT : SCRIPT_SYSTEM_PROMPT,
+        schema: source ? SOURCE_SCRIPT_SCHEMA : SCRIPT_SCHEMA,
+        input: source ? sourceScriptInput(this.doc, this.deps.brand.name, claims, source.offer, budget) : scriptInput(this.doc, this.deps.brand.name, claims, budget),
       });
       cost = bought.costUsd;
       model = bought.model;
-      const parsed = parseScript(bought.output, claims, budget, { maxDurationMs: this.doc.format.maxDurationMs, fps: this.doc.format.fps });
+      const format = { maxDurationMs: this.doc.format.maxDurationMs, fps: this.doc.format.fps };
+      // A quotation is resolved against the library read for this pass's inputs, so the words recorded are where the fingerprint says the passages are.
+      const parsed = source ? parseSourceScript(bought.output, claims, source.offer, source.library, collectionId!, budget, format) : parseScript(bought.output, claims, budget, format);
       if (!parsed.ok) {
         this.report("script", unit, "failed", parsed.message, started, cost, model);
         throw new Stop("failed", `the script was not usable: ${parsed.message}; Resume tries again`);
@@ -1123,10 +1135,32 @@ export class Pass {
     if (!isScriptProposal(proposal, this.knownClaimIds())) throw new Stop("failed", STORED_SCRIPT_INVALID);
     const outputs = this.lineOutputsOf(record!, this.knownClaimIds());
     if (claims.length === 0) this.findings.push({ code: "no_narratable_claims", severity: "info", message: "no claim was assessed as supported by its sources, so the script states no facts" });
-    await this.commit("Narrated script", [{ id: record!.changeSetId!, ops: scriptOps(proposal, rate.wpm) }]);
+    // A quoted line's footage is registered as the production's a-roll in the same change set; a commit reads no library (#477).
+    await this.commit("Narrated script", [{ id: record!.changeSetId!, ops: scriptOps(proposal, rate.wpm, { fps: this.doc.format.fps, present: new Set(this.doc.media.map((m) => m.mediaId)) }) }]);
     await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs: { ...outputs, scenes: digest(this.sceneIds()) }, at: this.deps.now() });
     this.report("script", unit, "ran", why, started, cost, model);
     await this.advanceStage("storyboard", [record!.fingerprint]);
+  }
+
+  /**
+   * What a source script may quote (#477): each claim's evidence resolved in the collection's transcript now, offered
+   * where its footage is registered as video and the production uses it, if at all, as a-roll or b-roll, so the change
+   * set that registers it and anchors lines to it is admitted. A library that cannot be read, or that no longer holds the
+   * collection, stops the run before any model call.
+   */
+  private async sourceOffer(claims: NarratableClaim[], collectionId: string, started: number): Promise<{ offer: SourceOffer; library: SourceLibrary }> {
+    const library = this.deps.library;
+    const unreadable = !library ? NO_SOURCE_LIBRARY_SCRIPT : library.collection(collectionId) === null ? NO_SOURCE_COLLECTION_SCRIPT : null;
+    if (unreadable) {
+      this.report("script", this.productionId, "failed", "the source collection cannot be read", started);
+      throw new Stop("failed", unreadable);
+    }
+    const evidence = resolveEvidence(this.doc, claims, library!, chunksByBlob(library!, collectionId), collectionId);
+    const mediaIds = [...new Set(evidence.flatMap((e) => e.passages.flatMap((p) => (p.span ? [p.span.mediaId] : []))))];
+    const kinds = new Map(await Promise.all(mediaIds.map(async (id) => [id, await this.deps.service.mediaKind(id)] as const)));
+    const roles = new Map(this.doc.media.map((m) => [m.mediaId, m.role]));
+    const footage = (id: string) => kinds.get(id) === "video" && (!roles.has(id) || roles.get(id) === "a-roll" || roles.get(id) === "b-roll");
+    return { offer: sourceOffer(evidence, footage), library: library! };
   }
 
   /** A line in the document as it is now, with its section; null once it is gone. */
