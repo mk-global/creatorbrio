@@ -6,11 +6,9 @@
  * CREATORBRIO_WHISPER_MODEL or `say` is missing (CI has none of them); the
  * rest need FFmpeg only.
  */
-import { execFile } from "node:child_process";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import { afterAll, describe, expect, it } from "vitest";
 
 import { analyserKey, SHOTS, shotsAnalyser, SPEECH, speechAnalyser, SUBTITLES, subtitlesAnalyser, type SpeechOutput } from "@/lib/video/library/analysers";
@@ -22,12 +20,11 @@ import { toolPath } from "@/lib/video/media/tools";
 import { WHISPER_MODEL_ENV } from "@/lib/video/narration/whisper";
 import type { SourceCollection } from "@/types/source-library";
 import { FFMPEG_MISSING } from "./helpers/media-fixtures";
+import { SAY, spokenClip as clip } from "./helpers/spoken-clip";
 
-const run = promisify(execFile);
 const quiet = () => undefined;
 const noPreview: Builder = async () => ({ files: [], color: "none" });
 const MODEL = process.env[WHISPER_MODEL_ENV]?.trim() ?? "";
-const SAY = process.platform === "darwin" ? "/usr/bin/say" : null;
 const SPEECH_MISSING = FFMPEG_MISSING ?? (toolPath("whisper-cli") ? null : "whisper.cpp is not installed") ?? (MODEL ? null : `${WHISPER_MODEL_ENV} is not set`) ?? (SAY ? null : "macOS say is not here");
 const collection = (mediaIds: string[]): SourceCollection => ({
   id: "spoken",
@@ -78,32 +75,6 @@ describe("silences and where a media is cut", () => {
     expect(speechAfter(silences, 1200, 1500)).toBe(1200);
   });
 });
-
-/** A video under gray of `seconds`, with `text` spoken from 1 s by `say` when given, an English SubRip stream when asked, and no sound when `silent`. */
-async function clip(dir: string, name: string, options: { text?: string; seconds: number; subtitles?: boolean; silent?: boolean; audioSeconds?: number; audioOffset?: number }): Promise<string> {
-  const ffmpeg = toolPath("ffmpeg")!;
-  const out = path.join(dir, name);
-  const inputs = ["-f", "lavfi", "-i", `color=gray:s=160x90:r=24:d=${options.seconds}`];
-  const maps = ["-map", "0:v"];
-  if (options.text) {
-    const spoken = path.join(dir, `${name}.aiff`);
-    await run(SAY!, ["-o", spoken, options.text]);
-    inputs.push(...(options.audioOffset ? ["-itsoffset", String(options.audioOffset)] : []), "-i", spoken);
-    maps.push("-filter_complex", `[1:a]adelay=1000|1000,apad=whole_dur=${options.audioSeconds ?? options.seconds}[a]`, "-map", "[a]");
-  } else if (!options.silent) {
-    inputs.push("-f", "lavfi", "-i", `sine=frequency=440:duration=${options.seconds}`);
-    maps.push("-map", "1:a");
-  }
-  if (options.subtitles) {
-    const srt = path.join(dir, `${name}.srt`);
-    await (await import("node:fs/promises")).writeFile(srt, "1\n00:00:01,000 --> 00:00:02,500\nOpen the door.\n");
-    inputs.push("-i", srt);
-    maps.push("-map", `${inputs.filter((a) => a === "-i").length - 1}:s`, "-c:s", "srt", "-metadata:s:s:0", "language=eng");
-  }
-  const length = options.audioSeconds ? [] : ["-t", String(options.seconds)];
-  await run(ffmpeg, ["-v", "error", "-y", ...inputs, ...maps, "-c:v", "libx264", "-pix_fmt", "yuv420p", ...(options.silent ? [] : ["-c:a", "aac"]), ...length, out]);
-  return out;
-}
 
 const dirs: string[] = [];
 afterAll(async () => {
