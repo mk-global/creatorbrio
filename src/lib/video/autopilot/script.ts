@@ -781,7 +781,7 @@ export function scriptOps(
         visual: {
           mode: "title-card",
           description: scene.dialogue
-            ? "Quoted source footage (until dialogue scenes can be made into video)"
+            ? "Quoted source footage"
             : "Chapter title on the brand background (until #275 authors scenes)",
           layers: [],
         },

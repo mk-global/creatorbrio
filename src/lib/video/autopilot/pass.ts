@@ -24,11 +24,13 @@ import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 
 import { AUTO_LABEL_PREFIX, heldBy, type ProductionOp, type ScopeTarget } from "@/lib/video/production/changes";
-import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, sceneMs, writeBackground } from "./materialize";
+import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, sceneMs, writeBackground, footagePieces, framesFor, type SceneFootage } from "./materialize";
+import { footageCandidates, snapRange } from "@/lib/video/library/composition";
+import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import { CHECK_POLICY, checkRender, checkScene, RENDER_VALIDATOR, SCENE_VALIDATOR, type RenderEvidence } from "./checks";
 import { changedInputs, clipSlice, digest, fingerprint, productionSlice, sceneSlice } from "./fingerprint";
 import { remainingNarrationCharacters, remainingUsd, type KeptTake, type Ledger } from "./ledger";
-import { expectedCharacters, hasQuotedLine, isNarratorLine, narrateInputs, narrationFile, narrationLabel, narrationText, NARRATION_GENERATOR, sectionDirection, takeTranscript, textSent, voiceToFix, writeNarration, DIALOGUE_NOT_REALIZED, type SceneNarration } from "./narration";
+import { expectedCharacters, hasQuotedLine, isNarratorLine, narrateInputs, narrationFile, narrationLabel, narrationText, NARRATION_GENERATOR, sectionDirection, takeTranscript, textSent, voiceToFix, writeNarration, type SceneNarration } from "./narration";
 import { expectedLengthFinding, expectedNarratedMs, lengthFinding } from "./narration-length";
 import { MAX_WORD_DIFFERENCE, NARRATION_CHECK, wordDifference, type Transcriber } from "./narration-check";
 import { DEFAULT_NARRATION_MODELS, defaultEngine, LOCAL_ENGINE_ENV, NARRATION_ENGINE_CHARGES, requestChanges, voiceSnapshot, type NarrationInstallation } from "@/lib/video/narration/config";
@@ -55,12 +57,12 @@ import { automaticMayRevise, citesOf, isWrittenLine, judgeLine, LINE_WRITERS, li
 import { parseRevision, REVISE_PROMPT_VERSION, REVISE_SCHEMA, REVISE_SYSTEM_PROMPT, reviseInput, SOURCE_REVISE_PROMPT_VERSION, SOURCE_REVISE_SYSTEM_PROMPT } from "./revise";
 import { chapterViews, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORIAL_PROMPT_VERSION, EDITORIAL_RUBRIC_VERSION, editorialPromptVersion, editorialRubricVersion, previousEditorialPromptVersions, SOURCE_EDITORIAL_PROMPT_VERSION, INTERPRETATION_RUBRIC_VERSION, failsClosed, isStoredFindings, keepsOrder, MAX_REPAIR_ROUNDS, parseFindings, RUBRIC_ITEMS, SOURCE_CRITIC_SCHEMA, SOURCE_CRITIC_SYSTEM_PROMPT, SOURCE_RUBRIC_ITEMS, takenOn, type ChapterRepair, type ChapterView, type EditorialFinding } from "./editorial";
 import { canCommit, isChapterRepair, linesWritten, parseRepair, REPAIR_SCHEMA, REPAIR_SYSTEM_PROMPT, repairInput, repairOps, roomMs, sectionsOf, SOURCE_REPAIR_SYSTEM_PROMPT, tooLong } from "./editorial-repair";
-import { chunksByBlob, citesTranscript, contextAround, isStoredVerification, isTranscriptSource, locateQuote, parseVerdict, sameVerification, TRANSCRIPT_LAYOUT_VERSION, TRANSCRIPT_VERIFIER_SYSTEM_PROMPT, transcriptWindow, unsupportedWithoutPassages, verificationOf, VERIFIER_SYSTEM_PROMPT, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, VERIFY_SCHEMA, verifyInput, type LocatedPassage, type TranscriptWindows } from "./verification";
+import { chunksByBlob, citesTranscript, contextAround, isStoredVerification, isTranscriptSource, locateQuote, parseVerdict, sameVerification, TRANSCRIPT_LAYOUT_VERSION, TRANSCRIPT_VERIFIER_SYSTEM_PROMPT, transcriptWindow, unsupportedWithoutPassages, verificationOf, VERIFIER_SYSTEM_PROMPT, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, VERIFY_SCHEMA, verifyInput, evidenceSpan, type LocatedPassage, type TranscriptWindows } from "./verification";
 import { fit, hasResearch, isResearchProposal, parseResearch, RESEARCH_PROMPT_VERSION, RESEARCH_SCHEMA, RESEARCHER_SYSTEM_PROMPT, researchInput, researchOps, SEARCH_CAP_USD, storableUrl, type ResearchProposal } from "./research";
 import { parseSourceResearch, readCollection, SOURCE_RESEARCH_SCHEMA, SOURCE_RESEARCHER_SYSTEM_PROMPT, sourceResearchInputs, type SourceReading } from "./source-research";
 import type { SourceLibrary, TranscriptChunk } from "@/types/source-library";
 import { LIMITS } from "@/lib/video/production/limits";
-import { CLAIM_VERDICTS, PRODUCTION_STAGES, type Claim, type ClaimVerification, type NarrationDirection, type NarrationEngineName, type Production, type ProductionStage, type Scene, type VoiceSettings } from "@/types/production";
+import { CLAIM_VERDICTS, PRODUCTION_STAGES, type Claim, type ClaimVerification, type NarrationDirection, type NarrationEngineName, type Production, type ProductionStage, type Scene, type SourceRange, type VoiceSettings } from "@/types/production";
 import type { BrandNarration } from "@/types/brand";
 import type { LoadedProduction } from "@/lib/video/production/store/store";
 import { captionTexts } from "@/lib/video/production/caption-source";
@@ -1955,9 +1957,7 @@ export class Pass {
     for (const { scene, text } of order) {
       if (text !== "" && heldBy(this.doc, scene)) this.heldNarrate.set(scene.id, fingerprint({ kind: "narrate", unit: scene.id, inputs: narrateInputs(engineName, voice, sectionDirection(voice, this.doc, scene, ok), text) }).fingerprint);
     }
-    // A production with a dialogue scene is held: nothing is bought, and the narrator scenes keep their takes (#476).
-    const dialogue = scenes.filter((s) => hasQuotedLine(this.doc, s));
-    if (dialogue.length > 0) return this.waitForDialogue(dialogue, speaking, waits, engineName, voice, ok, fix, started);
+    // A dialogue scene says nothing the narrator says (#474), so it is never narrated; it is realized as the film itself (#483).
     // A scene whose text cannot be shown is never realized, so nothing new is narrated until it can be;
     // the scenes already narrated keep their takes, so none is laid out again meanwhile (#366).
     const unfit = speaking.filter((o) => !waits(o.scene) && realizeBlockers(this.doc, o.scene).length > 0);
@@ -2164,17 +2164,6 @@ export class Pass {
     const kept = this.narration.size > 0 ? "nothing new is narrated until that is fixed; the scenes already narrated keep their narration, and the takes already bought are kept" : "the video is silent until that is fixed; the takes already bought are kept";
     this.findings.push({ code: "narration_waits_for_text", severity: "info", message: `${names} ${unfit.length === 1 ? "has" : "have"} a title or lines that cannot be shown, so ${kept}` });
     this.report("narrate", this.productionId, "skipped", "narration_waits_for_text", started);
-  }
-
-  /**
-   * While a scene quotes the source footage, nothing is bought or placed: dialogue scenes cannot be realized yet (A5
-   * under #398), so the video cannot be finished. The other scenes keep the takes already placed, as `waitForText`
-   * keeps them, so nothing is laid out silent and narrated again once the hold is lifted (#476).
-   */
-  private async waitForDialogue(dialogue: Scene[], speaking: ReadonlyArray<{ scene: Scene; text: string }>, waits: (scene: Scene) => boolean, engineName: NarrationEngineName, voice: VoiceSettings, ok: ReadonlySet<string>, fix: { voice: VoiceSettings; dropped: number } | null, started: number): Promise<void> {
-    await this.keepPlacedTakes(dialogue, speaking, waits, engineName, voice, ok, fix);
-    this.findings.push({ code: "dialogue_not_realized", severity: "material", message: DIALOGUE_NOT_REALIZED });
-    this.report("narrate", this.productionId, "skipped", "dialogue_not_realized", started);
   }
 
   /** Keeps, for this pass, the current take of each speaking scene not excluded or waiting whose take is already placed; buys nothing. */
@@ -2528,7 +2517,7 @@ export class Pass {
 
   // -- realize and layout --------------------------------------------------------
 
-  private realizeFingerprint(sceneId: string, narration: SceneNarration | null = this.narration.get(sceneId) ?? null) {
+  private realizeFingerprint(sceneId: string, narration: SceneNarration | null = this.narration.get(sceneId) ?? null, footage: SceneFootage | null = null) {
     const scene = this.doc.storyboard!.scenes.find((s) => s.id === sceneId)!;
     return fingerprint({
       kind: "realize",
@@ -2536,14 +2525,109 @@ export class Pass {
       inputs: {
         title: scene.title,
         caption: sceneCaption(this.doc, scene),
-        durationMs: sceneMs(scene, narration),
+        durationMs: sceneMs(scene, narration, footage),
         background: backgroundMediaId(this.doc),
         canvas: { width: this.doc.format.width, height: this.doc.format.height, fps: this.doc.format.fps },
         capabilities: [TITLE_CARD, CAPTION_CAP],
         // Only a narrated scene names its take (whose words its media id fixes), so a silent scene's evidence is what it was before narration existed.
         ...(narration ? { narration: narration.mediaId } : {}),
+        // Only a scene of a run made from a source collection shown with film footage names it (#483): a generated scene's evidence is unchanged.
+        ...(footage ? { footage } : {}),
       },
     });
+  }
+
+  /**
+   * The film footage each scene of a run made from a source collection is realized with (#483), in storyboard order: a
+   * dialogue scene's quoted words resolved through the library into one range, snapped to whole sentences and shot cuts;
+   * a narrator scene's footage near the evidence of the first observation it cites (a scene citing none uses the nearest
+   * scene's), as long as the scene, from whole shots where it can be. Footage placed is not offered again. Empty in a run
+   * made from the web or without the library; a scene whose footage cannot be found keeps the brand background.
+   */
+  private sceneFootage(): Map<string, SceneFootage> {
+    const out = new Map<string, SceneFootage>();
+    const collectionId = this.run.source?.collectionId ?? null;
+    const library = this.deps.library;
+    if (collectionId === null || !library) return out;
+    const scenes = this.doc.storyboard?.scenes ?? [];
+    const lines = new Map((this.doc.script?.sections ?? []).flatMap((s) => s.lines.map((l) => [l.id, l] as const)));
+    const claims = new Map((this.doc.research?.claims ?? []).map((c) => [c.id, c]));
+    const sources = new Map((this.doc.research?.sources ?? []).map((s) => [s.id, s]));
+    const chunks = chunksByBlob(library, collectionId);
+    const evidenceOf = (claimId: string): SourceRange | null => {
+      for (const e of claims.get(claimId)?.evidence ?? []) {
+        const source = sources.get(e.sourceId);
+        if (!source || !isTranscriptSource(source)) continue;
+        const span = evidenceSpan(library, chunks, collectionId, source.blob, e.quote);
+        if (span) return span.range;
+      }
+      return null;
+    };
+    // The evidence of each narrator scene, then a scene citing none takes the nearest earlier one's, else the nearest later one's.
+    const evidence = scenes.map((scene) => {
+      if (hasQuotedLine(this.doc, scene)) return null;
+      for (const id of scene.scriptLineIds) for (const claimId of lines.get(id)?.claimIds ?? []) {
+        const range = evidenceOf(claimId);
+        if (range) return range;
+      }
+      return null;
+    });
+    const filled = evidence.map((e, i) => e ?? [...evidence.slice(0, i)].reverse().find((x) => x !== null) ?? evidence.slice(i + 1).find((x) => x !== null) ?? null);
+    const placed: SourceRange[] = [];
+    scenes.forEach((scene, i) => {
+      try {
+        if (hasQuotedLine(this.doc, scene)) {
+          const spans = scene.scriptLineIds.flatMap((id) => {
+            const anchor = lines.get(id)?.spoken;
+            const span = anchor ? library.spanOf(anchor) : null;
+            return span ? [span.range] : [];
+          });
+          if (spans.length === 0 || spans.some((r) => r.mediaId !== spans[0].mediaId)) return;
+          const range = { mediaId: spans[0].mediaId, inUs: Math.min(...spans.map((r) => r.inUs)), outUs: Math.max(...spans.map((r) => r.outUs)) };
+          const source = snapRange(library, range);
+          out.set(scene.id, { kind: "dialogue", source });
+          placed.push(source);
+          return;
+        }
+        const near = filled[i];
+        if (!near) return;
+        // Pieces of at most a few seconds, each the nearest footage to the evidence not shown yet; when the film near it is used up, the nearest not in this scene, then the nearest at all.
+        const pieces: SourceRange[] = [];
+        for (const frames of footagePieces(this.doc, framesFor(this.doc, sceneMs(scene, this.narration.get(scene.id) ?? null)))) {
+          const durationUs = framesToSourceSpanUs(frames, this.doc.format.fps);
+          const [best] = [placed, pieces, []].flatMap((exclude) => footageCandidates(library, near, { durationUs, exclude, limit: 1 }));
+          if (!best) return;
+          pieces.push(best.range);
+          placed.push(best.range);
+        }
+        out.set(scene.id, { kind: "footage", pieces });
+      } catch {
+        // A range the library cannot place (outside its media, too long for it) leaves the scene as it would be without footage.
+      }
+    });
+    return out;
+  }
+
+  /**
+   * Registers, as b-roll, the film media the scenes' footage is taken from that the production does not use yet (#483): a
+   * narrator scene shows the film near its evidence, which no quoted line need anchor to, so the script step did not
+   * register it. A media the production already has (a-roll, say) is left as it is. Returns the footage to use, without
+   * the scenes whose film the media registry does not hold as video, which are realized as they would be without footage.
+   */
+  private async registerFootage(footageOf: Map<string, SceneFootage>): Promise<Map<string, SceneFootage>> {
+    const rangesOf = (footage: SceneFootage) => (footage.kind === "dialogue" ? [footage.source] : footage.pieces);
+    const mediaIds = [...new Set([...footageOf.values()].flatMap((footage) => rangesOf(footage).map((range) => range.mediaId)))];
+    const kinds = new Map(await Promise.all(mediaIds.map(async (id) => [id, await this.deps.service.mediaKind(id)] as const)));
+    const usable = new Map([...footageOf].filter(([, footage]) => rangesOf(footage).every((range) => kinds.get(range.mediaId) === "video")));
+    const have = new Set(this.doc.media.map((m) => m.mediaId));
+    const wanted = new Set<string>();
+    for (const footage of usable.values()) for (const range of rangesOf(footage)) if (!have.has(range.mediaId)) wanted.add(range.mediaId);
+    if (wanted.size === 0) return usable;
+    const labelled = this.doc.media.flatMap((m) => /^Source footage (\d+)$/.exec(m.label)?.[1] ?? []).map(Number);
+    const first = Math.max(0, ...labelled) + 1;
+    const ops: ProductionOp[] = [...wanted].map((mediaId, i) => ({ op: "addMedia", media: { mediaId, role: "b-roll", label: `Source footage ${first + i}` } }));
+    await this.commit("Source footage", [{ id: `cs-footage-${digest([...wanted]).slice(0, 16)}`, ops }]);
+    return usable;
   }
 
   /**
@@ -2557,6 +2641,7 @@ export class Pass {
     if (!backgroundId || scenes.length === 0) return;
     const batches: Array<{ id: string; ops: ProductionOp[]; scope: { sceneIds: string[] } }> = [];
     const pending: Array<{ sceneId: string; changeSetId: string; fp: ReturnType<Pass["realizeFingerprint"]>; started: number; why: string }> = [];
+    const footageOf = await this.registerFootage(this.sceneFootage());
     // Each scene is realized against the document as the earlier scenes' changes leave it.
     let working = this.doc;
     for (const scene of scenes) {
@@ -2566,7 +2651,8 @@ export class Pass {
       // changed; a narrated one is compared with the take it still plays (#348).
       const held = heldBy(this.doc, scene);
       const placed = held ? await this.heldTake(scene) : null;
-      const fp = held ? this.realizeFingerprint(scene.id, placed?.take ?? null) : this.realizeFingerprint(scene.id);
+      const footage = footageOf.get(scene.id) ?? null;
+      const fp = held ? this.realizeFingerprint(scene.id, placed?.take ?? null, footage) : this.realizeFingerprint(scene.id, undefined, footage);
       const last = await this.lastRecord("realize", scene.id);
       if (held) {
         // What changed: the scene's realize inputs, and its narration when the take it plays is not the one it would be narrated with now.
@@ -2586,14 +2672,14 @@ export class Pass {
         continue;
       }
       const narration = this.narration.get(scene.id) ?? null;
-      const blockers = realizeBlockers(this.doc, scene, narration);
+      const blockers = realizeBlockers(this.doc, scene, narration, footage);
       if (blockers.length > 0) {
         this.findings.push(...blockers);
         this.report("realize", scene.id, "skipped", blockers.map((b) => b.code).join(", "), started);
         continue;
       }
       const record = await this.deps.ledger.readStep(fp.fingerprint);
-      if (realizedAsDesired(this.doc, scene, backgroundId, narration)) {
+      if (realizedAsDesired(this.doc, scene, backgroundId, narration, footage)) {
         await this.keepRealizedCaptions(scene.id);
         if (record?.status !== "succeeded") await this.deps.ledger.writeStep(this.record("realize", scene.id, fp, { outputs: { realization: scene.realization!.fingerprint } }));
         this.report("realize", scene.id, "reused", record?.status === "succeeded" ? "unchanged" : "already as it would be made; recorded", started);
@@ -2601,7 +2687,7 @@ export class Pass {
       }
       const why = last ? `changed: ${changedInputs(last.inputs, fp.inputs).join(", ") || "clips"}` : "not realized yet";
       const workingScene = working.storyboard!.scenes.find((s) => s.id === scene.id)!;
-      const ops = realizeOps(working, workingScene, backgroundId, { policy: "autopilot.realize@1", evidence: [fp.fingerprint] }, narration);
+      const ops = realizeOps(working, workingScene, backgroundId, { policy: "autopilot.realize@1", evidence: [fp.fingerprint] }, narration, footage);
       const changeSetId = `cs-realize-${scene.id}-${fp.fingerprint.slice(0, 12)}`;
       batches.push({ id: changeSetId, ops, scope: { sceneIds: [scene.id] } });
       pending.push({ sceneId: scene.id, changeSetId, fp, started, why });
@@ -2680,8 +2766,11 @@ export class Pass {
   private async renderAndCheck(): Promise<void> {
     const scenes = this.doc.storyboard?.scenes ?? [];
     if (scenes.length === 0 || !scenes.every((s) => s.realization)) return;
-    // A realization made before a scene quoted the source is not what the scene says now, and a dialogue scene cannot be rendered yet (#476).
-    if (scenes.some((s) => hasQuotedLine(this.doc, s))) {
+    // A dialogue scene is rendered only as the film saying its words (#483): one realized before it quoted the source, or
+    // left as it was because the library could not be read, is not what the scene says now (#476). A dialogue clip an
+    // earlier pass left is not enough when this pass found the scene cannot be realized (#489).
+    const unrealized = this.findings.some((f) => f.code === "dialogue_not_realized");
+    if (unrealized || scenes.some((s) => hasQuotedLine(this.doc, s) && !ownedClips(this.doc, s.id).some((o) => o.clip.id === `${s.id}-dialogue`))) {
       this.report("render", this.productionId, "skipped", "dialogue_not_realized", Date.now());
       return;
     }
