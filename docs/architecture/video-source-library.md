@@ -120,8 +120,9 @@ An unknown media, a range that is empty or lies outside its media, and a footage
 
 `snapRange(library, range, { to, handlesUs })` moves a clip's edges so it starts and ends cleanly:
 - The words a range holds are the readable words overlapping it, and the result always holds each of them whole.
-- With sentences (`to` is `sentences`, or `both`, the default), the edges move to the start of the first held word's sentence and the end of the last held word's sentence, then out by the handles (`handlesUs`, 120 ms by default, at most 2 s).
-  A handle never reaches into the readable word before or after those sentences, and never beyond the media.
+- With sentences (`to` is `sentences`, or `both`, the default), the edges move to the start of the first held word's sentence and the end of the last held word's sentence, then out by the handles (`handlesUs`, 500 ms by default, at most 2 s).
+  The default is half a second because subtitle cues often end before the speech does or start after it: with 120 ms, 4 of the first 9 dialogue clips of the qualification cuts cut off a quoted word ([#487](https://github.com/mk-global/creatorbrio/issues/487)).
+  A handle never reaches into the readable word before or after those sentences, and never beyond the media; a neighbouring line whose cue starts late can still be heard for its first word or two.
 - With shots as well (`both`), a shot cut inside that room becomes the edge, the cut nearest the words, so the clip shows no frame of the shot before or after.
 - With shots alone (`shots`), or with `both` when the range holds no word, an edge moves onto the cut nearest it within the handles, never shortening a held word and never onto a cut inside a word; the start's cut is chosen first and the end's must lie after it, so the range never collapses. With `sentences`, a range holding no word keeps its edges.
 - Words may overlap (nested subtitle cues give such words), so a sentence or a set of held words is measured from its earliest start to its latest end.
