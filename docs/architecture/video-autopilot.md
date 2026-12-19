@@ -387,7 +387,7 @@ The commit, and a rebuild of the line memory from the proposal, read no library,
 The step's fingerprint gains the source prompt version and each evidence quote with where it resolves now (its anchor, words and source range, whether it is offered, or that it does not resolve), never the library's version.
 A collection change that leaves those passages where they were buys no new script and lets a script recorded as committing be committed without a model call; one that moves or rewrites a passage is a new input, so a script recorded for the old passages is never committed with stale anchors.
 While a script is due, a pass whose library cannot be read, or no longer holds the collection, stops with a reason the person sees before any model call; a script present never reads the library.
-A dialogue scene is then realized as the film saying its words, and the render waits only while one lacks its film clip ([Narration](#narration), #483).
+A dialogue scene is then realized as the film saying its words, and the render waits while one lacks its film clip or while the pass reports one it cannot realize (`dialogue_not_realized`, for example without the source library, or a scene that also holds narrator lines; [Narration](#narration), #483, #489).
 Beat scenes in a source script come next under #398.
 
 ### Length
