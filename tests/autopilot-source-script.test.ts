@@ -33,7 +33,7 @@ import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
 import { textHash } from "@/lib/research/synthesis";
 import type { RunRecord } from "@/lib/video/autopilot/types";
 import type { BrandNarration } from "@/types/brand";
-import type { Production, ScriptLine } from "@/types/production";
+import type { Production, ScriptLine, VideoClip } from "@/types/production";
 import type { LibrarySnapshot, SourceLibrary, WordSpan } from "@/types/source-library";
 import { registerMedia } from "./helpers/media-fixtures";
 import { AT, BRAND, PRODUCTION_ID as ID, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
@@ -331,7 +331,7 @@ function failScriptCommitOnce(): void {
 }
 
 describe("a run made from a source collection", () => {
-  it("commits a script whose quoted lines are the transcript's words, anchored, on camera, citing their claim, with the footage as a-roll, then holds before narration", { timeout: 120_000 }, async () => {
+  it("commits a script whose quoted lines are the transcript's words, anchored, on camera, citing their claim, with the footage as a-roll, then realizes the dialogue as the film (#483)", { timeout: 120_000 }, async () => {
     const { report } = await pass();
     const d = await doc();
     const lib = library();
@@ -354,9 +354,28 @@ describe("a run made from a source collection", () => {
     expect(directed).toHaveLength(1);
     expect(directed[0].systemPrompt).toBe(SOURCE_SCRIPT_SYSTEM_PROMPT);
     expect(directed[0].schema).toBe(SOURCE_SCRIPT_SCHEMA);
-    // Then #476's hold: nothing is narrated while a scene quotes the footage.
-    expect(engine.requests).toHaveLength(0);
-    expect(report.findings).toContainEqual(expect.objectContaining({ code: "dialogue_not_realized", severity: "material" }));
+    // No hold (#483): the narrator's lines are narrated, never the quoted ones (#474).
+    expect(engine.requests.length).toBeGreaterThan(0);
+    for (const request of engine.requests) expect(request.text).not.toMatch(/Theo|close it again/);
+    expect(report.findings.filter((f) => f.code === "dialogue_not_realized")).toEqual([]);
+    // The dialogue scene is the film saying its words: one a-roll clip covering both quoted lines, with its own sound and nothing over it.
+    const done = await doc();
+    const own = done.timeline.tracks.flatMap((t) => t.clips.filter((c) => c.sceneId === scene.id).map((c) => ({ track: t.id, clip: c })));
+    expect(own.map((o) => [o.track, o.clip.kind])).toEqual([["t-footage", "video"]]);
+    const film = own[0].clip as VideoClip;
+    expect(film.source.mediaId).toBe(CLIP);
+    expect(film.source.inUs).toBeLessThanOrEqual(door.range.inUs);
+    expect(film.source.outUs).toBeGreaterThanOrEqual(again.range.outUs);
+    expect(film.audio).toBeUndefined();
+    // A narrator scene shows the film near its evidence on the b-roll track, muted under the narration, and no footage is shown twice.
+    const footage = done.timeline.tracks.find((t) => t.id === "t-images")!.clips.filter((c): c is VideoClip => c.kind === "video");
+    expect(footage.length).toBeGreaterThan(0);
+    for (const f of footage) expect(f.audio?.gainDb).toEqual([{ frame: 0, value: -96 }]);
+    // Each piece is at most six seconds, and the opening scene cuts between different footage (the 24-second fixture runs out of new footage, so one piece repeats).
+    for (const f of footage) expect(f.duration).toBeLessThanOrEqual(done.format.fps * 6);
+    const opening = footage.filter((f) => f.sceneId === done.storyboard!.scenes[0].id);
+    expect(opening.length).toBeGreaterThan(1);
+    expect(new Set(opening.map((f) => f.source.inUs)).size).toBeGreaterThan(1);
   });
 
   it("makes no model call on a second pass, and its line memory holds each quoted line's words, also when rebuilt from the proposal", { timeout: 120_000 }, async () => {

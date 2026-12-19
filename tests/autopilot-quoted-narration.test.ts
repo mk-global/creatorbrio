@@ -213,7 +213,8 @@ describe("a quoted line (#474)", () => {
     expect(said(d, "scene-2")).toBe(text);
     expect(engine.requests.length).toBe(requests);
     expect(takeOf(d, "scene-2")).toEqual(take);
-    expect(report.findings.filter((f) => f.code.startsWith("narration_"))).toEqual([]);
+    // Without the source library the scene's quotation cannot be realized as the film (#483), so the scene waits, keeping its take.
+    expect(report.findings.filter((f) => f.code.startsWith("narration_")).map((f) => f.code)).toEqual(["narration_waits_for_text"]);
   });
 
   it("counts only the narrator's lines in the length expected before narration is bought", { timeout: 60_000 }, async () => {
@@ -275,7 +276,7 @@ describe("a quoted line (#474)", () => {
   });
 });
 
-describe("a production with a dialogue scene, until A5 (#476)", () => {
+describe("a production with a dialogue scene and no source library to realize it (#476, #483)", () => {
   const renders = (report: { steps: Array<{ kind: string; outcome: string; why: string }> }) => report.steps.filter((x) => x.kind === "render").map((x) => [x.outcome, x.why]);
   const realizedOf = (report: { steps: Array<{ kind: string; unit: string; outcome: string; why: string }> }, sceneId: string) => report.steps.find((x) => x.kind === "realize" && x.unit === sceneId);
 
@@ -289,12 +290,12 @@ describe("a production with a dialogue scene, until A5 (#476)", () => {
     ]);
   }
 
-  it("is held on every pass: nothing is narrated, the dialogue scene is not laid out again, and nothing is rendered, even from a realization made before the quotation", { timeout: 60_000 }, async () => {
+  it("narrates its narrator scenes, but never lays the dialogue scene out again or renders, even from a realization made before the quotation", { timeout: 60_000 }, async () => {
     const before = await narratedHybrid();
     expect(before.storyboard!.scenes.every((x) => x.realization)).toBe(true);
     const realization = before.storyboard!.scenes.find((x) => x.id === "scene-3")!.realization;
     await quoteScene3(before);
-    // And scene 2, a narrator scene, now says something new, which only the hold keeps from being bought.
+    // And scene 2, a narrator scene, now says something new, which is narrated: no hold keeps it from being bought (#483).
     const [first, ...rest] = lineIds(before, "scene-2");
     await personChange([
       { op: "insertScriptLine", sectionId: sectionOf(before, first).id, afterLineId: first, line: { id: "line-n1", speaker: "narrator", text: "Nobody on the crew had expected the dawn to bring it back.", claimIds: [] } },
@@ -304,8 +305,8 @@ describe("a production with a dialogue scene, until A5 (#476)", () => {
     for (const nth of [1, 2]) {
       const { run, report } = await pass();
       expect(run.state, `pass ${nth}`).toBe("idle");
-      expect(engine.requests.length, `pass ${nth}`).toBe(requests);
-      expect(report.findings.filter((f) => f.code === "dialogue_not_realized").map((f) => [f.severity, f.sceneId ?? null])).toEqual([["material", null], ["material", "scene-3"]]);
+      expect(engine.requests.length, `pass ${nth}`).toBe(requests + 1);
+      expect(report.findings.filter((f) => f.code === "dialogue_not_realized").map((f) => [f.severity, f.sceneId ?? null])).toEqual([["material", "scene-3"]]);
       expect(realizedOf(report, "scene-3")).toMatchObject({ outcome: "skipped", why: "dialogue_not_realized" });
       // Every scene still holds a realization (scene 3's is the one made before the quotation), and none of it is rendered.
       expect(renders(report)).toEqual([["skipped", "dialogue_not_realized"]]);
@@ -314,7 +315,7 @@ describe("a production with a dialogue scene, until A5 (#476)", () => {
     }
   });
 
-  it("is held with no narration budget too: the silent version is not rendered", { timeout: 60_000 }, async () => {
+  it("is not rendered with no narration budget either", { timeout: 60_000 }, async () => {
     const before = await narratedHybrid({ cap: 0 });
     await quoteScene3(before);
     const { report } = await pass();

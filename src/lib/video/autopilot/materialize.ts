@@ -12,6 +12,12 @@
  * graphics tracks because clips on one track cannot overlap.
  * Re-realizing a scene changes only the clips that differ, and keeps the
  * scene where it is; `layout` alone moves whole scenes.
+ *
+ * In a run made from a source collection (#483) a scene may be given footage
+ * from the film (`SceneFootage`): a dialogue scene is then the film itself, one
+ * a-roll clip with its own sound and nothing over it, and a narrator scene shows
+ * the film on the b-roll track in place of the background and title card, its
+ * sound at -96 dB under the narration and captions.
  */
 import { randomUUID } from "node:crypto";
 import { writeFile, mkdir, rename, rm } from "node:fs/promises";
@@ -23,7 +29,7 @@ import type { ProductionOp } from "@/lib/video/production/changes";
 import { CAPTION_LIMITS, cuesOfText } from "@/lib/video/capabilities/captions";
 import { FORBIDDEN_TEXT, textLength } from "@/lib/video/capabilities/params";
 import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
-import type { AudioClip, Clip, GraphicsClip, Production, Scene, StillClip } from "@/types/production";
+import type { AudioClip, Clip, GraphicsClip, Production, Scene, SourceRange, StillClip, VideoClip } from "@/types/production";
 import { canonicalJson } from "@/lib/video/production/changes";
 import { playedWords, sceneCaption, sceneLines, wordCues } from "@/lib/video/production/narration";
 import { framesToSourceSpanUs, MICROSECONDS_PER_SECOND } from "@/lib/video/production/time";
@@ -82,9 +88,36 @@ export function backgroundMediaId(doc: Production): string | null {
 
 export const framesFor = (doc: Production, ms: number) => Math.max(1, Math.round((ms * doc.format.fps) / 1000));
 
-/** The length a scene is realized at, in milliseconds: a narrated scene's take and a short silence (#348), else its planned length, which is left as it is. */
-export function sceneMs(scene: Scene, narration: SceneNarration | null): number {
+/**
+ * Film footage a scene of a run made from a source collection is realized with (#483): the dialogue it quotes, or the
+ * pieces of footage shown one after another under its narration (`footagePieces` gives their lengths).
+ */
+export type SceneFootage = { kind: "dialogue"; source: SourceRange } | { kind: "footage"; pieces: SourceRange[] };
+
+/** Muted, for footage shown under narration: its own sound is not heard. */
+export const FOOTAGE_GAIN_DB = -96;
+/** The longest piece of footage shown under narration before a cut, in milliseconds. */
+export const FOOTAGE_PIECE_MS = 6000;
+
+/** The lengths in frames of the pieces of footage a narrator scene of `frames` frames is cut into: as few as keep each at most FOOTAGE_PIECE_MS, as even as whole frames allow. */
+export function footagePieces(doc: Production, frames: number): number[] {
+  const count = Math.max(1, Math.ceil(frames / framesFor(doc, FOOTAGE_PIECE_MS)));
+  return Array.from({ length: count }, (_, i) => Math.floor((frames * (i + 1)) / count) - Math.floor((frames * i) / count));
+}
+
+/**
+ * The length a scene is realized at, in milliseconds: a dialogue scene's footage (#483), a narrated scene's take and a
+ * short silence (#348), else its planned length, which is left as it is.
+ */
+export function sceneMs(scene: Scene, narration: SceneNarration | null, footage: SceneFootage | null = null): number {
+  if (footage?.kind === "dialogue") return Math.max(1, Math.round((footage.source.outUs - footage.source.inUs) / 1000));
   return narration ? Math.ceil(narration.durationUs / 1000) + NARRATION_TAIL_MS : scene.durationTargetMs.max;
+}
+
+/** Film as a video clip of `duration` frames from `start`: its source from the range's start, as long as the clip at normal speed; muted under narration. */
+function filmClip(doc: Production, scene: Scene, id: string, range: SourceRange, start: number, duration: number, muted: boolean): Omit<VideoClip, "provenance"> {
+  const source = { mediaId: range.mediaId, inUs: range.inUs, outUs: range.inUs + framesToSourceSpanUs(duration, doc.format.fps) };
+  return { kind: "video", id, start, duration, source, ...(muted ? { audio: { gainDb: [{ frame: 0, value: FOOTAGE_GAIN_DB }] } } : {}), sceneId: scene.id };
 }
 
 /** A narrated scene's take as a clip from `start`: the whole take, its frames the source span's to the nearest frame. */
@@ -110,10 +143,10 @@ function timelineEnd(doc: Production): number {
 }
 
 /** What would stop a scene from being realized, as findings. */
-export function realizeBlockers(doc: Production, scene: Scene, narration: SceneNarration | null = null): Finding[] {
+export function realizeBlockers(doc: Production, scene: Scene, narration: SceneNarration | null = null, footage: SceneFootage | null = null): Finding[] {
   const findings: Finding[] = [];
-  // A dialogue scene is never realized as a title card: its footage comes with A5 (#476).
-  if (hasQuotedLine(doc, scene)) return [{ code: "dialogue_not_realized", severity: "material", sceneId: scene.id, message: DIALOGUE_NOT_REALIZED }];
+  // A dialogue scene is never realized as a title card: it is the film, or it waits until the film can be read (#476, #483).
+  if (hasQuotedLine(doc, scene)) return footage?.kind === "dialogue" ? [] : [{ code: "dialogue_not_realized", severity: "material", sceneId: scene.id, message: DIALOGUE_NOT_REALIZED }];
   const { shown, held } = sceneLines(doc, scene);
   const caption = shown.join(" ");
   if (scene.title.trim().length === 0 || textLength(scene.title) > TITLE_CARD_LIMITS.title) {
@@ -134,20 +167,31 @@ export function realizeBlockers(doc: Production, scene: Scene, narration: SceneN
   return findings;
 }
 
-type DesiredClip = Omit<StillClip, "provenance"> | Omit<GraphicsClip, "provenance"> | Omit<AudioClip, "provenance">;
+type DesiredClip = Omit<StillClip, "provenance"> | Omit<GraphicsClip, "provenance"> | Omit<AudioClip, "provenance"> | Omit<VideoClip, "provenance">;
 
-/** The clips a scene's realization should have, starting at `start`, with its take when it is narrated. */
-export function desiredClips(doc: Production, scene: Scene, backgroundId: string, start: number, narration: SceneNarration | null = null): Array<{ trackId: string; clip: DesiredClip }> {
-  const duration = framesFor(doc, sceneMs(scene, narration));
+/** The clips a scene's realization should have, starting at `start`, with its take when it is narrated and its film footage when it has some (#483). */
+export function desiredClips(doc: Production, scene: Scene, backgroundId: string, start: number, narration: SceneNarration | null = null, footage: SceneFootage | null = null): Array<{ trackId: string; clip: DesiredClip }> {
+  const duration = framesFor(doc, sceneMs(scene, narration, footage));
+  // A dialogue scene is the film saying its words: nothing is laid over it.
+  if (footage?.kind === "dialogue") return [{ trackId: STUDIO_TRACKS.footage, clip: filmClip(doc, scene, `${scene.id}-dialogue`, footage.source, start, duration, false) }];
   const caption = sceneCaption(doc, scene);
   const cues = narration ? narratedCues(doc, scene, narration, start, duration) : cuesOfText(caption, duration);
-  const clips: ReturnType<typeof desiredClips> = [
-    { trackId: STUDIO_TRACKS.images, clip: { kind: "still", id: `${scene.id}-bg`, start, duration, mediaId: backgroundId, sceneId: scene.id } },
-    {
-      trackId: STUDIO_TRACKS.titles,
-      clip: { kind: "graphics", id: `${scene.id}-title`, start, duration, capability: { ...TITLE_CARD, params: { title: scene.title, align: "center", scrim: false } }, layer: "front", sceneId: scene.id },
-    },
-  ];
+  const lengths = footagePieces(doc, duration);
+  const film = footage?.kind === "footage" && footage.pieces.length === lengths.length ? footage.pieces : null;
+  let at = start;
+  const clips: ReturnType<typeof desiredClips> = film
+    ? film.map((range, i) => {
+        const clip = filmClip(doc, scene, `${scene.id}-footage-${i + 1}`, range, at, lengths[i], true);
+        at += lengths[i];
+        return { trackId: STUDIO_TRACKS.images, clip };
+      })
+    : [
+        { trackId: STUDIO_TRACKS.images, clip: { kind: "still", id: `${scene.id}-bg`, start, duration, mediaId: backgroundId, sceneId: scene.id } },
+        {
+          trackId: STUDIO_TRACKS.titles,
+          clip: { kind: "graphics", id: `${scene.id}-title`, start, duration, capability: { ...TITLE_CARD, params: { title: scene.title, align: "center", scrim: false } }, layer: "front", sceneId: scene.id },
+        },
+      ];
   // With every line held there is nothing to caption: no caption clip, so the held text is shown nowhere.
   if (caption.length > 0 && cues !== null && cues.length > 0) {
     clips.push({
@@ -172,10 +216,10 @@ export function desiredClips(doc: Production, scene: Scene, backgroundId: string
  * replaced, stale owned clips are removed, then the realization is recorded
  * and the scene advanced to `realized` under `policy`.
  */
-export function realizeOps(doc: Production, scene: Scene, backgroundId: string, advance: { policy: string; evidence: string[] }, narration: SceneNarration | null = null): ProductionOp[] {
+export function realizeOps(doc: Production, scene: Scene, backgroundId: string, advance: { policy: string; evidence: string[] }, narration: SceneNarration | null = null, footage: SceneFootage | null = null): ProductionOp[] {
   const owned = ownedClips(doc, scene.id);
   const start = owned.length > 0 ? Math.min(...owned.map((o) => o.clip.start)) : timelineEnd(doc);
-  const desired = desiredClips(doc, scene, backgroundId, start, narration);
+  const desired = desiredClips(doc, scene, backgroundId, start, narration, footage);
   const ops: ProductionOp[] = [];
   const wanted = new Set(desired.map((d) => d.clip.id));
   for (const o of owned) if (!wanted.has(o.clip.id)) ops.push({ op: "removeClip", clipId: o.clip.id, ripple: false });
@@ -206,12 +250,12 @@ export function realizeOps(doc: Production, scene: Scene, backgroundId: string, 
 }
 
 /** Whether a scene's clips are exactly what realizing it now would give. */
-export function realizedAsDesired(doc: Production, scene: Scene, backgroundId: string, narration: SceneNarration | null = null): boolean {
+export function realizedAsDesired(doc: Production, scene: Scene, backgroundId: string, narration: SceneNarration | null = null, footage: SceneFootage | null = null): boolean {
   if (!scene.realization || scene.status !== "realized") return false;
   const owned = ownedClips(doc, scene.id);
   if (owned.length === 0) return false;
   const start = Math.min(...owned.map((o) => o.clip.start));
-  const desired = desiredClips(doc, scene, backgroundId, start, narration);
+  const desired = desiredClips(doc, scene, backgroundId, start, narration, footage);
   const a = owned.map((o) => ({ trackId: o.trackId, clip: clipSlice(o.clip) })).sort((x, y) => canonicalJson(x).localeCompare(canonicalJson(y)));
   const b = desired.map((d) => ({ trackId: d.trackId, clip: d.clip })).sort((x, y) => canonicalJson(x).localeCompare(canonicalJson(y)));
   return canonicalJson(a) === canonicalJson(b);
