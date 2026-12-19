@@ -388,5 +388,4 @@ A render of both films' clips, recorded on #431, published `credits.txt` with th
 
 - Importing the source approved under F4 ([#450](https://github.com/mk-global/creatorbrio/issues/450)).
 - Taking a media out of a collection or moving it to another ([#433](https://github.com/mk-global/creatorbrio/issues/433)): a media stays in the collection it was put in, so a collection created with the wrong rights is corrected by a new collection for media not yet put in it.
-- Dialogue verification, the last composition helper ([#462](https://github.com/mk-global/creatorbrio/issues/462)).
 - Full-series indexing, an external volume and thumbnails (deferred on #398).
