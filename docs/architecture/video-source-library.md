@@ -323,7 +323,7 @@ data/video-media/collections/<id>.json    { id, title, rights, createdAt }
     The other format characters the list does not name are allowed too, for example U+0600 to U+0605 (the Arabic number marks), U+1D173 to U+1D17A (the musical format characters) and U+FE0F (a variation selector).
   - A file in the folder that is not a valid collection is ignored, as the registry ignores a malformed record.
 
-A person reads and creates collections and puts media in them over the Production API's authority, as for media; agents are refused, and a caller with no credential is refused with 401.
+A person reads and creates collections and puts media in them over the Production API's authority, as for media; agents are refused, and a caller with neither a credential nor the headers of a [Studio page request](video-production-api.md#studio-page-requests) is refused with 401.
 
 | Route | Answers |
 |---|---|
