@@ -20,6 +20,7 @@ import type {
   ProductionSummary,
   ProductionView,
   RenderView,
+  SourceCollectionView,
   PairingStatusView,
   SessionView,
 } from "./types";
@@ -149,9 +150,16 @@ export class StudioApi {
     return this.call("POST", `/api/video/productions/${enc(productionId)}/renders/${enc(renderId)}/retry`, {});
   }
 
+  // -- source library (#494) -----------------------------------------------------
+
+  /** The source library's collections, by title and rights, for choosing what a video is made from. */
+  async listCollections(): Promise<SourceCollectionView[]> {
+    return (await this.call<{ collections: SourceCollectionView[] }>("GET", "/api/video/library/collections")).collections;
+  }
+
   // -- automatic production (#284) -----------------------------------------------
 
-  startAutopilot(input: { instruction: string; format: "youtube" | "instagram-reel"; brandId?: string; budgetUsd?: number; durationSeconds?: number; narrationCharacters?: number }): Promise<{ status: "started"; productionId: string; run: AutopilotRunView }> {
+  startAutopilot(input: { instruction: string; format: "youtube" | "instagram-reel"; brandId?: string; budgetUsd?: number; durationSeconds?: number; narrationCharacters?: number; collectionId?: string }): Promise<{ status: "started"; productionId: string; run: AutopilotRunView }> {
     return this.call("POST", "/api/video/autopilot", input);
   }
 
