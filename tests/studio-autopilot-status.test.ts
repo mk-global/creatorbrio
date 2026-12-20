@@ -270,14 +270,14 @@ describe("the panel as a whole", () => {
 
   it("when the run cannot be read, says so, shows nothing as current and offers no control", () => {
     // A stage that is named whatever the run is doing, so leaving it out is the problem branch's decision.
-    const view = panelView(run({ state: "running", active: true }), "storyboard", "this browser is not paired", "Budget raised.");
+    const view = panelView(run({ state: "running", active: true }), "storyboard", "the server did not answer", "Budget raised.");
     expect(view).toEqual({
       status: { label: "Not reachable", tone: "attention" },
       working: false,
       stage: null,
       control: null,
       controlsEnabled: false,
-      line: "This browser is not paired. Showing what the run last reported (working).",
+      line: "The server did not answer. Showing what the run last reported (working).",
     });
   });
 });

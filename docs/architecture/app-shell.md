@@ -13,7 +13,7 @@ The visual language they follow is in [../design/design-c.md](../design/design-c
 | `/projects` | Every project, with search, this brand or all brands, a format filter, sorting, and sheet or list view | Its filters and view |
 | `/templates` | Every template, with **Use template** and delete | Nothing |
 | `/brands`, `/brands/new`, `/brands/[id]` | Brand cards, and the brand editor, with the brand's narration voice (#366) | The draft being edited |
-| `/settings` | Whether Claude Code, image generation and web search for research are set up, Video Studio pairing, where your data is and what leaves this computer | Nothing |
+| `/settings` | Whether Claude Code, image generation and web search for research are set up, whether the Video Studio answers, where your data is and what leaves this computer | Nothing |
 | `/carousel/[id]` | The editor | The editor's view state; the project lives on the server |
 | `/carousel/[id]/research` | A project's research ([research.md](research.md#the-research-screen)) | The direction being edited; the research lives on the server |
 | `/studio` | The Video Studio ([video-studio-page.md](video-studio-page.md)) | Unchanged by the shell |
@@ -41,8 +41,7 @@ Next.js still shows compile and runtime errors without it.
 - **The library** reads `GET /api/carousels?view=summary` (`src/lib/project-summary.ts`): each project's name, brand, format, size, slide count and first slide only, so a library of hundreds of projects stays light.
   Filtering by brand happens in the browser from that one list.
 - **Project formats** are owned by `src/lib/formats.ts` and described below.
-- **Video Studio status** on Home and Settings asks `GET /api/video/session?status=1`, which answers paired or not with a 200, so an unpaired visit logs no 401 ([video-production-api.md](video-production-api.md)).
-  Productions are listed only when the browser is paired.
+- **Video Studio status** on Home and Settings lists the productions from the page, as the Studio does; a browser on this computer needs no pairing (#493, [video-production-api.md](video-production-api.md#studio-page-requests)), and a list that fails shows that the Studio did not answer.
 - **Computer status** on Home and Settings asks `GET /api/status`: whether Claude Code is found and whether image generation is set up, with no paths, URLs or secrets.
   It also says whether the server must be restarted because the Node.js binary it runs from was removed, for example by a Homebrew upgrade (`server.restartRequired`, #309); Home and Settings then show **Restart CreatorBrio to keep working** (`src/components/app/RestartNotice.tsx`).
   The development server builds each route on first use from that binary, so until the restart, routes it has not built yet never answer; keeping the app working across upgrades is #308.
@@ -85,7 +84,7 @@ A screen reads a handoff while rendering and clears it once mounted, because Rea
 ## Tests
 
 - `tests/app-design-c.test.ts` runs the production build in Chromium over an empty data folder on port 3191, seeded through the API.
-  It checks Home's formats and navigation, no horizontal overflow on twelve screens at 1440, 1280, 768, 390 and 320 px, keyboard focus order and visible focus, brand switching and persistence, each format's sizes, Reel cover creation with the prefilled message and the refused second slide, the single PNG and PDF exports, starting from a template, an unpaired Studio visit without a 401, the brand identity as rendered (the brand's icons, Deep Coral creation, the outlined delete, the type roles and Geist Mono metadata, #189), and an empty console.
+  It checks Home's formats and navigation, no horizontal overflow on twelve screens at 1440, 1280, 768, 390 and 320 px, keyboard focus order and visible focus, brand switching and persistence, each format's sizes, Reel cover creation with the prefilled message and the refused second slide, the single PNG and PDF exports, starting from a template, the Studio, Home's Video Studio panel and Settings opening with no pairing wording and without a single 401 response (#493), the Studio and every other page sending `frame-ancestors 'self'` (#493), the brand identity as rendered (the brand's icons, Deep Coral creation, the outlined delete, the type roles and Geist Mono metadata, #189), and an empty console.
   The server gets a Claude CLI stub that refuses every call, and the test fails if any request reaches `/api/chat`.
 - `tests/app-research.test.ts` runs the same build on port 3192 with no search key and the same refusing Claude stub.
   It checks starting research from New project and the refusal of an unreadable link, a real run started offline from a link that is refused when read (its progress view with Stop, the server's failure and Try again), an interrupted run with its recovery, the Settings link for the failures that need it, a topic over the limit refused before a project is made, the findings, quotes, sources and edited direction of a seeded ready run with nothing called verified, that the design request waits for the Claude check and is sent exactly once after confirming, and that a reload sends none, that Enter in a field never confirms, that a design-start key left for another confirmation or a screen left before its answer sends nothing, and no horizontal overflow on a phone for long project names.

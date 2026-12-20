@@ -12,32 +12,39 @@
  *   production and run, and is held only as a hash in this process's memory.
  *   It ends with the run and with the server process, so a restarted server
  *   never honours a token from before the restart.
- * - **Human, through a paired browser**: the request carries the session
- *   cookie set by `POST /api/video/session` after a person redeemed a pairing
- *   code from `npm run studio:pair` (see `sessions.ts`). Because a cookie is
- *   sent automatically, a cookie request must also carry the
- *   `X-CreatorBrio-Request: studio` header (which a cross-origin page cannot
- *   send without a preflight this server never approves), must not be marked
- *   by the browser as anything but same-origin, and, when it changes state,
- *   must carry this app's exact `Origin`.
+ * - **Human, in this app's own page**: a request with no credential that the
+ *   browser marks as coming from this app's own page on this computer (#493,
+ *   which replaced WS1 #122's browser pairing for the private local
+ *   installation). It must carry the `X-CreatorBrio-Request: studio` header
+ *   (which a cross-origin page cannot send without a preflight this server
+ *   never approves), must be marked `Sec-Fetch-Site: same-origin` by the
+ *   browser (present, not merely "not foreign": a page on another localhost
+ *   port is same-site, and only `same-origin` tells the two apart), and, when
+ *   it changes state, must carry this app's exact `Origin`. `src/proxy.ts`
+ *   has already refused a non-loopback `Host` and another site's `Origin`.
  *   One narrow exception, for media elements, which cannot add a header: a
  *   GET or HEAD of media bytes (proxy, poster, peaks; the routes opt in with
- *   `mediaRead`) may omit `X-CreatorBrio-Request` when the browser itself
- *   marks it `Sec-Fetch-Site: same-origin` and `Sec-Fetch-Dest` video, audio
- *   or image. Here the fetch metadata is required, not merely "not foreign":
- *   a page on another localhost port is same-site, so its `SameSite=Strict`
- *   cookie would be sent, and only `same-origin` tells the two apart. Such a
- *   request can only read preview bytes; it changes nothing.
+ *   `mediaRead`) may omit `X-CreatorBrio-Request` when the browser marks it
+ *   `Sec-Fetch-Site: same-origin` and `Sec-Fetch-Dest` video, audio or image.
+ *   Such a request can only read preview bytes; it changes nothing.
+ *   A request carrying the human key or an `Authorization` header is decided
+ *   by that credential alone, so a run token never becomes the person. A
+ *   cookie, such as a session cookie left from pairing, is not read.
  * - **Anonymous**: no credential. Refused everywhere.
  *
  * Any `by`, `actor`, `role`, `userId`, `runId` or approval field in a body is
  * refused, not interpreted: the actor and the run come from the credential.
  *
- * Limits: a process running as the same operating-system user with a shell
- * can read the key file, as it can read and edit `data/` directly. The
- * specification gives video agents MCP tools only, with no shell and no
- * access to `data/` (spec 06 §9), and the key is what separates them, and
- * every other caller, from a person.
+ * Limits: browser fetch metadata cannot be forged by a web page, but a local
+ * process can send the same headers, so any process on this computer that
+ * reaches the loopback port can act as the person. The founder accepted this
+ * for the private single-user installation (#493); before it, such a process
+ * needed to read the owner-only key file. Agents keep their boundary: video
+ * agents have MCP tools only, with no shell (spec 06 §9), run tokens are
+ * decided as agents whatever else a request carries, and the contained Design
+ * Agent's sandbox network allowlist names only its own listener's port, so it
+ * cannot reach this one at all (the listener also refuses any request with
+ * fetch metadata and serves no Video Studio route).
  */
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -45,9 +52,10 @@ import { mkdir, open, readFile } from "node:fs/promises";
 import path from "node:path";
 
 import { resolveAppOrigin } from "@/lib/request-origin";
-import { sessionTokenFrom, STUDIO_REQUEST_HEADER, StudioSessions } from "./sessions";
 
 export const HUMAN_KEY_HEADER = "x-creatorbrio-human-key";
+/** The header the Studio page sends on every API request; a cross-origin page cannot send it without a preflight. */
+export const STUDIO_REQUEST_HEADER = "x-creatorbrio-request";
 const KEY_PATTERN = /^[0-9a-f]{64}$/;
 
 export type Authority =
@@ -58,8 +66,8 @@ export type Authority =
 export type AuthorityResult =
   | { ok: true; authority: Authority }
   | { ok: false; code: "invalid_credential" | "ambiguous_credential"; message: string }
-  /** A session cookie on a request that could have been made by another site: 403, not 401. */
-  | { ok: false; code: "session_request_refused"; message: string };
+  /** A Studio-page request that could have been made by another site: 403, not 401. */
+  | { ok: false; code: "browser_request_refused"; message: string };
 
 const STATE_CHANGING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const MEDIA_DESTINATIONS = new Set(["video", "audio", "image"]);
@@ -88,11 +96,8 @@ export class AuthorityRegistry {
   /** Run tokens by the hex of their SHA-256; the tokens themselves are not kept. */
   private readonly grants = new Map<string, Grant>();
 
-  readonly sessions: StudioSessions;
-
-  constructor(keyFile: string, sessionDir: string = path.join(/*turbopackIgnore: true*/ path.dirname(keyFile), "video-auth")) {
+  constructor(keyFile: string) {
     this.keyFile = keyFile;
-    this.sessions = new StudioSessions(sessionDir);
   }
 
   /** Reads the human key, creating it with owner-only permissions if it does not exist. */
@@ -133,11 +138,9 @@ export class AuthorityRegistry {
   async resolve(request: Request, options: ResolveOptions = {}): Promise<AuthorityResult> {
     const humanHeader = request.headers.get(HUMAN_KEY_HEADER);
     const authorization = request.headers.get("authorization");
-    const cookie = sessionTokenFrom(request);
-    if ([humanHeader, authorization, cookie].filter((c) => c !== null).length > 1) {
-      return { ok: false, code: "ambiguous_credential", message: "send one credential: the human key, a run token or a session" };
+    if (humanHeader !== null && authorization !== null) {
+      return { ok: false, code: "ambiguous_credential", message: "send one credential: the human key or a run token" };
     }
-    if (cookie !== null) return this.resolveSession(request, cookie, options);
     if (humanHeader !== null) {
       const key = await this.humanKey();
       return sameSecret(humanHeader.trim(), key) ? { ok: true, authority: { kind: "human" } } : invalid();
@@ -147,24 +150,22 @@ export class AuthorityRegistry {
       const grant = match && this.grants.get(hash(match[1]).toString("hex"));
       return grant ? { ok: true, authority: { kind: "agent", productionId: grant.productionId, runId: grant.runId } } : invalid();
     }
-    return { ok: true, authority: { kind: "anonymous" } };
+    return fromStudioPage(request, options);
   }
+}
 
-  /** A paired browser's session, accepted only from this app's own pages. */
-  private async resolveSession(request: Request, cookie: string, options: ResolveOptions): Promise<AuthorityResult> {
-    const refused = (message: string): AuthorityResult => ({ ok: false, code: "session_request_refused", message });
-    const fetchSite = request.headers.get("sec-fetch-site");
-    if (request.headers.get(STUDIO_REQUEST_HEADER) !== "studio" && !isMediaElementRead(request, options)) {
-      return refused("session requests must carry X-CreatorBrio-Request: studio");
-    }
-    if (fetchSite !== null && fetchSite !== "same-origin") return refused("session requests must come from this app's own pages");
-    if (STATE_CHANGING.has(request.method.toUpperCase()) && request.headers.get("origin") !== resolveAppOrigin(request)) {
-      return refused("session requests that change state must carry this app's Origin");
-    }
-    if (cookie === "duplicate") return invalid();
-    const verified = await this.sessions.verify(cookie);
-    return verified.ok ? { ok: true, authority: { kind: "human" } } : invalid();
+/** A credential-free request: the person when it comes from this app's own page, otherwise anonymous (#493). */
+function fromStudioPage(request: Request, options: ResolveOptions): AuthorityResult {
+  const refused = (message: string): AuthorityResult => ({ ok: false, code: "browser_request_refused", message });
+  const studioHeader = request.headers.get(STUDIO_REQUEST_HEADER);
+  if (studioHeader !== "studio") {
+    return isMediaElementRead(request, options) ? { ok: true, authority: { kind: "human" } } : { ok: true, authority: { kind: "anonymous" } };
   }
+  if (request.headers.get("sec-fetch-site") !== "same-origin") return refused("Studio requests must come from this app's own pages");
+  if (STATE_CHANGING.has(request.method.toUpperCase()) && request.headers.get("origin") !== resolveAppOrigin(request)) {
+    return refused("Studio requests that change state must carry this app's Origin");
+  }
+  return { ok: true, authority: { kind: "human" } };
 }
 
 /** A media element on this app's own page reading media bytes. */

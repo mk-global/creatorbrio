@@ -275,7 +275,7 @@ Log events are `[video render] render_requested`, `render_refused`, `render_star
 
 The render endpoints, who may call them and their errors are in [video-production-api.md](video-production-api.md#renders).
 Only a person can request, cancel, retry or download renders; agents cannot.
-Files are downloads (`Content-Disposition: attachment`) with `no-store`, `nosniff` and a sandbox CSP; only `video.mp4` supports Range requests and may be loaded by a paired browser's media element.
+Files are downloads (`Content-Disposition: attachment`) with `no-store`, `nosniff` and a sandbox CSP; only `video.mp4` supports Range requests and may be loaded by a media element on the Studio page.
 
 ## Tools
 

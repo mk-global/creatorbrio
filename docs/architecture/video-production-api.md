@@ -23,12 +23,13 @@ The server decides the caller's authority from a credential. It never takes it f
 | Authority | Credential | How it is obtained |
 |---|---|---|
 | Human (API client) | Header `X-CreatorBrio-Human-Key: <key>` | The key is 32 random bytes in `data/video-studio.key`, created with owner-only permissions (0600) on first use. It is for scripts and developer tools on this computer, is never served over HTTP and is never given to a browser. |
-| Human (paired browser) | Cookie `cb_studio_session`, plus header `X-CreatorBrio-Request: studio` | Set by [pairing](#pairing-a-browser): `HttpOnly`, `SameSite=Strict`, `Path=/api/video`, valid for 12 hours, revocable. Page JavaScript cannot read it. |
+| Human (the Studio page) | No credential: header `X-CreatorBrio-Request: studio` and the browser's `Sec-Fetch-Site: same-origin`, with this app's `Origin` on writes | Nothing to obtain: a browser on this computer opens the Studio and is the person ([Studio page requests](#studio-page-requests), #493). No pairing, key, cookie or expiry. |
 | Agent | Header `Authorization: Bearer cbrun_…` | Returned once when a person begins an agent run. It is bound to that production and run, and kept only as a SHA-256 hash in the server's memory. It ends when the run ends, is replaced on resume, and does not survive a server restart. |
 | None | — | Every endpoint answers 401 `authority_required`. |
 
-A request with more than one credential is refused (`ambiguous_credential`).
-A paired browser and the human key have the same authority: both are a person.
+A request with both the human key and an `Authorization` header is refused (`ambiguous_credential`).
+A request carrying either is decided by that credential alone and never as a Studio page request, so a run token never becomes the person.
+The Studio page and the human key have the same authority: both are a person.
 The fields `by`, `actor`, `role`, `userId`, `user`, `runId`, `agentRunId`, `id`, `at`, `approved`, `approval`, `approvals`, `human`, `isHuman`, `authority`, `override`, `force`, `revision` and `generation` are refused by name with `server_owned_field`.
 A forged actor therefore fails loudly instead of being ignored.
 The server sets the change set's id, time, actor and run itself.
@@ -95,67 +96,44 @@ Undo, redo and restoring a version put back what was stored, so they are not ent
 ### What this does and does not protect against
 
 - **Protected:**
-  - web pages and other sites, by the loopback Host and Origin checks, because they cannot read the key, and because they cannot use a paired browser's session (see [cookie requests](#cookie-requests));
-  - agents, which the specification limits to MCP tools with no shell and no access to `data/` (spec 06 §9);
-  - any process that can reach the port but cannot read the user's files;
+  - web pages and other sites, including pages on another port of this computer, by the loopback Host and Origin checks, the Studio header they cannot send without a preflight, and the `same-origin` fetch metadata the browser sets and they cannot change (see [Studio page requests](#studio-page-requests));
+  - another site framing the Studio and borrowing its same-origin requests, because every page sends `frame-ancestors 'self'` (#493; the Studio's requests are the person's, so a frame of it on another site would act as the person);
+  - agents, which the specification limits to MCP tools with no shell and no access to `data/` (spec 06 §9), and whose run tokens are decided as agents whatever else a request carries;
+  - the contained carousel Design Agent, which its sandbox's network allowlist keeps off this port: the allowlist names only the agent-only listener's port (`containedSettings` in `src/lib/design-agent-profile.ts`), and the listener itself additionally refuses any request with fetch metadata or an `Origin` and serves no Video Studio route ([design-agent.md](design-agent.md#contained));
   - an agent changing a request field to act as a person.
-- **Not protected:** a process running with arbitrary execution as the same operating-system user can read every local secret: the key file, the session and pairing records' directory, and the browser's cookie store. It can also run `npm run studio:pair` itself, or edit `data/` directly. That includes the carousel Design Agent's legacy profile, which has Bash without a sandbox; its contained profile cannot read these files, because its shell's sandbox denies the home folder, the repository and the data folder ([design-agent.md](design-agent.md#contained)). Separating such a process from the person needs operating-system account separation, which is outside this local, single-user design. Pairing does not change this, and nothing here claims to be a browser or operating-system sandbox.
+- **Not protected:** any process on this computer that can reach the loopback port can send the same headers a Studio page sends and act as the person (#493).
+  Before #493 such a process needed to read the owner-only key file or a paired browser's session; the founder accepted this for the private, single-user local installation, in place of mandatory browser pairing (WS1 #122).
+  That includes the carousel Design Agent's legacy profile, which has Bash without a sandbox.
+  Separating such a process from the person needs operating-system account separation, which is outside this local, single-user design, and nothing here claims to be a browser or operating-system sandbox.
 
-## Pairing a browser
+## Studio page requests
 
-Pairing gives a browser a session without the human key ever reaching it.
+The Video Studio needs no pairing, key or sign-in on this computer (#493, replacing WS1 #122's browser pairing for the private local installation).
+A request with no credential is the person when the browser marks it as coming from this app's own page:
 
-1. **The operator runs `npm run studio:pair` in a terminal**, as the account that owns the checkout.
-   - It prints a 20-character code (100 bits, Crockford base32, shown as four groups of five). The code works once, for five minutes.
-   - The code appears only in that terminal. The script refuses to print it when its output is not a terminal, so a tool whose output is captured or logged does not record it by accident. That is a guard against mistakes, not a boundary.
-   - Only the code's SHA-256 hash is stored, in `data/video-auth/pairing/` (directory 0700, file 0600). No HTTP endpoint, page or agent tool issues or reveals codes.
-2. **The person enters the code in the Studio page.** The page sends `POST /api/video/session` with `{ "code" }`.
-   - The request must have a loopback Host and this app's exact `Origin` (present, not merely "not foreign"), carry `X-CreatorBrio-Request: studio`, and must not be marked by the browser as anything other than `Sec-Fetch-Site: same-origin`.
-   - Before it creates a session, the server claims the code in three steps, each of which alone refuses a second redeemer:
-     1. It renames the code's record out of `pairing/` into `data/video-auth/claimed/` under a name unique to that attempt. Only one rename of a file succeeds, and the code then no longer exists where redemption looks for it.
-     2. It creates the marker `claimed/<hash>.won` exclusively, which only one caller can do.
-     3. It reads the moved record and checks it has not expired.
-   - So a code cannot be replayed, and simultaneous redeemers cannot both win, in any number of processes or across a restart. Deleting the record is not used as the claim: on macOS 27.2 (APFS), concurrent deletes of one file were seen to report success to several callers.
-   - A crash at any step leaves the code used and creates no session. Files in `claimed/` are removed once they are ten minutes old. Cleanup runs only after a successful pairing, and inspects at most 128 files and removes at most 32 each time. Removing them cannot make a code redeemable again.
-   - On success it answers 201 `{ status: "paired", expiresAt }` and sets the cookie. The body never contains the token.
-3. **The session** is 32 random bytes. The server stores only its SHA-256 hash, in `data/video-auth/sessions/` (0600), and checks that record on every request, so revocation takes effect at once in every process.
-   - A session lasts 12 hours. It survives a server restart, and pairing again replaces the browser's previous session.
-   - At most 16 sessions are kept; the oldest are dropped.
+- it carries `X-CreatorBrio-Request: studio`. A cross-origin page cannot send a custom header without a CORS preflight, which this server never approves;
+- the browser marks it `Sec-Fetch-Site: same-origin`, which is required, not merely "not foreign": a page on another port of the same host is same-site, and only `same-origin` tells the two apart;
+- when it changes state, it carries this app's exact `Origin`;
+- `src/proxy.ts` has already refused a non-loopback `Host` and another site's `Origin`.
 
-| Request | Purpose |
-|---|---|
-| `POST /api/video/session` `{ code }` | Pair: 201 and the cookie. 401 `invalid_pairing_code` for a wrong, expired or used code. 429 `rate_limited` (with `Retry-After`) after 5 failures in a minute. |
-| `GET /api/video/session` | 200 `{ authenticated, expiresAt }`, or 401 `not_paired` |
-| `GET /api/video/session?status=1` | 200 `{ paired: true, expiresAt }` or 200 `{ paired: false }`: whether this browser is paired, for pages outside the Studio, so an unpaired visit logs no error. The same browser checks apply, and it grants nothing |
-| `DELETE /api/video/session` | Sign out: the session record is deleted and the cookie cleared, so a copied cookie stops working too |
-| `npm run studio:pair -- --revoke-all` | Sign out every paired browser and cancel unused codes |
+Every page, the Studio's included, sends `frame-ancestors 'self'` in its `Content-Security-Policy` (`contentSecurityPolicy()` in `next.config.ts`), so another site cannot frame the Studio and borrow its same-origin requests (#493).
+The app frames none of its own pages: its iframes are `srcdoc` previews.
 
-**Guessing.** After 10 failed attempts, every pending code is cancelled, so guessing gains nothing even if a restart resets the per-minute limit.
-
-### Cookie requests
-
-A cookie is sent automatically, so a request that relies on the session cookie must also:
-
-- carry `X-CreatorBrio-Request: studio`. A cross-origin page cannot send a custom header without a CORS preflight, which this server never approves;
-- not be marked by the browser as `Sec-Fetch-Site` other than `same-origin`. Pages on another port of the same host are same-site but not same-origin, so `SameSite=Strict` alone would not stop them;
-- when it changes state, carry this app's exact `Origin`.
-
-Otherwise it is refused with 403, before the session is even looked up.
+A request with the Studio header that fails one of these is refused with 403 `browser_request_refused`; one without the header (outside the media-element exception below) has no authority and is refused with 401 `authority_required`.
+No cookie is read, so a session cookie a browser kept from pairing is ignored, never refused.
+Stored session and pairing files under `data/video-auth/` from before #493 are no longer used, and can be deleted.
 
 **Media elements.** `<video>`, `<audio>` and `<img>` cannot add a header, so the [derived-file route](#media) makes one narrow exception.
 A `GET` or `HEAD` there may omit `X-CreatorBrio-Request` when the browser itself sends both `Sec-Fetch-Site: same-origin` and `Sec-Fetch-Dest` of `video`, `audio` or `image`.
-Here the fetch metadata is required, not merely "not foreign": a page on another localhost port is same-site, so its `SameSite=Strict` cookie would be sent, and only `same-origin` tells the two apart.
 A navigation (`document`), a script read (`empty`, which must send the header as usual), a missing header and every other route keep the normal rules.
 Such a request can only read preview bytes; originals are never served.
 
-DNS rebinding is stopped by the loopback Host check. In addition, a rebound domain's requests never carry this host's cookie.
+DNS rebinding is stopped by the loopback Host check.
 
 ### Limits
 
-- **A stolen cookie works until it expires or is revoked.** The cookie value is a bearer token: a non-browser client that copies it can send the Studio header itself. Signing out or `--revoke-all` ends it at once.
-- **Cookies are not isolated by port.** Another web server on this computer at the same host name receives the cookie if the browser sends a request to it under `/api/video`.
-- **The cookie is not `Secure` over plain HTTP** on `localhost` or `127.0.0.1`. It is when the app is served over HTTPS.
-- **Single use relies on the local filesystem's `rename` and exclusive create.** Both were tested to give exactly one winner under contention on macOS 27.2 (APFS) and on Linux, the platforms the app runs on. A `data/` folder on a network share or a synced folder is not covered by that evidence.
+- **Fetch metadata is the boundary.** A browser sets `Sec-Fetch-Site` and a web page cannot change it, but a local process can send any header, as described under [What this does and does not protect against](#what-this-does-and-does-not-protect-against).
+- **A browser without fetch metadata cannot use the Studio.** Every current browser sends it; one that does not is refused rather than trusted.
 
 ## Endpoints
 
@@ -195,7 +173,7 @@ A revision that cannot be exported is still a 200, with the compiler's issues; a
 | `POST /api/video/media` | human | `{ path }`: the absolute path of a local file | 201 `{ status: "created", media }`, or 200 `{ status: "existing", media }` for bytes already registered |
 | `GET /api/video/media/:mediaId` | human | none | 200: the record and its `derived` state (`queued`, `running`, `succeeded`, `failed` with `failure`) |
 | `POST /api/video/media/:mediaId/proxy` | human | none | 202: a failed derived-files job is queued again |
-| `GET`, `HEAD /api/video/media/:mediaId/files/:name` | human, also a paired browser's media element (see [cookie requests](#cookie-requests)) | none | 200 or 206: `proxy.mp4`, `proxy.m4a`, `proxy.png`, `poster.jpg` or `peaks.json`, once the job succeeded |
+| `GET`, `HEAD /api/video/media/:mediaId/files/:name` | human, also a media element on the Studio page (see [Studio page requests](#studio-page-requests)) | none | 200 or 206: `proxy.mp4`, `proxy.m4a`, `proxy.png`, `poster.jpg` or `peaks.json`, once the job succeeded |
 
 Imports read a file on this computer, so they are a person's action only; agents get 403 on every media route.
 The submitted path is never logged, stored or returned; the record keeps only the file's name.
@@ -216,14 +194,14 @@ A real browser showed exactly that before this was changed.
 | `GET /api/video/productions/:id/renders/:renderId` | human | none | 200: the render's state, attempts, progress, `failure`, `verification` and, once it succeeded, its `files` |
 | `POST /api/video/productions/:id/renders/:renderId/cancel` | human | none | 202 `{ status: "cancelled" \| "cancelling", render }`; while cancelling, the render carries `cancelRequested: true` |
 | `POST /api/video/productions/:id/renders/:renderId/retry` | human | none | 202 `{ status: "queued", render }`: a failed or cancelled render is queued again from its snapshot |
-| `GET`, `HEAD /api/video/productions/:id/renders/:renderId/files/:name` | human; for `video.mp4` also a paired browser's media element | none | 200 or 206: `video.mp4`, `captions.srt`, `captions.vtt`, `manifest.json` or, for a render that credits a source library collection, `credits.txt`, once the render succeeded |
+| `GET`, `HEAD /api/video/productions/:id/renders/:renderId/files/:name` | human; for `video.mp4` also a media element on the Studio page | none | 200 or 206: `video.mp4`, `captions.srt`, `captions.vtt`, `manifest.json` or, for a render that credits a source library collection, `credits.txt`, once the render succeeded |
 
 A request compiles the production's current revision first.
 If it cannot be exported, it is refused with 422 `render_refused`, the `revision` and the compiler's `issues`, and nothing is queued; the codes are in [video-rendering.md](video-rendering.md#the-render-plan).
 Otherwise the document that compiled is snapshotted, so later edits never change that render.
 Rendering reads originals and runs browsers and FFmpeg on this computer, so it is a person's action only; agents get 403 on every render route.
 Render files are sent as downloads (`Content-Disposition: attachment; filename="<productionId>-<renderId>-<name>"`) with the same headers and caching rules as derived files; only `video.mp4` supports Range requests.
-A download link cannot send the Studio header, so the Studio page reads a render file with the header and saves it from memory; a navigation without the header is refused like any other cookie request.
+A download link cannot send the Studio header, so the Studio page reads a render file with the header and saves it from memory; a navigation without the header has no authority and is refused.
 A render's lifecycle, failure codes and recovery are in [video-rendering.md](video-rendering.md#render-jobs).
 
 ### Automatic production runs
@@ -327,9 +305,9 @@ Every error is `{ "error": { "code", "message", …details } }`, sent with `Cach
 | Status | Code | When |
 |---|---|---|
 | 400 | `invalid_json`, `invalid_body`, `invalid_id`, `invalid_field`, `missing_field`, `unknown_field`, `server_owned_field`, `invalid_request`, `reserved_label`, `invalid_budget` | The request is malformed, or names a field the server owns |
-| 401 | `authority_required`, `invalid_credential`, `ambiguous_credential`, `invalid_pairing_code`, `not_paired` | No valid credential |
-| 403 | `request_refused` | Non-loopback Host, or a cross-site Origin on a write; for pairing, any check in [Pairing a browser](#pairing-a-browser) |
-| 403 | `session_request_refused` | A session cookie on a request without the Studio header (outside the media-element exception), with cross-site fetch metadata, or without this app's Origin on a write |
+| 401 | `authority_required`, `invalid_credential`, `ambiguous_credential` | No valid credential |
+| 403 | `request_refused` | Non-loopback Host, or a cross-site Origin on a write |
+| 403 | `browser_request_refused` | A request with the Studio header and no credential whose `Sec-Fetch-Site` is missing or not `same-origin`, or a write without this app's exact Origin ([Studio page requests](#studio-page-requests)) |
 | 403 | `forbidden` | The authority may not do this, or the token is for another production |
 | 400 | `invalid_path`, `not_a_file`, `inside_data_directory` | An import path that is not absolute, names a folder, link or device, or lies inside CreatorBrio's data folder |
 | 404 | `not_found`, `run_not_found`, `no_run`, `media_not_found`, `render_not_found`, `file_not_found` | No such production, open run, automatic run, media, render, file to import, or derived or render file name |
@@ -344,7 +322,6 @@ Every error is `{ "error": { "code", "message", …details } }`, sent with `Cach
 | 422 | `render_refused` (with `revision` and `issues`) | The current revision cannot be exported; nothing was queued |
 | 423 | `recovery_required` (with `runId`, `ownerAlive`) | An agent run is open and is not this server's; a person must decide |
 | 428 | `confirmation_required` | A destructive command lacks `expectedGeneration` |
-| 429 | `rate_limited` (with `Retry-After`) | Too many failed pairing attempts |
 | 500 | `production_corrupt` (with `generation`), `storage_error`, `internal_error` | Damaged data or a storage failure; no paths or file contents are returned |
 | 503 | `contended` (with `Retry-After`) | Other writers kept committing first |
 

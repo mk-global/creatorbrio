@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -420,17 +419,39 @@ describe.skipIf(SKIP)("the Design C app in a browser", () => {
     await page.close();
   }, 60_000);
 
-  it("opens Video Studio unpaired without a single 401", async () => {
+  it("opens Video Studio, Home's panel and Settings with no pairing and without a single 401", async () => {
     const page = await openPage();
     await settled(page, "/");
+    // Home's panel offers the Studio and never asks for pairing (#493).
+    await page.waitForFunction(() => /Open the Studio|All productions/.test(document.querySelector("main")?.innerText ?? ""), { timeout: 15_000 });
+    expect(await page.evaluate(() => document.querySelector("main")?.innerText ?? "")).not.toMatch(/\bpair/i);
     await Promise.all([page.waitForNavigation({ waitUntil: "networkidle0" }), page.click('aside a[href="/studio"]')]);
-    // The page asks whether this browser is paired, then shows the pairing panel.
-    await page.waitForFunction(() => /pair/i.test(document.querySelector("main")?.innerText ?? "") && !/Checking this browser/.test(document.querySelector("main")?.innerText ?? ""), { timeout: 15_000 });
+    // The Studio opens straight onto its productions and the start form.
+    await page.waitForSelector("::-p-aria(New production)", { timeout: 15_000 });
+    await page.waitForSelector("::-p-aria(Instruction)", { timeout: 15_000 });
     const text = await page.evaluate(() => document.querySelector("main")?.innerText ?? "");
     expect(text).toContain("Video Studio");
+    expect(text).not.toMatch(/\bpair/i);
+    // Settings says the Studio is ready and needs no sign-in, with no pairing command.
+    await settled(page, "/settings");
+    await page.waitForFunction(() => (document.querySelector("main")?.innerText ?? "").includes("It needs no sign-in on this computer."), { timeout: 15_000 });
+    const settings = await page.evaluate(() => document.querySelector("main")?.innerText ?? "");
+    const row = settings.slice(settings.indexOf("Video Studio"), settings.indexOf("Your data"));
+    expect(row).toContain("Ready");
+    expect(settings).not.toMatch(/\bpair/i);
     expect(unauthorized).toEqual([]);
     await page.close();
   }, 60_000);
+
+  it("sends frame-ancestors 'self' with the Studio and every other page, so no other site can frame them (#493)", async () => {
+    // The Studio has no credential: another site's frame of it would send the person's own requests.
+    for (const path of ["/studio", "/studio/anything", "/", "/settings", `/carousel/${carouselId}`]) {
+      const res = await fetch(`${app.url}${path}`);
+      const policy = res.headers.get("content-security-policy") ?? "";
+      expect(policy.split("; "), path).toContain("frame-ancestors 'self'");
+      await res.arrayBuffer();
+    }
+  });
 
   it("renames a project with Enter and cancels a rename with Escape", async () => {
     const page = await openPage();
@@ -456,12 +477,8 @@ describe.skipIf(SKIP)("the Design C app in a browser", () => {
 
   it("opens a recent production from Home in the Studio workspace", async () => {
     const page = await openPage();
-    // Pair this browser with a code from the pairing command, as a person does; the data is this test's own.
-    const printed = execFileSync(process.execPath, [path.resolve(__dirname, "..", "scripts", "studio-pair.mjs"), "--data-dir", app.dataDir, "--no-tty-check"], { encoding: "utf8" });
-    const code = /\b([0-9A-Z]{5}-[0-9A-Z]{5}-[0-9A-Z]{5}-[0-9A-Z]{5})\b/.exec(printed)![1];
+    // The Studio needs no pairing (#493); the data is this test's own.
     await settled(page, "/studio");
-    await (await page.waitForSelector("::-p-aria(Pairing code)"))!.type(code);
-    await (await page.waitForSelector('::-p-aria([name="Pair"][role="button"])'))!.click();
     await (await page.waitForSelector("::-p-aria(New production)", { timeout: 30_000 }))!.type("Launch teaser");
     await (await page.waitForSelector('::-p-aria([name="Create"][role="button"])'))!.click();
     await page.waitForFunction(() => new URL(location.href).searchParams.has("production"), { timeout: 30_000 });

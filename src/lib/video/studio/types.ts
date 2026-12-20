@@ -19,14 +19,6 @@ import type { Finding, ReportStep, RunState } from "@/lib/video/autopilot/types"
 
 export type { ProductionOp, ProductionSummary };
 
-export interface SessionView {
-  authenticated: boolean;
-  expiresAt: string;
-}
-
-/** The session route's status form: an answer either way, never a 401 (#175). */
-export type PairingStatusView = { paired: true; expiresAt: string } | { paired: false };
-
 export interface HistoryStepView {
   label: string;
   changeSetIds: string[];

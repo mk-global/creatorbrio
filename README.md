@@ -166,7 +166,7 @@ Your Claude account's own usage limits always apply; the costs CreatorBrio logs 
 ### Try the Video Studio
 
 1. Install FFmpeg 6.0 or later.
-2. Open http://localhost:3000/studio and, when it asks for a pairing code, run `npm run studio:pair` in the CreatorBrio folder and type the code it prints. A pairing lasts 12 hours, also across restarts.
+2. Open http://localhost:3000/studio in a browser on the same computer. It needs no sign-in or key.
 3. Create a production, import a video and a sound file by their full paths, and add them to the timeline.
 4. Add a title card or captions from the Inspector, then **Export** an Instagram Reel and download the MP4 once it passes the checks.
 
@@ -258,7 +258,7 @@ Merged so far:
 
 - The production model, with typed change sets, undo and redo, and agent runs that can be kept or discarded as a whole.
 - A durable production store that survives crashes and restarts.
-- The Production API, with separate authority for a person and for agent runs, and browser pairing for the Studio.
+- The Production API, with separate authority for a person and for agent runs, and a Studio that opens without sign-in on this computer.
 - A media library that copies imports, never modifies originals, and prepares preview copies.
 - A renderer that compiles the timeline into an MP4 with captions and graphics and checks it against Instagram's Reel requirements.
 - The Studio page described above.
@@ -329,7 +329,7 @@ Application source and your data are kept apart: Git tracks only the source, and
 | `data/video/` | Video Studio productions, each with its full edit history |
 | `data/video-media/` | The Video Studio media library: a read-only copy of every imported file and its preview copies |
 | `data/video-renders/` | Exported videos, their captions and manifests |
-| `data/video-auth/`, `data/video-studio.key` | Paired browser sessions and the local key the Video Studio API uses; keep them private |
+| `data/video-studio.key` | The local key scripts use to call the Video Studio API; keep it private (`data/video-auth/` holds browser sessions from before #493 and is no longer used) |
 | `public/uploads/` | Uploaded logos and reference images, and generated images |
 | `~/.creatorbrio/design-agent/` | Only with the contained Design Agent profile: each carousel's folder for its current conversation and its staged copies of reference images, and `.home`, the server-owned home of the agent's Claude Code, which holds the CLI's own state for contained conversations (account metadata and transcripts) and nothing of yours (`CREATORBRIO_DESIGN_AGENT_WORKSPACES` moves it); a new conversation replaces the previous folder; `/reset` does not remove it |
 | `~/.creatorbrio/design-agent-token` | Only with the contained Design Agent profile: its own Claude Code sign-in token, which you create (see Requirements); keep it private (`chmod 600`) |
@@ -363,7 +363,6 @@ From a terminal:
 | `npm run dev` | Start the dev server. |
 | `npm run build` / `npm start` | Build and run a production server. |
 | `npm run doctor` | Run the environment check; works before `npm install`. |
-| `npm run studio:pair` | Print a one-time code that pairs a browser with the Video Studio. |
 | `node scripts/stop-server.mjs [port]` | What `/stop` runs. macOS and Linux. |
 | `npm run typecheck`, `npm run lint`, `npm test`, `npm run build` | The quality gate CI runs on every pull request. |
 
@@ -416,7 +415,7 @@ creatorbrio/
 │   └── screenshots/
 ├── eval/               Opt-in evaluations of the Visual Director and acceptance runs
 ├── public/uploads/     Your uploads (ignored by Git)
-├── scripts/            Setup, doctor, server control, Studio pairing, gate experiments, brand assets
+├── scripts/            Setup, doctor, server control, gate experiments, brand assets
 ├── src/
 │   ├── app/            Pages (Home, Projects, Templates, Brands, Settings, the editor, /studio) and API routes
 │   ├── components/     The app shell, Home, library, creation flow, brand, chat, editor, Studio and UI components

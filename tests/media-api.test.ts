@@ -1,15 +1,13 @@
 /**
  * `/api/video/media` through its real route modules (#140): import by path
  * for people only, the ledger wired into production admission, Range reads
- * of derived files, and the narrow media-element rule for paired browsers,
- * with every refusal around it (another localhost port, cross-site, missing
+ * of derived files, and the narrow media-element rule for this app's own
+ * page (#493: no pairing), with every refusal around it (another localhost port, cross-site, missing
  * fetch metadata, navigations, other routes, agents).
  */
-import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { parseRange } from "@/lib/video/production/api/media-handlers";
@@ -17,9 +15,7 @@ import { FFMPEG_MISSING, makeMedia, registerMedia } from "./helpers/media-fixtur
 import { footageProduction, MEDIA } from "./helpers/production-fixtures";
 import { restartApi } from "./helpers/api-contexts";
 
-const run = promisify(execFile);
 const ORIGIN = "http://127.0.0.1:3000";
-const SCRIPT = path.resolve(__dirname, "../scripts/studio-pair.mjs");
 const IMAGE_ID = "d".repeat(64);
 
 type Handler = (request: Request, context?: { params: Promise<Record<string, string>> }) => Promise<Response>;
@@ -28,7 +24,7 @@ let workdir: string;
 let dataDir: string;
 let originalCwd: string;
 let humanKey: string;
-let media: Module, one: Module, retry: Module, files: Module, session: Module, productions: Module;
+let media: Module, one: Module, retry: Module, files: Module, productions: Module;
 
 beforeAll(async () => {
   originalCwd = process.cwd();
@@ -39,7 +35,6 @@ beforeAll(async () => {
   one = (await import("@/app/api/video/media/[id]/route")) as unknown as Module;
   retry = (await import("@/app/api/video/media/[id]/proxy/route")) as unknown as Module;
   files = (await import("@/app/api/video/media/[id]/files/[name]/route")) as unknown as Module;
-  session = (await import("@/app/api/video/session/route")) as unknown as Module;
   productions = (await import("@/app/api/video/productions/route")) as unknown as Module;
   const { apiContext } = await import("@/lib/video/production/api/handlers");
   humanKey = await apiContext().authority.humanKey();
@@ -56,7 +51,7 @@ const restart = restartApi;
 
 beforeEach(async () => {
   await restart();
-  for (const dir of ["video", "video-media", "video-auth"]) await rm(path.join(dataDir, dir), { recursive: true, force: true });
+  for (const dir of ["video", "video-media"]) await rm(path.join(dataDir, dir), { recursive: true, force: true });
 });
 
 interface Req {
@@ -64,7 +59,6 @@ interface Req {
   body?: unknown;
   human?: boolean;
   token?: string;
-  cookie?: string;
   studioHeader?: boolean;
   fetchSite?: string;
   fetchDest?: string;
@@ -77,7 +71,6 @@ function request(url: string, r: Req = {}): Request {
   const headers: Record<string, string> = { host: "127.0.0.1:3000" };
   if (r.human) headers["x-creatorbrio-human-key"] = humanKey;
   if (r.token) headers.authorization = `Bearer ${r.token}`;
-  if (r.cookie) headers.cookie = r.cookie;
   if (r.studioHeader) headers["x-creatorbrio-request"] = "studio";
   if (r.fetchSite) headers["sec-fetch-site"] = r.fetchSite;
   if (r.fetchDest) headers["sec-fetch-dest"] = r.fetchDest;
@@ -112,14 +105,6 @@ async function readyImage(bytes = "0123456789abcdefghij"): Promise<void> {
 
 const fileUrl = `/api/video/media/${IMAGE_ID}/files/proxy.png`;
 const fileParams = { id: IMAGE_ID, name: "proxy.png" };
-
-async function pairedCookie(): Promise<string> {
-  const { stdout } = await run(process.execPath, [SCRIPT, "--data-dir", dataDir, "--no-tty-check"]);
-  const code = /\b([0-9A-Z]{5}-[0-9A-Z]{5}-[0-9A-Z]{5}-[0-9A-Z]{5})\b/.exec(stdout)![1];
-  const res = await session.POST(request("/api/video/session", { body: { code }, studioHeader: true, fetchSite: "same-origin" }));
-  expect(res.status).toBe(201);
-  return res.headers.get("set-cookie")!.split(";")[0];
-}
 
 // ---------------------------------------------------------------------------
 
@@ -176,36 +161,34 @@ describe("reading derived files", () => {
   });
 });
 
-describe("the media-element rule for paired browsers", () => {
+describe("the media-element rule for this app's own page", () => {
   it("lets this app's own <video>/<img> read bytes without the Studio header, and nothing else", async () => {
     await readyImage();
-    const cookie = await pairedCookie();
     const element = (fetchSite: string | undefined, fetchDest: string | undefined, extra: Req = {}) =>
-      send(files.GET, fileUrl, { cookie, fetchSite, fetchDest, range: "bytes=0-1", ...extra }, fileParams);
+      send(files.GET, fileUrl, { fetchSite, fetchDest, range: "bytes=0-1", ...extra }, fileParams);
 
     for (const dest of ["video", "audio", "image"]) expect((await element("same-origin", dest)).status).toBe(206);
-    // A page on another localhost port is same-site: its Strict cookie is sent, so only same-origin may pass.
-    expect((await element("same-site", "video")).status).toBe(403);
-    expect((await element("cross-site", "video")).status).toBe(403);
-    expect((await element(undefined, "video")).status).toBe(403);
-    expect((await element("same-origin", undefined)).status).toBe(403);
-    expect((await element("same-origin", "document")).status).toBe(403);
-    expect((await element("same-origin", "empty")).status).toBe(403);
+    // A page on another localhost port is same-site, so only same-origin may pass; anything else has no authority.
+    expect((await element("same-site", "video")).status).toBe(401);
+    expect((await element("cross-site", "video")).status).toBe(401);
+    expect((await element(undefined, "video")).status).toBe(401);
+    expect((await element("same-origin", undefined)).status).toBe(401);
+    expect((await element("same-origin", "document")).status).toBe(401);
+    expect((await element("same-origin", "empty")).status).toBe(401);
     // Script reads still use the Studio header, as everywhere else.
     expect((await element("same-origin", "empty", { studioHeader: true })).status).toBe(206);
 
     // The exception belongs to the byte routes only.
-    const listed = await send(media.GET, "/api/video/media", { cookie, fetchSite: "same-origin", fetchDest: "video" });
-    expect(listed.status).toBe(403);
-    const record = await send(one.GET, "/x", { cookie, fetchSite: "same-origin", fetchDest: "image" }, { id: IMAGE_ID });
-    expect(record.status).toBe(403);
-    expect((await send(media.GET, "/api/video/media", { cookie, studioHeader: true, fetchSite: "same-origin" })).status).toBe(200);
+    const listed = await send(media.GET, "/api/video/media", { fetchSite: "same-origin", fetchDest: "video" });
+    expect(listed.status).toBe(401);
+    const record = await send(one.GET, "/x", { fetchSite: "same-origin", fetchDest: "image" }, { id: IMAGE_ID });
+    expect(record.status).toBe(401);
+    expect((await send(media.GET, "/api/video/media", { studioHeader: true, fetchSite: "same-origin" })).status).toBe(200);
   });
 
   it("never lets a media-element request change anything", async () => {
-    const cookie = await pairedCookie();
-    const imported = await send(media.POST, "/api/video/media", { cookie, fetchSite: "same-origin", fetchDest: "video", body: { path: "/etc/hosts" } });
-    expect(imported.status).toBe(403);
+    const imported = await send(media.POST, "/api/video/media", { fetchSite: "same-origin", fetchDest: "video", body: { path: "/etc/hosts" } });
+    expect(imported.status).toBe(401);
   });
 });
 
@@ -270,7 +253,7 @@ describe("the registry is the production ledger", () => {
 });
 
 describe.skipIf(FFMPEG_MISSING)(`import through the API${FFMPEG_MISSING ? ` (skipped: ${FFMPEG_MISSING})` : ""}`, () => {
-  it("imports a file, makes its preview in the background and streams it to a paired <video>", async () => {
+  it("imports a file, makes its preview in the background and streams it to this app's own <video>", async () => {
     const file = await makeMedia(path.join(workdir, "footage"), "video");
     const res = await send(media.POST, "/api/video/media", { human: true, body: { path: file } });
     expect(res.status).toBe(201);
@@ -286,8 +269,7 @@ describe.skipIf(FFMPEG_MISSING)(`import through the API${FFMPEG_MISSING ? ` (ski
     const record = await send(one.GET, "/x", { human: true }, { id });
     expect(record.body.derived).toMatchObject({ state: "succeeded", files: ["proxy.mp4", "poster.jpg", "peaks.json"] });
 
-    const cookie = await pairedCookie();
-    const played = await send(files.GET, "/x", { cookie, fetchSite: "same-origin", fetchDest: "video", range: "bytes=0-1" }, { id, name: "proxy.mp4" });
+    const played = await send(files.GET, "/x", { fetchSite: "same-origin", fetchDest: "video", range: "bytes=0-1" }, { id, name: "proxy.mp4" });
     expect(played.status).toBe(206);
     expect(played.headers.get("content-type")).toBe("video/mp4");
     expect(played.headers.get("content-range")).toMatch(/^bytes 0-1\/\d+$/);
