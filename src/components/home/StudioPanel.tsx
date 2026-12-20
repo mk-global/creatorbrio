@@ -5,22 +5,20 @@ import { ChevronRight } from "lucide-react";
 import { useStudioStatus } from "@/components/app/useStudioStatus";
 import { editedPhrase } from "@/lib/relative-time";
 
-/** Home's Video Studio panel: honest about what exists, and the recent videos once this browser is paired. */
+/** Home's Video Studio panel: honest about what exists, and the recent videos. */
 export function StudioPanel() {
-  const status = useStudioStatus(true);
-  const productions = status.state === "paired" ? (status.productions ?? []).flatMap((p) => (p.status === "ok" ? [p] : [])) : [];
+  const status = useStudioStatus();
+  const productions = status.state === "ready" ? status.productions.flatMap((p) => (p.status === "ok" ? [p] : [])) : [];
   return (
     <section aria-labelledby="home-studio" className="panel flex flex-col p-5 sm:p-7">
       <h2 id="home-studio" className="type-section flex flex-wrap items-center gap-2">
         Video Studio <span className="tag tag-early">Early</span>
       </h2>
       <p className="mt-1 text-[14px] text-graphite">Edit a Reel by hand. AI video editing is not built yet.</p>
-      {status.state === "paired" ? (
+      {status.state === "ready" ? (
         <>
           <h3 className="mt-5 text-[13px] text-graphite">Recent productions</h3>
-          {status.productions === null ? (
-            <p className="mt-2 text-[14px] text-graphite">Reading your productions…</p>
-          ) : productions.length === 0 ? (
+          {productions.length === 0 ? (
             <p className="mt-2 text-[14px]">No productions yet. Start one in the Studio.</p>
           ) : (
             <ul className="mt-1 divide-y divide-rule">
@@ -52,15 +50,9 @@ export function StudioPanel() {
         <>
           <p className="mt-5 text-[14px]">Import clips and music, cut them on a timeline, add titles and captions, and export an MP4 checked for Reels.</p>
           <div className="mt-auto pt-5">
-            {status.state !== "checking" && (
-              <p className="text-[14px] text-graphite">
-                {status.state === "unreachable"
-                  ? "The Studio didn't answer. It may still be starting."
-                  : "This browser isn't paired yet. Pairing takes a one-time code from your terminal and lasts 12 hours."}
-              </p>
-            )}
+            {status.state === "unreachable" && <p className="text-[14px] text-graphite">The Studio didn&apos;t answer. It may still be starting.</p>}
             <Link href="/studio" className="btn btn-quiet btn-sm mt-3">
-              {status.state === "unpaired" ? "Pair this browser" : "Open the Studio"}
+              Open the Studio
             </Link>
           </div>
         </>

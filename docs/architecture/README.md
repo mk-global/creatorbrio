@@ -94,5 +94,5 @@ The details are in [creative-workflow.md](creative-workflow.md).
 - [video-rendering.md](video-rendering.md): Video Studio rendering and export: the render plan, caption and graphics capabilities, the overlay document and its security boundary, the executor, verification, the manifest and render jobs.
 - [video-production-api.md](video-production-api.md): the Video Studio Production API: endpoints, human and agent authority, confirmation, error codes.
 - [video-autopilot.md](video-autopilot.md): automatic production: the run controller, step ledger, fingerprints, budget and recovery.
-- [video-studio-page.md](video-studio-page.md): the Video Studio page: pairing, the production session, the preview clock and its sync, the timeline, Inspector and export, and what was measured.
+- [video-studio-page.md](video-studio-page.md): the Video Studio page: the production session, the preview clock and its sync, the timeline, Inspector and export, and what was measured.
 - [../PROVENANCE.md](../PROVENANCE.md) and [../MAINTAINING.md](../MAINTAINING.md): origin, licence and maintenance.

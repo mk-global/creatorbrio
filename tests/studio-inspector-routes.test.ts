@@ -1,16 +1,14 @@
 /**
  * The Inspector's and Export panel's edits against the real routes (#150),
- * as a paired browser sends them: each default graphic inserted at the
+ * as the Studio page sends them: each default graphic inserted at the
  * playhead compiles into the preview, a caption cue edit is one change set,
  * an invalid edit is refused at its field without changing the production,
  * and a revision that cannot be exported is refused with the compiler's
  * issues before anything is queued.
  */
-import { execFile } from "node:child_process";
 import { mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { newEditProduction, STUDIO_TRACKS } from "@/lib/video/production/new-production";
@@ -23,14 +21,11 @@ import type { GraphicsClip } from "@/types/production";
 import { restartApi } from "./helpers/api-contexts";
 import { routeFetch } from "./helpers/studio-routes";
 
-const run = promisify(execFile);
-const PAIR_SCRIPT = path.resolve(__dirname, "../scripts/studio-pair.mjs");
 const ID = "studio-inspector";
 
 let workdir: string;
 let dataDir: string;
 let originalCwd: string;
-let cookie: string | null = null;
 let api: StudioApi;
 
 beforeAll(async () => {
@@ -50,15 +45,9 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await restartApi();
-  for (const dir of ["video", "video-media", "video-auth", "video-renders"]) await rm(path.join(dataDir, dir), { recursive: true, force: true });
-  cookie = null;
-  const fetchImpl = routeFetch(() => cookie);
+  for (const dir of ["video", "video-media", "video-renders"]) await rm(path.join(dataDir, dir), { recursive: true, force: true });
+  const fetchImpl = routeFetch();
   api = new StudioApi(fetchImpl);
-  const { stdout } = await run(process.execPath, [PAIR_SCRIPT, "--data-dir", dataDir, "--no-tty-check"]);
-  const code = /\b([0-9A-Z]{5}-[0-9A-Z]{5}-[0-9A-Z]{5}-[0-9A-Z]{5})\b/.exec(stdout)![1];
-  const res = await fetchImpl("/api/video/session", { method: "POST", headers: { "x-creatorbrio-request": "studio", "content-type": "application/json" }, body: JSON.stringify({ code }) });
-  expect(res.status).toBe(201);
-  cookie = res.headers.get("set-cookie")!.split(";")[0];
   await api.createProduction(newEditProduction({ id: ID, name: "Inspector test", at: "2026-01-01T00:00:00.000Z" }));
 });
 

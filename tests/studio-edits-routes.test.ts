@@ -1,16 +1,14 @@
 /**
  * The Studio timeline's edit commands (#150) against the real routes, as a
- * paired browser reaches them: every op list the builders produce is
+ * browser on this app's own page reaches them: every op list the builders produce is
  * accepted by the server, lands the clip where the builder computed, and one
  * undo reverts the whole gesture. Media is registered in the real registry
  * with known lengths (no FFmpeg needed), so trims at the source's end are
  * judged by the real ledger.
  */
-import { execFile } from "node:child_process";
 import { mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { newEditProduction, STUDIO_TRACKS } from "@/lib/video/production/new-production";
@@ -25,8 +23,6 @@ import { registerMedia } from "./helpers/media-fixtures";
 import { MEDIA } from "./helpers/production-fixtures";
 import { routeFetch } from "./helpers/studio-routes";
 
-const run = promisify(execFile);
-const PAIR_SCRIPT = path.resolve(__dirname, "../scripts/studio-pair.mjs");
 const ID = "studio-edits";
 const FOOTAGE_US = 4_000_000;
 const MUSIC_US = 10_000_000;
@@ -34,7 +30,6 @@ const MUSIC_US = 10_000_000;
 let workdir: string;
 let dataDir: string;
 let originalCwd: string;
-let cookie: string | null = null;
 let api: StudioApi;
 
 beforeAll(async () => {
@@ -113,20 +108,14 @@ const SETUP: ProductionOp[] = [
 
 beforeEach(async () => {
   await restartApi();
-  for (const dir of ["video", "video-media", "video-auth", "video-renders"]) await rm(path.join(dataDir, dir), { recursive: true, force: true });
+  for (const dir of ["video", "video-media", "video-renders"]) await rm(path.join(dataDir, dir), { recursive: true, force: true });
   await registerWithStreams([
     { mediaId: MEDIA.aRoll, kind: "video", durationUs: FOOTAGE_US },
     { mediaId: MEDIA.music, kind: "audio", durationUs: MUSIC_US },
     { mediaId: MEDIA.logo, kind: "image" },
   ]);
-  cookie = null;
-  const fetchImpl = routeFetch(() => cookie);
+  const fetchImpl = routeFetch();
   api = new StudioApi(fetchImpl);
-  const { stdout } = await run(process.execPath, [PAIR_SCRIPT, "--data-dir", dataDir, "--no-tty-check"]);
-  const code = /\b([0-9A-Z]{5}-[0-9A-Z]{5}-[0-9A-Z]{5}-[0-9A-Z]{5})\b/.exec(stdout)![1];
-  const res = await fetchImpl("/api/video/session", { method: "POST", headers: { "x-creatorbrio-request": "studio", "content-type": "application/json" }, body: JSON.stringify({ code }) });
-  expect(res.status).toBe(201);
-  cookie = res.headers.get("set-cookie")!.split(";")[0];
   await api.createProduction(newEditProduction({ id: ID, name: "Edits test", at: "2026-01-01T00:00:00.000Z" }));
   await api.change(ID, { baseRevision: 0, summary: "Set up", ops: SETUP });
 });

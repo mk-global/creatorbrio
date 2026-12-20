@@ -1,70 +1,18 @@
 /**
- * What the Studio's pairing card, media bin and history buttons show
- * (#150): the pairing code as typed, the plain-words message for each error
- * code the API answers, each media's preview state and thumbnail, and the
- * Undo and Redo titles.
+ * What the Studio's media bin and history buttons show (#150): the
+ * plain-words message for each error code the API answers, each media's
+ * preview state and thumbnail, and the Undo and Redo titles.
  */
 import { describe, expect, it } from "vitest";
 
-import { generateCode, normaliseCode } from "@/lib/video/production/api/sessions";
 import { historyActions } from "@/lib/video/studio/history-labels";
 import { mediaDetail, previewState, thumbnailFile } from "@/lib/video/studio/media-library";
-import { readPairingInput } from "@/lib/video/studio/pairing-code";
-import { createErrorMessage, editRefusalMessage, importErrorMessage, pairingErrorMessage, retryErrorMessage, waitPhrase } from "@/lib/video/studio/studio-messages";
+import { createErrorMessage, editRefusalMessage, importErrorMessage, retryErrorMessage } from "@/lib/video/studio/studio-messages";
 import type { MediaView, ProductionView } from "@/lib/video/studio/types";
 
 const err = (code: string, details: Record<string, unknown> = {}, message = `server says ${code}`) => ({ code, message, details });
 
-describe("the pairing code as typed", () => {
-  it("groups up to 20 letters and digits in fives, in upper case, ignoring separators", () => {
-    expect(readPairingInput("")).toEqual({ code: "", display: "", complete: false });
-    expect(readPairingInput("abcde")).toEqual({ code: "ABCDE", display: "ABCDE", complete: false });
-    expect(readPairingInput("abcde-")).toMatchObject({ display: "ABCDE" });
-    expect(readPairingInput("abcdef")).toMatchObject({ display: "ABCDE-F" });
-    expect(readPairingInput(" 0123 4567-89ab cdef ghjk ")).toEqual({ code: "0123456789ABCDEFGHJK", display: "01234-56789-ABCDE-FGHJK", complete: true });
-    expect(readPairingInput("0123456789ABCDEFGHJKMNPQ")).toMatchObject({ code: "0123456789ABCDEFGHJK", complete: true });
-    expect(readPairingInput("ab_cd.é!")).toMatchObject({ code: "ABCD" });
-  });
-
-  it("sends a form the server reads as the same code, however it was typed", () => {
-    for (let i = 0; i < 50; i++) {
-      const code = generateCode();
-      const printed = code.match(/.{5}/g)!.join("-");
-      for (const typed of [printed, code, code.toLowerCase(), printed.replace(/-/g, " "), ` ${printed.toLowerCase()} `]) {
-        const input = readPairingInput(typed);
-        expect(input.complete).toBe(true);
-        expect(normaliseCode(input.display)).toBe(code);
-      }
-    }
-  });
-
-  it("leaves letters the server reads loosely for the server to judge", () => {
-    expect(normaliseCode(readPairingInput("O1234-I6789-LBCDE-FGHJK").display)).toBe("01234-16789-1BCDE-FGHJK".replace(/-/g, ""));
-  });
-});
-
 describe("error messages", () => {
-  it("says what to do for each pairing refusal", () => {
-    expect(pairingErrorMessage(err("invalid_pairing_code"))).toMatch(/mistyped, already used, or older than five minutes.*npm run studio:pair/);
-    expect(pairingErrorMessage(err("rate_limited"))).toContain("Wait a minute");
-    expect(pairingErrorMessage(err("rate_limited", { retryAfterSeconds: 42 }))).toContain("Wait 42 seconds");
-    for (const code of ["request_refused", "session_request_refused"]) expect(pairingErrorMessage(err(code))).toContain("CreatorBrio app's own address");
-    expect(pairingErrorMessage(err("network_error"))).toContain("did not answer");
-    expect(pairingErrorMessage(err("internal_error"))).toBe("The browser was not paired: server says internal_error");
-  });
-
-  it("words the wait from Retry-After", () => {
-    expect(waitPhrase({})).toBe("a minute");
-    expect(waitPhrase({ retryAfterSeconds: "30" })).toBe("30 seconds");
-    expect(waitPhrase({ retryAfterSeconds: "soon" })).toBe("a minute");
-    expect(waitPhrase({ retryAfterSeconds: -5 })).toBe("a minute");
-    expect(waitPhrase({ retryAfterSeconds: 1 })).toBe("1 second");
-    expect(waitPhrase({ retryAfterSeconds: 59 })).toBe("59 seconds");
-    expect(waitPhrase({ retryAfterSeconds: 59.2 })).toBe("a minute");
-    expect(waitPhrase({ retryAfterSeconds: 60 })).toBe("a minute");
-    expect(waitPhrase({ retryAfterSeconds: 61 })).toBe("2 minutes");
-  });
-
   it("explains every import refusal without echoing the path", () => {
     const codes = ["invalid_path", "not_found", "not_a_file", "inside_data_directory", "too_large", "unsupported_media", "tool_missing", "network_error"];
     const messages = codes.map((code) => importErrorMessage(err(code)));

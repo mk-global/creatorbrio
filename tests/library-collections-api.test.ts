@@ -5,19 +5,15 @@
  * has its stable code; the server owns who decided and when; and no response
  * or log holds a path, or a title, credit or note.
  */
-import { execFile } from "node:child_process";
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { restartApi } from "./helpers/api-contexts";
 import { registerMedia } from "./helpers/media-fixtures";
 
-const run = promisify(execFile);
 const ORIGIN = "http://127.0.0.1:3000";
-const SCRIPT = path.resolve(__dirname, "../scripts/studio-pair.mjs");
 const FILM = "a".repeat(64);
 const SEQUEL = "b".repeat(64);
 const SOUND = "c".repeat(64);
@@ -30,7 +26,7 @@ let workdir: string;
 let dataDir: string;
 let originalCwd: string;
 let humanKey: string;
-let collections: Module, one: Module, media: Module, session: Module;
+let collections: Module, one: Module, media: Module;
 
 beforeAll(async () => {
   originalCwd = process.cwd();
@@ -40,7 +36,6 @@ beforeAll(async () => {
   collections = (await import("@/app/api/video/library/collections/route")) as unknown as Module;
   one = (await import("@/app/api/video/library/collections/[id]/route")) as unknown as Module;
   media = (await import("@/app/api/video/library/collections/[id]/media/route")) as unknown as Module;
-  session = (await import("@/app/api/video/session/route")) as unknown as Module;
   const { apiContext } = await import("@/lib/video/production/api/handlers");
   humanKey = await apiContext().authority.humanKey();
 });
@@ -53,7 +48,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await restartApi();
-  for (const dir of ["video", "video-media", "video-auth"]) await rm(path.join(dataDir, dir), { recursive: true, force: true });
+  for (const dir of ["video", "video-media"]) await rm(path.join(dataDir, dir), { recursive: true, force: true });
 });
 
 afterEach(() => {
@@ -64,7 +59,6 @@ interface Req {
   body?: unknown;
   human?: boolean;
   token?: string;
-  cookie?: string;
   studioHeader?: boolean;
   fetchSite?: string;
   contentType?: string;
@@ -75,7 +69,6 @@ function request(url: string, r: Req = {}): Request {
   const headers: Record<string, string> = { host: "127.0.0.1:3000" };
   if (r.human) headers["x-creatorbrio-human-key"] = humanKey;
   if (r.token) headers.authorization = `Bearer ${r.token}`;
-  if (r.cookie) headers.cookie = r.cookie;
   if (r.studioHeader) headers["x-creatorbrio-request"] = "studio";
   if (r.fetchSite) headers["sec-fetch-site"] = r.fetchSite;
   if (method === "POST") headers.origin = ORIGIN;
@@ -97,14 +90,6 @@ const list = (r: Req = { human: true }) => call(collections.GET, "/api/video/lib
 const create = (body: unknown, r: Req = { human: true }) => call(collections.POST, "/api/video/library/collections", { ...r, body });
 const get = (id: string, r: Req = { human: true }) => call(one.GET, `/api/video/library/collections/${id}`, r, id);
 const add = (id: string, body: unknown, r: Req = { human: true }) => call(media.POST, `/api/video/library/collections/${id}/media`, { ...r, body }, id);
-
-async function pairedCookie(): Promise<string> {
-  const { stdout } = await run(process.execPath, [SCRIPT, "--data-dir", dataDir, "--no-tty-check"]);
-  const code = /\b([0-9A-Z]{5}-[0-9A-Z]{5}-[0-9A-Z]{5}-[0-9A-Z]{5})\b/.exec(stdout)![1];
-  const res = await session.POST(request("/api/video/session", { body: { code }, studioHeader: true, fetchSite: "same-origin" }));
-  expect(res.status).toBe(201);
-  return res.headers.get("set-cookie")!.split(";")[0];
-}
 
 const RIGHTS = { basis: "open-licence", licence: "CC BY 4.0", credits: ["Synthetic film by A. Writer"], use: "publishable", note: null };
 const ALPHA = { id: "alpha", title: "Alpha", rights: RIGHTS };
@@ -365,10 +350,9 @@ describe("putting media in a collection", () => {
 });
 
 describe("authority", () => {
-  it("serves a paired browser the same as the human key", async () => {
+  it("serves this app's own page the same as the human key", async () => {
     await library();
-    const cookie = await pairedCookie();
-    const as = { cookie, studioHeader: true, fetchSite: "same-origin" };
+    const as = { studioHeader: true, fetchSite: "same-origin" };
     expect((await create(ALPHA, as)).status).toBe(201);
     expect((await add("alpha", { mediaId: FILM }, as)).status).toBe(200);
     expect((await list(as)).body.collections[0].mediaIds).toEqual([FILM]);

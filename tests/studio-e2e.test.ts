@@ -1,6 +1,6 @@
 /**
- * The Video Studio end to end, in the production build (#150): a person pairs
- * a browser, creates a production, imports synthetic footage, sound and a
+ * The Video Studio end to end, in the production build (#150): a person opens
+ * it with no pairing (#493), creates a production, imports synthetic footage, sound and a
  * still, places them, adds and edits a title and captions, splits, undoes,
  * redoes and reorders from the keyboard, plays the preview, restarts the
  * server and continues where they left off, exports, and downloads an MP4
@@ -19,7 +19,7 @@
  * Skipped without FFmpeg, Chromium or an up-to-date production build (run
  * `npm run build` first); CI has all three (#142).
  */
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -38,7 +38,6 @@ import { chromiumPath } from "./helpers/native-pdf";
 import { builtAppMissing, startBuiltApp, type BuiltApp } from "./helpers/studio-app";
 
 const run = promisify(execFile);
-const ROOT = path.resolve(__dirname, "..");
 const PORT = 3190;
 const CHROMIUM = chromiumPath();
 const MISSING = FFMPEG_MISSING ?? (CHROMIUM ? null : "Chromium is not installed") ?? builtAppMissing();
@@ -117,7 +116,7 @@ describe.skipIf(MISSING)(`the Studio end to end in the built app${MISSING ? ` (s
     await app?.stop();
   });
 
-  it("pairs, imports, edits, previews, survives a restart and exports a verified Reel", { timeout: 480_000 }, async () => {
+  it("opens without pairing, imports, edits, previews, survives a restart and exports a verified Reel", { timeout: 480_000 }, async () => {
     // The server cannot find a Claude CLI: its PATH holds only Node and the media tools.
     const bin = path.join(path.dirname(path.dirname(app.dataDir)), "bin");
     expect((await readdir(bin)).sort()).toEqual(["ffmpeg", "ffprobe", "node"]);
@@ -127,12 +126,8 @@ describe.skipIf(MISSING)(`the Studio end to end in the built app${MISSING ? ` (s
     const still = await makeMedia(app.scratch, "image", "logo.png");
     const originals = await Promise.all([footage, sound, still].map(async (f) => ({ f, hash: await sha256(f), mode: (await stat(f)).mode })));
 
-    // Pair with a code from the pairing command, as the page tells a person to.
-    const printed = execFileSync(process.execPath, [path.join(ROOT, "scripts", "studio-pair.mjs"), "--data-dir", app.dataDir, "--no-tty-check"], { encoding: "utf8" });
-    const code = /\b([0-9A-Z]{5}-[0-9A-Z]{5}-[0-9A-Z]{5}-[0-9A-Z]{5})\b/.exec(printed)![1];
+    // The Studio opens straight onto the productions: no pairing and no key (#493).
     await page.goto(`${app.url}/studio`, { waitUntil: "networkidle0" });
-    await (await byName("Pairing code")).type(code);
-    await clickName('[name="Pair"][role="button"]');
 
     // A new production opens in the workspace.
     await (await byName("New production")).type("End to end");
@@ -264,7 +259,7 @@ describe.skipIf(MISSING)(`the Studio end to end in the built app${MISSING ? ` (s
     const canvas = await byName("Preview canvas, 1080 by 1920");
     const previewShot = Buffer.from(await canvas.screenshot({ type: "png" }));
 
-    // Restart the server: the pairing, the production and its history survive.
+    // Restart the server: the production and its history survive, and the page needs nothing to go on.
     const kept = await stored(id);
     await app.restart();
     await page.reload({ waitUntil: "networkidle0" });

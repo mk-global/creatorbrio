@@ -1,8 +1,8 @@
 /**
  * A `fetch` for the Studio client that dispatches to the real Video Studio
- * route modules in-process (#150), as a paired browser on this app's own
- * page would reach them: loopback Host, this app's Origin on writes and
- * `Sec-Fetch-Site: same-origin`, with the session cookie. Tests of the page's
+ * route modules in-process (#150), as a browser on this app's own page
+ * would reach them: loopback Host, this app's Origin on writes and
+ * `Sec-Fetch-Site: same-origin`, with no credential (#493). Tests of the page's
  * state logic then see the server's real answers, not a model of them.
  */
 type Handler = (request: Request, context?: { params: Promise<Record<string, string>> }) => Promise<Response>;
@@ -17,7 +17,6 @@ interface Route {
 }
 
 const routes: Route[] = [
-  { pattern: /^\/api\/video\/session$/, names: [], load: () => import("@/app/api/video/session/route") },
   { pattern: /^\/api\/video\/productions$/, names: [], load: () => import("@/app/api/video/productions/route") },
   { pattern: /^\/api\/video\/productions\/([^/]+)$/, names: ["id"], load: () => import("@/app/api/video/productions/[id]/route") },
   { pattern: /^\/api\/video\/productions\/([^/]+)\/preview$/, names: ["id"], load: () => import("@/app/api/video/productions/[id]/preview/route") },
@@ -34,8 +33,8 @@ const routes: Route[] = [
   { pattern: /^\/api\/video\/media\/([^/]+)\/proxy$/, names: ["id"], load: () => import("@/app/api/video/media/[id]/proxy/route") },
 ];
 
-/** A fetch that answers from the route modules; `cookie()` supplies the current session cookie, if any. */
-export function routeFetch(cookie: () => string | null) {
+/** A fetch that answers from the route modules, as the Studio page's own requests reach them. */
+export function routeFetch() {
   return async (input: string, init: RequestInit = {}): Promise<Response> => {
     const url = new URL(input, STUDIO_ORIGIN);
     const route = routes.find((r) => r.pattern.test(url.pathname));
@@ -49,8 +48,6 @@ export function routeFetch(cookie: () => string | null) {
     headers.set("host", "127.0.0.1:3000");
     headers.set("sec-fetch-site", "same-origin");
     if (method !== "GET" && method !== "HEAD") headers.set("origin", STUDIO_ORIGIN);
-    const value = cookie();
-    if (value) headers.set("cookie", value);
     return handler(new Request(url, { method, headers, body: init.body }), { params: Promise.resolve(params) });
   };
 }

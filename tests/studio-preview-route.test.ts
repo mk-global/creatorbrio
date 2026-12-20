@@ -1,16 +1,14 @@
 /**
  * The Studio preview's decisions against the real preview route (#150), as a
- * paired browser reads it: the overlay is visible on exactly the frames where
+ * browser on this app's own page reads it: the overlay is visible on exactly the frames where
  * the plan places a graphic, the frame it holds outside them is the next
  * graphic's first, and `previewOverlayAt` accepts the route's document and
  * sets its time. A refused graphic makes the preview list the issue with its
  * clip to select.
  */
-import { execFile } from "node:child_process";
 import { mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { overlayTimeSeconds, previewOverlayAt } from "@/lib/video/render/overlay-time";
@@ -23,14 +21,11 @@ import type { ProductionOp } from "@/lib/video/studio/types";
 import { restartApi } from "./helpers/api-contexts";
 import { routeFetch } from "./helpers/studio-routes";
 
-const run = promisify(execFile);
-const PAIR_SCRIPT = path.resolve(__dirname, "../scripts/studio-pair.mjs");
 const ID = "studio-preview";
 
 let workdir: string;
 let dataDir: string;
 let originalCwd: string;
-let cookie: string | null = null;
 let api: StudioApi;
 
 beforeAll(async () => {
@@ -50,15 +45,9 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await restartApi();
-  for (const dir of ["video", "video-media", "video-auth", "video-renders"]) await rm(path.join(dataDir, dir), { recursive: true, force: true });
-  cookie = null;
-  const fetchImpl = routeFetch(() => cookie);
+  for (const dir of ["video", "video-media", "video-renders"]) await rm(path.join(dataDir, dir), { recursive: true, force: true });
+  const fetchImpl = routeFetch();
   api = new StudioApi(fetchImpl);
-  const { stdout } = await run(process.execPath, [PAIR_SCRIPT, "--data-dir", dataDir, "--no-tty-check"]);
-  const code = /\b([0-9A-Z]{5}-[0-9A-Z]{5}-[0-9A-Z]{5}-[0-9A-Z]{5})\b/.exec(stdout)![1];
-  const res = await fetchImpl("/api/video/session", { method: "POST", headers: { "x-creatorbrio-request": "studio", "content-type": "application/json" }, body: JSON.stringify({ code }) });
-  expect(res.status).toBe(201);
-  cookie = res.headers.get("set-cookie")!.split(";")[0];
   await api.createProduction(newEditProduction({ id: ID, name: "Preview test", at: "2026-01-01T00:00:00.000Z" }));
 });
 

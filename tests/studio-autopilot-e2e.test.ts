@@ -24,7 +24,6 @@
  * Skipped without FFmpeg, Chromium or an up-to-date production build (run
  * `npm run build` first).
  */
-import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -44,7 +43,6 @@ import { FFMPEG_MISSING } from "./helpers/media-fixtures";
 import { chromiumPath } from "./helpers/native-pdf";
 import { builtAppMissing, startBuiltApp, type BuiltApp } from "./helpers/studio-app";
 
-const ROOT = path.resolve(__dirname, "..");
 const PORT = 3191;
 const CHROMIUM = chromiumPath();
 const MISSING = FFMPEG_MISSING ?? (CHROMIUM ? null : "Chromium is not installed") ?? builtAppMissing();
@@ -124,11 +122,8 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
   });
 
   it("makes a verified video from one instruction, then redoes only the scene a person edits", { timeout: 300_000 }, async () => {
-    const printed = execFileSync(process.execPath, [path.join(ROOT, "scripts", "studio-pair.mjs"), "--data-dir", app.dataDir, "--no-tty-check"], { encoding: "utf8" });
-    const code = /\b([0-9A-Z]{5}-[0-9A-Z]{5}-[0-9A-Z]{5}-[0-9A-Z]{5})\b/.exec(printed)![1];
+    // The Studio opens straight onto the start form: no pairing (#493).
     await page.goto(`${app.url}/studio`, { waitUntil: "networkidle0" });
-    await (await byName("Pairing code")).type(code);
-    await (await byName('[name="Pair"][role="button"]')).click();
 
     await (await byName("Instruction")).type("Explain why morning light helps you sleep");
     await page.click('input[type="radio"][value="instagram-reel"]');

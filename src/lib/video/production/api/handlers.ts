@@ -82,7 +82,7 @@ export function apiContext(dataDir = path.resolve(/*turbopackIgnore: true*/ proc
       media,
       jobs,
       renders,
-      authority: new AuthorityRegistry(path.join(/*turbopackIgnore: true*/ dataDir, "video-studio.key"), path.join(/*turbopackIgnore: true*/ dataDir, "video-auth")),
+      authority: new AuthorityRegistry(path.join(/*turbopackIgnore: true*/ dataDir, "video-studio.key")),
       now: () => new Date().toISOString(),
       newId: (prefix) => `${prefix}-${randomBytes(8).toString("hex")}`,
       dataDir,
@@ -110,12 +110,12 @@ export async function authorize(request: Request, productionId: string | null, a
   const ctx = apiContext();
   const resolved = await ctx.authority.resolve(request, { mediaRead: allowed.mediaRead });
   if (!resolved.ok) {
-    const status = resolved.code === "session_request_refused" ? 403 : 401;
+    const status = resolved.code === "browser_request_refused" ? 403 : 401;
     throw new HttpFailure(errorResponse(status, { code: resolved.code, message: resolved.message }));
   }
   const authority = resolved.authority;
   if (authority.kind === "anonymous") {
-    throw new HttpFailure(errorResponse(401, { code: "authority_required", message: "send the human key, an agent run token, or use a paired Studio browser session" }));
+    throw new HttpFailure(errorResponse(401, { code: "authority_required", message: "send the human key or an agent run token, or use the Video Studio in a browser on this computer" }));
   }
   if (authority.kind === "human" && !allowed.human) throw forbidden("people use the other endpoints for this");
   if (authority.kind === "agent") {

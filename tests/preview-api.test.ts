@@ -5,11 +5,9 @@
  * as data when the revision cannot be exported, a typed error when the font
  * bundle is missing, and people only.
  */
-import { execFile } from "node:child_process";
 import { mkdtemp, realpath, rm, symlink, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { PREVIEW_META, previewOverlayAt } from "@/lib/video/render/overlay-time";
@@ -18,9 +16,7 @@ import { restartApi } from "./helpers/api-contexts";
 import { registerFixtureMedia } from "./helpers/media-fixtures";
 import { footageProduction, MEDIA } from "./helpers/production-fixtures";
 
-const run = promisify(execFile);
 const ORIGIN = "http://127.0.0.1:3000";
-const PAIR_SCRIPT = path.resolve(__dirname, "../scripts/studio-pair.mjs");
 const PRODUCTION_ID = "prod-footage";
 
 type Handler = (request: Request, context?: { params: Promise<Record<string, string>> }) => Promise<Response>;
@@ -29,7 +25,7 @@ let workdir: string;
 let dataDir: string;
 let originalCwd: string;
 let humanKey: string;
-let preview: Module, productions: Module, session: Module;
+let preview: Module, productions: Module;
 let api: typeof import("@/lib/video/production/api/handlers");
 
 beforeAll(async () => {
@@ -39,7 +35,6 @@ beforeAll(async () => {
   process.chdir(workdir);
   preview = (await import("@/app/api/video/productions/[id]/preview/route")) as unknown as Module;
   productions = (await import("@/app/api/video/productions/route")) as unknown as Module;
-  session = (await import("@/app/api/video/session/route")) as unknown as Module;
   api = await import("@/lib/video/production/api/handlers");
   humanKey = await api.apiContext().authority.humanKey();
 });
@@ -52,7 +47,7 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await restartApi();
-  for (const dir of ["video", "video-media", "video-auth", "video-renders"]) await rm(path.join(dataDir, dir), { recursive: true, force: true });
+  for (const dir of ["video", "video-media", "video-renders"]) await rm(path.join(dataDir, dir), { recursive: true, force: true });
 });
 
 /** The bundled font is read from the app's node_modules, which this test's working folder lacks until linked. */
@@ -65,7 +60,6 @@ async function linkNodeModules(): Promise<void> {
 interface Req {
   human?: boolean;
   token?: string;
-  cookie?: string;
   studioHeader?: boolean;
   fetchSite?: string;
   host?: string;
@@ -76,7 +70,6 @@ function request(url: string, r: Req = {}): Request {
   const headers: Record<string, string> = { host: r.host ?? "127.0.0.1:3000" };
   if (r.human) headers["x-creatorbrio-human-key"] = humanKey;
   if (r.token) headers.authorization = `Bearer ${r.token}`;
-  if (r.cookie) headers.cookie = r.cookie;
   if (r.studioHeader) headers["x-creatorbrio-request"] = "studio";
   if (r.fetchSite) headers["sec-fetch-site"] = r.fetchSite;
   if (r.body === undefined) return new Request(`${ORIGIN}${url}`, { headers });
@@ -143,18 +136,6 @@ async function create(doc: Production = production()): Promise<void> {
   expect(res.status, await res.clone().text()).toBe(201);
 }
 
-async function pairedCookie(): Promise<string> {
-  const { stdout } = await run(process.execPath, [PAIR_SCRIPT, "--data-dir", dataDir, "--no-tty-check"]);
-  const code = /\b([0-9A-Z]{5}-[0-9A-Z]{5}-[0-9A-Z]{5}-[0-9A-Z]{5})\b/.exec(stdout)![1];
-  const res = await session.POST!(new Request(`${ORIGIN}/api/video/session`, {
-    method: "POST",
-    headers: { host: "127.0.0.1:3000", origin: ORIGIN, "x-creatorbrio-request": "studio", "sec-fetch-site": "same-origin", "content-type": "application/json" },
-    body: JSON.stringify({ code }),
-  }));
-  expect(res.status).toBe(201);
-  return res.headers.get("set-cookie")!.split(";")[0];
-}
-
 describe("the preview of a production", () => {
   // First in the file: a successful font load is kept for the life of the process, so the
   // missing-bundle answer can only be seen before any other test loads the fonts.
@@ -172,8 +153,7 @@ describe("the preview of a production", () => {
   it("is the current revision's plan with a preview overlay the page can seek, without paths", async () => {
     await linkNodeModules();
     await create();
-    const cookie = await pairedCookie();
-    const { status, body, text } = await getPreview({ cookie, studioHeader: true, fetchSite: "same-origin" });
+    const { status, body, text } = await getPreview({ studioHeader: true, fetchSite: "same-origin" });
     expect(status).toBe(200);
     expect(body).toMatchObject({ productionId: PRODUCTION_ID, revision: 7, preview: { ok: true } });
     expect(Number.isSafeInteger(body.generation)).toBe(true);
@@ -204,9 +184,8 @@ describe("the preview of a production", () => {
     const token = api.apiContext().authority.mintRunToken(PRODUCTION_ID, "run-x");
     expect((await getPreview({ token })).status).toBe(403);
     expect((await getPreview({})).status).toBe(401);
-    const cookie = await pairedCookie();
-    expect((await getPreview({ cookie, fetchSite: "same-origin" })).body.error.code).toBe("session_request_refused");
-    expect((await getPreview({ cookie, studioHeader: true, fetchSite: "same-site" })).body.error.code).toBe("session_request_refused");
+    expect((await getPreview({ fetchSite: "same-origin" })).body.error.code).toBe("authority_required");
+    expect((await getPreview({ studioHeader: true, fetchSite: "same-site" })).body.error.code).toBe("browser_request_refused");
     expect((await getPreview({ human: true, host: "evil.example" })).body.error.code).toBe("request_refused");
   });
 });

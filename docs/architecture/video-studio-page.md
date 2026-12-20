@@ -1,36 +1,33 @@
 # Video Studio page
 
 The Studio page at `/studio` is where a person edits a video production by hand ([#150](https://github.com/mk-global/creatorbrio/issues/150)).
-It pairs a browser, lists and creates productions, imports media by path, previews the production with its sound, captions and graphics, edits the timeline and the graphics, undoes and redoes, and exports a verified Instagram Reel.
+It opens without pairing or a key on this computer (#493), lists and creates productions, imports media by path, previews the production with its sound, captions and graphics, edits the timeline and the graphics, undoes and redoes, and exports a verified Instagram Reel.
 It is a client of the [Production API](video-production-api.md) and nothing else: it owns no production state, writes nothing itself, and holds no key.
 
 ## What a person does
 
-1. **Pair the browser.**
-   The page asks for a code from `npm run studio:pair`, run in the CreatorBrio folder.
-   A code works once, for five minutes; the pairing lasts 12 hours, across server restarts, until **Sign out**.
-2. **Open or create a production.**
+1. **Open or create a production.**
    A new production is an empty Instagram Reel, 1080 × 1920 at 30 frames per second, with footage, image, music, title and caption tracks.
    **Make a video from one instruction** instead takes an instruction, a format (YouTube 16:9 or Instagram Reel 9:16), a length (about 1, 3, 5 or 10 minutes for YouTube, 30, 60 or 90 seconds for a Reel; each format offers its own) and a brand (the one chosen for new work unless another is picked, named as everywhere else, so one not yet named reads "Your brand"), creates the production and starts its automatic run ([video-autopilot.md](video-autopilot.md)).
    The open production is in the address (`/studio?production=<id>`), so a reload or a restart reopens it.
    The header names it and its revision; in a narrow window a long name is cut short, its whole text in a tooltip, and the revision never wraps (#368).
-3. **Import media by path** in the media bin.
+2. **Import media by path** in the media bin.
    CreatorBrio copies the file into its library and prepares a preview copy; the original is never changed.
    **Add to timeline** places a library item on the track for its kind, after what is already there.
-4. **Edit.**
+3. **Edit.**
    On the timeline, drag to move or trim, or use the keyboard (the **Keyboard** button lists the keys); split at the playhead, swap neighbours and delete from the toolbar.
    In the Inspector, add a title card, a lower third or captions at the playhead, and edit their text, position, colour and caption cues.
    Every edit is one step in the history: **Undo** and **Redo** in the header, or Cmd/Ctrl+Z and Shift+Cmd/Ctrl+Z.
-5. **Preview** with Space or the transport: the picture, its sound and the music play together, with the captions and graphics the export draws.
+4. **Preview** with Space or the transport: the picture, its sound and the music play together, with the captions and graphics the export draws.
    In a narrow window the Inspector, and below that the media bin too, give up width only as far as the preview needs to keep its transport whole, and the transport puts its timecode on a row of its own under the buttons (#368).
-6. **Export** from the header: the render is verified against the checks of the profile its canvas takes (Instagram Reel, or YouTube video for a 16:9 production) before the MP4, the SRT and WebVTT captions and the manifest can be downloaded.
+5. **Export** from the header: the render is verified against the checks of the profile its canvas takes (Instagram Reel, or YouTube video for a 16:9 production) before the MP4, the SRT and WebVTT captions and the manifest can be downloaded.
    A **Credits** download (`credits.txt`) is offered only when the render's files include it, which is when its media belong to a source library collection (#430).
 
 ## How it is built
 
 ```mermaid
 flowchart LR
-    P[Studio page] -->|cookie + X-CreatorBrio-Request| API[Production API]
+    P[Studio page] -->|same-origin + X-CreatorBrio-Request| API[Production API]
     API --> ST[(Production store)]
     API --> MR[(Media registry)]
     API --> RJ[(Render jobs)]
@@ -40,7 +37,7 @@ flowchart LR
 
 | Part | Responsibility | Where |
 |---|---|---|
-| API client | Every request same-origin with the session cookie and the Studio header; refusals become a typed error with the server's stable code and details | `src/lib/video/studio/api.ts` |
+| API client | Every request same-origin with the Studio header; refusals become a typed error with the server's stable code and details | `src/lib/video/studio/api.ts` |
 | Production session | The page's only view of a production and its only way to change it | `src/lib/video/studio/production-session.ts` |
 | Playhead | The preview's one clock | `src/lib/video/studio/playhead.ts` |
 | Preview | Media elements and the overlay, slaved to the playhead | `src/components/studio/Preview*.tsx`, `src/lib/video/studio/preview-*.ts` |
@@ -180,7 +177,7 @@ An Outline edit that is not applied (a pass committed first, say) returns its fi
 
 **Export Instagram Reel** (**Export YouTube video** for a 16:9 production) queues a render job for the current revision ([video-rendering.md](video-rendering.md)); the header shows its progress while it runs.
 A link cannot send the Studio header, so downloads read the file through the API client and save it from memory, which a reel of at most 90 seconds allows.
-The cookie rules are unchanged: a download navigation without the header is refused like any other.
+The browser rules are unchanged: a download navigation without the header has no authority and is refused.
 
 ## Measured
 
@@ -210,7 +207,7 @@ On the development Mac (Apple Silicon, 18 cores, with other workloads running), 
 - `tests/autopilot-api.test.ts`: the automatic-production routes, their authority and validation, and that an edit through `changes` makes the run reconcile once, while recovering a damaged production tells the run as a history change.
 - `tests/studio-autopilot-status.test.ts`, `tests/studio-session-load-order.test.ts`: the panel's wording rules, the report rendered with its decisions before its steps, made steps worded as what they did, no note repeating a decision, a changed line's finding not counted as a decision and a damaged record of a line read as none (#368), the voice link and Try once more among them, an earlier pass's report named as such and its Try once more not pressable, and that overlapping loads keep the newest revision.
 - `tests/studio-run-hook.test.ts`: `useAutopilotRun` and an Outline field run against a small stand-in for React's hooks that records every render: the report drawn with the production its pass committed, or with a later load that answers first, on its own when the reload fails or never answers with the next read reloading again, answers applied in the order they came, and a pasted multi-line draft saved as one line (#368).
-- `tests/studio-picker-render.test.ts`: the one-instruction picker names brands as the rest of the app does, offers for each format only lengths the server accepts for it, and the intro before pairing lists what works today.
+- `tests/studio-picker-render.test.ts`: the one-instruction picker names brands as the rest of the app does, and offers for each format only lengths the server accepts for it.
 - `tests/studio-outline.test.ts`: the Outline's line edits and its note, rendered as the server renders it with a stand-in workspace, and the held lines panel of a production with no run, whose rewrite, applied by the engine, releases the line.
 - `tests/studio-inspector-note.test.ts`: the automatic captions note, and the offer to keep a caption's words, whose change set, applied by the engine, makes the compiler show them.
 - `tests/studio-autopilot-e2e.test.ts`: one instruction and a length to a verified narrated Reel in a browser against the production build with a stand-in Claude CLI (offline, research reads nothing and says so; the test adds the source and claims a person could, then resumes), then an Outline title edit that re-runs only that scene's work, and the Outline field itself: a field left as it was sends nothing, Enter sends once while every field is read-only, the same field takes a second edit, and a refused edit resets, then a scene edited by hand whose title changes, its finding whole and in the panel's view at 1440x900 without scrolling, with the fade shown while more lies below and gone at the end, that a pass's report is never drawn over the revision before it, and at 768x900 the whole timecode, the revision on one line, the production's name with its tooltip and a long Outline line read whole (#368); skipped like the next.
