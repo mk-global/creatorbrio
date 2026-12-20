@@ -1,5 +1,5 @@
 /**
- * What the Studio page says when the API refuses pairing, an import or a
+ * What the Studio page says when the API refuses an import or a
  * new production (#150), in plain words, chosen by the server's stable error
  * code, never by its message. A code the page does not know falls back to
  * the server's own message, which never carries paths or secrets.
@@ -8,35 +8,7 @@ import type { StudioApiError } from "./api";
 
 type ApiErrorLike = Pick<StudioApiError, "code" | "message" | "details">;
 
-const ADDRESS = "Open the Studio from the CreatorBrio app's own address (the one npm run dev or npm start prints) and try again.";
 const UNREACHABLE = "CreatorBrio did not answer. Check that it is still running, then try again.";
-
-/** How long to wait after too many pairing attempts, from the `Retry-After` the API sent, if the page has it. */
-export function waitPhrase(details: Record<string, unknown>): string {
-  const raw = details.retryAfterSeconds;
-  const seconds = typeof raw === "string" && /^\d{1,6}$/.test(raw) ? Number(raw) : raw;
-  if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0) return "a minute";
-  const whole = Math.ceil(seconds);
-  if (whole < 60) return whole === 1 ? "1 second" : `${whole} seconds`;
-  const minutes = Math.ceil(whole / 60);
-  return minutes === 1 ? "a minute" : `${minutes} minutes`;
-}
-
-export function pairingErrorMessage(error: ApiErrorLike): string {
-  switch (error.code) {
-    case "invalid_pairing_code":
-      return "That code did not work. It may be mistyped, already used, or older than five minutes. Run npm run studio:pair again and enter the new code.";
-    case "rate_limited":
-      return `Too many codes were tried. Wait ${waitPhrase(error.details)}, then run npm run studio:pair again for a new code.`;
-    case "request_refused":
-    case "session_request_refused":
-      return `This browser could not be paired from this address. ${ADDRESS}`;
-    case "network_error":
-      return UNREACHABLE;
-    default:
-      return `The browser was not paired: ${error.message}`;
-  }
-}
 
 export function importErrorMessage(error: ApiErrorLike): string {
   switch (error.code) {

@@ -2,7 +2,7 @@
 
 /**
  * A succeeded render's downloads (#150). A plain link cannot carry the Studio
- * header the session requires, so each button reads the file through the API
+ * header the API requires, so each button reads the file through the API
  * and saves it from an object URL, under the name the server's
  * `Content-Disposition` gives it. A failed download says why next to the
  * buttons.

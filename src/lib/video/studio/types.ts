@@ -20,14 +20,6 @@ import type { CollectionRights, SourceCollection } from "@/types/source-library"
 
 export type { ProductionOp, ProductionSummary };
 
-export interface SessionView {
-  authenticated: boolean;
-  expiresAt: string;
-}
-
-/** The session route's status form: an answer either way, never a 401 (#175). */
-export type PairingStatusView = { paired: true; expiresAt: string } | { paired: false };
-
 /** A source library collection as the start form shows it (#494): `GET /api/video/library/collections`. */
 export type SourceCollectionView = Pick<SourceCollection, "id" | "title" | "mediaIds"> & { rights: Pick<CollectionRights, "use"> };
 

@@ -1,15 +1,13 @@
 /**
  * The Studio page's production session (#150) against the real routes, as a
- * paired browser reaches them: every edit is one change set against the
+ * browser on this app's own page reaches them: every edit is one change set against the
  * revision last read, a refused edit leaves the stored state shown, a stale
  * edit is refused and the newer state shown, undo and redo are confirmed
  * against the generation, and one command runs at a time.
  */
-import { execFile } from "node:child_process";
 import { mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { newEditProduction, STUDIO_TRACKS } from "@/lib/video/production/new-production";
@@ -19,14 +17,11 @@ import type { ProductionOp } from "@/lib/video/studio/types";
 import { restartApi } from "./helpers/api-contexts";
 import { routeFetch } from "./helpers/studio-routes";
 
-const run = promisify(execFile);
-const PAIR_SCRIPT = path.resolve(__dirname, "../scripts/studio-pair.mjs");
 const ID = "studio-session";
 
 let workdir: string;
 let dataDir: string;
 let originalCwd: string;
-let cookie: string | null = null;
 let api: StudioApi;
 
 beforeAll(async () => {
@@ -46,15 +41,9 @@ afterAll(async () => {
 
 beforeEach(async () => {
   await restartApi();
-  for (const dir of ["video", "video-media", "video-auth", "video-renders"]) await rm(path.join(dataDir, dir), { recursive: true, force: true });
-  cookie = null;
-  const fetchImpl = routeFetch(() => cookie);
+  for (const dir of ["video", "video-media", "video-renders"]) await rm(path.join(dataDir, dir), { recursive: true, force: true });
+  const fetchImpl = routeFetch();
   api = new StudioApi(fetchImpl);
-  const { stdout } = await run(process.execPath, [PAIR_SCRIPT, "--data-dir", dataDir, "--no-tty-check"]);
-  const code = /\b([0-9A-Z]{5}-[0-9A-Z]{5}-[0-9A-Z]{5}-[0-9A-Z]{5})\b/.exec(stdout)![1];
-  const res = await fetchImpl("/api/video/session", { method: "POST", headers: { "x-creatorbrio-request": "studio", "content-type": "application/json" }, body: JSON.stringify({ code }) });
-  expect(res.status).toBe(201);
-  cookie = res.headers.get("set-cookie")!.split(";")[0];
   await api.createProduction(newEditProduction({ id: ID, name: "Session test", at: "2026-01-01T00:00:00.000Z" /* before the server stamps any change */ }));
 });
 
@@ -156,15 +145,6 @@ describe("the Studio's production session", () => {
     await session.load();
     expect(seen).toBeGreaterThan(0);
     expect(session.getSnapshot()).toMatchObject({ status: "ready", view: { productionId: ID } });
-  });
-
-  it("passes the server's Retry-After on to the page", async () => {
-    const wrong = "AAAAA-AAAAA-AAAAA-AAAAA";
-    let last: StudioApiError | null = null;
-    for (let i = 0; i < 8 && last?.code !== "rate_limited"; i++) last = await api.pair(wrong).then(() => null, (e: StudioApiError) => e);
-    expect(last).toMatchObject({ status: 429, code: "rate_limited" });
-    expect(last!.details.retryAfterSeconds).toEqual(expect.any(Number));
-    expect(last!.details.retryAfterSeconds as number).toBeGreaterThan(0);
   });
 
   it("runs one command at a time", async () => {

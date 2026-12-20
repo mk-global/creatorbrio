@@ -86,7 +86,7 @@ function Command({ children }: { children: string }) {
  */
 export default function SettingsPage() {
   const status = useAppStatus();
-  const studio = useStudioStatus(false);
+  const studio = useStudioStatus();
   const checking = <span className="tag tag-neutral">Checking</span>;
 
   return (
@@ -182,33 +182,20 @@ export default function SettingsPage() {
           status={
             studio.state === "checking" ? (
               checking
-            ) : studio.state === "paired" ? (
-              <span className="tag tag-ok">This browser is paired</span>
+            ) : studio.state === "ready" ? (
+              <span className="tag tag-ok">Ready</span>
             ) : (
-              <span className="tag tag-neutral">{studio.state === "unreachable" ? "Didn't answer" : "Not paired"}</span>
+              <span className="tag tag-neutral">Didn&apos;t answer</span>
             )
           }
         >
-          {studio.state === "paired" ? (
-            <p>
-              Sign this browser out from the{" "}
-              <Link href="/studio" className="font-semibold underline underline-offset-4">
-                Video Studio
-              </Link>
-              .
-            </p>
-          ) : (
-            <p>
-              <Link href="/studio" className="font-semibold underline underline-offset-4">
-                Pair this browser
-              </Link>{" "}
-              from the Video Studio page. A pairing lasts 12 hours.
-            </p>
-          )}
-          <div>
-            <p>To sign out every browser at once, run this in the CreatorBrio folder:</p>
-            <Command>npm run studio:pair -- --revoke-all</Command>
-          </div>
+          <p>
+            Open the{" "}
+            <Link href="/studio" className="font-semibold underline underline-offset-4">
+              Video Studio
+            </Link>{" "}
+            in this browser. It needs no sign-in on this computer.
+          </p>
           <p>The Studio needs FFmpeg 6 or later, with ffprobe.</p>
         </Row>
         <Row title="Your data">

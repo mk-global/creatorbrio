@@ -1,10 +1,10 @@
 /**
  * What the Video Studio says before and at the start of a production (#334):
  * the one-instruction picker names each brand as the rest of the app does, so
- * a brand nobody has named yet reads "Your brand" rather than a blank option,
- * and the intro shown before pairing lists what the Studio does today. Both
- * are rendered to HTML as the server renders them, with the app's brands and
- * the Studio's API given by stand-ins.
+ * a brand nobody has named yet reads "Your brand" rather than a blank option.
+ * It is rendered to HTML as the server renders it, with the app's brands and
+ * the Studio's API given by stand-ins. (The intro shown before pairing went
+ * with pairing, #493.)
  */
 import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -50,7 +50,6 @@ vi.mock("@/components/studio/workspace", () => ({
 const { COLLECTION_REFUSED, DEFAULT_LENGTH, LENGTHS, lengthFor, ProductionPickerAutopilot } = await import("@/components/studio/ProductionPickerAutopilot");
 const { durationRange, NEW_PRODUCTION_FORMATS } = await import("@/lib/video/production/new-production");
 const { MAX_NARRATION_CHARACTERS } = await import("@/lib/video/autopilot/budget-limits");
-const { StudioIntro } = await import("@/components/studio/StudioIntro");
 
 /** The brand field's options only: the picker has other fields with options of their own, such as the length. */
 const options = (html: string) => {
@@ -234,17 +233,6 @@ describe("what the picker sends (#345)", () => {
       expect(studio.started.length, value).toBe(before);
       expect(JSON.stringify(render()), value).toContain("The narration budget is a whole number of characters");
     }
-  });
-});
-
-describe("the Studio intro before pairing (#334)", () => {
-  it("lists making a video from one instruction and both export profiles as working today", () => {
-    const html = renderToStaticMarkup(createElement(StudioIntro));
-    const works = html.slice(html.indexOf("Works today"), html.indexOf("Not built yet"));
-    expect(works).toContain("Make a first video from one instruction");
-    expect(works).toContain("Instagram&#x27;s Reel requirements");
-    expect(works).toContain("1920 × 1080 YouTube profile");
-    expect(html).toContain("and Claude Code to make a video from one instruction");
   });
 });
 

@@ -1,8 +1,8 @@
 /**
  * The Studio page's client for the Video Studio API (#150). Every request is
- * same-origin with the paired session's cookie and the Studio header, as the
- * cookie rules in `docs/architecture/video-production-api.md` require; the
- * page never sees the human key or the session token.
+ * same-origin with the Studio header, as the browser rules in
+ * `docs/architecture/video-production-api.md` require; the page never sees
+ * the human key.
  *
  * Every refusal becomes a `StudioApiError` carrying the server's stable code
  * and details (issues, revisions, generations), so callers branch on codes,
@@ -21,8 +21,6 @@ import type {
   ProductionView,
   RenderView,
   SourceCollectionView,
-  PairingStatusView,
-  SessionView,
 } from "./types";
 
 export const STUDIO_HEADER = { name: "x-creatorbrio-request", value: "studio" } as const;
@@ -47,7 +45,7 @@ const enc = encodeURIComponent;
 export class StudioApi {
   constructor(private readonly fetchImpl: Fetch = (input, init) => fetch(input, init)) {}
 
-  /** Sends one request with the Studio header and the session cookie; a refusal becomes a `StudioApiError`. */
+  /** Sends one request with the Studio header from this app's own page; a refusal becomes a `StudioApiError`. */
   private async send(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<Response> {
     const headers: Record<string, string> = { [STUDIO_HEADER.name]: STUDIO_HEADER.value };
     if (body !== undefined) headers["content-type"] = "application/json";
@@ -63,25 +61,6 @@ export class StudioApi {
 
   private async call<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
     return parseJson(await (await this.send(method, path, body)).text()) as T;
-  }
-
-  // -- session ----------------------------------------------------------------
-
-  session(): Promise<SessionView> {
-    return this.call("GET", "/api/video/session");
-  }
-
-  /** Whether this browser is paired, without a 401 when it is not (#175). */
-  pairingStatus(): Promise<PairingStatusView> {
-    return this.call("GET", "/api/video/session?status=1");
-  }
-
-  pair(code: string): Promise<{ status: "paired"; expiresAt: string }> {
-    return this.call("POST", "/api/video/session", { code });
-  }
-
-  signOut(): Promise<unknown> {
-    return this.call("DELETE", "/api/video/session");
   }
 
   // -- productions --------------------------------------------------------------

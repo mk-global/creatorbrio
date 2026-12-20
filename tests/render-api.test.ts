@@ -6,11 +6,9 @@
  * success, Range and HEAD, cancel and retry. One gated test runs the real
  * pipeline end to end on synthetic media.
  */
-import { execFile } from "node:child_process";
 import { mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { ApiContext } from "@/lib/video/production/api/handlers";
@@ -27,9 +25,7 @@ import { footageProduction, MEDIA } from "./helpers/production-fixtures";
 import { CREDITED, deferred, FAILING, fakePipeline, PASSING, untilAborted } from "./helpers/render-fixtures";
 import { restartApi } from "./helpers/api-contexts";
 
-const run = promisify(execFile);
 const ORIGIN = "http://127.0.0.1:3000";
-const PAIR_SCRIPT = path.resolve(__dirname, "../scripts/studio-pair.mjs");
 const PRODUCTION_ID = "prod-footage";
 
 type Handler = (request: Request, context?: { params: Promise<Record<string, string>> }) => Promise<Response>;
@@ -38,7 +34,7 @@ let workdir: string;
 let dataDir: string;
 let originalCwd: string;
 let humanKey: string;
-let renders: Module, one: Module, cancel: Module, retry: Module, files: Module, productions: Module, media: Module, session: Module, preview: Module;
+let renders: Module, one: Module, cancel: Module, retry: Module, files: Module, productions: Module, media: Module, preview: Module;
 let api: typeof import("@/lib/video/production/api/handlers");
 
 beforeAll(async () => {
@@ -53,7 +49,6 @@ beforeAll(async () => {
   files = (await import("@/app/api/video/productions/[id]/renders/[renderId]/files/[name]/route")) as unknown as Module;
   productions = (await import("@/app/api/video/productions/route")) as unknown as Module;
   media = (await import("@/app/api/video/media/route")) as unknown as Module;
-  session = (await import("@/app/api/video/session/route")) as unknown as Module;
   preview = (await import("@/app/api/video/productions/[id]/preview/route")) as unknown as Module;
   api = await import("@/lib/video/production/api/handlers");
   humanKey = await api.apiContext().authority.humanKey();
@@ -80,7 +75,7 @@ function usePipeline(pipeline: RenderPipeline, backoffMs = 1): ApiContext {
 
 beforeEach(async () => {
   await restart();
-  for (const dir of ["video", "video-media", "video-auth", "video-renders"]) await rm(path.join(dataDir, dir), { recursive: true, force: true });
+  for (const dir of ["video", "video-media", "video-renders"]) await rm(path.join(dataDir, dir), { recursive: true, force: true });
 });
 
 interface Req {
@@ -88,7 +83,6 @@ interface Req {
   body?: unknown;
   human?: boolean;
   token?: string;
-  cookie?: string;
   studioHeader?: boolean;
   fetchSite?: string;
   fetchDest?: string;
@@ -102,7 +96,6 @@ function request(url: string, r: Req = {}): Request {
   const headers: Record<string, string> = { host: r.host ?? "127.0.0.1:3000" };
   if (r.human) headers["x-creatorbrio-human-key"] = humanKey;
   if (r.token) headers.authorization = `Bearer ${r.token}`;
-  if (r.cookie) headers.cookie = r.cookie;
   if (r.studioHeader) headers["x-creatorbrio-request"] = "studio";
   if (r.fetchSite) headers["sec-fetch-site"] = r.fetchSite;
   if (r.fetchDest) headers["sec-fetch-dest"] = r.fetchDest;
@@ -175,14 +168,6 @@ const params = (renderId?: string, name?: string) => ({ id: PRODUCTION_ID, ...(r
 
 function requestRender() {
   return send(renders.POST, { human: true, body: {} }, params());
-}
-
-async function pairedCookie(): Promise<string> {
-  const { stdout } = await run(process.execPath, [PAIR_SCRIPT, "--data-dir", dataDir, "--no-tty-check"]);
-  const code = /\b([0-9A-Z]{5}-[0-9A-Z]{5}-[0-9A-Z]{5}-[0-9A-Z]{5})\b/.exec(stdout)![1];
-  const res = await session.POST!(request("/api/video/session", { body: { code }, studioHeader: true, fetchSite: "same-origin" }));
-  expect(res.status).toBe(201);
-  return res.headers.get("set-cookie")!.split(";")[0];
 }
 
 // ---------------------------------------------------------------------------
@@ -293,13 +278,13 @@ describe("authority", () => {
     const { body } = await requestRender();
     await ctx.renders.idle();
     const id = body.render.renderId;
-    const cookie = await pairedCookie();
-    const element = (name: string, fetchDest: string) => send(files.GET, { cookie, fetchSite: "same-origin", fetchDest, range: "bytes=0-1" }, params(id, name));
+    const element = (name: string, fetchDest: string) => send(files.GET, { fetchSite: "same-origin", fetchDest, range: "bytes=0-1" }, params(id, name));
     expect((await element("video.mp4", "video")).status).toBe(206);
-    expect((await element("manifest.json", "video")).status).toBe(403);
-    expect((await element("captions.vtt", "track")).status).toBe(403);
-    expect((await send(files.GET, { cookie, fetchSite: "same-site", fetchDest: "video" }, params(id, "video.mp4"))).status).toBe(403);
-    expect((await send(files.GET, { cookie, studioHeader: true, fetchSite: "same-origin" }, params(id, "manifest.json"))).status).toBe(200);
+    // Without the exception the request has no authority at all (#493).
+    expect((await element("manifest.json", "video")).status).toBe(401);
+    expect((await element("captions.vtt", "track")).status).toBe(401);
+    expect((await send(files.GET, { fetchSite: "same-site", fetchDest: "video" }, params(id, "video.mp4"))).status).toBe(401);
+    expect((await send(files.GET, { studioHeader: true, fetchSite: "same-origin" }, params(id, "manifest.json"))).status).toBe(200);
   });
 });
 
