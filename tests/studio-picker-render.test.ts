@@ -15,7 +15,7 @@ const app = vi.hoisted(() => ({
   selectedBrandId: null as string | null,
   defaultBrandId: null as string | null,
 }));
-const studio = vi.hoisted(() => ({ started: [] as Array<Record<string, unknown>> }));
+const studio = vi.hoisted(() => ({ started: [] as Array<Record<string, unknown>>, refuse: null as null | { status: number; code: string; message: string }, errorClass: async () => (await import("@/lib/video/studio/api")).StudioApiError }));
 // The source library's collections as the start form's hook answers (#494); synthetic titles only.
 const library = vi.hoisted(() => ({ state: { status: "ready", collections: [] } as { status: string; collections?: Array<{ id: string; title: string; mediaIds: string[]; rights: { use: string } }> } }));
 // A stand-in for React's state, so the picker's own handlers can be called one render after another without a browser (as
@@ -41,12 +41,13 @@ vi.mock("@/components/studio/workspace", () => ({
   useStudioApi: () => ({
     startAutopilot: async (request: Record<string, unknown>) => {
       studio.started.push(request);
+      if (studio.refuse) throw new (await studio.errorClass())(studio.refuse.status, studio.refuse.code, studio.refuse.message);
       return { productionId: "auto-1" };
     },
   }),
 }));
 
-const { DEFAULT_LENGTH, LENGTHS, lengthFor, ProductionPickerAutopilot } = await import("@/components/studio/ProductionPickerAutopilot");
+const { COLLECTION_REFUSED, DEFAULT_LENGTH, LENGTHS, lengthFor, ProductionPickerAutopilot } = await import("@/components/studio/ProductionPickerAutopilot");
 const { durationRange, NEW_PRODUCTION_FORMATS } = await import("@/lib/video/production/new-production");
 const { MAX_NARRATION_CHARACTERS } = await import("@/lib/video/autopilot/budget-limits");
 const { StudioIntro } = await import("@/components/studio/StudioIntro");
@@ -252,6 +253,8 @@ describe("the one-instruction picker's Source field (#494)", () => {
     hooks.next = 0;
     return ProductionPickerAutopilot({ onCreated: () => {} }) as ReactNode;
   };
+  /** The form's submit is fire-and-forget (`void submit(e)`), so a refusal is handled a few ticks after the submit returns. */
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
   const sourceField = (tree: ReactNode) => find(tree, (p) => typeof p.id === "string" && p.id.endsWith("-source") && "value" in p)!;
   const chooseSource = (id: string) => (sourceField(render()).props.onChange as (e: unknown) => void)({ target: { value: id } });
   const send = async () => {
@@ -309,6 +312,31 @@ describe("the one-instruction picker's Source field (#494)", () => {
     it("sends no collection for web research, exactly as before", async () => {
       expect(sourceField(render()).props.value).toBe("");
       expect(await send()).not.toHaveProperty("collectionId");
+    });
+
+    it("says in plain words when the server refuses the chosen collection, without naming the API field", async () => {
+      studio.refuse = { status: 400, code: "invalid_field", message: "collectionId must name one of your source collections" };
+      try {
+        chooseSource("film-a");
+        await send();
+        await settled();
+        const shown = JSON.stringify(render());
+        expect(shown).toContain(COLLECTION_REFUSED);
+        expect(shown).not.toContain("collectionId");
+      } finally {
+        studio.refuse = null;
+      }
+    });
+
+    it("keeps the server's own words for a field refusal of a web-researched start", async () => {
+      studio.refuse = { status: 400, code: "invalid_field", message: "brandId must name one of your brands" };
+      try {
+        await send();
+        await settled();
+        expect(JSON.stringify(render())).toContain("The production was not created: brandId must name one of your brands");
+      } finally {
+        studio.refuse = null;
+      }
     });
 
     it("sends the chosen collection's id", async () => {

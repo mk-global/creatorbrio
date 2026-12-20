@@ -53,6 +53,10 @@ export function lengthFor(format: (typeof FORMATS)[number]["id"], chosen: number
   return LENGTHS[format].find((l) => l.seconds === chosen)?.seconds ?? DEFAULT_LENGTH[format];
 }
 
+/** What the form says when the server refuses the chosen collection (#494). */
+export const COLLECTION_REFUSED =
+  "The video was not started: the source collection could not be used. It may have been removed, or none of its media is transcribed yet. Choose the source again.";
+
 const field =
   "w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50";
 
@@ -90,7 +94,10 @@ export function ProductionPickerAutopilot({ onCreated }: { onCreated: (id: strin
       const started = await api.startAutopilot({ instruction, format, durationSeconds, ...(chosenBrand ? { brandId: chosenBrand } : {}), budgetUsd: DEFAULT_BUDGET_USD, ...(characters === undefined ? {} : { narrationCharacters: characters }), ...(source === "" ? {} : { collectionId: source }) });
       onCreated(started.productionId);
     } catch (e) {
-      setError(createErrorMessage(e instanceof StudioApiError ? e : new StudioApiError(0, "unexpected_error", "something went wrong in the page")));
+      const refusal = e instanceof StudioApiError ? e : new StudioApiError(0, "unexpected_error", "something went wrong in the page");
+      // The form checks every other field before sending, so a field refusal with a collection chosen is about the
+      // collection: it was removed, or none of its media is transcribed yet (#494). Decided by the code, never the words.
+      setError(source !== "" && refusal.code === "invalid_field" ? COLLECTION_REFUSED : createErrorMessage(refusal));
       setSending(false);
     }
   }
