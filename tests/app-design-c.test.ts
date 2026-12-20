@@ -443,6 +443,16 @@ describe.skipIf(SKIP)("the Design C app in a browser", () => {
     await page.close();
   }, 60_000);
 
+  it("sends frame-ancestors 'self' with the Studio and every other page, so no other site can frame them (#493)", async () => {
+    // The Studio has no credential: another site's frame of it would send the person's own requests.
+    for (const path of ["/studio", "/studio/anything", "/", "/settings", `/carousel/${carouselId}`]) {
+      const res = await fetch(`${app.url}${path}`);
+      const policy = res.headers.get("content-security-policy") ?? "";
+      expect(policy.split("; "), path).toContain("frame-ancestors 'self'");
+      await res.arrayBuffer();
+    }
+  });
+
   it("renames a project with Enter and cancels a rename with Escape", async () => {
     const page = await openPage();
     await settled(page, `/carousel/${carouselId}`);

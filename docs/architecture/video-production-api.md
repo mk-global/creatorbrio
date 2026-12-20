@@ -97,8 +97,9 @@ Undo, redo and restoring a version put back what was stored, so they are not ent
 
 - **Protected:**
   - web pages and other sites, including pages on another port of this computer, by the loopback Host and Origin checks, the Studio header they cannot send without a preflight, and the `same-origin` fetch metadata the browser sets and they cannot change (see [Studio page requests](#studio-page-requests));
+  - another site framing the Studio and borrowing its same-origin requests, because every page sends `frame-ancestors 'self'` (#493; the Studio's requests are the person's, so a frame of it on another site would act as the person);
   - agents, which the specification limits to MCP tools with no shell and no access to `data/` (spec 06 §9), and whose run tokens are decided as agents whatever else a request carries;
-  - the contained carousel Design Agent, whose listener refuses any request with fetch metadata or an `Origin` and serves no Video Studio route ([design-agent.md](design-agent.md#contained));
+  - the contained carousel Design Agent, which its sandbox's network allowlist keeps off this port: the allowlist names only the agent-only listener's port (`containedSettings` in `src/lib/design-agent-profile.ts`), and the listener itself additionally refuses any request with fetch metadata or an `Origin` and serves no Video Studio route ([design-agent.md](design-agent.md#contained));
   - an agent changing a request field to act as a person.
 - **Not protected:** any process on this computer that can reach the loopback port can send the same headers a Studio page sends and act as the person (#493).
   Before #493 such a process needed to read the owner-only key file or a paired browser's session; the founder accepted this for the private, single-user local installation, in place of mandatory browser pairing (WS1 #122).
@@ -114,6 +115,9 @@ A request with no credential is the person when the browser marks it as coming f
 - the browser marks it `Sec-Fetch-Site: same-origin`, which is required, not merely "not foreign": a page on another port of the same host is same-site, and only `same-origin` tells the two apart;
 - when it changes state, it carries this app's exact `Origin`;
 - `src/proxy.ts` has already refused a non-loopback `Host` and another site's `Origin`.
+
+Every page, the Studio's included, sends `frame-ancestors 'self'` in its `Content-Security-Policy` (`contentSecurityPolicy()` in `next.config.ts`), so another site cannot frame the Studio and borrow its same-origin requests (#493).
+The app frames none of its own pages: its iframes are `srcdoc` previews.
 
 A request with the Studio header that fails one of these is refused with 403 `browser_request_refused`; one without the header (outside the media-element exception below) has no authority and is refused with 401 `authority_required`.
 No cookie is read, so a session cookie a browser kept from pairing is ignored, never refused.

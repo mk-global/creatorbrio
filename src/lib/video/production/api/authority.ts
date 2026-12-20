@@ -42,8 +42,9 @@
  * needed to read the owner-only key file. Agents keep their boundary: video
  * agents have MCP tools only, with no shell (spec 06 §9), run tokens are
  * decided as agents whatever else a request carries, and the contained Design
- * Agent's listener refuses any request with fetch metadata and serves no
- * Video Studio route.
+ * Agent's sandbox network allowlist names only its own listener's port, so it
+ * cannot reach this one at all (the listener also refuses any request with
+ * fetch metadata and serves no Video Studio route).
  */
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";

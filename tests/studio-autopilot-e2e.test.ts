@@ -1,9 +1,10 @@
 /**
  * Automatic production end to end in the production build (#284, under
- * #278; narrated since #345): a person pairs a browser and makes a 30 second
- * Reel from one instruction. Offline, research reads no pages and the run says
- * so; the person adds a source and its claims through the change route (its
- * text written where research keeps page text), resumes, and follows the run
+ * #278; narrated since #345): a person opens the Studio, which needs no
+ * pairing (#493), and makes a 30 second Reel from one instruction. Offline,
+ * research reads no pages and the run says so; the person adds a source and
+ * its claims through the change route (its text written where research keeps
+ * page text), resumes, and follows the run
  * through verification and the chaptered script to a verified render. One
  * scene's title edited in the Outline re-runs only that scene's work; the
  * Outline sends an edit once, nothing for a field left as it was, and resets

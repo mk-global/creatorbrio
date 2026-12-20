@@ -1,6 +1,14 @@
 import type { NextConfig } from "next";
 
-/** The app's Content-Security-Policy, with the font sources a page may use. */
+/**
+ * The app's Content-Security-Policy, with the font sources a page may use.
+ *
+ * `frame-ancestors 'self'` lets no other site frame a page. The Video Studio
+ * has no credential: its own page's requests are the person (#493), and a
+ * frame of it on another site would send the same requests, so another site
+ * could click its buttons through the frame. The app frames none of its own
+ * pages (its iframes are `srcdoc` previews), so nothing else is affected.
+ */
 export function contentSecurityPolicy(fontSources: readonly string[]): string {
   return [
     "default-src 'self'",
@@ -10,6 +18,7 @@ export function contentSecurityPolicy(fontSources: readonly string[]): string {
     "img-src 'self' data: blob: https:",
     "frame-src 'self' blob:",
     "connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com",
+    "frame-ancestors 'self'",
   ].join("; ");
 }
 

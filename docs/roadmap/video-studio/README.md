@@ -9,7 +9,7 @@ The autonomous production paragraph below was updated on 2026-12-14 for #274 and
 The Studio page moved into the Design C app shell ([#175](https://github.com/mk-global/creatorbrio/issues/175)), and automatic production from one instruction followed (#278).
 A workstream is delivered only when its issue's acceptance criteria are met; every workstream and gate issue below is still open.
 
-**What a person can do today:** edit an Instagram Reel by hand on the Studio page (`/studio`): pair a browser, import media by path, preview with sound, move, trim, split and delete clips, add titles, lower thirds and typed captions, undo and redo, and export an MP4 checked against the Instagram Reel profile.
+**What a person can do today:** edit an Instagram Reel by hand on the Studio page (`/studio`, which opens with no pairing on this computer, #493): import media by path, preview with sound, move, trim, split and delete clips, add titles, lower thirds and typed captions, undo and redo, and export an MP4 checked against the Instagram Reel profile.
 A 16:9 YouTube video made from one instruction is edited the same way and exported against the YouTube profile.
 It has been verified with synthetic media only; creative acceptance on real footage is pending.
 A person can also make a first video from one instruction: automatic production (#278) writes a title-card outline with the person's Claude Code, renders and checks it within a model budget, and afterwards redoes only the work an edit affects ([video-autopilot.md](../../architecture/video-autopilot.md)).
