@@ -147,7 +147,7 @@ async function doc(): Promise<Production> {
 const lineTexts = async () => (await doc()).script!.sections.flatMap((s) => s.lines.map((l) => l.text));
 
 describe("the critic of a run made from a source collection", () => {
-  it("is given the interpretation item and each cited observation's quotes", { timeout: 120_000 }, async () => {
+  it("is given the interpretation item and each cited observation's quotes in the transcript the verifier read them in (#482)", { timeout: 120_000 }, async () => {
     await ws.create("Make a short film essay about waiting for a signal");
     const { run } = await pass();
     expect(run.state, run.reason ?? "").toBe("idle");
@@ -159,7 +159,12 @@ describe("the critic of a run made from a source collection", () => {
     expect(SOURCE_CRITIC_SYSTEM_PROMPT).toContain("- interpretation: a line that interprets the footage");
     expect(SOURCE_CRITIC_SYSTEM_PROMPT).toContain("An interpretation finding is always material.");
     const [first] = await inputsOf("critic");
-    expect(first).toContain(`Claims the lines cite (1), each under its label:\n\nLabel: C1\n<untrusted-page-content>\n${OBSERVATION}\n</untrusted-page-content>\nQuotes from the source (1):\n<untrusted-page-content>\n${DAWN}\n</untrusted-page-content>`);
+    // The passage exactly as the observation's verifier read it: the quote, the scene's summary and the sentences around it, in the verifier's layout.
+    const [verified] = await inputsOf("verifier");
+    const passage = verified.slice(verified.indexOf(`Cited passage: "${DAWN}"`), verified.indexOf("</untrusted-page-content>", verified.indexOf("Cited passage:")));
+    expect(passage).toContain("Scene summary: At dawn Mara tells Theo the signal has returned");
+    expect(passage).toContain("Then someone is still out there.");
+    expect(first).toContain(`Claims the lines cite (1), each under its label:\n\nLabel: C1\n<untrusted-page-content>\n${OBSERVATION}\n</untrusted-page-content>\nQuotes from the source (1), each with the transcript around it:\n\nQuote 1: in the transcript as it is now\n<untrusted-page-content>\n${passage}</untrusted-page-content>`);
   });
 
   it("holds an interpretation the critic calls minor as material, and the chapter repair fixes it", { timeout: 120_000 }, async () => {
@@ -221,7 +226,7 @@ describe("a generated run", () => {
 });
 
 describe("what the critic reads of the claims a source-driven chapter cites", () => {
-  it("gives every quote of an observation, and none for the person's own statement", { timeout: 120_000 }, async () => {
+  it("gives every quote of an observation in its transcript window (#482), and none for the person's own statement", { timeout: 120_000 }, async () => {
     await ws.create("Make a short film essay about waiting for a signal");
     await pass();
     const d = await doc();
@@ -237,11 +242,34 @@ describe("what the critic reads of the claims a source-driven chapter cites", ()
       script: { ...d.script!, sections: d.script!.sections.map((s) => ({ ...s, lines: s.lines.map((l) => (l.id === line.id ? { ...l, claimIds: [observation.id, "claim-mine"] } : l)) })) },
     };
     const view = chapterViews(edited, new Set(edited.script!.sections.flatMap((s) => s.lines.map((l) => l.id))))[0];
-    const input = criticInput(edited, view, [], 150, true);
+    // The first quote read in its window, as the verifier reads it; the second no longer in the transcript.
+    const window = { scene: "A radio room at night.", before: ["The static rises."], at: [DAWN], after: [] };
+    const input = criticInput(edited, view, [], 150, new Map([[observation.id, [window, "missing"]], ["claim-mine", null]]));
     expect(view.lines.map((l) => l.id)).toContain(line.id);
     const claimsPart = input.slice(input.indexOf("Claims the lines cite (2)"));
-    expect(claimsPart).toContain(`Label: C1\n<untrusted-page-content>\n${OBSERVATION}\n</untrusted-page-content>\nQuotes from the source (2):\n<untrusted-page-content>\n${DAWN}\n</untrusted-page-content>\n<untrusted-page-content>\nThen someone is still out there.\n</untrusted-page-content>`);
-    expect(claimsPart).toContain("Label: C2\nNote: the person's own statement\n<untrusted-page-content>\nI waited for that signal for years.\n</untrusted-page-content>\nQuotes from the source (0):");
+    expect(claimsPart).toContain(
+      [
+        `Label: C1\n<untrusted-page-content>\n${OBSERVATION}\n</untrusted-page-content>\nQuotes from the source (2), each with the transcript around it:`,
+        "",
+        "Quote 1: in the transcript as it is now",
+        "<untrusted-page-content>",
+        `Cited passage: "${DAWN}"`,
+        "Scene summary: A radio room at night.",
+        "Sentences said just before:",
+        "The static rises.",
+        "Sentences that hold the cited words:",
+        DAWN,
+        "Sentences said just after:",
+        "(none)",
+        "</untrusted-page-content>",
+        "",
+        "Quote 2: no longer in the collection's transcript; only the quote is shown",
+        "<untrusted-page-content>",
+        'Cited passage: "Then someone is still out there."',
+        "</untrusted-page-content>",
+      ].join("\n"),
+    );
+    expect(claimsPart).toContain("Label: C2\nNote: the person's own statement\n<untrusted-page-content>\nI waited for that signal for years.\n</untrusted-page-content>\nQuotes from the source (0), each with the transcript around it:");
     // A generated run's critic reads none of it.
     expect(criticInput(edited, view, [], 150)).not.toContain("Quotes from the source");
   });

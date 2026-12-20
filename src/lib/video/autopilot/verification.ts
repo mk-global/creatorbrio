@@ -96,6 +96,9 @@ export interface TranscriptWindow {
   after: string[];
 }
 
+/** Each piece of a claim's evidence read through the source library: its window, "missing" when it no longer resolves, null when it is not cited from a transcript. */
+export type TranscriptWindows = Array<TranscriptWindow | "missing" | null>;
+
 /** One cited passage: located in its source's stored text, or, for a transcript, read in its window. */
 export type LocatedPassage =
   | {
@@ -262,6 +265,24 @@ function transcriptLines(window: TranscriptWindow): string[] {
     ...sentences(window.at),
     "Sentences said just after:",
     ...sentences(window.after),
+  ];
+}
+
+/**
+ * An observation's quotes as the models that write and judge a source-driven run's lines read them (#482): each quote
+ * inside the window the verifier read it in, laid out as the verifier's (`transcriptLines`), in an untrusted block of its
+ * own. A quote the collection's transcript no longer says is shown as quoted, and said so outside the block; one not cited
+ * from a transcript is shown as quoted.
+ */
+export function observationPassages(claim: Pick<Claim, "evidence"> | undefined, windows: TranscriptWindows | null | undefined): string[] {
+  const evidence = claim?.evidence ?? [];
+  return [
+    `Quotes from the source (${evidence.length}), each with the transcript around it:`,
+    ...evidence.flatMap((e, i) => {
+      const window = windows?.[i] ?? null;
+      const status = window === "missing" ? "no longer in the collection's transcript; only the quote is shown" : window === null ? "not from a transcript; only the quote is shown" : "in the transcript as it is now";
+      return ["", `Quote ${i + 1}: ${status}`, UNTRUSTED_PAGE_OPEN, `Cited passage: "${neutralizePageDelimiters(e.quote)}"`, ...(window !== null && window !== "missing" ? transcriptLines(window) : []), UNTRUSTED_PAGE_CLOSE];
+    }),
   ];
 }
 

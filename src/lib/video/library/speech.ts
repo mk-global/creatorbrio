@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import type { Transcript } from "@/types/production";
+import type { HeardWord } from "../narration/alignment";
 import { parseWhisperWords, WHISPER_MODEL_ENV } from "../narration/whisper";
 import { fileUrl, runTool, toolPath } from "../media/tools";
 import { transcriptFromCues, type Cue } from "./subtitles";
@@ -183,6 +184,27 @@ export function spokenWords<W extends { text: string }>(words: readonly W[]): W[
   return out;
 }
 
+/**
+ * The words spoken in one short 16 kHz mono WAV file, each with when it was
+ * heard in milliseconds into the file, read with `model` as every speech
+ * transcript is: English, one word per segment, no text from one window
+ * conditioning the next (`-mc 0`, which keeps whisper.cpp from repeating a
+ * line through music), and whisper.cpp's annotations of sounds left out.
+ * Throws a ToolError for the tool's own failures and `TooManyWords` past the
+ * output bound; the caller checks `speechUnready` first.
+ */
+export async function hearSpeech(file: string, model: string, lengthMs: number, signal: AbortSignal): Promise<HeardWord[]> {
+  // A generous bound: whisper.cpp reads a medium model faster than real time on the machines CreatorBrio runs on.
+  const { stdout } = await runTool("whisper-cli", ["-m", model, "-f", file, "-ml", "1", "-sow", "-mc", "0", "-np", "-l", SPEECH_LANGUAGE], {
+    timeoutMs: Math.max(300_000, lengthMs * 3),
+    maxStdout: MAX_SEGMENT_OUTPUT,
+    signal,
+  });
+  const heard = parseWhisperWords(stdout);
+  if (heard === null) throw new TooManyWords();
+  return spokenWords(heard);
+}
+
 /** When a word heard from `startMs` to `endMs` starts: at the end of a silence it starts in and outlasts, or as heard. */
 export function speechAfter(silences: readonly Silence[], startMs: number, endMs: number): number {
   const inside = silences.find((s) => s.startMs <= startMs && startMs < s.endMs);
@@ -242,16 +264,7 @@ export async function transcribeSpeech(
       // Each segment is its own file: given the whole file and a window, whisper.cpp reads past the window's end.
       const part = path.join(dir, "segment.wav");
       await runTool("ffmpeg", ["-nostdin", "-v", "error", "-y", "-i", wav, "-ss", `${from}ms`, "-t", `${to - from}ms`, "-c:a", "pcm_s16le", part], { timeoutMs: 120_000, signal });
-      // A generous bound: whisper.cpp reads a medium model faster than real time on the machines CreatorBrio runs on.
-      // -mc 0: no text from the previous window conditions the next, which keeps whisper.cpp from repeating a line through music.
-      const { stdout } = await runTool("whisper-cli", ["-m", model, "-f", part, "-ml", "1", "-sow", "-mc", "0", "-np", "-l", SPEECH_LANGUAGE], {
-        timeoutMs: Math.max(300_000, (to - from) * 3),
-        maxStdout: MAX_SEGMENT_OUTPUT,
-        signal,
-      });
-      const heard = parseWhisperWords(stdout);
-      if (heard === null) throw new TooManyWords();
-      for (const word of spokenWords(heard)) {
+      for (const word of await hearSpeech(part, model, to - from, signal)) {
         // Times are the segment's own; they are held inside it and in order, whatever whisper.cpp reported,
         // and a word said to start in a silence it outlasts starts where the silence ends (whisper.cpp dates a
         // segment's first word from the segment's start).

@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { footageCandidates, MAX_HANDLES_US, snapRange } from "@/lib/video/library/composition";
+import { DEFAULT_HANDLES_US, footageCandidates, MAX_HANDLES_US, snapRange } from "@/lib/video/library/composition";
 import { createSourceLibrary } from "@/lib/video/library/source-library";
 import type { SourceRange } from "@/types/production";
 import type { FootageCandidate, LibrarySnapshot, MediaAnalysis, Shot } from "@/types/source-library";
@@ -33,8 +33,17 @@ describe("snapRange", () => {
   it("snaps a range inside a sentence to the whole sentence with its handles", () => {
     // "We didn’t build this to listen alone." runs 4,500 to 6,540 ms, inside shot 2 (4 to 8 s).
     const build = word("build");
-    const snapped = snapRange(library, { mediaId: clip, inUs: build.startUs, outUs: build.endUs });
+    const snapped = snapRange(library, { mediaId: clip, inUs: build.startUs, outUs: build.endUs }, { handlesUs: 120_000 });
     expect(snapped).toEqual(range(4_380, 6_660));
+  });
+
+  it("leaves half a second around the words by default, so a line whose cue ends early or starts late keeps its spoken words (#487)", () => {
+    // "We didn’t build this to listen alone." runs 4,500 to 6,540 ms; the sentence before ends at 3,820 ms and the one after starts at 8,300 ms.
+    const build = word("build");
+    expect(DEFAULT_HANDLES_US).toBe(500_000);
+    expect(snapRange(library, { mediaId: clip, inUs: build.startUs, outUs: build.endUs }, { to: "sentences" })).toEqual(range(4_000, 7_040));
+    // With shots as well, shot 2's start at 4,000 ms lies in that room and takes the edge.
+    expect(snapRange(library, { mediaId: clip, inUs: build.startUs, outUs: build.endUs })).toEqual(range(4_000, 7_040));
   });
 
   it("starts on a cut that lies within the handles, the one nearest the words", () => {
@@ -44,7 +53,7 @@ describe("snapRange", () => {
     expect(wide.inUs).toBe(ms(8_000));
     const sentencesOnly = snapRange(library, { mediaId: clip, inUs: twenty.startUs, outUs: twenty.endUs }, { handlesUs: 400_000, to: "sentences" });
     expect(sentencesOnly.inUs).toBe(ms(7_900));
-    const narrow = snapRange(library, { mediaId: clip, inUs: twenty.startUs, outUs: twenty.endUs });
+    const narrow = snapRange(library, { mediaId: clip, inUs: twenty.startUs, outUs: twenty.endUs }, { handlesUs: 120_000 });
     expect(narrow.inUs).toBe(ms(8_180));
   });
 
@@ -59,7 +68,7 @@ describe("snapRange", () => {
 
   it("holds every word it touches whole, across sentences", () => {
     // From inside "back" (first sentence) to inside "Then" (second): both sentences, whole.
-    const snapped = snapRange(library, range(1_000, 2_100));
+    const snapped = snapRange(library, range(1_000, 2_100), { handlesUs: 120_000 });
     expect(snapped.inUs).toBe(0);
     const there = word("there.");
     expect(snapped.outUs).toBe(there.endUs + 120_000);
@@ -142,7 +151,7 @@ describe("snapRange", () => {
       a.transcript.words.find((w) => w.text === "listen")!.endUs = 6_800_000;
     });
     const build = nested.analysis(clip)!.transcript.words.find((w) => w.text === "build")!;
-    expect(snapRange(nested, { mediaId: clip, inUs: build.startUs, outUs: build.endUs })).toEqual(range(4_380, 6_920));
+    expect(snapRange(nested, { mediaId: clip, inUs: build.startUs, outUs: build.endUs }, { handlesUs: 120_000 })).toEqual(range(4_380, 6_920));
     // Holding "listen" and "alone.", the range ends at the later end of the two, not the last word's.
     expect(snapRange(nested, range(5_800, 6_200), { to: "shots" }).outUs).toBe(ms(6_800));
   });

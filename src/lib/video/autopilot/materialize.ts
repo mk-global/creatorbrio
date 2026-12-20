@@ -34,7 +34,7 @@ import { canonicalJson } from "@/lib/video/production/changes";
 import { playedWords, sceneCaption, sceneLines, wordCues } from "@/lib/video/production/narration";
 import { framesToSourceSpanUs, MICROSECONDS_PER_SECOND } from "@/lib/video/production/time";
 import { clipSlice, digest } from "./fingerprint";
-import { DIALOGUE_NOT_REALIZED, hasQuotedLine, NARRATION_TAIL_MS, type SceneNarration } from "./narration";
+import { DIALOGUE_MIXED, DIALOGUE_NOT_REALIZED, hasQuotedLine, isNarratorLine, NARRATION_TAIL_MS, type SceneNarration } from "./narration";
 import type { Finding } from "./types";
 
 export const BACKGROUND_GENERATOR = { generator: "creatorbrio.brand-background", generatorVersion: "1" } as const;
@@ -146,7 +146,13 @@ function timelineEnd(doc: Production): number {
 export function realizeBlockers(doc: Production, scene: Scene, narration: SceneNarration | null = null, footage: SceneFootage | null = null): Finding[] {
   const findings: Finding[] = [];
   // A dialogue scene is never realized as a title card: it is the film, or it waits until the film can be read (#476, #483).
-  if (hasQuotedLine(doc, scene)) return footage?.kind === "dialogue" ? [] : [{ code: "dialogue_not_realized", severity: "material", sceneId: scene.id, message: DIALOGUE_NOT_REALIZED }];
+  if (hasQuotedLine(doc, scene)) {
+    // A scene holding narrator lines too is held with its reason (#489): realized as the film, its take and captions would be dropped.
+    const lines = new Map((doc.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
+    const mixed = scene.scriptLineIds.some((id) => { const line = lines.get(id); return line !== undefined && isNarratorLine(line); });
+    if (mixed) return [{ code: "dialogue_not_realized", severity: "material", sceneId: scene.id, message: DIALOGUE_MIXED }];
+    return footage?.kind === "dialogue" ? [] : [{ code: "dialogue_not_realized", severity: "material", sceneId: scene.id, message: DIALOGUE_NOT_REALIZED }];
+  }
   const { shown, held } = sceneLines(doc, scene);
   const caption = shown.join(" ");
   if (scene.title.trim().length === 0 || textLength(scene.title) > TITLE_CARD_LIMITS.title) {
@@ -172,8 +178,11 @@ type DesiredClip = Omit<StillClip, "provenance"> | Omit<GraphicsClip, "provenanc
 /** The clips a scene's realization should have, starting at `start`, with its take when it is narrated and its film footage when it has some (#483). */
 export function desiredClips(doc: Production, scene: Scene, backgroundId: string, start: number, narration: SceneNarration | null = null, footage: SceneFootage | null = null): Array<{ trackId: string; clip: DesiredClip }> {
   const duration = framesFor(doc, sceneMs(scene, narration, footage));
-  // A dialogue scene is the film saying its words: nothing is laid over it.
-  if (footage?.kind === "dialogue") return [{ trackId: STUDIO_TRACKS.footage, clip: filmClip(doc, scene, `${scene.id}-dialogue`, footage.source, start, duration, false) }];
+  // A dialogue scene is the film saying its words: nothing is laid over it. Its whole frames, rounded down, so its source never ends after the snapped range (#489).
+  if (footage?.kind === "dialogue") {
+    const frames = Math.max(1, Math.floor(((footage.source.outUs - footage.source.inUs) * doc.format.fps) / MICROSECONDS_PER_SECOND));
+    return [{ trackId: STUDIO_TRACKS.footage, clip: filmClip(doc, scene, `${scene.id}-dialogue`, footage.source, start, frames, false) }];
+  }
   const caption = sceneCaption(doc, scene);
   const cues = narration ? narratedCues(doc, scene, narration, start, duration) : cuesOfText(caption, duration);
   const lengths = footagePieces(doc, duration);
