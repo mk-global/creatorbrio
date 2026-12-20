@@ -20,7 +20,7 @@ import type { ProductionOp } from "@/lib/video/production/changes";
 import { LIMITS } from "@/lib/video/production/limits";
 import type { Claim, Production, ScriptLine } from "@/types/production";
 import type { ChapterRepair, ChapterView, EditorialFinding, RepairedLine, RepairedSection } from "./editorial";
-import { earlierRounds, heardBefore, isRecord, isStoredFindings, lineLabel, neighbour, repairChanges, stayingLines, UNTRUSTED_RULE, usable } from "./editorial";
+import { earlierRounds, filmSays, heardBefore, isRecord, isStoredFindings, lineLabel, neighbour, repairChanges, stayingLines, UNTRUSTED_RULE, usable } from "./editorial";
 import { framesFor } from "./materialize";
 import type { NarratableClaim } from "./script";
 import { MIN_SECTION_MS, sectionMs, speechMs } from "./scene-length";
@@ -116,9 +116,10 @@ export function repairInput(view: ChapterView, findings: readonly EditorialFindi
       "",
       `Section: ${sectionLabel(s)}`,
       `Lines fixed: ${section.open ? "no" : "yes"}`,
+      ...(s === 0 ? filmSays(view, null) : []),
       ...section.lineIds.flatMap((id) => {
         const l = byId.get(id)!;
-        return ["", `Label: ${labels.get(id)}`, `Yours to change: ${changeable.has(id) ? "yes" : "no"}`, `Cites: ${l.claimIds.length > 0 ? l.claimIds.map((c) => ref.get(c) ?? "(may not be cited)").join(", ") : "nothing"}`, untrustedBlock(l.text)];
+        return ["", `Label: ${labels.get(id)}`, `Yours to change: ${changeable.has(id) ? "yes" : "no"}`, `Cites: ${l.claimIds.length > 0 ? l.claimIds.map((c) => ref.get(c) ?? "(may not be cited)").join(", ") : "nothing"}`, untrustedBlock(l.text), ...filmSays(view, id)];
       }),
     ]),
     ...neighbour("The line after the chapter (context only):", view.after),
