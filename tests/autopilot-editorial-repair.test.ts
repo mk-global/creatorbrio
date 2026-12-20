@@ -29,6 +29,7 @@ import { digest } from "@/lib/video/autopilot/fingerprint";
 import { chapterViews, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORIAL_PROMPT_VERSION, repairChanges, stayingLines, type ChapterRepair } from "@/lib/video/autopilot/editorial";
 import { canCommit, parseRepair, REPAIR_SCHEMA, REPAIR_SYSTEM_PROMPT, repairOps, sectionsOf, tooLong } from "@/lib/video/autopilot/editorial-repair";
 import { DEFAULT_WPM, sectionMs } from "@/lib/video/autopilot/scene-length";
+import { REVISE_SCHEMA, REVISE_SYSTEM_PROMPT } from "@/lib/video/autopilot/revise";
 import type { SourceOutcome } from "@/lib/source-retrieval";
 import type { ReconcileReport, RunRecord, StepRecord } from "@/lib/video/autopilot/types";
 import type { Claim, Production } from "@/types/production";
@@ -205,6 +206,29 @@ describe("a generated run's editorial review, after #409", () => {
     expect((await inputsOf("critic")).map(sha).sort()).toEqual(BEFORE.critic);
     expect((await inputsOf("repairer")).map(sha).sort()).toEqual(BEFORE.repairer);
     expect([sha(CRITIC_SYSTEM_PROMPT), sha(JSON.stringify(CRITIC_SCHEMA)), sha(REPAIR_SYSTEM_PROMPT), sha(JSON.stringify(REPAIR_SCHEMA))]).toEqual([BEFORE.criticPrompt, BEFORE.criticSchema, BEFORE.repairPrompt, BEFORE.repairSchema]);
+  });
+});
+
+describe("a generated run's line revision, after #482", () => {
+  // Recorded from main (701cb77) before #482: a run made from the web revises a line after a corrected claim with the
+  // instructions, schema, input and fingerprint it always had, so no generated line is revised again for #482.
+  const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+  const BEFORE = {
+    records: [["line-4", "23845b6918553bd36c8c88812247ca341ea24df4baa48763e8629d495c882046"]],
+    reviser: ["541e2da807fe2e4667cc6b543df9fe3244470ca1fa0d4e7b1d963b625403d3a7"],
+    prompt: "b54bce17139814cdede325b5d52b5e2f743b512a6981b23ff4ee5a2756d8b2be",
+    schema: "0c6982eff1f05626b95188961b9e8ad0589eb765d9b35affdac58e575e5dc6c5",
+  };
+
+  it("has the same instructions, input and fingerprint as before", { timeout: 120_000 }, async () => {
+    await restructured();
+    await personChange([corrected(claimByText(await doc(), "People who saw"), "In one study of 40 adults, people who saw morning light fell asleep earlier that night.")]);
+    const { report } = await pass();
+    expect(steps(report, "revise-line").some((s) => s.outcome === "ran")).toBe(true);
+    const records = (await recordsOf("revise-line")).map((r) => [r.unit, r.fingerprint]).sort();
+    expect(records).toEqual(BEFORE.records);
+    expect((await inputsOf("reviser")).map(sha).sort()).toEqual(BEFORE.reviser);
+    expect([sha(REVISE_SYSTEM_PROMPT), sha(JSON.stringify(REVISE_SCHEMA))]).toEqual([BEFORE.prompt, BEFORE.schema]);
   });
 });
 
