@@ -15,7 +15,9 @@ const app = vi.hoisted(() => ({
   selectedBrandId: null as string | null,
   defaultBrandId: null as string | null,
 }));
-const studio = vi.hoisted(() => ({ started: [] as Array<Record<string, unknown>> }));
+const studio = vi.hoisted(() => ({ started: [] as Array<Record<string, unknown>>, refuse: null as null | { status: number; code: string; message: string }, errorClass: async () => (await import("@/lib/video/studio/api")).StudioApiError }));
+// The source library's collections as the start form's hook answers (#494); synthetic titles only.
+const library = vi.hoisted(() => ({ state: { status: "ready", collections: [] } as { status: string; collections?: Array<{ id: string; title: string; mediaIds: string[]; rights: { use: string } }> } }));
 // A stand-in for React's state, so the picker's own handlers can be called one render after another without a browser (as
 // tests/studio-outline.test.ts calls the Outline's): each call of the component reads the values in the order it asked for them.
 const hooks = vi.hoisted(() => ({ values: [] as unknown[], next: 0, stateful: false }));
@@ -34,16 +36,18 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 vi.mock("@/components/app/AppContext", () => ({ useApp: () => app }));
+vi.mock("@/components/studio/useSourceCollections", () => ({ useSourceCollections: () => library.state }));
 vi.mock("@/components/studio/workspace", () => ({
   useStudioApi: () => ({
     startAutopilot: async (request: Record<string, unknown>) => {
       studio.started.push(request);
+      if (studio.refuse) throw new (await studio.errorClass())(studio.refuse.status, studio.refuse.code, studio.refuse.message);
       return { productionId: "auto-1" };
     },
   }),
 }));
 
-const { DEFAULT_LENGTH, LENGTHS, lengthFor, ProductionPickerAutopilot } = await import("@/components/studio/ProductionPickerAutopilot");
+const { COLLECTION_REFUSED, DEFAULT_LENGTH, LENGTHS, lengthFor, ProductionPickerAutopilot } = await import("@/components/studio/ProductionPickerAutopilot");
 const { durationRange, NEW_PRODUCTION_FORMATS } = await import("@/lib/video/production/new-production");
 const { MAX_NARRATION_CHARACTERS } = await import("@/lib/video/autopilot/budget-limits");
 
@@ -229,5 +233,104 @@ describe("what the picker sends (#345)", () => {
       expect(studio.started.length, value).toBe(before);
       expect(JSON.stringify(render()), value).toContain("The narration budget is a whole number of characters");
     }
+  });
+});
+
+describe("the one-instruction picker's Source field (#494)", () => {
+  const render = () => {
+    hooks.next = 0;
+    return ProductionPickerAutopilot({ onCreated: () => {} }) as ReactNode;
+  };
+  /** The form's submit is fire-and-forget (`void submit(e)`), so a refusal is handled a few ticks after the submit returns. */
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const sourceField = (tree: ReactNode) => find(tree, (p) => typeof p.id === "string" && p.id.endsWith("-source") && "value" in p)!;
+  const chooseSource = (id: string) => (sourceField(render()).props.onChange as (e: unknown) => void)({ target: { value: id } });
+  const send = async () => {
+    (find(render(), (p) => typeof p.onChange === "function" && typeof p.rows === "number")!.props.onChange as (e: unknown) => void)({ target: { value: "Explain what happens in the first scene" } });
+    await (find(render(), (_p, type) => type === "form")!.props.onSubmit as (e: unknown) => Promise<void>)({ preventDefault: () => {} });
+    return studio.started.at(-1)!;
+  };
+  const sourceOptions = (html: string) => {
+    const field = /<select id="[^"]*-source"[^>]*>([\s\S]*?)<\/select>/.exec(html);
+    expect(field, "the source field").not.toBeNull();
+    return [...field![1].matchAll(/<option value="([^"]*)"([^>]*)>([\s\S]*?)<\/option>/g)].map(([, value, attrs, label]) => ({ value, label: label.replace(/<!-- -->/g, ""), disabled: attrs.includes("disabled") }));
+  };
+
+  beforeEach(() => {
+    studio.started = [];
+    app.brands = [{ id: "default", name: "Brand" }];
+    app.defaultBrandId = "default";
+    library.state = {
+      status: "ready",
+      collections: [
+        { id: "film-a", title: "Film A", mediaIds: ["m1"], rights: { use: "publishable" } },
+        { id: "film-b", title: "Film B", mediaIds: ["m2"], rights: { use: "internal-only" } },
+        { id: "empty", title: "Empty series", mediaIds: [], rights: { use: "publishable" } },
+      ],
+    };
+  });
+
+  it("offers web research first, then each collection by title, internal-only ones marked and empty ones not choosable", () => {
+    const html = renderToStaticMarkup(createElement(ProductionPickerAutopilot, { onCreated: () => {} }));
+    expect(sourceOptions(html)).toEqual([
+      { value: "", label: "Research the web", disabled: false },
+      { value: "film-a", label: "Film A", disabled: false },
+      { value: "film-b", label: "Film B (internal only)", disabled: false },
+      { value: "empty", label: "Empty series (no media yet)", disabled: true },
+    ]);
+    expect(html).toContain("Researches the topic on the web.");
+  });
+
+  it("says when the source library cannot be read, and still offers web research", () => {
+    library.state = { status: "error" };
+    const html = renderToStaticMarkup(createElement(ProductionPickerAutopilot, { onCreated: () => {} }));
+    expect(sourceOptions(html)).toEqual([{ value: "", label: "Research the web", disabled: false }]);
+    expect(html).toContain("The source library could not be read, so only web research is offered.");
+  });
+
+  describe("what it sends", () => {
+    beforeEach(() => {
+      hooks.stateful = true;
+      hooks.values = [];
+      return () => {
+        hooks.stateful = false;
+      };
+    });
+
+    it("sends no collection for web research, exactly as before", async () => {
+      expect(sourceField(render()).props.value).toBe("");
+      expect(await send()).not.toHaveProperty("collectionId");
+    });
+
+    it("says in plain words when the server refuses the chosen collection, without naming the API field", async () => {
+      studio.refuse = { status: 400, code: "invalid_field", message: "collectionId must name one of your source collections" };
+      try {
+        chooseSource("film-a");
+        await send();
+        await settled();
+        const shown = JSON.stringify(render());
+        expect(shown).toContain(COLLECTION_REFUSED);
+        expect(shown).not.toContain("collectionId");
+      } finally {
+        studio.refuse = null;
+      }
+    });
+
+    it("keeps the server's own words for a field refusal of a web-researched start", async () => {
+      studio.refuse = { status: 400, code: "invalid_field", message: "brandId must name one of your brands" };
+      try {
+        await send();
+        await settled();
+        expect(JSON.stringify(render())).toContain("The production was not created: brandId must name one of your brands");
+      } finally {
+        studio.refuse = null;
+      }
+    });
+
+    it("sends the chosen collection's id", async () => {
+      chooseSource("film-b");
+      expect(sourceField(render()).props.value).toBe("film-b");
+      expect(await send()).toMatchObject({ collectionId: "film-b", format: "youtube" });
+    });
   });
 });

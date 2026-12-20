@@ -1,7 +1,8 @@
 "use client";
 
 /**
- * "Make a video from one instruction" (#284): an instruction, a brand and a
+ * "Make a video from one instruction" (#284): an instruction, a source (web
+ * research, or one of the source library's collections, #494), a brand and a
  * format, then the server creates the production and starts its automatic
  * run, and the page opens it. The brand defaults to the one chosen for new
  * work; brand and format are fixed for the production's life. The server
@@ -18,6 +19,7 @@ import { DEFAULT_BUDGET_USD, MAX_NARRATION_CHARACTERS } from "@/lib/video/autopi
 import { StudioApiError } from "@/lib/video/studio/api";
 import { createErrorMessage } from "@/lib/video/studio/studio-messages";
 import { cn } from "@/lib/utils";
+import { useSourceCollections } from "./useSourceCollections";
 import { useStudioApi } from "./workspace";
 
 const FORMATS = [
@@ -51,6 +53,10 @@ export function lengthFor(format: (typeof FORMATS)[number]["id"], chosen: number
   return LENGTHS[format].find((l) => l.seconds === chosen)?.seconds ?? DEFAULT_LENGTH[format];
 }
 
+/** What the form says when the server refuses the chosen collection (#494). */
+export const COLLECTION_REFUSED =
+  "The video was not started: the source collection could not be used. It may have been removed, or none of its media is transcribed yet. Choose the source again.";
+
 const field =
   "w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50";
 
@@ -63,6 +69,9 @@ export function ProductionPickerAutopilot({ onCreated }: { onCreated: (id: strin
   const [seconds, setSeconds] = useState<number | null>(null);
   // No default: a video is narrated only within a cap the person chose (#348).
   const [narration, setNarration] = useState("");
+  // "" is web research; otherwise the id of the collection the video is made from (#494).
+  const [source, setSource] = useState("");
+  const collections = useSourceCollections();
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const id = useId();
@@ -82,10 +91,13 @@ export function ProductionPickerAutopilot({ onCreated }: { onCreated: (id: strin
     setSending(true);
     setError(null);
     try {
-      const started = await api.startAutopilot({ instruction, format, durationSeconds, ...(chosenBrand ? { brandId: chosenBrand } : {}), budgetUsd: DEFAULT_BUDGET_USD, ...(characters === undefined ? {} : { narrationCharacters: characters }) });
+      const started = await api.startAutopilot({ instruction, format, durationSeconds, ...(chosenBrand ? { brandId: chosenBrand } : {}), budgetUsd: DEFAULT_BUDGET_USD, ...(characters === undefined ? {} : { narrationCharacters: characters }), ...(source === "" ? {} : { collectionId: source }) });
       onCreated(started.productionId);
     } catch (e) {
-      setError(createErrorMessage(e instanceof StudioApiError ? e : new StudioApiError(0, "unexpected_error", "something went wrong in the page")));
+      const refusal = e instanceof StudioApiError ? e : new StudioApiError(0, "unexpected_error", "something went wrong in the page");
+      // The form checks every other field before sending, so a field refusal with a collection chosen is about the
+      // collection: it was removed, or none of its media is transcribed yet (#494). Decided by the code, never the words.
+      setError(source !== "" && refusal.code === "invalid_field" ? COLLECTION_REFUSED : createErrorMessage(refusal));
       setSending(false);
     }
   }
@@ -134,6 +146,29 @@ export function ProductionPickerAutopilot({ onCreated }: { onCreated: (id: strin
           </div>
         </fieldset>
         <div className="flex flex-col gap-3">
+          <div>
+            <label htmlFor={`${id}-source`} className="block text-xs font-medium text-foreground">
+              Source
+            </label>
+            <select id={`${id}-source`} value={source} onChange={(e) => setSource(e.target.value)} disabled={sending} aria-describedby={`${id}-source-help`} className={cn(field, "mt-1.5 h-10")}>
+              <option value="">Research the web</option>
+              {collections.status === "ready" &&
+                collections.collections.map((c) => (
+                  <option key={c.id} value={c.id} disabled={c.mediaIds.length === 0}>
+                    {c.title}
+                    {c.rights.use === "internal-only" ? " (internal only)" : ""}
+                    {c.mediaIds.length === 0 ? " (no media yet)" : ""}
+                  </option>
+                ))}
+            </select>
+            <p id={`${id}-source-help`} className="mt-1 text-xs text-muted-foreground">
+              {collections.status === "error"
+                ? "The source library could not be read, so only web research is offered."
+                : source === ""
+                  ? "Researches the topic on the web."
+                  : "Researches, scripts and cuts the video from this collection's footage and transcripts."}
+            </p>
+          </div>
           <div>
             <label htmlFor={`${id}-length`} className="block text-xs font-medium text-foreground">
               Length

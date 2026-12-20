@@ -44,6 +44,16 @@ describe("automatic production through the Studio's API client", () => {
     expect(sent.every((s) => s.header === STUDIO_HEADER.value)).toBe(true);
   });
 
+  it("lists the source library's collections and starts a run from one, sending its id (#494)", async () => {
+    const collection = { id: "film-a", title: "Film A", mediaIds: ["m1"], rights: { use: "publishable" } };
+    const listing = recording({ collections: [collection] });
+    expect(await listing.api.listCollections()).toEqual([collection]);
+    expect(listing.sent).toEqual([{ method: "GET", url: "/api/video/library/collections", body: undefined, header: STUDIO_HEADER.value }]);
+    const { api, sent } = recording({ status: "started", productionId: "auto-2", run: RUN });
+    await api.startAutopilot({ instruction: "Explain the scene", format: "youtube", collectionId: "film-a" });
+    expect(sent[0]).toMatchObject({ method: "POST", url: "/api/video/autopilot", body: { instruction: "Explain the scene", format: "youtube", collectionId: "film-a" } });
+  });
+
   it("returns null for a production made by hand", async () => {
     const { api } = recording({ run: null });
     expect(await api.autopilot("prod-1")).toBeNull();

@@ -16,8 +16,12 @@ import type { RenderProgress } from "@/lib/video/render/execute-types";
 import type { RenderState } from "@/lib/video/render/render-record";
 import type { MediaKind, Production } from "@/types/production";
 import type { Finding, ReportStep, RunState } from "@/lib/video/autopilot/types";
+import type { CollectionRights, SourceCollection } from "@/types/source-library";
 
 export type { ProductionOp, ProductionSummary };
+
+/** A source library collection as the start form shows it (#494): `GET /api/video/library/collections`. */
+export type SourceCollectionView = Pick<SourceCollection, "id" | "title" | "mediaIds"> & { rights: Pick<CollectionRights, "use"> };
 
 export interface HistoryStepView {
   label: string;

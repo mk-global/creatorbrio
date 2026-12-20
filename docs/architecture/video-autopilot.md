@@ -132,7 +132,7 @@ A narrated run can be made from a source collection, footage used under its reco
 Such a run researches only that collection, read through the source library (`docs/architecture/video-source-library.md`) that the pass is given, and never searches the web or reads a page.
 A run without a collection researches the web exactly as above, with or without a library: its fingerprint and its researcher's input are unchanged.
 
-A person starts one through `POST /api/video/autopilot` with `collectionId` (#471).
+A person starts one through `POST /api/video/autopilot` with `collectionId` (#471), which the Studio's "Make a video from one instruction" form sends when the person chooses a collection as its Source ([video-studio-page.md](video-studio-page.md), #494).
 The collection must exist and the library must hold the analysis of at least one of its media, or the start is refused with 400 before anything is created; research still waits until every media in the collection is transcribed (below).
 Its production is a `hybrid` production, which admission lets hold quoted lines anchored to footage, and stays one for its life; a production started without a collection is a `script` production, as before.
 Before each pass of such a run the controller reads the collection as the media registry holds it then (its record and its media's analyses) and gives the pass a library built from that read, so a pass never sees two versions of the collection and a media transcribed later is in the next pass's library.
