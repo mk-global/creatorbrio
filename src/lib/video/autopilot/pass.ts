@@ -2601,7 +2601,7 @@ export class Pass {
         }
         const near = filled[i];
         if (!near) return;
-        // Pieces of at most a few seconds, each the nearest footage to the evidence not shown yet; when the film near it is used up, the nearest not in this scene, then the nearest at all.
+        // Pieces of at most a few seconds, each the nearest footage to the evidence not shown yet; when the film near it is used up, the nearest not in this scene, then the nearest at all, which still leaves out the stretches before the film's first and after its last spoken word (#485).
         const pieces: SourceRange[] = [];
         for (const frames of footagePieces(this.doc, framesFor(this.doc, sceneMs(scene, this.narration.get(scene.id) ?? null)))) {
           const durationUs = framesToSourceSpanUs(frames, this.doc.format.fps);

@@ -7,7 +7,7 @@ import path from "node:path";
 // them in, under prompts and versions of their own; a generated run's calls are pinned unchanged in
 // autopilot-editorial-repair.test.ts. The library is the synthetic fixture and the model the stand-in CLI: no network.
 const cli = vi.hoisted(() => ({ path: "" }));
-const versions = vi.hoisted(() => ({ sourcePrompt: 1 }));
+const versions = vi.hoisted(() => ({ sourcePrompt: 2 }));
 vi.mock("@/lib/claude-path", () => ({ isClaudeAvailable: () => true, getClaudePath: () => cli.path }));
 
 vi.mock("@/lib/video/media/facts", async (importOriginal) => {
@@ -80,7 +80,7 @@ let service: ProductionService;
 let calls: ModelCall[];
 
 beforeEach(async () => {
-  versions.sourcePrompt = 1;
+  versions.sourcePrompt = 2;
   ws = await autopilotWorkspace();
   cli.path = ws.claudePath;
   service = new ProductionService(ws.store, ws.media, ws.renders);
@@ -180,7 +180,7 @@ describe("the repairer of a run made from a source collection", () => {
     expect(input).toContain(`Claims you may cite (1), each under its label:\n\nLabel: C1\n<untrusted-page-content>\n${OBSERVATION}\n</untrusted-page-content>\n${shown(await verifiedPassage())}`);
     // Its record names the windows it read, under the source prompt version.
     const [record] = await recordsOf("repair-chapter");
-    expect(record.inputs.prompt).toBe(digest(`${EDITORIAL_PROMPT_VERSION}+source.1`));
+    expect(record.inputs.prompt).toBe(digest(`${EDITORIAL_PROMPT_VERSION}+source.2`));
     expect(record.inputs.transcripts).toEqual(expect.any(String));
   });
 });
@@ -272,6 +272,8 @@ describe("a source-driven review under an earlier prompt version", () => {
   });
 
   it("is kept when it found nothing material, and made again when it did, whichever version is one step back", { timeout: 120_000 }, async () => {
+    // The source prompt version before #485 raised it, so the plain version is one step back; it is raised to the current one below.
+    versions.sourcePrompt = 1;
     await ws.create("Make a short film essay about waiting for a signal");
     await pass();
     expect(outcomes((await pass()).report, "review-chapter")).toEqual(["reused", "reused"]);
@@ -376,7 +378,6 @@ describe("a source-driven run without the source library", () => {
   it("stops at the review a material one made under the previous prompt version needs, and keeps a clean one", { timeout: 120_000 }, async () => {
     await ws.create("Make a short film essay about waiting for a signal");
     await pass();
-    versions.sourcePrompt = 2;
     await as(`${EDITORIAL_PROMPT_VERSION}+source.1`, { "ch-2": [stored("material")] });
     const before = calls.length;
     const { run, report } = await pass(null);

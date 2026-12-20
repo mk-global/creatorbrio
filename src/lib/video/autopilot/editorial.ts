@@ -47,7 +47,7 @@ export const EDITORIAL_PROMPT_VERSION = 7;
  * so a generated chapter is never reviewed again or given its rounds back for it. A source-driven run's reviews and
  * repairs name it beside `EDITORIAL_PROMPT_VERSION` (`editorialPromptVersion`).
  */
-export const SOURCE_EDITORIAL_PROMPT_VERSION = 1;
+export const SOURCE_EDITORIAL_PROMPT_VERSION = 2;
 /** Repair rounds a chapter's material findings get before they block (architecture section 8.4). */
 export const MAX_REPAIR_ROUNDS = 2;
 const MAX_FINDINGS = 12;
