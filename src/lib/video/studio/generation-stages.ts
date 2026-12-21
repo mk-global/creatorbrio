@@ -1,0 +1,118 @@
+/**
+ * The generation screen's stages (#498), from what the run really did: the
+ * steps of the pass under way (`progress`) or, when none runs, of its latest
+ * report. A stage is reached only when one of its steps is recorded; nothing
+ * is estimated, and no percentage is made up. Pure, so the mapping is tested.
+ */
+import type { ReportStep, StepKind } from "@/lib/video/autopilot/types";
+import type { AutopilotRunView } from "./types";
+
+export type StageId = "research" | "verify" | "script" | "review" | "narrate" | "assemble" | "check" | "render";
+export type StageState = "done" | "active" | "waiting" | "failed" | "skipped";
+
+export interface GenerationStage {
+  id: StageId;
+  label: string;
+  state: StageState;
+  /** What its steps came to, when that says something: "12 checked", "6 scenes". */
+  detail: string | null;
+}
+
+const ORDER: readonly StageId[] = ["research", "verify", "script", "review", "narrate", "assemble", "check", "render"];
+
+const STAGE_OF: Record<StepKind, StageId> = {
+  research: "research",
+  "verify-claim": "verify",
+  outline: "script",
+  script: "script",
+  "revise-line": "script",
+  "line-seen": "script",
+  "review-chapter": "review",
+  "repair-chapter": "review",
+  narrate: "narrate",
+  background: "assemble",
+  realize: "assemble",
+  layout: "assemble",
+  "check-scene": "check",
+  "check-narration": "check",
+  render: "render",
+  "check-render": "render",
+};
+
+function labelOf(id: StageId, fromSource: boolean): string {
+  switch (id) {
+    case "research":
+      return fromSource ? "Analysing the source material" : "Researching the topic";
+    case "verify":
+      return fromSource ? "Checking each point against the footage" : "Checking the facts";
+    case "script":
+      return "Writing the script";
+    case "review":
+      return "Reviewing the story";
+    case "narrate":
+      return "Creating the narration";
+    case "assemble":
+      return fromSource ? "Selecting footage and assembling the timeline" : "Assembling the timeline";
+    case "check":
+      return "Checking the cut";
+    case "render":
+      return "Rendering the video";
+  }
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+function detailOf(id: StageId, steps: readonly Pick<ReportStep, "kind" | "unit" | "outcome">[]): string | null {
+  const done = steps.filter((s) => s.outcome === "ran" || s.outcome === "reused");
+  const units = (kind: StepKind) => new Set(done.filter((s) => s.kind === kind).map((s) => s.unit)).size;
+  if (id === "verify" && units("verify-claim") > 0) return plural(units("verify-claim"), "point checked", "points checked");
+  if (id === "review" && units("review-chapter") > 0) return plural(units("review-chapter"), "chapter reviewed", "chapters reviewed");
+  if (id === "narrate" && units("narrate") > 0) return plural(units("narrate"), "scene narrated", "scenes narrated");
+  if (id === "assemble" && units("realize") > 0) return plural(units("realize"), "scene assembled", "scenes assembled");
+  return null;
+}
+
+export interface StageInput {
+  run: Pick<AutopilotRunView, "state" | "active" | "report" | "progress">;
+  /** Whether the run reads a source collection rather than the web. */
+  fromSource: boolean;
+  /** Whether the run narrates: a cap is set. */
+  narrated: boolean;
+}
+
+/**
+ * Each stage in pipeline order. While a pass runs, the stage of its latest
+ * step is `active` and every stage before it `done`; before its first step,
+ * the first stage is active. With no pass running, a stage whose steps all
+ * ran or were reused is `done`, one with a failed step `failed`, and the rest
+ * `waiting`, as is one whose steps were all passed over. Narration off makes its stage `skipped`.
+ */
+export function generationStages({ run, fromSource, narrated }: StageInput): GenerationStage[] {
+  const live = run.progress ?? null;
+  const steps = live ? live.steps : (run.report?.steps ?? []);
+  const reached = new Set(steps.map((s) => STAGE_OF[s.kind]));
+  const failed = new Set(steps.filter((s) => s.outcome === "failed").map((s) => STAGE_OF[s.kind]));
+  const latest = live ? (steps.length > 0 ? STAGE_OF[steps[steps.length - 1].kind] : ORDER[0]) : null;
+  const latestIndex = latest ? ORDER.indexOf(latest) : -1;
+
+  return ORDER.map((id, index) => {
+    const own = steps.filter((s) => STAGE_OF[s.kind] === id);
+    const base = { id, label: labelOf(id, fromSource), detail: detailOf(id, own) };
+    if (id === "narrate" && !narrated) return { ...base, state: "skipped" as const, detail: "Narration is off" };
+    if (live) {
+      if (index < latestIndex) return { ...base, state: reached.has(id) && failed.has(id) ? ("failed" as const) : ("done" as const) };
+      if (index === latestIndex) return { ...base, state: "active" as const };
+      return { ...base, state: "waiting" as const };
+    }
+    if (failed.has(id)) return { ...base, state: "failed" as const };
+    // A stage whose steps were all passed over (a render waiting on a scene, say) has not happened yet.
+    if (own.some((s) => s.outcome === "ran" || s.outcome === "reused")) return { ...base, state: "done" as const };
+    return { ...base, state: "waiting" as const };
+  });
+}
+
+/** Whether the latest report rendered and checked a video: the draft is ready to watch. */
+export function draftRendered(run: Pick<AutopilotRunView, "report">): boolean {
+  const steps = run.report?.steps ?? [];
+  return steps.some((s) => s.kind === "check-render" && (s.outcome === "ran" || s.outcome === "reused"));
+}

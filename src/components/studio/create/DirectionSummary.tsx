@@ -1,0 +1,187 @@
+"use client";
+
+/**
+ * The creative direction screen's production panel (#498): what the video is
+ * made from, and only the settings that change it: platform, length, brand,
+ * narration with the voice it would use, how much original dialogue, and how
+ * captions are made. Technical caps are under Advanced settings. Generate
+ * draft is the screen's one create action.
+ */
+import { ChevronDown, Film, Globe, Loader2, Sparkles } from "lucide-react";
+
+import { brandDisplayName } from "@/lib/brand-display";
+import { DEFAULT_BUDGET_USD, defaultNarrationCharacters, narrationEstimate } from "@/lib/video/autopilot/budget-limits";
+import { DIALOGUE_PREFERENCES, type DialoguePreference } from "@/lib/video/studio/creative-presets";
+import type { VideoFormat } from "@/lib/video/studio/creation-prefs";
+import type { VoiceChoice } from "@/lib/video/studio/narration-choice";
+import { LENGTHS, PLATFORMS, lengthFor } from "@/lib/video/studio/video-start";
+import type { Brand } from "@/types/brand";
+import { cn } from "@/lib/utils";
+
+export interface SummaryValues {
+  format: VideoFormat;
+  seconds: number | null;
+  brandId: string | null;
+  narration: boolean;
+  dialogue: DialoguePreference;
+  budgetUsd: string;
+  narrationCharacters: string;
+}
+
+const field = "h-10 w-full rounded-[8px] bg-sheet px-3 text-[14px] text-ink shadow-[inset_0_0_0_1px_var(--color-rule-strong)] focus-visible:outline-2 focus-visible:outline-offset-1 disabled:opacity-60";
+
+function Segmented<T extends string>({ name, options, value, onChange }: { name: string; options: ReadonlyArray<{ id: T; label: string; detail?: string }>; value: T; onChange: (v: T) => void }) {
+  return (
+    <div role="radiogroup" aria-label={name} className="grid auto-cols-fr grid-flow-col gap-1 rounded-[10px] bg-ground p-1">
+      {options.map((o) => (
+        <button
+          key={o.id}
+          type="button"
+          role="radio"
+          aria-checked={o.id === value}
+          aria-label={o.label}
+          onClick={() => onChange(o.id)}
+          className={cn("rounded-[8px] px-2 py-1.5 text-center text-[13.5px] leading-tight", o.id === value ? "bg-sheet font-semibold text-ink shadow-[0_1px_2px_color-mix(in_srgb,var(--color-ink)_18%,transparent)]" : "text-graphite hover:text-ink")}
+        >
+          {o.label}
+          {o.detail && <span className="meta mt-0.5 block text-[11px] text-graphite">{o.detail}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="border-t border-rule px-5 py-4 first:border-t-0">
+      <p className="mb-2 text-[12.5px] font-semibold text-graphite">{label}</p>
+      {children}
+    </div>
+  );
+}
+
+export function DirectionSummary({
+  source,
+  values,
+  onChange,
+  brands,
+  voice,
+  sending,
+  error,
+  onGenerate,
+}: {
+  source: { title: string; films: number; minutes: number | null } | null;
+  values: SummaryValues;
+  onChange: (next: Partial<SummaryValues>) => void;
+  brands: readonly Brand[];
+  voice: VoiceChoice;
+  sending: boolean;
+  error: string | null;
+  onGenerate: () => void;
+}) {
+  const seconds = lengthFor(values.format, values.seconds);
+  const narrated = values.narration && voice.available;
+  return (
+    <aside aria-label="Production settings" className="panel flex flex-col overflow-hidden">
+      <Row label="Made from">
+        <p className="flex items-start gap-2.5 text-[15px] text-ink">
+          {source ? <Film className="mt-0.5 size-4 shrink-0 text-graphite" aria-hidden /> : <Globe className="mt-0.5 size-4 shrink-0 text-graphite" aria-hidden />}
+          <span className="min-w-0">
+            <span className="block font-semibold">{source ? source.title : "Research on the web"}</span>
+            <span className="block text-[13px] text-graphite">
+              {source ? `${source.films === 1 ? "1 film" : `${source.films} films`}${source.minutes ? ` · ${source.minutes} min of footage` : ""}` : "Sources are found and every fact is checked"}
+            </span>
+          </span>
+        </p>
+      </Row>
+      <Row label="Platform">
+        <Segmented name="Platform" options={PLATFORMS} value={values.format} onChange={(format) => onChange({ format })} />
+      </Row>
+      <Row label="Length">
+        <label htmlFor="video-length" className="sr-only">
+          Length
+        </label>
+        <select id="video-length" value={seconds} onChange={(e) => onChange({ seconds: Number(e.target.value) })} className={field}>
+          {LENGTHS[values.format].map((l) => (
+            <option key={l.seconds} value={l.seconds}>
+              {l.label}
+            </option>
+          ))}
+        </select>
+      </Row>
+      <Row label="Brand">
+        <label htmlFor="video-brand" className="sr-only">
+          Brand
+        </label>
+        <select id="video-brand" value={values.brandId ?? ""} onChange={(e) => onChange({ brandId: e.target.value })} disabled={brands.length === 0} className={field}>
+          {brands.length === 0 && <option value="">Default brand</option>}
+          {brands.map((b) => (
+            <option key={b.id} value={b.id}>
+              {brandDisplayName(b)}
+            </option>
+          ))}
+        </select>
+      </Row>
+      <Row label="Narration">
+        <label className="flex cursor-pointer items-center justify-between gap-3">
+          <span className="min-w-0">
+            <span className="block text-[15px] font-semibold text-ink">{narrated ? "Narrated" : "No narration"}</span>
+            <span className="block truncate text-[13px] text-graphite">{voice.label}</span>
+          </span>
+          <input type="checkbox" role="switch" checked={narrated} disabled={!voice.available} onChange={(e) => onChange({ narration: e.target.checked })} className="peer sr-only" />
+          <span aria-hidden className={cn("relative h-6 w-11 shrink-0 rounded-full transition-colors peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2", narrated ? "bg-ink" : "bg-rule-strong", !voice.available && "opacity-50")}>
+            <span className={cn("absolute top-0.5 size-5 rounded-full bg-sheet shadow transition-transform", narrated ? "translate-x-[22px]" : "translate-x-0.5")} />
+          </span>
+        </label>
+        {voice.reason && <p className="mt-2 text-[13px] text-alert">{voice.reason}</p>}
+        {narrated && voice.paid && (
+          <p className="mt-2 text-[13px] text-graphite">
+            ElevenLabs bills about {narrationEstimate(seconds).toLocaleString("en-US")} characters for one narration of this length; the allowance is set under Advanced settings.
+          </p>
+        )}
+      </Row>
+      {source && (
+        <Row label="Original dialogue">
+          <Segmented name="Original dialogue" options={DIALOGUE_PREFERENCES} value={values.dialogue} onChange={(dialogue) => onChange({ dialogue })} />
+        </Row>
+      )}
+      <Row label="Captions">
+        <p className="text-[14px] text-ink">Added automatically, timed to {narrated ? "the narration" : "the script"}.</p>
+      </Row>
+      <details className="group border-t border-rule">
+        <summary className="flex cursor-pointer list-none items-center justify-between px-5 py-3.5 text-[13.5px] font-semibold text-graphite hover:text-ink [&::-webkit-details-marker]:hidden">
+          Advanced settings
+          <ChevronDown className="size-4 transition-transform group-open:rotate-180" aria-hidden />
+        </summary>
+        <div className="space-y-4 px-5 pb-5">
+          <div>
+            <label htmlFor="video-budget" className="block text-[13px] font-semibold text-ink">
+              Model spending limit (USD)
+            </label>
+            <input id="video-budget" inputMode="decimal" value={values.budgetUsd} onChange={(e) => onChange({ budgetUsd: e.target.value })} placeholder={DEFAULT_BUDGET_USD.toFixed(2)} className={cn(field, "mt-1.5 tabular-nums")} />
+            <p className="mt-1 text-[12.5px] text-graphite">An estimate from what Claude Code reports; most videos use far less.</p>
+          </div>
+          <div>
+            <label htmlFor="video-allowance" className="block text-[13px] font-semibold text-ink">
+              Narration allowance (characters)
+            </label>
+            <input id="video-allowance" inputMode="numeric" value={values.narrationCharacters} onChange={(e) => onChange({ narrationCharacters: e.target.value })} placeholder={defaultNarrationCharacters(seconds).toLocaleString("en-US")} disabled={!narrated} className={cn(field, "mt-1.5 tabular-nums")} />
+            <p className="mt-1 text-[12.5px] text-graphite">{voice.paid ? "The most ElevenLabs may bill for this video, revisions included." : "The local voice costs nothing; this only bounds how much is narrated."}</p>
+          </div>
+        </div>
+      </details>
+      <div className="mt-auto border-t border-rule bg-ground/60 px-5 py-4">
+        <button type="button" onClick={onGenerate} disabled={sending} className="btn btn-create h-12 w-full text-[15px]">
+          {sending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Sparkles className="size-4" aria-hidden />}
+          Generate draft
+        </button>
+        {error && (
+          <p role="alert" className="mt-3 text-[13.5px] text-alert">
+            {error}
+          </p>
+        )}
+        <p className="mt-3 text-center text-[12.5px] text-graphite">Uses your Claude Code, up to the spending limit. You can edit everything after.</p>
+      </div>
+    </aside>
+  );
+}

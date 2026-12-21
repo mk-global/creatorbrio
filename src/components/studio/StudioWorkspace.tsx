@@ -8,7 +8,7 @@
  * production only through the session.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, X } from "lucide-react";
+import { ArrowLeft, ListChecks, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { timelineEndFrame } from "@/lib/video/studio/frames";
@@ -29,7 +29,7 @@ function typing(target: EventTarget | null): boolean {
   return el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName);
 }
 
-export function StudioWorkspace({ productionId, onClose }: { productionId: string; onClose: () => void }) {
+export function StudioWorkspace({ productionId, onClose, onProgress }: { productionId: string; onClose: () => void; onProgress?: () => void }) {
   const api = useStudioApi();
   const { session, state } = useProductionSession(api, productionId);
   const { media, mediaLoaded, refreshMedia } = useMediaLibrary(api, state);
@@ -81,7 +81,7 @@ export function StudioWorkspace({ productionId, onClose }: { productionId: strin
               Try again
             </Button>
             <Button variant="ghost" size="sm" onClick={onClose}>
-              All productions
+              Video Studio
             </Button>
           </div>
         )}
@@ -96,7 +96,7 @@ export function StudioWorkspace({ productionId, onClose }: { productionId: strin
         <div className="flex h-12 shrink-0 items-center gap-3 border-b border-border bg-surface px-3">
           <Button variant="ghost" size="sm" onClick={onClose} className="gap-1.5 text-muted-foreground">
             <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
-            Productions
+            Video Studio
           </Button>
           <span className="h-4 w-px bg-border" aria-hidden />
           {/* A long name is cut short with its whole text in a tooltip; the revision and the controls keep their size (#368). */}
@@ -105,6 +105,12 @@ export function StudioWorkspace({ productionId, onClose }: { productionId: strin
           </h1>
           <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground tabular-nums">Revision {view.revision}</span>
           <div className="ml-auto flex shrink-0 items-center gap-2">
+            {onProgress && view.production.workflow !== "footage" && (
+              <Button variant="ghost" size="sm" onClick={onProgress} className="gap-1.5 text-muted-foreground">
+                <ListChecks className="h-3.5 w-3.5" aria-hidden />
+                Progress
+              </Button>
+            )}
             <HistoryControls />
             <ExportPanel />
           </div>

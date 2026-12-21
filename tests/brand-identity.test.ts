@@ -228,8 +228,10 @@ describe("action hierarchy", () => {
           "src/components/create/CreateFlow.tsx": 1,
           // "Confirm and create design" on the research screen's summary bar, which starts the design (#253).
           "src/components/research/DirectionForm.tsx": 1,
-          // The Studio's "Create" for a new production.
-          "src/components/studio/ProductionPickerCreate.tsx": 1,
+          // The Studio's "Create and open editor" for a blank timeline (#498).
+          "src/components/studio/create/BlankScreen.tsx": 1,
+          // The Studio's "Generate draft", which starts a video from footage or a topic (#498).
+          "src/components/studio/create/DirectionSummary.tsx": 1,
         }).map(([f, n]) => [path.normalize(f), n]),
       ),
     );

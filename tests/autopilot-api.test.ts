@@ -233,7 +233,9 @@ describe("starting from one instruction", () => {
       return res.body.error.code as string;
     };
     expect(await refused({ instruction: "   ", format: "youtube" })).toBe("invalid_field");
-    expect(await refused({ instruction: "x".repeat(301), format: "youtube" })).toBe("invalid_field");
+    // A creative direction may be long (#498): up to 10,000 characters after its spaces are tidied.
+    expect(await refused({ instruction: "x".repeat(10_001), format: "youtube" })).toBe("invalid_field");
+    expect(await refused({ instruction: `${"x".repeat(9_999)}\n\n\n\ny`, format: "youtube" })).toBe("invalid_field");
     expect(await refused({ instruction: 5, format: "youtube" })).toBe("invalid_field");
     expect(await refused({ instruction: "A video", format: "tiktok" })).toBe("invalid_field");
     expect(await refused({ instruction: "A video", format: "youtube", brandId: "no-such-brand" })).toBe("invalid_field");
@@ -273,13 +275,22 @@ describe("starting from one instruction", () => {
     const id = await start();
     const production = (await human("production", of(id))).body.production;
     expect(production).toMatchObject({ workflow: "script", brandId: "default", format: { width: 1920, height: 1080 } });
-    expect(production.brief.objective).toMatchObject({ value: "Explain three habits for better sleep", source: "explicit" });
+    // Its line breaks are kept (#498); runs of spaces become one, and the name is one line.
+    expect(production.brief.objective).toMatchObject({ value: "Explain three habits\nfor better sleep", source: "explicit" });
     expect(production.name).toBe("Explain three habits for better sleep");
 
     const read = await human("read", of(id));
     expect(read.status).toBe(200);
     // The view is a fixed set of fields: nothing else from the run record reaches a client.
-    expect(Object.keys(read.body.run).sort()).toEqual(["active", "budget", "passes", "reason", "report", "state"]);
+    expect(Object.keys(read.body.run).sort()).toEqual(["active", "budget", "passes", "progress", "reason", "report", "source", "state"]);
+    // A web run reads no collection. Once its pass begins (held at its first call) it reports its progress: under way, no step finished yet (#498).
+    expect(read.body.run.source).toBeNull();
+    let progress = read.body.run.progress;
+    for (let i = 0; progress === null && i < 200; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      progress = (await human("read", of(id))).body.run.progress;
+    }
+    expect(progress).toEqual({ startedAt: expect.any(String), steps: [] });
     expect(Object.keys(read.body.run.budget).sort()).toEqual(["capUsd", "estimate", "narrationCapCharacters", "narrationCharacters", "narrationUncertainCharacters", "otherPaidUsd", "spentUsd", "uncertainUsd"]);
     expect(read.body.run).toMatchObject({ budget: { capUsd: DEFAULT_BUDGET_USD, estimate: true } });
     expect(read.text).not.toContain(workdir);
@@ -288,6 +299,8 @@ describe("starting from one instruction", () => {
     expect((await human("resume", { ...of(id), body: { extra: 1 } })).status).toBe(400);
     const stopped = await human("stop", { ...of(id), body: {} });
     expect(stopped.body.run.state).toBe("stopped");
+    // A stopped run has no pass under way, so no progress.
+    expect((await human("read", of(id))).body.run.progress).toBeNull();
     const resumed = await human("resume", { ...of(id), body: {} });
     expect(resumed.status).toBe(200);
     await human("stop", { ...of(id), body: {} });
@@ -354,9 +367,51 @@ describe("starting from one instruction", () => {
     // A brand without a narration default gives a production without a voice.
     expect((await human("production", of(id))).body.production.voice).toBeNull();
 
-    const longest = await start({ instruction: "a".repeat(300), format: "youtube", budgetUsd: 50 });
+    const longest = await start({ instruction: "a".repeat(10_000), format: "youtube", budgetUsd: 50 });
     expect((await human("read", of(longest))).body.run.budget.capUsd).toBe(50);
     await human("stop", { ...of(longest), body: {} });
+  });
+
+  it("stores a long creative direction whole, with its paragraphs, and names the production from the working title (#498)", { timeout: 60_000 }, async () => {
+    await writeFile(path.join(fakeDir, "scenario"), "hang");
+    const paragraph = "Open on the moment the plan falls apart, then go back to the morning that started it. ";
+    const direction = `Video type: character analysis.\r\n\r\n${paragraph.repeat(60).trim()}\n\n\n\nAvoid:\tspoilers   past the first act.`;
+    const id = await start({ instruction: direction, format: "youtube", title: "  The plan that fell apart  " });
+    const production = (await human("production", of(id))).body.production;
+    const stored = production.brief.objective.value as string;
+    expect(stored).toBe(`Video type: character analysis.\n\n${paragraph.repeat(60).trim()}\n\nAvoid: spoilers past the first act.`);
+    expect(stored.length).toBeGreaterThan(5_000);
+    expect(production.name).toBe("The plan that fell apart");
+    await human("stop", { ...of(id), body: {} });
+    for (const title of ["", "   ", "two\nlines", "x".repeat(121), 5]) {
+      const res = await human("start", { body: { instruction: "A video", format: "youtube", title } });
+      expect(res.status, JSON.stringify(title)).toBe(400);
+      expect(res.body.error.code).toBe("invalid_field");
+    }
+  });
+
+  it("derives the narration cap from the length when narration is turned on without one (#498)", { timeout: 60_000 }, async () => {
+    await writeFile(path.join(fakeDir, "scenario"), "hang");
+    const { defaultNarrationCharacters } = await import("@/lib/video/autopilot/budget-limits");
+    const derived = await start({ instruction: "Explain sleep", format: "youtube", durationSeconds: 300, narration: true });
+    expect((await human("read", of(derived))).body.run.budget.narrationCapCharacters).toBe(defaultNarrationCharacters(300));
+    expect(defaultNarrationCharacters(300)).toBe(13_500);
+    await human("stop", { ...of(derived), body: {} });
+    // Without a stated length, the allowance covers the format's longest.
+    const longest = await start({ instruction: "Explain sleep", format: "instagram-reel", narration: true });
+    expect((await human("read", of(longest))).body.run.budget.narrationCapCharacters).toBe(defaultNarrationCharacters(90));
+    await human("stop", { ...of(longest), body: {} });
+    // A figure the person chose wins; narration turned off is silent, as no cap always was.
+    const chosen = await start({ instruction: "Explain sleep", format: "youtube", narration: true, narrationCharacters: 2_000 });
+    expect((await human("read", of(chosen))).body.run.budget.narrationCapCharacters).toBe(2_000);
+    await human("stop", { ...of(chosen), body: {} });
+    const off = await start({ instruction: "Explain sleep", format: "youtube", narration: false });
+    expect((await human("read", of(off))).body.run.budget.narrationCapCharacters).toBeNull();
+    await human("stop", { ...of(off), body: {} });
+    for (const body of [{ narration: "yes" }, { narration: false, narrationCharacters: 2_000 }]) {
+      const res = await human("start", { body: { instruction: "A video", format: "youtube", ...body } });
+      expect(res.status, JSON.stringify(body)).toBe(400);
+    }
   });
 
   it("names the production from the instruction without splitting a character", { timeout: 60_000 }, async () => {
@@ -452,6 +507,65 @@ describe("starting from a source collection (#471)", () => {
       expect(res.body.error.message).toMatch(message);
     }
     expect(await productions()).toEqual(before);
+  });
+
+  it("scopes a run to the media the person chose, so research reads only theirs (#498)", { timeout: 60_000 }, async () => {
+    await collection([media(6), media(7)], [media(6), media(7)]);
+    await writeFile(path.join(fakeDir, "output-researcher.json"), JSON.stringify({ claims: [] }));
+    const documents = async () => Number(/Documents \((\d+)\):/.exec(await readFile(path.join(fakeDir, "stdin-researcher"), "utf-8"))![1]);
+    try {
+      const all = await start({ instruction: "A film essay about waiting", format: "youtube", collectionId: COLLECTION });
+      await controller().idle(all);
+      const both = await documents();
+      const one = await start({ instruction: "A film essay about waiting", format: "youtube", collectionId: COLLECTION, mediaIds: [media(7)] });
+      await controller().idle(one);
+      expect(await documents()).toBe(both / 2);
+      expect((await runOf(one))!.source).toEqual({ collectionId: COLLECTION, mediaIds: [media(7)] });
+      expect((await human("read", of(one))).body.run.source).toEqual({ collectionId: COLLECTION, mediaIds: [media(7)] });
+      expect((await human("read", of(all))).body.run.source).toEqual({ collectionId: COLLECTION, mediaIds: null });
+    } finally {
+      await writeFile(path.join(fakeDir, "output-researcher.json"), JSON.stringify(NARRATED_RESEARCH));
+    }
+  });
+
+  it("refuses media outside the collection, untranscribed, repeated or without a collection, before creating anything (#498)", async () => {
+    await collection([media(8), media(9)], [media(8)]);
+    const productions = async () => (await readdir(path.join(dataDir(), "video")).catch(() => [] as string[])).filter((name) => name.startsWith("auto"));
+    const before = await productions();
+    for (const body of [
+      { collectionId: COLLECTION, mediaIds: [] },
+      { collectionId: COLLECTION, mediaIds: [media(1)] },
+      { collectionId: COLLECTION, mediaIds: [media(8), media(8)] },
+      { collectionId: COLLECTION, mediaIds: [media(9)] },
+      { collectionId: COLLECTION, mediaIds: media(8) },
+      { mediaIds: [media(8)] },
+    ]) {
+      const res = await human("start", { body: { instruction: "A video", format: "youtube", ...body } });
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      expect(res.body.error.code).toBe("invalid_field");
+    }
+    expect(await productions()).toEqual(before);
+  });
+
+  it("finds a line in a collection's transcripts for a person, with its time and scene, and refuses agents and bad queries (#498)", async () => {
+    await collection([media(10)], [media(10)]);
+    const { GET } = await import("@/app/api/video/library/collections/[id]/search/route");
+    const search = async (q: string, headers: Record<string, string> = { "x-creatorbrio-human-key": key }, id = COLLECTION) => {
+      const res = await GET(new Request(`${ORIGIN}/api/video/library/collections/${id}/search?q=${encodeURIComponent(q)}`, { headers: { host: "127.0.0.1:3000", ...headers } }), { params: Promise.resolve({ id }) });
+      return { status: res.status, body: await res.json() };
+    };
+    const found = await search("signal came back");
+    expect(found.status).toBe(200);
+    expect(found.body.hits.length).toBeGreaterThan(0);
+    const hit = found.body.hits[0];
+    expect(hit).toMatchObject({ mediaId: media(10), text: expect.stringMatching(/signal came back/i), sentence: expect.stringContaining("signal came back") });
+    expect(hit.endUs).toBeGreaterThan(hit.startUs);
+    expect(JSON.stringify(found.body)).not.toContain(workdir);
+    expect((await search("no such words anywhere")).body.hits).toEqual([]);
+    expect((await search("")).status).toBe(400);
+    expect((await search("x".repeat(201))).status).toBe(400);
+    expect((await search("signal", { "x-creatorbrio-human-key": key }, "no-such-collection")).status).toBe(404);
+    expect((await search("signal", {})).status).toBe(401);
   });
 
   it("leaves a start without a collection as it was: a script production, a run with no source, the same model calls", { timeout: 60_000 }, async () => {

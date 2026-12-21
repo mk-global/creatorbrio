@@ -123,14 +123,15 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
   });
 
   it("makes a verified video from one instruction, then redoes only the scene a person edits", { timeout: 300_000 }, async () => {
-    // The Studio opens straight onto the start form: no pairing (#493).
+    // The Studio opens straight onto its home: no pairing (#493). A topic video skips footage (#498).
     await page.goto(`${app.url}/studio`, { waitUntil: "networkidle0" });
+    await (await byName('[name="From a topic"][role="button"]')).click();
 
-    await (await byName("Instruction")).type("Explain why morning light helps you sleep");
-    await page.click('input[type="radio"][value="instagram-reel"]');
+    await (await byName('[name="Creative direction"][role="textbox"]')).type("Explain why morning light helps you sleep");
+    await (await byName('[name="Instagram Reel"][role="radio"]')).click();
     await (await byName("Length")).select("30");
-    await (await byName('[name="Make video"][role="button"]')).click();
-    await page.waitForFunction(() => new URL(location.href).searchParams.has("production"), { timeout: 30_000 });
+    await (await byName('[name="Generate draft"][role="button"]')).click();
+    await page.waitForFunction(() => new URL(location.href).searchParams.get("view") === "progress", { timeout: 30_000 });
     id = new URL(page.url()).searchParams.get("production")!;
     type Doc = { revision: number; production: { stage: string; format: { width: number; height: number }; brief: { targetDurationMs: { min: number; max: number } }; script?: { chapters?: { title: string }[] }; storyboard: { scenes: { title: string; status: string }[] } } };
     const production = () => api<Doc>(`/api/video/productions/${id}`);
@@ -155,6 +156,10 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
 
     await (await byName('[name="Resume"][role="button"]')).click();
     const first = await settled(offline.passes);
+    // The progress view offers the draft once it is rendered, and the editor shows it (#498).
+    await page.waitForFunction(() => document.body.innerText.includes("Your draft is ready."), { timeout: 30_000 });
+    await (await byName('[name="Review and edit"][role="button"]')).click();
+    await page.waitForFunction(() => new URL(location.href).searchParams.get("view") === "edit", { timeout: 30_000 });
     expect(first.state, JSON.stringify(first)).toBe("idle");
     expect(first.report!.findings.filter((f) => f.severity === "material")).toEqual([]);
     const made = await production();
@@ -473,7 +478,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
 
     await page.setViewport({ width: 768, height: 900 });
     try {
-      await page.goto(`${app.url}/studio?production=${id}`, { waitUntil: "networkidle0" });
+      await page.goto(`${app.url}/studio?production=${id}&view=edit`, { waitUntil: "networkidle0" });
       await page.waitForFunction(() => document.body.innerText.includes("Stopped"), { timeout: 30_000 });
       const field = await byName("Scene 3 line 1");
       expect(await field.evaluate((el) => (el as HTMLTextAreaElement).value)).toBe(long);
@@ -526,7 +531,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     const handMade = "hand-made-reel";
     await api(`/api/video/productions`, { production: newEditProduction({ id: handMade, name: "Hand made reel", at: new Date().toISOString() }) });
     expect((await api<{ run: unknown }>(`/api/video/productions/${handMade}/autopilot`)).run).toBeNull();
-    await page.goto(`${app.url}/studio?production=${handMade}`, { waitUntil: "networkidle0" });
+    await page.goto(`${app.url}/studio?production=${handMade}&view=edit`, { waitUntil: "networkidle0" });
     await page.waitForFunction(() => document.body.innerText.includes("Hand made reel"), { timeout: 30_000 });
     await sleep(2_000);
     expect(await page.$('::-p-aria([name="Automatic production"][role="region"])')).toBeNull();
@@ -547,7 +552,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     expect(await shown("scene-2-cap")).toBe("");
     expect(await shown("scene-1-cap")).toBe("Start the evening an hour earlier.");
 
-    await page.goto(`${app.url}/studio?production=${hand}`, { waitUntil: "networkidle0" });
+    await page.goto(`${app.url}/studio?production=${hand}&view=edit`, { waitUntil: "networkidle0" });
     const panel = await byName('[name="Held lines"][role="region"]');
     expect(await panel.evaluate((el) => (el as HTMLElement).innerText)).toContain("this production has no automatic run: rewrite a held line in your own words, or make it yours as it is, to release it");
     // The panel's bounded region opens on the held line's release, wherever the line is in the outline: measured
@@ -620,7 +625,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     const caption = (text: string) => ({ kind: "graphics", id: "scene-1-cap", start: 0, duration: 90, layer: "front", sceneId: "scene-1", capability: { id: "captions.timed", version: "1.0.0", params: { preset: "sentence", position: "lower", cues: [{ start: 0, end: 90, text }] } } });
     /** Opens the production and the Inspector on its one captions clip, once the preview has drawn it. */
     const inspectCaption = async (pid: string) => {
-      await page.goto(`${app.url}/studio?production=${pid}`, { waitUntil: "networkidle0" });
+      await page.goto(`${app.url}/studio?production=${pid}&view=edit`, { waitUntil: "networkidle0" });
       await (await page.waitForSelector('[aria-label^="Captions: "]', { timeout: 30_000 }))!.click();
       await page.waitForSelector('form[aria-label="Captions parameters"]', { timeout: 30_000 });
       await sleep(2_000);
@@ -672,7 +677,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
       doc.storyboard!.scenes[1].realization = { clipIds: ["scene-2-cap"], materializedAtRevision: doc.revision, fingerprint: "a".repeat(64), diverged: true };
       await api(`/api/video/productions`, { production: doc });
       expect((await view(pid)).heldLineIds).toEqual(["line-2"]);
-      await page.goto(`${app.url}/studio?production=${pid}`, { waitUntil: "networkidle0" });
+      await page.goto(`${app.url}/studio?production=${pid}&view=edit`, { waitUntil: "networkidle0" });
       const panel = await byName('[name="Held lines"][role="region"]');
       const line = await byName("Scene 2 line 1");
       expect(await page.$$eval("button", (buttons) => buttons.filter((b) => b.textContent === "Make this line mine").length)).toBe(0);

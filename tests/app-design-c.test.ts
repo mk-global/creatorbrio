@@ -426,9 +426,8 @@ describe.skipIf(SKIP)("the Design C app in a browser", () => {
     await page.waitForFunction(() => /Open the Studio|All productions/.test(document.querySelector("main")?.innerText ?? ""), { timeout: 15_000 });
     expect(await page.evaluate(() => document.querySelector("main")?.innerText ?? "")).not.toMatch(/\bpair/i);
     await Promise.all([page.waitForNavigation({ waitUntil: "networkidle0" }), page.click('aside a[href="/studio"]')]);
-    // The Studio opens straight onto its productions and the start form.
-    await page.waitForSelector("::-p-aria(New production)", { timeout: 15_000 });
-    await page.waitForSelector("::-p-aria(Instruction)", { timeout: 15_000 });
+    // The Studio opens straight onto its home: the three ways to make a video (#498).
+    for (const choice of ["From my library", "From a topic", "Blank timeline"]) await page.waitForSelector(`::-p-aria([name="${choice}"][role="button"])`, { timeout: 15_000 });
     const text = await page.evaluate(() => document.querySelector("main")?.innerText ?? "");
     expect(text).toContain("Video Studio");
     expect(text).not.toMatch(/\bpair/i);

@@ -217,6 +217,10 @@ export const stageBefore = (a: ProductionStage, b: ProductionStage) => PRODUCTIO
 
 export class Pass {
   private readonly steps: ReportStep[] = [];
+  /** The steps this pass has run so far and when it started, for the Studio's progress while it runs (#498); a copy, so no caller can change the report. */
+  progress(): { startedAt: string; steps: ReportStep[] } {
+    return { startedAt: this.startedAt, steps: this.steps.map((s) => ({ ...s })) };
+  }
   private readonly findings: Finding[] = [];
   private committed = 0;
   private cost = 0;

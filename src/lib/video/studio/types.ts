@@ -20,8 +20,25 @@ import type { CollectionRights, SourceCollection } from "@/types/source-library"
 
 export type { ProductionOp, ProductionSummary };
 
+export type { TranscriptHitView } from "@/lib/video/library/search-api";
+
+/** One analyser's state for a media (#422): `GET /api/video/library/media/[id]`. */
+export interface MediaAnalysisView {
+  analyser: string;
+  state: "queued" | "running" | "succeeded" | "failed" | string;
+  attempts: number;
+  updatedAt: string;
+  counts?: { words?: number; sentences?: number; shots?: number; none?: string } | null;
+}
+
+/** A collection's scene summaries (#419): `GET /api/video/library/collections/[id]/scenes`. */
+export interface CollectionScenesView {
+  collectionId: string;
+  media: Array<{ mediaId: string; analysed: boolean; scenes: number | null }>;
+}
+
 /** A source library collection as the start form shows it (#494): `GET /api/video/library/collections`. */
-export type SourceCollectionView = Pick<SourceCollection, "id" | "title" | "mediaIds"> & { rights: Pick<CollectionRights, "use"> };
+export type SourceCollectionView = Pick<SourceCollection, "id" | "title" | "mediaIds" | "createdAt"> & { rights: Pick<CollectionRights, "use"> };
 
 export interface HistoryStepView {
   label: string;
@@ -124,4 +141,8 @@ export interface AutopilotRunView {
     steps: ReportStep[];
     findings: Finding[];
   } | null;
+  /** The source collection the run reads, and the media chosen in it (null: all of them); null for web research (#498). */
+  source?: { collectionId: string; mediaIds: string[] | null } | null;
+  /** While a pass runs: when it started and the steps it has run so far, in order (#498). */
+  progress?: { startedAt: string; steps: Pick<ReportStep, "kind" | "unit" | "outcome">[] } | null;
 }

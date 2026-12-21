@@ -126,12 +126,15 @@ describe.skipIf(MISSING)(`the Studio end to end in the built app${MISSING ? ` (s
     const still = await makeMedia(app.scratch, "image", "logo.png");
     const originals = await Promise.all([footage, sound, still].map(async (f) => ({ f, hash: await sha256(f), mode: (await stat(f)).mode })));
 
-    // The Studio opens straight onto the productions: no pairing and no key (#493).
+    // The Studio opens straight onto its home: no pairing and no key (#493).
     await page.goto(`${app.url}/studio`, { waitUntil: "networkidle0" });
 
-    // A new production opens in the workspace.
-    await (await byName("New production")).type("End to end");
-    await clickName('[name="Create"][role="button"]');
+    // A blank timeline, named and shaped as a Reel, opens in the workspace (#498).
+    await clickName('[name="Blank timeline"][role="button"]');
+    // The platform's radio is drawn by its card; choosing it is choosing the card's label.
+    await (await byName('[name="Instagram Reel"][role="radio"]')).evaluate((el) => (el as HTMLInputElement).click());
+    await (await byName("Name")).type("End to end");
+    await clickName('[name="Create and open editor"][role="button"]');
     await page.waitForFunction(() => new URL(location.href).searchParams.has("production"), { timeout: 30_000 });
     const id = new URL(page.url()).searchParams.get("production")!;
     let view = await stored(id);
@@ -330,7 +333,7 @@ describe.skipIf(MISSING)(`the Studio end to end in the built app${MISSING ? ` (s
   it("plays a sound made after the page opened, without a reload (#392)", { timeout: 120_000 }, async () => {
     const id = "late-sound";
     await api("POST", "/api/video/productions", { production: newEditProduction({ id, name: "Late sound", at: new Date().toISOString() }) });
-    await page.goto(`${app.url}/studio?production=${id}`, { waitUntil: "networkidle0" });
+    await page.goto(`${app.url}/studio?production=${id}&view=edit`, { waitUntil: "networkidle0" });
     await byName("Preview");
     await page.evaluate(() => ((window as unknown as { sameDocument: boolean }).sameDocument = true));
 

@@ -1,15 +1,17 @@
 # Video Studio page
 
-The Studio page at `/studio` is where a person edits a video production by hand ([#150](https://github.com/mk-global/creatorbrio/issues/150)).
-It opens without pairing or a key on this computer (#493), lists and creates productions, imports media by path, previews the production with its sound, captions and graphics, edits the timeline and the graphics, undoes and redoes, and exports a verified Instagram Reel.
+The Studio page at `/studio` is where a person makes a video and edits it ([#150](https://github.com/mk-global/creatorbrio/issues/150), [#498](https://github.com/mk-global/creatorbrio/issues/498)).
+It opens without pairing or a key on this computer (#493) onto its home: three ways to make a video and the recent productions.
+A video is made from footage in the source library or from a topic, with a creative direction, and followed while it is generated; or started as a blank timeline.
+In the editor a person imports media by path, previews the production with its sound, captions and graphics, edits the timeline and the graphics, undoes and redoes, and exports a verified MP4.
 It is a client of the [Production API](video-production-api.md) and nothing else: it owns no production state, writes nothing itself, and holds no key.
 
 ## What a person does
 
-1. **Open or create a production.**
-   A new production is an empty Instagram Reel, 1080 × 1920 at 30 frames per second, with footage, image, music, title and caption tracks.
-   **Make a video from one instruction** instead takes an instruction, a source (research on the web, or one of the source library's collections by title, an internal-only one marked and one with no media not choosable; when the library cannot be read only web research is offered, #494), a format (YouTube 16:9 or Instagram Reel 9:16), a length (about 1, 3, 5 or 10 minutes for YouTube, 30, 60 or 90 seconds for a Reel; each format offers its own) and a brand (the one chosen for new work unless another is picked, named as everywhere else, so one not yet named reads "Your brand"), creates the production and starts its automatic run ([video-autopilot.md](video-autopilot.md)).
-   The open production is in the address (`/studio?production=<id>`), so a reload or a restart reopens it.
+1. **Make a video, or open one** ([Making a video](#making-a-video)).
+   The home offers **From my library**, **From a topic** and **Blank timeline**, and the recent productions as cards: a frame from the video's first footage (its poster, or a plain card, without one), its length, name, state ("Generating", "Needs your decision", "Ready to review", "Draft"), the collection it was made from and when it was last edited.
+   A blank timeline is an empty YouTube video (1920 × 1080) or Instagram Reel (1080 × 1920) at 30 frames per second, with footage, image, music, title and caption tracks.
+   The open production is in the address (`/studio?production=<id>`, with `&view=progress` or `&view=edit`), so a reload or a restart reopens it; without a view, a production whose run is generating or has no rendered draft opens on its progress, any other in the editor.
    The header names it and its revision; in a narrow window a long name is cut short, its whole text in a tooltip, and the revision never wraps (#368).
 2. **Import media by path** in the media bin.
    CreatorBrio copies the file into its library and prepares a preview copy; the original is never changed.
@@ -22,6 +24,34 @@ It is a client of the [Production API](video-production-api.md) and nothing else
    In a narrow window the Inspector, and below that the media bin too, give up width only as far as the preview needs to keep its transport whole, and the transport puts its timecode on a row of its own under the buttons (#368).
 5. **Export** from the header: the render is verified against the checks of the profile its canvas takes (Instagram Reel, or YouTube video for a 16:9 production) before the MP4, the SRT and WebVTT captions and the manifest can be downloaded.
    A **Credits** download (`credits.txt`) is offered only when the render's files include it, which is when its media belong to a source library collection (#430).
+
+## Making a video
+
+Each screen is in the address (`?create=library`, then `&step=direction`; `?create=topic`; `?create=blank`), so Back and Forward move between them, and what the person entered is kept for the browser tab (`creation-prefs.ts`) until the video starts, so going back loses nothing.
+Choices that are a preference (platform, length, brand, narration, dialogue) are remembered on this computer for the next video.
+
+1. **Footage** (from the library only).
+   The source library's collections are listed newest first, each with a frame, its number of films and whether its rights keep it internal.
+   The chosen collection shows its rights in words and its films: a frame a fifth of the way in (the stored poster is the first frame, often black), the episode code and title read from the imported file's name (`media-labels.ts`), its running time and what it is ready for (transcript words, shots, scenes), from its analyses.
+   A film is choosable once its transcript has words and its shots are found; one still being prepared, failed or without speech says so.
+   Every ready film is chosen at first; the person may choose fewer, and only those are researched and used (the run's `mediaIds`).
+   **Find a moment** searches what is said in the collection's transcripts and plays the moment from just before the line, with the episode, time and scene summary.
+   **Add footage** imports a local file by path into the collection, which records the collection's rights on it; its analyses are queued and it becomes choosable when ready.
+2. **Creative direction.**
+   The kind of video is a preset: Episode recap, Character analysis, Scene breakdown, Video essay, Compilation with commentary or Custom from footage; Explainer, Documentary, Educational, Storytelling or Custom from a topic (`creative-presets.ts`).
+   A preset is a sentence of direction written into the instruction ahead of the person's own words, so the engine, its prompts and its fingerprints are unchanged.
+   The person writes a working title (the production's name; without one the name is taken from the direction), the creative direction and optional additional instructions, up to 10,000 characters in all with line breaks kept, counted as the server stores them.
+   The panel beside it shows what the video is made from and only what changes the video: platform, length, brand, narration on or off with the voice it would use, how much of the original dialogue to use (from footage), and how captions are made.
+   The brand starts on the one remembered, else the one chosen for new work when its voice can narrate here, else the first whose can, so a brand whose voice is not set up is not chosen by default.
+   Narration is on by default; it needs no character budget, since the server derives the allowance from the length (`defaultNarrationCharacters`), and it is off, with the reason, when the brand's voice is not set up here.
+   **Advanced settings** holds the model spending limit and the narration allowance; for ElevenLabs the panel says how many characters one narration of that length is billed.
+   **Generate draft** sends exactly what `buildStartRequest()` builds (`video-start.ts`) and opens the progress view.
+3. **Generating.**
+   The progress view (`GenerationView`) shows the run's stages from its real steps: while a pass runs, from the steps it has done so far (the run view's `progress`), otherwise from its latest report, with counts such as points checked and scenes narrated; no percentage is invented.
+   Stop, Resume and Continue are the run panel's own; the person can leave and come back, and the view shows the run as it is.
+   When the editorial review holds the script, the view names what it could not fix and offers **Accept the script as it is**, which, after a confirmation, approves the script (`setScriptStatus`, the person's own change): narration and the render go on, the review's points stay as notes, automatic production does not rewrite the script's lines again, and lines held because a fact was not confirmed stay held until edited.
+   On the cards and in this view, a run whose only decisions are notes on a script the person approved reads "Ready to review", and no Resume is offered for it.
+   Once the draft is rendered it plays here, with **Review and edit**.
 
 ## How it is built
 
@@ -207,14 +237,17 @@ On the development Mac (Apple Silicon, 18 cores, with other workloads running), 
 - `tests/autopilot-api.test.ts`: the automatic-production routes, their authority and validation, and that an edit through `changes` makes the run reconcile once, while recovering a damaged production tells the run as a history change.
 - `tests/studio-autopilot-status.test.ts`, `tests/studio-session-load-order.test.ts`: the panel's wording rules, the report rendered with its decisions before its steps, made steps worded as what they did, no note repeating a decision, a changed line's finding not counted as a decision and a damaged record of a line read as none (#368), the voice link and Try once more among them, an earlier pass's report named as such and its Try once more not pressable, and that overlapping loads keep the newest revision.
 - `tests/studio-run-hook.test.ts`: `useAutopilotRun` and an Outline field run against a small stand-in for React's hooks that records every render: the report drawn with the production its pass committed, or with a later load that answers first, on its own when the reload fails or never answers with the next read reloading again, answers applied in the order they came, and a pasted multi-line draft saved as one line (#368).
-- `tests/studio-picker-render.test.ts`: the one-instruction picker names brands as the rest of the app does, and offers for each format only lengths the server accepts for it.
-  Its Source field offers web research first and each collection by title, and sends the chosen collection's id and none for web research (#494); `tests/studio-autopilot-client.test.ts` checks the client lists collections and sends the id.
+- `tests/studio-creation.test.ts`: the creation workflow's rules (#498): the lengths each platform offers, exactly what Generate draft sends, the presets composed into the instruction and counted as the server counts it, the voice and brand a video starts with, the stages drawn from a run's steps, a production's card and its state, a film's label, frame and readiness, what is remembered, the production panel rendered, and the editorial decision offered and settled.
+  `tests/studio-autopilot-client.test.ts` checks the client lists collections and sends the id.
 - `tests/studio-outline.test.ts`: the Outline's line edits and its note, rendered as the server renders it with a stand-in workspace, and the held lines panel of a production with no run, whose rewrite, applied by the engine, releases the line.
 - `tests/studio-inspector-note.test.ts`: the automatic captions note, and the offer to keep a caption's words, whose change set, applied by the engine, makes the compiler show them.
-- `tests/studio-autopilot-e2e.test.ts`: one instruction and a length to a verified narrated Reel in a browser against the production build with a stand-in Claude CLI (offline, research reads nothing and says so; the test adds the source and claims a person could, then resumes), then an Outline title edit that re-runs only that scene's work, and the Outline field itself: a field left as it was sends nothing, Enter sends once while every field is read-only, the same field takes a second edit, and a refused edit resets, then a scene edited by hand whose title changes, its finding whole and in the panel's view at 1440x900 without scrolling, with the fade shown while more lies below and gone at the end, that a pass's report is never drawn over the revision before it, and at 768x900 the whole timecode, the revision on one line, the production's name with its tooltip and a long Outline line read whole (#368); skipped like the next.
+- `tests/studio-autopilot-e2e.test.ts`: a topic video's creative direction and a length to a verified Reel through the progress view and into the editor in a browser against the production build with a stand-in Claude CLI (offline, research reads nothing and says so; the test adds the source and claims a person could, then resumes), then an Outline title edit that re-runs only that scene's work, and the Outline field itself: a field left as it was sends nothing, Enter sends once while every field is read-only, the same field takes a second edit, and a refused edit resets, then a scene edited by hand whose title changes, its finding whole and in the panel's view at 1440x900 without scrolling, with the fade shown while more lies below and gone at the end, that a pass's report is never drawn over the revision before it, and at 768x900 the whole timecode, the revision on one line, the production's name with its tooltip and a long Outline line read whole (#368); skipped like the next.
 - `tests/studio-e2e.test.ts`: the whole flow in a browser against the production build, with no Claude CLI on the server's PATH; skipped without FFmpeg, Chromium or an up-to-date build.
 
 ## Not built yet
+
+- A voice preview, and captions that can be turned off: captions are always made.
+- Choosing original dialogue beyond the preference written into the direction.
 
 - Browser upload of media ([#141](https://github.com/mk-global/creatorbrio/issues/141)); import is by path.
 - Muting a clip's own sound ([#146](https://github.com/mk-global/creatorbrio/issues/146)) and deleting renders ([#147](https://github.com/mk-global/creatorbrio/issues/147)).

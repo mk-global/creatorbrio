@@ -8,6 +8,7 @@
  */
 
 import { BRIEF_LIMITS } from "@/lib/creative-brief";
+import { VIDEO_INSTRUCTION_MAX } from "./brief-limits";
 import {
   AUDIENCE_KNOWLEDGE,
   CANVAS_SIZES,
@@ -122,10 +123,10 @@ export function checkFormat(issues: Issues, value: unknown, path: string): void 
   oneOf(issues, o.platform, at(path, "platform"), PLATFORMS);
 }
 
-function checkBriefValue(issues: Issues, value: unknown, path: string): void {
+function checkBriefValue(issues: Issues, value: unknown, path: string, max: number = BRIEF_LIMITS.value): void {
   const o = shape(issues, value, path, ["value", "source", "at"]);
   if (!o) return;
-  text(issues, o.value, at(path, "value"), BRIEF_LIMITS.value);
+  text(issues, o.value, at(path, "value"), max);
   oneOf(issues, o.source, at(path, "source"), ["explicit", "inferred"]);
   timestamp(issues, o.at, at(path, "at"));
 }
@@ -163,7 +164,8 @@ export function checkBrief(issues: Issues, value: unknown, path: string): void {
     BRIEF_VALUE_FIELDS
   );
   if (!o) return;
-  for (const field of BRIEF_VALUE_FIELDS) if (has(o, field)) checkBriefValue(issues, o[field], at(path, field));
+  // The objective is the person's whole creative direction (#498); the brief's other values keep the carousel brief's limit.
+  for (const field of BRIEF_VALUE_FIELDS) if (has(o, field)) checkBriefValue(issues, o[field], at(path, field), field === "objective" ? VIDEO_INSTRUCTION_MAX : BRIEF_LIMITS.value);
   checkBriefItems(issues, o.constraints, at(path, "constraints"), BRIEF_LIMITS.constraints);
   checkBriefItems(issues, o.visualDecisions, at(path, "visualDecisions"), BRIEF_LIMITS.visualDecisions);
   checkBriefItems(issues, o.mustInclude, at(path, "mustInclude"), BRIEF_LIMITS.constraints);

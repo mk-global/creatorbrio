@@ -16,7 +16,9 @@
  */
 import { getBrandById, getDefaultBrandId } from "@/lib/brand";
 import { voiceSnapshot } from "@/lib/video/narration/config";
-import { BRIEF_LIMITS } from "@/lib/creative-brief";
+import { checkProductionName, PRODUCTION_NAME_MAX } from "@/lib/video/studio/production-ids";
+import { defaultNarrationCharacters } from "../../autopilot/budget-limits";
+import { VIDEO_INSTRUCTION_MAX } from "../brief-limits";
 import { autopilotController, readCollectionLibrary, MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS, type ControlResult, type RunStatus } from "../../autopilot/controller";
 import { durationRange, NEW_PRODUCTION_FORMATS, newAutopilotProduction, type NewProductionFormat } from "../new-production";
 import { ID_PATTERN } from "../primitives";
@@ -27,7 +29,8 @@ import { errorResponse, failureResponse, HttpFailure, okResponse, readJsonObject
 
 /** The longest name made from an instruction. */
 const NAME_FROM_INSTRUCTION = 60;
-const CONTROL = /[\u0000-\u001f\u007f]/;
+/** Control characters other than the line break, which an instruction keeps (#498). */
+const CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f]/;
 
 export function autopilotFor(ctx: ApiContext) {
   return autopilotController({ dataDir: ctx.dataDir, store: ctx.store, media: ctx.media, renders: ctx.renders, now: ctx.now });
@@ -68,6 +71,10 @@ export function runView(status: RunStatus) {
       steps: report.steps,
       findings: report.findings,
     },
+    // The source the run reads (#498): its collection and, when the person chose some, its media; null for web research.
+    source: r.source ? { collectionId: r.source.collectionId, mediaIds: r.source.mediaIds ?? null } : null,
+    // While a pass runs, the steps it has run so far (#498), so the Studio shows real progress before the pass reports.
+    progress: status.progress ? { startedAt: status.progress.startedAt, steps: status.progress.steps.map((s) => ({ kind: s.kind, unit: s.unit, outcome: s.outcome })) } : null,
   };
 }
 
@@ -86,17 +93,29 @@ const invalidBudget = (message: string) => new HttpFailure(errorResponse(400, { 
 const NARRATION_RULE = `narrationCharacters must be a whole number of characters from 1 to ${MAX_NARRATION_CHARACTERS}`;
 const validNarrationCharacters = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 1 && v <= MAX_NARRATION_CHARACTERS;
 
-/** The instruction with line breaks and runs of spaces made single spaces, as the brief stores it. */
+/**
+ * The instruction as the brief stores it (#498): a creative direction keeps its line breaks, so its paragraphs reach
+ * every stage as written; each line's runs of spaces and tabs become one space, its ends are trimmed, and more than one
+ * empty line in a row becomes one. Up to `VIDEO_INSTRUCTION_MAX` characters.
+ */
 export function normalizeInstruction(raw: unknown): string {
   if (typeof raw !== "string") throw invalid("instruction must be text");
-  const text = raw.replace(/\s+/g, " ").trim();
+  const text = raw
+    .replace(/\r\n?|\u2028|\u2029/g, "\n")
+    .split("\n")
+    .map((line) => line.replace(/[^\S\n]+/g, " ").trim())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
   if (text.length === 0) throw invalid("say what the video should be about");
-  if (text.length > BRIEF_LIMITS.value) throw invalid(`the instruction can be at most ${BRIEF_LIMITS.value} characters`);
+  if (text.length > VIDEO_INSTRUCTION_MAX) throw invalid(`the instruction can be at most ${VIDEO_INSTRUCTION_MAX.toLocaleString("en-US")} characters`);
   if (CONTROL.test(text)) throw invalid("the instruction contains characters that cannot be stored");
   return text;
 }
 
-function nameFrom(instruction: string): string {
+function nameFrom(raw: string): string {
+  // The name is one line: the instruction's first paragraph, its line breaks made spaces.
+  const instruction = raw.replace(/\s+/g, " ").trim();
   if (instruction.length <= NAME_FROM_INSTRUCTION) return instruction;
   // Cut by code points, so an emoji or other astral character is never split in half.
   let cut = "";
@@ -111,7 +130,7 @@ function nameFrom(instruction: string): string {
 export function startAutopilot(request: Request): Promise<Response> {
   return run(async () => {
     const { ctx } = await authorize(request, null, { human: true });
-    const fields = selectFields(await readJsonObject(request), ["instruction", "format"], ["brandId", "budgetUsd", "durationSeconds", "narrationCharacters", "collectionId"]);
+    const fields = selectFields(await readJsonObject(request), ["instruction", "format"], ["brandId", "budgetUsd", "durationSeconds", "narrationCharacters", "narration", "collectionId", "mediaIds", "title"]);
     const instruction = normalizeInstruction(fields.instruction);
     if (typeof fields.format !== "string" || !Object.prototype.hasOwnProperty.call(NEW_PRODUCTION_FORMATS, fields.format)) {
       throw invalid(`format must be one of: ${Object.keys(NEW_PRODUCTION_FORMATS).join(", ")}`);
@@ -123,9 +142,18 @@ export function startAutopilot(request: Request): Promise<Response> {
     if (budget !== undefined && (typeof budget !== "number" || !Number.isFinite(budget) || budget <= 0 || budget > MAX_BUDGET_USD)) {
       throw invalid(`budgetUsd must be more than 0 and at most ${MAX_BUDGET_USD}`);
     }
-    // No narration cap is the person's choice of a silent video (#348).
-    const narrationCharacters = fields.narrationCharacters;
-    if (narrationCharacters !== undefined && !validNarrationCharacters(narrationCharacters)) throw invalid(NARRATION_RULE);
+    // No narration cap is the person's choice of a silent video (#348); `narration: true` without one takes the cap derived from the length (#498).
+    const explicitCharacters = fields.narrationCharacters;
+    if (explicitCharacters !== undefined && !validNarrationCharacters(explicitCharacters)) throw invalid(NARRATION_RULE);
+    if (fields.narration !== undefined && typeof fields.narration !== "boolean") throw invalid("narration must be true or false");
+    if (fields.narration === false && explicitCharacters !== undefined) throw invalid("narrationCharacters cannot be sent with narration turned off");
+    // A working title names the production (#498); without one, the name is made from the instruction as before.
+    let title: string | null = null;
+    if (fields.title !== undefined) {
+      const checked = typeof fields.title === "string" ? checkProductionName(fields.title) : null;
+      if (!checked?.ok) throw invalid(`title must be one line of 1 to ${PRODUCTION_NAME_MAX} characters`);
+      title = checked.name;
+    }
 
     const format = fields.format as NewProductionFormat;
     const range = durationRange(format);
@@ -133,25 +161,36 @@ export function startAutopilot(request: Request): Promise<Response> {
     if (seconds !== undefined && (typeof seconds !== "number" || !Number.isInteger(seconds) || seconds < range.min || seconds > range.max)) {
       throw invalid(`durationSeconds must be a whole number of seconds from ${range.min} to ${range.max} for this format`);
     }
+    const narrationCharacters = explicitCharacters ?? (fields.narration === true ? defaultNarrationCharacters((seconds as number | undefined) ?? range.max) : undefined);
 
     // A run made from a source collection (#471): the collection must exist, and the library must hold the analysis of at least one of its media.
     const collectionId = fields.collectionId;
+    let mediaIds: string[] | null = null;
     if (collectionId !== undefined) {
       if (!isCollectionId(collectionId)) throw invalid("collectionId must name one of your source collections");
       const library = await readCollectionLibrary(ctx.media, collectionId);
       const collection = library.collection(collectionId);
       if (!collection) throw invalid("collectionId must name one of your source collections");
       if (!collection.mediaIds.some((mediaId) => library.analysis(mediaId) !== null)) throw invalid("the source collection has no transcribed media yet; start once at least one of its media is transcribed");
-    }
+      // The media a run is scoped to (#498): some of the collection's own, each transcribed, none twice.
+      if (fields.mediaIds !== undefined) {
+        const ids = fields.mediaIds;
+        if (!Array.isArray(ids) || ids.length === 0 || ids.length > collection.mediaIds.length || new Set(ids).size !== ids.length || !ids.every((m) => typeof m === "string" && collection.mediaIds.includes(m))) {
+          throw invalid("mediaIds must name media of the source collection, each once");
+        }
+        if (!ids.every((m) => library.analysis(m as string) !== null)) throw invalid("mediaIds must name transcribed media; start once each chosen media is transcribed");
+        mediaIds = ids as string[];
+      }
+    } else if (fields.mediaIds !== undefined) throw invalid("mediaIds can be sent only with a collectionId");
 
     const productionId = ctx.newId("auto");
     const created = await ctx.store.create(
       // The brand's narration default becomes the production's own voice, fixed from here on (#347).
-      newAutopilotProduction({ id: productionId, name: nameFrom(instruction), at: ctx.now(), format, brandId: brand.id, instruction, voice: voiceSnapshot(brand.narration), ...(seconds === undefined ? {} : { durationSeconds: seconds as number }), ...(collectionId === undefined ? {} : { fromCollection: true }) })
+      newAutopilotProduction({ id: productionId, name: title ?? nameFrom(instruction), at: ctx.now(), format, brandId: brand.id, instruction, voice: voiceSnapshot(brand.narration), ...(seconds === undefined ? {} : { durationSeconds: seconds as number }), ...(collectionId === undefined ? {} : { fromCollection: true }) })
     );
     if (created.status !== "applied") return failureResponse(created);
     // A new run researches, checks and scripts (#345); a run started before keeps its own pipeline.
-    const started = await autopilotFor(ctx).start(productionId, (budget as number | undefined) ?? undefined, { pipeline: "narrated", ...(narrationCharacters === undefined ? {} : { narrationCapCharacters: narrationCharacters }), ...(collectionId === undefined ? {} : { source: { collectionId } }) });
+    const started = await autopilotFor(ctx).start(productionId, (budget as number | undefined) ?? undefined, { pipeline: "narrated", ...(narrationCharacters === undefined ? {} : { narrationCapCharacters: narrationCharacters }), ...(collectionId === undefined ? {} : { source: { collectionId: collectionId as string, ...(mediaIds ? { mediaIds } : {}) } }) });
     if (!started.ok) return controlResponse(started);
     return okResponse({ status: "started", productionId, run: runView(started.status) }, 201);
   });

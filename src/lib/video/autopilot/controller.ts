@@ -37,13 +37,14 @@ import type { RenderJobs } from "@/lib/video/render/jobs";
 import { CollectionStore } from "@/lib/video/media/collections";
 import { readLibrarySnapshot } from "@/lib/video/library/snapshot";
 import { createSourceLibrary } from "@/lib/video/library/source-library";
+import { scopeLibrary } from "@/lib/video/library/scoped";
 import type { SourceLibrary } from "@/types/source-library";
 import { Ledger } from "./ledger";
 import { LENGTH_WARNING } from "./narration-length";
 import { Pass, type PassDeps } from "./pass";
 import { loadRoutes, ModelRuntime, type ModelRole, type RoleRoute } from "./runtime";
 import { ProductionService } from "./service";
-import type { ReconcileReport, RunRecord } from "./types";
+import type { ReconcileReport, ReportStep, RunRecord } from "./types";
 import { DEFAULT_BUDGET_USD, MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS } from "./budget-limits";
 
 export { DEFAULT_BUDGET_USD, MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS };
@@ -111,6 +112,8 @@ export interface RunStatus {
   /** Whether a pass is running in this process now. */
   active: boolean;
   report: ReconcileReport | null;
+  /** While a pass runs: when it started and the steps it has run so far, in order (#498). */
+  progress?: { startedAt: string; steps: ReportStep[] } | null;
 }
 
 /**
@@ -129,6 +132,8 @@ export function planTimer(pending: { fireAt: number; urgent: boolean } | null, n
 
 interface Entry {
   running: Promise<void> | null;
+  /** The pass running now, so the run's status can say what it has done so far (#498). */
+  pass?: Pass | null;
   dirty: boolean;
   timer: ReturnType<typeof setTimeout> | null;
   /** When the pending timer must fire at the latest (epoch ms), however many notices arrive. */
@@ -209,11 +214,11 @@ export class AutopilotController {
     // A pass is active while it runs or is about to: a scheduled timer counts.
     const active = e?.running != null || e?.timer != null;
     const shown = run.state === "running" && !active ? { ...run, state: "interrupted" as const, reason: "the server stopped while this run was working; press Resume to go on" } : run;
-    return { run: shown, active, report: await ledger.latestReport() };
+    return { run: shown, active, report: await ledger.latestReport(), progress: e?.pass ? e.pass.progress() : null };
   }
 
   /** Creates the run for a production that has none and starts its first pass. */
-  async start(productionId: string, capUsd = DEFAULT_BUDGET_USD, options: { pipeline?: "narrated"; narrationCapCharacters?: number; source?: { collectionId: string } } = {}): Promise<ControlResult> {
+  async start(productionId: string, capUsd = DEFAULT_BUDGET_USD, options: { pipeline?: "narrated"; narrationCapCharacters?: number; source?: { collectionId: string; mediaIds?: string[] } } = {}): Promise<ControlResult> {
     if (!validBudget(capUsd)) return { ok: false, code: "invalid_budget", message: `the budget must be more than $0 and at most $${MAX_BUDGET_USD}` };
     const narrationCap = options.narrationCapCharacters;
     if (narrationCap !== undefined && !validNarrationCap(narrationCap)) return { ok: false, code: "invalid_budget", message: NARRATION_CAP_RULE };
@@ -226,9 +231,9 @@ export class AutopilotController {
     run.state = "running";
     if (options.pipeline === "narrated") run.pipeline = "narrated";
     // Kept for the run's life, like the pipeline (#471).
-    if (options.source) run.source = { collectionId: options.source.collectionId };
+    if (options.source) run.source = { collectionId: options.source.collectionId, ...(options.source.mediaIds ? { mediaIds: [...options.source.mediaIds] } : {}) };
     await ledger.writeRun(run);
-    log("run_started", { productionId, capUsd, narrationCapCharacters: narrationCap ?? null, pipeline: run.pipeline ?? "outline", collectionId: run.source?.collectionId ?? null });
+    log("run_started", { productionId, capUsd, narrationCapCharacters: narrationCap ?? null, pipeline: run.pipeline ?? "outline", collectionId: run.source?.collectionId ?? null, scopedMedia: run.source?.mediaIds?.length ?? null });
     this.schedule(productionId, "start", 0);
     return { ok: true, status: (await this.status(productionId))! };
   }
@@ -535,7 +540,9 @@ export class AutopilotController {
         const brandId = loaded.status === "ok" ? loaded.state.history.current.brandId : "default";
         const brand = (await this.brand(brandId)) ?? { name: "Brand", colors: null };
         // A run made from a collection reads it once per pass, so a pass never sees two versions of it; a run without one reads nothing.
-        const library = run.source ? await this.readLibrary(productionId, run.source.collectionId) : null;
+        const read = run.source ? await this.readLibrary(productionId, run.source.collectionId) : null;
+        // A run scoped to some media reads the collection narrowed to them (#498), so every stage sees only those.
+        const library = read && run.source?.mediaIds ? scopeLibrary(read, run.source.collectionId, run.source.mediaIds) : read;
         const pass = new Pass(
           {
             service: this.service,
@@ -556,7 +563,14 @@ export class AutopilotController {
           productionId,
           attempt === 0 ? trigger : "retry"
         );
-        const outcome = await pass.execute();
+        const entry = this.entries.get(productionId);
+        if (entry) entry.pass = pass;
+        let outcome: Awaited<ReturnType<Pass["execute"]>>;
+        try {
+          outcome = await pass.execute();
+        } finally {
+          if (entry && entry.pass === pass) entry.pass = null;
+        }
         log("pass_finished", { productionId, pass: outcome.report.pass, state: outcome.run.state, ran: outcome.report.steps.filter((s) => s.outcome === "ran").length, costUsd: outcome.report.costUsd });
         if (!outcome.retry) return;
       }

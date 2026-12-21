@@ -286,7 +286,13 @@ A person reads a media's analyses and retries a failed one over the Production A
 | `GET /api/video/library/media/:mediaId` | `{ mediaId, analyses }`: for each analyser version that applies, its state, attempts, failure class, code and message, and, once it succeeded, the counts it recorded (words, sentences, shots, and why none were found: no text subtitles, no words, text subtitles that speech recognition leaves to the subtitles, or no sound). Media with nothing to analyse has none. |
 | `POST /api/video/library/media/:mediaId/retry` | `{ analyser }`, named as the list names it, queues a failed analysis again with its attempts reset (202). An analysis that has not failed is `job_not_failed` (409); an analyser that does not apply to the media, or does not exist, is `analysis_not_found` (404); one not named as `<id>@<version>` is `invalid_analyser` (400). |
 
-On both routes a media id that is not a SHA-256 digest in lowercase hex is `invalid_id` (400), and one that is not registered is `media_not_found` (404).
+### Searching what is said
+
+`GET /api/video/library/collections/:id/search?q=` (#498, `src/lib/video/library/search-api.ts`) finds where the collection's transcripts say a phrase, for a person (agents are refused), through the library's own `searchText`: at most 50 moments, each with the media, the matched words' times, the sentence and one either side, and its scene with its summary.
+A query must be 1 to 200 characters (`invalid_field`, 400 otherwise); an unknown collection is `collection_not_found` (404).
+It reads what a person can already read in the Studio and returns no path.
+
+On both media routes a media id that is not a SHA-256 digest in lowercase hex is `invalid_id` (400), and one that is not registered is `media_not_found` (404).
 
 Neither route returns an analysis's content, a path or an owner.
 

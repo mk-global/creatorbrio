@@ -14,7 +14,7 @@ export function StudioPanel() {
       <h2 id="home-studio" className="type-section flex flex-wrap items-center gap-2">
         Video Studio <span className="tag tag-early">Early</span>
       </h2>
-      <p className="mt-1 text-[14px] text-graphite">Edit a Reel by hand. AI video editing is not built yet.</p>
+      <p className="mt-1 text-[14px] text-graphite">Make a narrated video from your footage or a topic, or cut one by hand on a timeline.</p>
       {status.state === "ready" ? (
         <>
           <h3 className="mt-5 text-[13px] text-graphite">Recent productions</h3>
@@ -30,9 +30,7 @@ export function StudioPanel() {
                   >
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[14.5px] font-semibold">{v.name}</span>
-                      <span className="num block text-[13px] text-graphite">
-                        Revision {v.revision}, edited {editedPhrase(v.updatedAt)}
-                      </span>
+                      <span className="num block text-[13px] text-graphite">Edited {editedPhrase(v.updatedAt)}</span>
                     </span>
                     <ChevronRight className="size-4 shrink-0 text-graphite" aria-hidden="true" />
                   </Link>
@@ -48,7 +46,7 @@ export function StudioPanel() {
         </>
       ) : (
         <>
-          <p className="mt-5 text-[14px]">Import clips and music, cut them on a timeline, add titles and captions, and export an MP4 checked for Reels.</p>
+          <p className="mt-5 text-[14px]">Choose footage from your library or a topic, give your creative direction, and review, edit and export the MP4 for YouTube or Reels.</p>
           <div className="mt-auto pt-5">
             {status.state === "unreachable" && <p className="text-[14px] text-graphite">The Studio didn&apos;t answer. It may still be starting.</p>}
             <Link href="/studio" className="btn btn-quiet btn-sm mt-3">

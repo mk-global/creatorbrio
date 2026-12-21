@@ -93,7 +93,14 @@ export interface RunRecord {
    * starts and kept for its life, like the pipeline; the production document
    * does not hold it. Absent: research reads the web.
    */
-  source?: { collectionId: string };
+  source?: {
+    collectionId: string;
+    /**
+     * The media of the collection the person chose (#498), in the collection's order; absent means all of them, as
+     * before. The run reads the collection through a view narrowed to these media (`scopeLibrary`).
+     */
+    mediaIds?: string[];
+  };
   /**
    * The person's "Try once more" presses (#366), by scene id: each names the
    * exact request (its narrate fingerprint) of a take the narration engine
