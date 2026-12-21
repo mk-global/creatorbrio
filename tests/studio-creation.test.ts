@@ -26,6 +26,8 @@ import { cardStatus, productionCard, thumbnailOf } from "@/lib/video/studio/prod
 import type { AutopilotRunView } from "@/lib/video/studio/types";
 import { nameFromText } from "@/lib/video/studio/production-ids";
 import { startErrorMessage } from "@/lib/video/studio/studio-messages";
+import { searchQuery } from "@/lib/research/search";
+import { withoutSourceLinks } from "@/lib/source-retrieval";
 import { buildStartRequest, DEFAULT_LENGTH, LENGTHS, lengthFor, STUDIO_BUDGET_USD, type StartChoices } from "@/lib/video/studio/video-start";
 import type { Brand } from "@/types/brand";
 
@@ -86,13 +88,13 @@ describe("the start request (#498)", () => {
     expect(buildStartRequest(choices({ source: { collectionId: "films", mediaIds: ["m1"], chosen: [] } }))).toMatchObject({ ok: false });
   });
 
-  it("names an untitled video from the creator's own direction, never from the preset's words the instruction opens with", () => {
+  it("names an untitled video from the creator's own direction, never from the preset's sentence", () => {
     const long = buildStartRequest(choices({ direction: direction({ direction: "A study of a man who\n\nmeasures every kindness against what it will cost him later in the week" }) }));
     expect(long.ok && long.request.title).toBe(nameFromText("A study of a man who measures every kindness against what it will cost him later in the week"));
     expect(long.ok && long.request.title).toMatch(/^A study of a man who measures every kindness against what…$/);
     for (const preset of SOURCE_PRESETS) {
       const built = buildStartRequest(choices({ direction: direction({ presetId: preset.id }) }));
-      expect(built.ok && built.request.instruction.startsWith("Video type:")).toBe(preset.id !== "custom");
+      expect(built.ok && built.request.instruction.startsWith("Follow the doctor who trusts no one.")).toBe(true);
       expect(built.ok && built.request.title).toBe("Follow the doctor who trusts no one.");
     }
     expect(buildStartRequest(choices({ title: "  My cut  " }))).toMatchObject({ ok: true, request: { title: "My cut" } });
@@ -143,16 +145,24 @@ describe("the presets and the instruction (#498)", () => {
     expect(composeInstruction(direction({ presetId: "custom" }))).toBe("Follow the doctor who trusts no one.\n\nOriginal dialogue: mix narration with the characters' own lines at the key moments.");
   });
 
-  it("puts the preset first, the person's words whole after it, the additional instructions under a heading and the dialogue preference last", () => {
+  it("puts the person's words first and whole, the preset after them, the additional instructions under a heading and the dialogue preference last", () => {
     const words = "Open on the clinic at night.\n\nKeep it under five minutes.";
     const composed = composeInstruction(direction({ direction: words, additional: "End on the bus scene.", dialogue: "more" }));
     const parts = composed.split("\n\n");
-    expect(parts[0]).toMatch(/^Video type: character analysis\./);
-    expect(composed).toContain(words);
+    expect(composed.startsWith(words)).toBe(true);
+    expect(parts[2]).toMatch(/^Video type: character analysis\./);
     expect(composed).toContain("Additional instructions:\nEnd on the bus scene.");
     expect(parts.at(-1)).toMatch(/^Original dialogue: let the characters' own lines carry/);
     // A topic video has no footage, so no dialogue preference.
     expect(composeInstruction(direction({ kind: "topic", presetId: "explainer" }))).not.toContain("Original dialogue");
+  });
+
+  it("leaves the web search topic research makes from the instruction's opening words to the person's own words, whatever the preset", () => {
+    const words = "How heat pumps keep working in a cold Nordic winter, and what they cost to run there";
+    for (const preset of TOPIC_PRESETS) {
+      const query = searchQuery(withoutSourceLinks(composeInstruction(direction({ kind: "topic", presetId: preset.id, direction: words }))));
+      expect(query.startsWith(words)).toBe(true);
+    }
   });
 
   it("counts what is left of the limit as the server counts the instruction", () => {

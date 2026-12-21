@@ -87,7 +87,7 @@ export function buildStartRequest(c: StartChoices): BuiltStart {
     if (!checked.ok) return { ok: false, message: `The working title: ${checked.message}` };
     title = checked.name;
   } else {
-    // Untitled, the video is named from the creator's own direction, never from the preset's words the instruction opens with.
+    // Untitled, the video is named from the creator's own direction, never from the preset's sentence or the additional instructions.
     const named = checkProductionName(nameFromText(c.direction.direction));
     if (named.ok) title = named.name;
   }
