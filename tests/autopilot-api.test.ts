@@ -290,7 +290,7 @@ describe("starting from one instruction", () => {
       await new Promise((resolve) => setTimeout(resolve, 25));
       progress = (await human("read", of(id))).body.run.progress;
     }
-    expect(progress).toEqual({ startedAt: expect.any(String), steps: [] });
+    expect(progress).toEqual({ startedAt: expect.any(String), steps: [], current: "research" });
     expect(Object.keys(read.body.run.budget).sort()).toEqual(["capUsd", "estimate", "narrationCapCharacters", "narrationCharacters", "narrationUncertainCharacters", "otherPaidUsd", "spentUsd", "uncertainUsd"]);
     expect(read.body.run).toMatchObject({ budget: { capUsd: DEFAULT_BUDGET_USD, estimate: true } });
     expect(read.text).not.toContain(workdir);

@@ -217,9 +217,16 @@ export const stageBefore = (a: ProductionStage, b: ProductionStage) => PRODUCTIO
 
 export class Pass {
   private readonly steps: ReportStep[] = [];
-  /** The steps this pass has run so far and when it started, for the Studio's progress while it runs (#498); a copy, so no caller can change the report. */
-  progress(): { startedAt: string; steps: ReportStep[] } {
-    return { startedAt: this.startedAt, steps: this.steps.map((s) => ({ ...s })) };
+  /** The phase the pass is in, named by the kind of step it runs; a step is reported only once it ends, so this is what is under way (#498). */
+  private phase: StepKind | null = null;
+  /** The steps this pass has run so far, the phase it is in and when it started, for the Studio's progress while it runs (#498); a copy, so no caller can change the report. */
+  progress(): { startedAt: string; steps: ReportStep[]; current: StepKind | null } {
+    return { startedAt: this.startedAt, steps: this.steps.map((s) => ({ ...s })), current: this.phase };
+  }
+  /** Enters a phase of `execute`, so progress names it before its first step ends. */
+  private async enter(phase: StepKind, work: () => Promise<void>): Promise<void> {
+    this.phase = phase;
+    await work();
   }
   private readonly findings: Finding[] = [];
   private committed = 0;
@@ -272,26 +279,26 @@ export class Pass {
     try {
       await this.recover();
       await this.reload();
-      await this.research();
-      await this.verifyClaims();
+      await this.enter("research", () => this.research());
+      await this.enter("verify-claim", () => this.verifyClaims());
       if (this.run.pipeline === "narrated") {
-        await this.script();
+        await this.enter("script", () => this.script());
         try {
-          await this.reviseLines();
-          await this.reviewChapters();
+          await this.enter("revise-line", () => this.reviseLines());
+          await this.enter("review-chapter", () => this.reviewChapters());
         } catch (error) {
           // A revision or an editorial review that failed or ran into the budget ends the pass, but not before the held lines leave the captions.
           if (error instanceof Stop && (error.state === "failed" || error.state === "budget_exhausted")) await this.gateBeforeStopping();
           throw error;
         }
         this.holdUnnarratableLines();
-        await this.narrate();
-      } else await this.outline();
-      await this.background();
-      await this.realize();
-      await this.verifyScenes();
-      await this.checkNarration();
-      await this.renderAndCheck();
+        await this.enter("narrate", () => this.narrate());
+      } else await this.enter("outline", () => this.outline());
+      await this.enter("background", () => this.background());
+      await this.enter("realize", () => this.realize());
+      await this.enter("check-scene", () => this.verifyScenes());
+      await this.enter("check-narration", () => this.checkNarration());
+      await this.enter("render", () => this.renderAndCheck());
       await this.setState("idle", null);
     } catch (error) {
       if (error instanceof Stop) await this.setState(error.state, error.reason);

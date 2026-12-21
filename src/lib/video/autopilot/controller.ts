@@ -44,7 +44,7 @@ import { LENGTH_WARNING } from "./narration-length";
 import { Pass, type PassDeps } from "./pass";
 import { loadRoutes, ModelRuntime, type ModelRole, type RoleRoute } from "./runtime";
 import { ProductionService } from "./service";
-import type { ReconcileReport, ReportStep, RunRecord } from "./types";
+import type { ReconcileReport, ReportStep, RunRecord, StepKind } from "./types";
 import { DEFAULT_BUDGET_USD, MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS } from "./budget-limits";
 
 export { DEFAULT_BUDGET_USD, MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS };
@@ -112,8 +112,8 @@ export interface RunStatus {
   /** Whether a pass is running in this process now. */
   active: boolean;
   report: ReconcileReport | null;
-  /** While a pass runs: when it started and the steps it has run so far, in order (#498). */
-  progress?: { startedAt: string; steps: ReportStep[] } | null;
+  /** While a pass runs: when it started, the steps it has run so far, in order, and the phase it is in, named by its kind of step (#498). */
+  progress?: { startedAt: string; steps: ReportStep[]; current: StepKind | null } | null;
 }
 
 /**

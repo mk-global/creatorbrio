@@ -72,7 +72,7 @@ export function runView(status: RunStatus) {
     // The source the run reads (#498): its collection and, when the person chose some, its media; null for web research.
     source: r.source ? { collectionId: r.source.collectionId, mediaIds: r.source.mediaIds ?? null } : null,
     // While a pass runs, the steps it has run so far (#498), so the Studio shows real progress before the pass reports.
-    progress: status.progress ? { startedAt: status.progress.startedAt, steps: status.progress.steps.map((s) => ({ kind: s.kind, unit: s.unit, outcome: s.outcome })) } : null,
+    progress: status.progress ? { startedAt: status.progress.startedAt, steps: status.progress.steps.map((s) => ({ kind: s.kind, unit: s.unit, outcome: s.outcome })), current: status.progress.current } : null,
   };
 }
 

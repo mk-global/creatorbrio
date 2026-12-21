@@ -92,7 +92,8 @@ export function generationStages({ run, fromSource, narrated }: StageInput): Gen
   const steps = live ? live.steps : (run.report?.steps ?? []);
   const reached = new Set(steps.map((s) => STAGE_OF[s.kind]));
   const failed = new Set(steps.filter((s) => s.outcome === "failed").map((s) => STAGE_OF[s.kind]));
-  const latest = live ? (steps.length > 0 ? STAGE_OF[steps[steps.length - 1].kind] : ORDER[0]) : null;
+  // The stage under way is the phase the pass is in; a step is reported only once it ends, so the last one is a stage behind.
+  const latest = live ? (live.current ? STAGE_OF[live.current] : steps.length > 0 ? STAGE_OF[steps[steps.length - 1].kind] : ORDER[0]) : null;
   const latestIndex = latest ? ORDER.indexOf(latest) : -1;
 
   return ORDER.map((id, index) => {

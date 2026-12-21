@@ -127,7 +127,7 @@ export function composeInstruction(d: CreativeDirection): string {
   const dialogue = d.kind === "source" ? (DIALOGUE_PREFERENCES.find((p) => p.id === d.dialogue)?.direction ?? null) : null;
   const additional = d.additional.trim();
   // The person's words come first: topic research searches the web from the instruction's opening words (`searchQuery`),
-  // which must be what the video is about, never the preset's sentence (#498).
+  // so the search opens with what the video is about; a short direction still leaves room for the preset's words after it (#498).
   return [d.direction.trim(), preset, additional ? `Additional instructions:\n${additional}` : "", dialogue]
     .filter((part): part is string => typeof part === "string" && part.length > 0)
     .join("\n\n");

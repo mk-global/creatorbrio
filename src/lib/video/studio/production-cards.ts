@@ -8,6 +8,16 @@ import { autopilotStatus } from "./autopilot-status";
 import { draftRendered } from "./generation-stages";
 import { timelineEndFrame } from "./frames";
 import type { AutopilotRunView, SourceCollectionView } from "./types";
+import type { Finding } from "@/lib/video/autopilot/types";
+
+/**
+ * Whether approving the script settles an editorial finding (#498): one about
+ * its lines or chapters does, one about a title on screen (the finding's
+ * `title`) never does, since only retitling its scenes can.
+ */
+export function settledByApproval(f: Pick<Finding, "code" | "title">): boolean {
+  return (f.code === "editorial_open" || f.code === "editorial_on_your_line") && f.title === undefined;
+}
 
 export type CardTone = "working" | "ready" | "decision" | "attention" | "neutral";
 
@@ -47,7 +57,7 @@ export function thumbnailOf(production: Production): ProductionCard["thumbnail"]
 function onlyAcceptedNotes(production: Production, run: AutopilotRunView): boolean {
   if (production.script?.status !== "approved") return false;
   const material = (run.report?.findings ?? []).filter((f) => f.severity === "material");
-  return material.length > 0 && material.every((f) => f.code === "editorial_on_your_line");
+  return material.length > 0 && material.every(settledByApproval);
 }
 
 /** The status a card shows: what a run is doing, or Draft for a production made by hand. */

@@ -231,6 +231,17 @@ describe("the generation stages (#498)", () => {
     expect(stages[4].detail).toBe("1 scene narrated");
   });
 
+  it("shows the phase the pass is in as under way, since a step is reported only once it ends", () => {
+    // Writing the script: the facts were checked, the script step has not ended yet.
+    const steps = [step("research"), step("verify-claim", "ran", "c1")];
+    const writing = generationStages({ run: { state: "running", active: true, report: null, progress: { startedAt: "", steps, current: "script" } }, fromSource: false, narrated: true });
+    expect(writing.map((s) => s.state)).toEqual(["done", "done", "active", "waiting", "waiting", "waiting", "waiting", "waiting"]);
+    // Rendering: the cut was checked, the render has not ended yet.
+    const done = [...steps, step("script"), step("review-chapter"), step("narrate", "ran", "scene-1"), step("realize"), step("check-scene")];
+    const rendering = generationStages({ run: { state: "running", active: true, report: null, progress: { startedAt: "", steps: done, current: "render" } }, fromSource: false, narrated: true });
+    expect(rendering.map((s) => s.state)).toEqual(["done", "done", "done", "done", "done", "done", "done", "active"]);
+  });
+
   it("from the latest report when no pass runs: done, failed, never reached, and narration skipped when it is off", () => {
     const steps = [step("research"), step("verify-claim"), step("script"), step("review-chapter", "failed")];
     const stages = generationStages({ run: { state: "failed", active: false, report: report(steps), progress: null }, fromSource: true, narrated: false });
@@ -273,6 +284,9 @@ describe("a production's card (#498)", () => {
     auto.stage = "review";
     auto.script = { ...(auto.script ?? { chapters: [] }), status: "approved" } as typeof auto.script;
     expect(cardStatus(auto, notes)).toEqual({ label: "Ready to review", tone: "ready" });
+    // A title on screen is never settled by approving, so it still waits on the person, as the decision panel says.
+    const title = run({ report: report([step("check-render")], [{ code: "editorial_on_your_line", severity: "material", message: "x", title: "Why evenings matter" }]) });
+    expect(cardStatus(auto, title)).toEqual({ label: "Needs your decision", tone: "decision" });
     auto.script = { ...auto.script!, status: "draft" } as typeof auto.script;
     expect(cardStatus(auto, notes)).toEqual({ label: "Needs your decision", tone: "decision" });
     expect(cardStatus(production, run({ state: "failed" }))).toMatchObject({ tone: "attention" });

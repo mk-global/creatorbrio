@@ -14,7 +14,7 @@ import { useState } from "react";
 import { AlertTriangle, CheckCircle2, Loader2, PenLine } from "lucide-react";
 
 import { reportFindings } from "@/lib/video/studio/autopilot-status";
-import type { Finding } from "@/lib/video/autopilot/types";
+import { settledByApproval } from "@/lib/video/studio/production-cards";
 import type { AutopilotRunView } from "@/lib/video/studio/types";
 import type { Production } from "@/types/production";
 import { cn } from "@/lib/utils";
@@ -35,7 +35,6 @@ export function EditorialDecision({ run, production, onApprove, onOpenEditor }: 
   // Approving the script settles the review's findings about its lines and chapters: once it is approved they are
   // notes, even while the report still names them as open until the next pass ends. A finding about a title on screen
   // (`title`) is never settled by approving: retitling the scene in the editor is, so it stays a decision.
-  const settledByApproval = (f: Finding) => (f.code === "editorial_open" || f.code === "editorial_on_your_line") && f.title === undefined;
   const open = approved ? [] : decisions.filter((f) => f.code === "editorial_open" && settledByApproval(f));
   const accepted = approved ? decisions.filter(settledByApproval) : [];
   const others = decisions.filter((f) => !open.includes(f) && !accepted.includes(f));

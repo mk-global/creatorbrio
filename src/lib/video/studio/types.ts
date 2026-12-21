@@ -15,7 +15,7 @@ import type { CompileIssue, CompileNotice, RenderPlan } from "@/lib/video/render
 import type { RenderProgress } from "@/lib/video/render/execute-types";
 import type { RenderState } from "@/lib/video/render/render-record";
 import type { MediaKind, Production } from "@/types/production";
-import type { Finding, ReportStep, RunState } from "@/lib/video/autopilot/types";
+import type { Finding, ReportStep, RunState, StepKind } from "@/lib/video/autopilot/types";
 import type { CollectionRights, SourceCollection } from "@/types/source-library";
 
 export type { ProductionOp, ProductionSummary };
@@ -143,6 +143,6 @@ export interface AutopilotRunView {
   } | null;
   /** The source collection the run reads, and the media chosen in it (null: all of them); null for web research (#498). */
   source?: { collectionId: string; mediaIds: string[] | null } | null;
-  /** While a pass runs: when it started and the steps it has run so far, in order (#498). */
-  progress?: { startedAt: string; steps: Pick<ReportStep, "kind" | "unit" | "outcome">[] } | null;
+  /** While a pass runs: when it started, the steps it has run so far, in order, and the phase under way, named by its kind of step (#498). */
+  progress?: { startedAt: string; steps: Pick<ReportStep, "kind" | "unit" | "outcome">[]; current?: StepKind | null } | null;
 }
