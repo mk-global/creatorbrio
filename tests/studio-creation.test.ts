@@ -492,7 +492,12 @@ describe("why a video was not started, in the creator's words (#498)", () => {
       expect(words).not.toMatch(/collectionId|mediaIds/);
     }
     expect(refused("brandId must name one of your brands")).toBe("The video was not started: the brand could not be found. Choose another brand.");
-    expect(refused("the chosen footage is more than one research pass reads; choose fewer films", "source_too_large")).toContain("choose fewer films");
+    const tooLarge = (films: number) => startErrorMessage({ code: "source_too_large", message: "the chosen footage is more than one research pass reads; choose fewer films", details: {} } as Parameters<typeof startErrorMessage>[0], films);
+    // One film too long cannot be fixed by choosing fewer; several can.
+    expect(tooLarge(1)).toContain("this film is longer than one video's research can read");
+    expect(tooLarge(1)).not.toContain("fewer");
+    expect(tooLarge(6)).toContain("the 6 films you chose");
+    expect(tooLarge(6)).toContain("choose fewer films");
   });
 
   it("keeps the server's own words for any other refusal", () => {

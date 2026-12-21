@@ -92,7 +92,7 @@ export function DirectionScreen({ draft, onChange, onBack, onStarted }: { draft:
       writePrefs({ format: values.format, seconds: built.request.durationSeconds, brandId: values.brandId, narration: values.narration, dialogue: values.dialogue });
       onStarted(started.productionId);
     } catch (e) {
-      setError(startErrorMessage(e instanceof StudioApiError ? e : new StudioApiError(0, "unexpected_error", "something went wrong in the page")));
+      setError(startErrorMessage(e instanceof StudioApiError ? e : new StudioApiError(0, "unexpected_error", "something went wrong in the page"), source?.chosen.length ?? 0));
       setSending(false);
     }
   }

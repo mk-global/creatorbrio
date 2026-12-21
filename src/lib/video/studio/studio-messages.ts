@@ -63,14 +63,20 @@ export function createErrorMessage(error: ApiErrorLike): string {
 /**
  * Why a video from the creative direction screen was not started (#498): a
  * refused collection, media or brand in words a creator can act on, never the
- * request's field names; anything else as `createErrorMessage` words it.
+ * request's field names, and footage too long for research worded by how many
+ * films were chosen; anything else as `createErrorMessage` words it.
  */
-export function startErrorMessage(error: ApiErrorLike): string {
+export function startErrorMessage(error: ApiErrorLike, films = 0): string {
   if (error.code === "invalid_field" && /^(collectionId|mediaIds) /.test(error.message)) {
     return "The video was not started: your footage could not be used. It may have been removed, or a chosen film is not transcribed yet. Go back to Footage and choose it again.";
   }
   if (error.code === "invalid_field" && /^brandId /.test(error.message)) return "The video was not started: the brand could not be found. Choose another brand.";
-  if (error.code === "source_too_large") return "The video was not started: the films you chose are more than one video's research can read. Go back to Footage and choose fewer films.";
+  if (error.code === "source_too_large") {
+    // One film over the limit cannot be helped by choosing fewer: research cannot read a film in parts yet.
+    return films === 1
+      ? "The video was not started: this film is longer than one video's research can read, and reading a film in parts is not built yet. Choose a shorter film."
+      : `The video was not started: the ${films > 1 ? `${films} films` : "films"} you chose are more than one video's research can read. Go back to Footage and choose fewer films.`;
+  }
   return createErrorMessage(error);
 }
 
