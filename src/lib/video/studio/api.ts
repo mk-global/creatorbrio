@@ -13,7 +13,9 @@ import type { Production } from "@/types/production";
 import type {
   AppliedView,
   AutopilotRunView,
+  CollectionScenesView,
   DerivedFileName,
+  MediaAnalysisView,
   MediaView,
   PreviewView,
   ProductionOp,
@@ -21,6 +23,7 @@ import type {
   ProductionView,
   RenderView,
   SourceCollectionView,
+  TranscriptHitView,
 } from "./types";
 
 export const STUDIO_HEADER = { name: "x-creatorbrio-request", value: "studio" } as const;
@@ -136,9 +139,29 @@ export class StudioApi {
     return (await this.call<{ collections: SourceCollectionView[] }>("GET", "/api/video/library/collections")).collections;
   }
 
+  /** A collection's transcripts searched for a line (#498): each hit's media, time and words. */
+  async searchCollection(collectionId: string, query: string): Promise<TranscriptHitView[]> {
+    return (await this.call<{ hits: TranscriptHitView[] }>("GET", `/api/video/library/collections/${enc(collectionId)}/search?q=${encodeURIComponent(query)}`)).hits;
+  }
+
+  /** Each analyser's state and counts for one media (#422): whether its transcript and shots are ready. */
+  async mediaAnalyses(mediaId: string): Promise<MediaAnalysisView[]> {
+    return (await this.call<{ analyses: MediaAnalysisView[] }>("GET", `/api/video/library/media/${enc(mediaId)}`)).analyses;
+  }
+
+  /** How many scenes each media of a collection has summarised (#419). */
+  async collectionScenes(collectionId: string): Promise<CollectionScenesView> {
+    return this.call("GET", `/api/video/library/collections/${enc(collectionId)}/scenes`);
+  }
+
+  /** Puts an imported media in a collection (#420), which gives it the collection's rights. */
+  addToCollection(collectionId: string, mediaId: string): Promise<unknown> {
+    return this.call("POST", `/api/video/library/collections/${enc(collectionId)}/media`, { mediaId });
+  }
+
   // -- automatic production (#284) -----------------------------------------------
 
-  startAutopilot(input: { instruction: string; format: "youtube" | "instagram-reel"; brandId?: string; budgetUsd?: number; durationSeconds?: number; narrationCharacters?: number; collectionId?: string }): Promise<{ status: "started"; productionId: string; run: AutopilotRunView }> {
+  startAutopilot(input: { instruction: string; format: "youtube" | "instagram-reel"; brandId?: string; budgetUsd?: number; durationSeconds?: number; narrationCharacters?: number; narration?: boolean; collectionId?: string; mediaIds?: string[]; title?: string }): Promise<{ status: "started"; productionId: string; run: AutopilotRunView }> {
     return this.call("POST", "/api/video/autopilot", input);
   }
 

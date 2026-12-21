@@ -28,14 +28,9 @@ import { fit, MAX_RESEARCH_CLAIMS, proposalFrom, type Readable, type ResearchPro
 
 /** Raised when the prompt, the schema or the input's layout changes, so research made for an older one is not mistaken for current. */
 export const SOURCE_RESEARCH_PROMPT_VERSION = 1;
-/**
- * The most text one source research call reads: the documents with their
- * scene summaries, as laid out for the researcher. Web research reads at most
- * five pages of 12,000 characters; a collection is given whole, so it may be
- * twice that. A larger collection is held: reading one in parts is deferred
- * (full-series indexing, #398).
- */
-export const MAX_SOURCE_RESEARCH_CHARS = 120_000;
+import { MAX_SOURCE_RESEARCH_CHARS } from "./research-limits";
+
+export { MAX_SOURCE_RESEARCH_CHARS };
 const MAX_QUOTES = LIMITS.count.evidencePerClaim;
 /** The shortest passage the quote check keeps, on the stored text and on the passage as normalized. */
 const MIN_PASSAGE_CHARS = Math.max(MIN_QUOTE_CHARS, LIMITS.text.quoteMin);
@@ -150,7 +145,8 @@ export function sceneParts(chunk: TranscriptChunk, analysis: MediaAnalysis, inde
  * What one source research call reads, or why it cannot be made. The reasons
  * are in words a person can act on; none is a failure Resume can get past.
  */
-export type SourceReading = { ok: true; collection: SourceCollection; chunks: LabelledChunk[]; documents: string; input: string } | { ok: false; reason: string };
+/** `tooLarge` marks the one failure a person fixes by choosing less footage, so a start can refuse it before anything is created (#498). */
+export type SourceReading = { ok: true; collection: SourceCollection; chunks: LabelledChunk[]; documents: string; input: string } | { ok: false; reason: string; tooLarge?: true };
 
 /** The collection's documents labelled D1, D2, ... with the scenes each holds, and the researcher's input built from them. */
 export function readCollection(doc: Production, library: SourceLibrary, collectionId: string): SourceReading {
@@ -181,6 +177,7 @@ export function readCollection(doc: Production, library: SourceLibrary, collecti
   if (input.length > MAX_SOURCE_RESEARCH_CHARS) {
     return {
       ok: false,
+      tooLarge: true,
       reason: `the source collection "${collection.title}", laid out for research with its scene summaries and the instruction, is ${input.length.toLocaleString("en-US")} characters, more than the ${MAX_SOURCE_RESEARCH_CHARS.toLocaleString("en-US")} one research call reads; researching a collection in parts is not built yet, so start a new production from a smaller collection`,
     };
   }

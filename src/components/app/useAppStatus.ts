@@ -21,6 +21,8 @@ export interface AppStatus {
    * null when Claude Code is not found, because research cannot run without it.
    */
   research?: { search: { configured: boolean; provider?: "brave" | "claude" | null } };
+  /** Which narration engines are set up here (#347): never a key or an address. */
+  narration?: { engines: { elevenlabs: { configured: boolean }; local: { configured: boolean } } };
 }
 
 /** What `/api/status` says about this computer, or null until it answers (#175). */

@@ -93,7 +93,14 @@ export interface RunRecord {
    * starts and kept for its life, like the pipeline; the production document
    * does not hold it. Absent: research reads the web.
    */
-  source?: { collectionId: string };
+  source?: {
+    collectionId: string;
+    /**
+     * The media of the collection the person chose (#498), in the order the start request named them (the Studio sends the collection's order); absent means all of them, as
+     * before. The run reads the collection through a view narrowed to these media (`scopeLibrary`).
+     */
+    mediaIds?: string[];
+  };
   /**
    * The person's "Try once more" presses (#366), by scene id: each names the
    * exact request (its narrate fingerprint) of a take the narration engine
@@ -143,6 +150,12 @@ export interface Finding {
    * it whether a line has changed since the finding was made (#356). Set on the editorial review's findings only.
    */
   lineContents?: Record<string, { text: string; claimIds: string[] }>;
+  /**
+   * On an editorial finding about a title on screen: the title as reviewed (#498). A title is never narrated or rewritten
+   * automatically, and approving the script does not settle it; retitling its scenes does. Absent from reports made
+   * before it was recorded.
+   */
+  title?: string;
   /**
    * On a `narration_take_failed` finding for a take charged and not delivered
    * that has not been tried once more: the characters sending it once more is

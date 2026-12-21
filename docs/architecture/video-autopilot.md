@@ -132,7 +132,8 @@ A narrated run can be made from a source collection, footage used under its reco
 Such a run researches only that collection, read through the source library (`docs/architecture/video-source-library.md`) that the pass is given, and never searches the web or reads a page.
 A run without a collection researches the web exactly as above, with or without a library: its fingerprint and its researcher's input are unchanged.
 
-A person starts one through `POST /api/video/autopilot` with `collectionId` (#471), which the Studio's "Make a video from one instruction" form sends when the person chooses a collection as its Source ([video-studio-page.md](video-studio-page.md), #494).
+A person starts one through `POST /api/video/autopilot` with `collectionId` (#471), which the Studio sends for a video made from the library ([video-studio-page.md](video-studio-page.md#making-a-video), #494, #498).
+With `mediaIds`, some of the collection's media (#498), the run record keeps them (`source: { collectionId, mediaIds }`) and each pass is given the library narrowed to them (`scopeLibrary()` in `src/lib/video/library/scoped.ts`): the collection lists only those media, and its research documents, searches and version are theirs, so research, footage and fingerprints follow the choice; without `mediaIds` the whole collection is used, as before.
 The collection must exist and the library must hold the analysis of at least one of its media, or the start is refused with 400 before anything is created; research still waits until every media in the collection is transcribed (below).
 Its production is a `hybrid` production, which admission lets hold quoted lines anchored to footage, and stays one for its life; a production started without a collection is a `script` production, as before.
 Before each pass of such a run the controller reads the collection as the media registry holds it then (its record and its media's analyses) and gives the pass a library built from that read, so a pass never sees two versions of the collection and a media transcribed later is in the next pass's library.
@@ -509,6 +510,7 @@ The rubric's own rules are the server's, not the critic's choice:
   A title cites no claim, so one that states a fact is a material factual-accuracy finding; a finding about a title's wording is only ever a note.
   Only the titles the scenes show are reviewed: the chapter list's own titles are shown nowhere yet (the scenes copy them), and changing it is outside any scene's scope.
   A title is reported, never rewritten: the finding names every scene that shows it and says to retitle them in the Outline, which the Studio lets a person do.
+  The finding records the title as reviewed (`title`, #498), so the Studio tells it from a finding about lines: approving the script settles the review's findings about its lines and chapters, never a title's, which stays open and holds review until the scene is retitled.
   The title is theirs then, so it leaves the review and the finding with it, at no cost.
   A chapter in which every line is the person's keeps its earlier review's findings about its titles, and is not reviewed again for them.
   Hook options other than the selected one appear nowhere in the video, and the selected one is the first line, which is reviewed like any line.
@@ -773,10 +775,13 @@ Files are written atomically; a succeeded step record is replaced only by newer 
 
 ## In the app
 
-A person starts a run from the Studio's **Make a video from one instruction**, choosing a format, a length and a brand, or with `POST /api/video/autopilot` ([video-production-api.md](video-production-api.md#automatic-production-runs)); agents are refused.
+A person starts a run from the Studio's creative direction screen, choosing footage or a topic, a kind of video, a platform, a length, a brand and whether it is narrated, or with `POST /api/video/autopilot` ([video-production-api.md](video-production-api.md#automatic-production-runs)); agents are refused.
+The instruction is the brief's objective, up to 10,000 characters with its line breaks kept (`VIDEO_INSTRUCTION_MAX`), so a long creative direction reaches research, the script, the critic and every step that reads the objective whole.
 An intended length (`durationSeconds`, whole seconds inside the format's range: 15 to 90 for a Reel, 30 to 600 for YouTube) sets the brief's target to that length give or take 15%, kept inside the format's range (a 90 second Reel targets 77 to 90 seconds); without one the target is the format's whole range.
-The default budget is $8, because a narrated run reserves each call's whole cap before it starts (research and its search, a verification per claim, the script, a review per chapter and up to two repairs each); what it spends is usually far less.
-The narration budget, in characters, has no default: left empty, the video is silent, and the panel sets one later.
+The API's default budget is $8, and the Studio starts a video at $15 (`STUDIO_BUDGET_USD`), because a narrated run reserves each call's whole cap before it starts (research and its search, a verification per claim, the script, a review per chapter and up to two repairs each), and a five-minute video from footage needs that room; what it spends is usually far less.
+The narration budget, in characters, has no default through the API: left empty, the video is silent, and the panel sets one later; `narration: true` without one derives it from the length, which is what the Studio sends when narration is on.
+With `narration: true` (what the Studio sends when narration is on) the server sets it from the length: three narrations of the target at 150 words a minute (`defaultNarrationCharacters()` in `budget-limits.ts`), 13,500 characters for 5 minutes; a local engine is never billed for them.
+While a pass runs, the run view's `progress` lists the steps it has done so far and names the phase it is in (`current`, the kind of step under way, set as `execute` enters each phase), so the Studio's progress view shows the stage under way rather than the last one that ended, without waiting for the report.
 The Studio's **Automatic production** panel follows the run, stops, resumes, continues and re-budgets it, and its **Outline** edits titles and captions, or every spoken line of a narrated scene ([video-studio-page.md](video-studio-page.md#automatic-production)).
 If the run cannot be started after the production was created (its run record cannot be written), the production stays as one made by hand, with no run; no route attaches a run to an existing production, so start again from the instruction.
 

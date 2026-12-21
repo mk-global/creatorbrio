@@ -123,14 +123,15 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
   });
 
   it("makes a verified video from one instruction, then redoes only the scene a person edits", { timeout: 300_000 }, async () => {
-    // The Studio opens straight onto the start form: no pairing (#493).
+    // The Studio opens straight onto its home: no pairing (#493). A topic video skips footage (#498).
     await page.goto(`${app.url}/studio`, { waitUntil: "networkidle0" });
+    await (await byName('[name="From a topic"][role="button"]')).click();
 
-    await (await byName("Instruction")).type("Explain why morning light helps you sleep");
-    await page.click('input[type="radio"][value="instagram-reel"]');
+    await (await byName('[name="Creative direction"][role="textbox"]')).type("Explain why morning light helps you sleep");
+    await (await byName('[name="Instagram Reel"][role="radio"]')).click();
     await (await byName("Length")).select("30");
-    await (await byName('[name="Make video"][role="button"]')).click();
-    await page.waitForFunction(() => new URL(location.href).searchParams.has("production"), { timeout: 30_000 });
+    await (await byName('[name="Generate draft"][role="button"]')).click();
+    await page.waitForFunction(() => new URL(location.href).searchParams.get("view") === "progress", { timeout: 30_000 });
     id = new URL(page.url()).searchParams.get("production")!;
     type Doc = { revision: number; production: { stage: string; format: { width: number; height: number }; brief: { targetDurationMs: { min: number; max: number } }; script?: { chapters?: { title: string }[] }; storyboard: { scenes: { title: string; status: string }[] } } };
     const production = () => api<Doc>(`/api/video/productions/${id}`);
@@ -153,6 +154,9 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     const claims = NARRATED_RESEARCH.claims.slice(0, 2).map((c, i) => ({ id: `claim-${i + 1}`, text: c.text, sourceIds: ["src-page"], status: "supported", sensitive: false, evidence: [{ sourceId: "src-page", quote: c.evidence[0].quote }] }));
     await api(`/api/video/productions/${id}/changes`, { baseRevision: (await production()).revision, summary: "Sources", ops: [{ op: "addSource", source }, ...claims.map((claim) => ({ op: "upsertClaim", claim }))] });
 
+    // The editor is open before the run makes anything, so it must show what the run makes without a reload (#392).
+    await (await byName('[name="Open editor"][role="button"]')).click();
+    await page.waitForFunction(() => new URL(location.href).searchParams.get("view") === "edit", { timeout: 30_000 });
     await (await byName('[name="Resume"][role="button"]')).click();
     const first = await settled(offline.passes);
     expect(first.state, JSON.stringify(first)).toBe("idle");
@@ -211,6 +215,16 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     expect(second.budget.spentUsd).toBeCloseTo(first.budget.spentUsd);
     // The edited field kept keyboard focus through the save and the pass.
     expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))).toBe("Scene 2 title");
+    // The progress view shows every stage done and plays the draft, and Review and edit returns to the editor (#498).
+    await page.goto(`${app.url}/studio?production=${id}&view=progress`, { waitUntil: "networkidle0" });
+    await page.waitForFunction(() => document.body.innerText.includes("Your draft is ready."), { timeout: 30_000 });
+    // Every stage is done, or skipped when the video is silent; none is waiting, under way or stopped.
+    const stages = await page.$$eval('ol[aria-label="Progress"] li', (items) => items.map((li) => li.textContent ?? ""));
+    expect(stages).toHaveLength(8);
+    for (const stage of stages) expect(stage).toMatch(/(done|skipped)\. /);
+    await (await byName('[name="Review and edit"][role="button"]')).click();
+    await page.waitForFunction(() => new URL(location.href).searchParams.get("view") === "edit", { timeout: 30_000 });
+    await byName("Scene 3 line 2");
   });
 
   it("sets the budget, stops a run and resumes it from the panel", { timeout: 300_000 }, async () => {
@@ -473,7 +487,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
 
     await page.setViewport({ width: 768, height: 900 });
     try {
-      await page.goto(`${app.url}/studio?production=${id}`, { waitUntil: "networkidle0" });
+      await page.goto(`${app.url}/studio?production=${id}&view=edit`, { waitUntil: "networkidle0" });
       await page.waitForFunction(() => document.body.innerText.includes("Stopped"), { timeout: 30_000 });
       const field = await byName("Scene 3 line 1");
       expect(await field.evaluate((el) => (el as HTMLTextAreaElement).value)).toBe(long);
@@ -526,7 +540,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     const handMade = "hand-made-reel";
     await api(`/api/video/productions`, { production: newEditProduction({ id: handMade, name: "Hand made reel", at: new Date().toISOString() }) });
     expect((await api<{ run: unknown }>(`/api/video/productions/${handMade}/autopilot`)).run).toBeNull();
-    await page.goto(`${app.url}/studio?production=${handMade}`, { waitUntil: "networkidle0" });
+    await page.goto(`${app.url}/studio?production=${handMade}&view=edit`, { waitUntil: "networkidle0" });
     await page.waitForFunction(() => document.body.innerText.includes("Hand made reel"), { timeout: 30_000 });
     await sleep(2_000);
     expect(await page.$('::-p-aria([name="Automatic production"][role="region"])')).toBeNull();
@@ -547,7 +561,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     expect(await shown("scene-2-cap")).toBe("");
     expect(await shown("scene-1-cap")).toBe("Start the evening an hour earlier.");
 
-    await page.goto(`${app.url}/studio?production=${hand}`, { waitUntil: "networkidle0" });
+    await page.goto(`${app.url}/studio?production=${hand}&view=edit`, { waitUntil: "networkidle0" });
     const panel = await byName('[name="Held lines"][role="region"]');
     expect(await panel.evaluate((el) => (el as HTMLElement).innerText)).toContain("this production has no automatic run: rewrite a held line in your own words, or make it yours as it is, to release it");
     // The panel's bounded region opens on the held line's release, wherever the line is in the outline: measured
@@ -620,7 +634,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     const caption = (text: string) => ({ kind: "graphics", id: "scene-1-cap", start: 0, duration: 90, layer: "front", sceneId: "scene-1", capability: { id: "captions.timed", version: "1.0.0", params: { preset: "sentence", position: "lower", cues: [{ start: 0, end: 90, text }] } } });
     /** Opens the production and the Inspector on its one captions clip, once the preview has drawn it. */
     const inspectCaption = async (pid: string) => {
-      await page.goto(`${app.url}/studio?production=${pid}`, { waitUntil: "networkidle0" });
+      await page.goto(`${app.url}/studio?production=${pid}&view=edit`, { waitUntil: "networkidle0" });
       await (await page.waitForSelector('[aria-label^="Captions: "]', { timeout: 30_000 }))!.click();
       await page.waitForSelector('form[aria-label="Captions parameters"]', { timeout: 30_000 });
       await sleep(2_000);
@@ -672,7 +686,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
       doc.storyboard!.scenes[1].realization = { clipIds: ["scene-2-cap"], materializedAtRevision: doc.revision, fingerprint: "a".repeat(64), diverged: true };
       await api(`/api/video/productions`, { production: doc });
       expect((await view(pid)).heldLineIds).toEqual(["line-2"]);
-      await page.goto(`${app.url}/studio?production=${pid}`, { waitUntil: "networkidle0" });
+      await page.goto(`${app.url}/studio?production=${pid}&view=edit`, { waitUntil: "networkidle0" });
       const panel = await byName('[name="Held lines"][role="region"]');
       const line = await byName("Scene 2 line 1");
       expect(await page.$$eval("button", (buttons) => buttons.filter((b) => b.textContent === "Make this line mine").length)).toBe(0);
@@ -703,5 +717,103 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
       const keep = process.env.STUDIO_E2E_ARTIFACTS;
       if (keep) await page.screenshot({ path: path.join(keep, "locked-scene-held-line.png") as `${string}.png` });
     });
+  });
+
+  // The footage path (#498): the films a person keeps chosen reach the start request as the collection and those media,
+  // and a footage video whose collection cannot be found offers no Generate at all, so it never researches the web. The
+  // library's reads are answered with a synthetic collection and the start is captured, so nothing starts; the server's
+  // own handling of the same request (the run's source, research scoped to the media) is tested in autopilot-api.test.ts.
+  it("sends the chosen films from the library as the video's collection and media, never starts a footage video without its footage, and says when the brands cannot be read", { timeout: 150_000 }, async () => {
+    const [dawn, door] = ["a".repeat(64), "b".repeat(64)];
+    const at = "2026-12-20T00:00:00.000Z";
+    const film = (mediaId: string, originalName: string) => ({ mediaId, kind: "video", originalName, sizeBytes: 1, importedAt: at, facts: { kind: "video", container: "matroska", durationUs: 600_000_000 }, provenance: { source: "local-file", rights: "user-supplied" }, derived: { state: "succeeded", attempts: 1, files: [] } });
+    const analyses = [
+      { analyser: "creatorbrio.subtitles@1", state: "succeeded", attempts: 1, updatedAt: at, counts: { words: 120, sentences: 10 } },
+      { analyser: "creatorbrio.shots@1", state: "succeeded", attempts: 1, updatedAt: at, counts: { shots: 12 } },
+    ];
+    const library = (collections: unknown[]) => (request: HTTPRequest) => {
+      if (request.isInterceptResolutionHandled()) return;
+      const { pathname } = new URL(request.url());
+      const json = (body: unknown, status = 200) => void request.respond({ status, contentType: "application/json", body: JSON.stringify(body) });
+      if (pathname === "/api/video/library/collections") return json({ collections });
+      if (pathname === "/api/video/media") return json({ media: [film(dawn, "Signal.Shorts.S01E01.Dawn.mkv"), film(door, "Signal.Shorts.S01E02.The.Door.mkv")] });
+      if (/^\/api\/video\/library\/media\/[0-9a-f]{64}$/.test(pathname)) return json({ analyses });
+      if (pathname === "/api/video/library/collections/signal-shorts/scenes") return json({ collectionId: "signal-shorts", media: [dawn, door].map((mediaId) => ({ mediaId, analysed: true, scenes: 3 })) });
+      if (pathname === "/api/video/autopilot" && request.method() === "POST") {
+        starts.push(JSON.parse(request.postData() ?? "null"));
+        return json({ error: { code: "invalid_field", message: "the test keeps this video from starting" } }, 400);
+      }
+      void request.continue();
+    };
+    const starts: Record<string, unknown>[] = [];
+    const tab = await browser.newPage();
+    await tab.setViewport({ width: 1440, height: 900 });
+    await tab.setRequestInterception(true);
+    const kept = library([{ id: "signal-shorts", title: "Signal shorts", mediaIds: [dawn, door], createdAt: at, rights: { use: "publishable" } }]);
+    tab.on("request", kept);
+    try {
+      const named = (name: string) => tab.waitForSelector(`::-p-aria(${name})`, { timeout: 30_000 }) as Promise<ElementHandle<Element>>;
+      await tab.goto(`${app.url}/studio`, { waitUntil: "networkidle0" });
+      await (await named('[name="From my library"][role="button"]')).click();
+      // Both ready films are chosen when the collection opens; the person keeps only the first.
+      await tab.waitForFunction(() => [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].filter((b) => b.checked).length === 2, { timeout: 30_000 });
+      await tab.$$eval('input[type="checkbox"]', (boxes) => (boxes[1] as HTMLInputElement).click());
+      await tab.waitForFunction(() => [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].filter((b) => b.checked).length === 1, { timeout: 30_000 });
+      await (await named('[name="Continue to story"][role="button"]')).click();
+
+      await (await named('[name="Creative direction"][role="textbox"]')).type("Follow Mara as she decides to open the door.");
+      await tab.waitForFunction(() => document.body.innerText.includes("Signal shorts") && document.body.innerText.includes("1 film"), { timeout: 30_000 });
+      await (await named('[name="Generate draft"][role="button"]')).click();
+      await until("the start request", async () => starts.length === 1);
+      // The platform and length are the remembered preferences, so only what the footage decides is checked.
+      expect(starts[0]).toMatchObject({ collectionId: "signal-shorts", mediaIds: [dawn] });
+      expect(starts[0].instruction).toEqual(expect.stringContaining("Video type: character analysis."));
+      expect(starts[0].instruction).toEqual(expect.stringContaining("Follow Mara as she decides to open the door."));
+      await tab.waitForFunction(() => document.body.innerText.includes("the test keeps this video from starting"), { timeout: 30_000 });
+
+      // A fresh tab straight on the direction step, with no footage to be found: nothing can be generated.
+      tab.off("request", kept);
+      const none = library([]);
+      tab.on("request", none);
+      const fresh = await browser.newPage();
+      await fresh.setRequestInterception(true);
+      fresh.on("request", none);
+      try {
+        await fresh.setViewport({ width: 1440, height: 900 });
+        await fresh.goto(`${app.url}/studio?create=library&step=direction`, { waitUntil: "networkidle0" });
+        await fresh.waitForFunction(() => document.body.innerText.includes("No footage chosen"), { timeout: 30_000 });
+        expect(await fresh.$eval('::-p-aria([name="Generate draft"][role="button"])', (b) => (b as HTMLButtonElement).disabled)).toBe(true);
+        expect(await fresh.evaluate(() => document.body.innerText.includes("Research on the web"))).toBe(false);
+        expect(starts).toHaveLength(1);
+      } finally {
+        await fresh.close();
+      }
+
+      // Brands that cannot be read leave no endless placeholder: the panel says so and offers to try again.
+      const broken = await browser.newPage();
+      await broken.setRequestInterception(true);
+      let brandReads = 0;
+      broken.on("request", (request) => {
+        if (request.isInterceptResolutionHandled()) return;
+        if (new URL(request.url()).pathname === "/api/brands") {
+          brandReads += 1;
+          return void request.respond({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "the test keeps the brands from loading" }) });
+        }
+        none(request);
+      });
+      try {
+        await broken.setViewport({ width: 1440, height: 900 });
+        await broken.goto(`${app.url}/studio?create=topic`, { waitUntil: "networkidle0" });
+        await broken.waitForFunction(() => document.body.innerText.includes("Your brands could not be read."), { timeout: 30_000 });
+        expect(await broken.$('::-p-aria([name="Generate draft"][role="button"])')).toBeNull();
+        const before = brandReads;
+        await (await broken.waitForSelector('::-p-aria([name="Try again"][role="button"])', { timeout: 30_000 }))!.click();
+        await until("the brands read again", async () => brandReads > before);
+      } finally {
+        await broken.close();
+      }
+    } finally {
+      await tab.close();
+    }
   });
 });
