@@ -36,6 +36,7 @@ Choices that are a preference (platform, length, brand, narration, dialogue) are
    The chosen collection shows its rights in words and its films: a frame a fifth of the way in (the stored poster is the first frame, often black), the episode code and title read from the imported file's name (`media-labels.ts`), its running time and what it is ready for (transcript words, shots, scenes), from its analyses.
    A film is choosable once its transcript has words and its shots are found; one still being prepared, failed or without speech says so.
    Every ready film is chosen at first; the person may choose fewer, and only those are researched and used (the run's `mediaIds`).
+   One research call reads a few episodes' transcripts at most: more is refused when the video is started, before anything is created, and the page asks the person to choose fewer films, keeping what they wrote.
    **Find a moment** searches what is said in the collection's transcripts and plays the moment from just before the line, with the episode, time and scene summary.
    **Add footage** imports a local file by path into the collection, which records the collection's rights on it; its analyses are queued and it becomes choosable when ready.
 2. **Creative direction.**

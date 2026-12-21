@@ -26,7 +26,8 @@ import { DEFAULT_ROUTES, ModelRuntime } from "@/lib/video/autopilot/runtime";
 import { Ledger } from "@/lib/video/autopilot/ledger";
 import { fingerprint } from "@/lib/video/autopilot/fingerprint";
 import { claimIdFor, RESEARCH_PROMPT_VERSION } from "@/lib/video/autopilot/research";
-import { MAX_SOURCE_RESEARCH_CHARS, SOURCE_RESEARCH_SCHEMA, SOURCE_RESEARCHER_SYSTEM_PROMPT, sceneParts, wholeWords } from "@/lib/video/autopilot/source-research";
+import { newAutopilotProduction } from "@/lib/video/production/new-production";
+import { MAX_SOURCE_RESEARCH_CHARS, readCollection, SOURCE_RESEARCH_SCHEMA, SOURCE_RESEARCHER_SYSTEM_PROMPT, sceneParts, wholeWords } from "@/lib/video/autopilot/source-research";
 import { readSourceText } from "@/lib/video/autopilot/source-files";
 import { createSourceLibrary } from "@/lib/video/library/source-library";
 import { createHash } from "node:crypto";
@@ -410,6 +411,10 @@ describe("a collection that cannot be researched", () => {
     const big: TranscriptChunk[] = Array.from({ length: 25 }, (_, i) => ({ ...chunk, id: `${chunk.mediaId}:big${i}`, text: `${chunk.text} `.repeat(25), words: [] }));
     const size = big.reduce((n, c) => n + c.text.length, 0);
     expect(size).toBeGreaterThan(MAX_SOURCE_RESEARCH_CHARS);
+    // The one failure a person fixes by choosing less footage is marked, so a start refuses it before creating anything (#498).
+    const doc = newAutopilotProduction({ id: "auto-0000000000000099", name: "Big", at: "2026-12-21T00:00:00.000Z", format: "youtube", instruction: INSTRUCTION, fromCollection: true });
+    expect(readCollection(doc, withReads(base, { researchDocuments: () => big }), COLLECTION)).toMatchObject({ ok: false, tooLarge: true });
+    expect(readCollection(doc, base, COLLECTION)).toMatchObject({ ok: true });
     await held({ library: withReads(base, { researchDocuments: () => big }) }, /^the source collection "Fixture Shorts", laid out for research with its scene summaries and the instruction, is [\d,]+ characters, more than the 120,000 one research call reads; researching a collection in parts is not built yet/);
   });
 });

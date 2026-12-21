@@ -70,6 +70,7 @@ export function startErrorMessage(error: ApiErrorLike): string {
     return "The video was not started: your footage could not be used. It may have been removed, or a chosen film is not transcribed yet. Go back to Footage and choose it again.";
   }
   if (error.code === "invalid_field" && /^brandId /.test(error.message)) return "The video was not started: the brand could not be found. Choose another brand.";
+  if (error.code === "source_too_large") return "The video was not started: the films you chose are more than one video's research can read. Go back to Footage and choose fewer films.";
   return createErrorMessage(error);
 }
 

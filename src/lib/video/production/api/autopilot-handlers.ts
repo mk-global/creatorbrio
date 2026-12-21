@@ -20,6 +20,8 @@ import { checkProductionName, nameFromText, PRODUCTION_NAME_MAX } from "@/lib/vi
 import { defaultNarrationCharacters } from "../../autopilot/budget-limits";
 import { normalizeVideoInstruction, VIDEO_INSTRUCTION_MAX } from "../brief-limits";
 import { autopilotController, readCollectionLibrary, MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS, type ControlResult, type RunStatus } from "../../autopilot/controller";
+import { readCollection } from "../../autopilot/source-research";
+import { scopeLibrary } from "../../library/scoped";
 import { durationRange, NEW_PRODUCTION_FORMATS, newAutopilotProduction, type NewProductionFormat } from "../new-production";
 import { ID_PATTERN } from "../primitives";
 import { isCollectionId } from "../../library/collection-id";
@@ -140,6 +142,9 @@ export function startAutopilot(request: Request): Promise<Response> {
     // A run made from a source collection (#471): the collection must exist, and the library must hold the analysis of at least one of its media.
     const collectionId = fields.collectionId;
     let mediaIds: string[] | null = null;
+    const productionId = ctx.newId("auto");
+    // The brand's narration default becomes the production's own voice, fixed from here on (#347).
+    const document = newAutopilotProduction({ id: productionId, name: title ?? nameFromText(instruction), at: ctx.now(), format, brandId: brand.id, instruction, voice: voiceSnapshot(brand.narration), ...(seconds === undefined ? {} : { durationSeconds: seconds as number }), ...(collectionId === undefined ? {} : { fromCollection: true }) });
     if (collectionId !== undefined) {
       if (!isCollectionId(collectionId)) throw invalid("collectionId must name one of your source collections");
       const library = await readCollectionLibrary(ctx.media, collectionId);
@@ -155,13 +160,15 @@ export function startAutopilot(request: Request): Promise<Response> {
         if (!ids.every((m) => library.analysis(m as string) !== null)) throw invalid("mediaIds must name transcribed media; start once each chosen media is transcribed");
         mediaIds = ids as string[];
       }
+      // Footage more than one research call reads would only fail at research, after the start (#498): it is refused
+      // here, laid out exactly as research will read it, so the person chooses fewer films before anything is created.
+      const reading = readCollection(document, mediaIds ? scopeLibrary(library, collectionId, mediaIds) : library, collectionId);
+      if (!reading.ok && reading.tooLarge) {
+        throw new HttpFailure(errorResponse(400, { code: "source_too_large", message: "the chosen footage is more than one research pass reads; choose fewer films" }));
+      }
     } else if (fields.mediaIds !== undefined) throw invalid("mediaIds can be sent only with a collectionId");
 
-    const productionId = ctx.newId("auto");
-    const created = await ctx.store.create(
-      // The brand's narration default becomes the production's own voice, fixed from here on (#347).
-      newAutopilotProduction({ id: productionId, name: title ?? nameFromText(instruction), at: ctx.now(), format, brandId: brand.id, instruction, voice: voiceSnapshot(brand.narration), ...(seconds === undefined ? {} : { durationSeconds: seconds as number }), ...(collectionId === undefined ? {} : { fromCollection: true }) })
-    );
+    const created = await ctx.store.create(document);
     if (created.status !== "applied") return failureResponse(created);
     // A new run researches, checks and scripts (#345); a run started before keeps its own pipeline.
     const started = await autopilotFor(ctx).start(productionId, (budget as number | undefined) ?? undefined, { pipeline: "narrated", ...(narrationCharacters === undefined ? {} : { narrationCapCharacters: narrationCharacters }), ...(collectionId === undefined ? {} : { source: { collectionId: collectionId as string, ...(mediaIds ? { mediaIds } : {}) } }) });

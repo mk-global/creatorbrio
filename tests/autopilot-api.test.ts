@@ -286,7 +286,8 @@ describe("starting from one instruction", () => {
     // A web run reads no collection. Once its pass begins (held at its first call) it reports its progress: under way, no step finished yet (#498).
     expect(read.body.run.source).toBeNull();
     let progress = read.body.run.progress;
-    for (let i = 0; progress === null && i < 200; i++) {
+    // The pass recovers and reloads before it enters its first phase, so the phase is waited for, not assumed.
+    for (let i = 0; (progress === null || progress.current === null) && i < 200; i++) {
       await new Promise((resolve) => setTimeout(resolve, 25));
       progress = (await human("read", of(id))).body.run.progress;
     }
@@ -447,18 +448,37 @@ describe("starting from a source collection (#471)", () => {
   const media = (n: number) => createHash("sha256").update(`synthetic source media ${n}`).digest("hex");
   const dataDir = () => path.join(workdir, "data");
 
-  /** A collection holding the given media, and the fixture's analysis published for the ones transcribed, as the analysers publish it. */
-  async function collection(ids: string[], transcribed: string[]): Promise<void> {
+  /** A long film's transcript and shots: 1,500 spoken sentences, about 73,000 characters, over 28 minutes. */
+  function longFilm(mediaId: string) {
+    const words: { id: string; text: string; startUs: number; endUs: number; kind: "word" }[] = [];
+    const utterances: { id: string; wordIds: string[] }[] = [];
+    for (let s = 0; s < 1_500; s++) {
+      const ids: string[] = [];
+      for (const text of ["The", "signal", "came", "back", "at", "dawn", "and", "nobody", "answered."]) {
+        const at = words.length * 140_000;
+        const id = `w${String(words.length + 1).padStart(6, "0")}`;
+        words.push({ id, text, startUs: at, endUs: at + 100_000, kind: "word" });
+        ids.push(id);
+      }
+      utterances.push({ id: `s${String(s + 1).padStart(5, "0")}`, wordIds: ids });
+    }
+    const end = words.length * 140_000;
+    const shots = Array.from({ length: Math.ceil(end / 20_000_000) }, (_, i) => ({ id: `shot${String(i + 1).padStart(4, "0")}`, startUs: i * 20_000_000, endUs: Math.min(end, (i + 1) * 20_000_000) }));
+    return { durationUs: end, transcript: { mediaId, engine: "fixture-subtitles", language: "en", words, utterances, corrections: [] }, shots };
+  }
+
+  /** A collection holding the given media, and the fixture's analysis published for the ones transcribed, as the analysers publish it; a long film's own. */
+  async function collection(ids: string[], transcribed: string[], long: string[] = []): Promise<void> {
     const { CollectionStore } = await import("@/lib/video/media/collections");
     const { analyserKey, SHOTS, SHOTS_FILE, SUBTITLES, TRANSCRIPT_FILE } = await import("@/lib/video/library/analysers");
     const { fixtureSnapshot } = await import("./helpers/source-library-fixture");
-    await registerMedia(dataDir(), ids.map((mediaId) => ({ mediaId, kind: "video" as const, durationUs: 24_000_000 })));
+    await registerMedia(dataDir(), ids.map((mediaId) => ({ mediaId, kind: "video" as const, durationUs: long.includes(mediaId) ? longFilm(mediaId).durationUs : 24_000_000 })));
     const store = new CollectionStore(handlers.apiContext().media);
     COLLECTION = `signal-shorts-${++made}`;
     await store.create({ id: COLLECTION, title: "Signal shorts", rights: { basis: "open-licence", licence: "CC BY 4.0", credits: ["Synthetic clips, no real film"], use: "internal-only", note: null } });
     for (const id of ids) await store.addMedia(COLLECTION, id);
     for (const id of transcribed) {
-      const analysis = fixtureSnapshot(id).analyses[0];
+      const analysis = long.includes(id) ? longFilm(id) : fixtureSnapshot(id).analyses[0];
       const place = (identity: { id: string; version: string }) => path.join(dataDir(), "video-media", "objects", id, "analysis", encodeURIComponent(analyserKey(identity)));
       await mkdir(place(SUBTITLES), { recursive: true });
       await mkdir(place(SHOTS), { recursive: true });
@@ -523,6 +543,27 @@ describe("starting from a source collection (#471)", () => {
       expect((await runOf(one))!.source).toEqual({ collectionId: COLLECTION, mediaIds: [media(7)] });
       expect((await human("read", of(one))).body.run.source).toEqual({ collectionId: COLLECTION, mediaIds: [media(7)] });
       expect((await human("read", of(all))).body.run.source).toEqual({ collectionId: COLLECTION, mediaIds: null });
+    } finally {
+      await writeFile(path.join(fakeDir, "output-researcher.json"), JSON.stringify(NARRATED_RESEARCH));
+    }
+  });
+
+  it("refuses footage more than one research call reads before creating anything, and starts once fewer films are chosen (#498)", { timeout: 60_000 }, async () => {
+    const [first, second] = [media(11), media(12)];
+    await collection([first, second], [first, second], [first, second]);
+    const productions = async () => (await readdir(path.join(dataDir(), "video")).catch(() => [] as string[])).filter((name) => name.startsWith("auto"));
+    const before = await productions();
+    for (const body of [{ collectionId: COLLECTION }, { collectionId: COLLECTION, mediaIds: [first, second] }]) {
+      const res = await human("start", { body: { instruction: "A film essay about waiting", format: "youtube", ...body } });
+      expect(res.status, JSON.stringify(body)).toBe(400);
+      expect(res.body.error).toEqual({ code: "source_too_large", message: "the chosen footage is more than one research pass reads; choose fewer films" });
+    }
+    expect(await productions()).toEqual(before);
+    await writeFile(path.join(fakeDir, "output-researcher.json"), JSON.stringify({ claims: [] }));
+    try {
+      const one = await start({ instruction: "A film essay about waiting", format: "youtube", collectionId: COLLECTION, mediaIds: [first] });
+      await controller().idle(one);
+      expect((await runOf(one))!.source).toEqual({ collectionId: COLLECTION, mediaIds: [first] });
     } finally {
       await writeFile(path.join(fakeDir, "output-researcher.json"), JSON.stringify(NARRATED_RESEARCH));
     }
