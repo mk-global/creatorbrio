@@ -10,6 +10,7 @@ It is a client of the [Production API](video-production-api.md) and nothing else
 
 1. **Make a video, or open one** ([Making a video](#making-a-video)).
    The home offers **From my library**, **From a topic** and **Blank timeline**, and the recent productions as cards: a frame from the video's first footage (its poster, or a plain card, without one), its length, name, state ("Generating", "Needs your decision", "Ready to review", "Draft"), the collection it was made from and when it was last edited.
+   The home reads the 24 most recent in full; every older production is listed under **Older videos** by name and last change, from the production list alone, so each can be opened.
    A blank timeline is an empty YouTube video (1920 × 1080) or Instagram Reel (1080 × 1920) at 30 frames per second, with footage, image, music, title and caption tracks.
    The open production is in the address (`/studio?production=<id>`, with `&view=progress` or `&view=edit`), so a reload or a restart reopens it; without a view, a production whose run is generating or has no rendered draft opens on its progress, any other in the editor.
    The header names it and its revision; in a narrow window a long name is cut short, its whole text in a tooltip, and the revision never wraps (#368).
@@ -44,12 +45,14 @@ Choices that are a preference (platform, length, brand, narration, dialogue) are
    The panel beside it shows what the video is made from and only what changes the video: platform, length, brand, narration on or off with the voice it would use, how much of the original dialogue to use (from footage), and how captions are made.
    The brand starts on the one remembered, else the one chosen for new work when its voice can narrate here, else the first whose can, so a brand whose voice is not set up is not chosen by default.
    Narration is on by default; it needs no character budget, since the server derives the allowance from the length (`defaultNarrationCharacters`), and it is off, with the reason, when the brand's voice is not set up here.
-   **Advanced settings** holds the model spending limit, $15 unless changed (a ceiling the run stops before; the API's default of $8 leaves a five-minute video from footage too little room for the calls it reserves), and the narration allowance; for ElevenLabs the panel says how many characters one narration of that length is billed.
+   **Advanced settings** holds the model spending limit, $15 unless changed (a ceiling the run stops before; the API's default of $8 leaves a five-minute video from footage too little room for the calls it reserves), and the narration allowance; for ElevenLabs the visible note says how many characters one narration of that length is billed and the most the video may bill, revisions included (the allowance, three narrations of the length unless changed).
    **Generate draft** sends exactly what `buildStartRequest()` builds (`video-start.ts`) and opens the progress view.
+   A video from footage is never sent without its collection, which would research the web instead: while the footage is read the panel says so, and when it cannot be found (a tab opened on this step, or a collection gone) it says no footage is chosen and offers **Choose footage**, with Generate held.
 3. **Generating.**
    The progress view (`GenerationView`) shows the run's stages from its real steps: while a pass runs, from the steps it has done so far (the run view's `progress`), otherwise from its latest report, with counts such as points checked and scenes narrated; no percentage is invented.
    Stop, Resume and Continue are the run panel's own; the person can leave and come back, and the view shows the run as it is.
    When the editorial review holds the script, the view names what it could not fix and offers **Accept the script as it is**, which, after a confirmation, approves the script (`setScriptStatus`, the person's own change): narration and the render go on, the review's points stay as notes, automatic production does not rewrite the script's lines again, and lines held because a fact was not confirmed stay held until edited.
+   A finding about a title on screen (the report's `title`) is never settled by approving: it stays a decision, named apart, and the person retitles its scene in the editor; when it is the only hold, no approval is offered.
    On the cards and in this view, a run whose only decisions are notes on a script the person approved reads "Ready to review", and no Resume is offered for it.
    Once the draft is rendered it plays here, with **Review and edit**.
 
@@ -138,7 +141,7 @@ Nothing is offered in a locked scene, on a hidden track, with captions hidden, o
 
 ### Automatic production
 
-A production made from footage or a topic ([Making a video](#making-a-video)) shows the **Automatic production** panel under the header, and **Progress** in the header returns to its progress view.
+A production made from footage or a topic ([Making a video](#making-a-video)) shows the **Automatic production** panel under the header, and **Progress** in the header, shown only for a production with an automatic run, returns to its progress view; the progress address of a production with none is replaced by the editor's, so Back leaves it.
 Its summary line says what the run is doing, the stage the production reached ("Ready for your review" only while the run is up to date, since a stage never moves back) and the estimated spend against the budget (an estimate from Claude Code, never a bill), with the one control that fits: **Stop** while a pass works, **Resume** after a stop, failure, restart or reached budget, while the run waits, and after a pass that left a material finding (which may ask for a change outside the production, such as a narration voice or a key, that no edit reports), and **Continue** after the person undid, redid, restored a version or recovered the production.
 It never calls the video current when it is not: **Waiting** while an agent run is open or the production kept changing, and **Needs your decision** when the latest pass left a material finding, such as a scene whose hand-edited clips it will not overwrite (`src/lib/video/studio/autopilot-status.ts`).
 That state is shown in the brand's Warning tone, since nothing failed, and a failure, a reached budget or a run that cannot be read in its Alert tone (#335).

@@ -14,10 +14,10 @@ import { describe, expect, it } from "vitest";
 import { DirectionSummary } from "@/components/studio/create/DirectionSummary";
 import { EditorialDecision } from "@/components/studio/create/EditorialDecision";
 import { readinessOf } from "@/components/studio/create/useLibrary";
-import { defaultNarrationCharacters } from "@/lib/video/autopilot/budget-limits";
-import { VIDEO_INSTRUCTION_MAX } from "@/lib/video/production/brief-limits";
+import { defaultNarrationCharacters, narrationEstimate } from "@/lib/video/autopilot/budget-limits";
+import { normalizeVideoInstruction, VIDEO_INSTRUCTION_MAX } from "@/lib/video/production/brief-limits";
 import { durationRange, NEW_PRODUCTION_FORMATS, newAutopilotProduction, newEditProduction } from "@/lib/video/production/new-production";
-import { composeInstruction, presetsFor, remainingCharacters, SOURCE_PRESETS, TOPIC_PRESETS, type CreativeDirection } from "@/lib/video/studio/creative-presets";
+import { composeInstruction, presetsFor, remainingCharacters, SOURCE_PRESETS, storedLength, TOPIC_PRESETS, type CreativeDirection } from "@/lib/video/studio/creative-presets";
 import { DEFAULT_PREFS, readDraft, readPrefs, writeDraft, writePrefs, emptyDraft } from "@/lib/video/studio/creation-prefs";
 import { draftRendered, generationStages } from "@/lib/video/studio/generation-stages";
 import { lengthWords, mediaLabel, runningTime, thumbnailAtUs } from "@/lib/video/studio/media-labels";
@@ -82,6 +82,19 @@ describe("the start request (#498)", () => {
     const built = buildStartRequest(choices({ source: { collectionId: "films", mediaIds: ["m1", "m2", "m3"], chosen: ["m3", "m1"] } }));
     expect(built.ok && built.request.mediaIds).toEqual(["m1", "m3"]);
     expect(buildStartRequest(choices({ source: { collectionId: "films", mediaIds: ["m1"], chosen: [] } }))).toMatchObject({ ok: false });
+  });
+
+  it("never sends a video from footage without its collection, which would research the web instead", () => {
+    expect(buildStartRequest(choices({ source: null }))).toEqual({ ok: false, message: expect.stringContaining("go back to Footage") });
+  });
+
+  it("counts the instruction exactly as the server stores it", async () => {
+    const { normalizeInstruction } = await import("@/lib/video/production/api/autopilot-handlers");
+    const inputs = ["a\r\nb", "a\rb", "a\u2028b\u2029c", "  tabs\tand   spaces  ", "one\n\n\n\n two", "\n\nedges\n\n", "émoji 🎬  here"];
+    for (const input of inputs) {
+      expect(normalizeInstruction(input)).toBe(normalizeVideoInstruction(input));
+      expect(storedLength(input)).toBe(normalizeInstruction(input).length);
+    }
   });
 
   it("sends a topic video with no collection, and the working title trimmed", () => {
@@ -298,7 +311,8 @@ describe("the creative direction screen's production panel (#498)", () => {
   const render = (over: Record<string, unknown> = {}) =>
     renderToStaticMarkup(
       createElement(DirectionSummary, {
-        source: { title: "Films", films: 1, minutes: 44 },
+        footage: { status: "ready", title: "Films", films: 1, minutes: 44 },
+        onChooseFootage: () => {},
         values: { format: "youtube", seconds: 300, brandId: "b", narration: true, dialogue: "balanced", budgetUsd: "", narrationCharacters: "" },
         onChange: () => {},
         brands,
@@ -324,11 +338,34 @@ describe("the creative direction screen's production panel (#498)", () => {
   });
 
   it("offers no dialogue choice for a topic video, and turns narration off and says why when the voice cannot narrate", () => {
-    const html = render({ source: null, voice: voiceFor({ narration: { engine: "elevenlabs", voiceId: "v" } }, engines(false, true)) });
+    const html = render({ footage: null, voice: voiceFor({ narration: { engine: "elevenlabs", voiceId: "v" } }, engines(false, true)) });
     expect(html).not.toContain("Original dialogue");
     expect(html).toContain("Research on the web");
     expect(html).toContain("No narration");
     expect(html).toContain("not set up on this computer");
+  });
+
+  it("holds Generate for a video from footage while its footage is read, and offers to choose it when it cannot be found", () => {
+    const disabled = (html: string) => /<button[^>]*disabled=""[^>]*>(?:(?!<\/button>)[\s\S])*Generate draft/.test(html);
+    const loading = render({ footage: { status: "loading" } });
+    expect(loading).toContain("Reading your footage");
+    expect(loading).not.toContain("Research on the web");
+    expect(disabled(loading)).toBe(true);
+    const missing = render({ footage: { status: "missing" } });
+    expect(missing).toContain("No footage chosen");
+    expect(missing).toContain("Choose footage");
+    expect(missing).not.toContain("Research on the web");
+    expect(disabled(missing)).toBe(true);
+    expect(disabled(render())).toBe(false);
+  });
+
+  it("states the most a paid voice may bill for the video, beside one narration's estimate", () => {
+    const paid = voiceFor({ narration: { engine: "elevenlabs", voiceId: "v" } }, engines(true, false));
+    const html = render({ voice: paid });
+    expect(html).toContain(`about ${narrationEstimate(300).toLocaleString("en-US")} characters for one narration`);
+    expect(html).toContain(`at most ${defaultNarrationCharacters(300).toLocaleString("en-US")} for this video, revisions included`);
+    const typed = render({ voice: paid, values: { format: "youtube", seconds: 300, brandId: "b", narration: true, dialogue: "balanced", budgetUsd: "", narrationCharacters: "5,000" } });
+    expect(typed).toContain("at most 5,000 for this video");
   });
 });
 
@@ -361,6 +398,35 @@ describe("what a generated video asks of the person (#498)", () => {
     expect(html).toContain("You approved the script");
     expect(html).toContain("narration is going ahead");
     expect(html).not.toContain("needs your decision");
+  });
+
+  describe("a title on screen, which approving the script never settles", () => {
+    const title = { code: "editorial_open", severity: "material" as const, sceneId: "scene-1", title: "Why evenings matter", message: "the title states a date" };
+    const line = { code: "editorial_open", severity: "material" as const, lineIds: ["line-1"], message: "chapter 2 never plays the break" };
+
+    it("is not offered for acceptance when it is the only hold, and sends the person to retitle it", () => {
+      const html = render("draft", { ...held, report: report([step("review-chapter")], [title]) } as AutopilotRunView);
+      expect(html).toContain("This video needs your decision");
+      expect(html).toContain("approving the script does not settle it");
+      expect(html).toContain("Open in the editor");
+      expect(html).not.toContain("Accept the script as it is");
+    });
+
+    it("is offered beside the lines approving does settle, and is named apart from them", () => {
+      const html = render("draft", { ...held, report: report([step("review-chapter")], [line, title]) } as AutopilotRunView);
+      expect(html).toContain("The script needs your decision");
+      expect(html).toContain("found a problem it could not fix");
+      expect(html).toContain("Accept the script as it is");
+      expect(html).toContain("approving the script does not settle it");
+    });
+
+    it("still needs a decision after the script is approved, while the lines' findings become notes", () => {
+      const html = render("approved", { ...held, report: report([step("review-chapter")], [{ ...line, code: "editorial_on_your_line" }, title]) } as AutopilotRunView);
+      expect(html).toContain("This video needs your decision");
+      expect(html).toContain("The title states a date.");
+      expect(html).not.toContain("nothing waits on them");
+      expect(html).not.toContain("Accept the script as it is");
+    });
   });
 
   it("shows nothing when the run asks nothing", () => {

@@ -1,10 +1,12 @@
 "use client";
 
 /**
- * The Studio home's recent productions (#498): the list, then each recent
+ * The Studio home's productions (#498): the list, then each recent
  * production's document and run read in parallel, so a card shows its real
- * length, status, collection and a frame of its footage. A production that
- * cannot be read is listed as such; one slow read never holds the others.
+ * length, status, collection and a frame of its footage. The grid shows once
+ * every recent read has answered; a production that cannot be read is listed
+ * as such and never holds the others back. Older productions are listed from
+ * the list alone, by name and last change, so every production can be opened.
  */
 import { useCallback, useEffect, useState } from "react";
 
@@ -19,7 +21,9 @@ import { useStudioApi } from "../workspace";
 const RECENT = 24;
 
 export type CardEntry = { kind: "card"; card: ProductionCard } | { kind: "unreadable"; id: string; name: string; message: string };
-export type Cards = { status: "loading" } | { status: "ready"; entries: CardEntry[]; total: number } | { status: "error"; message: string };
+/** A production past the recent ones: its name and last change from the list, or why the list could not read it. */
+export type OlderEntry = { id: string; name: string; updatedAt: string | null; problem: string | null };
+export type Cards = { status: "loading" } | { status: "ready"; entries: CardEntry[]; older: OlderEntry[] } | { status: "error"; message: string };
 
 export function useProductionCards(): { cards: Cards; reload: () => void } {
   const api = useStudioApi();
@@ -49,7 +53,8 @@ export function useProductionCards(): { cards: Cards; reload: () => void } {
           }
         })
       );
-      if (current) setCards({ status: "ready", entries, total: list.length });
+      const older = list.slice(RECENT).map((p): OlderEntry => (p.status === "ok" ? { id: p.productionId, name: p.name, updatedAt: p.updatedAt, problem: null } : { id: p.productionId, name: p.productionId, updatedAt: null, problem: p.message }));
+      if (current) setCards({ status: "ready", entries, older });
     })();
     return () => {
       current = false;

@@ -18,7 +18,7 @@ import { getBrandById, getDefaultBrandId } from "@/lib/brand";
 import { voiceSnapshot } from "@/lib/video/narration/config";
 import { checkProductionName, PRODUCTION_NAME_MAX } from "@/lib/video/studio/production-ids";
 import { defaultNarrationCharacters } from "../../autopilot/budget-limits";
-import { VIDEO_INSTRUCTION_MAX } from "../brief-limits";
+import { normalizeVideoInstruction, VIDEO_INSTRUCTION_MAX } from "../brief-limits";
 import { autopilotController, readCollectionLibrary, MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS, type ControlResult, type RunStatus } from "../../autopilot/controller";
 import { durationRange, NEW_PRODUCTION_FORMATS, newAutopilotProduction, type NewProductionFormat } from "../new-production";
 import { ID_PATTERN } from "../primitives";
@@ -93,20 +93,10 @@ const invalidBudget = (message: string) => new HttpFailure(errorResponse(400, { 
 const NARRATION_RULE = `narrationCharacters must be a whole number of characters from 1 to ${MAX_NARRATION_CHARACTERS}`;
 const validNarrationCharacters = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 1 && v <= MAX_NARRATION_CHARACTERS;
 
-/**
- * The instruction as the brief stores it (#498): a creative direction keeps its line breaks, so its paragraphs reach
- * every stage as written; each line's runs of spaces and tabs become one space, its ends are trimmed, and more than one
- * empty line in a row becomes one. Up to `VIDEO_INSTRUCTION_MAX` characters.
- */
+/** The instruction as the brief stores it (#498), by `normalizeVideoInstruction`: up to `VIDEO_INSTRUCTION_MAX` characters. */
 export function normalizeInstruction(raw: unknown): string {
   if (typeof raw !== "string") throw invalid("instruction must be text");
-  const text = raw
-    .replace(/\r\n?|\u2028|\u2029/g, "\n")
-    .split("\n")
-    .map((line) => line.replace(/[^\S\n]+/g, " ").trim())
-    .join("\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+  const text = normalizeVideoInstruction(raw);
   if (text.length === 0) throw invalid("say what the video should be about");
   if (text.length > VIDEO_INSTRUCTION_MAX) throw invalid(`the instruction can be at most ${VIDEO_INSTRUCTION_MAX.toLocaleString("en-US")} characters`);
   if (CONTROL.test(text)) throw invalid("the instruction contains characters that cannot be stored");

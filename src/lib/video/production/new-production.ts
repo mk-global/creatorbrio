@@ -105,7 +105,7 @@ export function newEditProduction({ id, name, at, format: formatId = "instagram-
 }
 
 export interface NewAutopilotProductionInput extends NewProductionInput {
-  /** The person's one instruction, at most `BRIEF_LIMITS.value` characters. */
+  /** The person's one instruction, normalized and at most `VIDEO_INSTRUCTION_MAX` characters (#498). */
   instruction: string;
   /** The intended length in seconds (#345), within the format's range; absent keeps the format's whole range. */
   durationSeconds?: number;

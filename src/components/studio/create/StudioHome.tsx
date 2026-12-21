@@ -9,9 +9,10 @@
  */
 import { ArrowRight, Film, Loader2, RefreshCw, ScrollText, Scissors, type LucideIcon } from "lucide-react";
 
+import { editedPhrase } from "@/lib/relative-time";
 import { cn } from "@/lib/utils";
 import { ProductionCardView, UnreadableCard } from "./ProductionCardView";
-import { useProductionCards } from "./useProductionCards";
+import { useProductionCards, type OlderEntry } from "./useProductionCards";
 
 export type CreationRoute = "library" | "topic" | "blank";
 
@@ -95,10 +96,10 @@ export function StudioHome({ onCreate, onOpen }: { onCreate: (route: CreationRou
             <h2 id="recent-videos" className="type-section">
               Recent videos
             </h2>
-            {cards.status === "ready" && cards.total > cards.entries.length && (
-              <span className="text-[13px] text-graphite">
-                The {cards.entries.length} most recent of {cards.total}
-              </span>
+            {cards.status === "ready" && cards.older.length > 0 && (
+              <a href="#older-videos" className="text-[13px] text-graphite underline-offset-2 hover:text-ink hover:underline">
+                The {cards.entries.length} most recent of {cards.entries.length + cards.older.length}
+              </a>
             )}
           </div>
           {cards.status === "loading" && (
@@ -131,7 +132,38 @@ export function StudioHome({ onCreate, onOpen }: { onCreate: (route: CreationRou
             </ul>
           )}
         </section>
+        {cards.status === "ready" && cards.older.length > 0 && <OlderVideos entries={cards.older} onOpen={onOpen} />}
       </div>
     </div>
+  );
+}
+
+/** Every production past the recent ones, by name and last change, so none is out of reach. */
+function OlderVideos({ entries, onOpen }: { entries: readonly OlderEntry[]; onOpen: (id: string) => void }) {
+  return (
+    <section aria-labelledby="older-videos" className="mt-14">
+      <h2 id="older-videos" className="type-section">
+        Older videos
+      </h2>
+      <ul className="mt-4 divide-y divide-rule overflow-hidden rounded-[12px] bg-sheet shadow-[inset_0_0_0_1px_var(--color-rule)]">
+        {entries.map((e) => (
+          <li key={e.id}>
+            {e.problem === null ? (
+              <button type="button" onClick={() => onOpen(e.id)} aria-label={`Open ${e.name}`} className="flex w-full items-center justify-between gap-4 px-5 py-3 text-left hover:bg-ground focus-visible:outline-2 focus-visible:-outline-offset-2">
+                <span className="min-w-0 truncate text-[15px] font-medium text-ink" title={e.name}>
+                  {e.name}
+                </span>
+                {e.updatedAt && <span className="meta shrink-0 text-graphite">Edited {editedPhrase(e.updatedAt)}</span>}
+              </button>
+            ) : (
+              <p className="flex items-center justify-between gap-4 px-5 py-3">
+                <span className="min-w-0 truncate text-[15px] text-graphite">{e.name}</span>
+                <span className="shrink-0 text-[13px] text-alert">Cannot be opened: {e.problem}</span>
+              </p>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

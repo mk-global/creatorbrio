@@ -566,6 +566,13 @@ describe("starting from a source collection (#471)", () => {
     expect((await search("x".repeat(201))).status).toBe(400);
     expect((await search("signal", { "x-creatorbrio-human-key": key }, "no-such-collection")).status).toBe(404);
     expect((await search("signal", {})).status).toBe(401);
+    // The Studio page itself searches with no credential (#493), and an agent's run token is refused.
+    expect((await search("signal came back", { "x-creatorbrio-request": "studio", "sec-fetch-site": "same-origin" })).status).toBe(200);
+    expect((await human("collection", { body: { production: (await import("./helpers/production-fixtures")).footageProduction() } })).status).toBe(201);
+    const token = (await human("runs", { body: {}, ...of("prod-footage") })).body.token as string;
+    const asAgent = await search("signal came back", { authorization: `Bearer ${token}` });
+    expect(asAgent.status).toBe(403);
+    expect(asAgent.body.error.code).toBe("forbidden");
   });
 
   it("leaves a start without a collection as it was: a script production, a run with no source, the same model calls", { timeout: 60_000 }, async () => {

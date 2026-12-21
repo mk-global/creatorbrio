@@ -19,7 +19,7 @@ import { createErrorMessage } from "@/lib/video/studio/studio-messages";
 import { buildStartRequest } from "@/lib/video/studio/video-start";
 import { cn } from "@/lib/utils";
 import { CreateHeader } from "./CreateHeader";
-import { DirectionSummary, type SummaryValues } from "./DirectionSummary";
+import { DirectionSummary, type Footage, type SummaryValues } from "./DirectionSummary";
 import { SOURCE_STEPS } from "./LibraryScreen";
 import { PresetGrid } from "./PresetGrid";
 import { useLibrary } from "./useLibrary";
@@ -75,6 +75,9 @@ export function DirectionScreen({ draft, onChange, onBack, onStarted }: { draft:
     return { collectionId: collection.id, title: collection.title, mediaIds: collection.mediaIds, chosen, minutes: us > 0 ? Math.round(us / 60_000_000) : null };
   }, [draft, collection, library.media]);
 
+  // A video from footage waits for its footage: while it is read, and when it cannot be found, nothing is sent (#498).
+  const footage: Footage = draft.kind !== "source" ? null : source ? { status: "ready", title: source.title, films: source.chosen.length, minutes: source.minutes } : draft.collectionId === null || library.collections.status !== "loading" ? { status: "missing" } : { status: "loading" };
+
   const direction = { kind: draft.kind, presetId: draft.presetId, direction: draft.direction, additional: draft.additional, dialogue: values?.dialogue ?? "balanced" };
   const remaining = remainingCharacters(direction);
 
@@ -129,7 +132,7 @@ export function DirectionScreen({ draft, onChange, onBack, onStarted }: { draft:
           </div>
           <div className="lg:sticky lg:top-8 lg:self-start">
             {values ? (
-              <DirectionSummary source={source && { title: source.title, films: source.chosen.length, minutes: source.minutes }} values={values} onChange={(next) => setEdits({ ...edits, ...next })} brands={brands} voice={voice} sending={sending} error={error} onGenerate={() => void generate()} />
+              <DirectionSummary footage={footage} onChooseFootage={onBack} values={values} onChange={(next) => setEdits({ ...edits, ...next })} brands={brands} voice={voice} sending={sending} error={error} onGenerate={() => void generate()} />
             ) : (
               <div className="panel h-[520px] animate-pulse" aria-label="Reading your settings" />
             )}

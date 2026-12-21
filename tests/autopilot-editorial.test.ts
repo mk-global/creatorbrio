@@ -761,7 +761,8 @@ describe("a title shown on screen", () => {
     // No repair: a title cites no claim, and the chapter list is outside any scene's scope.
     expect((await roles()).includes("repairer")).toBe(false);
     const open = report.findings.find((f) => f.code === "editorial_open")!;
-    expect(open).toMatchObject({ severity: "material", sceneId: expect.any(String) });
+    // The report names the title, so the Studio can tell a title's hold from a line's (#498).
+    expect(open).toMatchObject({ severity: "material", sceneId: expect.any(String), title: "Why evenings matter" });
     expect(open.message).toContain('the title "Why evenings matter" on screen');
     expect(open.message).toContain("in scenes 1 and 2");
     expect(open.message).toContain("retitle its scenes in the Outline");
@@ -776,6 +777,20 @@ describe("a title shown on screen", () => {
     expect((await roles()).slice(before)).toEqual([]);
     expect(next.report.findings.filter((f) => f.code.startsWith("editorial_"))).toEqual([]);
     expect((await doc()).stage).toBe("review");
+  });
+
+  it("stays open after the person approves the script, which settles lines but never a title (#498)", { timeout: 120_000 }, async () => {
+    await ws.create();
+    await answer("critic", FACTUAL_TITLE, 1);
+    await pass();
+    await personChange([{ op: "setScriptStatus", status: "approved" }]);
+    rubric.version = 3;
+    await answer("critic", FACTUAL_TITLE, 1 + (await roles()).filter((r) => r === "critic").length);
+    const { report } = await pass();
+    const open = report.findings.filter((f) => f.code === "editorial_open");
+    expect(open).toHaveLength(1);
+    expect(open[0]).toMatchObject({ severity: "material", title: "Why evenings matter" });
+    expect((await doc()).stage).not.toBe("review");
   });
 
   it("is reported without holding the run when its scenes are ones the person decided", { timeout: 120_000 }, async () => {

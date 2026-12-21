@@ -32,17 +32,17 @@ function StageIcon({ state }: { state: GenerationStage["state"] }) {
 
 const STATE_WORDS: Record<GenerationStage["state"], string> = { done: "done", active: "in progress", waiting: "not started", failed: "stopped here", skipped: "skipped" };
 
-export function GenerationView({ productionId, onHome, onOpenEditor }: { productionId: string; onHome: () => void; onOpenEditor: () => void }) {
+export function GenerationView({ productionId, onHome, onOpenEditor, onNoRun }: { productionId: string; onHome: () => void; onOpenEditor: () => void; onNoRun: () => void }) {
   const api = useStudioApi();
   const { session, state } = useProductionSession(api, productionId);
   const { state: runState, busy, stop, resume } = useAutopilotRun(api, session, productionId);
   const [message, setMessage] = useState<string | null>(null);
   const production = state.view?.production ?? null;
 
-  // A production with no automatic run has nothing to show here: it opens in the editor.
   useEffect(() => {
-    if (runState.status === "none") onOpenEditor();
-  }, [runState.status, onOpenEditor]);
+    // A production with no automatic run has no progress: the editor takes this place in history, so Back leaves it.
+    if (runState.status === "none") onNoRun();
+  }, [runState.status, onNoRun]);
 
   if (!production || runState.status !== "ready") {
     return (

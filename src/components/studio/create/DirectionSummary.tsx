@@ -28,6 +28,9 @@ export interface SummaryValues {
   narrationCharacters: string;
 }
 
+/** What a video from footage is made from: read, still being read, or not found (`null` for a video from a topic). */
+export type Footage = { status: "ready"; title: string; films: number; minutes: number | null } | { status: "loading" } | { status: "missing" } | null;
+
 const field = "h-10 w-full rounded-[8px] bg-sheet px-3 text-[14px] text-ink shadow-[inset_0_0_0_1px_var(--color-rule-strong)] focus-visible:outline-2 focus-visible:outline-offset-1 disabled:opacity-60";
 
 function Segmented<T extends string>({ name, options, value, onChange }: { name: string; options: ReadonlyArray<{ id: T; label: string; detail?: string }>; value: T; onChange: (v: T) => void }) {
@@ -61,7 +64,8 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 }
 
 export function DirectionSummary({
-  source,
+  footage,
+  onChooseFootage,
   values,
   onChange,
   brands,
@@ -70,7 +74,8 @@ export function DirectionSummary({
   error,
   onGenerate,
 }: {
-  source: { title: string; films: number; minutes: number | null } | null;
+  footage: Footage;
+  onChooseFootage: () => void;
   values: SummaryValues;
   onChange: (next: Partial<SummaryValues>) => void;
   brands: readonly Brand[];
@@ -81,18 +86,38 @@ export function DirectionSummary({
 }) {
   const seconds = lengthFor(values.format, values.seconds);
   const narrated = values.narration && voice.available;
+  // The most narration may bill: the allowance typed under Advanced settings, else the one derived from the length.
+  const typed = Number(values.narrationCharacters.replace(/[,\s]/g, ""));
+  const ceiling = values.narrationCharacters.trim() !== "" && Number.isSafeInteger(typed) && typed > 0 ? typed : defaultNarrationCharacters(seconds);
   return (
     <aside aria-label="Production settings" className="panel flex flex-col overflow-hidden">
       <Row label="Made from">
-        <p className="flex items-start gap-2.5 text-[15px] text-ink">
-          {source ? <Film className="mt-0.5 size-4 shrink-0 text-graphite" aria-hidden /> : <Globe className="mt-0.5 size-4 shrink-0 text-graphite" aria-hidden />}
-          <span className="min-w-0">
-            <span className="block font-semibold">{source ? source.title : "Research on the web"}</span>
-            <span className="block text-[13px] text-graphite">
-              {source ? `${source.films === 1 ? "1 film" : `${source.films} films`}${source.minutes ? ` · ${source.minutes} min of footage` : ""}` : "Sources are found and every fact is checked"}
+        {footage && footage.status !== "ready" ? (
+          <div className="flex items-start gap-2.5 text-[15px] text-ink">
+            {footage.status === "loading" ? <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin text-graphite" aria-hidden /> : <Film className="mt-0.5 size-4 shrink-0 text-alert" aria-hidden />}
+            <span className="min-w-0">
+              <span className="block font-semibold">{footage.status === "loading" ? "Reading your footage…" : "No footage chosen"}</span>
+              {footage.status === "missing" && (
+                <>
+                  <span className="block text-[13px] text-graphite">The footage this video is made from could not be found.</span>
+                  <button type="button" className="btn btn-quiet btn-sm mt-2" onClick={onChooseFootage}>
+                    Choose footage
+                  </button>
+                </>
+              )}
             </span>
-          </span>
-        </p>
+          </div>
+        ) : (
+          <p className="flex items-start gap-2.5 text-[15px] text-ink">
+            {footage ? <Film className="mt-0.5 size-4 shrink-0 text-graphite" aria-hidden /> : <Globe className="mt-0.5 size-4 shrink-0 text-graphite" aria-hidden />}
+            <span className="min-w-0">
+              <span className="block font-semibold">{footage ? footage.title : "Research on the web"}</span>
+              <span className="block text-[13px] text-graphite">
+                {footage ? `${footage.films === 1 ? "1 film" : `${footage.films} films`}${footage.minutes ? ` · ${footage.minutes} min of footage` : ""}` : "Sources are found and every fact is checked"}
+              </span>
+            </span>
+          </p>
+        )}
       </Row>
       <Row label="Platform">
         <Segmented name="Platform" options={PLATFORMS} value={values.format} onChange={(format) => onChange({ format })} />
@@ -136,11 +161,11 @@ export function DirectionSummary({
         {voice.reason && <p className="mt-2 text-[13px] text-alert">{voice.reason}</p>}
         {narrated && voice.paid && (
           <p className="mt-2 text-[13px] text-graphite">
-            ElevenLabs bills about {narrationEstimate(seconds).toLocaleString("en-US")} characters for one narration of this length; the allowance is set under Advanced settings.
+            ElevenLabs bills about {narrationEstimate(seconds).toLocaleString("en-US")} characters for one narration of this length, and at most {ceiling.toLocaleString("en-US")} for this video, revisions included. Change the allowance under Advanced settings.
           </p>
         )}
       </Row>
-      {source && (
+      {footage && (
         <Row label="Original dialogue">
           <Segmented name="Original dialogue" options={DIALOGUE_PREFERENCES} value={values.dialogue} onChange={(dialogue) => onChange({ dialogue })} />
         </Row>
@@ -171,7 +196,7 @@ export function DirectionSummary({
         </div>
       </details>
       <div className="mt-auto border-t border-rule bg-ground/60 px-5 py-4">
-        <button type="button" onClick={onGenerate} disabled={sending} className="btn btn-create h-12 w-full text-[15px]">
+        <button type="button" onClick={onGenerate} disabled={sending || (footage !== null && footage.status !== "ready")} className="btn btn-create h-12 w-full text-[15px]">
           {sending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Sparkles className="size-4" aria-hidden />}
           Generate draft
         </button>

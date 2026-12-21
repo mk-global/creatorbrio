@@ -97,6 +97,8 @@ export function buildStartRequest(c: StartChoices): BuiltStart {
       return { ok: false, message: `The narration allowance is a whole number of characters from 1 to ${MAX_NARRATION_CHARACTERS.toLocaleString("en-US")}.` };
     }
   }
+  // A video from footage is never sent without its collection: without one the server would research the web (#498).
+  if (c.direction.kind === "source" && !c.source) return { ok: false, message: "Your footage is not chosen: go back to Footage and choose it." };
   if (c.source && c.source.chosen.length === 0) return { ok: false, message: "Choose the footage the video is made from." };
   // All of a collection's media is the collection itself, as before (#471); only a part of it is named.
   const scoped = c.source && c.source.chosen.length < c.source.mediaIds.length ? c.source.mediaIds.filter((id) => c.source!.chosen.includes(id)) : null;

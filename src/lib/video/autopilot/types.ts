@@ -151,6 +151,12 @@ export interface Finding {
    */
   lineContents?: Record<string, { text: string; claimIds: string[] }>;
   /**
+   * On an editorial finding about a title on screen: the title as reviewed (#498). A title is never narrated or rewritten
+   * automatically, and approving the script does not settle it; retitling its scenes does. Absent from reports made
+   * before it was recorded.
+   */
+  title?: string;
+  /**
    * On a `narration_take_failed` finding for a take charged and not delivered
    * that has not been tried once more: the characters sending it once more is
    * expected to cost, charged again. The Studio offers "Try once more" (#366).

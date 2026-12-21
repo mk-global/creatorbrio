@@ -7,7 +7,7 @@
  * so where they disagree the person's later, specific words are the ones the
  * writer meets last. Pure, so the composed instruction is unit-tested.
  */
-import { VIDEO_INSTRUCTION_MAX } from "@/lib/video/production/brief-limits";
+import { normalizeVideoInstruction, VIDEO_INSTRUCTION_MAX } from "@/lib/video/production/brief-limits";
 
 export type CreationKind = "source" | "topic";
 
@@ -125,15 +125,9 @@ export function composeInstruction(d: CreativeDirection): string {
     .join("\n\n");
 }
 
-/** What the server counts: the instruction with each line's runs of spaces made one and its ends trimmed, as it stores it. */
+/** What the server counts: the instruction as it stores it (`normalizeVideoInstruction`, shared with the server). */
 export function storedLength(instruction: string): number {
-  return instruction
-    .replace(/\r\n?|\u2028|\u2029/g, "\n")
-    .split("\n")
-    .map((line) => line.replace(/[^\S\n]+/g, " ").trim())
-    .join("\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim().length;
+  return normalizeVideoInstruction(instruction).length;
 }
 
 /** Characters the person's own words may still use, after the preset and preference take theirs. */

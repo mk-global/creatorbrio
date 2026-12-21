@@ -718,4 +718,78 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
       if (keep) await page.screenshot({ path: path.join(keep, "locked-scene-held-line.png") as `${string}.png` });
     });
   });
+
+  // The footage path (#498): the films a person keeps chosen reach the start request as the collection and those media,
+  // and a footage video whose collection cannot be found offers no Generate at all, so it never researches the web. The
+  // library's reads are answered with a synthetic collection and the start is captured, so nothing starts; the server's
+  // own handling of the same request (the run's source, research scoped to the media) is tested in autopilot-api.test.ts.
+  it("sends the chosen films from the library as the video's collection and media, and never starts a footage video without its footage", { timeout: 120_000 }, async () => {
+    const [dawn, door] = ["a".repeat(64), "b".repeat(64)];
+    const at = "2026-12-20T00:00:00.000Z";
+    const film = (mediaId: string, originalName: string) => ({ mediaId, kind: "video", originalName, sizeBytes: 1, importedAt: at, facts: { kind: "video", container: "matroska", durationUs: 600_000_000 }, provenance: { source: "local-file", rights: "user-supplied" }, derived: { state: "succeeded", attempts: 1, files: [] } });
+    const analyses = [
+      { analyser: "creatorbrio.subtitles@1", state: "succeeded", attempts: 1, updatedAt: at, counts: { words: 120, sentences: 10 } },
+      { analyser: "creatorbrio.shots@1", state: "succeeded", attempts: 1, updatedAt: at, counts: { shots: 12 } },
+    ];
+    const library = (collections: unknown[]) => (request: HTTPRequest) => {
+      if (request.isInterceptResolutionHandled()) return;
+      const { pathname } = new URL(request.url());
+      const json = (body: unknown, status = 200) => void request.respond({ status, contentType: "application/json", body: JSON.stringify(body) });
+      if (pathname === "/api/video/library/collections") return json({ collections });
+      if (pathname === "/api/video/media") return json({ media: [film(dawn, "Signal.Shorts.S01E01.Dawn.mkv"), film(door, "Signal.Shorts.S01E02.The.Door.mkv")] });
+      if (/^\/api\/video\/library\/media\/[0-9a-f]{64}$/.test(pathname)) return json({ analyses });
+      if (pathname === "/api/video/library/collections/signal-shorts/scenes") return json({ collectionId: "signal-shorts", media: [dawn, door].map((mediaId) => ({ mediaId, analysed: true, scenes: 3 })) });
+      if (pathname === "/api/video/autopilot" && request.method() === "POST") {
+        starts.push(JSON.parse(request.postData() ?? "null"));
+        return json({ error: { code: "invalid_field", message: "the test keeps this video from starting" } }, 400);
+      }
+      void request.continue();
+    };
+    const starts: Record<string, unknown>[] = [];
+    const tab = await browser.newPage();
+    await tab.setViewport({ width: 1440, height: 900 });
+    await tab.setRequestInterception(true);
+    const kept = library([{ id: "signal-shorts", title: "Signal shorts", mediaIds: [dawn, door], createdAt: at, rights: { use: "publishable" } }]);
+    tab.on("request", kept);
+    try {
+      const named = (name: string) => tab.waitForSelector(`::-p-aria(${name})`, { timeout: 30_000 }) as Promise<ElementHandle<Element>>;
+      await tab.goto(`${app.url}/studio`, { waitUntil: "networkidle0" });
+      await (await named('[name="From my library"][role="button"]')).click();
+      // Both ready films are chosen when the collection opens; the person keeps only the first.
+      await tab.waitForFunction(() => [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].filter((b) => b.checked).length === 2, { timeout: 30_000 });
+      await tab.$$eval('input[type="checkbox"]', (boxes) => (boxes[1] as HTMLInputElement).click());
+      await tab.waitForFunction(() => [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].filter((b) => b.checked).length === 1, { timeout: 30_000 });
+      await (await named('[name="Continue to story"][role="button"]')).click();
+
+      await (await named('[name="Creative direction"][role="textbox"]')).type("Follow Mara as she decides to open the door.");
+      await tab.waitForFunction(() => document.body.innerText.includes("Signal shorts") && document.body.innerText.includes("1 film"), { timeout: 30_000 });
+      await (await named('[name="Generate draft"][role="button"]')).click();
+      await until("the start request", async () => starts.length === 1);
+      // The platform and length are the remembered preferences, so only what the footage decides is checked.
+      expect(starts[0]).toMatchObject({ collectionId: "signal-shorts", mediaIds: [dawn] });
+      expect(starts[0].instruction).toEqual(expect.stringContaining("Video type: character analysis."));
+      expect(starts[0].instruction).toEqual(expect.stringContaining("Follow Mara as she decides to open the door."));
+      await tab.waitForFunction(() => document.body.innerText.includes("the test keeps this video from starting"), { timeout: 30_000 });
+
+      // A fresh tab straight on the direction step, with no footage to be found: nothing can be generated.
+      tab.off("request", kept);
+      const none = library([]);
+      tab.on("request", none);
+      const fresh = await browser.newPage();
+      await fresh.setRequestInterception(true);
+      fresh.on("request", none);
+      try {
+        await fresh.setViewport({ width: 1440, height: 900 });
+        await fresh.goto(`${app.url}/studio?create=library&step=direction`, { waitUntil: "networkidle0" });
+        await fresh.waitForFunction(() => document.body.innerText.includes("No footage chosen"), { timeout: 30_000 });
+        expect(await fresh.$eval('::-p-aria([name="Generate draft"][role="button"])', (b) => (b as HTMLButtonElement).disabled)).toBe(true);
+        expect(await fresh.evaluate(() => document.body.innerText.includes("Research on the web"))).toBe(false);
+        expect(starts).toHaveLength(1);
+      } finally {
+        await fresh.close();
+      }
+    } finally {
+      await tab.close();
+    }
+  });
 });

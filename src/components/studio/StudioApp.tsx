@@ -54,7 +54,7 @@ export function StudioApp() {
   const chooseView = useCallback((as: "edit" | "progress") => productionId && go({ production: productionId, view: as }, true), [go, productionId]);
 
   if (productionId) {
-    if (view === "progress") return <GenerationView key={productionId} productionId={productionId} onHome={home} onOpenEditor={() => openProduction(productionId, "edit")} />;
+    if (view === "progress") return <GenerationView key={productionId} productionId={productionId} onHome={home} onOpenEditor={() => openProduction(productionId, "edit")} onNoRun={() => chooseView("edit")} />;
     if (view === "edit") {
       if (!wide) return <NarrowNotice onHome={home} />;
       return <StudioWorkspace key={productionId} productionId={productionId} onClose={home} onProgress={() => openProduction(productionId, "progress")} />;

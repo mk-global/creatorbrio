@@ -1774,13 +1774,14 @@ export class Pass {
         const shown = (view.titles.find((t) => t.text === f.title)?.sceneIds ?? []).flatMap((id) => scenes.filter((s) => s.id === id));
         const theirs = shown.every((s) => heldBy(this.doc, s) !== null);
         const where = `the title "${excerpt(f.title)}" on screen${shown.length > 0 ? ` in ${phrase(shown.map((s) => number(s.id)))}` : ""}`;
-        if (f.severity === "minor") this.findings.push({ code: "editorial_note", severity: "info", ...(shown[0] ? { sceneId: shown[0].id } : {}), message: `${head} (${where}; suggested: ${f.fix})` });
+        if (f.severity === "minor") this.findings.push({ code: "editorial_note", severity: "info", ...(shown[0] ? { sceneId: shown[0].id } : {}), title: f.title, message: `${head} (${where}; suggested: ${f.fix})` });
         else {
           // A title is never narrated, so a finding about one holds review but never the chapter's narration (#348).
           this.findings.push({
             code: theirs ? "editorial_on_your_line" : "editorial_open",
             severity: "material",
             ...(shown[0] ? { sceneId: shown[0].id } : {}),
+            title: f.title,
             message: `${head} (${where}, ${theirs ? "in a scene you decided, never rewritten" : "a title is never rewritten automatically, so retitle its scenes in the Outline to settle this"}; suggested: ${f.fix})`,
           });
         }

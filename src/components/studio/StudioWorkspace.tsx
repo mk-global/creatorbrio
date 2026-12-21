@@ -34,6 +34,18 @@ export function StudioWorkspace({ productionId, onClose, onProgress }: { product
   const { session, state } = useProductionSession(api, productionId);
   const { media, mediaLoaded, refreshMedia } = useMediaLibrary(api, state);
   const [chosenClipId, select] = useState<string | null>(null);
+  // Progress is offered only for a production an automatic run makes; one made by hand has none to show.
+  const [hasRun, setHasRun] = useState(false);
+  useEffect(() => {
+    let current = true;
+    api.autopilot(productionId).then(
+      (run) => current && setHasRun(run !== null),
+      () => undefined
+    );
+    return () => {
+      current = false;
+    };
+  }, [api, productionId]);
 
   const production = state.view?.production;
   const fps = production?.format.fps ?? 30;
@@ -105,7 +117,7 @@ export function StudioWorkspace({ productionId, onClose, onProgress }: { product
           </h1>
           <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground tabular-nums">Revision {view.revision}</span>
           <div className="ml-auto flex shrink-0 items-center gap-2">
-            {onProgress && view.production.workflow !== "footage" && (
+            {onProgress && hasRun && (
               <Button variant="ghost" size="sm" onClick={onProgress} className="gap-1.5 text-muted-foreground">
                 <ListChecks className="h-3.5 w-3.5" aria-hidden />
                 Progress
