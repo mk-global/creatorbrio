@@ -74,6 +74,29 @@ export function checkProductionName(raw: string): NameCheck {
   return { ok: true, name };
 }
 
+/** The longest name made from a text. */
+const NAME_FROM_TEXT = 60;
+
+/**
+ * A production name made from a person's words when they gave none: one line,
+ * the text's whitespace made single spaces, cut at a word to at most 60
+ * characters with an ellipsis. The server names a video started without a
+ * title from its instruction this way, and the Studio from the creator's own
+ * direction, so a preset's words never name it (#498).
+ */
+export function nameFromText(raw: string): string {
+  const text = raw.replace(/\s+/g, " ").trim();
+  if (text.length <= NAME_FROM_TEXT) return text;
+  // Cut by code points, so an emoji or other astral character is never split in half.
+  let cut = "";
+  for (const ch of text) {
+    if (cut.length + ch.length > NAME_FROM_TEXT - 1) break;
+    cut += ch;
+  }
+  const space = cut.lastIndexOf(" ");
+  return `${(space > 30 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
 /** C0 and C1 control characters, which the document refuses in text. */
 export function hasControlCharacter(value: string): boolean {
   for (let i = 0; i < value.length; i++) {

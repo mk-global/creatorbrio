@@ -10,7 +10,7 @@
 import { ChevronDown, Film, Globe, Loader2, Sparkles } from "lucide-react";
 
 import { brandDisplayName } from "@/lib/brand-display";
-import { defaultNarrationCharacters, narrationEstimate } from "@/lib/video/autopilot/budget-limits";
+import { defaultNarrationCharacters, MAX_BUDGET_USD, narrationEstimate } from "@/lib/video/autopilot/budget-limits";
 import { DIALOGUE_PREFERENCES, type DialoguePreference } from "@/lib/video/studio/creative-presets";
 import type { VideoFormat } from "@/lib/video/studio/creation-prefs";
 import type { VoiceChoice } from "@/lib/video/studio/narration-choice";
@@ -61,6 +61,12 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
       {children}
     </div>
   );
+}
+
+/** The model spending limit the video starts with: the one typed under Advanced settings when it is a valid amount, else the Studio's. */
+function spendingLimit(typed: string): string {
+  const n = Number(typed.trim());
+  return `$${(typed.trim() !== "" && Number.isFinite(n) && n > 0 && n <= MAX_BUDGET_USD ? n : STUDIO_BUDGET_USD).toFixed(2)}`;
 }
 
 export function DirectionSummary({
@@ -205,7 +211,7 @@ export function DirectionSummary({
             {error}
           </p>
         )}
-        <p className="mt-3 text-center text-[12.5px] text-graphite">Uses your Claude Code, up to the spending limit. You can edit everything after.</p>
+        <p className="mt-3 text-center text-[12.5px] text-graphite">Uses your Claude Code, up to {spendingLimit(values.budgetUsd)} of model spending. You can edit everything after.</p>
       </div>
     </aside>
   );

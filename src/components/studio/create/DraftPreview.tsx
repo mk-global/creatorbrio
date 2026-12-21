@@ -32,7 +32,7 @@ export function DraftPreview({ productionId, rendered, landscape, onOpenEditor }
 
   return (
     <section aria-label="Your draft" className="panel overflow-hidden">
-      <div className={cn("flex items-center justify-center bg-ink", landscape ? "aspect-video" : "aspect-video")}>
+      <div className="flex aspect-video items-center justify-center bg-ink">
         {rendered && render ? (
           <video src={renderFileUrl(productionId, render.renderId, "video.mp4")} controls playsInline preload="metadata" className={cn("h-full", landscape ? "w-full" : "aspect-[9/16]")} />
         ) : (

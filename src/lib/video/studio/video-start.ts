@@ -7,7 +7,7 @@
 import { MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS } from "@/lib/video/autopilot/budget-limits";
 import { VIDEO_INSTRUCTION_MAX } from "@/lib/video/production/brief-limits";
 import { composeInstruction, storedLength, type CreativeDirection } from "./creative-presets";
-import { checkProductionName } from "./production-ids";
+import { checkProductionName, nameFromText } from "./production-ids";
 import type { VideoFormat } from "./creation-prefs";
 
 /**
@@ -86,6 +86,10 @@ export function buildStartRequest(c: StartChoices): BuiltStart {
     const checked = checkProductionName(c.title);
     if (!checked.ok) return { ok: false, message: `The working title: ${checked.message}` };
     title = checked.name;
+  } else {
+    // Untitled, the video is named from the creator's own direction, never from the preset's words the instruction opens with.
+    const named = checkProductionName(nameFromText(c.direction.direction));
+    if (named.ok) title = named.name;
   }
   const budget = c.budgetUsd.trim() === "" ? STUDIO_BUDGET_USD : Number(c.budgetUsd);
   if (!Number.isFinite(budget) || budget <= 0 || budget > MAX_BUDGET_USD) return { ok: false, message: `The model spending limit is more than $0 and at most $${MAX_BUDGET_USD}.` };

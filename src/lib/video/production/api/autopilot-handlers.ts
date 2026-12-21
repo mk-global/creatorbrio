@@ -16,7 +16,7 @@
  */
 import { getBrandById, getDefaultBrandId } from "@/lib/brand";
 import { voiceSnapshot } from "@/lib/video/narration/config";
-import { checkProductionName, PRODUCTION_NAME_MAX } from "@/lib/video/studio/production-ids";
+import { checkProductionName, nameFromText, PRODUCTION_NAME_MAX } from "@/lib/video/studio/production-ids";
 import { defaultNarrationCharacters } from "../../autopilot/budget-limits";
 import { normalizeVideoInstruction, VIDEO_INSTRUCTION_MAX } from "../brief-limits";
 import { autopilotController, readCollectionLibrary, MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS, type ControlResult, type RunStatus } from "../../autopilot/controller";
@@ -27,8 +27,6 @@ import type { ApiContext } from "./handlers";
 import { authorize, run } from "./handlers";
 import { errorResponse, failureResponse, HttpFailure, okResponse, readJsonObject, selectFields } from "./http";
 
-/** The longest name made from an instruction. */
-const NAME_FROM_INSTRUCTION = 60;
 /** Control characters other than the line break, which an instruction keeps (#498). */
 const CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f]/;
 
@@ -103,20 +101,6 @@ export function normalizeInstruction(raw: unknown): string {
   return text;
 }
 
-function nameFrom(raw: string): string {
-  // The name is one line: the instruction's first paragraph, its line breaks made spaces.
-  const instruction = raw.replace(/\s+/g, " ").trim();
-  if (instruction.length <= NAME_FROM_INSTRUCTION) return instruction;
-  // Cut by code points, so an emoji or other astral character is never split in half.
-  let cut = "";
-  for (const ch of instruction) {
-    if (cut.length + ch.length > NAME_FROM_INSTRUCTION - 1) break;
-    cut += ch;
-  }
-  const space = cut.lastIndexOf(" ");
-  return `${(space > 30 ? cut.slice(0, space) : cut).trimEnd()}…`;
-}
-
 export function startAutopilot(request: Request): Promise<Response> {
   return run(async () => {
     const { ctx } = await authorize(request, null, { human: true });
@@ -176,7 +160,7 @@ export function startAutopilot(request: Request): Promise<Response> {
     const productionId = ctx.newId("auto");
     const created = await ctx.store.create(
       // The brand's narration default becomes the production's own voice, fixed from here on (#347).
-      newAutopilotProduction({ id: productionId, name: title ?? nameFrom(instruction), at: ctx.now(), format, brandId: brand.id, instruction, voice: voiceSnapshot(brand.narration), ...(seconds === undefined ? {} : { durationSeconds: seconds as number }), ...(collectionId === undefined ? {} : { fromCollection: true }) })
+      newAutopilotProduction({ id: productionId, name: title ?? nameFromText(instruction), at: ctx.now(), format, brandId: brand.id, instruction, voice: voiceSnapshot(brand.narration), ...(seconds === undefined ? {} : { durationSeconds: seconds as number }), ...(collectionId === undefined ? {} : { fromCollection: true }) })
     );
     if (created.status !== "applied") return failureResponse(created);
     // A new run researches, checks and scripts (#345); a run started before keeps its own pipeline.

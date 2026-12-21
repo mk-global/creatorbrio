@@ -1,9 +1,10 @@
 /**
  * Which voice a new video would be narrated with, and whether it can be here
- * (#498), as the server resolves it (`src/lib/video/narration/config.ts`): a
- * brand's own default voice and its engine, or, for a brand without one, the
- * installation's engine, ElevenLabs first. Pure, so the creative direction
- * screen and its tests agree with the server.
+ * (#498), as the server resolves it (`resolveVoice()` in
+ * `src/lib/video/narration/config.ts`): the brand's own default voice, whose
+ * engine must be set up here. A brand without a voice cannot narrate: the
+ * server refuses it rather than choose a voice for it. Pure, so the creative
+ * direction screen and its tests agree with the server.
  */
 import type { Brand } from "@/types/brand";
 
@@ -26,18 +27,19 @@ export interface VoiceChoice {
 
 export function voiceFor(brand: Pick<Brand, "narration"> | null, engines: NarrationEngines | null): VoiceChoice {
   const own = brand?.narration ?? null;
-  if (engines === null) return { engine: own?.engine ?? null, label: "Checking the voices on this computer…", available: false, paid: own?.engine === "elevenlabs", reason: null };
-  const engine = own ? own.engine : engines.elevenlabs.configured ? "elevenlabs" : engines.local.configured ? "local" : null;
-  if (engine === null) return { engine, label: "No voice is set up", available: false, paid: false, reason: "No narration voice is set up on this computer, so this video can only be silent." };
+  if (!own) return { engine: null, label: "This brand has no voice", available: false, paid: false, reason: "This brand has no narration voice, so its video can only be silent. Set one on the Brands screen (Edit brand, then Narration voice), or choose another brand." };
+  // A voice saved without its engine is narrated by the installation's, as the server does.
+  const engine = own.engine ?? (engines === null ? null : engines.elevenlabs.configured ? "elevenlabs" : engines.local.configured ? "local" : null);
+  if (engines === null) return { engine, label: "Checking the voices on this computer…", available: false, paid: engine === "elevenlabs", reason: null };
+  if (engine === null) return { engine, label: "No voice is set up", available: false, paid: false, reason: "No narration engine is set up on this computer, so this video can only be silent." };
   const configured = engines[engine].configured;
   const name = engine === "elevenlabs" ? "ElevenLabs" : "Local voice";
-  const label = own ? `${name} · ${own.voiceId}` : engine === "local" ? "Local voice on this computer" : "ElevenLabs";
   return {
     engine,
-    label,
+    label: `${name} · ${own.voiceId}`,
     available: configured,
     paid: engine === "elevenlabs",
-    reason: configured ? null : `This brand's voice uses ${name === "Local voice" ? "the local voice" : "ElevenLabs"}, which is not set up on this computer. Choose another brand, or the video will be silent.`,
+    reason: configured ? null : `This brand's voice uses ${engine === "local" ? "the local voice" : "ElevenLabs"}, which is not set up on this computer. Choose another brand, or the video will be silent.`,
   };
 }
 

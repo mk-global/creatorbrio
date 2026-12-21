@@ -24,6 +24,8 @@ import { lengthWords, mediaLabel, runningTime, thumbnailAtUs } from "@/lib/video
 import { defaultVideoBrand, voiceFor, type NarrationEngines } from "@/lib/video/studio/narration-choice";
 import { cardStatus, productionCard, thumbnailOf } from "@/lib/video/studio/production-cards";
 import type { AutopilotRunView } from "@/lib/video/studio/types";
+import { nameFromText } from "@/lib/video/studio/production-ids";
+import { startErrorMessage } from "@/lib/video/studio/studio-messages";
 import { buildStartRequest, DEFAULT_LENGTH, LENGTHS, lengthFor, STUDIO_BUDGET_USD, type StartChoices } from "@/lib/video/studio/video-start";
 import type { Brand } from "@/types/brand";
 
@@ -74,7 +76,7 @@ describe("the start request (#498)", () => {
     const built = buildStartRequest(choices());
     expect(built).toEqual({
       ok: true,
-      request: { instruction: composeInstruction(direction()), format: "youtube", durationSeconds: 300, brandId: "brand-a", budgetUsd: STUDIO_BUDGET_USD, narration: true, collectionId: "films" },
+      request: { instruction: composeInstruction(direction()), format: "youtube", durationSeconds: 300, brandId: "brand-a", budgetUsd: STUDIO_BUDGET_USD, narration: true, collectionId: "films", title: "Follow the doctor who trusts no one." },
     });
   });
 
@@ -82,6 +84,18 @@ describe("the start request (#498)", () => {
     const built = buildStartRequest(choices({ source: { collectionId: "films", mediaIds: ["m1", "m2", "m3"], chosen: ["m3", "m1"] } }));
     expect(built.ok && built.request.mediaIds).toEqual(["m1", "m3"]);
     expect(buildStartRequest(choices({ source: { collectionId: "films", mediaIds: ["m1"], chosen: [] } }))).toMatchObject({ ok: false });
+  });
+
+  it("names an untitled video from the creator's own direction, never from the preset's words the instruction opens with", () => {
+    const long = buildStartRequest(choices({ direction: direction({ direction: "A study of a man who\n\nmeasures every kindness against what it will cost him later in the week" }) }));
+    expect(long.ok && long.request.title).toBe(nameFromText("A study of a man who measures every kindness against what it will cost him later in the week"));
+    expect(long.ok && long.request.title).toMatch(/^A study of a man who measures every kindness against what…$/);
+    for (const preset of SOURCE_PRESETS) {
+      const built = buildStartRequest(choices({ direction: direction({ presetId: preset.id }) }));
+      expect(built.ok && built.request.instruction.startsWith("Video type:")).toBe(preset.id !== "custom");
+      expect(built.ok && built.request.title).toBe("Follow the doctor who trusts no one.");
+    }
+    expect(buildStartRequest(choices({ title: "  My cut  " }))).toMatchObject({ ok: true, request: { title: "My cut" } });
   });
 
   it("never sends a video from footage without its collection, which would research the web instead", () => {
@@ -159,19 +173,20 @@ describe("the voice a video would be narrated with (#498)", () => {
     expect(voiceFor(local, engines(false, true))).toMatchObject({ engine: "local", available: true, paid: false });
   });
 
-  it("is the installation's for a brand without one, ElevenLabs first, and none when nothing is set up", () => {
-    expect(voiceFor({}, engines(false, true))).toMatchObject({ engine: "local", available: true, label: "Local voice on this computer" });
-    expect(voiceFor({}, engines(true, true))).toMatchObject({ engine: "elevenlabs", available: true });
-    expect(voiceFor({}, engines(false, false))).toMatchObject({ engine: null, available: false });
-    expect(voiceFor({}, null)).toMatchObject({ available: false, reason: null });
+  it("is none for a brand without a voice of its own, which the server refuses to narrate, whatever is set up here", () => {
+    for (const set of [engines(true, true), engines(false, true), null]) {
+      expect(voiceFor({}, set)).toMatchObject({ engine: null, available: false, paid: false, reason: expect.stringContaining("Brands screen") });
+    }
+    expect(voiceFor(paid, null)).toMatchObject({ available: false, reason: null });
   });
 
-  it("starts a video on the remembered brand, else the brand chosen when its voice can narrate here, else the first that can", () => {
-    const brands = [{ id: "wellness", ...paid }, { id: "commentary" }, { id: "spare" }];
+  it("starts a video on the remembered brand, else the brand chosen when its voice can narrate here, else the first that can, never a brand without a voice while one can", () => {
+    const brands = [{ id: "wellness", ...paid }, { id: "commentary", ...local }, { id: "spare" }];
     expect(defaultVideoBrand(brands, "spare", "wellness", engines(false, true))).toBe("spare");
     expect(defaultVideoBrand(brands, "gone", "wellness", engines(false, true))).toBe("commentary");
     expect(defaultVideoBrand(brands, null, "wellness", engines(true, true))).toBe("wellness");
-    expect(defaultVideoBrand(brands, null, "spare", engines(false, true))).toBe("spare");
+    expect(defaultVideoBrand(brands, null, "spare", engines(false, true))).toBe("commentary");
+    expect(defaultVideoBrand([{ id: "wellness", ...paid }, { id: "spare" }], null, "spare", engines(true, false))).toBe("wellness");
     expect(defaultVideoBrand([{ id: "wellness", ...paid }], null, "wellness", engines(false, false))).toBe("wellness");
   });
 });
@@ -316,7 +331,7 @@ describe("the creative direction screen's production panel (#498)", () => {
         values: { format: "youtube", seconds: 300, brandId: "b", narration: true, dialogue: "balanced", budgetUsd: "", narrationCharacters: "" },
         onChange: () => {},
         brands,
-        voice: voiceFor({}, engines(false, true)),
+        voice: voiceFor({ narration: { engine: "local", voiceId: "af_heart" } }, engines(false, true)),
         sending: false,
         error: null,
         onGenerate: () => {},
@@ -331,7 +346,7 @@ describe("the creative direction screen's production panel (#498)", () => {
     expect([...html.matchAll(/<option value="(\d+)"/g)].map((m) => Number(m[1]))).toEqual(LENGTHS.youtube.map((l) => l.seconds));
     expect(html).toContain("Your brand");
     expect(html).toContain("Narrated");
-    expect(html).toContain("Local voice on this computer");
+    expect(html).toContain("Local voice · af_heart");
     expect(html).toContain(defaultNarrationCharacters(300).toLocaleString("en-US"));
     expect(html).toContain("Original dialogue");
     expect(html).toContain("Generate draft");
@@ -366,6 +381,13 @@ describe("the creative direction screen's production panel (#498)", () => {
     expect(html).toContain(`at most ${defaultNarrationCharacters(300).toLocaleString("en-US")} for this video, revisions included`);
     const typed = render({ voice: paid, values: { format: "youtube", seconds: 300, brandId: "b", narration: true, dialogue: "balanced", budgetUsd: "", narrationCharacters: "5,000" } });
     expect(typed).toContain("at most 5,000 for this video");
+  });
+
+  it("states the model spending limit the video starts with beside Generate: the Studio's, or a valid amount typed under Advanced settings", () => {
+    expect(render()).toContain(`up to $${STUDIO_BUDGET_USD.toFixed(2)} of model spending`);
+    const typed = (budgetUsd: string) => render({ values: { format: "youtube", seconds: 300, brandId: "b", narration: true, dialogue: "balanced", budgetUsd, narrationCharacters: "" } });
+    expect(typed("20")).toContain("up to $20.00 of model spending");
+    expect(typed("abc")).toContain(`up to $${STUDIO_BUDGET_USD.toFixed(2)} of model spending`);
   });
 });
 
@@ -431,5 +453,23 @@ describe("what a generated video asks of the person (#498)", () => {
 
   it("shows nothing when the run asks nothing", () => {
     expect(render("draft", { ...held, report: report([step("check-render")]) } as AutopilotRunView)).toBe("");
+  });
+});
+
+describe("why a video was not started, in the creator's words (#498)", () => {
+  const refused = (message: string, code = "invalid_field") => startErrorMessage({ code, message, details: {} } as Parameters<typeof startErrorMessage>[0]);
+
+  it("never shows the request's field names for refused footage or a refused brand", () => {
+    for (const message of ["collectionId must name one of your source collections", "mediaIds must name transcribed media; start once each chosen media is transcribed"]) {
+      const words = refused(message);
+      expect(words).toContain("your footage could not be used");
+      expect(words).toContain("Go back to Footage");
+      expect(words).not.toMatch(/collectionId|mediaIds/);
+    }
+    expect(refused("brandId must name one of your brands")).toBe("The video was not started: the brand could not be found. Choose another brand.");
+  });
+
+  it("keeps the server's own words for any other refusal", () => {
+    expect(refused("the instruction can be at most 10,000 characters")).toBe("The production was not created: the instruction can be at most 10,000 characters");
   });
 });

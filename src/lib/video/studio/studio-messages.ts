@@ -60,6 +60,19 @@ export function createErrorMessage(error: ApiErrorLike): string {
   }
 }
 
+/**
+ * Why a video from the creative direction screen was not started (#498): a
+ * refused collection, media or brand in words a creator can act on, never the
+ * request's field names; anything else as `createErrorMessage` words it.
+ */
+export function startErrorMessage(error: ApiErrorLike): string {
+  if (error.code === "invalid_field" && /^(collectionId|mediaIds) /.test(error.message)) {
+    return "The video was not started: your footage could not be used. It may have been removed, or a chosen film is not transcribed yet. Go back to Footage and choose it again.";
+  }
+  if (error.code === "invalid_field" && /^brandId /.test(error.message)) return "The video was not started: the brand could not be found. Choose another brand.";
+  return createErrorMessage(error);
+}
+
 /** Any other failure to read from the API (a list, a session check). */
 export function readErrorMessage(error: ApiErrorLike, what: string): string {
   return error.code === "network_error" ? UNREACHABLE : `${what} could not be read: ${error.message}`;

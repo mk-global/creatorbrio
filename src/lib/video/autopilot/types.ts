@@ -96,7 +96,7 @@ export interface RunRecord {
   source?: {
     collectionId: string;
     /**
-     * The media of the collection the person chose (#498), in the collection's order; absent means all of them, as
+     * The media of the collection the person chose (#498), in the order the start request named them (the Studio sends the collection's order); absent means all of them, as
      * before. The run reads the collection through a view narrowed to these media (`scopeLibrary`).
      */
     mediaIds?: string[];

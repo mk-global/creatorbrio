@@ -40,7 +40,6 @@ export function thumbnailOf(production: Production): ProductionCard["thumbnail"]
   return { mediaId: first.mediaId, atUs: Math.round(first.inUs + (first.outUs - first.inUs) / 3) };
 }
 
-/** The status a card shows: what a run is doing, or Draft for a production made by hand. */
 /**
  * Whether every decision the run reports is the editorial review's note on a line of a script the person approved:
  * they decided by approving it, so the notes stay notes and the video waits on nothing (#498).
@@ -51,6 +50,7 @@ function onlyAcceptedNotes(production: Production, run: AutopilotRunView): boole
   return material.length > 0 && material.every((f) => f.code === "editorial_on_your_line");
 }
 
+/** The status a card shows: what a run is doing, or Draft for a production made by hand. */
 export function cardStatus(production: Production, run: AutopilotRunView | null): ProductionCard["status"] {
   if (!run) return { label: "Draft", tone: "neutral" };
   const status = autopilotStatus(run);

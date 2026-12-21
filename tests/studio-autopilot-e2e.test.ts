@@ -723,7 +723,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
   // and a footage video whose collection cannot be found offers no Generate at all, so it never researches the web. The
   // library's reads are answered with a synthetic collection and the start is captured, so nothing starts; the server's
   // own handling of the same request (the run's source, research scoped to the media) is tested in autopilot-api.test.ts.
-  it("sends the chosen films from the library as the video's collection and media, and never starts a footage video without its footage", { timeout: 120_000 }, async () => {
+  it("sends the chosen films from the library as the video's collection and media, never starts a footage video without its footage, and says when the brands cannot be read", { timeout: 150_000 }, async () => {
     const [dawn, door] = ["a".repeat(64), "b".repeat(64)];
     const at = "2026-12-20T00:00:00.000Z";
     const film = (mediaId: string, originalName: string) => ({ mediaId, kind: "video", originalName, sizeBytes: 1, importedAt: at, facts: { kind: "video", container: "matroska", durationUs: 600_000_000 }, provenance: { source: "local-file", rights: "user-supplied" }, derived: { state: "succeeded", attempts: 1, files: [] } });
@@ -787,6 +787,30 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
         expect(starts).toHaveLength(1);
       } finally {
         await fresh.close();
+      }
+
+      // Brands that cannot be read leave no endless placeholder: the panel says so and offers to try again.
+      const broken = await browser.newPage();
+      await broken.setRequestInterception(true);
+      let brandReads = 0;
+      broken.on("request", (request) => {
+        if (request.isInterceptResolutionHandled()) return;
+        if (new URL(request.url()).pathname === "/api/brands") {
+          brandReads += 1;
+          return void request.respond({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "the test keeps the brands from loading" }) });
+        }
+        none(request);
+      });
+      try {
+        await broken.setViewport({ width: 1440, height: 900 });
+        await broken.goto(`${app.url}/studio?create=topic`, { waitUntil: "networkidle0" });
+        await broken.waitForFunction(() => document.body.innerText.includes("Your brands could not be read."), { timeout: 30_000 });
+        expect(await broken.$('::-p-aria([name="Generate draft"][role="button"])')).toBeNull();
+        const before = brandReads;
+        await (await broken.waitForSelector('::-p-aria([name="Try again"][role="button"])', { timeout: 30_000 }))!.click();
+        await until("the brands read again", async () => brandReads > before);
+      } finally {
+        await broken.close();
       }
     } finally {
       await tab.close();

@@ -15,7 +15,7 @@ import { StudioApiError } from "@/lib/video/studio/api";
 import { presetsFor, remainingCharacters } from "@/lib/video/studio/creative-presets";
 import { readPrefs, writePrefs, type CreationDraft } from "@/lib/video/studio/creation-prefs";
 import { defaultVideoBrand, voiceFor } from "@/lib/video/studio/narration-choice";
-import { createErrorMessage } from "@/lib/video/studio/studio-messages";
+import { startErrorMessage } from "@/lib/video/studio/studio-messages";
 import { buildStartRequest } from "@/lib/video/studio/video-start";
 import { cn } from "@/lib/utils";
 import { CreateHeader } from "./CreateHeader";
@@ -36,7 +36,7 @@ const DIRECTION_HINT = {
 const textArea = "w-full rounded-[10px] bg-sheet px-4 py-3 text-[15px] leading-relaxed text-ink shadow-[inset_0_0_0_1px_var(--color-rule-strong)] placeholder:text-placeholder focus-visible:outline-2 focus-visible:outline-offset-1";
 
 export function DirectionScreen({ draft, onChange, onBack, onStarted }: { draft: CreationDraft; onChange: (next: CreationDraft) => void; onBack: () => void; onStarted: (productionId: string) => void }) {
-  const { brands, selectedBrandId } = useApp();
+  const { brands, selectedBrandId, error: brandsError, reload: reloadBrands } = useApp();
   const status = useAppStatus();
   const engines = status?.narration?.engines ?? null;
   const api = useStudioApi();
@@ -92,7 +92,7 @@ export function DirectionScreen({ draft, onChange, onBack, onStarted }: { draft:
       writePrefs({ format: values.format, seconds: built.request.durationSeconds, brandId: values.brandId, narration: values.narration, dialogue: values.dialogue });
       onStarted(started.productionId);
     } catch (e) {
-      setError(createErrorMessage(e instanceof StudioApiError ? e : new StudioApiError(0, "unexpected_error", "something went wrong in the page")));
+      setError(startErrorMessage(e instanceof StudioApiError ? e : new StudioApiError(0, "unexpected_error", "something went wrong in the page")));
       setSending(false);
     }
   }
@@ -133,6 +133,14 @@ export function DirectionScreen({ draft, onChange, onBack, onStarted }: { draft:
           <div className="lg:sticky lg:top-8 lg:self-start">
             {values ? (
               <DirectionSummary footage={footage} onChooseFootage={onBack} values={values} onChange={(next) => setEdits({ ...edits, ...next })} brands={brands} voice={voice} sending={sending} error={error} onGenerate={() => void generate()} />
+            ) : brands.length === 0 && brandsError ? (
+              <div className="panel p-6" role="alert">
+                <p className="text-[15px] font-semibold text-ink">Your brands could not be read.</p>
+                <p className="mt-1.5 text-[14px] text-graphite">A video is made with one of your brands, so nothing can be generated until they load.</p>
+                <button type="button" className="btn btn-quiet btn-sm mt-4" onClick={() => void reloadBrands()}>
+                  Try again
+                </button>
+              </div>
             ) : (
               <div className="panel h-[520px] animate-pulse" aria-label="Reading your settings" />
             )}
