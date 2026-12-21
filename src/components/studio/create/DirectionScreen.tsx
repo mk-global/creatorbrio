@@ -42,9 +42,11 @@ export function DirectionScreen({ draft, onChange, onBack, onStarted }: { draft:
   const api = useStudioApi();
   const library = useLibrary(draft.kind === "source" ? draft.collectionId : null);
   // The status may never answer; after a short wait the panel opens without it, and the voice says it is still being checked.
+  // The wait outlasts the status's two-second bound on reading the local voices (#502), so a slow speech server does not
+  // open the panel on one brand and switch it to another when the status arrives.
   const [waited, setWaited] = useState(false);
   useEffect(() => {
-    const timer = setTimeout(() => setWaited(true), 1500);
+    const timer = setTimeout(() => setWaited(true), 3000);
     return () => clearTimeout(timer);
   }, []);
   const [sending, setSending] = useState(false);

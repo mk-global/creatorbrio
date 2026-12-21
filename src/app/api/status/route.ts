@@ -14,7 +14,9 @@ import { localVoiceList, narrationInstallation } from "@/lib/video/narration/con
 /**
  * What Settings and Home tell a person about this computer (#175): whether
  * Claude Code can be found, and whether image generation is set up. Read-only,
- * no network call, and nothing in it is a path, a URL or a secret. Image
+ * with one network call only, to the local speech server on this computer for
+ * its voices (bounded to two seconds and kept for a minute, #502), and nothing
+ * in it is a path, a URL or a secret. Image
  * generation is read through the capability registry, the same answer the
  * planner gets, so no API module reaches the image client (#35). Whether the
  * image service is running is only known when a design asks it for an image,
