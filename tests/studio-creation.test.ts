@@ -17,7 +17,7 @@ import { readinessOf } from "@/components/studio/create/useLibrary";
 import { defaultNarrationCharacters, narrationEstimate } from "@/lib/video/autopilot/budget-limits";
 import { normalizeVideoInstruction, VIDEO_INSTRUCTION_MAX } from "@/lib/video/production/brief-limits";
 import { durationRange, NEW_PRODUCTION_FORMATS, newAutopilotProduction, newEditProduction } from "@/lib/video/production/new-production";
-import { composeInstruction, presetsFor, remainingCharacters, SOURCE_PRESETS, storedLength, TOPIC_PRESETS, type CreativeDirection } from "@/lib/video/studio/creative-presets";
+import { composeInstruction, PRESET_DEFERS, presetsFor, remainingCharacters, SOURCE_PRESETS, storedLength, TOPIC_PRESETS, type CreativeDirection } from "@/lib/video/studio/creative-presets";
 import { DEFAULT_PREFS, readDraft, readPrefs, writeDraft, writePrefs, emptyDraft } from "@/lib/video/studio/creation-prefs";
 import { draftRendered, generationStages } from "@/lib/video/studio/generation-stages";
 import { lengthWords, mediaLabel, runningTime, thumbnailAtUs } from "@/lib/video/studio/media-labels";
@@ -151,6 +151,7 @@ describe("the presets and the instruction (#498)", () => {
     const parts = composed.split("\n\n");
     expect(composed.startsWith(words)).toBe(true);
     expect(parts[2]).toMatch(/^Video type: character analysis\./);
+    expect(parts[2].endsWith(PRESET_DEFERS)).toBe(true);
     expect(composed).toContain("Additional instructions:\nEnd on the bus scene.");
     expect(parts.at(-1)).toMatch(/^Original dialogue: let the characters' own lines carry/);
     // A topic video has no footage, so no dialogue preference.

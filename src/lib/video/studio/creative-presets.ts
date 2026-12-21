@@ -1,11 +1,12 @@
 /**
  * The creative direction screen's video types and how a choice reaches
  * automatic production (#498). A preset is not a separate engine: it is a few
- * sentences of direction put at the head of the instruction the brief stores,
- * which research, the script writer and the critic each read whole. The
- * person's own direction follows it, and their words come after the preset's,
- * so where they disagree the person's later, specific words are the ones the
- * writer meets last. Pure, so the composed instruction is unit-tested.
+ * sentences of direction put after the person's own direction in the
+ * instruction the brief stores, which research, the script writer and the
+ * critic each read whole. The person's words open the instruction, because
+ * topic research searches the web from its opening words, and the preset says
+ * that where the two differ the person's direction wins. Pure, so the composed
+ * instruction is unit-tested.
  */
 import { normalizeVideoInstruction, VIDEO_INSTRUCTION_MAX } from "@/lib/video/production/brief-limits";
 
@@ -40,7 +41,7 @@ export const SOURCE_PRESETS: readonly VideoPreset[] = [
     label: "Scene breakdown",
     blurb: "One scene, examined moment by moment",
     direction:
-      "Video type: scene breakdown. Choose the most revealing scene, or the one named below, and examine it closely: what each line does, what changes between the characters, and why the scene matters to the whole story. Play its key lines in the characters' own words and explain each turn between them.",
+      "Video type: scene breakdown. Choose the most revealing scene, or the one named in the direction above, and examine it closely: what each line does, what changes between the characters, and why the scene matters to the whole story. Play its key lines in the characters' own words and explain each turn between them.",
   },
   {
     id: "video-essay",
@@ -111,13 +112,18 @@ export interface CreativeDirection {
 }
 
 /**
- * The instruction the brief stores: the preset's direction, the person's own
- * direction, their additional instructions under a heading, and, for a video
- * made from footage, the dialogue preference, in paragraphs. Empty parts are
- * left out; nothing is cut short.
+ * The instruction the brief stores: the person's own direction, the preset's
+ * direction with the person's taking precedence, their additional
+ * instructions under a heading, and, for a video made from footage, the
+ * dialogue preference, in paragraphs. Empty parts are left out; nothing is cut
+ * short.
  */
+/** Said after a preset, which follows the person's direction, so their specific words still win where the two differ. */
+export const PRESET_DEFERS = "Where the direction above asks for something different, follow the direction above.";
+
 export function composeInstruction(d: CreativeDirection): string {
-  const preset = presetsFor(d.kind).find((p) => p.id === d.presetId)?.direction ?? null;
+  const sentence = presetsFor(d.kind).find((p) => p.id === d.presetId)?.direction ?? null;
+  const preset = sentence && `${sentence} ${PRESET_DEFERS}`;
   const dialogue = d.kind === "source" ? (DIALOGUE_PREFERENCES.find((p) => p.id === d.dialogue)?.direction ?? null) : null;
   const additional = d.additional.trim();
   // The person's words come first: topic research searches the web from the instruction's opening words (`searchQuery`),

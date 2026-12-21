@@ -10,9 +10,10 @@ export const DEFAULT_BUDGET_USD = 8;
 export const MAX_BUDGET_USD = 50;
 
 /**
- * The largest narration cap a person may set, in characters (#348). There is
- * no default: nothing is narrated until the person chooses a cap, because
- * narration spends their provider's credits.
+ * The largest narration cap a person may set, in characters (#348). Through
+ * the API a run without a cap is silent; `narration: true` without a figure
+ * takes `defaultNarrationCharacters` for its length (#498), which the Studio
+ * sends when narration is on and states before a paid voice is used.
  */
 export const MAX_NARRATION_CHARACTERS = 200_000;
 
