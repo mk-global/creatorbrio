@@ -478,8 +478,9 @@ describe.skipIf(SKIP)("the Design C app in a browser", () => {
     const page = await openPage();
     // The Studio needs no pairing (#493); the data is this test's own.
     await settled(page, "/studio");
-    await (await page.waitForSelector("::-p-aria(New production)", { timeout: 30_000 }))!.type("Launch teaser");
-    await (await page.waitForSelector('::-p-aria([name="Create"][role="button"])'))!.click();
+    await (await page.waitForSelector('::-p-aria([name="Blank timeline"][role="button"])', { timeout: 30_000 }))!.click();
+    await (await page.waitForSelector("::-p-aria(Name)", { timeout: 30_000 }))!.type("Launch teaser");
+    await (await page.waitForSelector('::-p-aria([name="Create and open editor"][role="button"])'))!.click();
     await page.waitForFunction(() => new URL(location.href).searchParams.has("production"), { timeout: 30_000 });
     const id = new URL(page.url()).searchParams.get("production")!;
 
@@ -488,9 +489,11 @@ describe.skipIf(SKIP)("the Design C app in a browser", () => {
     const link = await page.waitForSelector(`a[href="/studio?production=${id}"]`, { timeout: 15_000 });
     await link!.click();
     await page.waitForFunction((want) => new URL(location.href).searchParams.get("production") === want, {}, id);
-    // The workspace, not the list: its heading is the production's name, and the list's form is gone.
+    // The workspace, not the Studio's home: its heading is the production's name, and a production made by hand, with no
+    // automatic run, opens in the editor (#498).
     await page.waitForFunction(() => [...document.querySelectorAll("h1")].some((h) => h.textContent?.trim() === "Launch teaser"), { timeout: 15_000 });
-    expect(await page.$("::-p-aria(New production)")).toBeNull();
+    await page.waitForFunction(() => new URL(location.href).searchParams.get("view") === "edit", { timeout: 15_000 });
+    expect(await page.$('::-p-aria([name="Blank timeline"][role="button"])')).toBeNull();
     await page.close();
   }, 120_000);
 

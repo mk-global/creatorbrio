@@ -1,7 +1,7 @@
 /**
  * Narration in the Studio (#348): the narration budget's summary and form,
  * and the preview's note on a take it does not play. Rendered without a
- * browser, React's state stood in for as in tests/studio-picker-render.test.ts.
+ * browser, React's state stood in for.
  */
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";

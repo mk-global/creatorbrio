@@ -31,9 +31,12 @@ export function EditorialDecision({ run, production, onApprove, onOpenEditor }: 
   const [error, setError] = useState<string | null>(null);
   const { decisions } = reportFindings(run.report);
   const approved = production.script?.status === "approved";
-  const open = decisions.filter((f) => f.code === "editorial_open");
-  const accepted = approved ? decisions.filter((f) => f.code === "editorial_on_your_line") : [];
-  const others = decisions.filter((f) => f.code !== "editorial_open" && !(approved && f.code === "editorial_on_your_line"));
+  // Once the script is approved, the review's findings are notes: the report still names them as open until the next
+  // pass ends, but nothing waits on them any more.
+  const editorial = (code: string) => code === "editorial_open" || code === "editorial_on_your_line";
+  const open = approved ? [] : decisions.filter((f) => f.code === "editorial_open");
+  const accepted = approved ? decisions.filter((f) => editorial(f.code)) : [];
+  const others = decisions.filter((f) => (approved ? !editorial(f.code) : f.code !== "editorial_open"));
   if (open.length === 0 && others.length === 0 && accepted.length === 0) return null;
 
   async function approve() {
@@ -115,7 +118,7 @@ export function EditorialDecision({ run, production, onApprove, onOpenEditor }: 
             You approved the script
           </h2>
           <p className="mt-2 text-[14px] text-graphite">
-            The review&apos;s {accepted.length === 1 ? "point stays as a note" : `${accepted.length} points stay as notes`} on your lines; nothing waits on them.
+            The review&apos;s {accepted.length === 1 ? "point stays as a note" : `${accepted.length} points stay as notes`} on your lines; nothing waits on them{run.active ? ", and narration is going ahead" : ""}.
           </p>
         </>
       )}

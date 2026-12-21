@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
 import { DirectionSummary } from "@/components/studio/create/DirectionSummary";
 import { EditorialDecision } from "@/components/studio/create/EditorialDecision";
 import { readinessOf } from "@/components/studio/create/useLibrary";
-import { DEFAULT_BUDGET_USD, defaultNarrationCharacters } from "@/lib/video/autopilot/budget-limits";
+import { defaultNarrationCharacters } from "@/lib/video/autopilot/budget-limits";
 import { VIDEO_INSTRUCTION_MAX } from "@/lib/video/production/brief-limits";
 import { durationRange, NEW_PRODUCTION_FORMATS, newAutopilotProduction, newEditProduction } from "@/lib/video/production/new-production";
 import { composeInstruction, presetsFor, remainingCharacters, SOURCE_PRESETS, TOPIC_PRESETS, type CreativeDirection } from "@/lib/video/studio/creative-presets";
@@ -24,7 +24,7 @@ import { lengthWords, mediaLabel, runningTime, thumbnailAtUs } from "@/lib/video
 import { defaultVideoBrand, voiceFor, type NarrationEngines } from "@/lib/video/studio/narration-choice";
 import { cardStatus, productionCard, thumbnailOf } from "@/lib/video/studio/production-cards";
 import type { AutopilotRunView } from "@/lib/video/studio/types";
-import { buildStartRequest, DEFAULT_LENGTH, LENGTHS, lengthFor, type StartChoices } from "@/lib/video/studio/video-start";
+import { buildStartRequest, DEFAULT_LENGTH, LENGTHS, lengthFor, STUDIO_BUDGET_USD, type StartChoices } from "@/lib/video/studio/video-start";
 import type { Brand } from "@/types/brand";
 
 const direction = (over: Partial<CreativeDirection> = {}): CreativeDirection => ({ kind: "source", presetId: "character-analysis", direction: "Follow the doctor who trusts no one.", additional: "", dialogue: "balanced", ...over });
@@ -74,7 +74,7 @@ describe("the start request (#498)", () => {
     const built = buildStartRequest(choices());
     expect(built).toEqual({
       ok: true,
-      request: { instruction: composeInstruction(direction()), format: "youtube", durationSeconds: 300, brandId: "brand-a", budgetUsd: DEFAULT_BUDGET_USD, narration: true, collectionId: "films" },
+      request: { instruction: composeInstruction(direction()), format: "youtube", durationSeconds: 300, brandId: "brand-a", budgetUsd: STUDIO_BUDGET_USD, narration: true, collectionId: "films" },
     });
   });
 
@@ -354,6 +354,13 @@ describe("what a generated video asks of the person (#498)", () => {
     const html = render("approved", notes);
     expect(html).toContain("You approved the script");
     expect(html).not.toContain("Accept the script as it is");
+  });
+
+  it("takes an approved script's findings as notes while the pass after the approval still reports them open", () => {
+    const html = render("approved", { ...held, active: true } as AutopilotRunView);
+    expect(html).toContain("You approved the script");
+    expect(html).toContain("narration is going ahead");
+    expect(html).not.toContain("needs your decision");
   });
 
   it("shows nothing when the run asks nothing", () => {

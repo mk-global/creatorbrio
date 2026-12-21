@@ -10,11 +10,11 @@
 import { ChevronDown, Film, Globe, Loader2, Sparkles } from "lucide-react";
 
 import { brandDisplayName } from "@/lib/brand-display";
-import { DEFAULT_BUDGET_USD, defaultNarrationCharacters, narrationEstimate } from "@/lib/video/autopilot/budget-limits";
+import { defaultNarrationCharacters, narrationEstimate } from "@/lib/video/autopilot/budget-limits";
 import { DIALOGUE_PREFERENCES, type DialoguePreference } from "@/lib/video/studio/creative-presets";
 import type { VideoFormat } from "@/lib/video/studio/creation-prefs";
 import type { VoiceChoice } from "@/lib/video/studio/narration-choice";
-import { LENGTHS, PLATFORMS, lengthFor } from "@/lib/video/studio/video-start";
+import { LENGTHS, PLATFORMS, STUDIO_BUDGET_USD, lengthFor } from "@/lib/video/studio/video-start";
 import type { Brand } from "@/types/brand";
 import { cn } from "@/lib/utils";
 
@@ -158,8 +158,8 @@ export function DirectionSummary({
             <label htmlFor="video-budget" className="block text-[13px] font-semibold text-ink">
               Model spending limit (USD)
             </label>
-            <input id="video-budget" inputMode="decimal" value={values.budgetUsd} onChange={(e) => onChange({ budgetUsd: e.target.value })} placeholder={DEFAULT_BUDGET_USD.toFixed(2)} className={cn(field, "mt-1.5 tabular-nums")} />
-            <p className="mt-1 text-[12.5px] text-graphite">An estimate from what Claude Code reports; most videos use far less.</p>
+            <input id="video-budget" inputMode="decimal" value={values.budgetUsd} onChange={(e) => onChange({ budgetUsd: e.target.value })} placeholder={STUDIO_BUDGET_USD.toFixed(2)} className={cn(field, "mt-1.5 tabular-nums")} />
+            <p className="mt-1 text-[12.5px] text-graphite">A ceiling, not a charge: the run stops before passing it, and most videos use far less.</p>
           </div>
           <div>
             <label htmlFor="video-allowance" className="block text-[13px] font-semibold text-ink">

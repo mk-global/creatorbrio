@@ -44,7 +44,7 @@ Choices that are a preference (platform, length, brand, narration, dialogue) are
    The panel beside it shows what the video is made from and only what changes the video: platform, length, brand, narration on or off with the voice it would use, how much of the original dialogue to use (from footage), and how captions are made.
    The brand starts on the one remembered, else the one chosen for new work when its voice can narrate here, else the first whose can, so a brand whose voice is not set up is not chosen by default.
    Narration is on by default; it needs no character budget, since the server derives the allowance from the length (`defaultNarrationCharacters`), and it is off, with the reason, when the brand's voice is not set up here.
-   **Advanced settings** holds the model spending limit and the narration allowance; for ElevenLabs the panel says how many characters one narration of that length is billed.
+   **Advanced settings** holds the model spending limit, $15 unless changed (a ceiling the run stops before; the API's default of $8 leaves a five-minute video from footage too little room for the calls it reserves), and the narration allowance; for ElevenLabs the panel says how many characters one narration of that length is billed.
    **Generate draft** sends exactly what `buildStartRequest()` builds (`video-start.ts`) and opens the progress view.
 3. **Generating.**
    The progress view (`GenerationView`) shows the run's stages from its real steps: while a pass runs, from the steps it has done so far (the run view's `progress`), otherwise from its latest report, with counts such as points checked and scenes narrated; no percentage is invented.
@@ -138,7 +138,7 @@ Nothing is offered in a locked scene, on a hidden track, with captions hidden, o
 
 ### Automatic production
 
-A production made from one instruction shows the **Automatic production** panel under the header.
+A production made from footage or a topic ([Making a video](#making-a-video)) shows the **Automatic production** panel under the header, and **Progress** in the header returns to its progress view.
 Its summary line says what the run is doing, the stage the production reached ("Ready for your review" only while the run is up to date, since a stage never moves back) and the estimated spend against the budget (an estimate from Claude Code, never a bill), with the one control that fits: **Stop** while a pass works, **Resume** after a stop, failure, restart or reached budget, while the run waits, and after a pass that left a material finding (which may ask for a change outside the production, such as a narration voice or a key, that no edit reports), and **Continue** after the person undid, redid, restored a version or recovered the production.
 It never calls the video current when it is not: **Waiting** while an agent run is open or the production kept changing, and **Needs your decision** when the latest pass left a material finding, such as a scene whose hand-edited clips it will not overwrite (`src/lib/video/studio/autopilot-status.ts`).
 That state is shown in the brand's Warning tone, since nothing failed, and a failure, a reached budget or a run that cannot be read in its Alert tone (#335).

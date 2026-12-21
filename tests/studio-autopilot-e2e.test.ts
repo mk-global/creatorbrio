@@ -154,12 +154,11 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     const claims = NARRATED_RESEARCH.claims.slice(0, 2).map((c, i) => ({ id: `claim-${i + 1}`, text: c.text, sourceIds: ["src-page"], status: "supported", sensitive: false, evidence: [{ sourceId: "src-page", quote: c.evidence[0].quote }] }));
     await api(`/api/video/productions/${id}/changes`, { baseRevision: (await production()).revision, summary: "Sources", ops: [{ op: "addSource", source }, ...claims.map((claim) => ({ op: "upsertClaim", claim }))] });
 
+    // The editor is open before the run makes anything, so it must show what the run makes without a reload (#392).
+    await (await byName('[name="Open editor"][role="button"]')).click();
+    await page.waitForFunction(() => new URL(location.href).searchParams.get("view") === "edit", { timeout: 30_000 });
     await (await byName('[name="Resume"][role="button"]')).click();
     const first = await settled(offline.passes);
-    // The progress view offers the draft once it is rendered, and the editor shows it (#498).
-    await page.waitForFunction(() => document.body.innerText.includes("Your draft is ready."), { timeout: 30_000 });
-    await (await byName('[name="Review and edit"][role="button"]')).click();
-    await page.waitForFunction(() => new URL(location.href).searchParams.get("view") === "edit", { timeout: 30_000 });
     expect(first.state, JSON.stringify(first)).toBe("idle");
     expect(first.report!.findings.filter((f) => f.severity === "material")).toEqual([]);
     const made = await production();
@@ -216,6 +215,16 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     expect(second.budget.spentUsd).toBeCloseTo(first.budget.spentUsd);
     // The edited field kept keyboard focus through the save and the pass.
     expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))).toBe("Scene 2 title");
+    // The progress view shows every stage done and plays the draft, and Review and edit returns to the editor (#498).
+    await page.goto(`${app.url}/studio?production=${id}&view=progress`, { waitUntil: "networkidle0" });
+    await page.waitForFunction(() => document.body.innerText.includes("Your draft is ready."), { timeout: 30_000 });
+    // Every stage is done, or skipped when the video is silent; none is waiting, under way or stopped.
+    const stages = await page.$$eval('ol[aria-label="Progress"] li', (items) => items.map((li) => li.textContent ?? ""));
+    expect(stages).toHaveLength(8);
+    for (const stage of stages) expect(stage).toMatch(/(done|skipped)\. /);
+    await (await byName('[name="Review and edit"][role="button"]')).click();
+    await page.waitForFunction(() => new URL(location.href).searchParams.get("view") === "edit", { timeout: 30_000 });
+    await byName("Scene 3 line 2");
   });
 
   it("sets the budget, stops a run and resumes it from the panel", { timeout: 300_000 }, async () => {

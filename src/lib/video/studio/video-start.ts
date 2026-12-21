@@ -4,11 +4,18 @@
  * the creative direction screen builds from the creator's choices. Pure, so
  * exactly what is sent is tested.
  */
-import { DEFAULT_BUDGET_USD, MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS } from "@/lib/video/autopilot/budget-limits";
+import { MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS } from "@/lib/video/autopilot/budget-limits";
 import { VIDEO_INSTRUCTION_MAX } from "@/lib/video/production/brief-limits";
 import { composeInstruction, storedLength, type CreativeDirection } from "./creative-presets";
 import { checkProductionName } from "./production-ids";
 import type { VideoFormat } from "./creation-prefs";
+
+/**
+ * The model spending limit a Studio video starts with. A narrated run reserves each call's whole cap before it makes
+ * it, so a five-minute video from footage needs more room than the API's default ($8) leaves; the source-driven runs
+ * made so far spent under $2 each within a $15 limit. A limit, never a charge: the run spends only what it uses.
+ */
+export const STUDIO_BUDGET_USD = 15;
 
 export const PLATFORMS: ReadonlyArray<{ id: VideoFormat; label: string; detail: string }> = [
   { id: "youtube", label: "YouTube", detail: "16:9 · 1920 × 1080" },
@@ -80,7 +87,7 @@ export function buildStartRequest(c: StartChoices): BuiltStart {
     if (!checked.ok) return { ok: false, message: `The working title: ${checked.message}` };
     title = checked.name;
   }
-  const budget = c.budgetUsd.trim() === "" ? DEFAULT_BUDGET_USD : Number(c.budgetUsd);
+  const budget = c.budgetUsd.trim() === "" ? STUDIO_BUDGET_USD : Number(c.budgetUsd);
   if (!Number.isFinite(budget) || budget <= 0 || budget > MAX_BUDGET_USD) return { ok: false, message: `The model spending limit is more than $0 and at most $${MAX_BUDGET_USD}.` };
   const narrated = c.narration && c.voiceAvailable;
   let characters: number | undefined;
