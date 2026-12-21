@@ -15,6 +15,7 @@ import { DirectionSummary } from "@/components/studio/create/DirectionSummary";
 import { EditorialDecision } from "@/components/studio/create/EditorialDecision";
 import { readinessOf } from "@/components/studio/create/useLibrary";
 import { defaultNarrationCharacters, narrationEstimate } from "@/lib/video/autopilot/budget-limits";
+import { MAX_SOURCE_RESEARCH_CHARS } from "@/lib/video/autopilot/research-limits";
 import { normalizeVideoInstruction, VIDEO_INSTRUCTION_MAX } from "@/lib/video/production/brief-limits";
 import { durationRange, NEW_PRODUCTION_FORMATS, newAutopilotProduction, newEditProduction } from "@/lib/video/production/new-production";
 import { composeInstruction, PRESET_DEFERS, presetsFor, remainingCharacters, SOURCE_PRESETS, storedLength, TOPIC_PRESETS, type CreativeDirection } from "@/lib/video/studio/creative-presets";
@@ -24,6 +25,7 @@ import { lengthWords, mediaLabel, runningTime, thumbnailAtUs } from "@/lib/video
 import { defaultVideoBrand, voiceFor, type NarrationEngines } from "@/lib/video/studio/narration-choice";
 import { cardStatus, productionCard, thumbnailOf } from "@/lib/video/studio/production-cards";
 import type { AutopilotRunView } from "@/lib/video/studio/types";
+import { defaultFootage, likelyTooLong, RESEARCH_WORDS } from "@/lib/video/studio/footage-fit";
 import { nameFromText } from "@/lib/video/studio/production-ids";
 import { startErrorMessage } from "@/lib/video/studio/studio-messages";
 import { searchQuery } from "@/lib/research/search";
@@ -502,5 +504,30 @@ describe("why a video was not started, in the creator's words (#498)", () => {
 
   it("keeps the server's own words for any other refusal", () => {
     expect(refused("the instruction can be at most 10,000 characters")).toBe("The production was not created: the instruction can be at most 10,000 characters");
+  });
+});
+
+describe("how much footage one video's research reads (#498)", () => {
+  const words = (counts: Record<string, number>) => (id: string) => counts[id] ?? 0;
+
+  it("estimates under the research call's own limit", () => {
+    expect(RESEARCH_WORDS).toBeGreaterThan(0);
+    expect(RESEARCH_WORDS * 6).toBeLessThan(MAX_SOURCE_RESEARCH_CHARS);
+  });
+
+  it("opens a collection with its ready films in order, as many as research reads, and always the first", () => {
+    const episode = Math.floor(RESEARCH_WORDS / 3);
+    const season = words({ e1: episode, e2: episode, e3: episode, e4: episode });
+    expect(defaultFootage(["e1", "e2", "e3", "e4"], season)).toEqual(["e1", "e2", "e3"]);
+    expect(defaultFootage(["long", "e1"], words({ long: RESEARCH_WORDS * 2, e1: 10 }))).toEqual(["long"]);
+    expect(defaultFootage(["pilot"], words({ pilot: 6_000 }))).toEqual(["pilot"]);
+    expect(defaultFootage([], season)).toEqual([]);
+  });
+
+  it("says when the chosen films are likely more than research reads", () => {
+    const episode = Math.floor(RESEARCH_WORDS / 3);
+    const season = words({ e1: episode, e2: episode, e3: episode, e4: episode });
+    expect(likelyTooLong(["e1", "e2", "e3"], season)).toBe(false);
+    expect(likelyTooLong(["e1", "e2", "e3", "e4"], season)).toBe(true);
   });
 });

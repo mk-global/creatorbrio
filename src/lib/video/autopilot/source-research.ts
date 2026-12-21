@@ -28,14 +28,9 @@ import { fit, MAX_RESEARCH_CLAIMS, proposalFrom, type Readable, type ResearchPro
 
 /** Raised when the prompt, the schema or the input's layout changes, so research made for an older one is not mistaken for current. */
 export const SOURCE_RESEARCH_PROMPT_VERSION = 1;
-/**
- * The most text one source research call reads: the documents with their
- * scene summaries, as laid out for the researcher. Web research reads at most
- * five pages of 12,000 characters; a collection is given whole, so it may be
- * twice that. A larger collection is held: reading one in parts is deferred
- * (full-series indexing, #398).
- */
-export const MAX_SOURCE_RESEARCH_CHARS = 120_000;
+import { MAX_SOURCE_RESEARCH_CHARS } from "./research-limits";
+
+export { MAX_SOURCE_RESEARCH_CHARS };
 const MAX_QUOTES = LIMITS.count.evidencePerClaim;
 /** The shortest passage the quote check keeps, on the stored text and on the passage as normalized. */
 const MIN_PASSAGE_CHARS = Math.max(MIN_QUOTE_CHARS, LIMITS.text.quoteMin);

@@ -11,6 +11,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, FolderPlus, Library, Loader2 } from "lucide-react";
 
 import type { CreationDraft } from "@/lib/video/studio/creation-prefs";
+import { defaultFootage, likelyTooLong } from "@/lib/video/studio/footage-fit";
 import { lengthWords, thumbnailAtUs } from "@/lib/video/studio/media-labels";
 import { cn } from "@/lib/utils";
 import { CreateHeader } from "./CreateHeader";
@@ -35,11 +36,13 @@ export function LibraryScreen({ draft, onChange, onBack, onContinue }: { draft: 
     if (draft.collectionId === null && list.length > 0) onChange({ ...draft, collectionId: (list.find((c) => c.mediaIds.length > 0) ?? list[0]).id, mediaIds: [] });
   }, [draft, list, onChange]);
 
-  // Opening a collection selects its ready films, once, when none of its films is selected.
+  // Opening a collection selects its ready films, once, when none of its films is selected: as many as one video's research reads.
   const ready = chosen ? chosen.mediaIds.filter((id) => readiness.get(id)?.state === "ready") : [];
   const selected = chosen ? draft.mediaIds.filter((id) => chosen.mediaIds.includes(id) && readiness.get(id)?.state === "ready") : [];
+  const wordsOf = (id: string) => readiness.get(id)?.words ?? 0;
+  const tooLong = likelyTooLong(selected, wordsOf);
   useEffect(() => {
-    if (chosen && draft.mediaIds.length === 0 && ready.length > 0) onChange({ ...draft, mediaIds: ready });
+    if (chosen && draft.mediaIds.length === 0 && ready.length > 0) onChange({ ...draft, mediaIds: defaultFootage(ready, wordsOf) });
     // Only when the collection's readiness first arrives; a person's own deselection is kept.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chosen?.id, ready.join(",")]);
@@ -152,9 +155,15 @@ export function LibraryScreen({ draft, onChange, onBack, onContinue }: { draft: 
             <>
               <span className="font-semibold text-ink">{selected.length === 1 ? "1 film" : `${selected.length} films`}</span> selected
               {footageUs > 0 && <> · {lengthWords(footageUs)} of footage</>}
+              {tooLong && <span className="block text-alert">{selected.length === 1 ? "This film is likely longer than one video's research can read." : "This is likely more than one video's research can read: choose fewer films."}</span>}
             </>
           )}
         </p>
+        {selected.length > 1 && (
+          <button type="button" className="btn btn-quiet btn-sm" onClick={() => onChange({ ...draft, mediaIds: [] })}>
+            Clear selection
+          </button>
+        )}
         <button type="button" className="btn btn-primary" disabled={!chosen || selected.length === 0} onClick={onContinue}>
           Continue to story
           <ArrowRight className="size-4" aria-hidden />
