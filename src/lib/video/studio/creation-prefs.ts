@@ -15,6 +15,8 @@ export interface CreationPrefs {
   brandId: string | null;
   narration: boolean;
   dialogue: DialoguePreference;
+  /** The local voice last chosen for a video whose brand voice cannot narrate here (#502). */
+  localVoice: string | null;
 }
 
 export interface CreationDraft {
@@ -31,7 +33,7 @@ export interface CreationDraft {
 const PREFS_KEY = "creatorbrio.studio.creation-prefs.v1";
 const DRAFT_KEY = "creatorbrio.studio.creation-draft.v1";
 
-export const DEFAULT_PREFS: CreationPrefs = { format: "youtube", seconds: null, brandId: null, narration: true, dialogue: "balanced" };
+export const DEFAULT_PREFS: CreationPrefs = { format: "youtube", seconds: null, brandId: null, narration: true, dialogue: "balanced", localVoice: null };
 
 function read(storage: () => Storage, key: string): unknown {
   try {
@@ -62,6 +64,7 @@ export function readPrefs(storage: () => Storage = () => window.localStorage): C
     brandId: typeof v.brandId === "string" ? v.brandId : null,
     narration: typeof v.narration === "boolean" ? v.narration : true,
     dialogue: v.dialogue === "more" || v.dialogue === "less" ? v.dialogue : "balanced",
+    localVoice: typeof v.localVoice === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(v.localVoice) ? v.localVoice : null,
   };
 }
 

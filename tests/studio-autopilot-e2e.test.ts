@@ -719,6 +719,81 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     });
   });
 
+  // A local voice for a brand that cannot narrate here (#502), on an installation shaped like a real one: a wellness brand
+  // whose ElevenLabs voice is not set up, a commentary brand with no voice, and a local speech server listing its voices.
+  // Clicking the open collection keeps its films; the direction screen opens on the commentary brand, narrated, with a
+  // local voice to choose, and the start carries it. The start is captured, so nothing starts.
+  it("keeps the open collection's films when it is clicked again, and narrates a brand without a working voice with a local voice it sends (#502)", { timeout: 150_000 }, async () => {
+    const [dawn, door] = ["c".repeat(64), "d".repeat(64)];
+    const at = "2026-12-20T00:00:00.000Z";
+    const film = (mediaId: string, originalName: string) => ({ mediaId, kind: "video", originalName, sizeBytes: 1, importedAt: at, facts: { kind: "video", container: "matroska", durationUs: 600_000_000 }, provenance: { source: "local-file", rights: "user-supplied" }, derived: { state: "succeeded", attempts: 1, files: [] } });
+    const analyses = [
+      { analyser: "creatorbrio.subtitles@1", state: "succeeded", attempts: 1, updatedAt: at, counts: { words: 120, sentences: 10 } },
+      { analyser: "creatorbrio.shots@1", state: "succeeded", attempts: 1, updatedAt: at, counts: { shots: 12 } },
+    ];
+    const real = (await (await fetch(`${app.url}/api/brands`)).json()) as { brands: Array<Record<string, unknown>> };
+    const base = { ...real.brands[0] };
+    delete base.narration;
+    const brands = { brands: [{ ...base, id: "wellness", name: "Wellness", narration: { engine: "elevenlabs", voiceId: "rachel" } }, { ...base, id: "commentary", name: "Commentary" }], defaultBrandId: "wellness" };
+    const status = (await (await fetch(`${app.url}/api/status`)).json()) as Record<string, unknown>;
+    const starts: Record<string, unknown>[] = [];
+    const answer = (request: HTTPRequest) => {
+      if (request.isInterceptResolutionHandled()) return;
+      const { pathname } = new URL(request.url());
+      const json = (body: unknown, code = 200) => void request.respond({ status: code, contentType: "application/json", body: JSON.stringify(body) });
+      if (pathname === "/api/brands" && request.method() === "GET") return json(brands);
+      if (pathname === "/api/status") return json({ ...status, narration: { engines: { elevenlabs: { configured: false }, local: { configured: true, voices: ["af_heart", "bm_george"] } } } });
+      if (pathname === "/api/video/library/collections") return json({ collections: [{ id: "voice-shorts", title: "Voice shorts", mediaIds: [dawn, door], createdAt: at, rights: { use: "publishable" } }] });
+      if (pathname === "/api/video/media") return json({ media: [film(dawn, "Voice.Shorts.S01E01.Dawn.mkv"), film(door, "Voice.Shorts.S01E02.Door.mkv")] });
+      if (/^\/api\/video\/library\/media\/[0-9a-f]{64}$/.test(pathname)) return json({ analyses });
+      if (pathname === "/api/video/library/collections/voice-shorts/scenes") return json({ collectionId: "voice-shorts", media: [dawn, door].map((mediaId) => ({ mediaId, analysed: true, scenes: 3 })) });
+      if (pathname === "/api/video/autopilot" && request.method() === "POST") {
+        starts.push(JSON.parse(request.postData() ?? "null"));
+        return json({ error: { code: "invalid_field", message: "the test keeps this video from starting" } }, 400);
+      }
+      void request.continue();
+    };
+    const tab = await browser.newPage();
+    try {
+      await tab.setViewport({ width: 1440, height: 900 });
+      await tab.setRequestInterception(true);
+      tab.on("request", answer);
+      const named = (name: string) => tab.waitForSelector(`::-p-aria(${name})`, { timeout: 30_000 }) as Promise<ElementHandle<Element>>;
+      const chosen = () => tab.$$eval('input[type="checkbox"]', (boxes) => boxes.filter((b) => (b as HTMLInputElement).checked).length);
+      await tab.goto(`${app.url}/studio`, { waitUntil: "networkidle0" });
+      await tab.evaluate(() => localStorage.clear());
+      await (await named('[name="From my library"][role="button"]')).click();
+      await tab.waitForFunction(() => [...document.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].filter((b) => b.checked).length === 2, { timeout: 30_000 });
+      // The open collection, clicked again, keeps both films chosen.
+      await (await tab.waitForSelector('button[aria-current="true"]', { timeout: 30_000 }))!.click();
+      await sleep(500);
+      expect(await chosen()).toBe(2);
+      await (await named('[name="Continue to story"][role="button"]')).click();
+
+      await (await named('[name="Creative direction"][role="textbox"]')).type("Follow Mara through the night.");
+      await tab.waitForSelector("#video-voice", { timeout: 30_000 });
+      const panel = () => tab.evaluate(() => ({
+        brand: (document.querySelector("#video-brand") as HTMLSelectElement).value,
+        voice: (document.querySelector("#video-voice") as HTMLSelectElement).value,
+        narrated: (document.querySelector('[aria-label="Production settings"] input[role="switch"]') as HTMLInputElement).checked,
+        text: (document.querySelector('[aria-label="Production settings"]') as HTMLElement).innerText,
+      }));
+      const opened = await panel();
+      expect(opened).toMatchObject({ brand: "commentary", voice: "af_heart", narrated: true });
+      expect(opened.text).toContain("costs nothing");
+      expect(opened.text).not.toContain("ElevenLabs bills");
+      await tab.select("#video-voice", "bm_george");
+      await (await named('[name="Generate draft"][role="button"]')).click();
+      await until("the start request", async () => starts.length === 1);
+      expect(starts[0]).toMatchObject({ brandId: "commentary", narration: true, voice: { engine: "local", voiceId: "bm_george" }, collectionId: "voice-shorts" });
+      // The wellness brand, chosen by hand, is narrated with the local voice too, never with its paid voice that is not set up.
+      await tab.select("#video-brand", "wellness");
+      expect(await panel()).toMatchObject({ brand: "wellness", voice: "bm_george", narrated: true });
+    } finally {
+      await tab.close();
+    }
+  });
+
   // The footage path (#498): the films a person keeps chosen reach the start request as the collection and those media,
   // and a footage video whose collection cannot be found offers no Generate at all, so it never researches the web. The
   // library's reads are answered with a synthetic collection and the start is captured, so nothing starts; the server's

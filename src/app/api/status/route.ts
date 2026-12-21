@@ -9,7 +9,7 @@ import { configuredSearchProviders } from "@/lib/research/providers";
 import { braveKeyConfigured } from "@/lib/research/search";
 import { serverRestartRequired } from "@/lib/server-runtime";
 import { providerCredentialsConfigured } from "@/lib/provider-credentials";
-import { narrationInstallation } from "@/lib/video/narration/config";
+import { localVoiceList, narrationInstallation } from "@/lib/video/narration/config";
 
 /**
  * What Settings and Home tell a person about this computer (#175): whether
@@ -46,7 +46,8 @@ import { narrationInstallation } from "@/lib/video/narration/config";
  * is valid and whisper.cpp, its model and FFmpeg are here to time its words
  * (#349); never the key, the address or anything derived from them. When the
  * local engine is not set up, `reason` says what is missing, naming settings
- * and tools, never a value or a path.
+ * and tools, never a value or a path. When it is set up, `voices` lists the
+ * voices its speech server offers, or is null when it offers none (#502).
  */
 export async function GET() {
   const capabilities = await capabilityStatus({ referenceCount: 0, intactAssetCount: 0 });
@@ -62,8 +63,14 @@ export async function GET() {
         provider: claudeAvailable ? (configuredSearchProviders({ claudeAvailable })[0]?.name ?? null) : null,
       },
     },
-    narration: { engines: narrationInstallation() },
+    narration: { engines: await narrationEngines() },
   });
+}
+
+async function narrationEngines() {
+  const installation = narrationInstallation();
+  if (!installation.local.configured) return installation;
+  return { ...installation, local: { ...installation.local, voices: await localVoiceList(process.env, installation) } };
 }
 
 async function designAgentStatus() {

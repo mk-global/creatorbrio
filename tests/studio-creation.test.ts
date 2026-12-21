@@ -43,6 +43,7 @@ const choices = (over: Partial<StartChoices> = {}): StartChoices => ({
   brandId: "brand-a",
   narration: true,
   voiceAvailable: true,
+  localVoice: null,
   budgetUsd: "",
   narrationCharacters: "",
   source: { collectionId: "films", mediaIds: ["m1", "m2"], chosen: ["m1", "m2"] },
@@ -204,6 +205,75 @@ describe("the voice a video would be narrated with (#498)", () => {
   });
 });
 
+describe("a local voice for a video whose brand voice cannot narrate here (#502)", () => {
+  const paid = { narration: { engine: "elevenlabs" as const, voiceId: "rachel" } };
+  const listed = (voices: string[] | null, elevenlabs = false): NarrationEngines => ({ elevenlabs: { configured: elevenlabs }, local: { configured: true, voices } });
+
+  it("narrates a brand with no voice, or one whose engine is not set up, with a voice this computer lists, free and never paid", () => {
+    for (const brand of [{}, paid]) {
+      const voice = voiceFor(brand, listed(["af_heart", "bm_george"]));
+      expect(voice).toMatchObject({ engine: "local", available: true, paid: false, reason: null, localVoice: "af_heart", label: "Local voice · af_heart" });
+      expect(voice.localVoices).toEqual(["af_heart", "bm_george"]);
+      expect(voice.note).toContain("costs nothing");
+    }
+    // The remembered voice, while this computer still offers it.
+    expect(voiceFor({}, listed(["af_heart", "bm_george"]), "bm_george").localVoice).toBe("bm_george");
+    expect(voiceFor({}, listed(["af_heart"]), "bm_george").localVoice).toBe("af_heart");
+  });
+
+  it("keeps a brand's own voice when it can narrate here, and offers no local voice without a list", () => {
+    expect(voiceFor(paid, listed(["af_heart"], true))).toMatchObject({ engine: "elevenlabs", paid: true, localVoice: null });
+    expect(voiceFor({ narration: { engine: "local", voiceId: "own" } }, listed(["af_heart"]))).toMatchObject({ label: "Local voice · own", localVoice: null });
+    for (const voices of [null, []]) expect(voiceFor({}, listed(voices))).toMatchObject({ available: false, localVoice: null });
+    expect(voiceFor({}, { elevenlabs: { configured: false }, local: { configured: false, voices: ["af_heart"] } })).toMatchObject({ available: false, localVoice: null });
+  });
+
+  it("starts on a brand with no voice of its own before one whose voice is not set up here, while its own working voice comes first", () => {
+    const brands = [{ id: "wellness", ...paid }, { id: "commentary" }];
+    expect(defaultVideoBrand(brands, null, "wellness", listed(["af_heart"]))).toBe("commentary");
+    expect(defaultVideoBrand(brands, null, "wellness", listed(["af_heart"], true))).toBe("wellness");
+    expect(defaultVideoBrand(brands, "wellness", "wellness", listed(["af_heart"]))).toBe("wellness");
+    expect(defaultVideoBrand(brands, null, "wellness", listed(null))).toBe("wellness");
+  });
+
+  it("sends the local voice with a narrated start only", () => {
+    const built = buildStartRequest(choices({ localVoice: "bm_george" }));
+    expect(built.ok && built.request.voice).toEqual({ engine: "local", voiceId: "bm_george" });
+    const silent = buildStartRequest(choices({ localVoice: "bm_george", narration: false }));
+    expect(silent.ok && silent.request.voice).toBeUndefined();
+    const none = buildStartRequest(choices());
+    expect(none.ok && "voice" in none.request).toBe(false);
+  });
+
+  it("forgets a remembered voice that is not a voice name", () => {
+    const store = new Map<string, string>();
+    const storage = () => ({ getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) }) as unknown as Storage;
+    storage().setItem("creatorbrio.studio.creation-prefs.v1", JSON.stringify({ localVoice: "../x" }));
+    expect(readPrefs(storage).localVoice).toBeNull();
+  });
+
+  it("shows the voice to choose and why in the production panel", () => {
+    const html = renderToStaticMarkup(
+      createElement(DirectionSummary, {
+        footage: { status: "ready", title: "Films", films: 1, minutes: 44 },
+        onChooseFootage: () => {},
+        values: { format: "youtube", seconds: 300, brandId: "b", narration: true, dialogue: "balanced", localVoice: null, budgetUsd: "", narrationCharacters: "" },
+        onChange: () => {},
+        brands: [{ id: "b", name: "" }] as unknown as Brand[],
+        voice: voiceFor({}, listed(["af_heart", "bm_george"])),
+        sending: false,
+        error: null,
+        onGenerate: () => {},
+      })
+    );
+    expect(html).toContain('id="video-voice"');
+    expect(html).toContain(">bm_george</option>");
+    expect(html).toContain("Narrated");
+    expect(html).toContain("costs nothing");
+    expect(html).not.toContain("ElevenLabs bills");
+  });
+});
+
 type Run = Pick<AutopilotRunView, "state" | "active" | "report" | "progress">;
 const step = (kind: string, outcome = "ran", unit = "p") => ({ kind, unit, outcome }) as AutopilotRunView["report"] extends infer R ? (R extends { steps: (infer S)[] } ? S : never) : never;
 const report = (steps: ReturnType<typeof step>[], findings: AutopilotRunView["report"] extends infer R ? (R extends { findings: infer F } ? F : never) : never = []) =>
@@ -332,8 +402,8 @@ describe("what the Studio remembers (#498)", () => {
   it("keeps the creator's last choices, and falls back to the defaults for anything unreadable", () => {
     const storage = memory();
     expect(readPrefs(storage)).toEqual(DEFAULT_PREFS);
-    writePrefs({ format: "instagram-reel", seconds: 90, brandId: "b", narration: false, dialogue: "more" }, storage);
-    expect(readPrefs(storage)).toEqual({ format: "instagram-reel", seconds: 90, brandId: "b", narration: false, dialogue: "more" });
+    writePrefs({ format: "instagram-reel", seconds: 90, brandId: "b", narration: false, dialogue: "more", localVoice: "bm_george" }, storage);
+    expect(readPrefs(storage)).toEqual({ format: "instagram-reel", seconds: 90, brandId: "b", narration: false, dialogue: "more", localVoice: "bm_george" });
     storage().setItem("creatorbrio.studio.creation-prefs.v1", JSON.stringify({ format: "tiktok", seconds: -1, narration: "yes", dialogue: "all" }));
     expect(readPrefs(storage)).toEqual(DEFAULT_PREFS);
     const broken = () => ({ getItem: () => { throw new Error("denied"); } }) as unknown as Storage;
@@ -355,7 +425,7 @@ describe("the creative direction screen's production panel (#498)", () => {
       createElement(DirectionSummary, {
         footage: { status: "ready", title: "Films", films: 1, minutes: 44 },
         onChooseFootage: () => {},
-        values: { format: "youtube", seconds: 300, brandId: "b", narration: true, dialogue: "balanced", budgetUsd: "", narrationCharacters: "" },
+        values: { format: "youtube", seconds: 300, brandId: "b", narration: true, dialogue: "balanced", localVoice: null, budgetUsd: "", narrationCharacters: "" },
         onChange: () => {},
         brands,
         voice: voiceFor({ narration: { engine: "local", voiceId: "af_heart" } }, engines(false, true)),

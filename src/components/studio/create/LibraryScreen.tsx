@@ -77,7 +77,8 @@ export function LibraryScreen({ draft, onChange, onBack, onContinue }: { draft: 
                 <li key={c.id}>
                   <button
                     type="button"
-                    onClick={() => onChange({ ...draft, collectionId: c.id, mediaIds: [] })}
+                    // Clicking the collection already open keeps its chosen films; another collection starts from its own default films (#502).
+                    onClick={() => active || onChange({ ...draft, collectionId: c.id, mediaIds: [] })}
                     aria-current={active ? "true" : undefined}
                     className={cn("flex w-full items-center gap-3 rounded-[10px] p-2 text-left hover:bg-ground", active && "bg-ground shadow-[inset_0_0_0_1px_var(--color-rule-strong)]")}
                   >

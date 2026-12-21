@@ -88,6 +88,10 @@ A production with no voice and a brand with no default is refused as user-correc
 A voice that names an engine the installation has not set up is a configuration failure, never a switch to another engine.
 `GET /api/status` reports `narration.engines`, whether each engine is set up, and never the key, the address or anything derived from them.
 When the local engine is not set up, `narration.engines.local.reason` says what is missing in CreatorBrio's words (the address not set or not loopback, whisper.cpp, its model or FFmpeg), naming settings and tools, never the address or a path.
+When it is set up, `narration.engines.local.voices` lists the voices its speech server offers, or is null when it offers none (#502).
+The list is read by `listLocalVoices` in `local.ts` with `GET <address>/v1/audio/voices` (Kokoro-FastAPI's route, which other OpenAI-compatible servers may not offer), over the same path as narration: the loopback address checked now, its own HTTP agent so no proxy is used, no redirect followed, an answer of at most 64 KiB read as data, and only names the production's voice identifier rule admits, at most 200.
+It waits at most two seconds, is kept for a minute (ten seconds when the server gave none) by `localVoiceList` in `config.ts`, and any failure is simply no list, so the status never waits on or fails for a slow speech server.
+The Studio offers these voices for a video whose brand voice cannot narrate here, and the start sends the one chosen as the production's own voice; a brand's stored voice is never changed by it.
 
 | Setting (`.env.local`) | Meaning |
 |---|---|
