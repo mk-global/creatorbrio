@@ -22,7 +22,8 @@ export interface AppStatus {
    */
   research?: { search: { configured: boolean; provider?: "brave" | "claude" | null } };
   /** Which narration engines are set up here (#347): never a key or an address. */
-  narration?: { engines: { elevenlabs: { configured: boolean }; local: { configured: boolean } } };
+  /** `local.voices`: what the local speech server offers, when it is set up and lists them (#502). */
+  narration?: { engines: { elevenlabs: { configured: boolean }; local: { configured: boolean; voices?: string[] | null } } };
 }
 
 /** What `/api/status` says about this computer, or null until it answers (#175). */

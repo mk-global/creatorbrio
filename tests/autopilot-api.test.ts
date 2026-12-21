@@ -433,6 +433,14 @@ describe("starting from one instruction", () => {
     }
     const silent = await human("start", { body: { instruction: "A video", format: "youtube", narration: false, voice: { engine: "local", voiceId: "bm_george" } } });
     expect(silent.status).toBe(400);
+    // A brand whose own voice is ElevenLabs, with a model, a rate and its words: the local voice keeps the words only, and the brand is unchanged.
+    const { createBrand, getBrandById } = await import("@/lib/brand");
+    const own = { engine: "elevenlabs" as const, voiceId: "brand-voice", model: "eleven_v4", direction: { rate: 1.1, energy: "calm" as const }, pronunciations: { Lovell: "LUV-ul" } };
+    const brand = await createBrand({ name: "Paid voice brand", narration: own });
+    const local = await start({ instruction: "Explain Apollo 13", format: "youtube", brandId: brand.id, narration: true, voice: { engine: "local", voiceId: "bm_george" } });
+    expect((await human("production", of(local))).body.production.voice).toEqual({ voiceId: "bm_george", engine: "local", lexiconId: null, defaultDirection: { rate: 1, pronunciations: { Lovell: "LUV-ul" } } });
+    expect((await getBrandById(brand.id))!.narration).toEqual(own);
+    await human("stop", { ...of(local), body: {} });
   });
 
   it("names the production from the instruction without splitting a character", { timeout: 60_000 }, async () => {
