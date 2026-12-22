@@ -58,9 +58,16 @@ export function chapterOpenings(production: Pick<Production, "script" | "storybo
 
 export interface LineVoice {
   /** `dialogue`: the film's own words, anchored to where they are spoken. */
-  kind: "narration" | "dialogue" | "on-camera";
+  kind: "narration" | "dialogue" | "on-camera" | "character";
   label: string;
 }
+
+/** A line that quotes no film, by who the script says speaks it. */
+const UNQUOTED: Record<ScriptLine["speaker"], LineVoice> = {
+  narrator: { kind: "narration", label: "Narration" },
+  "on-camera": { kind: "on-camera", label: "On camera" },
+  character: { kind: "character", label: "Character" },
+};
 
 /**
  * Who says a line. A quoted line names its film (the episode code when its
@@ -69,7 +76,7 @@ export interface LineVoice {
  * the film's transcript, so the time is the passage's, never one word's.
  */
 export function lineVoice(production: Pick<Production, "timeline">, scene: Pick<Scene, "id">, line: Pick<ScriptLine, "speaker" | "spoken">, media: readonly Pick<MediaView, "mediaId" | "originalName">[]): LineVoice {
-  if (!line.spoken) return line.speaker === "narrator" ? { kind: "narration", label: "Narration" } : { kind: "on-camera", label: "On camera" };
+  if (!line.spoken) return UNQUOTED[line.speaker];
   const mediaId = line.spoken.mediaId;
   const film = media.find((m) => m.mediaId === mediaId);
   const name = film ? mediaLabel(film.originalName) : null;

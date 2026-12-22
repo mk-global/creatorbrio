@@ -70,6 +70,7 @@ describe("who says a line", () => {
   it("tells the narrator from someone on camera", () => {
     expect(lineVoice(placed, { id: "scene-1" }, { speaker: "narrator" }, []).label).toBe("Narration");
     expect(lineVoice(placed, { id: "scene-1" }, { speaker: "on-camera" }, []).label).toBe("On camera");
+    expect(lineVoice(placed, { id: "scene-1" }, { speaker: "character" }, []).label).toBe("Character");
   });
 });
 

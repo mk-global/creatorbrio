@@ -127,7 +127,7 @@ All three stay mounted, so an unsaved draft and a scroll position are kept; the 
 
 - **Story** (`StoryPanel.tsx`) is the script as the [Outline](#automatic-production) edits it, placed on the timeline: its chapters, when each scene plays, and who says each line.
   A scene's time is a button that moves the player to its start, and choosing a title or a line moves the player to its scene unless it is there already; the scene playing is marked.
-  A line is marked **Narration**, **On camera**, or **Original dialogue** with the film's episode code (its title when its file name has none) and the time in the film the scene's footage of it begins.
+  A line is marked **Narration**, **On camera**, **Character** (in a script a person or an agent wrote), or **Original dialogue** with the film's episode code (its title when its file name has none) and the time in the film the scene's footage of it begins.
   That time is read from the clip on the timeline (`lineVoice` in `src/lib/video/studio/story.ts`): the production does not hold the film's transcript, so it is where the passage begins, never where one word is.
   The mark also describes the line's field, so it is heard on it.
 - **Media** is the media bin: the person's own files first, then the narration takes and backgrounds CreatorBrio made, named for what they are.

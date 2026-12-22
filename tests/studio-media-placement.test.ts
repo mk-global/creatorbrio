@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { backgroundMediaId } from "@/lib/video/autopilot/materialize";
 import { applyChangeSet } from "@/lib/video/production/changes";
 import { newEditProduction, STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import { durationMatchesSourceSpan } from "@/lib/video/production/time";
@@ -152,11 +153,18 @@ describe("the media bin's list (#499)", () => {
   it("names a person's file by its name and a generated one by what it is", () => {
     expect(mediaName(VIDEO)).toBe("footage.mov");
     expect(mediaName(made("audio", hex("d"), "narration-auto-1-abc.wav"))).toBe("Narration");
-    expect(mediaName(made("image", hex("e"), "background-abc.png"))).toBe("Brand background");
+    expect(mediaName(made("image", hex("e"), "background-abc.png"))).toBe("Background image");
     // So is the step that adds it, which Undo names, and its label in the production.
     const added = place(fresh(), made("audio", hex("d"), "narration-auto-1-abc.wav"), "c1");
     expect(added.summary).toBe("Add Narration");
     expect(added.ops[0]).toMatchObject({ op: "addMedia", media: { label: "Narration" } });
+  });
+
+  it("never makes a background the person adds the one automatic production draws its title cards on", () => {
+    const other = made("image", hex("e"), "background-other.png");
+    const production = commit(fresh(), place(fresh(), other, "c1").ops, other);
+    expect(production.media.map((m) => m.mediaId)).toEqual([other.mediaId]);
+    expect(backgroundMediaId(production)).toBeNull();
   });
 
   it("lists the person's files, then what was made for this production, then the rest, each as listed", () => {

@@ -782,7 +782,7 @@ The API's default budget is $8, and the Studio starts a video at $15 (`STUDIO_BU
 The narration budget, in characters, has no default through the API: left empty, the video is silent, and the panel sets one later; `narration: true` without one derives it from the length, which is what the Studio sends when narration is on.
 With `narration: true` (what the Studio sends when narration is on) the server sets it from the length: three narrations of the target at 150 words a minute (`defaultNarrationCharacters()` in `budget-limits.ts`), 13,500 characters for 5 minutes; a local engine is never billed for them.
 While a pass runs, the run view's `progress` lists the steps it has done so far and names the phase it is in (`current`, the kind of step under way, set as `execute` enters each phase), so the Studio's progress view shows the stage under way rather than the last one that ended, without waiting for the report.
-The Studio's **Automatic production** panel follows the run, stops, resumes, continues and re-budgets it, and its **Outline** edits titles and captions, or every spoken line of a narrated scene ([video-studio-page.md](video-studio-page.md#automatic-production)).
+The Studio's **Automatic production** panel follows the run, stops, resumes, continues and re-budgets it, and the Story tab's **Outline** edits titles and captions, or every spoken line of a narrated scene ([video-studio-page.md](video-studio-page.md#automatic-production)).
 If the run cannot be started after the production was created (its run record cannot be written), the production stays as one made by hand, with no run; no route attaches a run to an existing production, so start again from the instruction.
 
 ## Limits
