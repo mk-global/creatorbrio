@@ -241,7 +241,8 @@ export class FolderIndexer {
       }
       this.inHand = null;
       if (this.stopped) return;
-      const at = (await stat(folder.path).catch(() => null)) ? failure : AWAY;
+      // Listed, not only looked up: macOS can withhold a connected drive's files while their folder still answers.
+      const at = (await readdir(folder.path).catch(() => null)) ? failure : AWAY;
       inARow = at?.failureClass === "transient" ? inARow + 1 : 0;
       if (!at) Object.assign(file, { state: "ready", message: undefined });
       // Something the person must put right would fail every video after this one too, so the folder waits for them.
@@ -313,7 +314,7 @@ export class FolderIndexer {
   }
 }
 
-const AWAY: JobFailure = { failureClass: "configuration", code: "source_unavailable", message: "the folder cannot be reached: connect its drive, then resume" };
+const AWAY: JobFailure = { failureClass: "configuration", code: "source_unavailable", message: "the folder cannot be reached: connect its drive and check that CreatorBrio may read it, then resume" };
 
 const WORK_FOLDER_NOTE = "CreatorBrio keeps the previews, transcripts and analyses of an indexed video folder here.\nThe original videos are never changed. Deleting this folder loses the indexing, not the videos.\n";
 

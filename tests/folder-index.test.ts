@@ -247,6 +247,26 @@ describe.skipIf(FFMPEG_MISSING)(`indexing a folder${FFMPEG_MISSING ? ` (skipped:
     }
   });
 
+  it.skipIf(process.getuid?.() === 0)("pauses, failing nothing, when the folder may no longer be read", async () => {
+    let withheld = true;
+    const s = await setup({
+      builder: async () => {
+        if (!withheld) return { files: [], color: "none" };
+        await chmod(s.series, 0o000);
+        throw new Error("the tool could not read the file");
+      },
+    });
+    for (const n of [1, 2]) await episode(path.join(s.series, `e${n}.mp4`), `${n}`);
+    const { id } = await s.indexer.add("series", s.series);
+    await s.indexer.idle();
+    withheld = false;
+    await chmod(s.series, 0o755);
+    expect((await s.indexer.list())[0]).toMatchObject({ state: "paused", message: expect.stringContaining("may read it"), files: [{ state: "pending" }, { state: "pending" }] });
+    await s.indexer.resume(id);
+    await s.indexer.idle();
+    expect((await s.indexer.list())[0]).toMatchObject({ state: "finished", files: [{ state: "ready" }, { state: "ready" }] });
+  });
+
   it("refuses a folder without videos, a file, a missing folder, the data folder and an unknown collection", async () => {
     const s = await setup();
     await expect(s.indexer.add("series", s.series)).rejects.toMatchObject({ code: "no_videos" });
