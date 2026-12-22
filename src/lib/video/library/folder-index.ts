@@ -14,7 +14,8 @@
  *   (Queued all at once, every preview would run before the first transcript.)
  * - The file above is the memory of what was done: a video that is ready, and
  *   whose size and time are unchanged, is never read or processed again.
- * - A folder left `running` by a stopped server goes on when the server starts.
+ * - A folder left `running` by a stopped server goes on once the server is used
+ *   again: with the first video request, such as opening the Studio.
  *   One whose drive is away, or that needs something set up, pauses and says
  *   why; a video with a fault of its own is marked failed and passed over.
  *   `resume` looks for new videos, tries the failed ones once more and goes on.

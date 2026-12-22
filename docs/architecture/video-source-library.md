@@ -356,7 +356,7 @@ It adds nothing to what a video goes through: each is [referenced](video-media-r
 - **Nothing is done twice.** `data/video-media/folders/<id>.json` keeps each video's size, time and state.
   A ready video whose size and time are unchanged is neither read nor processed again, and bytes already in the library, a second copy or an earlier import, keep the media they have.
 - **Stopping.** Pause takes effect after the video in hand.
-  A server that stops leaves the folder running, and the next start goes on with it.
+  A server that stops leaves the folder running, and it goes on once the server is started and the Studio is opened, or any other video request is made.
 - **Failures.** A video with a fault of its own is marked failed with the reason, and the next one follows.
   A folder that cannot be reached, or something that needs setting up, pauses the folder with the reason, and so do three videos in a row that the disk stopped.
   Resume looks for new videos, tries the failed ones once more and goes on.

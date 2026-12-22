@@ -64,6 +64,7 @@ The record then carries `source: { path, workDir }`, and only a referenced media
   A referenced media whose original has gone from its path is given the new path when it is found again, as when a drive comes back under another name.
 - `assertOriginal` checks that the original is there and has the recorded size before a job or a render reads it.
   One that is not fails with the configuration code `source_unavailable`: connect the drive, then retry.
+- A run made from a source collection waits, with nothing changed or bought, while footage it draws on cannot be reached ([automatic production](video-autopilot.md)), and a video cannot be started from footage that is away.
 - A referenced file replaced by another of exactly the same size is not noticed; adding or resuming its folder notices a changed size or time.
 
 No media response holds the path; only the folder routes do.

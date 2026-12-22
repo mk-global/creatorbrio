@@ -316,6 +316,7 @@ Every error is `{ "error": { "code", "message", …details } }`, sent with `Cach
 | 413 | `too_large` | The file to import is over the import limit (32 GiB) |
 | 415 | `unsupported_media` | The file to import is not video, audio or a still image that ffprobe can read |
 | 503 | `tool_missing` | ffprobe is not installed |
+| 409 | `source_unavailable` | Automatic production cannot start from footage on a drive that is away (#505); connect it and start again |
 | 409 | `stale_revision` (with `expectedRevision`, `actualRevision`), `run_in_progress`, `no_open_run`, `already_exists`, `generation_mismatch` (with both generations), `run_not_interrupted`, `service_run`, `unsupported_version` | Conflicts with the current state |
 | 413 | `body_too_large` | The body exceeds 2 MiB |
 | 415 | `unsupported_media_type` | The body is not JSON |

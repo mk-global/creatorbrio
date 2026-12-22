@@ -291,6 +291,18 @@ export class MediaRegistry {
     if (!info?.isFile() || info.size !== record.sizeBytes) throw new SourceUnavailable();
   }
 
+  /** Which of these media are referenced on a drive that is away: their original or its working folder cannot be reached (#505). */
+  async unreachable(mediaIds: readonly string[]): Promise<Set<string>> {
+    const away = new Set<string>();
+    for (const mediaId of mediaIds) {
+      const record = await this.get(mediaId);
+      if (!record?.source) continue;
+      const there = await Promise.all([this.assertOriginal(record), stat(record.source.workDir)]).then(() => true, () => false);
+      if (!there) away.add(mediaId);
+    }
+    return away;
+  }
+
   /** A scratch folder for one piece of work, on the drive its media's files are kept on; the caller removes it. */
   async scratch(record?: MediaLocation): Promise<string> {
     const dir = path.join(/*turbopackIgnore: true*/ record?.source?.workDir ?? this.root, "tmp", randomUUID());

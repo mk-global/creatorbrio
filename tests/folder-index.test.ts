@@ -17,6 +17,7 @@ import { findVideos, FolderIndexer, workFolderFor, type FolderIndex } from "@/li
 import { CollectionStore } from "@/lib/video/media/collections";
 import { MediaJobs, PREVIEW, type Builder, type JobKind } from "@/lib/video/media/jobs";
 import { hashFile, MediaRegistry, SourceUnavailable } from "@/lib/video/media/registry";
+import { startErrorMessage } from "@/lib/video/studio/studio-messages";
 import type { FolderIndexView } from "@/lib/video/studio/types";
 import { restartApi } from "./helpers/api-contexts";
 import { FFMPEG_MISSING, makeMedia } from "./helpers/media-fixtures";
@@ -324,5 +325,11 @@ describe("the folder's status line", () => {
     expect(folderStatus(view({ current: { name: "Show (2004) - S01E02 - Second (1080p).mkv", step: "transcript" } }))).toBe("S01E02 Second: writing the transcript");
     expect(folderStatus(view({ state: "paused", message: "connect its drive" }))).toBe("Paused: connect its drive.");
     expect(folderStatus(view({ state: "finished" }))).toBe("Every video is ready.");
+  });
+});
+
+describe("starting a video from footage that is away", () => {
+  it("is said as the drive, not as a transcript that is missing", () => {
+    expect(startErrorMessage({ code: "source_unavailable", message: "x", details: {} }, 1)).toMatch(/Connect the drive/);
   });
 });

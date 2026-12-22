@@ -38,6 +38,7 @@ import { CollectionStore } from "@/lib/video/media/collections";
 import { readLibrarySnapshot } from "@/lib/video/library/snapshot";
 import { createSourceLibrary } from "@/lib/video/library/source-library";
 import { scopeLibrary } from "@/lib/video/library/scoped";
+import type { Production } from "@/types/production";
 import type { SourceLibrary } from "@/types/source-library";
 import { Ledger } from "./ledger";
 import { LENGTH_WARNING } from "./narration-length";
@@ -45,6 +46,7 @@ import { Pass, type PassDeps } from "./pass";
 import { loadRoutes, ModelRuntime, type ModelRole, type RoleRoute } from "./runtime";
 import { ProductionService } from "./service";
 import type { ReconcileReport, ReportStep, RunRecord, StepKind } from "./types";
+import { chunksByBlob, isTranscriptSource } from "./verification";
 import { DEFAULT_BUDGET_USD, MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS } from "./budget-limits";
 
 export { DEFAULT_BUDGET_USD, MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS };
@@ -56,6 +58,8 @@ export const NOTIFY_DEBOUNCE_MS = 4_000;
 export const NOTIFY_MAX_WAIT_MS = 12_000;
 /** Passes that restart because someone else changed the production in between. */
 const MAX_RETRIES = 3;
+/** Why a run waits when footage it draws on is referenced on a drive that is away (#505). */
+const FOOTAGE_AWAY = "footage this video is made from cannot be reached; connect its drive, then Resume";
 
 /** States in which a forward edit schedules a pass. */
 const LISTENING = new Set<RunRecord["state"]>(["idle", "waiting", "paused_for_history", "running"]);
@@ -177,11 +181,13 @@ export class AutopilotController {
   // store itself, so the store's history commands are not reachable through it.
   readonly #tuning: Pick<ControllerOptions, "debounceMs" | "maxWaitMs" | "pollMs" | "checkRender" | "search" | "retrieve" | "narration">;
   readonly #library: (collectionId: string) => Promise<SourceLibrary | null>;
+  readonly #unreachable: (mediaIds: readonly string[]) => Promise<Set<string>>;
 
   constructor(options: ControllerOptions) {
     this.#tuning = { debounceMs: options.debounceMs, maxWaitMs: options.maxWaitMs, pollMs: options.pollMs, checkRender: options.checkRender, search: options.search, retrieve: options.retrieve, narration: options.narration };
     this.now = options.now ?? (() => new Date().toISOString());
     this.#library = options.library ?? ((collectionId) => readCollectionLibrary(options.media, collectionId));
+    this.#unreachable = (mediaIds) => options.media.unreachable(mediaIds);
     this.service = new ProductionService(options.store, options.media, options.renders, this.now);
     this.brand =
       options.brand ??
@@ -517,6 +523,28 @@ export class AutopilotController {
     }
   }
 
+  /**
+   * Whether footage the production draws on is on a drive that is away (#505).
+   * Its analyses are away with it, and to a pass that looks like a transcript
+   * that no longer says what was quoted: claims would lose their support,
+   * lines would be rewritten at a cost, and scenes would lose their footage.
+   * So no pass runs until the drive is back. Media of the collection the
+   * production does not draw on never hold it: what counts is its own media,
+   * the transcripts its sources were read from, and, before there are any,
+   * everything research would read.
+   */
+  private async footageAway(source: NonNullable<RunRecord["source"]>, library: SourceLibrary, production: Production): Promise<boolean> {
+    const collection = source.mediaIds ?? library.collection(source.collectionId)?.mediaIds ?? [];
+    const own = production.media.map((m) => m.mediaId);
+    const away = await this.#unreachable([...new Set([...collection, ...own])]);
+    if (away.size === 0) return false;
+    if (own.some((mediaId) => away.has(mediaId))) return true;
+    const read = (production.research?.sources ?? []).filter(isTranscriptSource);
+    if (read.length === 0) return true;
+    const chunks = chunksByBlob(library, source.collectionId);
+    return read.some((s) => !chunks.has(s.blob));
+  }
+
   /** Runs passes until one ends without a concurrent change, holding the production's lease. */
   private async drive(productionId: string, trigger: string, signal: AbortSignal): Promise<void> {
     const ledger = this.ledger(productionId);
@@ -543,6 +571,11 @@ export class AutopilotController {
         const read = run.source ? await this.readLibrary(productionId, run.source.collectionId) : null;
         // A run scoped to some media reads the collection narrowed to them (#498), so every stage sees only those.
         const library = read && run.source?.mediaIds ? scopeLibrary(read, run.source.collectionId, run.source.mediaIds) : read;
+        if (run.source && library && loaded.status === "ok" && (await this.footageAway(run.source, library, loaded.state.history.current))) {
+          log("footage_away", { productionId, collectionId: run.source.collectionId });
+          await ledger.updateRun((r) => (r!.state === "stopped" ? r! : { ...r!, state: "waiting", reason: FOOTAGE_AWAY, updatedAt: this.now() }));
+          return;
+        }
         const pass = new Pass(
           {
             service: this.service,
