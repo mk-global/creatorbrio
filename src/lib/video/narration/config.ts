@@ -17,7 +17,7 @@ import type { BrandNarration } from "@/types/brand";
 import type { NarrationDirection, NarrationEngineName, VoiceSettings } from "@/types/production";
 import { deliveryApplied } from "./capabilities";
 import { ElevenLabsEngine, ELEVENLABS_ADAPTER_VERSION, ELEVENLABS_CAPABILITIES, ELEVENLABS_DEFAULT_MODEL, ELEVENLABS_KEY_ENV, ELEVENLABS_SPEED, elevenLabsDelivery, type ElevenLabsDeps } from "./elevenlabs";
-import { LOCAL_ADAPTER_VERSION, LOCAL_CAPABILITIES, LOCAL_DEFAULT_MODEL, LOCAL_ENGINE_ENV, localAddress, LocalNarrationEngine, type LocalDeps } from "./local";
+import { LOCAL_ADAPTER_VERSION, LOCAL_CAPABILITIES, LOCAL_DEFAULT_MODEL, LOCAL_ENGINE_ENV, listLocalVoices, localAddress, LocalNarrationEngine, type LocalDeps } from "./local";
 import { NarrationError, type NarrationCapabilities, type NarrationEngine } from "./types";
 import { whisperTranscriber, type WordTranscriber } from "./whisper";
 
@@ -96,6 +96,31 @@ export function narrationInstallation(env: Env = process.env, alignment: Pick<Wo
     elevenlabs: { configured: (env[ELEVENLABS_KEY_ENV]?.trim() ?? "") !== "" },
     local: local.ok ? { configured: true } : { configured: false, reason: local.reason },
   };
+}
+
+/** How long a voice list is kept: a minute when the server gave one, ten seconds when it gave none, so a server started later is seen soon. */
+const VOICES_KEPT_MS = 60_000;
+const NO_VOICES_KEPT_MS = 10_000;
+let voicesKept: { url: string; at: number; voices: string[] | null } | null = null;
+
+/**
+ * The local speech server's voices for the Studio's settings panel (#502), when the local engine is
+ * set up here, read at most once a minute (`listLocalVoices`); null when it is not set up or offers
+ * no list. Never the address.
+ */
+export async function localVoiceList(env: Env = process.env, installation: NarrationInstallation = narrationInstallation(env), deps: { now?: () => number; list?: typeof listLocalVoices } = {}): Promise<string[] | null> {
+  if (!installation.local.configured) return null;
+  const url = env[LOCAL_ENGINE_ENV]?.trim() ?? "";
+  const now = (deps.now ?? Date.now)();
+  if (voicesKept && voicesKept.url === url && now - voicesKept.at < (voicesKept.voices ? VOICES_KEPT_MS : NO_VOICES_KEPT_MS)) return voicesKept.voices;
+  const voices = await (deps.list ?? listLocalVoices)({ url });
+  voicesKept = { url, at: now, voices };
+  return voices;
+}
+
+/** Forgets the kept voice list, for tests. */
+export function forgetLocalVoices(): void {
+  voicesKept = null;
 }
 
 /** The installation's default engine: ElevenLabs when its key is set, else the local engine, else none. */

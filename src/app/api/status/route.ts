@@ -9,12 +9,14 @@ import { configuredSearchProviders } from "@/lib/research/providers";
 import { braveKeyConfigured } from "@/lib/research/search";
 import { serverRestartRequired } from "@/lib/server-runtime";
 import { providerCredentialsConfigured } from "@/lib/provider-credentials";
-import { narrationInstallation } from "@/lib/video/narration/config";
+import { localVoiceList, narrationInstallation } from "@/lib/video/narration/config";
 
 /**
  * What Settings and Home tell a person about this computer (#175): whether
  * Claude Code can be found, and whether image generation is set up. Read-only,
- * no network call, and nothing in it is a path, a URL or a secret. Image
+ * with one network call only, to the local speech server on this computer for
+ * its voices (bounded to two seconds and kept for a minute, #502), and nothing
+ * in it is a path, a URL or a secret. Image
  * generation is read through the capability registry, the same answer the
  * planner gets, so no API module reaches the image client (#35). Whether the
  * image service is running is only known when a design asks it for an image,
@@ -46,9 +48,12 @@ import { narrationInstallation } from "@/lib/video/narration/config";
  * is valid and whisper.cpp, its model and FFmpeg are here to time its words
  * (#349); never the key, the address or anything derived from them. When the
  * local engine is not set up, `reason` says what is missing, naming settings
- * and tools, never a value or a path.
+ * and tools, never a value or a path. When it is set up, `voices` lists the
+ * voices its speech server offers, or is null when it offers none (#502).
  */
 export async function GET() {
+  // Started first, so reading the local voices runs beside the other checks and adds at most its own bound (#502).
+  const narration = narrationEngines();
   const capabilities = await capabilityStatus({ referenceCount: 0, intactAssetCount: 0 });
   const claudeAvailable = isClaudeAvailable();
   return NextResponse.json({
@@ -62,8 +67,14 @@ export async function GET() {
         provider: claudeAvailable ? (configuredSearchProviders({ claudeAvailable })[0]?.name ?? null) : null,
       },
     },
-    narration: { engines: narrationInstallation() },
+    narration: { engines: await narration },
   });
+}
+
+async function narrationEngines() {
+  const installation = narrationInstallation();
+  if (!installation.local.configured) return installation;
+  return { ...installation, local: { ...installation.local, voices: await localVoiceList(process.env, installation) } };
 }
 
 async function designAgentStatus() {

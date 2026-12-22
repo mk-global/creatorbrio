@@ -42,9 +42,11 @@ export function DirectionScreen({ draft, onChange, onBack, onStarted }: { draft:
   const api = useStudioApi();
   const library = useLibrary(draft.kind === "source" ? draft.collectionId : null);
   // The status may never answer; after a short wait the panel opens without it, and the voice says it is still being checked.
+  // The wait outlasts the status's two-second bound on reading the local voices (#502), so a slow speech server does not
+  // open the panel on one brand and switch it to another when the status arrives.
   const [waited, setWaited] = useState(false);
   useEffect(() => {
-    const timer = setTimeout(() => setWaited(true), 1500);
+    const timer = setTimeout(() => setWaited(true), 3000);
     return () => clearTimeout(timer);
   }, []);
   const [sending, setSending] = useState(false);
@@ -57,12 +59,12 @@ export function DirectionScreen({ draft, onChange, onBack, onStarted }: { draft:
   const remembered = useMemo(() => {
     if (!ready) return null;
     const prefs = readPrefs();
-    return { format: prefs.format, seconds: prefs.seconds, brandId: defaultVideoBrand(brands, prefs.brandId, selectedBrandId, engines), narration: prefs.narration, dialogue: prefs.dialogue, budgetUsd: "", narrationCharacters: "" } satisfies SummaryValues;
+    return { format: prefs.format, seconds: prefs.seconds, brandId: defaultVideoBrand(brands, prefs.brandId, selectedBrandId, engines), narration: prefs.narration, dialogue: prefs.dialogue, localVoice: prefs.localVoice, budgetUsd: "", narrationCharacters: "" } satisfies SummaryValues;
   }, [ready, brands, selectedBrandId, engines]);
   const values: SummaryValues | null = remembered && { ...remembered, ...edits };
 
   const brand = brands.find((b) => b.id === values?.brandId) ?? null;
-  const voice = voiceFor(brand, engines);
+  const voice = voiceFor(brand, engines, values?.localVoice ?? null);
   const collection = library.collections.status === "ready" ? (library.collections.value.find((c) => c.id === draft.collectionId) ?? null) : null;
   const source = useMemo(() => {
     if (draft.kind !== "source" || !collection) return null;
@@ -83,13 +85,13 @@ export function DirectionScreen({ draft, onChange, onBack, onStarted }: { draft:
 
   async function generate() {
     if (!values || sending) return;
-    const built = buildStartRequest({ direction, title: draft.title, format: values.format, seconds: values.seconds, brandId: values.brandId, narration: values.narration, voiceAvailable: voice.available, budgetUsd: values.budgetUsd, narrationCharacters: values.narrationCharacters, source: source && { collectionId: source.collectionId, mediaIds: source.mediaIds, chosen: source.chosen } });
+    const built = buildStartRequest({ direction, title: draft.title, format: values.format, seconds: values.seconds, brandId: values.brandId, narration: values.narration, voiceAvailable: voice.available, localVoice: voice.localVoice, budgetUsd: values.budgetUsd, narrationCharacters: values.narrationCharacters, source: source && { collectionId: source.collectionId, mediaIds: source.mediaIds, chosen: source.chosen } });
     if (!built.ok) return setError(built.message);
     setSending(true);
     setError(null);
     try {
       const started = await api.startAutopilot(built.request);
-      writePrefs({ format: values.format, seconds: built.request.durationSeconds, brandId: values.brandId, narration: values.narration, dialogue: values.dialogue });
+      writePrefs({ format: values.format, seconds: built.request.durationSeconds, brandId: values.brandId, narration: values.narration, dialogue: values.dialogue, localVoice: voice.localVoice ?? values.localVoice });
       onStarted(started.productionId);
     } catch (e) {
       setError(startErrorMessage(e instanceof StudioApiError ? e : new StudioApiError(0, "unexpected_error", "something went wrong in the page"), source?.chosen.length ?? 0));

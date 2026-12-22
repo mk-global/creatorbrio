@@ -24,6 +24,8 @@ export interface SummaryValues {
   brandId: string | null;
   narration: boolean;
   dialogue: DialoguePreference;
+  /** The local voice chosen for a video whose brand voice cannot narrate here (#502). */
+  localVoice: string | null;
   budgetUsd: string;
   narrationCharacters: string;
 }
@@ -165,6 +167,21 @@ export function DirectionSummary({
           </span>
         </label>
         {voice.reason && <p className="mt-2 text-[13px] text-alert">{voice.reason}</p>}
+        {voice.localVoice !== null && (
+          <div className="mt-3">
+            <label htmlFor="video-voice" className="text-[12.5px] font-semibold text-graphite">
+              Voice
+            </label>
+            <select id="video-voice" value={voice.localVoice} onChange={(e) => onChange({ localVoice: e.target.value })} disabled={!narrated} className={cn(field, "mt-1.5")}>
+              {voice.localVoices.map((v) => (
+                <option key={v} value={v}>
+                  {v}
+                </option>
+              ))}
+            </select>
+            {voice.note && <p className="mt-1.5 text-[12.5px] text-graphite">{voice.note}</p>}
+          </div>
+        )}
         {narrated && voice.paid && (
           <p className="mt-2 text-[13px] text-graphite">
             ElevenLabs bills about {narrationEstimate(seconds).toLocaleString("en-US")} characters for one narration of this length, and at most {ceiling.toLocaleString("en-US")} for this video, revisions included. Change the allowance under Advanced settings.

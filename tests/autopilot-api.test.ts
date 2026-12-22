@@ -415,6 +415,34 @@ describe("starting from one instruction", () => {
     }
   });
 
+  it("stores a local voice chosen for the video as the production's own, keeping the brand's, and refuses any other engine (#502)", { timeout: 60_000 }, async () => {
+    await writeFile(path.join(fakeDir, "scenario"), "hang");
+    const chosen = await start({ instruction: "Explain sleep", format: "youtube", narration: true, voice: { engine: "local", voiceId: "bm_george" } });
+    const { voice } = (await human("production", of(chosen))).body.production as { voice: { engine: string; voiceId: string } | null };
+    expect(voice).toMatchObject({ engine: "local", voiceId: "bm_george" });
+    await human("stop", { ...of(chosen), body: {} });
+    // Without one, the brand's narration default is the voice, as before.
+    const plain = await start({ instruction: "Explain sleep", format: "youtube", narration: true });
+    const brandVoice = ((await human("production", of(plain))).body.production as { voice: { voiceId: string } | null }).voice;
+    expect(brandVoice?.voiceId ?? null).not.toBe("bm_george");
+    await human("stop", { ...of(plain), body: {} });
+    for (const voice of [{ engine: "elevenlabs", voiceId: "rachel" }, { engine: "local", voiceId: "../x" }, { engine: "local" }, { engine: "local", voiceId: "v", model: "m" }, "bm_george", null]) {
+      const res = await human("start", { body: { instruction: "A video", format: "youtube", narration: true, voice } });
+      expect(res.status, JSON.stringify(voice)).toBe(400);
+      expect(res.body.error.code, JSON.stringify(voice)).toBe("invalid_field");
+    }
+    const silent = await human("start", { body: { instruction: "A video", format: "youtube", narration: false, voice: { engine: "local", voiceId: "bm_george" } } });
+    expect(silent.status).toBe(400);
+    // A brand whose own voice is ElevenLabs, with a model, a rate and its words: the local voice keeps the words only, and the brand is unchanged.
+    const { createBrand, getBrandById } = await import("@/lib/brand");
+    const own = { engine: "elevenlabs" as const, voiceId: "brand-voice", model: "eleven_v4", direction: { rate: 1.1, energy: "calm" as const }, pronunciations: { Lovell: "LUV-ul" } };
+    const brand = await createBrand({ name: "Paid voice brand", narration: own });
+    const local = await start({ instruction: "Explain Apollo 13", format: "youtube", brandId: brand.id, narration: true, voice: { engine: "local", voiceId: "bm_george" } });
+    expect((await human("production", of(local))).body.production.voice).toEqual({ voiceId: "bm_george", engine: "local", lexiconId: null, defaultDirection: { rate: 1, pronunciations: { Lovell: "LUV-ul" } } });
+    expect((await getBrandById(brand.id))!.narration).toEqual(own);
+    await human("stop", { ...of(local), body: {} });
+  });
+
   it("names the production from the instruction without splitting a character", { timeout: 60_000 }, async () => {
     const id = await start({ instruction: `${"a".repeat(58)}\u{1F600} and a few more words`, format: "youtube" });
     const { name } = (await human("production", of(id))).body.production as { name: string };

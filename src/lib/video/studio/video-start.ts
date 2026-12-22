@@ -54,6 +54,8 @@ export interface StartChoices {
   /** Whether the creator wants narration, and whether the chosen voice can narrate here. */
   narration: boolean;
   voiceAvailable: boolean;
+  /** The local voice the video is narrated with in place of its brand's, when it is (#502). */
+  localVoice: string | null;
   /** Advanced settings, as typed; empty means the default. */
   budgetUsd: string;
   narrationCharacters: string;
@@ -72,6 +74,7 @@ export interface StartRequest {
   collectionId?: string;
   mediaIds?: string[];
   title?: string;
+  voice?: { engine: "local"; voiceId: string };
 }
 
 export type BuiltStart = { ok: true; request: StartRequest } | { ok: false; message: string };
@@ -116,6 +119,7 @@ export function buildStartRequest(c: StartChoices): BuiltStart {
       budgetUsd: budget,
       narration: narrated,
       ...(characters !== undefined ? { narrationCharacters: characters } : {}),
+      ...(narrated && c.localVoice ? { voice: { engine: "local" as const, voiceId: c.localVoice } } : {}),
       ...(c.source ? { collectionId: c.source.collectionId } : {}),
       ...(scoped ? { mediaIds: scoped } : {}),
       ...(title ? { title } : {}),

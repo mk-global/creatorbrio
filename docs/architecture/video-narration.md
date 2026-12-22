@@ -14,7 +14,7 @@ Every engine implements one interface (`NarrationEngine` in `types.ts`):
   It returns 16-bit PCM WAV, one timing per word of the section's text (split on whitespace), and the take's provenance: engine, model, voice, plan, provider request id, characters charged, and any direction the engine could not apply.
   Every engine sends the text, the pronunciations and the neighbouring text in Unicode NFC (`normalizedText`), and its timings name the words of the text in that form, so a provider that normalizes what it is given still returns timings for exactly what was sent (#348).
 - Each engine has an adapter version (`ELEVENLABS_ADAPTER_VERSION` and `LOCAL_ADAPTER_VERSION`, collected in `NARRATION_ENGINE_VERSIONS`), raised whenever the same request would be sent or read differently; automatic production names it in every take's fingerprint, so takes an earlier adapter made are narrated again.
-- Each engine declares its `capabilities` (#349; `NarrationCapabilities` in `types.ts`, collected by engine name in `NARRATION_CAPABILITIES`, so they are known before an engine is built): the speeds it accepts, whether it applies a direction's energy, pitch shift, pauses and emphasis, where its word timings come from (`engine`, `alignment` or a stand-in's `synthetic`), and whether CreatorBrio can list its voices (no engine can yet, so a voice is named by its id).
+- Each engine declares its `capabilities` (#349; `NarrationCapabilities` in `types.ts`, collected by engine name in `NARRATION_CAPABILITIES`, so they are known before an engine is built): the speeds it accepts, whether it applies a direction's energy, pitch shift, pauses and emphasis, where its word timings come from (`engine`, `alignment` or a stand-in's `synthetic`), and whether CreatorBrio can list its voices (the local engine's, when its speech server offers a list, #502; an ElevenLabs voice is named by its id).
   A take's `notApplied` names exactly the direction its engine's capabilities leave out.
 
   | Engine | Speed | Energy | Pitch shift, pauses, emphasis | Word timings |
@@ -72,6 +72,7 @@ Narration is configured at three levels, and resolved in this order (`config.ts`
 
 1. **The production's voice**, a snapshot of its brand's default that automatic production takes when it creates the production (`startAutopilot`), after which changing the brand never changes that production's voice.
    The snapshot names the brand's engine, voice, pronunciations and delivery, and its model only when the brand names one.
+   A start that names a local voice (`voice`, #502) snapshots that voice with the local engine instead, keeping only the brand's pronunciations: the delivery is the default and the brand's model is not named.
    A production with no voice, such as one made when its brand had no narration default, or one created with `POST /api/video/productions` without a voice, resolves its brand's default until it is first narrated.
    Before a production's first take, automatic production fixes its voice into it with the engine and the model named (`DEFAULT_NARRATION_MODELS` when it names none), so no later change to the brand or to an engine's default model changes its takes (#348).
 2. **The brand's narration default** (`narration` on the brand: engine, voice, model, pronunciations and a default delivery of rate, energy and pitch shift; `/api/brands`), for a production with no voice of its own.
@@ -88,6 +89,10 @@ A production with no voice and a brand with no default is refused as user-correc
 A voice that names an engine the installation has not set up is a configuration failure, never a switch to another engine.
 `GET /api/status` reports `narration.engines`, whether each engine is set up, and never the key, the address or anything derived from them.
 When the local engine is not set up, `narration.engines.local.reason` says what is missing in CreatorBrio's words (the address not set or not loopback, whisper.cpp, its model or FFmpeg), naming settings and tools, never the address or a path.
+When it is set up, `narration.engines.local.voices` lists the voices its speech server offers, or is null when it offers none (#502).
+The list is read by `listLocalVoices` in `local.ts` with `GET <address>/v1/audio/voices` (Kokoro-FastAPI's route, which other OpenAI-compatible servers may not offer), over the same path as narration: the loopback address checked now, its own HTTP agent so no proxy is used, no redirect followed, an answer of at most 64 KiB read as data, and only names the production's voice identifier rule admits, at most 200.
+It waits at most two seconds, is kept for a minute (ten seconds when the server gave none) by `localVoiceList` in `config.ts`, and any failure is simply no list, so the status waits at most two seconds for a slow speech server and never fails for one.
+The Studio offers these voices for a video whose brand voice cannot narrate here, and the start sends the one chosen as the production's own voice; a brand's stored voice is never changed by it.
 
 | Setting (`.env.local`) | Meaning |
 |---|---|

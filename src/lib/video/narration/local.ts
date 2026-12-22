@@ -24,6 +24,7 @@ import { Agent, request as httpRequest, type ClientRequest, type IncomingMessage
 import { isIP, isIPv4, isIPv6 } from "node:net";
 
 import { ToolError } from "@/lib/video/media/tools";
+import { ID_PATTERN } from "@/lib/video/production/primitives";
 import type { UsageIntent } from "@/types/production";
 import { alignedWordTimings, type HeardWord } from "./alignment";
 import { notAppliedBy, speedSent } from "./capabilities";
@@ -43,7 +44,7 @@ export { LOCAL_DEFAULT_MODEL };
 /** Speed as the OpenAI speech contract defines it, which Kokoro-FastAPI follows: 0.25 to 4. */
 export const LOCAL_SPEED = { min: 0.25, max: 4 } as const;
 /** The contract has a rate and nothing else of a direction; the timings come from aligning the text to the audio. */
-export const LOCAL_CAPABILITIES: Readonly<NarrationCapabilities> = { speed: LOCAL_SPEED, energy: false, pitchShift: false, pauses: false, emphasis: false, wordTimings: "alignment", voiceListing: false };
+export const LOCAL_CAPABILITIES: Readonly<NarrationCapabilities> = { speed: LOCAL_SPEED, energy: false, pitchShift: false, pauses: false, emphasis: false, wordTimings: "alignment", voiceListing: true };
 /** The most characters of text one request sends: the OpenAI speech contract's input limit. */
 export const LOCAL_MAX_INPUT_CHARS = 4096;
 /** The most bytes of audio read from the server: far more than LOCAL_MAX_INPUT_CHARS of speech. */
@@ -94,12 +95,22 @@ export function localAddress(value: string | undefined): LocalAddress {
   return host === "localhost" || isLoopbackAddress(host) ? { ok: true, url } : { ok: false, reason: ADDRESS_RULE };
 }
 
-/** The speech route under an address: `<address>/v1/audio/speech`, or `<address>/audio/speech` when the address already ends in `/v1`, as OpenAI clients write it. */
-export function speechUrl(address: URL): URL {
+/** A route of the speech server under an address: `<address>/v1/audio/<route>`, or `<address>/audio/<route>` when the address already ends in `/v1`, as OpenAI clients write it. */
+function audioRoute(address: URL, route: "speech" | "voices"): URL {
   const url = new URL(address.href);
   const base = url.pathname.replace(/\/+$/u, "");
-  url.pathname = `${base}${base.endsWith("/v1") ? "" : "/v1"}/audio/speech`;
+  url.pathname = `${base}${base.endsWith("/v1") ? "" : "/v1"}/audio/${route}`;
   return url;
+}
+
+/** The speech route under an address. */
+export function speechUrl(address: URL): URL {
+  return audioRoute(address, "speech");
+}
+
+/** The voice list route under an address (#502): Kokoro-FastAPI's `GET /v1/audio/voices`, which other OpenAI-compatible servers may not offer. */
+export function voicesUrl(address: URL): URL {
+  return audioRoute(address, "voices");
 }
 
 /** Every address a host name resolves to. */
@@ -136,6 +147,27 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
 
 /** Sends one HTTP request: node:http's `request`, replaced in tests. */
 export type SendRequest = (options: RequestOptions, onAnswer: (answer: IncomingMessage) => void) => ClientRequest;
+
+/**
+ * One request to one loopback address, answering with the response. node:http never follows a
+ * redirect, and the request has an agent of its own: Node's global agent and fetch send through
+ * HTTP_PROXY when NODE_USE_ENV_PROXY or --use-env-proxy is set, which would take the text off this
+ * computer.
+ */
+function requestOnce(send: SendRequest, target: URL, address: string, method: "GET" | "POST", headers: Record<string, string | number>, body: string | null, signal: AbortSignal): Promise<IncomingMessage> {
+  return new Promise((resolve, reject) => {
+    const request = send({ host: address, port: Number(target.port || 80), path: target.pathname, method, headers: { host: target.host, ...headers }, agent: new Agent(), signal }, resolve);
+    request.on("error", reject);
+    // A server switching protocols gives no response and no error: end the request, or a deadline and a stop would wait on it for ever.
+    request.on("upgrade", (_answer, socket) => {
+      socket.destroy();
+      reject(new NarrationError("permanent", "unexpected_audio", "The local speech server switched protocols instead of answering"));
+    });
+    // Whatever else closes the request before an answer arrived ends it too (a later reject is ignored).
+    request.on("close", () => reject(new Error("the local speech server closed the request without answering")));
+    request.end(body ?? undefined);
+  });
+}
 
 /** The answer's body as it arrives, at most `limit` bytes, or null past it, when reading stops; a stop ends the read at once. */
 async function readAnswer(answer: IncomingMessage, limit: number, signal: AbortSignal): Promise<Buffer | null> {
@@ -229,25 +261,9 @@ export class LocalNarrationEngine implements NarrationEngine {
     return { plan: null };
   }
 
-  /**
-   * One POST of the body to one loopback address. node:http never follows a redirect, and the
-   * request has an agent of its own: Node's global agent and fetch send through HTTP_PROXY when
-   * NODE_USE_ENV_PROXY or --use-env-proxy is set, which would take the text off this computer.
-   */
+  /** One POST of the body to one loopback address (`requestOnce`). */
   private post(address: string, body: string, signal: AbortSignal): Promise<IncomingMessage> {
-    return new Promise((resolve, reject) => {
-      const headers = { host: this.speech.host, "content-type": "application/json", "content-length": Buffer.byteLength(body), accept: "audio/wav", "accept-encoding": "identity" };
-      const request = this.send({ host: address, port: Number(this.speech.port || 80), path: this.speech.pathname, method: "POST", headers, agent: new Agent(), signal }, resolve);
-      request.on("error", reject);
-      // A server switching protocols gives no response and no error: end the request, or a deadline and a stop would wait on it for ever.
-      request.on("upgrade", (_answer, socket) => {
-        socket.destroy();
-        reject(new NarrationError("permanent", "unexpected_audio", "The local speech server switched protocols instead of answering with audio"));
-      });
-      // Whatever else closes the request before an answer arrived ends it too (a later reject is ignored).
-      request.on("close", () => reject(new Error("the local speech server closed the request without answering")));
-      request.end(body);
-    });
+    return requestOnce(this.send, this.speech, address, "POST", { "content-type": "application/json", "content-length": Buffer.byteLength(body), accept: "audio/wav", "accept-encoding": "identity" }, body, signal);
   }
 
   /** One request for the section's audio to the loopback address checked now, bounded in time and size; never retried. */
@@ -329,5 +345,67 @@ export class LocalNarrationEngine implements NarrationEngine {
       // A local engine charges nothing.
       provenance: { engine: "local", model, voiceId: request.voiceId, plan: null, requestId: null, characters: 0, notApplied: notAppliedBy(LOCAL_CAPABILITIES, request.direction, "the local engine") },
     };
+  }
+}
+
+/** The most bytes of a voice list read: far more than any list of voice names. */
+export const LOCAL_VOICES_ANSWER_BYTES = 64 * 1024;
+/** The most voices kept from a list. */
+export const LOCAL_VOICES_MAX = 200;
+/** How long a voice list is waited for: it is read for a settings panel, which must not wait on a slow server. */
+const VOICES_TIMEOUT_MS = 2_000;
+
+export interface LocalVoicesDeps {
+  /** The address, as CREATORBRIO_LOCAL_NARRATION_URL holds it. */
+  url: string;
+  request?: SendRequest;
+  lookup?: Lookup;
+  timeoutMs?: number;
+}
+
+/**
+ * The voices the local speech server offers (#502), from `GET <address>/v1/audio/voices`
+ * (`{ "voices": [...] }`, or a list), over the same loopback-only path as narration: the address
+ * checked now, no proxy, no redirect followed, the answer bounded and read as data. Only names
+ * the production's voice rule admits are kept, in the server's order, without repeats. Null when
+ * the address is not one the engine may use, or the server offers no list, cannot be reached,
+ * answers with anything but a list, or does not answer within two seconds: the list is a
+ * convenience, never a reason to fail.
+ */
+export async function listLocalVoices(deps: LocalVoicesDeps): Promise<string[] | null> {
+  const address = localAddress(deps.url);
+  if (!address.ok) return null;
+  const target = voicesUrl(address.url);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), deps.timeoutMs ?? VOICES_TIMEOUT_MS);
+  try {
+    const targets = await untilAborted(loopbackTargets(target, deps.lookup ?? systemLookup), controller.signal);
+    let answer: IncomingMessage | null = null;
+    for (const [n, host] of targets.entries()) {
+      try {
+        answer = await requestOnce(deps.request ?? httpRequest, target, host, "GET", { accept: "application/json", "accept-encoding": "identity" }, null, controller.signal);
+        break;
+      } catch (error) {
+        if (n < targets.length - 1 && neverConnected(error) && !controller.signal.aborted) continue;
+        throw error;
+      }
+    }
+    const status = answer!.statusCode ?? 0;
+    const encoding = answer!.headers["content-encoding"];
+    if (status < 200 || status > 299 || (encoding !== undefined && encoding.trim().toLowerCase() !== "identity")) {
+      answer!.destroy();
+      return null;
+    }
+    const raw = await readAnswer(answer!, LOCAL_VOICES_ANSWER_BYTES, controller.signal);
+    if (raw === null) return null;
+    const parsed: unknown = JSON.parse(raw.toString("utf8"));
+    const list = Array.isArray(parsed) ? parsed : parsed !== null && typeof parsed === "object" && Array.isArray((parsed as { voices?: unknown }).voices) ? (parsed as { voices: unknown[] }).voices : null;
+    if (list === null) return null;
+    const names = [...new Set(list.filter((v): v is string => typeof v === "string" && ID_PATTERN.test(v)))].slice(0, LOCAL_VOICES_MAX);
+    return names.length > 0 ? names : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
   }
 }

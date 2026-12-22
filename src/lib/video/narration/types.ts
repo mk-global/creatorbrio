@@ -121,7 +121,7 @@ export interface NarrationCapabilities {
   emphasis: boolean;
   /** The take's word timings: the engine's own, the known text aligned to the audio, or made up by a stand-in. */
   wordTimings: "engine" | "alignment" | "synthetic";
-  /** Whether CreatorBrio lists the engine's voices; none does yet, so a voice is named by its id. */
+  /** Whether CreatorBrio can list the engine's voices: the local engine's, when its server offers a list (#502); otherwise a voice is named by its id. Read by no fingerprint. */
   voiceListing: boolean;
 }
 
