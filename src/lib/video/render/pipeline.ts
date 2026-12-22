@@ -35,7 +35,7 @@ import type { Production } from "@/types/production";
 import { DEFAULT_CATALOG } from "../capabilities/catalog";
 import type { CapabilityCatalog } from "../capabilities/types";
 import { CollectionStore } from "../media/collections";
-import { hashFile, type MediaRecord, type MediaRegistry } from "../media/registry";
+import { hashFile, SourceUnavailable, type MediaRecord, type MediaRegistry } from "../media/registry";
 import { takeWordsOf } from "../narration/transcripts";
 import { admitProduction } from "../production/admit";
 import { compile, COMPILER_VERSION } from "./compile";
@@ -82,6 +82,16 @@ function currentSnapshot(snapshot: Production): Production {
   throw new RenderFailure("permanent", "snapshot_invalid", message);
 }
 
+/** A referenced original whose drive is away fails the render as something the person can put right, before anything is made (#505). */
+async function originalAt(registry: MediaRegistry, record: MediaRecord): Promise<void> {
+  try {
+    await registry.assertOriginal(record);
+  } catch (error) {
+    if (error instanceof SourceUnavailable) throw new RenderFailure("configuration", error.code, error.message);
+    throw error;
+  }
+}
+
 export function createRenderPipeline(options: PipelineOptions): RenderPipeline {
   const catalog = options.catalog ?? DEFAULT_CATALOG;
   const workers = options.workers ?? OVERLAY_WORKERS;
@@ -101,6 +111,10 @@ export function createRenderPipeline(options: PipelineOptions): RenderPipeline {
         throw new RenderFailure("permanent", "snapshot_invalid", message);
       }
       const plan = compiled.plan;
+      for (const input of plan.inputs) {
+        const record = records.get(input.mediaId);
+        if (record) await originalAt(options.media, record);
+      }
       // The store is opened only when a media names a collection, so a render of no collection's media reads nothing more.
       let collections: CollectionStore | null = null;
       const credits = await creditsFor(plan, records, (id) => (collections ??= new CollectionStore(options.media)).read(id));

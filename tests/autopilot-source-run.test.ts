@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 // A run made from a source collection, through the run controller (#471, A4 of #398): the run keeps its collection, and
@@ -27,7 +27,7 @@ import { analyserKey, SHOTS, SHOTS_FILE, SUBTITLES, TRANSCRIPT_FILE } from "@/li
 import { CollectionStore } from "@/lib/video/media/collections";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
 import type { SourceLibrary } from "@/types/source-library";
-import { AT, BRAND, PRODUCTION_ID as ID, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
+import { AT, BRAND, PRODUCTION_ID as ID, asSourceScript, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
 import { registerMedia } from "./helpers/media-fixtures";
 import { fixtureSnapshot } from "./helpers/source-library-fixture";
 
@@ -62,9 +62,9 @@ afterEach(async () => {
 });
 
 /** Publishes the fixture's analysis for a media the way the analysers do, so the library reads its transcript and shots. */
-async function publishAnalysis(id: string): Promise<void> {
+async function publishAnalysis(id: string, home = path.join(ws.workdir, "video-media")): Promise<void> {
   const analysis = fixtureSnapshot(id).analyses[0];
-  const place = (identity: { id: string; version: string }) => path.join(ws.workdir, "video-media", "objects", id, "analysis", encodeURIComponent(analyserKey(identity)));
+  const place = (identity: { id: string; version: string }) => path.join(home, "objects", id, "analysis", encodeURIComponent(analyserKey(identity)));
   await mkdir(place(SUBTITLES), { recursive: true });
   await mkdir(place(SHOTS), { recursive: true });
   await writeFile(path.join(place(SUBTITLES), TRANSCRIPT_FILE), JSON.stringify({ stream: null, transcript: analysis.transcript, none: null }));
@@ -90,8 +90,8 @@ function controller(overrides: Partial<ConstructorParameters<typeof AutopilotCon
 }
 
 /** The production a run made from the collection starts from: a hybrid production at its first stage. */
-async function createFromCollection(): Promise<void> {
-  const result = await ws.store.create(newAutopilotProduction({ id: ID, name: "Signal", at: AT, format: "youtube", instruction: "Make a short film essay about waiting for a signal", fromCollection: true }));
+async function createFromCollection(format: "youtube" | "instagram-reel" = "youtube"): Promise<void> {
+  const result = await ws.store.create(newAutopilotProduction({ id: ID, name: "Signal", at: AT, format, instruction: "Make a short film essay about waiting for a signal", fromCollection: true }));
   if (result.status !== "applied") throw new Error(`the production was not created: ${result.status}`);
 }
 
@@ -161,6 +161,91 @@ describe("a run made from a source collection (#471)", () => {
     expect(status.run.reason).toMatch(/no source library is available/);
     expect(await researcherCalls()).toBe(0);
     expect(status.run.budget.spentUsd).toBe(0);
+  });
+
+  it("waits while footage it draws on is on a drive that is away, changing and buying nothing, and goes on when it is back (#505)", { timeout: 120_000 }, async () => {
+    const drive = path.join(ws.workdir, "drive");
+    const source = { path: path.join(drive, "Series", "e1.mkv"), workDir: path.join(drive, "Series - CreatorBrio index") };
+    /** Makes a media of the collection one referenced on the drive, its analysis in the working folder there. */
+    const onDrive = async (id: string) => {
+      const file = path.join(ws.workdir, "video-media", "objects", id, "record.json");
+      const record = (await ws.media.get(id))!;
+      await mkdir(path.dirname(source.path), { recursive: true });
+      await writeFile(source.path, "x");
+      await writeFile(file, JSON.stringify({ ...record, source }));
+      // The registry reads its records again once their folder's time moves, as its own rewrites make it.
+      await utimes(path.join(ws.workdir, "video-media", "objects"), new Date(), new Date(Date.now() + 1000));
+      await publishAnalysis(id, source.workDir);
+    };
+    await onDrive(FIRST);
+    await writeFile(path.join(ws.fakeDir, "output-researcher.json"), JSON.stringify({ claims: [{ text: "Someone says the signal came back at dawn.", sensitive: false, evidence: [{ document: "D1", quote: DAWN }] }] }));
+    const line = (text: string, claims: string[] = []) => ({ text, claims });
+    const script = {
+      hooks: [{ text: "What does a returning signal mean to someone waiting?", technique: "question", rationale: "Opens on the wait." }],
+      chapters: [
+        {
+          title: "The signal",
+          sections: [
+            { role: "hook", lines: [line("What does a returning signal mean to someone waiting?")] },
+            { role: "context", lines: [line("The dawn signal means they were never really alone.", ["C1"]), line("That is where the waiting turns, and where the long silence in the room finally starts to mean something to both of them.")] },
+          ],
+        },
+        {
+          title: "The door",
+          sections: [
+            {
+              role: "point",
+              lines: [
+                line("Then there is a door, and a choice about it that neither of them wants to make alone in the dark."),
+                line("Some doors are meant to stay open, and some choices are only made once, with no way back to the room they left."),
+                line("What they decide next is the whole story of the night, and the reason we keep watching until the very end."),
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    await writeFile(path.join(ws.fakeDir, "output-director.json"), JSON.stringify(asSourceScript(script)));
+    await createFromCollection("instagram-reel");
+    const calls = () => readFile(path.join(ws.fakeDir, "roles"), "utf8");
+    const current = async () => {
+      const loaded = await ws.store.load(ID);
+      return loaded.status === "ok" ? loaded.state.history.current : null;
+    };
+    const c = controller();
+    await c.start(ID, 5, { pipeline: "narrated", source: { collectionId: COLLECTION, mediaIds: [FIRST] } });
+    await settled(c);
+    const before = await current();
+    const bought = await calls();
+    expect(before!.script!.sections.flatMap((s) => s.lines.flatMap((l) => l.claimIds))).toHaveLength(1);
+
+    await rename(drive, `${drive}-away`);
+    await c.resume(ID);
+    const away = await settled(c);
+    expect(away.run).toMatchObject({ state: "waiting", reason: expect.stringMatching(/connect its drive/) });
+    expect(await calls()).toBe(bought);
+    expect(await current()).toEqual(before);
+
+    await rename(`${drive}-away`, drive);
+    await c.resume(ID);
+    const back = await settled(c);
+    expect(back.run.reason ?? "").not.toMatch(/drive/);
+    expect(await calls()).not.toContain("reviser");
+    expect((await current())!.script).toEqual(before!.script);
+  });
+
+  it("is not held by media of its collection it does not draw on, away on another drive (#505)", { timeout: 60_000 }, async () => {
+    await publishAnalysis(FIRST);
+    await writeFile(path.join(ws.fakeDir, "output-researcher.json"), JSON.stringify({ claims: [{ text: "Someone says the signal came back at dawn.", sensitive: false, evidence: [{ document: "D1", quote: DAWN }] }] }));
+    await createFromCollection();
+    const c = controller();
+    await c.start(ID, 5, { pipeline: "narrated", source: { collectionId: COLLECTION } });
+    await settled(c);
+    const record = (await ws.media.get(SECOND))!;
+    await writeFile(path.join(ws.workdir, "video-media", "objects", SECOND, "record.json"), JSON.stringify({ ...record, source: { path: "/nonexistent/drive/e2.mkv", workDir: "/nonexistent/drive/index" } }));
+    await new CollectionStore(ws.media, { now: () => AT }).addMedia(COLLECTION, SECOND);
+    await c.resume(ID);
+    expect((await settled(c)).run.reason ?? "").not.toMatch(/drive/);
   });
 
   it("is never given a library when it was started without a collection, and researches the web as before", { timeout: 60_000 }, async () => {

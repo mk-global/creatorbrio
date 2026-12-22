@@ -14,7 +14,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_CATALOG } from "@/lib/video/capabilities/catalog";
-import type { MediaRecord, MediaRegistry } from "@/lib/video/media/registry";
+import { SourceUnavailable, type MediaRecord, type MediaRegistry } from "@/lib/video/media/registry";
 import type { ProductionMigration } from "@/lib/video/production/admit";
 import { compile } from "@/lib/video/render/compile";
 import { RenderJobs } from "@/lib/video/render/jobs";
@@ -94,7 +94,7 @@ const RECORD: MediaRecord = {
   },
   provenance: { origin: { kind: "local-file" }, rights: { status: "usable", basis: "person-supplied", licence: null, attribution: null, decidedBy: "person" } },
 };
-const media = { list: async () => [RECORD], originalPath: () => "/nonexistent/keyboard.mov" } as unknown as MediaRegistry;
+const media = { list: async () => [RECORD], assertOriginal: async () => undefined, originalPath: () => "/nonexistent/keyboard.mov" } as unknown as MediaRegistry;
 
 /** One second of b-roll at a loudness target of `lufs`: a production that compiles. */
 function renderable(lufs = -14): Production {
@@ -150,7 +150,7 @@ afterEach(async () => {
 });
 
 /** Runs the real pipeline on `production` as a render's stored snapshot. */
-async function run(production: Production): Promise<unknown> {
+async function run(production: Production, registry = media): Promise<unknown> {
   const request: RenderRequest = {
     version: 1,
     renderId: "render-0000000000-00000000",
@@ -161,7 +161,7 @@ async function run(production: Production): Promise<unknown> {
     production,
   };
   const workDir = await mkdtemp(path.join(root, "work-"));
-  return createRenderPipeline({ media }).run({ request, workDir, signal: new AbortController().signal, onProgress: () => undefined }).catch((error: unknown) => error);
+  return createRenderPipeline({ media: registry }).run({ request, workDir, signal: new AbortController().signal, onProgress: () => undefined }).catch((error: unknown) => error);
 }
 
 describe("the render pipeline's snapshot (#374)", () => {
@@ -192,6 +192,12 @@ describe("the render pipeline's snapshot (#374)", () => {
     expect(failure).toMatchObject({ name: "RenderFailure", failureClass: "permanent", code: "snapshot_invalid", message: expect.stringMatching(message) });
     expect((failure as Error).message).not.toContain(renderable().name);
     expect(compile).not.toHaveBeenCalled();
+    expect(seen.plans).toEqual([]);
+  });
+
+  it("fails a render whose referenced original cannot be reached as something the person can put right, before FFmpeg starts (#505)", async () => {
+    const away = { ...media, assertOriginal: () => Promise.reject(new SourceUnavailable()) } as unknown as MediaRegistry;
+    expect(await run(renderable(), away)).toMatchObject({ name: "RenderFailure", failureClass: "configuration", code: "source_unavailable", message: expect.stringMatching(/drive/) });
     expect(seen.plans).toEqual([]);
   });
 

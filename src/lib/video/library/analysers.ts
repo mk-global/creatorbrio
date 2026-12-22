@@ -1,8 +1,8 @@
 /**
  * The source library's analysers (#417, B2 of #398): each is a kind of media
  * job (`src/lib/video/media/jobs.ts`) that writes one analysis of an imported
- * video into `objects/<mediaId>/analysis/<analyser>@<version>/`, built in
- * scratch and moved there whole. A new version writes beside the old one and
+ * video into `analysis/<analyser>@<version>/` in the media's files folder
+ * (`MediaRegistry.filesDir`), built in scratch and moved there whole. A new version writes beside the old one and
  * never rewrites it; the library reads each analyser's newest version.
  */
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
@@ -11,7 +11,7 @@ import path from "node:path";
 import type { Transcript } from "@/types/production";
 import type { AnalyserIdentity, Shot } from "@/types/source-library";
 import type { JobFailure, JobKind } from "../media/jobs";
-import type { MediaRecord, MediaRegistry } from "../media/registry";
+import type { MediaLocation, MediaRecord, MediaRegistry } from "../media/registry";
 import { ioFailure } from "../media/io-failure";
 import { ToolError } from "../media/tools";
 import { detectShots, SCENE_THRESHOLD } from "./shots";
@@ -58,8 +58,8 @@ export function analyserKey(identity: AnalyserIdentity): string {
 }
 
 /** The folder an analyser version's files are published in. */
-export function analysisDir(registry: MediaRegistry, mediaId: string, key: string): string {
-  return path.join(/*turbopackIgnore: true*/ registry.objectDir(mediaId), "analysis", encodeURIComponent(key));
+export function analysisDir(registry: MediaRegistry, record: MediaLocation, key: string): string {
+  return path.join(/*turbopackIgnore: true*/ registry.filesDir(record), "analysis", encodeURIComponent(key));
 }
 
 /** Analyses are for imported videos: generated media and sound or pictures alone have nothing to analyse. */
@@ -97,7 +97,7 @@ function classifier(what: string): (error: unknown) => JobFailure {
 
 /** Moves a finished scratch folder into place as the analyser version's folder, replacing a copy an interrupted job left. */
 async function publishDir(registry: MediaRegistry, record: MediaRecord, key: string, dir: string): Promise<void> {
-  const target = analysisDir(registry, record.mediaId, key);
+  const target = analysisDir(registry, record, key);
   await mkdir(path.dirname(target), { recursive: true });
   await rm(target, { recursive: true, force: true });
   await rename(dir, target);
@@ -167,7 +167,7 @@ export function speechAnalyser(identity: AnalyserIdentity = SPEECH, options: Spe
       else {
         const unready = await speechUnready(options.env);
         if (unready) throw new AnalysisFailure("configuration", unready.code, unready.message);
-        const { transcript, source } = await transcribeSpeech(original, record.mediaId, record.facts.durationUs!, identity.id, signal, options);
+        const { transcript, source } = await transcribeSpeech(original, record.mediaId, record.facts.durationUs!, identity.id, signal, { tempDir: dir, ...options });
         output = { source, transcript, none: transcript.words.length > 0 ? null : "no-words" };
       }
       await writeJson(dir, TRANSCRIPT_FILE, output);

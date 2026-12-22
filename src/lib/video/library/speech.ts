@@ -57,6 +57,8 @@ export interface SpeechOptions {
   segmentMs?: number;
   searchMs?: number;
   env?: Readonly<Record<string, string | undefined>>;
+  /** Where the extracted sound is kept while it is read; the system's temporary folder when absent. */
+  tempDir?: string;
 }
 
 /** What the transcript was heard with. */
@@ -229,7 +231,7 @@ export async function transcribeSpeech(
   const segmentMs = options.segmentMs ?? SEGMENT_MS;
   const searchMs = options.searchMs ?? SEARCH_MS;
   const durationMs = Math.ceil(durationUs / 1000);
-  const dir = await mkdtemp(path.join(tmpdir(), "creatorbrio-speech-"));
+  const dir = await mkdtemp(path.join(/*turbopackIgnore: true*/ options.tempDir ?? tmpdir(), "creatorbrio-speech-"));
   try {
     const wav = path.join(dir, "speech.wav");
     // One pass over the sound, bounded by the film's length: FFmpeg decodes far faster than real time.

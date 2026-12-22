@@ -30,6 +30,7 @@ data/video-media/
     proxy.mp4 | proxy.m4a | proxy.png, poster.jpg, peaks.json
     analysis-jobs/   one job file per analyser version, for imported videos (#417)
     analysis/<analyser>@<version>/   what that version wrote, published whole
+  folders/<id>.json  the folders indexed in place and each of their videos' state (#505)
   tmp/               imports and job attempts being built
 ```
 
@@ -50,6 +51,24 @@ Browser upload is not offered yet: Next.js keeps only the first 10 MB of a body 
    If the same bytes were already registered, the rename fails and the existing record is returned (`200`, `status: "existing"`); concurrent imports of the same file publish exactly once.
 
 A crash before the rename leaves only files under `tmp/`.
+
+## Referencing a video in place
+
+Indexing a folder ([the source library](video-source-library.md#indexing-a-folder-in-place), #505) registers its videos where they are instead of copying them, so a series on an external drive takes almost no space on this computer's disk.
+The record then carries `source: { path, workDir }`, and only a referenced media has one.
+
+- The original is probed and hashed at its own path, and never copied, changed, moved or locked.
+- Its derived files and analyses, and the scratch files of the jobs that make them, are under `workDir`, on the original's own drive: `<workDir>/objects/<sha256>/` and `<workDir>/tmp/`.
+- The record, the collection claim and the job files stay in `data/video-media/`, because the claims need hard links, which drives formatted for other systems do not have; they are a few kilobytes a video.
+- The same bytes imported before keep their record and their files.
+  A referenced media whose original has gone from its path is given the new path when it is found again, as when a drive comes back under another name.
+- `assertOriginal` checks that the original is there and has the recorded size before a job or a render reads it.
+  One that is not fails with the configuration code `source_unavailable`: connect the drive, then retry.
+- A run made from a source collection waits, with nothing changed or bought, while footage it draws on cannot be reached ([automatic production](video-autopilot.md)), and a video cannot be started from footage that is away.
+- A referenced file replaced by another of exactly the same size is not noticed; adding or resuming its folder notices a changed size or time.
+
+No media response holds the path; only the folder routes do.
+A CreatorBrio from before #505 reads such a record without its `source` and cannot find its files, so going back to one loses the indexed videos until it is updated again; nothing is deleted.
 
 ## Provenance: origin and rights
 
@@ -155,7 +174,7 @@ queued ──▶ running ──▶ succeeded
 |---|---|---|
 | Transient | `timeout`, `interrupted`, `io_error` (disk full or busy) | Retried up to three attempts in all, then `failed` |
 | Permanent | `tool_failed` (FFmpeg could not read or convert the file), `internal_error` | `failed` at once |
-| Configuration | `tool_missing`, `ffmpeg_too_old`, `encoder_missing`, `hdr_conversion_unavailable` | `failed` at once; fix the installation, then retry |
+| Configuration | `tool_missing`, `ffmpeg_too_old`, `encoder_missing`, `hdr_conversion_unavailable`, `source_unavailable` (#505) | `failed` at once; fix the installation, or connect the drive, then retry |
 
 **Recovery.** A person retries a failed job with `POST /api/video/media/:mediaId/proxy`, which resets its attempts.
 `job.json` keeps the last 20 events (queued, started, failed with its code, succeeded, interrupted, retried) for investigation.

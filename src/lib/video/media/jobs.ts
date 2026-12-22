@@ -35,7 +35,7 @@ import { ANALYSERS } from "../library/analysers";
 import { currentProcess, ownerAlive, type ProcessOwner } from "../process-owner";
 import { ioFailure } from "./io-failure";
 import { buildDerived, ProxyFailure, type DerivedOutput, type FailureClass } from "./proxy";
-import type { DerivedFile, MediaRecord, MediaRegistry } from "./registry";
+import { SourceUnavailable, type DerivedFile, type MediaRecord, type MediaRegistry } from "./registry";
 import { ToolError } from "./tools";
 
 export const JOB_VERSION = 1;
@@ -118,7 +118,8 @@ function previewKind(builder: Builder): JobKind<DerivedOutput> {
     applies: () => true,
     build: builder,
     async publish(registry, record, dir, output) {
-      for (const file of output.files) await rename(path.join(/*turbopackIgnore: true*/ dir, file), registry.derivedPath(record.mediaId, file as DerivedFile));
+      await mkdir(registry.filesDir(record), { recursive: true });
+      for (const file of output.files) await rename(path.join(/*turbopackIgnore: true*/ dir, file), registry.derivedPath(record, file as DerivedFile));
     },
     classify,
   };
@@ -397,15 +398,20 @@ export class MediaJobs {
 
   /** One attempt: build into scratch, then publish every output. */
   private async attempt(kind: JobKind, record: MediaRecord): Promise<{ ok: true; output: unknown } | { ok: false; failure: JobFailure }> {
-    const scratch = await this.registry.scratch();
+    let scratch: string | null = null;
     try {
+      await this.registry.assertOriginal(record);
+      scratch = await this.registry.scratch(record);
       const output = await kind.build(record, this.registry.originalPath(record), scratch, this.controller.signal);
       await kind.publish(this.registry, record, scratch, output);
       return { ok: true, output };
     } catch (error) {
+      // A tool that failed because the drive went away mid-job says only that it could not read the file, so the original is checked again.
+      const gone = await this.registry.assertOriginal(record).then(() => null, (e: unknown) => (e instanceof SourceUnavailable ? e : null));
+      if (gone) return { ok: false, failure: { failureClass: "configuration", code: gone.code, message: gone.message } };
       return { ok: false, failure: kind.classify(error) };
     } finally {
-      await rm(scratch, { recursive: true, force: true });
+      if (scratch) await rm(scratch, { recursive: true, force: true }).catch(() => undefined);
     }
   }
 }

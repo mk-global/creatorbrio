@@ -15,6 +15,8 @@ import type {
   AutopilotRunView,
   CollectionScenesView,
   DerivedFileName,
+  FolderIndexView,
+  FolderListingView,
   MediaAnalysisView,
   MediaView,
   PreviewView,
@@ -157,6 +159,25 @@ export class StudioApi {
   /** Puts an imported media in a collection (#420), which gives it the collection's rights. */
   addToCollection(collectionId: string, mediaId: string): Promise<unknown> {
     return this.call("POST", `/api/video/library/collections/${enc(collectionId)}/media`, { mediaId });
+  }
+
+  /** The folders being indexed in place, with their progress (#505). */
+  async listFolders(): Promise<FolderIndexView[]> {
+    return (await this.call<{ folders: FolderIndexView[] }>("GET", "/api/video/library/folders")).folders;
+  }
+
+  /** Indexes every video in a folder into a collection, where they are. */
+  async indexFolder(collectionId: string, path: string): Promise<FolderIndexView> {
+    return (await this.call<{ folder: FolderIndexView }>("POST", "/api/video/library/folders", { collectionId, path })).folder;
+  }
+
+  async controlFolder(id: string, action: "pause" | "resume"): Promise<FolderIndexView> {
+    return (await this.call<{ folder: FolderIndexView }>("POST", `/api/video/library/folders/${enc(id)}`, { action })).folder;
+  }
+
+  /** The folders inside one; without a path, the connected drives and the home folder. */
+  browseFolders(path: string | null): Promise<FolderListingView> {
+    return this.call("GET", `/api/video/library/browse${path === null ? "" : `?path=${encodeURIComponent(path)}`}`);
   }
 
   // -- automatic production (#284) -----------------------------------------------

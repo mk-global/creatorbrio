@@ -159,6 +159,9 @@ Research present is never redone, as for the web: a collection whose documents o
 A rerun would buy research again for an edit to the collection's record, such as its credits, which the collection's own version covers, and could only add claims beside the old ones, since no operation removes a source or claim.
 
 The run waits for the person, with a reason and no model call, search or page read, when the pass has no library, the library does not know the collection, some of its media are not transcribed yet (research over part of a collection would be kept for good) or none is; when its media are transcribed and say nothing, the reason says to start from a collection with speech instead.
+No pass runs at all while footage the video draws on is on a drive that is away (#505, [media referenced in place](video-media-registry.md#referencing-a-video-in-place)): the run is `waiting` with that reason, and nothing is changed or bought, because analyses that cannot be reached would otherwise look like transcripts that no longer say what was quoted.
+What counts is the production's own media, the transcripts its sources were read from and, before there are any, everything research would read; other media of the collection hold it only when one of those transcripts can no longer be matched, so it cannot be told whether it is the one that is away.
+Resume, or the next edit, goes on once the drive is back.
 It also waits when the researcher's input (its documents laid out with their summaries, and the instruction) is more than the 120,000 characters one research call reads (`MAX_SOURCE_RESEARCH_CHARS`, twice what web research reads); reading a collection in parts is deferred on #398.
 
 Before the proposal is recorded, the text of every cited page or document is written under `data/video/<productionId>/sources/<sha256>.txt`, the SHA-256 the source names as its `blob`.

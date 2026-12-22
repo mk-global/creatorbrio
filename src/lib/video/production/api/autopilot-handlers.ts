@@ -163,6 +163,9 @@ export function startAutopilot(request: Request): Promise<Response> {
       const library = await readCollectionLibrary(ctx.media, collectionId);
       const collection = library.collection(collectionId);
       if (!collection) throw invalid("collectionId must name one of your source collections");
+      // Footage on a drive that is away has no analysis to read either; it is said as what it is (#505).
+      const chosen = Array.isArray(fields.mediaIds) ? collection.mediaIds.filter((m) => (fields.mediaIds as unknown[]).includes(m)) : collection.mediaIds;
+      if ((await ctx.media.unreachable(chosen)).size > 0) throw new HttpFailure(errorResponse(409, { code: "source_unavailable", message: "the chosen footage cannot be reached; connect its drive, then start again" }));
       if (!collection.mediaIds.some((mediaId) => library.analysis(mediaId) !== null)) throw invalid("the source collection has no transcribed media yet; start once at least one of its media is transcribed");
       // The media a run is scoped to (#498): some of the collection's own, each transcribed, none twice.
       if (fields.mediaIds !== undefined) {

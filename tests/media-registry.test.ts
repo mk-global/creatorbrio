@@ -185,18 +185,18 @@ describe.skipIf(FFMPEG_MISSING)(`derived files${FFMPEG_MISSING ? ` (skipped: ${F
   it("makes an H.264 SDR proxy with short GOPs, a poster and peaks for a video, leaving the original unchanged", async () => {
     const { registry, record, job } = await importAndBuild("video");
     expect(job).toMatchObject({ state: "succeeded", attempts: 1, output: { files: ["proxy.mp4", "poster.jpg", "peaks.json"], color: "sdr" } });
-    const proxy = await probeVideo(registry.derivedPath(record.mediaId, "proxy.mp4"));
+    const proxy = await probeVideo(registry.derivedPath(record, "proxy.mp4"));
     expect(proxy).toMatchObject({ codec_name: "h264", width: 960, height: 540, pix_fmt: "yuv420p", color_space: "bt709", color_transfer: "bt709", color_primaries: "bt709" });
-    const poster = await probeVideo(registry.derivedPath(record.mediaId, "poster.jpg"));
+    const poster = await probeVideo(registry.derivedPath(record, "poster.jpg"));
     expect(poster).toMatchObject({ width: 960, height: 540 });
-    const peaks = JSON.parse(await readFile(registry.derivedPath(record.mediaId, "peaks.json"), "utf-8"));
+    const peaks = JSON.parse(await readFile(registry.derivedPath(record, "peaks.json"), "utf-8"));
     expect(peaks.peaksPerSecond).toBe(100);
     expect(peaks.peaks.length).toBeGreaterThanOrEqual(199);
     // FFmpeg's test tone plays at one eighth of full scale: about 32 of 255.
     expect(Math.max(...peaks.peaks)).toBeGreaterThan(25);
     expect(Math.max(...peaks.peaks)).toBeLessThan(60);
     // A keyframe every 15 frames (half a second at 30 fps) for scrubbing.
-    expect(await keyframeTimes(registry.derivedPath(record.mediaId, "proxy.mp4"))).toEqual([0, 0.5, 1, 1.5]);
+    expect(await keyframeTimes(registry.derivedPath(record, "proxy.mp4"))).toEqual([0, 0.5, 1, 1.5]);
     expect(await sha256(registry.originalPath(record))).toBe(record.mediaId);
     expect(await readdir(path.join(dataDir, "video-media", "tmp"))).toEqual([]);
   });
@@ -205,7 +205,7 @@ describe.skipIf(FFMPEG_MISSING)(`derived files${FFMPEG_MISSING ? ` (skipped: ${F
     const { registry, record, job } = await importAndBuild("video-portrait");
     expect(record.facts.video!.rotation).toBe(270);
     expect(job.state).toBe("succeeded");
-    const proxy = await probeVideo(registry.derivedPath(record.mediaId, "proxy.mp4"));
+    const proxy = await probeVideo(registry.derivedPath(record, "proxy.mp4"));
     expect(proxy).toMatchObject({ width: 540, height: 960 });
     expect(proxy.side_data_list?.some((d) => d.rotation)).toBeFalsy();
   });
@@ -215,14 +215,14 @@ describe.skipIf(FFMPEG_MISSING)(`derived files${FFMPEG_MISSING ? ` (skipped: ${F
     expect(audio.job.output!.files).toEqual(["proxy.m4a", "peaks.json"]);
     const image = await importAndBuild("image");
     expect(image.job.output!.files).toEqual(["proxy.png"]);
-    expect(await probeVideo(image.registry.derivedPath(image.record.mediaId, "proxy.png"))).toMatchObject({ width: 400, height: 200, pix_fmt: "rgba" });
+    expect(await probeVideo(image.registry.derivedPath(image.record, "proxy.png"))).toMatchObject({ width: 400, height: 200, pix_fmt: "rgba" });
   });
 
   it.skipIf(HDR_MISSING)(`converts rotated HLG video to an upright BT.709 SDR proxy on VideoToolbox${HDR_MISSING ? ` (skipped: ${HDR_MISSING})` : ""}`, async () => {
     const { registry, record, job } = await importAndBuild("hdr-portrait");
     expect(record.facts.video).toMatchObject({ dynamicRange: "hlg", rotation: 270 });
     expect(job).toMatchObject({ state: "succeeded", output: { color: "hdr-converted" } });
-    const proxy = await probeVideo(registry.derivedPath(record.mediaId, "proxy.mp4"));
+    const proxy = await probeVideo(registry.derivedPath(record, "proxy.mp4"));
     expect(proxy).toMatchObject({ codec_name: "h264", width: 540, height: 960, color_transfer: "bt709", color_primaries: "bt709" });
     expect(proxy.side_data_list?.some((d) => d.rotation)).toBeFalsy();
   });
@@ -278,7 +278,7 @@ describe("job lifecycle", () => {
     expect(most).toBe(1);
     expect((await jobOf(jobs, mediaId)).state).toBe("succeeded");
     expect((await jobOf(jobs, second)).state).toBe("succeeded");
-    expect(await readFile(registry.derivedPath(mediaId, "proxy.png"), "utf-8")).toBe("preview");
+    expect(await readFile(registry.derivedPath({ mediaId }, "proxy.png"), "utf-8")).toBe("preview");
   });
 
   it("waits for its startup scan when idle, and a stopped runner's scan writes nothing", async () => {

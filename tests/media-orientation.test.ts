@@ -240,7 +240,7 @@ describe.skipIf(FFMPEG_MISSING)(`EXIF-oriented images probed, decoded and import
       await jobs.enqueue(record.mediaId);
       await jobs.idle();
       expect(await jobs.read(record.mediaId)).toMatchObject({ state: "succeeded" });
-      const proxy = registry.derivedPath(record.mediaId, "proxy.png");
+      const proxy = registry.derivedPath(record, "proxy.png");
       // The proxy is the portrait picture at its own size, and carries no orientation a browser would apply again.
       expect(await decodedSize(proxy)).toEqual({ width: 240, height: 320 });
       expect(parseImageOrientation((await run(toolPath("ffprobe")!, ["-v", "error", "-print_format", "json", "-read_intervals", "%+#1", "-show_frames", proxy], { encoding: "utf-8" })).stdout)).toBeNull();

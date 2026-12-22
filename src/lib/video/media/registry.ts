@@ -17,8 +17,15 @@
  * with one directory rename onto `objects/<sha256>`. A crash before the rename
  * leaves only temporary files; two imports of the same bytes race on the
  * rename, and the loser returns the winner's record. Nothing here ever
- * rewrites or deletes a published original. The one thing that rewrites a
- * record is `assignToCollection` (#432), by an atomic rename of the whole file.
+ * rewrites or deletes a published original. A record is rewritten only by
+ * `assignToCollection` (#432) and when a moved original is referenced again
+ * (#505), by an atomic rename of the whole file.
+ *
+ * A media indexed from a folder (#505) is referenced, not copied: its record's
+ * `source` names the original where it is and a working folder on the same
+ * drive, which holds everything made from it (`filesDir`, `scratch`). Only
+ * its record, collection claim and job states stay here, so the ledger is
+ * complete while the drive is away.
  */
 import { createHash, randomUUID } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
@@ -51,8 +58,27 @@ export interface MediaRecord {
   importedAt: string;
   facts: MediaFacts;
   provenance: MediaProvenance;
+  /** Where the original is, for a media referenced in place (#505); absent when the registry holds its own copy. */
+  source?: MediaSource;
   /** The collection the media belongs to, when a person put it in one (#432); the record is the one authority for membership. */
   collection?: MediaCollection;
+}
+
+/** An original read where it is, never copied or changed (#505). Paths stay on the server: no response holds this. */
+export interface MediaSource {
+  /** The original's absolute path. */
+  path: string;
+  /** Its working folder, on the same drive: previews, analyses and scratch files. */
+  workDir: string;
+}
+
+/** A referenced original that cannot be read now: its drive is away, or the file was moved or changed. */
+export class SourceUnavailable extends Error {
+  readonly code = "source_unavailable";
+  constructor() {
+    super("the original video cannot be read: connect its drive, or put the file back where it was");
+    this.name = "SourceUnavailable";
+  }
 }
 
 /** A media's membership of a source library collection: which one, and when the assignment was made. */
@@ -211,6 +237,9 @@ export interface RegistryOptions {
   maxImportBytes?: number;
 }
 
+/** What names a media's files: its id and, when it is referenced in place, where. */
+export type MediaLocation = Pick<MediaRecord, "mediaId" | "source">;
+
 /** The derived files a media can have, by name. */
 export const DERIVED_FILES = {
   "proxy.mp4": "video/mp4",
@@ -243,16 +272,40 @@ export class MediaRegistry {
   }
 
   originalPath(record: MediaRecord): string {
-    return path.join(/*turbopackIgnore: true*/ this.objectDir(record.mediaId), `original${record.extension}`);
+    return record.source ? record.source.path : path.join(/*turbopackIgnore: true*/ this.objectDir(record.mediaId), `original${record.extension}`);
   }
 
-  derivedPath(mediaId: string, file: DerivedFile): string {
-    return path.join(/*turbopackIgnore: true*/ this.objectDir(mediaId), file);
+  /** The folder of everything made from a media: beside its own copy, or in a referenced media's working folder (#505). */
+  filesDir(record: MediaLocation): string {
+    return record.source ? path.join(/*turbopackIgnore: true*/ record.source.workDir, "objects", record.mediaId) : this.objectDir(record.mediaId);
   }
 
-  /** A folder under `tmp/` for one piece of work; the caller removes it. */
-  async scratch(): Promise<string> {
-    const dir = path.join(/*turbopackIgnore: true*/ this.root, "tmp", randomUUID());
+  derivedPath(record: MediaLocation, file: DerivedFile): string {
+    return path.join(/*turbopackIgnore: true*/ this.filesDir(record), file);
+  }
+
+  /** Throws `SourceUnavailable` when a referenced original is not there as it was indexed; the registry's own copies always are. */
+  async assertOriginal(record: MediaRecord): Promise<void> {
+    if (!record.source) return;
+    const info = await stat(record.source.path).catch(() => null);
+    if (!info?.isFile() || info.size !== record.sizeBytes) throw new SourceUnavailable();
+  }
+
+  /** Which of these media are referenced on a drive that is away: their original or its working folder cannot be reached, or the folder cannot be read, as when macOS withholds a connected drive (#505). */
+  async unreachable(mediaIds: readonly string[]): Promise<Set<string>> {
+    const away = new Set<string>();
+    for (const mediaId of mediaIds) {
+      const record = await this.get(mediaId);
+      if (!record?.source) continue;
+      const there = await Promise.all([this.assertOriginal(record), readdir(record.source.workDir)]).then(() => true, () => false);
+      if (!there) away.add(mediaId);
+    }
+    return away;
+  }
+
+  /** A scratch folder for one piece of work, on the drive its media's files are kept on; the caller removes it. */
+  async scratch(record?: MediaLocation): Promise<string> {
+    const dir = path.join(/*turbopackIgnore: true*/ record?.source?.workDir ?? this.root, "tmp", randomUUID());
     await mkdir(dir, { recursive: true });
     return dir;
   }
@@ -269,11 +322,68 @@ export class MediaRegistry {
    */
   async importPath(input: unknown, originalName?: string): Promise<ImportResult> {
     const { source, real, size } = await this.resolveFile(input);
+    await this.refuseOwnData(real);
+    return this.publish(real, (originalName ?? path.basename(source)).slice(0, 255), size, LOCAL_FILE_PROVENANCE);
+  }
+
+  /**
+   * Registers a local video where it is (#505): it is probed and hashed in
+   * place and never copied, changed or locked, and everything made from it
+   * goes to `workDir`. The same bytes registered before keep their record,
+   * except that a referenced original no longer at its path is referenced at
+   * the new one. The caller queues the media's jobs.
+   */
+  async referencePath(input: unknown, workDir: string): Promise<ImportResult> {
+    const { source, real, size } = await this.resolveFile(input);
+    await this.refuseOwnData(real);
+    if (size > this.maxImportBytes) throw this.tooLarge();
+    const facts = await probeOrFail(real);
+    if (facts.kind !== "video") throw new ImportFailure("unsupported_media", "the file is not a video");
+    const { sha256, size: read } = await hashFile(real);
+    if (read !== size) throw new ImportFailure("not_found", "the file changed while it was being read");
+
+    const existing = await this.get(sha256);
+    if (existing) return { record: await this.relocated(existing, { path: real, workDir }), created: false };
+    const name = path.basename(source).slice(0, 255);
+    const work = await this.scratch();
+    try {
+      const record: MediaRecord = {
+        version: MEDIA_RECORD_VERSION,
+        mediaId: sha256,
+        kind: facts.kind,
+        originalName: name,
+        extension: extensionOf(name),
+        sizeBytes: read,
+        importedAt: this.now(),
+        facts,
+        provenance: LOCAL_FILE_PROVENANCE,
+        source: { path: real, workDir },
+      };
+      return await this.publishFolder(work, record);
+    } finally {
+      await rm(work, { recursive: true, force: true });
+    }
+  }
+
+  /** A referenced media whose original has gone from its path, as when its drive was renamed, is read from where it was found again. */
+  private async relocated(record: MediaRecord, found: MediaSource): Promise<MediaRecord> {
+    if (!record.source || (await stat(record.source.path).catch(() => null))) return record;
+    // Its files moved with the drive unless the old working folder is still there.
+    const kept = await stat(this.filesDir(record)).then(() => record.source!.workDir, () => found.workDir);
+    const next: MediaRecord = { ...record, source: { path: found.path, workDir: kept } };
+    await this.rewrite(next);
+    return next;
+  }
+
+  private async refuseOwnData(real: string): Promise<void> {
     const dataReal = await realpath(this.dataDir).catch(() => this.dataDir);
     if (real === dataReal || real.startsWith(dataReal + path.sep)) {
       throw new ImportFailure("inside_data_directory", "files inside CreatorBrio's own data folder cannot be imported");
     }
-    return this.publish(real, (originalName ?? path.basename(source)).slice(0, 255), size, LOCAL_FILE_PROVENANCE);
+  }
+
+  private tooLarge(): ImportFailure {
+    return new ImportFailure("too_large", `files over ${Math.round(this.maxImportBytes / 1024 ** 3)} GiB cannot be imported`);
   }
 
   /**
@@ -329,13 +439,12 @@ export class MediaRegistry {
   }
 
   private async publish(real: string, name: string, size: number, provenance: MediaProvenance): Promise<ImportResult> {
-    if (size > this.maxImportBytes) throw new ImportFailure("too_large", `files over ${Math.round(this.maxImportBytes / 1024 ** 3)} GiB cannot be imported`);
+    if (size > this.maxImportBytes) throw this.tooLarge();
     await probeOrFail(real);
 
     const work = await this.scratch();
     try {
-      const ext = path.extname(name).toLowerCase();
-      const extension = EXTENSION.test(ext) ? ext : ".bin";
+      const extension = extensionOf(name);
       const stored = path.join(/*turbopackIgnore: true*/ work, `original${extension}`);
       // A copy-on-write clone where the filesystem supports it (APFS), a full copy elsewhere.
       await copyFile(real, stored, constants.COPYFILE_FICLONE);
@@ -354,23 +463,42 @@ export class MediaRegistry {
         facts,
         provenance,
       };
-      await writeFile(path.join(/*turbopackIgnore: true*/ work, "record.json"), JSON.stringify(record, null, 2) + "\n", { mode: 0o644 });
-      await mkdir(path.join(/*turbopackIgnore: true*/ this.root, "objects"), { recursive: true });
-      try {
-        await rename(work, this.objectDir(sha256));
-      } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code !== "EEXIST" && code !== "ENOTEMPTY") throw error;
-        const existing = await this.get(sha256);
-        if (!existing) throw error;
-        return { record: existing, created: false };
-      }
-      this.cache = null;
-      this.onPublished?.(record);
-      return { record, created: true };
+      const result = await this.publishFolder(work, record);
+      if (result.created) this.onPublished?.(record);
+      return result;
     } finally {
       await rm(work, { recursive: true, force: true });
     }
+  }
+
+  /** Writes the record in `work` and publishes the folder as the media's own, or returns the record already there. */
+  private async publishFolder(work: string, record: MediaRecord): Promise<ImportResult> {
+    await writeFile(path.join(/*turbopackIgnore: true*/ work, "record.json"), JSON.stringify(record, null, 2) + "\n", { mode: 0o644 });
+    await mkdir(path.join(/*turbopackIgnore: true*/ this.root, "objects"), { recursive: true });
+    try {
+      await rename(work, this.objectDir(record.mediaId));
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "EEXIST" && code !== "ENOTEMPTY") throw error;
+      const existing = await this.get(record.mediaId);
+      if (!existing) throw error;
+      return { record: existing, created: false };
+    }
+    this.cache = null;
+    return { record, created: true };
+  }
+
+  /** Replaces a media's record whole, by one atomic rename, and has every process read the records again. */
+  private async rewrite(record: MediaRecord): Promise<void> {
+    const file = path.join(/*turbopackIgnore: true*/ this.objectDir(record.mediaId), "record.json");
+    const draft = `${file}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(draft, JSON.stringify(record, null, 2) + "\n", { mode: 0o644 });
+      await rename(draft, file);
+    } finally {
+      await rm(draft, { force: true });
+    }
+    await this.recordsChanged();
   }
 
   /**
@@ -441,14 +569,7 @@ export class MediaRegistry {
       },
       collection: { id: collection.id, at: claim.at },
     };
-    const draft = `${file}.${randomUUID()}.tmp`;
-    try {
-      await writeFile(draft, JSON.stringify(next, null, 2) + "\n", { mode: 0o644 });
-      await rename(draft, file);
-    } finally {
-      await rm(draft, { force: true });
-    }
-    await this.recordsChanged();
+    await this.rewrite(next);
     return { record: next, assigned: true };
   }
 
@@ -503,6 +624,11 @@ export class MediaRegistry {
   }
 }
 
+function extensionOf(name: string): string {
+  const ext = path.extname(name).toLowerCase();
+  return EXTENSION.test(ext) ? ext : ".bin";
+}
+
 async function probeOrFail(file: string): Promise<MediaFacts> {
   try {
     return await probeFile(file);
@@ -544,7 +670,8 @@ async function readRecord(file: string): Promise<MediaRecord | null> {
       !facts ||
       facts.kind !== parsed.kind ||
       (facts.durationUs !== undefined && !(Number.isSafeInteger(facts.durationUs) && facts.durationUs > 0)) ||
-      (parsed.collection !== undefined && !isCollection(parsed.collection))
+      (parsed.collection !== undefined && !isCollection(parsed.collection)) ||
+      (parsed.source !== undefined && !(isSource(parsed.source) && provenance.origin.kind === "local-file"))
     ) {
       return null;
     }
@@ -604,6 +731,11 @@ export const isIsoTime = (v: unknown): v is string => typeof v === "string" && I
 /** A record's collection membership, read strictly: exactly an id the contract allows and a time. */
 function isCollection(value: unknown): value is MediaCollection {
   return isObject(value) && exactKeys(value, ["id", "at"]) && isCollectionId(value.id) && isIsoTime(value.at);
+}
+
+/** A referenced original's location, read strictly: exactly two absolute paths. */
+function isSource(value: unknown): value is MediaSource {
+  return isObject(value) && exactKeys(value, ["path", "workDir"]) && [value.path, value.workDir].every((p) => typeof p === "string" && path.isAbsolute(p));
 }
 
 /** What an assignment's claim holds, or null when the file is missing or not exactly that. */

@@ -37,6 +37,29 @@ export interface CollectionScenesView {
   media: Array<{ mediaId: string; analysed: boolean; scenes: number | null }>;
 }
 
+/** A folder being indexed in place into a collection (#505): `GET /api/video/library/folders`. */
+export interface FolderIndexView {
+  id: string;
+  collectionId: string;
+  path: string;
+  /** The working folder's name; it is on the folder's own drive. */
+  workFolder: string;
+  state: "running" | "paused" | "finished";
+  /** Why it paused by itself. */
+  message: string | null;
+  total: number;
+  ready: number;
+  failed: Array<{ name: string; message: string }>;
+  current: { name: string; step: "reading" | "preview" | "transcript" | "shots" } | null;
+}
+
+/** The folders inside one, or, with no path, the drives and the home folder: `GET /api/video/library/browse`. */
+export interface FolderListingView {
+  path: string | null;
+  parent: string | null;
+  folders: Array<{ name: string; path: string }>;
+}
+
 /** A source library collection as the start form shows it (#494): `GET /api/video/library/collections`. */
 export type SourceCollectionView = Pick<SourceCollection, "id" | "title" | "mediaIds" | "createdAt"> & { rights: Pick<CollectionRights, "use"> };
 

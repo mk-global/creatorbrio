@@ -6,6 +6,7 @@
  * used: a transcript, its shots and its scene summaries. Selecting it puts it
  * in the video; one that is not ready cannot be selected, and says why.
  */
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, Film, Loader2 } from "lucide-react";
 
 import { mediaLabel, runningTime, thumbnailAtUs } from "@/lib/video/studio/media-labels";
@@ -54,17 +55,31 @@ function ReadinessLine({ readiness }: { readiness: MediaReadiness | undefined })
   );
 }
 
+/** True once the element has come near the screen, and from then on: a series' frames load as they are scrolled to, not all at once (#505). */
+function useSeen<T extends Element>() {
+  const ref = useRef<T>(null);
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    if (seen || !ref.current) return;
+    const observer = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && setSeen(true), { rootMargin: "300px" });
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, [seen]);
+  return { ref, seen };
+}
+
 export function LibraryMediaCard({ mediaId, media, readiness, selected, onToggle }: { mediaId: string; media: MediaView | undefined; readiness: MediaReadiness | undefined; selected: boolean; onToggle: () => void }) {
   const label = mediaLabel(media?.originalName ?? mediaId.slice(0, 12));
   const usable = readiness?.state === "ready";
   const hasFrame = media?.derived?.files.some((f) => f === "poster.jpg" || f === "proxy.mp4") ?? false;
   const duration = media?.facts && "durationUs" in media.facts ? (media.facts.durationUs as number | null) : null;
+  const { ref, seen } = useSeen<HTMLLabelElement>();
   return (
-    <label className={cn("group flex min-w-0 cursor-pointer flex-col", !usable && "cursor-not-allowed")}>
+    <label ref={ref} className={cn("group flex min-w-0 cursor-pointer flex-col", !usable && "cursor-not-allowed")}>
       <input type="checkbox" className="sr-only" checked={selected} disabled={!usable} onChange={onToggle} aria-describedby={`media-${mediaId}-ready`} />
       <span className="crop block" data-selected={selected}>
         <span className="paper relative block aspect-video w-full bg-ink">
-          {hasFrame ? (
+          {hasFrame && seen ? (
             <MediaFrame mediaId={mediaId} atUs={media?.derived?.files.includes("proxy.mp4") ? thumbnailAtUs(duration) : null} className={cn("transition-opacity", !usable && "opacity-60")} />
           ) : (
             <span className="flex h-full w-full items-center justify-center">

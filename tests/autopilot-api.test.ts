@@ -8,7 +8,7 @@
  * automatic production's own run as an agent run.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -613,6 +613,19 @@ describe("starting from a source collection (#471)", () => {
       expect(res.status, JSON.stringify(body)).toBe(400);
       expect(res.body.error.code).toBe("invalid_field");
     }
+    expect(await productions()).toEqual(before);
+  });
+
+  it("refuses footage on a drive that is away as that, before creating anything (#505)", async () => {
+    await collection([media(21), media(22)], [media(21)]);
+    const record = path.join(dataDir(), "video-media", "objects", media(22), "record.json");
+    await writeFile(record, JSON.stringify({ ...JSON.parse(await readFile(record, "utf-8")), source: { path: "/nonexistent/drive/e2.mkv", workDir: "/nonexistent/drive/index" } }));
+    // The registry reads its records again once their folder's time moves, as its own rewrites make it.
+    await utimes(path.join(dataDir(), "video-media", "objects"), new Date(), new Date(Date.now() + 1000));
+    const productions = async () => (await readdir(path.join(dataDir(), "video")).catch(() => [] as string[])).filter((name) => name.startsWith("auto"));
+    const before = await productions();
+    const res = await human("start", { body: { instruction: "A video", format: "youtube", collectionId: COLLECTION, mediaIds: [media(22)] } });
+    expect([res.status, res.body.error.code]).toEqual([409, "source_unavailable"]);
     expect(await productions()).toEqual(before);
   });
 
