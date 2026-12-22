@@ -174,7 +174,7 @@ Your Claude account's own usage limits always apply; the costs CreatorBrio logs 
 
 To have CreatorBrio make the video, choose **From my library** (then the films) or **From a topic** on the Studio's home, write your creative direction, choose the platform, length, brand and narration, and press **Generate draft**.
 Follow its progress, settle anything it asks you, then open the editor, where the **Story** tab holds the script beside the player, and choosing a line shows its scene; edit a scene's title or a line there and only the work that depends on it and the render run again.
-The **Automatic production** bar above shows each step and its result, and the run's estimated spend.
+The **Automatic production** bar above shows the run's state and estimated spend; open it for each step and its result.
 
 How the page works is described in [docs/architecture/video-studio-page.md](docs/architecture/video-studio-page.md).
 

@@ -22,7 +22,7 @@ import { AlertTriangle, ChevronDown, ChevronRight, Loader2, Pause, Play, Sparkle
 import { Button } from "@/components/ui/button";
 import { MAX_BUDGET_USD } from "@/lib/video/autopilot/budget-limits";
 import { panelView } from "@/lib/video/studio/autopilot-status";
-import { runPanelStatus } from "@/lib/video/studio/production-cards";
+import { withAcceptedNotes } from "@/lib/video/studio/production-cards";
 import { cn } from "@/lib/utils";
 import { AutopilotReport } from "./AutopilotReport";
 import { NarrationBudgetForm, narrationSummary, possiblyChargedSummary } from "./NarrationBudgetForm";
@@ -55,12 +55,10 @@ export function AutopilotPanel({ autopilot }: { autopilot: ReturnType<typeof use
     );
   }
 
-  const run = state.run;
+  const run = withAcceptedNotes(production, state.run);
   const now = `${run.state}|${run.reason}|${run.passes}`;
-  const view = panelView(run, production.stage, state.problem, message && message.of === now ? message.text : null);
-  const { working, control, controlsEnabled, line: shown } = view;
-  const { status, stage, needsPerson } = runPanelStatus(production, run, view);
-  if (!needed && needsPerson) setNeeded(true);
+  const { status, working, stage, control, controlsEnabled, line: shown } = panelView(run, production.stage, state.problem, message && message.of === now ? message.text : null);
+  if (!needed && !working && status.tone !== "neutral") setNeeded(true);
   const open = chosenOpen ?? needed;
   const spent = run.budget.spentUsd + run.budget.uncertainUsd;
   const possibly = possiblyChargedSummary(run.budget);
