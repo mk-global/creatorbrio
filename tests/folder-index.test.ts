@@ -6,7 +6,7 @@
  * their real modules. Clips are made by FFmpeg, so those tests are skipped
  * where it is missing.
  */
-import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -230,6 +230,21 @@ describe.skipIf(FFMPEG_MISSING)(`indexing a folder${FFMPEG_MISSING ? ` (skipped:
       source: { path: path.join(renamed, "Series", "e1.mp4"), workDir: path.join(renamed, "Series - CreatorBrio index") },
       collection: { id: "series" },
     });
+  });
+
+  it.skipIf(process.getuid?.() === 0)("counts a drive that is there but may not be read as away, so nothing takes its videos for unanalysed", async () => {
+    const s = await setup();
+    await episode(path.join(s.series, "e1.mp4"), "1");
+    const folder = await s.indexer.add("series", s.series);
+    await s.indexer.idle();
+    const mediaId = folder.files[0].mediaId!;
+    expect([...(await s.registry.unreachable([mediaId]))]).toEqual([]);
+    await chmod(folder.workDir, 0o000);
+    try {
+      expect([...(await s.registry.unreachable([mediaId]))]).toEqual([mediaId]);
+    } finally {
+      await chmod(folder.workDir, 0o755);
+    }
   });
 
   it("refuses a folder without videos, a file, a missing folder, the data folder and an unknown collection", async () => {

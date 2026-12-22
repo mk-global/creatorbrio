@@ -291,13 +291,13 @@ export class MediaRegistry {
     if (!info?.isFile() || info.size !== record.sizeBytes) throw new SourceUnavailable();
   }
 
-  /** Which of these media are referenced on a drive that is away: their original or its working folder cannot be reached (#505). */
+  /** Which of these media are referenced on a drive that is away: their original or its working folder cannot be reached, or the folder cannot be read, as when macOS withholds a connected drive (#505). */
   async unreachable(mediaIds: readonly string[]): Promise<Set<string>> {
     const away = new Set<string>();
     for (const mediaId of mediaIds) {
       const record = await this.get(mediaId);
       if (!record?.source) continue;
-      const there = await Promise.all([this.assertOriginal(record), stat(record.source.workDir)]).then(() => true, () => false);
+      const there = await Promise.all([this.assertOriginal(record), readdir(record.source.workDir)]).then(() => true, () => false);
       if (!there) away.add(mediaId);
     }
     return away;

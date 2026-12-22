@@ -59,7 +59,7 @@ export const NOTIFY_MAX_WAIT_MS = 12_000;
 /** Passes that restart because someone else changed the production in between. */
 const MAX_RETRIES = 3;
 /** Why a run waits when footage it draws on is referenced on a drive that is away (#505). */
-const FOOTAGE_AWAY = "footage this video is made from cannot be reached; connect its drive, then Resume";
+const FOOTAGE_AWAY = "footage this video is made from cannot be reached; connect its drive and check that CreatorBrio may read it, then Resume";
 
 /** States in which a forward edit schedules a pass. */
 const LISTENING = new Set<RunRecord["state"]>(["idle", "waiting", "paused_for_history", "running"]);
