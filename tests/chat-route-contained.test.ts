@@ -87,6 +87,11 @@ const call = (method, target, body) => new Promise((resolve) => {
 (async () => {
   out({ type: "system", subtype: "init", session_id: "${SESSION}" });
   if (scenario === "hang") {
+    // Says that a stop asked it to end; the child's pid below, which a test waits for, is written after this listens.
+    process.once("SIGTERM", () => {
+      rec("got-term", "1");
+      process.kill(process.pid, "SIGTERM");
+    });
     // Something the agent started in the background, in a session of its own, that ignores SIGTERM.
     const child = require("node:child_process").spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { detached: true, stdio: "ignore", cwd: process.cwd() });
     rec("child-pid", String(child.pid));
@@ -682,6 +687,8 @@ describe("a contained design run", () => {
 
     await reader.cancel();
     expect(await until(async () => (await callListener(port, token, `/api/carousels/${own.id}`)) === 401)).toBe(true);
+    // The stop asked the CLI with SIGTERM: the kill that follows the grace period would end it as well, unseen.
+    expect(await until(async () => (await recorded("got-term").catch(() => "")) === "1")).toBe(true);
     // The stop reached what the agent started in a session of its own, which ignored SIGTERM (#241).
     expect(await until(async () => !running(childPid))).toBe(true);
     // The run holds its slot until everything it started has stopped, then the carousel can go.
