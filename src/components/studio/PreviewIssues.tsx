@@ -21,7 +21,7 @@ export function PreviewIssues({ issues, onSelectClip }: { issues: CompileIssue[]
       <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
         <Clapperboard className="h-6 w-6 text-muted-foreground" aria-hidden />
         <p className="text-sm font-medium text-foreground">Nothing to preview yet</p>
-        <p className="max-w-xs text-xs leading-relaxed text-muted-foreground">Add footage, a still or music from the media bin, or a title, and it plays here.</p>
+        <p className="max-w-xs text-xs leading-relaxed text-muted-foreground">Add footage, a still or music from Media, or a title from Properties, and it plays here.</p>
       </div>
     );
   }

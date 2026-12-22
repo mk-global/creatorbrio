@@ -674,6 +674,8 @@ describe("a contained design run", () => {
     expect(await getCarousel(own.id)).not.toBeNull();
     await stat(path.join(agentsRoot, own.id));
 
+    // The stand-in starts its child, and writes its pid, after the environment read above: on a busy machine, some time after.
+    expect(await until(async () => (await recorded("child-pid").catch(() => "")) !== "")).toBe(true);
     const childPid = Number(await recorded("child-pid"));
     const running = (pid: number) => {
       try {

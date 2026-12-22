@@ -60,6 +60,15 @@ function onlyAcceptedNotes(production: Production, run: AutopilotRunView): boole
   return material.length > 0 && material.every(settledByApproval);
 }
 
+/**
+ * The run as the editor's panel shows it (#499): when its only decisions are notes on a script the person approved, they
+ * are notes, so its state, its controls and its report all say it waits on nothing, as its card and its progress do.
+ */
+export function withAcceptedNotes(production: Production, run: AutopilotRunView): AutopilotRunView {
+  if (!run.report || !onlyAcceptedNotes(production, run)) return run;
+  return { ...run, report: { ...run.report, findings: run.report.findings.map((f) => (f.severity === "material" ? { ...f, severity: "info" as const } : f)) } };
+}
+
 /** The status a card shows: what a run is doing, or Draft for a production made by hand. */
 export function cardStatus(production: Production, run: AutopilotRunView | null): ProductionCard["status"] {
   if (!run) return { label: "Draft", tone: "neutral" };

@@ -18,7 +18,7 @@ export function mediaReadiness(media: readonly MediaView[], mediaId: string, fil
   const record = media.find((m) => m.mediaId === mediaId);
   if (!record) return { state: "missing" };
   const { derived } = record;
-  if (derived.state === "failed") return { state: "failed", message: "Its preview could not be made. Retry it in the media bin." };
+  if (derived.state === "failed") return { state: "failed", message: "Its preview could not be made. Retry it in Media." };
   if (derived.state !== "succeeded" || !derived.files.includes(file)) return { state: "preparing" };
   return { state: "ready", poster: derived.files.includes("poster.jpg") };
 }

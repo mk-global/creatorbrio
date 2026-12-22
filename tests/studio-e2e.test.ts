@@ -13,6 +13,7 @@
  * export, with a control frame that must differ, and the originals must be
  * byte-for-byte unchanged. The server runs with no Claude CLI on its PATH.
  *
+ * A graphic further on is loaded ahead of time and never seen before its first frame (#499).
  * A sound imported and placed from elsewhere while the production is open is
  * heard once the page shows the production using it, with no reload (#392).
  *
@@ -30,6 +31,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { toolPath } from "@/lib/video/media/tools";
 import { newEditProduction } from "@/lib/video/production/new-production";
+import { insertGraphic } from "@/lib/video/studio/clip-placement";
 import { placeMedia } from "@/lib/video/studio/media-placement";
 import type { MediaView } from "@/lib/video/studio/types";
 import type { Production } from "@/types/production";
@@ -166,7 +168,8 @@ describe.skipIf(MISSING)(`the Studio end to end in the built app${MISSING ? ` (s
 
     // A title, edited in the Inspector and saved with Enter.
     await clickName('[name="Go to start"][role="button"]');
-    // Placing media selects it; the Inspector offers new graphics when nothing is selected.
+    // Placing media selects it and leaves the Media tab open (#499); the Inspector offers new graphics when nothing is selected.
+    await clickName('[name="Properties"][role="tab"]');
     await (await page.$("::-p-aria(Deselect clip)"))?.click();
     let before = view.revision;
     await (await page.waitForSelector("button ::-p-text(Title card)"))!.click();
@@ -347,6 +350,7 @@ describe.skipIf(MISSING)(`the Studio end to end in the built app${MISSING ? ` (s
     await api("POST", `/api/video/productions/${id}/changes`, { baseRevision: opened.revision, summary: placed.summary, ops: placed.ops });
 
     // The page's next edit is refused as out of date, and it shows what the store now holds.
+    await clickName('[name="Properties"][role="tab"]');
     await (await page.waitForSelector("button ::-p-text(Title card)"))!.click();
     await page.waitForSelector('audio[data-clip-id="late-clip"]', { timeout: 30_000 });
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -356,5 +360,33 @@ describe.skipIf(MISSING)(`the Studio end to end in the built app${MISSING ? ` (s
       return !!el && !el.paused && !el.muted && el.currentTime > 0.3;
     }, { timeout: 30_000 });
     expect(await page.evaluate(() => (window as unknown as { sameDocument?: boolean }).sameDocument)).toBe(true);
+  });
+
+  it("draws a graphic only from its first frame, though it is loaded before (#499)", { timeout: 120_000 }, async () => {
+    const id = "later-title";
+    const START = 5;
+    await api("POST", "/api/video/productions", { production: newEditProduction({ id, name: "Later title", at: new Date().toISOString() }) });
+    const { revision, production } = await api<{ revision: number; production: Production }>("GET", `/api/video/productions/${id}`);
+    const title = insertGraphic(production, "title-card", START, "later-title-clip");
+    if (!title.ok) throw new Error(title.reason);
+    await api("POST", `/api/video/productions/${id}/changes`, { baseRevision: revision, summary: "Add a title later on", ops: [title.op] });
+    await page.goto(`${app.url}/studio?production=${id}&view=edit`, { waitUntil: "networkidle0" });
+    const next = await byName('[name="Next frame"][role="button"]');
+    /** The overlay's loaded frames a person can see, and the frame the player shows. */
+    const seen = () =>
+      page.evaluate(() => ({
+        frame: Number((document.querySelector("[data-studio-preview]") as HTMLElement).dataset.frame),
+        loaded: [...document.querySelectorAll<HTMLIFrameElement>("[data-studio-overlay] iframe")].filter((f) => f.style.visibility === "visible").length,
+        drawn: [...document.querySelectorAll<HTMLIFrameElement>("[data-studio-overlay] iframe")].filter((f) => f.checkVisibility({ opacityProperty: true, visibilityProperty: true })).length,
+      }));
+    // The next graphic is loaded already, so it is there on time, and none of it shows yet.
+    await until("the next graphic to load", async () => (await seen()).loaded === 1);
+    expect(await seen()).toEqual({ frame: 0, loaded: 1, drawn: 0 });
+    for (let i = 0; i < START - 1; i++) await pressOn(next, "Enter");
+    await until("the frame before the graphic", async () => (await seen()).frame === START - 1);
+    expect(await seen()).toEqual({ frame: START - 1, loaded: 1, drawn: 0 });
+    await pressOn(next, "Enter");
+    await until("the graphic's first frame", async () => (await seen()).frame === START);
+    expect(await seen()).toEqual({ frame: START, loaded: 1, drawn: 1 });
   });
 });

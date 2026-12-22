@@ -2,48 +2,50 @@
 
 /**
  * The automatic run's panel in the workspace (#284), shown only for a
- * production made from one instruction. A production with no automatic run
- * gets the held lines panel instead, which shows the same Outline when a line
- * is held from narration (#357). A summary line says what the run is
+ * production made from one instruction. A summary line says what the run is
  * doing, what it has spent (an estimate, never a bill) and offers the one
  * control that fits: Stop while it works; Resume after a stop, failure,
  * restart, reached budget or a pass that left a decision; Continue after the
  * person undid or restored.
  * Opened, it shows the latest pass (the findings that need a decision first,
- * then what ran, what was reused and why), and the Outline, where titles and
- * captions are edited. While more of it lies below what the panel shows, a
- * fade at its foot says so, since macOS hides the scroll bar (#335).
+ * then what ran, what was reused and why) beside the budgets. It opens by
+ * itself once the run needs the person, and then stays as it is until they
+ * close it, since settling one decision starts a pass while others are still
+ * being read; a run that never needs them leaves the player the height. The
+ * script is in the Story tab (#499). While more of it lies
+ * below what the panel shows, a fade at its foot says so, since macOS hides
+ * the scroll bar (#335).
  */
 import { useId, useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronRight, Loader2, Pause, Play, Sparkles } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { MAX_BUDGET_USD } from "@/lib/video/autopilot/budget-limits";
-import { editorialLineMarks, panelView } from "@/lib/video/studio/autopilot-status";
+import { panelView } from "@/lib/video/studio/autopilot-status";
+import { withAcceptedNotes } from "@/lib/video/studio/production-cards";
 import { cn } from "@/lib/utils";
 import { AutopilotReport } from "./AutopilotReport";
-import { HeldLinesPanel } from "./HeldLinesPanel";
 import { NarrationBudgetForm, narrationSummary, possiblyChargedSummary } from "./NarrationBudgetForm";
-import { OutlinePanel } from "./OutlinePanel";
-import { useAutopilotRun } from "./useAutopilotRun";
+import type { useAutopilotRun } from "./useAutopilotRun";
 import { useMoreBelow } from "./useMoreBelow";
 import { useWorkspace } from "./workspace";
 
 const usd = (n: number) => `$${n.toFixed(2)}`;
 
-export function AutopilotPanel() {
-  const { api, session, state: ws } = useWorkspace();
+export function AutopilotPanel({ autopilot }: { autopilot: ReturnType<typeof useAutopilotRun> }) {
+  const { state: ws } = useWorkspace();
   const production = ws.view.production;
-  const { state, busy, stop, resume, retryNarration, setBudget, setNarrationBudget } = useAutopilotRun(api, session, production.id);
-  const [open, setOpen] = useState(true);
+  const { state, busy, stop, resume, retryNarration, setBudget, setNarrationBudget } = autopilot;
+  // What the person chose; until then it is open from the first time the run needs them.
+  const [chosenOpen, setOpen] = useState<boolean | null>(null);
+  const [needed, setNeeded] = useState(false);
   // A control's answer, shown only while the run is as it was then, so a later reason is never hidden.
   const [message, setMessage] = useState<{ text: string; of: string } | null>(null);
   const [cap, setCap] = useState("");
   const id = useId();
   const { attach, onScroll, more } = useMoreBelow();
 
-  if (state.status === "none") return <HeldLinesPanel />;
-  if (state.status === "loading") return null;
+  if (state.status === "none" || state.status === "loading") return null;
   if (state.status === "error") {
     return (
       <div role="alert" className="flex shrink-0 items-center gap-2 border-b border-border bg-surface px-4 py-2 text-sm text-muted-foreground">
@@ -53,9 +55,11 @@ export function AutopilotPanel() {
     );
   }
 
-  const run = state.run;
+  const run = withAcceptedNotes(production, state.run);
   const now = `${run.state}|${run.reason}|${run.passes}`;
   const { status, working, stage, control, controlsEnabled, line: shown } = panelView(run, production.stage, state.problem, message && message.of === now ? message.text : null);
+  if (!needed && !working && status.tone !== "neutral") setNeeded(true);
+  const open = chosenOpen ?? needed;
   const spent = run.budget.spentUsd + run.budget.uncertainUsd;
   const possibly = possiblyChargedSummary(run.budget);
   const say = (text: string | null) => setMessage(text ? { text, of: now } : null);
@@ -76,7 +80,7 @@ export function AutopilotPanel() {
     <section aria-label="Automatic production" className="shrink-0 border-b border-border bg-surface">
       {/* Wraps onto a second row in a narrow window rather than crowding the spend and narration summaries (#348). */}
       <div className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1">
-        <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2" aria-expanded={open} aria-controls={`${id}-details`} onClick={() => setOpen((o) => !o)}>
+        <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2" aria-expanded={open} aria-controls={`${id}-details`} onClick={() => setOpen(!open)}>
           {open ? <ChevronDown className="h-3.5 w-3.5" aria-hidden /> : <ChevronRight className="h-3.5 w-3.5" aria-hidden />}
           <Sparkles className="h-3.5 w-3.5" aria-hidden />
           <span className="text-sm font-medium">Automatic production</span>
@@ -123,12 +127,14 @@ export function AutopilotPanel() {
       </p>
       {open && (
         // Scroll padding keeps a field that takes focus above the fade.
-        <div id={`${id}-details`} ref={attach} onScroll={onScroll} className="max-h-72 scroll-pb-8 overflow-y-auto border-t border-border">
-          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-4 px-4 py-3">
-            <div className="min-w-0">
+        <div id={`${id}-details`} ref={attach} onScroll={onScroll} className="max-h-60 scroll-pb-8 overflow-y-auto border-t border-border">
+          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,17rem)] gap-6 px-4 py-3">
+            <div className="min-w-0 max-w-3xl">
               <AutopilotReport run={run} brandId={production.brandId} production={production} retry={{ busy, send: (sceneId) => void act(() => retryNarration(sceneId)) }} />
+            </div>
+            <div className="min-w-0">
               <form
-                className="mt-3 flex flex-wrap items-center gap-2"
+                className="flex flex-wrap items-center gap-2"
                 onSubmit={(e) => {
                   e.preventDefault();
                   void raise();
@@ -152,7 +158,6 @@ export function AutopilotPanel() {
               </form>
               <NarrationBudgetForm budget={run.budget} busy={busy} enabled={controlsEnabled} set={setNarrationBudget} say={say} />
             </div>
-            <OutlinePanel editorial={editorialLineMarks(run.report, production)} />
           </div>
           {/* Decorative, so hidden from assistive technology, which reads the content itself. Pinned to the box's foot inside it, clear of a scroll bar, taking no space. */}
           <div

@@ -11,6 +11,7 @@ import { AlertTriangle, Check, Loader2, Music, Plus, RotateCw } from "lucide-rea
 import { Button } from "@/components/ui/button";
 import { mediaFileUrl } from "@/lib/video/studio/api";
 import { KIND_LABEL, mediaDetail, previewState, thumbnailFile } from "@/lib/video/studio/media-library";
+import { mediaName } from "@/lib/video/studio/media-placement";
 import type { MediaView } from "@/lib/video/studio/types";
 
 export interface MediaBinItemProps {
@@ -44,12 +45,15 @@ function Thumbnail({ media }: { media: MediaView }) {
 export function MediaBinItem({ media, fps, inProduction, busy, retrying, onAdd, onRetry }: MediaBinItemProps) {
   const state = previewState(media);
   const detail = mediaDetail(media, fps);
+  const name = mediaName(media);
+  // Several takes are named alike, so a control says which by its length.
+  const spoken = name === media.originalName || !detail ? name : `${name}, ${detail},`;
   return (
     <li className="flex gap-2.5 px-3 py-2.5">
       <Thumbnail media={media} />
       <div className="min-w-0 flex-1">
-        <p className="truncate text-xs font-medium text-foreground" title={media.originalName}>
-          {media.originalName}
+        <p className="truncate text-xs font-medium text-foreground" title={name}>
+          {name}
         </p>
         <p className="mt-0.5 truncate text-[11px] text-muted-foreground tabular-nums">
           {KIND_LABEL[media.kind]}
@@ -77,12 +81,12 @@ export function MediaBinItem({ media, fps, inProduction, busy, retrying, onAdd, 
           )}
         </div>
         <div className="mt-1.5 flex gap-1.5">
-          <Button variant="outline" size="sm" className="h-7 gap-1 px-2 text-[11px]" disabled={busy} onClick={onAdd} aria-label={`Add ${media.originalName} to the timeline`}>
+          <Button variant="outline" size="sm" className="h-7 gap-1 px-2 text-[11px]" disabled={busy} onClick={onAdd} aria-label={`Add ${spoken} to the timeline`}>
             <Plus className="h-3 w-3" aria-hidden />
             Add to timeline
           </Button>
           {state === "failed" && (
-            <Button variant="ghost" size="sm" className="h-7 gap-1 px-2 text-[11px]" disabled={retrying} onClick={onRetry} aria-label={`Retry the preview of ${media.originalName}`}>
+            <Button variant="ghost" size="sm" className="h-7 gap-1 px-2 text-[11px]" disabled={retrying} onClick={onRetry} aria-label={`Retry the preview of ${spoken}`}>
               <RotateCw className={retrying ? "h-3 w-3 animate-spin" : "h-3 w-3"} aria-hidden />
               Retry
             </Button>

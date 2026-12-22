@@ -157,6 +157,8 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     // The editor is open before the run makes anything, so it must show what the run makes without a reload (#392).
     await (await byName('[name="Open editor"][role="button"]')).click();
     await page.waitForFunction(() => new URL(location.href).searchParams.get("view") === "edit", { timeout: 30_000 });
+    // The failed run needs the person, so its panel opened by itself; what they type there outlives the pass they start (#499).
+    await (await byName("Budget (USD)")).type("7");
     // The address changes before the page does, and the progress view leaving has a Resume of its own: press the editor's.
     await (await page.waitForSelector('section[aria-label="Automatic production"] ::-p-aria([name="Resume"][role="button"])', { timeout: 30_000 }))!.click();
     const first = await settled(offline.passes);
@@ -180,6 +182,50 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
       const shown = [...document.querySelectorAll("[data-studio-preview] [data-studio-media]")];
       return shown.length > 0 && shown.every((el) => el instanceof HTMLImageElement && el.naturalWidth > 0);
     }, { timeout: 30_000 });
+    // The panel is as the person left it though nothing needs them now: it closes only when they close it (#499).
+    const panel = await byName('[name="Automatic production"][role="button"]');
+    expect(await panel.evaluate((el) => el.getAttribute("aria-expanded"))).toBe("true");
+    const budget = await byName("Budget (USD)");
+    expect(await budget.evaluate((el) => (el as HTMLInputElement).value)).toBe("7");
+    await budget.click({ clickCount: 3 });
+    await page.keyboard.press("Backspace");
+    // The story is on the left and the player is the larger part of the row (#499).
+    const laid = await page.evaluate(() => {
+      const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+      const [story, player, timeline] = [box('[role="tabpanel"]:not(.invisible)'), box("[data-studio-preview]"), box('section[aria-label="Timeline"]')];
+      return { storyLeft: story.right <= player.left + 1, playerLarger: player.width > story.width, timelineBelow: timeline.top >= player.bottom - 1, fits: document.scrollingElement!.scrollWidth <= innerWidth };
+    });
+    expect(laid).toEqual({ storyLeft: true, playerLarger: true, timelineBelow: true, fits: true });
+    // Choosing a scene moves the player to its start, and choosing a line moves it to that line's scene.
+    const frame = () => page.$eval("[data-studio-preview]", (el) => Number((el as HTMLElement).dataset.frame));
+    const begins = async (sceneId: string) => {
+      const doc = await api<{ production: { timeline: { tracks: { clips: { sceneId?: string; start: number }[] }[] } } }>(`/api/video/productions/${id}`);
+      return Math.min(...doc.production.timeline.tracks.flatMap((t) => t.clips).filter((c) => c.sceneId === sceneId).map((c) => c.start));
+    };
+    await (await page.waitForSelector('button[aria-label^="Go to scene 2, "]', { timeout: 30_000 }))!.click();
+    expect(await frame()).toBe(await begins("scene-2"));
+    expect(await page.$eval('button[aria-label^="Go to scene 2, "]', (el) => el.getAttribute("aria-current"))).toBe("true");
+    await (await byName("Scene 3 line 2")).click();
+    expect(await frame()).toBe(await begins("scene-3"));
+    // Selecting a clip opens its properties, and the story is a tab away.
+    await (await page.waitForSelector('[role="button"][aria-label^="Captions: "]', { timeout: 30_000 }))!.click();
+    await page.waitForSelector('[role="tab"][data-tab="properties"][aria-selected="true"]', { timeout: 30_000 });
+    await byName('[name="Clip properties"][role="region"]');
+    expect(await page.$("::-p-aria(Scene 3 line 2)")).toBeNull();
+    // An unsaved draft is still there after a look at the story.
+    const cue = await byName("Cue 1 text");
+    const cueText = () => page.$eval('[aria-label="Cue 1 text"]', (el) => (el as HTMLInputElement).value);
+    const saved = await cueText();
+    await cue.type(" draft");
+    const draft = await cueText();
+    expect(draft).not.toBe(saved);
+    await (await byName('[name="Story"][role="tab"]')).click();
+    await byName("Scene 3 line 2");
+    await (await byName('[name="Properties"][role="tab"]')).click();
+    expect(await (await byName("Cue 1 text")).evaluate((el) => (el as HTMLInputElement).value)).toBe(draft);
+    await (await byName('[name="Revert"][role="button"]')).click();
+    expect(await cueText()).toBe(saved);
+    await (await byName('[name="Story"][role="tab"]')).click();
     // Every state the page draws from here on, as the pass's headline and the editor's revision (#368).
     await page.evaluate(() => {
       const drawn: [string, string][] = [];
@@ -231,6 +277,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
   it("sets the budget, stops a run and resumes it from the panel", { timeout: 300_000 }, async () => {
     expect(id).not.toBe("");
     const before = await run();
+    await (await byName('[name="Automatic production"][role="button"]')).click();
     await (await byName("Budget (USD)")).type("3");
     await (await byName('[name="Set budget"][role="button"]')).click();
     await until("the new budget", async () => (await run()).budget.capUsd === 3);
@@ -568,8 +615,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     // The panel's bounded region opens on the held line's release, wherever the line is in the outline: measured
     // against the region that scrolls, not the panel around it, which also holds the explanation.
     const inView = await page.evaluate(() => {
-      const outline = document.querySelector('section[aria-label="Held lines"] [id$="-outline"]')!;
-      const region = [...outline.querySelectorAll("div")].find((d) => getComputedStyle(d).overflowY === "auto")!;
+      const region = document.querySelector('section[aria-label="Held lines"] [data-outline-region]')!;
       const box = region.getBoundingClientRect();
       const mine = [...region.querySelectorAll("button")].find((b) => b.textContent === "Make this line mine")!.getBoundingClientRect();
       return { bounded: region.scrollHeight > 0 && box.height > 0, shown: mine.top >= box.top && mine.bottom <= box.bottom };
@@ -577,7 +623,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     expect(inView).toEqual({ bounded: true, shown: true });
     // Only the Outline scrolled: the explanation stays in view above it (#372).
     const explained = await page.evaluate(() => {
-      const box = document.querySelector('section[aria-label="Held lines"] [id$="-outline"]')!;
+      const box = document.querySelector('section[aria-label="Held lines"]')!;
       const text = box.querySelector("p")!.getBoundingClientRect();
       const outer = box.getBoundingClientRect();
       return text.height > 0 && text.top >= outer.top && text.bottom <= outer.bottom && text.top >= 0 && text.bottom <= innerHeight;
@@ -711,7 +757,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
       expect(await line.evaluate((el) => (el as HTMLTextAreaElement).value)).toBe("Morning light helps you fall asleep sooner.");
       // The explanation is in view with the line.
       const explained = await page.evaluate(() => {
-        const text = document.querySelector('section[aria-label="Held lines"] [id$="-outline"] p')!.getBoundingClientRect();
+        const text = document.querySelector('section[aria-label="Held lines"] p')!.getBoundingClientRect();
         return text.height > 0 && text.top >= 0 && text.bottom <= innerHeight;
       });
       expect(explained).toBe(true);

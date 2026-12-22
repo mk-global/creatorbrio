@@ -16,6 +16,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Finding } from "@/lib/video/autopilot/types";
+import type { AutopilotRunState } from "@/components/studio/useAutopilotRun";
+import { withAcceptedNotes } from "@/lib/video/studio/production-cards";
 import type { AutopilotRunView } from "@/lib/video/studio/types";
 import type { Production } from "@/types/production";
 import { DEFAULT_CATALOG } from "@/lib/video/capabilities/catalog";
@@ -40,6 +42,9 @@ vi.mock("@/components/studio/workspace", () => ({
         return "applied";
       },
     },
+    media: [],
+    playhead: { seek: () => undefined, getSnapshot: () => ({ frame: 0, playing: false }) },
+    playheadState: { frame: 0, playing: false },
     state: { busy: workspace.busy, view: { production: workspace.production, heldLineIds: workspace.heldLineIds } },
   }),
 }));
@@ -47,19 +52,13 @@ vi.mock("@/components/studio/workspace", () => ({
 // The automatic run the panel reads, as `useAutopilotRun` last read it: none for a production made by hand.
 const autopilot = vi.hoisted(() => ({ run: null as unknown }));
 
-vi.mock("@/components/studio/useAutopilotRun", () => ({
-  useAutopilotRun: () => ({
-    state: autopilot.run ? { status: "ready", run: autopilot.run, problem: null } : { status: "none" },
-    busy: false,
-    stop: async () => null,
-    resume: async () => null,
-    setBudget: async () => null,
-    setNarrationBudget: async () => null,
-  }),
-}));
-
 const { OutlinePanel } = await import("@/components/studio/OutlinePanel");
+const { StoryPanel } = await import("@/components/studio/StoryPanel");
 const { AutopilotPanel } = await import("@/components/studio/AutopilotPanel");
+const { AutopilotReport } = await import("@/components/studio/AutopilotReport");
+
+/** The Story tab for the run the panel last read, or none (#499). */
+const storyTab = () => createElement(StoryPanel, { run: (autopilot.run ? { status: "ready", run: autopilot.run, problem: null } : { status: "none" }) as AutopilotRunState });
 
 type FieldProps = { label: string; describedBy?: string; onCommit: (next: string) => Promise<string> };
 
@@ -255,11 +254,11 @@ describe("what the mark says rewriting a held line does to the scene's caption",
   };
   const WARNING = "does not change this scene's caption";
 
-  it("says the caption shows the rewritten words when automatic production made it, and does not send the person to the Inspector", () => {
+  it("says the caption shows the rewritten words when automatic production made it, and does not send the person to Properties", () => {
     const words = mark(narrated());
     expect(words).toContain("Rewrite it here to release it, and the scene's caption shows your words.");
     expect(words).not.toContain(WARNING);
-    expect(words).not.toContain("Inspector");
+    expect(words).not.toContain("Properties");
   });
 
   it("says a scene edited by hand may not show the rewritten words until the person undoes the edit or edits the caption, and never says it was trimmed", () => {
@@ -269,7 +268,7 @@ describe("what the mark says rewriting a held line does to the scene's caption",
     delete unrealized.storyboard.scenes[0].realization;
     for (const production of [edited as unknown as Production, unrealized as unknown as Production]) {
       const words = mark(production);
-      expect(words).toContain("Rewrite it here to release it. You edited this scene by hand, so its caption may not show your words until you undo that edit or edit the caption in the Inspector.");
+      expect(words).toContain("Rewrite it here to release it. You edited this scene by hand, so its caption may not show your words until you undo that edit or edit the caption in Properties.");
       expect(words).not.toContain("shows your words");
       expect(words).not.toContain(WARNING);
       // The scene may have been nudged or had another clip changed: the mark does not say what was done.
@@ -277,12 +276,12 @@ describe("what the mark says rewriting a held line does to the scene's caption",
     }
   });
 
-  it.each(["user", "agent"] as const)("warns, before anything is rewritten, that a caption %s wrote or edited is left as it is, and points to the Inspector", (by) => {
+  it.each(["user", "agent"] as const)("warns, before anything is rewritten, that a caption %s wrote or edited is left as it is, and points to Properties", (by) => {
     const words = mark(withClips([captionClip(by)]));
     expect(words).toContain("Held from narration.");
     expect(words).toContain(`Rewriting it here releases it but ${WARNING}`);
     expect(words).toContain("it shows its own words again once no line of the scene is held");
-    expect(words).toContain("the Inspector is where to edit it");
+    expect(words).toContain("Properties is where to edit it");
     expect(words).not.toContain("shows your words");
   });
 
@@ -291,12 +290,12 @@ describe("what the mark says rewriting a held line does to the scene's caption",
     expect(words).toContain(WARNING);
   });
 
-  it("makes no promise about a caption when the scene has none, and does not send the person to the Inspector", () => {
+  it("makes no promise about a caption when the scene has none, and does not send the person to Properties", () => {
     const words = mark(withClips([]));
     expect(words).toContain("Rewrite it here to release it.");
     expect(words).not.toContain("shows your words");
     expect(words).not.toContain(WARNING);
-    expect(words).not.toContain("Inspector");
+    expect(words).not.toContain("Properties");
   });
 
   it("ignores a clip that is not captions, whoever last changed it", () => {
@@ -408,7 +407,7 @@ describe("a line shown in several scenes, in the Outline (#356)", () => {
   });
 });
 
-describe("the automatic production panel's Outline (#356)", () => {
+describe("the Story tab's Outline for an automatic run (#356)", () => {
   const AT = "2026-12-06T00:00:00.000Z";
   const REVIEWED = { text: "That is a habit you can start tomorrow.", claimIds: [] as string[] };
   const OPEN: Finding = {
@@ -432,9 +431,9 @@ describe("the automatic production panel's Outline (#356)", () => {
   const panel = (run: AutopilotRunView, line2: { text: string; claimIds: string[] } = REVIEWED) => {
     const production = narrated() as unknown as { id: string; stage: string; script: { sections: { lines: { text: string; claimIds: string[] }[] }[] } };
     Object.assign(production.script.sections[0].lines[1], line2);
-    workspace.production = { ...production, id: "prod-1", stage: "script" };
+    workspace.production = { format: { fps: 30 }, timeline: { tracks: [] }, ...production, id: "prod-1", stage: "script" };
     autopilot.run = run;
-    return renderToStaticMarkup(createElement(AutopilotPanel));
+    return renderToStaticMarkup(storyTab());
   };
   /** The words of the Outline's editorial mark beside a line, as a reader gets them. */
   const mark = (markup: string, lineId: string) => {
@@ -442,10 +441,33 @@ describe("the automatic production panel's Outline (#356)", () => {
     return at < 0 ? null : /<div[^>]*>([\s\S]*?)<\/div>/.exec(markup.slice(at))![1].replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&#x27;/g, "'");
   };
 
+  it("opens the run's panel by itself only while something waits on the person, which notes on a script they approved do not (#499)", () => {
+    const runPanel = (run: AutopilotRunView, script: "draft" | "approved") => {
+      panel(run);
+      const production = workspace.production as { stage: string; script: { status: string } };
+      production.stage = "review";
+      production.script.status = script;
+      const markup = renderToStaticMarkup(createElement(AutopilotPanel, { autopilot: { state: { status: "ready", run, problem: null }, busy: false } as unknown as Parameters<typeof AutopilotPanel>[0]["autopilot"] }));
+      return { open: /<button[^>]*aria-expanded="([^"]*)"/.exec(markup)![1], asks: markup.includes(">Needs your decision<"), ready: markup.includes("Up to date") && markup.includes("Ready for your review"), resume: markup.includes("Resume") };
+    };
+    expect(runPanel(runOf("idle", [OPEN]), "draft")).toEqual({ open: "true", asks: true, ready: false, resume: true });
+    expect(runPanel(runOf("idle", [OPEN]), "approved")).toEqual({ open: "false", asks: false, ready: true, resume: false });
+    // Opened, its report lists them as notes and asks for nothing.
+    const accepted = withAcceptedNotes(workspace.production as Production, runOf("idle", [OPEN]));
+    const report = renderToStaticMarkup(createElement(AutopilotReport, { run: accepted, brandId: "default", production: workspace.production as Production }));
+    expect(report).not.toMatch(/needs? your decision/i);
+    expect(report).toContain("Notes");
+    expect(report).toContain("Repeats the hook.");
+    // A title on screen is never settled by approving the script, and a failure always needs them.
+    expect(runPanel(runOf("idle", [{ ...OPEN, title: "Why evenings matter" }]), "approved")).toEqual({ open: "true", asks: true, ready: false, resume: true });
+    expect(runPanel(runOf("failed", [OPEN]), "approved").open).toBe("true");
+    expect(runPanel(runOf("idle", []), "draft")).toEqual({ open: "false", asks: false, ready: true, resume: false });
+  });
+
   it("passes the latest pass's editorial findings to its Outline, which marks the line they name and describes its field by the mark", () => {
     const markup = panel(runOf("idle", [OPEN]));
     expect(mark(markup, "line-2")).toContain(`Editorial finding, open. ${OPEN.message} It holds the video from review`);
-    expect(markup).toMatch(/<textarea aria-label="Scene 1 line 2"[^>]*aria-describedby="outline-editorial-scene-1:line-2"/);
+    expect(markup).toMatch(/<textarea aria-label="Scene 1 line 2"[^>]*aria-describedby="outline-voice-scene-1:line-2 outline-editorial-scene-1:line-2"/);
     expect(mark(markup, "line-1")).toBeNull();
     expect(mark(panel(runOf("idle", [])), "line-2")).toBeNull();
   });
@@ -470,35 +492,40 @@ describe("held lines in a production with no automatic run (#357)", () => {
   };
   const text = (markup: string) => markup.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
 
-  it("shows the Outline under the header with the held line marked, and says why only a rewrite releases it here", () => {
+  it("shows the Outline in the Story tab with the held line marked, and says why only a rewrite releases it here", () => {
     handBuilt();
     expect(workspace.heldLineIds).toEqual(["line-2"]);
-    const markup = renderToStaticMarkup(createElement(AutopilotPanel));
+    const markup = renderToStaticMarkup(storyTab());
     expect(markup).toContain('<section aria-label="Held lines"');
     expect(markup).not.toContain("Automatic production");
     const said = text(markup);
     expect(said).toContain("1 line");
     expect(said).toContain("Only automatic production assesses claims, and this production has no automatic run: rewrite a held line in your own words, or make it yours as it is, to release it.");
     // The Outline itself, with the held line's mark describing its field; its lines are spoken lines, named by scene and place.
-    expect(markup).toMatch(/<textarea aria-label="Scene 2 line 1"[^>]*aria-describedby="outline-lines-note outline-held-scene-2:line-2"/);
+    expect(markup).toMatch(/<textarea aria-label="Scene 2 line 1"[^>]*aria-describedby="outline-voice-scene-2:line-2 outline-lines-note outline-held-scene-2:line-2"/);
     expect(said).toContain("Held from narration.");
     expect(said).toContain("A line you rewrite here is your own words");
-    // The toggle names what it opens, which holds the explanation, and the status is in words and in the Warning tone's tokens (a held line
-    // needs attention; nothing failed), never a raw colour.
-    const controls = /<button[^>]*aria-expanded="true"[^>]*aria-controls="([^"]+-outline)"/.exec(markup)![1];
-    expect(markup.indexOf(`id="${controls}"`)).toBeLessThan(markup.indexOf("A held line cites a research claim"));
+    // The explanation comes before the Outline and outside the region that scrolls, and the status is in words and in the
+    // Warning tone's tokens (a held line needs attention; nothing failed), never a raw colour.
+    expect(markup.indexOf("A held line cites a research claim")).toBeGreaterThan(0);
+    expect(markup.indexOf("A held line cites a research claim")).toBeLessThan(markup.indexOf("data-outline-region"));
     expect(markup).toContain("border-warning/40 bg-warning-surface");
     expect(markup).not.toMatch(/destructive|#[0-9a-f]{3,6}\b|rgb\(/i);
   });
 
-  it("shows nothing for a production with no run and no held line", () => {
+  it("shows the script without a word about held lines when no scene shows one, and says a video started by hand has none (#499)", () => {
     handBuilt();
     workspace.heldLineIds = [];
-    expect(renderToStaticMarkup(createElement(AutopilotPanel))).toBe("");
-    workspace.production = { ...narrated(), storyboard: { scenes: [] } };
+    const plain = renderToStaticMarkup(storyTab());
+    expect(plain).toContain('<section aria-label="Script"');
+    expect(plain).not.toContain("Held lines");
+    expect(plain).toContain('aria-label="Scene 2 line 1"');
+    workspace.production = { ...handBuiltProduction(), storyboard: { scenes: [] } };
     workspace.heldLineIds = ["line-1"];
-    // A held line no scene shows is in no caption, so there is nothing to show.
-    expect(renderToStaticMarkup(createElement(AutopilotPanel))).toBe("");
+    // A held line no scene shows is in no caption, so there is nothing to say about it.
+    const empty = renderToStaticMarkup(storyTab());
+    expect(text(empty)).toContain("This video was started by hand, so it has no script.");
+    expect(empty).not.toContain("Held lines");
   });
 
   it("releases the line: the rewrite it sends, applied by the engine, leaves no line held and the scene's caption shown again", async () => {
@@ -526,11 +553,11 @@ describe("held lines in a production with no automatic run (#357)", () => {
     // Scene 1 shows the held line too: it cannot change there either.
     doc.storyboard!.scenes[0].scriptLineIds = ["line-1", "line-2"];
     workspace.heldLineIds = heldLineIds(doc);
-    const markup = renderToStaticMarkup(createElement(AutopilotPanel));
+    const markup = renderToStaticMarkup(storyTab());
     const input = (label: string) => new RegExp(`<textarea aria-label="${label}"[^>]*>`).exec(markup)![0];
     expect(markup).not.toContain("Make this line mine");
-    expect(input("Scene 2 line 1")).toContain('aria-describedby="outline-lines-note outline-locked-scene-2 outline-held-scene-2:line-2"');
-    expect(input("Scene 1 line 2")).toContain('aria-describedby="outline-lines-note outline-locked-scene-1:line-2 outline-held-scene-1:line-2"');
+    expect(input("Scene 2 line 1")).toContain('aria-describedby="outline-voice-scene-2:line-2 outline-lines-note outline-locked-scene-2 outline-held-scene-2:line-2"');
+    expect(input("Scene 1 line 2")).toContain('aria-describedby="outline-voice-scene-1:line-2 outline-lines-note outline-locked-scene-1:line-2 outline-held-scene-1:line-2"');
     for (const label of ["Scene 2 line 1", "Scene 1 line 2", "Scene 2 title"]) expect(input(label), label).toContain('readOnly=""');
     expect(input("Scene 2 title")).toContain('aria-describedby="outline-locked-scene-2"');
     // Another scene's title and lines are edited as before.

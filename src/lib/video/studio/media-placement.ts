@@ -32,7 +32,17 @@ const PLACEMENT: Record<MediaKind, { role: MediaRole; trackId: string; what: str
 
 export type Placement = { ok: true; summary: string; clipId: string; ops: ProductionOp[] } | { ok: false; reason: string };
 
-/** The media's label in the production: its file name, within the document's label limit. */
+/**
+ * A person's file by its name; a file CreatorBrio made, whose name is an internal identifier, by what it is (#499).
+ * It is the label the media gets in the production, so a background is never called what automatic production finds its own
+ * by (`BACKGROUND_LABEL` in `src/lib/video/autopilot/materialize.ts`): one a person adds must not become the run's.
+ */
+export function mediaName(media: MediaView): string {
+  if (media.provenance.origin.kind !== "generated") return media.originalName;
+  return media.kind === "audio" ? "Narration" : "Background image";
+}
+
+/** The media's label in the production: its name, within the document's label limit. */
 export function mediaLabel(originalName: string): string {
   const cleaned = Array.from(originalName, (ch) => (hasControlCharacter(ch) ? " " : ch)).join("").trim();
   let label = "";
@@ -73,7 +83,7 @@ export function placeMedia(production: Production, media: MediaView, clipId: str
   }
   const fps = production.format.fps;
   const start = trackEnd(production, place.trackId);
-  const label = mediaLabel(media.originalName);
+  const label = mediaLabel(mediaName(media));
 
   let clip: Extract<ProductionOp, { op: "insertClip" }>["clip"];
   if (media.kind === "image") {
