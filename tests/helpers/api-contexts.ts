@@ -24,9 +24,10 @@ export async function restartApi(): Promise<void> {
   sceneRuns?.clear();
   const contexts = (globalThis as { __creatorbrioProductionApi?: Map<string, ApiContext> }).__creatorbrioProductionApi;
   for (const ctx of contexts?.values() ?? []) {
+    ctx.folders.stop();
     ctx.jobs.stop();
     ctx.renders.stop();
-    await Promise.all([ctx.jobs.idle(), ctx.renders.idle()]);
+    await Promise.all([ctx.folders.idle(), ctx.jobs.idle(), ctx.renders.idle()]);
   }
   contexts?.clear();
 }

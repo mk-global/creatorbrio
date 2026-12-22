@@ -324,11 +324,11 @@ function exportFrame(video: string, plan: RenderPlan, frame: number): Promise<Bu
 
 /** The preview's picture for a layer at a frame: the proxy frame at the same source time, or the image proxy, as a PNG. */
 async function proxyPicture(layer: VideoLayer, frame: number, name: string): Promise<Buffer> {
-  if (layer.kind === "still") return readFile(registry.derivedPath(layer.mediaId, "proxy.png"));
+  if (layer.kind === "still") return readFile(registry.derivedPath(layer, "proxy.png"));
   const atUs = layer.sourceInUs! + Math.round(((frame - layer.startFrame) * 1_000_000) / FPS);
   const out = path.join(root, `proxy-${name}.png`);
   await ffmpeg([
-    "-ss", (atUs / 1_000_000).toFixed(6), "-i", registry.derivedPath(layer.mediaId, "proxy.mp4"), "-frames:v", "1",
+    "-ss", (atUs / 1_000_000).toFixed(6), "-i", registry.derivedPath(layer, "proxy.mp4"), "-frames:v", "1",
     "-vf", "scale=in_color_matrix=bt709:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int,format=rgb24", "-update", "1", out,
   ]);
   return readFile(out);

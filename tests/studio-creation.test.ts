@@ -77,11 +77,11 @@ describe("the lengths each platform offers (#345, moved for #498)", () => {
 });
 
 describe("the start request (#498)", () => {
-  it("sends the composed instruction, the length, brand, budget, narration and the collection; all of a collection's media is the collection", () => {
+  it("sends the composed instruction, the length, brand, budget, narration, the collection and the chosen media, all of them included, so a growing collection does not change the video (#505)", () => {
     const built = buildStartRequest(choices());
     expect(built).toEqual({
       ok: true,
-      request: { instruction: composeInstruction(direction()), format: "youtube", durationSeconds: 300, brandId: "brand-a", budgetUsd: STUDIO_BUDGET_USD, narration: true, collectionId: "films", title: "Follow the doctor who trusts no one." },
+      request: { instruction: composeInstruction(direction()), format: "youtube", durationSeconds: 300, brandId: "brand-a", budgetUsd: STUDIO_BUDGET_USD, narration: true, collectionId: "films", mediaIds: ["m1", "m2"], title: "Follow the doctor who trusts no one." },
     });
   });
 

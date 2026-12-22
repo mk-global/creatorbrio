@@ -36,11 +36,15 @@ Choices that are a preference (platform, length, brand, narration, dialogue) are
    The source library's collections are listed newest first, each with a frame, its number of films and whether its rights keep it internal.
    The chosen collection shows its rights in words and its films: a frame a fifth of the way in (the stored poster is the first frame, often black), the episode code and title read from the imported file's name (`media-labels.ts`), its running time and what it is ready for (transcript words, shots, scenes), from its analyses.
    A film is choosable once its transcript has words and its shots are found; one still being prepared, failed or without speech says so.
-   A collection opens with its ready films chosen, in order, as many as one video's research is estimated to read from their transcripts' word counts (`footage-fit.ts`); the person may choose others, and only those are researched and used (the run's `mediaIds`).
+   A collection opens with its ready films chosen, in order, as many as one video's research is estimated to read from their transcripts' word counts (`footage-fit.ts`); the person may choose others, and only those are researched and used (the run's `mediaIds`, always sent, so a collection that grows afterwards does not change the video).
    Clicking the collection already open keeps its chosen films; choosing another starts from its own default (#502).
    A selection estimated to be more than research reads is said on the screen, and **Clear selection** starts again; the server is the authority: more than one research call reads is refused when the video is started, before anything is created, and the page asks for fewer films (or, for one film, a shorter one), keeping what the person wrote.
-   **Find a moment** searches what is said in the collection's transcripts and plays the moment from just before the line, with the episode, time and scene summary.
-   **Add footage** imports a local file by path into the collection, which records the collection's rights on it; its analyses are queued and it becomes choosable when ready.
+   **Find a moment**, above the films, searches what is said in the collection's transcripts and plays the moment from just before the line, with the episode, time and scene summary.
+   **Add footage** takes a whole folder or one video (#505).
+   A folder is chosen from the drives and folders the server lists, because a browser never tells a page where a folder is, or by its path; its videos are [indexed in place](video-source-library.md#indexing-a-folder-in-place).
+   Its progress is on the collection: how many videos are ready, the one in hand and its step, why it paused, the ones that failed, and Pause, Resume or **Check for new videos**.
+   One video is imported by its path, which copies it.
+   Both take the collection's rights, and a video becomes choosable when it is ready, while the others are still being processed.
 2. **Creative direction.**
    The kind of video is a preset: Episode recap, Character analysis, Scene breakdown, Video essay, Compilation with commentary or Custom from footage; Explainer, Documentary, Educational, Storytelling or Custom from a topic (`creative-presets.ts`).
    A preset is a sentence of direction written into the instruction after the person's own words, saying that their direction wins where the two differ, so the engine, its prompts and its fingerprints are unchanged, and topic research, which searches the web from the instruction's opening words, searches for what the person asked about.

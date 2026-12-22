@@ -177,6 +177,7 @@ A revision that cannot be exported is still a 200, with the compiler's issues; a
 
 Imports read a file on this computer, so they are a person's action only; agents get 403 on every media route.
 The submitted path is never logged, stored or returned; the record keeps only the file's name.
+A folder indexed in place is the exception: its videos' paths are stored, and [its own routes](video-source-library.md#indexing-a-folder-in-place) return the folder's (#505).
 An import runs within the request: it probes the file, clones or copies it and hashes the copy, so a very large file on a filesystem without copy-on-write holds the request for as long as the copy takes.
 Moving it into a job is [#141](https://github.com/mk-global/creatorbrio/issues/141).
 

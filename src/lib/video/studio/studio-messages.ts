@@ -33,6 +33,22 @@ export function importErrorMessage(error: ApiErrorLike): string {
   }
 }
 
+/** What the page says when a folder cannot be opened, indexed or resumed (#505). */
+export function folderErrorMessage(error: ApiErrorLike): string {
+  switch (error.code) {
+    case "invalid_path":
+      return "Choose a folder, or give its full path, starting with /.";
+    case "not_found":
+      return "No folder exists there. Check that its drive is connected.";
+    case "not_a_folder":
+      return "That is a file, not a folder.";
+    case "network_error":
+      return UNREACHABLE;
+    default:
+      return `${error.message.charAt(0).toUpperCase()}${error.message.slice(1).replace(/\.$/, "")}.`;
+  }
+}
+
 export function retryErrorMessage(error: ApiErrorLike): string {
   switch (error.code) {
     case "job_not_failed":

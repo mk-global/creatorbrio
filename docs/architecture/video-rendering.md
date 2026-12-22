@@ -262,7 +262,7 @@ failed, cancelled ──retry──▶ queued
 |---|---|---|
 | Transient | `timeout`, `interrupted`, `io_error` (disk full or busy) | Retried up to three attempts in all, then `failed`; an `io_error` writing the job record fails at once |
 | Permanent | `tool_failed`, `overlay_navigation`, `overlay_request_blocked`, `overlay_font_failed`, `verification_failed`, `snapshot_invalid` (the snapshot is missing or damaged, cannot be admitted in the current schema, its media is no longer registered, or it no longer compiles), `collection_unreadable` (a collection the render's media belong to cannot be read, so its credits cannot be published), `internal_error` | `failed` at once |
-| Configuration | `tool_missing`, `ffmpeg_too_old`, `encoder_missing`, `browser_missing`, `browser_sandbox_disabled`, `hdr_conversion_unavailable`, `font_bundle_missing`, `font_bundle_mismatch` | `failed` at once; fix the installation, then retry |
+| Configuration | `tool_missing`, `ffmpeg_too_old`, `encoder_missing`, `browser_missing`, `browser_sandbox_disabled`, `hdr_conversion_unavailable`, `font_bundle_missing`, `font_bundle_mismatch`, `source_unavailable` (an original on a drive that is away, checked before anything is made, #505) | `failed` at once; fix the installation, or connect the drive, then retry |
 
 Failure messages never contain paths, tool output or production text.
 

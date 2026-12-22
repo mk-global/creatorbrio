@@ -11,7 +11,7 @@ import path from "node:path";
 import type { Transcript } from "@/types/production";
 import type { LibrarySnapshot, MediaAnalysis, SourceCollection, AnalyserIdentity } from "@/types/source-library";
 import { CollectionStore } from "../media/collections";
-import type { MediaRegistry } from "../media/registry";
+import type { MediaLocation, MediaRegistry } from "../media/registry";
 import { analysed, SHOTS, SHOTS_FILE, SPEECH, SUBTITLES, TRANSCRIPT_FILE, type ShotsOutput, type SpeechOutput, type SubtitlesOutput } from "./analysers";
 import { SCENES_EFFORT, SCENES_FILE, SCENES_ID, SCENES_MODEL, sceneOf, scenesFit, scenesIdentity, type ScenesOutput } from "./scenes";
 
@@ -27,9 +27,9 @@ function newer(a: string, b: string): boolean {
 }
 
 /** The newest published version of each analyser id for a media. */
-async function publishedVersions(registry: MediaRegistry, mediaId: string): Promise<Map<string, string>> {
+async function publishedVersions(registry: MediaRegistry, record: MediaLocation): Promise<Map<string, string>> {
   const newest = new Map<string, string>();
-  const names = await readdir(path.join(/*turbopackIgnore: true*/ registry.objectDir(mediaId), "analysis")).catch(() => [] as string[]);
+  const names = await readdir(path.join(/*turbopackIgnore: true*/ registry.filesDir(record), "analysis")).catch(() => [] as string[]);
   for (const name of names) {
     let key: string;
     try {
@@ -46,8 +46,8 @@ async function publishedVersions(registry: MediaRegistry, mediaId: string): Prom
   return newest;
 }
 
-async function readJson<T>(registry: MediaRegistry, mediaId: string, identity: AnalyserIdentity, file: string): Promise<T | null> {
-  const where = path.join(/*turbopackIgnore: true*/ registry.objectDir(mediaId), "analysis", encodeURIComponent(`${identity.id}@${identity.version}`), file);
+async function readJson<T>(registry: MediaRegistry, record: MediaLocation, identity: AnalyserIdentity, file: string): Promise<T | null> {
+  const where = path.join(/*turbopackIgnore: true*/ registry.filesDir(record), "analysis", encodeURIComponent(`${identity.id}@${identity.version}`), file);
   const size = await stat(where).then((s) => s.size, () => -1);
   if (size < 0 || size > MAX_FILE_BYTES) return null;
   try {
@@ -72,11 +72,11 @@ const sameIdentity = (a: unknown, b: AnalyserIdentity) => !!a && typeof a === "o
  */
 export async function readScenes(
   registry: MediaRegistry,
-  mediaId: string,
+  record: MediaLocation,
   inputs: { transcript: AnalyserIdentity; shots: AnalyserIdentity },
   shots: ShotsOutput["shots"]
 ): Promise<{ scenes: MediaAnalysis["scenes"]; by: AnalyserIdentity } | null> {
-  const names = await readdir(path.join(/*turbopackIgnore: true*/ registry.objectDir(mediaId), "analysis")).catch(() => [] as string[]);
+  const names = await readdir(path.join(/*turbopackIgnore: true*/ registry.filesDir(record), "analysis")).catch(() => [] as string[]);
   let best: { scenes: MediaAnalysis["scenes"]; by: AnalyserIdentity; prompt: string; current: boolean } | null = null;
   for (const name of names) {
     let key: string;
@@ -87,7 +87,7 @@ export async function readScenes(
     }
     if (!key.startsWith(`${SCENES_ID}@`) || key.length === SCENES_ID.length + 1) continue;
     const by: AnalyserIdentity = { id: SCENES_ID, version: key.slice(SCENES_ID.length + 1) };
-    const output = await readJson<ScenesOutput>(registry, mediaId, by, SCENES_FILE);
+    const output = await readJson<ScenesOutput>(registry, record, by, SCENES_FILE);
     if (!output || !sameIdentity(output.inputs?.transcript, inputs.transcript) || !sameIdentity(output.inputs?.shots, inputs.shots)) continue;
     if (typeof output.promptVersion !== "string" || typeof output.model !== "string") continue;
     // A file records the effort it was made at; one written before that was recorded was made at the run's effort.
@@ -108,19 +108,19 @@ export async function readScenes(
  */
 async function readTranscript(
   registry: MediaRegistry,
-  mediaId: string,
+  record: MediaLocation,
   versions: Map<string, string>
 ): Promise<{ transcript: Transcript; transcriptOrigin: MediaAnalysis["transcriptOrigin"]; by: AnalyserIdentity } | null> {
   const subtitlesVersion = versions.get(SUBTITLES.id);
   if (subtitlesVersion !== undefined) {
     const by: AnalyserIdentity = { id: SUBTITLES.id, version: subtitlesVersion };
-    const output = await readJson<SubtitlesOutput>(registry, mediaId, by, TRANSCRIPT_FILE);
+    const output = await readJson<SubtitlesOutput>(registry, record, by, TRANSCRIPT_FILE);
     if (output?.transcript) return { transcript: output.transcript, transcriptOrigin: "subtitles", by };
   }
   const speechVersion = versions.get(SPEECH.id);
   if (speechVersion === undefined) return null;
   const by: AnalyserIdentity = { id: SPEECH.id, version: speechVersion };
-  const output = await readJson<SpeechOutput>(registry, mediaId, by, TRANSCRIPT_FILE);
+  const output = await readJson<SpeechOutput>(registry, record, by, TRANSCRIPT_FILE);
   return output?.transcript ? { transcript: output.transcript, transcriptOrigin: "speech-recognition", by } : null;
 }
 
@@ -128,15 +128,15 @@ async function readTranscript(
 export async function readAnalysis(registry: MediaRegistry, mediaId: string): Promise<MediaAnalysis | null> {
   const record = await registry.get(mediaId);
   if (!record || !analysed(record)) return null;
-  const versions = await publishedVersions(registry, mediaId);
+  const versions = await publishedVersions(registry, record);
   const shotsVersion = versions.get(SHOTS.id);
   if (shotsVersion === undefined) return null;
   const shotsBy: AnalyserIdentity = { id: SHOTS.id, version: shotsVersion };
-  const heard = await readTranscript(registry, mediaId, versions);
-  const shots = await readJson<ShotsOutput>(registry, mediaId, shotsBy, SHOTS_FILE);
+  const heard = await readTranscript(registry, record, versions);
+  const shots = await readJson<ShotsOutput>(registry, record, shotsBy, SHOTS_FILE);
   if (!heard || !Array.isArray(shots?.shots)) return null;
   const { transcript, transcriptOrigin, by: transcriptBy } = heard;
-  const scenes = await readScenes(registry, mediaId, { transcript: transcriptBy, shots: shotsBy }, shots.shots);
+  const scenes = await readScenes(registry, record, { transcript: transcriptBy, shots: shotsBy }, shots.shots);
   return {
     mediaId,
     durationUs: record.facts.durationUs!,

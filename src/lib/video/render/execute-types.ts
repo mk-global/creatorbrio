@@ -83,8 +83,8 @@ export type RenderFailureClass = "transient" | "permanent" | "configuration";
  * `overlay_navigation`, `overlay_request_blocked`, `overlay_font_failed`,
  * `collection_unreadable` (#430), `internal_error` (permanent); `tool_missing`, `ffmpeg_too_old`,
  * `encoder_missing`, `browser_missing`, `browser_sandbox_disabled`,
- * `hdr_conversion_unavailable`, `font_bundle_missing`, `font_bundle_mismatch`
- * (configuration). Messages never contain paths.
+ * `hdr_conversion_unavailable`, `font_bundle_missing`, `font_bundle_mismatch`,
+ * `source_unavailable` (#505, configuration). Messages never contain paths.
  */
 export class RenderFailure extends Error {
   constructor(

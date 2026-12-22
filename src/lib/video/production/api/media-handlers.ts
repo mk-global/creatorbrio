@@ -141,12 +141,13 @@ export function readDerived(request: Request, rawId: string, rawName: string): P
       throw new HttpFailure(errorResponse(404, { code: "file_not_found", message: "no such derived file" }));
     }
     const name = rawName as DerivedFile;
-    if (!(await ctx.media.get(id))) throw notFound();
+    const record = await ctx.media.get(id);
+    if (!record) throw notFound();
     const job = await ctx.jobs.read(id);
     if (!job || job.state !== "succeeded" || !job.output?.files.includes(name)) {
       return errorResponse(409, { code: "not_ready", message: "this file is not available; see the media's derived state", derived: jobView(job) });
     }
-    const file = ctx.media.derivedPath(id, name);
+    const file = ctx.media.derivedPath(record, name);
     const size = await stat(file).then(
       (s) => s.size,
       () => null

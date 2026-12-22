@@ -15,9 +15,11 @@ import { defaultFootage, likelyTooLong } from "@/lib/video/studio/footage-fit";
 import { lengthWords, thumbnailAtUs } from "@/lib/video/studio/media-labels";
 import { cn } from "@/lib/utils";
 import { CreateHeader } from "./CreateHeader";
+import { FolderProgress } from "./FolderProgress";
 import { LibraryImport } from "./LibraryImport";
 import { LibraryMediaCard } from "./LibraryMediaCard";
 import { MomentSearch } from "./MomentSearch";
+import { useFolders } from "./useFolders";
 import { useLibrary } from "./useLibrary";
 import { MediaFrame } from "./ProductionCardView";
 
@@ -25,6 +27,7 @@ export const SOURCE_STEPS = ["Footage", "Story", "Generate"] as const;
 
 export function LibraryScreen({ draft, onChange, onBack, onContinue }: { draft: CreationDraft; onChange: (next: CreationDraft) => void; onBack: () => void; onContinue: () => void }) {
   const { collections, media, readiness, reload } = useLibrary(draft.collectionId);
+  const folders = useFolders(reload);
   const [importing, setImporting] = useState(false);
   // Newest first: the collection a person imported last is the one they are most likely making a video from.
   const list = useMemo(() => (collections.status === "ready" ? [...collections.value].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.title.localeCompare(b.title)) : []), [collections]);
@@ -123,7 +126,19 @@ export function LibraryScreen({ draft, onChange, onBack, onContinue }: { draft: 
               </div>
               {importing && (
                 <div className="mt-6">
-                  <LibraryImport collection={chosen} onDone={reload} onClose={() => setImporting(false)} />
+                  <LibraryImport collection={chosen} onDone={reload} onFolder={folders.refresh} onClose={() => setImporting(false)} />
+                </div>
+              )}
+              {folders.list
+                .filter((f) => f.collectionId === chosen.id)
+                .map((f) => (
+                  <FolderProgress key={f.id} folder={f} onChanged={folders.refresh} />
+                ))}
+
+              {/* Above the films: below a whole series it would be out of reach (#505). */}
+              {ready.length > 0 && (
+                <div className="mt-6">
+                  <MomentSearch key={chosen.id} collectionId={chosen.id} media={mediaMap} />
                 </div>
               )}
 
@@ -135,12 +150,6 @@ export function LibraryScreen({ draft, onChange, onBack, onContinue }: { draft: 
                   {chosen.mediaIds.map((id) => (
                     <LibraryMediaCard key={id} mediaId={id} media={mediaMap.get(id)} readiness={readiness.get(id)} selected={selected.includes(id)} onToggle={() => toggle(id)} />
                   ))}
-                </div>
-              )}
-
-              {ready.length > 0 && (
-                <div className="mt-10">
-                  <MomentSearch key={chosen.id} collectionId={chosen.id} media={mediaMap} />
                 </div>
               )}
             </div>

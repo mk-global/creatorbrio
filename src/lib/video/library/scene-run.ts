@@ -30,7 +30,7 @@ import path from "node:path";
 import { parseStructuredResult, runStructuredClaude, structuredClaudeArgs } from "@/lib/structured-claude";
 import { OVERRIDE_VARIABLES } from "@/lib/video/autopilot/runtime";
 import { CollectionStore } from "../media/collections";
-import type { MediaRegistry } from "../media/registry";
+import type { MediaLocation, MediaRegistry } from "../media/registry";
 import { analysisDir, analyserKey } from "./analysers";
 import { readAnalysis } from "./snapshot";
 import { SceneRunLock } from "./scene-run-lock";
@@ -289,14 +289,15 @@ export class SceneRuns {
   }
 
   private async summarise(run: SceneRun, progress: MediaProgress, signal: AbortSignal, unsettled: ReadonlySet<string>): Promise<void> {
+    const record = await this.registry.get(progress.mediaId);
     const analysis = await readAnalysis(this.registry, progress.mediaId);
-    if (!analysis) return void (progress.state = "waiting");
+    if (!record || !analysis) return void (progress.state = "waiting");
     if (analysis.analysers.scenes) return void (progress.state = "summarised");
     const inputs = { transcript: analysis.analysers.transcript, shots: analysis.analysers.shots };
     const identity = scenesIdentity(inputs.transcript, inputs.shots);
     const base = { promptVersion: SCENES_PROMPT_VERSION, model: SCENES_MODEL, effort: SCENES_EFFORT, inputs };
     if (analysis.transcript.words.length === 0) {
-      await this.publish(progress.mediaId, analyserKey(identity), { ...base, costUsd: 0, droppedCharacters: 0, scenes: silentScenes(analysis.shots) });
+      await this.publish(record, analyserKey(identity), { ...base, costUsd: 0, droppedCharacters: 0, scenes: silentScenes(analysis.shots) });
       return void Object.assign(progress, { state: "summarised", costUsd: 0 });
     }
     const input = scenesInput(analysis.durationUs, analysis.shots, analysis.transcript);
@@ -335,7 +336,7 @@ export class SceneRuns {
       return failed("answer_refused", error.message, "failed");
     }
     try {
-      await this.publish(progress.mediaId, analyserKey(identity), { ...base, costUsd, ...made });
+      await this.publish(record, analyserKey(identity), { ...base, costUsd, ...made });
     } catch {
       return failed("publish_failed", "the answer was paid for but its scenes could not be written", "failed");
     }
@@ -355,13 +356,13 @@ export class SceneRuns {
   }
 
   /** Writes `scenes.json` in scratch beside the analyses, then moves the folder into place whole. */
-  private async publish(mediaId: string, key: string, output: ScenesOutput): Promise<void> {
-    const parent = path.join(/*turbopackIgnore: true*/ this.registry.objectDir(mediaId), "analysis");
+  private async publish(record: MediaLocation, key: string, output: ScenesOutput): Promise<void> {
+    const parent = path.join(/*turbopackIgnore: true*/ this.registry.filesDir(record), "analysis");
     await mkdir(parent, { recursive: true });
     const scratch = await mkdtemp(path.join(/*turbopackIgnore: true*/ parent, ".scenes-"));
     try {
       await writeFile(path.join(/*turbopackIgnore: true*/ scratch, SCENES_FILE), JSON.stringify(output) + "\n", { mode: 0o644 });
-      const target = analysisDir(this.registry, mediaId, key);
+      const target = analysisDir(this.registry, record, key);
       await rm(target, { recursive: true, force: true });
       await rename(scratch, target);
     } finally {

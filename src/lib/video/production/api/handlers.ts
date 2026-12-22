@@ -31,6 +31,7 @@ import { checkApiRequest } from "@/lib/request-guard";
 import { readRealizedCaptions } from "../../autopilot/realized-captions";
 import { isServiceRunId } from "../../autopilot/run-ids";
 import { DEFAULT_CATALOG } from "../../capabilities/catalog";
+import { FolderIndexer } from "../../library/folder-index";
 import { MediaJobs } from "../../media/jobs";
 import { MediaRegistry } from "../../media/registry";
 import { RenderJobs } from "../../render/jobs";
@@ -49,6 +50,8 @@ export interface ApiContext {
   media: MediaRegistry;
   /** The one derived-files job runner for this data directory. */
   jobs: MediaJobs;
+  /** The folders being indexed into collections, in place (#505). */
+  folders: FolderIndexer;
   /** The one render job runner for this data directory, in its own lane beside `jobs`. */
   renders: RenderJobs;
   authority: AuthorityRegistry;
@@ -72,6 +75,8 @@ export function apiContext(dataDir = path.resolve(/*turbopackIgnore: true*/ proc
     const jobs = new MediaJobs(media);
     media.onPublished = (record) => void jobs.enqueue(record.mediaId).catch(() => undefined);
     void jobs.start().catch((error) => console.error("[video media] job recovery failed", { name: (error as Error)?.name, code: (error as NodeJS.ErrnoException)?.code }));
+    const folders = new FolderIndexer(media, jobs);
+    void folders.start().catch((error) => console.error("[video library] folder index recovery failed", { name: (error as Error)?.name, code: (error as NodeJS.ErrnoException)?.code }));
     // Loaded on the first render, so the browser and FFmpeg code stays out of every other route's module graph.
     const storeRoot = path.join(/*turbopackIgnore: true*/ dataDir, "video");
     const pipeline: RenderPipeline = { run: async (input) => (await import("../../render/pipeline")).createRenderPipeline({ media, storeRoot }).run(input) };
@@ -81,6 +86,7 @@ export function apiContext(dataDir = path.resolve(/*turbopackIgnore: true*/ proc
       store: new ProductionStore({ root: storeRoot, ledger: () => media.ledger(), capabilities: DEFAULT_CATALOG }),
       media,
       jobs,
+      folders,
       renders,
       authority: new AuthorityRegistry(path.join(/*turbopackIgnore: true*/ dataDir, "video-studio.key")),
       now: () => new Date().toISOString(),

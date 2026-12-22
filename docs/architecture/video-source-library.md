@@ -341,6 +341,37 @@ A person reads and creates collections and puts media in them over the Productio
 No response holds a path.
 The log events are `[video library] collection_created` and `media_collected`, with the collection's id and the media's id, and never a title, credit or note.
 
+## Indexing a folder in place
+
+A person names a folder and a collection, and every supported video in the folder and its subfolders becomes media of that collection, without being copied (#505; `src/lib/video/library/folder-index.ts`).
+It adds nothing to what a video goes through: each is [referenced](video-media-registry.md#referencing-a-video-in-place), put in the collection and processed by the same jobs as an import.
+
+- **What is found.** Files named mp4, m4v, mov, mkv, avi, webm, ts, m2ts, mts, mpg, mpeg, wmv, flv or ogv, in name order with numbers read as numbers, so season 2 comes before season 10.
+  Hidden files, links and CreatorBrio's own working folders are passed over.
+  A folder with more than 2,000 videos is refused.
+- **The working folder** holds the previews, transcripts and analyses.
+  It is `<folder name> - CreatorBrio index` beside the folder, or `CreatorBrio index` inside it when the folder is a whole drive, so it is always on the same drive.
+  A drive this computer can only read, as an NTFS drive on a Mac, is refused as `folder_not_writable`.
+- **One video at a time.** All of a video's jobs finish before the next video is read, so each can be used as soon as it is ready.
+- **Nothing is done twice.** `data/video-media/folders/<id>.json` keeps each video's size, time and state.
+  A ready video whose size and time are unchanged is neither read nor processed again, and bytes already in the library, a second copy or an earlier import, keep the media they have.
+- **Stopping.** Pause takes effect after the video in hand.
+  A server that stops leaves the folder running, and the next start goes on with it.
+- **Failures.** A video with a fault of its own is marked failed with the reason, and the next one follows.
+  A folder that cannot be reached, or something that needs setting up, pauses the folder with the reason, and so do three videos in a row that the disk stopped.
+  Resume looks for new videos, tries the failed ones once more and goes on.
+- **No paid work.** [Scene summaries](#scene-summaries) still start only when a person gives a cap.
+
+| Route | Answers |
+|---|---|
+| `GET /api/video/library/folders` | `{ folders }`: each with its path, its working folder's name, its state (`running`, `paused` with a `message` when it paused by itself, `finished`), how many videos it has and how many are ready, the failed ones by name with the reason, and the video in hand with its step. |
+| `POST /api/video/library/folders` | `{ collectionId, path }` starts indexing (202, `{ folder }`), or goes on with a folder already added. `invalid_id`, `invalid_path`, `not_a_folder`, `inside_data_directory`, `folder_too_large` and `no_videos` are 400; `folder_unreadable` is 403; `not_found` and `collection_not_found` are 404; `folder_not_writable` is 409. |
+| `POST /api/video/library/folders/:id` | `{ action: "pause" }` or `{ action: "resume" }` (200, `{ folder }`); `folder_not_indexed` is 404. |
+| `GET /api/video/library/browse?path=` | `{ path, parent, folders }`: the names and paths of the folders inside one, or, without a path, the connected drives and the home folder. |
+
+A person only; agents are refused.
+These are the only video routes that answer with paths, because choosing a folder is what they are for; the log events (`folder_index_started`, `folder_video_registered`, `folder_video_failed`, `folder_index_paused`, `folder_index_finished`) hold ids, counts and codes only.
+
 ## Importing a film (runbook)
 
 An operator imports a film into the source library with the running app and its Production API, as the qualification films were imported for #431.
