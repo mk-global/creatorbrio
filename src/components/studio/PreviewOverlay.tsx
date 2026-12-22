@@ -11,7 +11,8 @@
  * swap when it has loaded, so the picture never shows a frame mid-load.
  * While playing it is re-seeked at a fixed cadence; on pause, seek or a new
  * revision, at exactly the frame shown. Outside the overlay's active ranges
- * it is hidden, holding the first frame of the next range.
+ * it is hidden, holding the first frame of the next range: by opacity, because
+ * the front frame sets its own `visibility`, which a hidden parent does not override.
  */
 import { useCallback, useEffect, useRef } from "react";
 
@@ -108,7 +109,7 @@ export function PreviewOverlay({ overlay, fps, canvas, scale, playhead, frame, p
   const shown = overlayVisible(overlay.activeRanges, frame);
   const style = { width: canvas.width, height: canvas.height, transform: `scale(${scale})` } as const;
   return (
-    <div className="pointer-events-none absolute inset-0" style={{ zIndex: 1000, visibility: shown ? "visible" : "hidden" }} data-studio-overlay="">
+    <div className="pointer-events-none absolute inset-0" style={{ zIndex: 1000, opacity: shown ? 1 : 0 }} data-studio-overlay="">
       {([0, 1] as const).map((i) => (
         <iframe
           key={i}

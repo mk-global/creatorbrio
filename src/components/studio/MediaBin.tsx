@@ -12,6 +12,7 @@ import { AlertTriangle, Film, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { StudioApiError } from "@/lib/video/studio/api";
+import { libraryOrder } from "@/lib/video/studio/media-library";
 import { mediaInProduction, placeMedia } from "@/lib/video/studio/media-placement";
 import { cryptoRandom, newClipId, usedIds } from "@/lib/video/studio/production-ids";
 import { retryErrorMessage } from "@/lib/video/studio/studio-messages";
@@ -80,7 +81,7 @@ export function MediaBin() {
           </div>
         ) : (
           <ul aria-label="Library" className="divide-y divide-border">
-            {media.map((item) => (
+            {libraryOrder(media, production).map((item) => (
               <MediaBinItem
                 key={item.mediaId}
                 media={item}

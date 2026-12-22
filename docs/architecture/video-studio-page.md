@@ -113,6 +113,7 @@ The page draws that plan, not its own interpretation of the timeline.
 - **The library keeps up with the timeline.** When the production on screen uses media the page has not seen, because an automatic run, another window or an undo brought it in, the page reads the media library again, so a finished run is heard and seen without a reload ([#392](https://github.com/mk-global/creatorbrio/issues/392)).
   A read that fails is tried again; one that succeeds is made once for each state of the production, so media the library really lacks is not asked for without end.
 - **The overlay** is the export's own document, re-seeked to the playhead (`previewOverlayAt()`) in two `sandbox=""` iframes that swap when the next frame has loaded, about 12 times a second while playing and exactly on pause or seek.
+  Between graphics it holds the next one's first frame, loaded but not seen (#499).
   It runs no script, as in the export.
 - **Fonts.** The overlay document embeds its fonts as `data:` URLs.
   The app's Content-Security-Policy allows `data:` fonts on every page, since slide previews carry their fonts the same way ([#249](https://github.com/mk-global/creatorbrio/issues/249)); `/studio` still has its own rule, which now sends the same policy (`next.config.ts`, tested in `tests/app-csp.test.ts`).
@@ -128,7 +129,7 @@ All three stay mounted, so an unsaved draft and a scroll position are kept; the 
   A scene's time is a button that moves the player to its start, and choosing a title or a line moves the player to its scene unless it is there already; the scene playing is marked.
   A line is marked **Narration**, **On camera**, or **Original dialogue** with the film's episode code (its title when its file name has none) and the time in the film the scene's footage of it begins.
   That time is read from the clip on the timeline (`lineVoice` in `src/lib/video/studio/story.ts`): the production does not hold the film's transcript, so it is where the passage begins, never where one word is.
-- **Media** is the media bin.
+- **Media** is the media bin: the person's own files first, then the narration takes and backgrounds CreatorBrio made, named for what they are.
 - **Properties** is the Inspector.
 
 A video with a script or an automatic run opens on Story, any other on Media.
@@ -269,7 +270,7 @@ On the development Mac (Apple Silicon, 18 cores, with other workloads running), 
 - `tests/studio-story.test.ts`: when each scene plays, the scene at a frame, where chapters begin, who says a line and where a quoted passage is from, the player moved to a chosen scene, and the left panel's tabs (#499).
 - `tests/studio-inspector-note.test.ts`: the automatic captions note, and the offer to keep a caption's words, whose change set, applied by the engine, makes the compiler show them.
 - `tests/studio-autopilot-e2e.test.ts`: a topic video's creative direction and a length to a verified Reel through the progress view and into the editor in a browser against the production build with a stand-in Claude CLI (offline, research reads nothing and says so; the test adds the source and claims a person could, then resumes), then an Outline title edit that re-runs only that scene's work, and the Outline field itself: a field left as it was sends nothing, Enter sends once while every field is read-only, the same field takes a second edit, and a refused edit resets, then a scene edited by hand whose title changes, its finding whole and in the panel's view at 1440x900 without scrolling, with the fade shown while more lies below and gone at the end, that a pass's report is never drawn over the revision before it, and at 768x900 the whole timecode, the revision on one line, the production's name with its tooltip and a long Outline line read whole (#368); the editor's story beside the larger player, a scene and a line moving the player, and a selected clip opening its properties (#499); the footage path (#498); and, on brands shaped like a real installation's, the open collection clicked again keeping its films, and a brand without a working voice opening narrated with a local voice that the start sends (#502); skipped like the next.
-- `tests/studio-e2e.test.ts`: the whole flow in a browser against the production build, with no Claude CLI on the server's PATH; skipped without FFmpeg, Chromium or an up-to-date build.
+- `tests/studio-e2e.test.ts`: the whole flow in a browser against the production build, with no Claude CLI on the server's PATH, and a graphic further on never seen before its first frame (#499); skipped without FFmpeg, Chromium or an up-to-date build.
 
 ## Not built yet
 

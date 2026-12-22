@@ -12,6 +12,7 @@ import { applyChangeSet } from "@/lib/video/production/changes";
 import { newEditProduction, STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import { durationMatchesSourceSpan } from "@/lib/video/production/time";
 import type { LedgerMedia } from "@/lib/video/production/invariants";
+import { libraryOrder, mediaName } from "@/lib/video/studio/media-library";
 import { mediaInProduction, mediaLabel, placeMedia, STILL_SECONDS, trackEnd, wholeFrames } from "@/lib/video/studio/media-placement";
 import type { MediaView, ProductionOp } from "@/lib/video/studio/types";
 import type { FrameRate, Production } from "@/types/production";
@@ -139,5 +140,25 @@ describe("adding media to the timeline", () => {
     const long = place(fresh(), media("video", hex("f"), 1_000_000, `${"long name ".repeat(10)}.mov`), "c1");
     expect(long.summary.length).toBeLessThanOrEqual(64);
     expect(long.summary.endsWith("…")).toBe(true);
+  });
+});
+
+describe("the media bin's list (#499)", () => {
+  const made = (kind: MediaView["kind"], mediaId: string, originalName: string): MediaView => ({
+    ...media(kind, mediaId, 1_000_000, originalName),
+    provenance: { ...media(kind, mediaId).provenance, origin: { kind: "generated", generator: "creatorbrio.synthetic", generatorVersion: "1", model: null, inputSha256: hex("0") } },
+  });
+
+  it("names a person's file by its name and a generated one by what it is", () => {
+    expect(mediaName(VIDEO)).toBe("footage.mov");
+    expect(mediaName(made("audio", hex("d"), "narration-auto-1-abc.wav"))).toBe("Narration");
+    expect(mediaName(made("image", hex("e"), "background-abc.png"))).toBe("Brand background");
+  });
+
+  it("lists the person's files, then what was made for this production, then the rest, each as listed", () => {
+    const other = made("audio", hex("d"), "narration-other.wav");
+    const mine = made("audio", hex("e"), "narration-mine.wav");
+    const production = commit(fresh(), place(fresh(), mine, "c1").ops, mine);
+    expect(libraryOrder([other, mine, AUDIO, VIDEO], production)).toEqual([AUDIO, VIDEO, mine, other]);
   });
 });
