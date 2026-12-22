@@ -25,5 +25,11 @@ export default defineConfig({
     // threads. Running one file at a time keeps that switch deterministic.
     pool: "forks",
     fileParallelism: false,
+    // Many tests start real processes or run whole production passes on a
+    // machine other work shares, so these limits only end a test or a cleanup
+    // that hangs: they measure nothing. A test that checks a time asserts its
+    // own bound.
+    testTimeout: 30_000,
+    hookTimeout: 60_000,
   },
 });
