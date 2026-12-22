@@ -8,6 +8,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { AGENT_TOKEN_FILE_ENV } from "@/lib/agent-sign-in";
 
@@ -92,6 +94,7 @@ describe("the app status without Claude Code, under the contained profile (#246)
     const dir = await mkdtemp(path.join(tmpdir(), "creatorbrio-status-local-"));
     const names = ["CREATORBRIO_LOCAL_NARRATION_URL", "CREATORBRIO_WHISPER_CLI", "CREATORBRIO_FFMPEG", "CREATORBRIO_WHISPER_MODEL"] as const;
     const before = Object.fromEntries(names.map((n) => [n, process.env[n]]));
+    let speech: Server | null = null;
     try {
       // Stand-ins that pass the tools' version probe, and a model file.
       for (const tool of ["whisper-cli", "ffmpeg"]) {
@@ -99,8 +102,15 @@ describe("the app status without Claude Code, under the contained profile (#246)
         await chmod(path.join(dir, tool), 0o755);
       }
       await writeFile(path.join(dir, "ggml-model.bin"), "model");
+      // A stand-in speech server on a free loopback port, never one running on this computer: it lists one voice (#502).
+      speech = createServer((req, res) => {
+        res.writeHead(req.url === "/v1/audio/voices" ? 200 : 404, { "content-type": "application/json" });
+        res.end(JSON.stringify({ voices: ["af_heart"] }));
+      });
+      await new Promise<void>((resolve) => speech!.listen(0, "127.0.0.1", resolve));
+      const port = String((speech.address() as AddressInfo).port);
       Object.assign(process.env, {
-        CREATORBRIO_LOCAL_NARRATION_URL: "http://localhost:8880/v1",
+        CREATORBRIO_LOCAL_NARRATION_URL: `http://127.0.0.1:${port}/v1`,
         CREATORBRIO_WHISPER_CLI: path.join(dir, "whisper-cli"),
         CREATORBRIO_FFMPEG: path.join(dir, "ffmpeg"),
         CREATORBRIO_WHISPER_MODEL: path.join(dir, "ggml-model.bin"),
@@ -108,10 +118,11 @@ describe("the app status without Claude Code, under the contained profile (#246)
       vi.resetModules();
       const { GET } = await import("@/app/api/status/route");
       const text = await (await GET()).text();
-      expect(JSON.parse(text).narration.engines.local).toEqual({ configured: true });
+      expect(JSON.parse(text).narration.engines.local).toEqual({ configured: true, voices: ["af_heart"] });
       expect(text).not.toContain(dir);
-      expect(text).not.toContain("8880");
+      expect(text).not.toContain(port);
     } finally {
+      if (speech) await new Promise<void>((resolve) => speech!.close(() => resolve()));
       for (const n of names) {
         if (before[n] === undefined) delete process.env[n];
         else process.env[n] = before[n];

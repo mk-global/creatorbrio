@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { ChildProcess } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -579,7 +580,10 @@ describe("Claude's web search", () => {
   it("ends as web_search_unavailable, as timed out with its cost unknown, when the call never answers", async () => {
     await writeFile(path.join(fakeDir, "scenario"), "hang");
     await writeFile(path.join(fakeDir, "output.json"), JSON.stringify({ searched: true, urls: [] }));
+    const kill = vi.spyOn(ChildProcess.prototype, "kill");
     const result = await webSearch.claudeWebSearch(300).search(TOPIC, new AbortController().signal, { budgetUsd: 1 });
+    // It is asked to end first: the kill that follows the grace period would end it as well, unseen.
+    expect(kill.mock.calls[0]).toEqual(["SIGTERM"]);
     // It was launched and then stopped, so it may have spent up to its allowance, which is not the same as nothing.
     // `stopped` tells a caller that meters spend that any cost printed while the call was being stopped is not a settled account.
     expect(result).toEqual({ ok: false, code: "web_search_unavailable", costUsd: null, costUnknown: true, stopped: "timed_out" });

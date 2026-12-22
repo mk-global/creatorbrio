@@ -44,14 +44,21 @@ const RUN = "1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9";
 const KEY = "sk_synthetic_elevenlabs_0123456789abcdef";
 const OTHER_KEY = "synthetic-brave-key-fedcba9876543210";
 
-/** Records that it ran, then plays its scenario: a finished reply, a reply that never ends, or one that never ends and ignores SIGTERM. */
+/** Records that it ran, then plays its scenario: a finished reply, a reply that never ends (noting a SIGTERM before it ends on it), or one that never ends and ignores SIGTERM. */
 const FAKE_CLAUDE = `#!/usr/bin/env node
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 const dir = process.env.FAKE_CLAUDE_DIR;
 appendFileSync(path.join(dir, "argv.jsonl"), JSON.stringify(process.argv.slice(2)) + "\\n");
-writeFileSync(path.join(dir, "pid"), String(process.pid));
 const scenario = readFileSync(path.join(dir, "scenario"), "utf8");
+// Listening before the pid is written, which is what a test waits for before it stops the CLI.
+if (scenario === "hang") {
+  process.once("SIGTERM", () => {
+    writeFileSync(path.join(dir, "got-term"), "1");
+    process.kill(process.pid, "SIGTERM");
+  });
+}
+writeFileSync(path.join(dir, "pid"), String(process.pid));
 const out = (event) => process.stdout.write(JSON.stringify(event) + "\\n");
 const resumeAt = process.argv.indexOf("--resume");
 const session = resumeAt === -1 ? "${SESSION}" : process.argv[resumeAt + 1];
@@ -417,6 +424,8 @@ describe("a legacy design run already going when a provider key appears (#347)",
     expect(events.map((e) => e.type)).toEqual(["stage", "stage", "token", "error", "done"]);
     expect(events[3]).toEqual(refusalFor({ names, sources, unreadable: [], stopped: true }));
     expect((events[3] as { message: string }).message).toMatch(/was stopped because .* set \(in .*\).*Slides it already saved are kept/);
+    // The stop asked with SIGTERM: the kill that follows the grace period would end the agent as well, unseen.
+    expect(existsSync(path.join(fakeDir, "got-term"))).toBe(true);
     // The agent is gone, the four saved slides are kept, and the run ended like any other stop.
     expect(() => process.kill(pid, 0)).toThrow();
     expect((await getCarousel(carousel.id))?.slides).toHaveLength(4);

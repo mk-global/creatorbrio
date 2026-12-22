@@ -106,7 +106,7 @@ export function normalizeInstruction(raw: unknown): string {
 export function startAutopilot(request: Request): Promise<Response> {
   return run(async () => {
     const { ctx } = await authorize(request, null, { human: true });
-    const fields = selectFields(await readJsonObject(request), ["instruction", "format"], ["brandId", "budgetUsd", "durationSeconds", "narrationCharacters", "narration", "collectionId", "mediaIds", "title"]);
+    const fields = selectFields(await readJsonObject(request), ["instruction", "format"], ["brandId", "budgetUsd", "durationSeconds", "narrationCharacters", "narration", "collectionId", "mediaIds", "title", "voice"]);
     const instruction = normalizeInstruction(fields.instruction);
     if (typeof fields.format !== "string" || !Object.prototype.hasOwnProperty.call(NEW_PRODUCTION_FORMATS, fields.format)) {
       throw invalid(`format must be one of: ${Object.keys(NEW_PRODUCTION_FORMATS).join(", ")}`);
@@ -123,6 +123,17 @@ export function startAutopilot(request: Request): Promise<Response> {
     if (explicitCharacters !== undefined && !validNarrationCharacters(explicitCharacters)) throw invalid(NARRATION_RULE);
     if (fields.narration !== undefined && typeof fields.narration !== "boolean") throw invalid("narration must be true or false");
     if (fields.narration === false && explicitCharacters !== undefined) throw invalid("narrationCharacters cannot be sent with narration turned off");
+    // A voice for this video (#502): only the local engine, which charges nothing, so nothing sent here can turn a paid engine on.
+    let localVoice: string | null = null;
+    if (fields.voice !== undefined) {
+      const v = fields.voice as { engine?: unknown; voiceId?: unknown } | null;
+      const keys = v !== null && typeof v === "object" && !Array.isArray(v) ? Object.keys(v) : null;
+      if (!keys || keys.some((k) => k !== "engine" && k !== "voiceId") || v!.engine !== "local" || typeof v!.voiceId !== "string" || !ID_PATTERN.test(v!.voiceId)) {
+        throw invalid("voice must be { engine: \"local\", voiceId } with a voice identifier of letters, digits, '-' or '_' (at most 64 characters)");
+      }
+      if (fields.narration === false) throw invalid("voice cannot be sent with narration turned off");
+      localVoice = v!.voiceId as string;
+    }
     // A working title names the production (#498); without one, the name is made from the instruction as before.
     let title: string | null = null;
     if (fields.title !== undefined) {
@@ -143,8 +154,10 @@ export function startAutopilot(request: Request): Promise<Response> {
     const collectionId = fields.collectionId;
     let mediaIds: string[] | null = null;
     const productionId = ctx.newId("auto");
-    // The brand's narration default becomes the production's own voice, fixed from here on (#347).
-    const document = newAutopilotProduction({ id: productionId, name: title ?? nameFromText(instruction), at: ctx.now(), format, brandId: brand.id, instruction, voice: voiceSnapshot(brand.narration), ...(seconds === undefined ? {} : { durationSeconds: seconds as number }), ...(collectionId === undefined ? {} : { fromCollection: true }) });
+    // The brand's narration default becomes the production's own voice, fixed from here on (#347); a local voice chosen
+    // for this video takes its place, keeping the brand's pronunciations, its words, and nothing tuned for another voice (#502).
+    const voice = localVoice === null ? voiceSnapshot(brand.narration) : voiceSnapshot({ engine: "local", voiceId: localVoice, ...(brand.narration?.pronunciations ? { pronunciations: brand.narration.pronunciations } : {}) });
+    const document = newAutopilotProduction({ id: productionId, name: title ?? nameFromText(instruction), at: ctx.now(), format, brandId: brand.id, instruction, voice, ...(seconds === undefined ? {} : { durationSeconds: seconds as number }), ...(collectionId === undefined ? {} : { fromCollection: true }) });
     if (collectionId !== undefined) {
       if (!isCollectionId(collectionId)) throw invalid("collectionId must name one of your source collections");
       const library = await readCollectionLibrary(ctx.media, collectionId);
