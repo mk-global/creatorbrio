@@ -41,9 +41,12 @@
  * links are no longer what the review judged, the mark says the finding is
  * from before the line changed, in the neutral tone, and that the next pass
  * reviews the line as it is (and leaves out a line the person rewrote).
+ *
+ * `story` places the outline on the timeline (#499): chapters, when each scene
+ * plays with a way to it, and whether a line is narration or the film's own
+ * words. Choosing a scene's title or line moves the player to that scene.
  */
-import { useLayoutEffect, useRef, useState } from "react";
-import { AlertTriangle, MessageSquare } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { CAPTION_LIMITS } from "@/lib/video/capabilities/captions";
@@ -53,9 +56,11 @@ import { SCRIPT_LIMITS } from "@/lib/video/autopilot/script-limits";
 import { sceneCaptionSource, type CaptionSource } from "@/lib/video/production/caption-source";
 
 import type { EditorialLineMark } from "@/lib/video/studio/autopilot-status";
-import type { CommandOutcome } from "@/lib/video/studio/production-session";
 import { cn } from "@/lib/utils";
 import type { Production, Scene } from "@/types/production";
+import { Field } from "./OutlineField";
+import { EditorialMarks, HELD, markId } from "./OutlineMarks";
+import { ChapterHeading, LineVoiceTag, SceneTime, type OutlineStory } from "./OutlineStory";
 import { useWorkspace } from "./workspace";
 
 const NOTE_ID = "outline-lines-note";
@@ -64,47 +69,10 @@ const NOTE_ID = "outline-lines-note";
 const REWRITING: Record<CaptionSource | "edited", string> = {
   script: "Rewrite it here to release it, and the scene's caption shows your words.",
   // A scene with a clip changed since the pass made them: the caption keeps its words while they are still the script's.
-  edited: "Rewrite it here to release it. You edited this scene by hand, so its caption may not show your words until you undo that edit or edit the caption in the Inspector.",
-  own: "Rewriting it here releases it but does not change this scene's caption, which you or an agent wrote or edited: it shows its own words again once no line of the scene is held, and the Inspector is where to edit it.",
+  edited: "Rewrite it here to release it. You edited this scene by hand, so its caption may not show your words until you undo that edit or edit the caption in Properties.",
+  own: "Rewriting it here releases it but does not change this scene's caption, which you or an agent wrote or edited: it shows its own words again once no line of the scene is held, and Properties is where to edit it.",
   none: "Rewrite it here to release it.",
 };
-
-const NEUTRAL = { box: "border-border bg-muted/40", icon: "text-muted-foreground", Icon: MessageSquare } as const;
-
-/** A held line needs the person's attention and nothing failed, so its mark is in the Warning tone, as an open finding's is. */
-const HELD = { box: "border-warning/40 bg-warning-surface", icon: "text-warning" } as const;
-
-/**
- * An editorial finding's mark, by its code, and by whether the line has changed since the review judged it, when the
- * finding is about words the line no longer has and asks nothing more of it. The Warning tone is `Notice`'s
- * (`src/components/ui/notice.tsx`), text in the foreground colour.
- */
-const EDITORIAL = {
-  editorial_open: { label: "Editorial finding, open.", says: "It holds the video from review; rewriting the line here makes it yours and settles it.", box: "border-warning/40 bg-warning-surface", icon: "text-warning", Icon: AlertTriangle },
-  editorial_on_your_line: { label: "Editorial finding on your line.", says: "Automatic production never rewrites it.", ...NEUTRAL },
-  changed: { label: "Editorial finding, from before this line changed.", says: "The latest pass reviewed the line as it was; the next pass reviews it as it is now, and leaves out a line you rewrote, which is yours.", ...NEUTRAL },
-} as const;
-
-function EditorialMarks({ id, marks }: { id: string; marks: readonly EditorialLineMark[] }) {
-  return (
-    <div id={id} className="col-start-2 space-y-1">
-      {marks.map((mark, i) => {
-        const { label, says, box, icon, Icon } = EDITORIAL[mark.changed ? "changed" : mark.code];
-        return (
-          <p key={i} className={cn("flex items-start gap-1.5 rounded-md border px-2 py-1 text-[11px] leading-relaxed text-foreground", box)}>
-            <Icon aria-hidden className={cn("mt-0.5 h-3 w-3 shrink-0", icon)} />
-            <span className="min-w-0 break-words">
-              <span className="font-medium">{label}</span> {mark.message} {says}
-            </span>
-          </p>
-        );
-      })}
-    </div>
-  );
-}
-
-/** A mark's id, by its scene and its line: ids hold no `:`, so no two pairs give one id. */
-const markId = (kind: "held" | "editorial" | "locked", scene: Scene, lineId: string) => `outline-${kind}-${scene.id}:${lineId}`;
 
 /** The lines a locked scene shows, which the engine refuses to change wherever else they are shown (#372). */
 export function lockedLineIds(production: Production): Set<string> {
@@ -116,64 +84,8 @@ function sceneLines(production: Production, scene: Scene) {
   return scene.scriptLineIds.flatMap((id) => lines.get(id) ?? []);
 }
 
-function Field({ label, value, max, disabled, describedBy, held, onCommit }: { label: string; value: string; max: number; disabled: boolean; describedBy?: string; held?: boolean; onCommit: (next: string) => Promise<CommandOutcome> }) {
-  // The field stays mounted, so it keeps focus; a new stored value starts a fresh draft.
-  // `base` is null after a refused edit, so the next render takes the stored text again.
-  const [base, setBase] = useState<string | null>(value);
-  const [draft, setDraft] = useState(value);
-  if (base !== value) {
-    setBase(value);
-    setDraft(value);
-  }
-  const pending = useRef(false);
-  // The field wraps and grows to its words, so a long line reads whole (#368); where the browser cannot size it to
-  // its content (no `field-sizing`), it is sized here as its words change.
-  const box = useRef<HTMLTextAreaElement>(null);
-  useLayoutEffect(() => {
-    const el = box.current;
-    if (!el || CSS.supports("field-sizing", "content")) return;
-    el.style.height = "auto";
-    el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
-  }, [draft]);
-  const commit = () => {
-    // A field left as it was sends nothing, even when the stored text has spacing the field would tidy.
-    if (pending.current || draft === value) return;
-    const next = draft.replace(/\s+/g, " ").trim();
-    if (!next || next === value) return setDraft(value);
-    pending.current = true;
-    // An edit that was not applied (a pass committed first, say) must not look saved.
-    void onCommit(next).then((outcome) => {
-      pending.current = false;
-      if (outcome !== "applied") setBase(null);
-    });
-  };
-  return (
-    <textarea
-      ref={box}
-      aria-label={label}
-      aria-describedby={describedBy}
-      value={draft}
-      maxLength={max}
-      rows={1}
-      // Read-only rather than disabled while a command runs, so the field keeps keyboard focus.
-      readOnly={disabled}
-      onChange={(e) => setDraft(e.target.value)}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          commit();
-        } else if (e.key === "Escape") {
-          setDraft(value);
-        }
-      }}
-      className={cn("block min-h-8 w-full resize-none rounded-md border bg-surface px-2 pt-1.5 pb-1 text-xs leading-5 text-foreground field-sizing-content focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring read-only:opacity-60", held ? "border-warning" : "border-border")}
-    />
-  );
-}
-
 /** `spoken`: the script's lines are spoken lines whether or not it has chapters, as in a production with no automatic run (#357). */
-export function OutlinePanel({ editorial = new Map(), spoken = false }: { editorial?: ReadonlyMap<string, readonly EditorialLineMark[]>; spoken?: boolean }) {
+export function OutlinePanel({ editorial = new Map(), spoken = false, story }: { editorial?: ReadonlyMap<string, readonly EditorialLineMark[]>; spoken?: boolean; story?: OutlineStory }) {
   const { session, state } = useWorkspace();
   const production = state.view.production;
   const held = new Set(state.view.heldLineIds);
@@ -203,14 +115,18 @@ export function OutlinePanel({ editorial = new Map(), spoken = false }: { editor
           const lockedId = `outline-locked-${scene.id}`;
           return (
             <li key={scene.id} className="grid grid-cols-[1.25rem_minmax(0,1fr)] gap-x-1.5 gap-y-1">
+              {story ? <ChapterHeading story={story} sceneId={scene.id} /> : null}
+              {story ? <SceneTime story={story} sceneId={scene.id} number={i + 1} /> : null}
               <span className="pt-1.5 text-right text-xs text-muted-foreground tabular-nums">{i + 1}</span>
               <Field
                 key="title"
                 label={`Scene ${i + 1} title`}
+                strong
                 value={scene.title}
                 max={TITLE_CARD_LIMITS.title}
                 disabled={state.busy || locked}
                 describedBy={locked ? lockedId : undefined}
+                onSelect={story ? () => story.select(scene.id) : undefined}
                 onCommit={(title) => session.apply(`Title of scene ${i + 1}`, [{ op: "editScene", sceneId: scene.id, patch: { title } }])}
               />
               {locked ? (
@@ -230,6 +146,7 @@ export function OutlinePanel({ editorial = new Map(), spoken = false }: { editor
                 const describedBy = [cites && line.claimIds.length > 0 ? NOTE_ID : null, lineLocked ? lineLockedId : null, isHeld ? heldId : null, marks.length > 0 ? editorialId : null].filter(Boolean).join(" ");
                 return (
                   <div key={`line-${line.id}`} className="contents">
+                    {story && narrated ? <LineVoiceTag story={story} scene={scene} line={line} /> : null}
                     <span />
                     <Field
                       label={narrated ? `Scene ${i + 1} line ${k + 1}` : `Scene ${i + 1} caption`}
@@ -238,6 +155,7 @@ export function OutlinePanel({ editorial = new Map(), spoken = false }: { editor
                       disabled={state.busy || lineLocked}
                       describedBy={describedBy || undefined}
                       held={isHeld}
+                      onSelect={story ? () => story.select(scene.id) : undefined}
                       // Rewriting a line that cites claims makes it the person's own words, which cite none.
                       onCommit={(text) => session.apply(narrated ? `Line ${k + 1} of scene ${i + 1}` : `Caption of scene ${i + 1}`, [{ op: "editScriptLine", lineId: line.id, text, ...(line.claimIds.length > 0 ? { claimIds: [] } : {}) }])}
                     />

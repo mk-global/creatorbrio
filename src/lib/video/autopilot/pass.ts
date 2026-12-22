@@ -1880,7 +1880,7 @@ export class Pass {
       code: "lines_held_from_narration",
       severity: "material",
       lineIds: held.map((l) => l.id),
-      message: `${held.length} line${one ? " cites" : "s cite"} a claim not assessed as supported, so ${one ? "it is" : "they are"} held from narration and left out of the captions, previews and renders: ${quoted.join(", ")}${more > 0 ? ` and ${more} more` : ""}${locked}${rewrite}${own > 0 ? `. ${own} ${own === 1 ? "is" : "are"} in a scene whose caption you or an agent wrote or edited: while a line of the scene is held that caption shows only what the scene's other lines say, if any (nothing when the scene has several captions), and once no line of the scene is held (rewritten, or its claim supported again) it shows its own words again, so rewriting ${own === 1 ? "that line" : "those lines"} in the Outline does not change that caption; edit the caption in the Inspector` : ""}`,
+      message: `${held.length} line${one ? " cites" : "s cite"} a claim not assessed as supported, so ${one ? "it is" : "they are"} held from narration and left out of the captions, previews and renders: ${quoted.join(", ")}${more > 0 ? ` and ${more} more` : ""}${locked}${rewrite}${own > 0 ? `. ${own} ${own === 1 ? "is" : "are"} in a scene whose caption you or an agent wrote or edited: while a line of the scene is held that caption shows only what the scene's other lines say, if any (nothing when the scene has several captions), and once no line of the scene is held (rewritten, or its claim supported again) it shows its own words again, so rewriting ${own === 1 ? "that line" : "those lines"} in the Outline does not change that caption; edit the caption in Properties` : ""}`,
     });
   }
 

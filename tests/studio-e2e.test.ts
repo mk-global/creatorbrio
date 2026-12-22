@@ -166,7 +166,8 @@ describe.skipIf(MISSING)(`the Studio end to end in the built app${MISSING ? ` (s
 
     // A title, edited in the Inspector and saved with Enter.
     await clickName('[name="Go to start"][role="button"]');
-    // Placing media selects it; the Inspector offers new graphics when nothing is selected.
+    // Placing media selects it and leaves the Media tab open (#499); the Inspector offers new graphics when nothing is selected.
+    await clickName('[name="Properties"][role="tab"]');
     await (await page.$("::-p-aria(Deselect clip)"))?.click();
     let before = view.revision;
     await (await page.waitForSelector("button ::-p-text(Title card)"))!.click();
@@ -347,6 +348,7 @@ describe.skipIf(MISSING)(`the Studio end to end in the built app${MISSING ? ` (s
     await api("POST", `/api/video/productions/${id}/changes`, { baseRevision: opened.revision, summary: placed.summary, ops: placed.ops });
 
     // The page's next edit is refused as out of date, and it shows what the store now holds.
+    await clickName('[name="Properties"][role="tab"]');
     await (await page.waitForSelector("button ::-p-text(Title card)"))!.click();
     await page.waitForSelector('audio[data-clip-id="late-clip"]', { timeout: 30_000 });
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());

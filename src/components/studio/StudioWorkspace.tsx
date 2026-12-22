@@ -1,8 +1,9 @@
 "use client";
 
 /**
- * The editing workspace for one production (#150): media bin, preview and
- * inspector over the timeline, with history and export in the header. It
+ * The editing workspace for one production (#150): the story, media and
+ * properties beside the player, over the timeline (#499, `WorkspacePanels`),
+ * with history and export in the header. It
  * owns the shared workspace (session, playhead, selection, media) and the
  * global shortcuts; every panel reads the workspace and changes the
  * production only through the session.
@@ -13,14 +14,10 @@ import { ArrowLeft, ListChecks, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { timelineEndFrame } from "@/lib/video/studio/frames";
 import { editRefusalMessage } from "@/lib/video/studio/studio-messages";
-import { AutopilotPanel } from "./AutopilotPanel";
 import { ExportPanel } from "./ExportPanel";
 import { HistoryControls } from "./HistoryControls";
-import { Inspector } from "./Inspector";
-import { MediaBin } from "./MediaBin";
-import { Preview } from "./Preview";
-import { Timeline } from "./Timeline";
 import { useMediaLibrary, usePlayhead, useProductionSession, useStudioApi, WorkspaceProvider, type Workspace } from "./workspace";
+import { WorkspacePanels, type PanelTab } from "./WorkspacePanels";
 
 /** True when a key press belongs to a text field rather than to the Studio. */
 function typing(target: EventTarget | null): boolean {
@@ -33,7 +30,14 @@ export function StudioWorkspace({ productionId, onClose, onProgress }: { product
   const api = useStudioApi();
   const { session, state } = useProductionSession(api, productionId);
   const { media, mediaLoaded, refreshMedia } = useMediaLibrary(api, state);
-  const [chosenClipId, select] = useState<string | null>(null);
+  const [chosenClipId, choose] = useState<string | null>(null);
+  // The left panel's tab, once the person or a selection chose one; until then the story, or the media of a video without one.
+  const [chosenTab, setTab] = useState<PanelTab | null>(null);
+  // Selecting a clip opens its properties, except where the person is still placing media.
+  const select = useCallback((clipId: string | null, { keepPanel = false }: { keepPanel?: boolean } = {}) => {
+    choose(clipId);
+    if (clipId && !keepPanel) setTab("properties");
+  }, []);
   // Progress is offered only for a production an automatic run makes; one made by hand has none to show.
   const [hasRun, setHasRun] = useState(false);
   useEffect(() => {
@@ -81,7 +85,7 @@ export function StudioWorkspace({ productionId, onClose, onProgress }: { product
   const workspace = useMemo<Workspace | null>(() => {
     if (!state.view || !state.preview) return null;
     return { api, session, state: state as Workspace["state"], playhead, playheadState, selectedClipId, select, media, mediaLoaded, refreshMedia };
-  }, [api, session, state, playhead, playheadState, selectedClipId, media, mediaLoaded, refreshMedia]);
+  }, [api, session, state, playhead, playheadState, selectedClipId, select, media, mediaLoaded, refreshMedia]);
 
   if (!workspace) {
     return (
@@ -144,14 +148,7 @@ export function StudioWorkspace({ productionId, onClose, onProgress }: { product
             </Button>
           </div>
         )}
-        <AutopilotPanel />
-        {/* The media bin and the Inspector give up width equally, only when the preview would be narrower than its transport (#368). */}
-        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,260px)_minmax(14.5rem,1fr)_minmax(0,320px)]">
-          <MediaBin />
-          <Preview />
-          <Inspector />
-        </div>
-        <Timeline />
+        <WorkspacePanels tab={chosenTab ?? ((view.production.storyboard?.scenes.length ?? 0) > 0 || hasRun ? "story" : "media")} onTab={setTab} />
       </div>
     </WorkspaceProvider>
   );

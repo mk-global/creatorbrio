@@ -21,7 +21,8 @@ export interface Workspace {
   playhead: Playhead;
   playheadState: PlayheadState;
   selectedClipId: string | null;
-  select(clipId: string | null): void;
+  /** Selects a clip and opens its properties, or with `keepPanel` leaves the left panel as it is (#499). */
+  select(clipId: string | null, options?: { keepPanel?: boolean }): void;
   media: MediaView[];
   /** False until the media library has been read once, so a panel can tell loading from empty. */
   mediaLoaded: boolean;

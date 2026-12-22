@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The Inspector (#150), the workspace's right column. With nothing selected
+ * The Inspector (#150), the left panel's Properties tab. With nothing selected
  * it adds graphics at the playhead; with a clip selected it shows the clip
  * and, for graphics, a form for its capability's parameters.
  *
@@ -37,7 +37,7 @@ export function Inspector() {
 
   return (
     // Positioned, so its visually hidden inputs (absolutely placed) scroll and clip with it instead of making the page scroll.
-    <section aria-label="Inspector" className="relative min-h-0 overflow-y-auto border-l border-border bg-surface">
+    <section aria-label="Inspector" className="relative min-h-0 min-w-0 overflow-y-auto bg-surface">
       {facts ? <InspectorClip facts={facts} draft={drafts[facts.clip.id] ?? null} updateDraft={updateDraft} /> : <InspectorAdd />}
     </section>
   );

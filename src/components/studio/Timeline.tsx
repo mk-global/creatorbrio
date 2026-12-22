@@ -146,7 +146,7 @@ export function Timeline() {
         pixelsPerSecond={ZOOM_STEPS[zoom]}
         playheadFrame={frame}
         epoch={epoch}
-        emptyHint={empty ? "Add media from the library, or a title or captions from the Inspector." : null}
+        emptyHint={empty ? "Add footage from Media, or a title or captions from Properties." : null}
         onSeek={(f) => playhead.seek(f)}
         onSelect={select}
         canMove={canMove}

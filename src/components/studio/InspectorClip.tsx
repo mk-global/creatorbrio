@@ -35,7 +35,7 @@ export function InspectorClip({ facts, draft, updateDraft }: Props) {
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-sm font-semibold">{facts.kindLabel}</h2>
           <p className="truncate text-[11px] text-muted-foreground">
-            {facts.mediaLabel ?? (clip.kind === "graphics" ? `${clip.capability.id} ${clip.capability.version}` : clip.id)}
+            {facts.mediaLabel ?? (clip.kind === "graphics" ? (kind ? null : `${clip.capability.id} ${clip.capability.version}`) : clip.id)}
           </p>
         </div>
         <Button variant="ghost" size="icon" className="-mr-1 h-7 w-7 shrink-0" onClick={() => select(null)} aria-label="Deselect clip">

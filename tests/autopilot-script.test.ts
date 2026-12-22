@@ -1062,7 +1062,7 @@ describe("a held line in the captions", () => {
     expect(finding.message).toContain("once no line of the scene is held");
     expect(finding.message).toContain("shows its own words again");
     expect(finding.message).toContain("does not change that caption");
-    expect(finding.message).toContain("edit the caption in the Inspector");
+    expect(finding.message).toContain("edit the caption in Properties");
     // It does not offer what cannot work: a scene edited by hand cannot be reopened, and its words do not "come back" on release.
     expect(finding.message).not.toContain("reopen");
     expect(finding.message).not.toContain("come back");
@@ -1367,7 +1367,7 @@ describe("a held line in a preview, a render and an export", () => {
     await expectShown(d, { absent: [cited.text], present: others });
     // The scene's clips are no longer what the pass made, so the Outline says the caption may not show a rewritten line until the edit is undone.
     const mark = await markOf(cited.id);
-    expect(mark).toContain("You edited this scene by hand, so its caption may not show your words until you undo that edit or edit the caption in the Inspector.");
+    expect(mark).toContain("You edited this scene by hand, so its caption may not show your words until you undo that edit or edit the caption in Properties.");
     // The person rewrites the line: the clip still holds the old one, and it is never shown, in the plan, the overlay, the sidecars or a render.
     await rewrite(cited.id);
     const released = await doc();

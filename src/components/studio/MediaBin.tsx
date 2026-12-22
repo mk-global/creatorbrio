@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The media bin (#150), the workspace's left column: import by path, the
+ * The media bin (#150), the left panel's Media tab: import by path, the
  * library with each media's preview state, and "Add to timeline", which
  * commits one change set placing the media at the end of its Studio track.
  * The library comes from the workspace (`media`), the production from the
@@ -34,7 +34,7 @@ export function MediaBin() {
       return;
     }
     // A refusal is shown by the workspace's banner, with the stored state kept.
-    if ((await session.apply(placement.summary, placement.ops)) === "applied") select(placement.clipId);
+    if ((await session.apply(placement.summary, placement.ops)) === "applied") select(placement.clipId, { keepPanel: true });
   }
 
   async function retry(item: MediaView) {
@@ -55,7 +55,7 @@ export function MediaBin() {
   }
 
   return (
-    <section aria-labelledby="studio-media-title" className="flex min-h-0 flex-col border-r border-border bg-surface">
+    <section aria-labelledby="studio-media-title" className="flex min-h-0 min-w-0 flex-col bg-surface">
       <div className="flex h-10 shrink-0 items-center justify-between border-b border-border px-3">
         <h2 id="studio-media-title" className="text-[13px] font-semibold text-foreground">
           Media

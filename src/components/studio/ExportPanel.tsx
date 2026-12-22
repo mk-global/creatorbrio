@@ -41,7 +41,7 @@ export function ExportPanel() {
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <Dialog.Trigger asChild>
-        <Button variant="accent" size="sm" aria-label={summary ? `Export, ${summary}` : "Export"}>
+        <Button variant="accent" aria-label={summary ? `Export, ${summary}` : "Export"}>
           {summary ? <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Film className="h-3.5 w-3.5" aria-hidden />}
           Export
           {summary && <span className="tabular-nums opacity-90">· {summary}</span>}
