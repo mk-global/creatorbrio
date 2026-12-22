@@ -4,7 +4,7 @@
  * its own footage for a thumbnail. Pure, from what the page already reads.
  */
 import type { Production } from "@/types/production";
-import { autopilotStatus } from "./autopilot-status";
+import { autopilotStatus, stageLabel, type PanelView } from "./autopilot-status";
 import { draftRendered } from "./generation-stages";
 import { timelineEndFrame } from "./frames";
 import type { AutopilotRunView, SourceCollectionView } from "./types";
@@ -58,6 +58,16 @@ function onlyAcceptedNotes(production: Production, run: AutopilotRunView): boole
   if (production.script?.status !== "approved") return false;
   const material = (run.report?.findings ?? []).filter((f) => f.severity === "material");
   return material.length > 0 && material.every(settledByApproval);
+}
+
+/**
+ * What the editor's run panel says and whether the run waits on the person, by the same rule: a run whose only
+ * decisions are notes on a script they approved is up to date, as its card and its progress say (#499).
+ */
+export function runPanelStatus(production: Production, run: AutopilotRunView, view: Pick<PanelView, "status" | "stage" | "working">): Pick<PanelView, "status" | "stage"> & { needsPerson: boolean } {
+  const accepted = view.status.tone === "decision" && onlyAcceptedNotes(production, run);
+  const status: PanelView["status"] = accepted ? { label: "Up to date", tone: "neutral" } : view.status;
+  return { status, stage: accepted ? stageLabel(production.stage, status) : view.stage, needsPerson: !view.working && status.tone !== "neutral" };
 }
 
 /** The status a card shows: what a run is doing, or Draft for a production made by hand. */

@@ -10,8 +10,9 @@ import { X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { graphicKindOf } from "@/lib/video/studio/capability-forms";
-import { trackLabel, type ClipFacts } from "@/lib/video/studio/clip-placement";
+import type { ClipFacts } from "@/lib/video/studio/clip-placement";
 import { formatTimecode } from "@/lib/video/studio/frames";
+import { trackLabel } from "@/lib/video/studio/timeline-view";
 import { Fact } from "./InspectorFields";
 import { InspectorGraphic, type DraftEntry } from "./InspectorGraphic";
 import { useWorkspace } from "./workspace";
@@ -44,7 +45,7 @@ export function InspectorClip({ facts, draft, updateDraft }: Props) {
       </div>
 
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 border-b border-border px-4 py-3 text-xs">
-        <Fact label="Track" value={trackLabel(facts.track.id)} />
+        <Fact label="Track" value={trackLabel(facts.track)} />
         <Fact label="Start" value={tc(facts.start)} meta />
         <Fact label="End" value={tc(facts.end)} meta />
         <Fact label="Length" value={`${tc(facts.length)} (${facts.length} frames)`} meta />

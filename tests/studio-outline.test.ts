@@ -53,6 +53,7 @@ const autopilot = vi.hoisted(() => ({ run: null as unknown }));
 
 const { OutlinePanel } = await import("@/components/studio/OutlinePanel");
 const { StoryPanel } = await import("@/components/studio/StoryPanel");
+const { AutopilotPanel } = await import("@/components/studio/AutopilotPanel");
 
 /** The Story tab for the run the panel last read, or none (#499). */
 const storyTab = () => createElement(StoryPanel, { run: (autopilot.run ? { status: "ready", run: autopilot.run, problem: null } : { status: "none" }) as AutopilotRunState });
@@ -437,6 +438,23 @@ describe("the Story tab's Outline for an automatic run (#356)", () => {
     const at = markup.indexOf(`<div id="outline-editorial-scene-1:${lineId}"`);
     return at < 0 ? null : /<div[^>]*>([\s\S]*?)<\/div>/.exec(markup.slice(at))![1].replace(/<[^>]+>/g, "").replace(/&quot;/g, '"').replace(/&#x27;/g, "'");
   };
+
+  it("opens the run's panel by itself only while something waits on the person, which notes on a script they approved do not (#499)", () => {
+    const runPanel = (run: AutopilotRunView, script: "draft" | "approved") => {
+      panel(run);
+      const production = workspace.production as { stage: string; script: { status: string } };
+      production.stage = "review";
+      production.script.status = script;
+      const markup = renderToStaticMarkup(createElement(AutopilotPanel, { autopilot: { state: { status: "ready", run, problem: null }, busy: false } as unknown as Parameters<typeof AutopilotPanel>[0]["autopilot"] }));
+      return { open: /<button[^>]*aria-expanded="([^"]*)"/.exec(markup)![1], asks: markup.includes(">Needs your decision<"), ready: markup.includes("Up to date") && markup.includes("Ready for your review") };
+    };
+    expect(runPanel(runOf("idle", [OPEN]), "draft")).toEqual({ open: "true", asks: true, ready: false });
+    expect(runPanel(runOf("idle", [OPEN]), "approved")).toEqual({ open: "false", asks: false, ready: true });
+    // A title on screen is never settled by approving the script, and a failure always needs them.
+    expect(runPanel(runOf("idle", [{ ...OPEN, title: "Why evenings matter" }]), "approved")).toEqual({ open: "true", asks: true, ready: false });
+    expect(runPanel(runOf("failed", [OPEN]), "approved").open).toBe("true");
+    expect(runPanel(runOf("idle", []), "draft")).toEqual({ open: "false", asks: false, ready: true });
+  });
 
   it("passes the latest pass's editorial findings to its Outline, which marks the line they name and describes its field by the mark", () => {
     const markup = panel(runOf("idle", [OPEN]));

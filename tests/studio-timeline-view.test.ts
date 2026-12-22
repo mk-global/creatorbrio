@@ -50,6 +50,7 @@ describe("the Studio timeline's view", () => {
 
   it("names lanes made outside the Studio by their role", () => {
     expect(trackLabel({ id: "x", kind: "audio", role: "voice", muted: false, clips: [] })).toBe("Voice");
+    expect(trackLabel({ id: STUDIO_TRACKS.narration, kind: "audio", role: "voice", muted: false, clips: [] })).toBe("Narration");
     expect(trackLabel({ id: "y", kind: "graphics", hidden: false, clips: [] })).toBe("Graphics");
     expect(trackLabel({ id: "z", kind: "video", role: "b-roll", hidden: false, clips: [] })).toBe("B-roll");
   });
