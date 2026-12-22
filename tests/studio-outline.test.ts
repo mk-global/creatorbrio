@@ -254,11 +254,11 @@ describe("what the mark says rewriting a held line does to the scene's caption",
   };
   const WARNING = "does not change this scene's caption";
 
-  it("says the caption shows the rewritten words when automatic production made it, and does not send the person to the Inspector", () => {
+  it("says the caption shows the rewritten words when automatic production made it, and does not send the person to Properties", () => {
     const words = mark(narrated());
     expect(words).toContain("Rewrite it here to release it, and the scene's caption shows your words.");
     expect(words).not.toContain(WARNING);
-    expect(words).not.toContain("Inspector");
+    expect(words).not.toContain("Properties");
   });
 
   it("says a scene edited by hand may not show the rewritten words until the person undoes the edit or edits the caption, and never says it was trimmed", () => {
@@ -276,7 +276,7 @@ describe("what the mark says rewriting a held line does to the scene's caption",
     }
   });
 
-  it.each(["user", "agent"] as const)("warns, before anything is rewritten, that a caption %s wrote or edited is left as it is, and points to the Inspector", (by) => {
+  it.each(["user", "agent"] as const)("warns, before anything is rewritten, that a caption %s wrote or edited is left as it is, and points to Properties", (by) => {
     const words = mark(withClips([captionClip(by)]));
     expect(words).toContain("Held from narration.");
     expect(words).toContain(`Rewriting it here releases it but ${WARNING}`);
@@ -290,12 +290,12 @@ describe("what the mark says rewriting a held line does to the scene's caption",
     expect(words).toContain(WARNING);
   });
 
-  it("makes no promise about a caption when the scene has none, and does not send the person to the Inspector", () => {
+  it("makes no promise about a caption when the scene has none, and does not send the person to Properties", () => {
     const words = mark(withClips([]));
     expect(words).toContain("Rewrite it here to release it.");
     expect(words).not.toContain("shows your words");
     expect(words).not.toContain(WARNING);
-    expect(words).not.toContain("Inspector");
+    expect(words).not.toContain("Properties");
   });
 
   it("ignores a clip that is not captions, whoever last changed it", () => {

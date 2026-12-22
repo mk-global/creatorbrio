@@ -1043,7 +1043,7 @@ describe("a held line in the captions", () => {
     // The compiler shows the script, not the clip, so there is no caption to edit by hand: the finding is its ordinary one.
     expect(finding.message).toContain("rewrite it in the Outline to release it");
     expect(finding.message).not.toContain("by hand");
-    expect(finding.message).not.toContain("Inspector");
+    expect(finding.message).not.toContain("Properties");
     expect(finding.message).not.toContain("reopen");
     // The scene is never realized again, so the clip keeps the words it was made with and the compiler leaves them out.
     expect(cuesOf(await doc(), scene.id)).toContain("My own words");
