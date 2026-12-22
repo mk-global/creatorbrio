@@ -15,6 +15,8 @@ import path from "node:path";
 import { toolPath } from "@/lib/video/media/tools";
 
 const ROOT = path.resolve(__dirname, "../..");
+/** How long the built app may take to end after SIGTERM. */
+const STOP_WAIT_MS = 30_000;
 const LINKED = [".next", "node_modules", "public", "package.json", "next.config.ts", "tsconfig.json", "postcss.config.mjs"];
 
 /** The newest modification time under `dir`, in ms. */
@@ -119,14 +121,21 @@ export async function startBuiltApp(port: number, options: { chromium?: string; 
     started.stderr!.on("data", (d) => (output += d));
     await waitForReady(url, started, () => output);
   };
+  // The server must end on SIGTERM: one that has to be killed fails the test that stops it. The wait is long enough
+  // for a loaded machine and shorter than the suite's hook limit (vitest.config.mts).
   const stopChild = async () => {
     const c = child as ChildProcess | null;
     if (!c || c.exitCode !== null) return;
     const exited = new Promise((r) => c.once("exit", r));
     c.kill("SIGTERM");
-    const timer = setTimeout(() => c.kill("SIGKILL"), 10_000);
+    let killed = false;
+    const timer = setTimeout(() => {
+      killed = true;
+      c.kill("SIGKILL");
+    }, STOP_WAIT_MS);
     await exited;
     clearTimeout(timer);
+    if (killed) throw new Error(`the built app did not end within ${STOP_WAIT_MS / 1000} s of SIGTERM and was killed`);
   };
 
   await start();
@@ -139,8 +148,11 @@ export async function startBuiltApp(port: number, options: { chromium?: string; 
       await start();
     },
     stop: async () => {
-      await stopChild();
-      await rm(workdir, { recursive: true, force: true });
+      try {
+        await stopChild();
+      } finally {
+        await rm(workdir, { recursive: true, force: true });
+      }
     },
     logTail: (chars = 4000) => output.slice(-chars),
   };

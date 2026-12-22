@@ -157,7 +157,8 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     // The editor is open before the run makes anything, so it must show what the run makes without a reload (#392).
     await (await byName('[name="Open editor"][role="button"]')).click();
     await page.waitForFunction(() => new URL(location.href).searchParams.get("view") === "edit", { timeout: 30_000 });
-    await (await byName('[name="Resume"][role="button"]')).click();
+    // The address changes before the page does, and the progress view leaving has a Resume of its own: press the editor's.
+    await (await page.waitForSelector('section[aria-label="Automatic production"] ::-p-aria([name="Resume"][role="button"])', { timeout: 30_000 }))!.click();
     const first = await settled(offline.passes);
     expect(first.state, JSON.stringify(first)).toBe("idle");
     expect(first.report!.findings.filter((f) => f.severity === "material")).toEqual([]);
