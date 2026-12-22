@@ -441,7 +441,7 @@ describe("the Story tab's Outline for an automatic run (#356)", () => {
   it("passes the latest pass's editorial findings to its Outline, which marks the line they name and describes its field by the mark", () => {
     const markup = panel(runOf("idle", [OPEN]));
     expect(mark(markup, "line-2")).toContain(`Editorial finding, open. ${OPEN.message} It holds the video from review`);
-    expect(markup).toMatch(/<textarea aria-label="Scene 1 line 2"[^>]*aria-describedby="outline-editorial-scene-1:line-2"/);
+    expect(markup).toMatch(/<textarea aria-label="Scene 1 line 2"[^>]*aria-describedby="outline-voice-scene-1:line-2 outline-editorial-scene-1:line-2"/);
     expect(mark(markup, "line-1")).toBeNull();
     expect(mark(panel(runOf("idle", [])), "line-2")).toBeNull();
   });
@@ -476,7 +476,7 @@ describe("held lines in a production with no automatic run (#357)", () => {
     expect(said).toContain("1 line");
     expect(said).toContain("Only automatic production assesses claims, and this production has no automatic run: rewrite a held line in your own words, or make it yours as it is, to release it.");
     // The Outline itself, with the held line's mark describing its field; its lines are spoken lines, named by scene and place.
-    expect(markup).toMatch(/<textarea aria-label="Scene 2 line 1"[^>]*aria-describedby="outline-lines-note outline-held-scene-2:line-2"/);
+    expect(markup).toMatch(/<textarea aria-label="Scene 2 line 1"[^>]*aria-describedby="outline-voice-scene-2:line-2 outline-lines-note outline-held-scene-2:line-2"/);
     expect(said).toContain("Held from narration.");
     expect(said).toContain("A line you rewrite here is your own words");
     // The explanation comes before the Outline and outside the region that scrolls, and the status is in words and in the
@@ -530,8 +530,8 @@ describe("held lines in a production with no automatic run (#357)", () => {
     const markup = renderToStaticMarkup(storyTab());
     const input = (label: string) => new RegExp(`<textarea aria-label="${label}"[^>]*>`).exec(markup)![0];
     expect(markup).not.toContain("Make this line mine");
-    expect(input("Scene 2 line 1")).toContain('aria-describedby="outline-lines-note outline-locked-scene-2 outline-held-scene-2:line-2"');
-    expect(input("Scene 1 line 2")).toContain('aria-describedby="outline-lines-note outline-locked-scene-1:line-2 outline-held-scene-1:line-2"');
+    expect(input("Scene 2 line 1")).toContain('aria-describedby="outline-voice-scene-2:line-2 outline-lines-note outline-locked-scene-2 outline-held-scene-2:line-2"');
+    expect(input("Scene 1 line 2")).toContain('aria-describedby="outline-voice-scene-1:line-2 outline-lines-note outline-locked-scene-1:line-2 outline-held-scene-1:line-2"');
     for (const label of ["Scene 2 line 1", "Scene 1 line 2", "Scene 2 title"]) expect(input(label), label).toContain('readOnly=""');
     expect(input("Scene 2 title")).toContain('aria-describedby="outline-locked-scene-2"');
     // Another scene's title and lines are edited as before.

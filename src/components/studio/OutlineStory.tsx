@@ -37,11 +37,11 @@ export function SceneTime({ story, sceneId, number }: { story: OutlineStory; sce
   const range = story.ranges.get(sceneId);
   if (!range) return <p className="col-start-2 text-[11px] text-muted-foreground">Not on the timeline yet</p>;
   const current = story.current === sceneId;
-  const at = frameTime(range.start, story.fps);
+  const plays = `${frameTime(range.start, story.fps)} to ${frameTime(range.end, story.fps)}`;
   return (
     <button
       type="button"
-      aria-label={`Go to scene ${number} at ${at}`}
+      aria-label={`Go to scene ${number}, ${plays}`}
       aria-current={current ? "true" : undefined}
       onClick={() => story.seek(sceneId)}
       className={cn(
@@ -50,16 +50,17 @@ export function SceneTime({ story, sceneId, number }: { story: OutlineStory; sce
       )}
     >
       <span aria-hidden className={cn("h-1.5 w-1.5 rounded-full", current ? "bg-foreground" : "bg-border")} />
-      {at} to {frameTime(range.end, story.fps)}
+      {plays}
     </button>
   );
 }
 
-export function LineVoiceTag({ story, scene, line }: { story: OutlineStory; scene: Scene; line: ScriptLine }) {
+/** `id` is what the line's field is described by, so who says it is heard on the field too. */
+export function LineVoiceTag({ id, story, scene, line }: { id: string; story: OutlineStory; scene: Scene; line: ScriptLine }) {
   const voice = story.voice(scene, line);
   const Icon = voice.kind === "dialogue" ? Film : Mic;
   return (
-    <p className={cn("col-start-2 mt-1 flex items-center gap-1 text-[11px]", voice.kind === "dialogue" ? "font-medium text-foreground" : "text-muted-foreground")}>
+    <p id={id} className={cn("col-start-2 mt-1 flex items-center gap-1 text-[11px]", voice.kind === "dialogue" ? "font-medium text-foreground" : "text-muted-foreground")}>
       <Icon className="h-3 w-3 shrink-0" aria-hidden />
       {voice.label}
     </p>

@@ -1,7 +1,7 @@
 /**
  * How the Studio's media bin describes one library media (#150): its
  * preview state, the derived file its thumbnail reads once that file
- * exists, its name, kind and length, and the order the bin lists them in.
+ * exists, its kind and length, and the order the bin lists them in.
  * Pure, from the API's media view.
  */
 import type { Production } from "@/types/production";
@@ -36,12 +36,6 @@ export function mediaDetail(media: MediaView, fps: number): string {
   }
   const us = media.facts.durationUs;
   return typeof us === "number" ? formatTimecode(wholeFrames(us, fps), fps) : "";
-}
-
-/** A person's file by its name; a file CreatorBrio made, whose name is an internal identifier, by what it is (#499). */
-export function mediaName(media: MediaView): string {
-  if (media.provenance.origin.kind !== "generated") return media.originalName;
-  return media.kind === "audio" ? "Narration" : "Brand background";
 }
 
 /** The person's own files first, then what CreatorBrio made for this production, then for others; otherwise as listed (#499). */

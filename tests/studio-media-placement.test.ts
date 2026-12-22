@@ -12,8 +12,8 @@ import { applyChangeSet } from "@/lib/video/production/changes";
 import { newEditProduction, STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import { durationMatchesSourceSpan } from "@/lib/video/production/time";
 import type { LedgerMedia } from "@/lib/video/production/invariants";
-import { libraryOrder, mediaName } from "@/lib/video/studio/media-library";
-import { mediaInProduction, mediaLabel, placeMedia, STILL_SECONDS, trackEnd, wholeFrames } from "@/lib/video/studio/media-placement";
+import { libraryOrder } from "@/lib/video/studio/media-library";
+import { mediaInProduction, mediaLabel, mediaName, placeMedia, STILL_SECONDS, trackEnd, wholeFrames } from "@/lib/video/studio/media-placement";
 import type { MediaView, ProductionOp } from "@/lib/video/studio/types";
 import type { FrameRate, Production } from "@/types/production";
 
@@ -153,6 +153,10 @@ describe("the media bin's list (#499)", () => {
     expect(mediaName(VIDEO)).toBe("footage.mov");
     expect(mediaName(made("audio", hex("d"), "narration-auto-1-abc.wav"))).toBe("Narration");
     expect(mediaName(made("image", hex("e"), "background-abc.png"))).toBe("Brand background");
+    // So is the step that adds it, which Undo names, and its label in the production.
+    const added = place(fresh(), made("audio", hex("d"), "narration-auto-1-abc.wav"), "c1");
+    expect(added.summary).toBe("Add Narration");
+    expect(added.ops[0]).toMatchObject({ op: "addMedia", media: { label: "Narration" } });
   });
 
   it("lists the person's files, then what was made for this production, then the rest, each as listed", () => {

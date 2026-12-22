@@ -53,7 +53,7 @@ export function WorkspacePanels({ tab, onTab }: { tab: PanelTab; onTab: (tab: Pa
   return (
     <>
       <AutopilotPanel autopilot={autopilot} />
-      {/* The left panel gives up width only when the player would be narrower than its transport (#368). */}
+      {/* The left panel is 27rem, or 40% of a narrower row, and gives up more only when the player would be narrower than its transport (#368). */}
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,min(27rem,40%))_minmax(14.5rem,1fr)]">
         <div className="flex min-h-0 min-w-0 flex-col border-r border-border bg-surface">
           <div ref={list} role="tablist" aria-label="Editor panels" onKeyDown={onKeyDown} className="flex h-10 shrink-0 items-stretch gap-1 border-b border-border px-2">

@@ -143,10 +143,11 @@ export function OutlinePanel({ editorial = new Map(), spoken = false, story }: {
                 // A line another, locked scene shows cannot change here either, and says so on its own row.
                 const lineLocked = lockedLines.has(line.id);
                 const lineLockedId = locked ? lockedId : markId("locked", scene, line.id);
-                const describedBy = [cites && line.claimIds.length > 0 ? NOTE_ID : null, lineLocked ? lineLockedId : null, isHeld ? heldId : null, marks.length > 0 ? editorialId : null].filter(Boolean).join(" ");
+                const voiceId = story && narrated ? markId("voice", scene, line.id) : null;
+                const describedBy = [voiceId, cites && line.claimIds.length > 0 ? NOTE_ID : null, lineLocked ? lineLockedId : null, isHeld ? heldId : null, marks.length > 0 ? editorialId : null].filter(Boolean).join(" ");
                 return (
                   <div key={`line-${line.id}`} className="contents">
-                    {story && narrated ? <LineVoiceTag story={story} scene={scene} line={line} /> : null}
+                    {story && voiceId ? <LineVoiceTag id={voiceId} story={story} scene={scene} line={line} /> : null}
                     <span />
                     <Field
                       label={narrated ? `Scene ${i + 1} line ${k + 1}` : `Scene ${i + 1} caption`}

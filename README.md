@@ -72,7 +72,7 @@ The same idea is being extended to video: one production that you can edit by ha
 <table>
 <tr>
 <td width="50%"><img src="./docs/screenshots/dashboard.png" alt="Home: the brand for new work in the sidebar, the four formats drawn at their real proportions, an idea field and recent projects"></td>
-<td width="50%"><img src="./docs/screenshots/studio.png" alt="The Video Studio: a media library, a vertical preview with a title and a caption, the caption Inspector and a five-track timeline"></td>
+<td width="50%"><img src="./docs/screenshots/studio.png" alt="The Video Studio: a caption's properties beside a vertical preview with a title and a caption, over a five-track timeline"></td>
 </tr>
 <tr>
 <td>Home: the four things CreatorBrio makes, for the brand you are creating for.</td>
@@ -170,10 +170,11 @@ Your Claude account's own usage limits always apply; the costs CreatorBrio logs 
 1. Install FFmpeg 6.0 or later.
 2. Open http://localhost:3000/studio in a browser on the same computer. It needs no sign-in or key.
 3. Choose **Blank timeline**, name the production, then import a video and a sound file by their full paths and add them to the timeline.
-4. Add a title card or captions from the Inspector, then **Export** an Instagram Reel and download the MP4 once it passes the checks.
+4. Add a title card or captions in the **Properties** tab, then **Export** an Instagram Reel and download the MP4 once it passes the checks.
 
 To have CreatorBrio make the video, choose **From my library** (then the films) or **From a topic** on the Studio's home, write your creative direction, choose the platform, length, brand and narration, and press **Generate draft**.
-Follow its progress, settle anything it asks you, then open the editor, where the **Automatic production** panel shows each step and its result, and the run's estimated spend; edit a scene's title or caption in its **Outline** and only that scene's work and the render run again.
+Follow its progress, settle anything it asks you, then open the editor, where the **Story** tab holds the script beside the player, and choosing a line shows its scene; edit a scene's title or a line there and only the work that depends on it and the render run again.
+The **Automatic production** bar above shows each step and its result, and the run's estimated spend.
 
 How the page works is described in [docs/architecture/video-studio-page.md](docs/architecture/video-studio-page.md).
 

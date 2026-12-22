@@ -97,10 +97,13 @@ describe("the Story tab", () => {
     frame = start;
     open();
     const markup = renderToStaticMarkup(createElement(StoryPanel, { run: { status: "none" } }));
-    expect(markup).toMatch(/<button[^>]*aria-label="Go to scene 1 at 0:00"/);
+    expect(markup).toMatch(/<button[^>]*aria-label="Go to scene 1, 0:00 to /);
     expect(markup.match(/aria-current="true"/g)).toHaveLength(1);
-    expect(markup).toMatch(new RegExp(`aria-label="Go to scene 2 at ${frameTime(start, 30)}" aria-current="true"`));
+    expect(markup).toMatch(new RegExp(`aria-label="Go to scene 2, ${frameTime(start, 30)} to [0-9:]+" aria-current="true"`));
     expect(markup).toContain("Narration");
+    // Who says a line is heard on its field too, not only beside it.
+    const mark = /<p id="(outline-voice-[^"]+)"[^>]*>.*?Narration<\/p>/.exec(markup)![1];
+    expect(markup).toMatch(new RegExp(`<textarea[^>]*aria-describedby="${mark}[" ]`));
   });
 
   it("moves the player to a scene its button names, and to a chosen line's scene only when it is not there already", () => {

@@ -40,4 +40,4 @@ export function EditorialMarks({ id, marks }: { id: string; marks: readonly Edit
 }
 
 /** A mark's id, by its scene and its line: ids hold no `:`, so no two pairs give one id. */
-export const markId = (kind: "held" | "editorial" | "locked", scene: Scene, lineId: string) => `outline-${kind}-${scene.id}:${lineId}`;
+export const markId = (kind: "held" | "editorial" | "locked" | "voice", scene: Scene, lineId: string) => `outline-${kind}-${scene.id}:${lineId}`;

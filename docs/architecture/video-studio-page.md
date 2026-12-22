@@ -23,7 +23,7 @@ It is a client of the [Production API](video-production-api.md) and nothing else
    In the **Properties** tab (the Inspector), add a title card, a lower third or captions at the playhead, and edit their text, position, colour and caption cues.
    Every edit is one step in the history: **Undo** and **Redo** in the header, or Cmd/Ctrl+Z and Shift+Cmd/Ctrl+Z.
 4. **Preview** with Space or the transport: the picture, its sound and the music play together, with the captions and graphics the export draws.
-   In a narrow window the left panel gives up width only as far as the preview needs to keep its transport whole, and the transport puts its timecode on a row of its own under the buttons (#368).
+   The left panel is 27rem wide, or 40% of a row under about 1,080 pixels, less where the preview needs the width to keep its transport whole, and the transport puts its timecode on a row of its own under the buttons (#368).
 5. **Export** from the header: the render is verified against the checks of the profile its canvas takes (Instagram Reel, or YouTube video for a 16:9 production) before the MP4, the SRT and WebVTT captions and the manifest can be downloaded.
    A **Credits** download (`credits.txt`) is offered only when the render's files include it, which is when its media belong to a source library collection (#430).
 
@@ -129,8 +129,9 @@ All three stay mounted, so an unsaved draft and a scroll position are kept; the 
   A scene's time is a button that moves the player to its start, and choosing a title or a line moves the player to its scene unless it is there already; the scene playing is marked.
   A line is marked **Narration**, **On camera**, or **Original dialogue** with the film's episode code (its title when its file name has none) and the time in the film the scene's footage of it begins.
   That time is read from the clip on the timeline (`lineVoice` in `src/lib/video/studio/story.ts`): the production does not hold the film's transcript, so it is where the passage begins, never where one word is.
+  The mark also describes the line's field, so it is heard on it.
 - **Media** is the media bin: the person's own files first, then the narration takes and backgrounds CreatorBrio made, named for what they are.
-- **Properties** is the Inspector.
+- **Properties** is the Inspector: the selected clip's properties, or what can be added.
 
 A video with a script or an automatic run opens on Story, any other on Media.
 Selecting a clip opens Properties, except when placing media selects it, so several files can be placed one after another.
@@ -172,7 +173,7 @@ The latest pass's headline counts the same findings, a material narration findin
 The summary row wraps onto a second line in a narrow window.
 Its summary line also says how many narration characters the run has used of its narration budget, or that it has none (#348).
 Characters of takes whose outcome is unknown, which the provider may have billed, are said beside them as "N possibly charged", never folded into the characters charged; they count against the narration budget all the same, so the narration budget field refuses a cap below the two together (#366).
-It is open by itself only while the run needs the person (**Needs your decision**, a failure, a reached budget, or a run that cannot be read), so the player keeps the height otherwise (#499).
+It opens by itself once the run needs the person (**Needs your decision**, a failure, a reached budget, or a run that cannot be read) and then stays open until they close it, since settling one decision starts a pass while others are still being read; a run that never needs them leaves the player the height (#499).
 Opened, it lists the latest pass (`AutopilotReport.tsx`): first the findings that need the person's decision, whole and in the Warning tone of notices (`NOTICE_TONES` in `src/components/ui/notice.tsx`), so one is in view at 1440x900 without scrolling however many steps the pass reports (#335), then each step made, reused, skipped or failed, and why, then the pass's notes.
 A made step says what it did, "made for the first time", "made again" with what changed, or what it made (a new video, the video checked as it is now, the scene checked as it is now, a line brought up to date with a changed claim, a repair round), where the step ledger records the state that made it run ("not realized yet", "changed: title"); only the words shown change, never the ledger's reasons (`stepOutcome`, #368).
 A note that only repeats a decision about the same scene, that its clips were edited by hand beside the decision that automatic production keeps that edit, is left out of the notes (`reportFindings`, #368).
@@ -199,7 +200,7 @@ Once the line differs from that, edited by the person in a stopped, failed or bu
 A report from before #356 recorded no line's words, so its marks read as current, and so do those of a damaged report whose record of a line lacks its text or claim links, which never stops the panel from drawing (#368).
 The headline counts such a line, changed since the review judged it, as "N lines changed since they were reviewed" rather than as needing the person's decision, since the person has already acted on it; a line another material finding names still needs their decision (#368).
 A line shown in several scenes has its marks in each scene's row, and each row's field is described by that row's marks: a mark's id names its scene and its line.
-`tests/studio-outline.test.ts` covers the marks, the fields they describe, their tokens, the automatic production panel handing its editorial findings to the Outline, and the held mark's wording for a scene whose captions are automatic, edited by hand, written by a person or an agent, mixed, absent, or not captions at all.
+`tests/studio-outline.test.ts` covers the marks, the fields they describe, their tokens, the Story tab handing the latest pass's editorial findings to the Outline, and the held mark's wording for a scene whose captions are automatic, edited by hand, written by a person or an agent, mixed, absent, or not captions at all.
 The mark says what rewriting the line does to the scene's caption, by the compiler's own rule (`sceneCaptionSource` in `src/lib/video/production/caption-source.ts`, [video-autopilot.md](video-autopilot.md#script)), in words and not by colour.
 When automatic production made every captions clip of the scene, the caption follows the script, and it stays automatic through a trim, a nudge, a split or a re-timing, which write no words.
 The mark then says the caption shows the rewritten words while the scene is as the pass made it, and, once the scene was edited by hand (any clip of it trimmed, split, nudged, re-timed or changed), that the caption may not show them until the person undoes that edit or edits the caption in the Inspector.

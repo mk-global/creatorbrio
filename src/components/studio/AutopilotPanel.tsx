@@ -8,9 +8,11 @@
  * restart, reached budget or a pass that left a decision; Continue after the
  * person undid or restored.
  * Opened, it shows the latest pass (the findings that need a decision first,
- * then what ran, what was reused and why) beside the budgets. It is open by
- * itself only while the run needs the person, so the player keeps the height
- * otherwise; the script is in the Story tab (#499). While more of it lies
+ * then what ran, what was reused and why) beside the budgets. It opens by
+ * itself once the run needs the person, and then stays as it is until they
+ * close it, since settling one decision starts a pass while others are still
+ * being read; a run that never needs them leaves the player the height. The
+ * script is in the Story tab (#499). While more of it lies
  * below what the panel shows, a fade at its foot says so, since macOS hides
  * the scroll bar (#335).
  */
@@ -33,8 +35,9 @@ export function AutopilotPanel({ autopilot }: { autopilot: ReturnType<typeof use
   const { state: ws } = useWorkspace();
   const production = ws.view.production;
   const { state, busy, stop, resume, retryNarration, setBudget, setNarrationBudget } = autopilot;
-  // What the person chose; until then it is open only while the run needs them.
+  // What the person chose; until then it is open from the first time the run needs them.
   const [chosenOpen, setOpen] = useState<boolean | null>(null);
+  const [needed, setNeeded] = useState(false);
   // A control's answer, shown only while the run is as it was then, so a later reason is never hidden.
   const [message, setMessage] = useState<{ text: string; of: string } | null>(null);
   const [cap, setCap] = useState("");
@@ -54,7 +57,8 @@ export function AutopilotPanel({ autopilot }: { autopilot: ReturnType<typeof use
   const run = state.run;
   const now = `${run.state}|${run.reason}|${run.passes}`;
   const { status, working, stage, control, controlsEnabled, line: shown } = panelView(run, production.stage, state.problem, message && message.of === now ? message.text : null);
-  const open = chosenOpen ?? (!working && status.tone !== "neutral");
+  if (!needed && !working && status.tone !== "neutral") setNeeded(true);
+  const open = chosenOpen ?? needed;
   const spent = run.budget.spentUsd + run.budget.uncertainUsd;
   const possibly = possiblyChargedSummary(run.budget);
   const say = (text: string | null) => setMessage(text ? { text, of: now } : null);
