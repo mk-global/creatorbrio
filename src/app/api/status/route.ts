@@ -52,6 +52,8 @@ import { localVoiceList, narrationInstallation } from "@/lib/video/narration/con
  * voices its speech server offers, or is null when it offers none (#502).
  */
 export async function GET() {
+  // Started first, so reading the local voices runs beside the other checks and adds at most its own bound (#502).
+  const narration = narrationEngines();
   const capabilities = await capabilityStatus({ referenceCount: 0, intactAssetCount: 0 });
   const claudeAvailable = isClaudeAvailable();
   return NextResponse.json({
@@ -65,7 +67,7 @@ export async function GET() {
         provider: claudeAvailable ? (configuredSearchProviders({ claudeAvailable })[0]?.name ?? null) : null,
       },
     },
-    narration: { engines: await narrationEngines() },
+    narration: { engines: await narration },
   });
 }
 

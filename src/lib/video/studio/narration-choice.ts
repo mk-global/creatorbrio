@@ -100,6 +100,8 @@ export function defaultVideoBrand<B extends Pick<Brand, "narration"> & { id: str
   const working = brands.find(ownWorks);
   if (working) return working.id;
   if (localVoices(engines).length > 0) {
+    // Any brand with no voice of its own narrates with a local voice: the chosen one first, then the first such brand.
+    if (chosen && !chosen.narration) return chosen.id;
     const voiceless = brands.find((b) => !b.narration);
     if (voiceless) return voiceless.id;
   }

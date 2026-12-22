@@ -234,6 +234,10 @@ describe("a local voice for a video whose brand voice cannot narrate here (#502)
     expect(defaultVideoBrand(brands, null, "wellness", listed(["af_heart"], true))).toBe("wellness");
     expect(defaultVideoBrand(brands, "wellness", "wellness", listed(["af_heart"]))).toBe("wellness");
     expect(defaultVideoBrand(brands, null, "wellness", listed(null))).toBe("wellness");
+    // The brand chosen for new work keeps its place among brands with no voice, wherever it is in the list.
+    const voiceless = [{ id: "wellness", ...paid }, { id: "first" }, { id: "chosen" }];
+    expect(defaultVideoBrand(voiceless, null, "chosen", listed(["af_heart"]))).toBe("chosen");
+    expect(defaultVideoBrand(voiceless, null, null, listed(["af_heart"]))).toBe("first");
   });
 
   it("sends the local voice with a narrated start only", () => {
