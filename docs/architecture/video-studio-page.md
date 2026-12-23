@@ -201,6 +201,7 @@ Every action below is one change set and one undo, planned in `src/lib/video/stu
   Over a scene's picture it ends no later than that scene does, so later scenes do not move when automatic production next lays them out.
 - **Return to motion** joins the two parts of the clip the hold came from and puts the timeline back as it was, moving later clips back when the hold had moved them.
   Where the clip does not carry on around the hold, it plays the source from the held moment instead, without its sound.
+  Only footage of the hold's own scene counts as the motion around it, here and for **Length**.
 
 These edits, and deleting any clip, work on what automatic production made as on anything else: the engine takes a clip a person removes off its scene's list (`unlistRemovedClips` in `src/lib/video/production/changes/engine.ts`).
 The scene then counts as edited by hand, and automatic production leaves it alone.

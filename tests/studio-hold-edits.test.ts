@@ -402,6 +402,67 @@ describe("a still's length", () => {
   });
 });
 
+// Found with #513: the next scene's footage can carry on from the very moment a scene's last picture holds.
+describe("a hold at the edge of its scene", () => {
+  const one = { sceneId: "scene-1" };
+  const two = { sceneId: "scene-2" };
+  /** Two scenes of five seconds, each filled to its end by its take. */
+  function scenes(images: Clip[]): Production {
+    const p = production({ images, narration: [{ ...take("voice-1", 0, 150), ...one }, { ...take("voice-2", 150, 150), ...two }] });
+    p.storyboard!.scenes.push({ ...p.storyboard!.scenes[0], id: "scene-2" });
+    return p;
+  }
+  const of = (p: Production, sceneId: string) => p.timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter((c) => c.sceneId === sceneId));
+  const held = (start: number, duration: number, inFrame: number, scene = one) => photo("h", start, duration, { mediaId: FILM, frameUs: us(inFrame), ...scene });
+  // The hold ends scene 1, and scene 2 opens on the film from exactly the held moment.
+  const ENDS = [muted("a", 0, 60, 0, one), held(60, 90, 60), muted("b", 150, 150, 60, two)];
+
+  it("changes length inside its scene only, as far as the next scene's first clip", () => {
+    const p = scenes(ENDS);
+    expect(layoutOps(p).moved).toEqual([]);
+    expect(stillLengthRange(p, "h", LIBRARY)).toEqual({ min: 1, max: 90, moves: false });
+    expect(reasonOf(planStillLength(p, "h", 150, LIBRARY))).toBe("It already has that length.");
+
+    const shorter = apply(p, planStillLength(p, "h", 45, LIBRARY));
+    expect(placed(shorter, "images")).toEqual([["a", 0, 60], ["h", 60, 45], ["b", 150, 150]]);
+    const longer = apply(shorter, planStillLength(shorter, "h", 5_000, LIBRARY));
+    expect(placed(longer, "images")).toEqual([["a", 0, 60], ["h", 60, 90], ["b", 150, 150]]);
+    for (const q of [shorter, longer]) {
+      expect(of(q, "scene-2")).toEqual(of(p, "scene-2"));
+      expect(layoutOps(q)).toEqual({ ops: [], moved: [] });
+    }
+  });
+
+  it("returns to the motion before it, without joining the next scene's clip on", () => {
+    const p = scenes(ENDS);
+    const { plan, how, moves } = planReturnToMotion(p, "h", LIBRARY);
+    expect({ how, moves }).toEqual({ how: "join", moves: false });
+    const after = apply(p, plan);
+    expect(placed(after, "images")).toEqual([["a", 0, 150], ["b", 150, 150]]);
+    expect(of(after, "scene-2")).toEqual(of(p, "scene-2"));
+    expect(layoutOps(after)).toEqual({ ops: [], moved: [] });
+  });
+
+  it("plays the source in its own scene where only the next scene's clip follows it", () => {
+    const p = scenes([held(0, 150, 60), muted("b", 150, 150, 60, two)]);
+    const { plan, how } = planReturnToMotion(p, "h", LIBRARY);
+    expect(how).toBe("play");
+    const after = apply(p, plan);
+    expect(clipOf(after, "h")).toMatchObject({ kind: "video", start: 0, duration: 150, source: { mediaId: FILM, inUs: us(60) }, audio: MUTED, sceneId: "scene-1" });
+    expect(of(after, "scene-2")).toEqual(of(p, "scene-2"));
+    expect(layoutOps(after)).toEqual({ ops: [], moved: [] });
+  });
+
+  it("takes nothing from the scene before it either, where it opens its scene", () => {
+    // Scene 1's footage ends at the held moment; scene 2 opens on that frame, then plays on.
+    const p = scenes([muted("a", 0, 150, 0, one), held(150, 60, 150, two), muted("b", 210, 90, 150, two)]);
+    const after = apply(p, planReturnToMotion(p, "h", LIBRARY).plan);
+    expect(placed(after, "images")).toEqual([["a", 0, 150], ["b", 150, 150]]);
+    expect(of(after, "scene-1")).toEqual(of(p, "scene-1"));
+    expect(layoutOps(after)).toEqual({ ops: [], moved: [] });
+  });
+});
+
 describe("a still's motion and moment", () => {
   const size = { width: 1920, height: 1080 };
   const canvas = { width: 1080, height: 1920 };

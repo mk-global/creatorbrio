@@ -215,7 +215,9 @@ function around(production: Production, clipId: string): Around | null {
   if (!found || !isHeld(found.clip)) return null;
   const { track, clip: hold } = found;
   const { prev, next } = neighbours(track, clipId);
-  const same = (c: Clip | null): c is VideoClip => c?.kind === "video" && c.source.mediaId === hold.mediaId;
+  // Only its own scene's footage. A scene is measured from all its clips, so trading frames with another scene's, or
+  // joining it on, would move later scenes and leave narration and captions without a picture.
+  const same = (c: Clip | null): c is VideoClip => c?.kind === "video" && c.source.mediaId === hold.mediaId && c.sceneId === hold.sceneId;
   const before = same(prev) && clipEnd(prev) === hold.start ? prev : null;
   const after = same(next) && next.start === clipEnd(hold) ? next : null;
   const frameUs = 1_000_000 / production.format.fps;
