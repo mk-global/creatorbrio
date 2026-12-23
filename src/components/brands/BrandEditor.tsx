@@ -9,11 +9,13 @@ import { SlideFace } from "@/components/library/ProjectFrame";
 import { sampleSlideHtml } from "@/lib/format-samples";
 import type { Brand, BrandConfig } from "@/types/brand";
 import { DEFAULT_BRAND } from "@/types/brand";
+import type { BrandSettings } from "@/lib/brand-file";
 import { brandSaveTarget } from "@/lib/brand-save-target";
 import { narrationFromForm, voiceFormOf, type VoiceForm } from "@/lib/brand-voice";
 import { playbookFormOf, playbookFromForm, type PlaybookForm } from "@/lib/playbook-form";
 import { cn } from "@/lib/utils";
 import { moveComparison } from "@/lib/voice-auditions";
+import { BrandFileActions } from "./BrandFileActions";
 import { ColorFields, FontField, LogoField, StyleWords } from "./BrandFields";
 import { BrandVoiceFields } from "./BrandVoiceFields";
 import { PlaybookFields } from "./PlaybookFields";
@@ -25,6 +27,7 @@ import { VoiceAuditions } from "./VoiceAuditions";
  * that dialog did, to the brand's own route; the server keeps only the fields
  * a person may set. Every design made after saving uses it; existing slides
  * are not redrawn, and a video keeps the voice and playbook it started with.
+ * A brand file (#522) fills the same form, and is stored by the same save.
  */
 export function BrandEditor({ existing }: { existing: Brand | null }) {
   const { reload, toast } = useApp();
@@ -35,10 +38,26 @@ export function BrandEditor({ existing }: { existing: Brand | null }) {
   const [badColors, setBadColors] = useState<string[]>([]);
   const [voice, setVoice] = useState<VoiceForm>(() => voiceFormOf(existing?.narration));
   const [playbookForm, setPlaybookForm] = useState<PlaybookForm>(() => playbookFormOf(existing?.playbook));
+  /** The last file imported, and how many were: what the form does not show comes from it instead of the stored brand. */
+  const [imported, setImported] = useState<{ brand: BrandSettings; count: number } | null>(null);
   const isNew = existing === null;
+  const base: BrandSettings | null = imported?.brand ?? existing;
+  const lessons = base?.playbook?.lessons ?? [];
   const playbook = playbookFromForm(playbookForm, existing?.playbook);
-  const narration = narrationFromForm(voice, existing?.narration);
+  const narration = narrationFromForm(voice, base?.narration);
+  const settings: BrandSettings | null =
+    badColors.length === 0 && narration.ok && playbook.ok ? { ...draft, narration: narration.narration ?? undefined, playbook: { ...playbook.playbook, lessons } } : null;
   const canSave = draft.name.trim().length > 0 && badColors.length === 0 && narration.ok && playbook.ok && !saving;
+
+  const fill = (brand: BrandSettings) => {
+    const { name, colors, fonts, customFonts, logoPath, styleKeywords } = brand;
+    setDraft((d) => ({ ...d, name, colors, fonts, customFonts, logoPath, styleKeywords }));
+    setVoice(voiceFormOf(brand.narration));
+    setPlaybookForm(playbookFormOf(brand.playbook));
+    setBadColors([]);
+    setError(null);
+    setImported((last) => ({ brand, count: (last?.count ?? 0) + 1 }));
+  };
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,7 +71,8 @@ export function BrandEditor({ existing }: { existing: Brand | null }) {
         method: target.method,
         headers: { "Content-Type": "application/json" },
         // No narration key at all when nothing is stored and none is set; null removes the stored one.
-        body: JSON.stringify({ ...draft, narration: narration.narration, playbook: playbook.playbook }),
+        // Lessons are sent only after an import, which replaces them: any other save leaves them alone.
+        body: JSON.stringify({ ...draft, narration: narration.narration ?? (existing?.narration ? null : undefined), playbook: playbook.playbook, ...(imported ? { lessons: lessons.map(({ text, example }) => ({ text, example })) } : {}) }),
       });
       const body = (await res.json().catch(() => ({}))) as Brand & { error?: string };
       if (!res.ok) throw new Error(body.error || `Saving failed with status ${res.status}.`);
@@ -76,6 +96,7 @@ export function BrandEditor({ existing }: { existing: Brand | null }) {
       <h1 className="type-title mt-3 break-words">
         {isNew ? "New brand" : existing.name.trim() ? `Edit ${existing.name.trim()}` : "Set up your brand"}
       </h1>
+      <BrandFileActions settings={settings} stored={existing ?? undefined} isNew={isNew} onImport={fill} />
 
       <div className="mt-8 grid grid-cols-[minmax(0,1fr)] gap-10 lg:grid-cols-[minmax(0,1fr)_380px]">
         <form className="space-y-9" onSubmit={(e) => void save(e)}>
@@ -108,6 +129,7 @@ export function BrandEditor({ existing }: { existing: Brand | null }) {
               Colours
             </h2>
             <ColorFields
+              key={imported?.count ?? 0}
               colors={draft.colors}
               onChange={(key, value) => setDraft((d) => ({ ...d, colors: { ...d.colors, [key]: value } }))}
               onInvalidChange={setBadColors}
@@ -139,8 +161,8 @@ export function BrandEditor({ existing }: { existing: Brand | null }) {
             <p className="mt-1 max-w-[62ch] text-[14px] text-graphite">
               The voice automatic production narrates this brand&apos;s videos with. A video keeps the voice it started with; one that started without a voice takes this one when it is next narrated.
             </p>
-            <BrandVoiceFields form={voice} onChange={setVoice} stored={existing?.narration} keptPronunciations={Object.keys(existing?.narration?.pronunciations ?? {}).length} />
-            <VoiceAuditions brandId={existing?.id ?? "new"} form={voice} pronunciations={existing?.narration?.pronunciations} onChoose={setVoice} />
+            <BrandVoiceFields form={voice} onChange={setVoice} stored={base?.narration} keptPronunciations={Object.keys(base?.narration?.pronunciations ?? {}).length} />
+            <VoiceAuditions brandId={existing?.id ?? "new"} form={voice} pronunciations={base?.narration?.pronunciations} onChoose={setVoice} />
           </section>
 
           <section aria-labelledby="playbook">
@@ -150,7 +172,15 @@ export function BrandEditor({ existing }: { existing: Brand | null }) {
             <p className="mt-1 max-w-[62ch] text-[14px] text-graphite">
               How this brand&apos;s videos tell a story. Every new video starts from it, so a short topic is enough; what you ask of one video comes first. Videos already made keep the playbook they started with.
             </p>
-            <PlaybookFields brandId={existing?.id ?? null} form={playbookForm} onChange={setPlaybookForm} lessons={existing?.playbook?.lessons ?? []} />
+            <PlaybookFields
+              brandId={existing?.id ?? null}
+              form={playbookForm}
+              onChange={setPlaybookForm}
+              lessons={lessons}
+              onRemoveImported={
+                imported ? (lesson) => setImported({ ...imported, brand: { ...imported.brand, playbook: { ...imported.brand.playbook, lessons: lessons.filter((l) => l !== lesson) } } }) : undefined
+              }
+            />
           </section>
 
           {error && (

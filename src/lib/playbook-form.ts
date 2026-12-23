@@ -2,7 +2,7 @@
  * The Brands screen's Video Playbook form (#512): a brand's playbook as typed,
  * and the playbook it saves, checked by the server's own rules
  * (`pickBrandPlaybook`). Lessons are not part of the form: each is kept and
- * removed on its own.
+ * removed on its own, or comes with an imported brand file (#522).
  */
 import { MIX_SECONDS, narrationSeconds, pickBrandPlaybook, withStarter } from "@/lib/video-playbook";
 import { PLAYBOOK_KEYS, type BrandPlaybook, type PlaybookKey } from "@/types/playbook";
@@ -16,7 +16,7 @@ export interface PlaybookForm {
   breathingSeconds: string;
 }
 
-export function playbookFormOf(stored: BrandPlaybook | undefined): PlaybookForm {
+export function playbookFormOf(stored: Omit<BrandPlaybook, "lessons"> | undefined): PlaybookForm {
   return {
     text: Object.fromEntries(PLAYBOOK_KEYS.map((key) => [key, stored?.[key] ?? ""])) as Record<PlaybookKey, string>,
     channelName: stored?.channelName ?? "",

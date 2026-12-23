@@ -2,7 +2,7 @@ import { readDataSafe, mutateData } from "./data";
 import { generateId, now } from "./utils";
 import { brandIdOf } from "./brand-ownership";
 import type { Brand, BrandConfig, BrandNarration, BrandsData } from "@/types/brand";
-import type { BrandPlaybook, PlaybookLesson } from "@/types/playbook";
+import type { BrandPlaybook, LessonNote, PlaybookLesson } from "@/types/playbook";
 import { PLAYBOOK_LIMITS } from "./video-playbook";
 import { DEFAULT_BRAND } from "@/types/brand";
 import type { Carousel } from "@/types/carousel";
@@ -27,8 +27,10 @@ export const DEFAULT_BRAND_ID = "default";
 export type BrandUpdate = Partial<Omit<BrandConfig, "createdAt" | "updatedAt" | "narration" | "playbook">> & {
   /** A new narration default, or null to remove it. */
   narration?: BrandNarration | null;
-  /** A new playbook, or null to remove it. Its lessons are the stored ones either way (`addBrandLesson`). */
+  /** A new playbook, or null to remove it. Its lessons are the stored ones either way (`addBrandLesson`), unless `lessons` says otherwise. */
   playbook?: BrandPlaybook | null;
+  /** Every lesson the brand keeps from now on, in place of the stored ones (#522). */
+  lessons?: LessonNote[];
 };
 
 const defaultBrand = (): BrandConfig => ({
@@ -88,12 +90,15 @@ async function mutate<R>(fn: (data: BrandsData) => R): Promise<R> {
 }
 
 function applyUpdate(brand: Brand, updates: BrandUpdate): void {
-  const { narration, playbook, ...rest } = updates;
+  const { narration, playbook, lessons, ...rest } = updates;
   if (narration === null) delete brand.narration;
   else if (narration) brand.narration = narration;
-  if (playbook !== undefined) {
-    const lessons = brand.playbook?.lessons;
-    const next: BrandPlaybook = { ...playbook, ...(lessons ? { lessons } : {}) };
+  if (playbook !== undefined || lessons !== undefined) {
+    const stored = brand.playbook?.lessons;
+    // A lesson the brand has already is the same lesson, with its id and its date.
+    const kept = lessons ? lessons.map((l) => stored?.find((s) => s.text === l.text && s.example === l.example) ?? { id: generateId(), ...l, at: now() }) : stored;
+    const next: BrandPlaybook = { ...(playbook === undefined ? brand.playbook : playbook), ...(kept ? { lessons: kept } : {}) };
+    if (next.lessons?.length === 0) delete next.lessons;
     if (Object.keys(next).length > 0) brand.playbook = next;
     else delete brand.playbook;
   }

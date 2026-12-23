@@ -9,7 +9,7 @@
  * brand's playbook, then CreatorBrio's own defaults.
  */
 import { isBoundedText } from "./creative-brief";
-import { PLAYBOOK_KEYS, type BrandPlaybook, type PlaybookKey, type PlaybookLesson, type PlaybookMix, type VideoPlaybook } from "@/types/playbook";
+import { PLAYBOOK_KEYS, type BrandPlaybook, type LessonNote, type PlaybookKey, type PlaybookLesson, type PlaybookMix, type VideoPlaybook } from "@/types/playbook";
 
 export const PLAYBOOK_LIMITS = { text: 600, examples: 2_000, channelName: 120, channelUrl: 300, lessons: 30, lesson: 400, example: 600 } as const;
 /** The length the mix is stated for. */
@@ -155,8 +155,9 @@ export function channelUrlProblem(value: unknown): string | null {
  * The playbook in a request to save a brand: absent when the body does not
  * mention it, null to remove it, or a validated value with empty parts left
  * out. The brand's lessons are never taken from here: they are kept and
- * removed one at a time by their own route, so a form opened before a lesson
- * was kept cannot lose it.
+ * removed one at a time by their own route, or replaced together after an
+ * import (`pickBrandLessons`), so a form opened before a lesson was kept
+ * cannot lose it.
  */
 export function pickBrandPlaybook(body: unknown): { ok: true; playbook?: BrandPlaybook | null } | { ok: false; error: string } {
   if (!isRecord(body) || body.playbook === undefined) return { ok: true };
@@ -178,6 +179,27 @@ export function pickBrandPlaybook(body: unknown): { ok: true; playbook?: BrandPl
     playbook.channelUrl = (channelUrl as string).trim();
   }
   return { ok: true, playbook };
+}
+
+/**
+ * Every lesson a brand is to keep, from a request that replaces them all
+ * (#522): absent when the body does not mention them, which is every save but
+ * one that follows an import. The same words twice are one lesson.
+ */
+export function pickBrandLessons(body: unknown): { ok: true; lessons?: LessonNote[] } | { ok: false; error: string } {
+  if (!isRecord(body) || body.lessons === undefined) return { ok: true };
+  if (!Array.isArray(body.lessons) || body.lessons.length > PLAYBOOK_LIMITS.lessons) return { ok: false, error: `lessons is a list of at most ${PLAYBOOK_LIMITS.lessons} lessons` };
+  const lessons: LessonNote[] = [];
+  for (const [i, value] of body.lessons.entries()) {
+    if (!isRecord(value) || Object.keys(value).some((k) => k !== "text" && k !== "example")) return { ok: false, error: `lesson ${i + 1} must be { text, example? }` };
+    const tidy = (v: unknown) => (typeof v === "string" ? v.replace(/\r\n?/g, "\n").trim() : v);
+    const text = tidy(value.text);
+    const example = tidy(value.example) || undefined;
+    const problem = lessonProblem({ text, example });
+    if (problem) return { ok: false, error: `lesson ${i + 1}: ${problem}` };
+    if (!lessons.some((l) => l.text === text && l.example === example)) lessons.push({ text: text as string, ...(example === undefined ? {} : { example: example as string }) });
+  }
+  return { ok: true, lessons };
 }
 
 const isEmpty = (p: object) => Object.values(p).every((v) => v === undefined);

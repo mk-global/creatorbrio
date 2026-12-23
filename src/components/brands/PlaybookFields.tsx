@@ -6,7 +6,7 @@ import { X } from "lucide-react";
 import { useApp } from "@/components/app/AppContext";
 import { fillWithStarter, narrationLeft, type PlaybookForm } from "@/lib/playbook-form";
 import { maxOf, PLAYBOOK_GROUPS, PLAYBOOK_LIMITS } from "@/lib/video-playbook";
-import { PLAYBOOK_KEYS, type PlaybookLesson } from "@/types/playbook";
+import { PLAYBOOK_KEYS, type LessonNote, type PlaybookLesson } from "@/types/playbook";
 
 const label = "mb-1.5 block text-[14px] font-semibold";
 const hint = "mt-1.5 text-[13px] text-graphite";
@@ -16,7 +16,7 @@ const hint = "mt-1.5 text-[13px] text-graphite";
  * creator's words. Every part is optional. A video takes a copy when it is
  * made, so editing this changes the next video and none already made.
  */
-export function PlaybookFields({ brandId, form, onChange, lessons }: { brandId: string | null; form: PlaybookForm; onChange: (form: PlaybookForm) => void; lessons: readonly PlaybookLesson[] }) {
+export function PlaybookFields({ brandId, form, onChange, lessons, onRemoveImported }: { brandId: string | null; form: PlaybookForm; onChange: (form: PlaybookForm) => void; lessons: readonly LessonNote[]; onRemoveImported?: (lesson: LessonNote) => void }) {
   const left = narrationLeft(form);
   const gaps = PLAYBOOK_KEYS.some((k) => k !== "examples" && k !== "captions" && form.text[k].trim() === "");
   return (
@@ -72,7 +72,7 @@ export function PlaybookFields({ brandId, form, onChange, lessons }: { brandId: 
               <p className={hint}>A preference, scaled to each video&apos;s length. A line is never cut off to meet it. Leave both empty for none.</p>
             </div>
           )}
-          {group.id === "learned" && brandId && <Lessons brandId={brandId} lessons={lessons} />}
+          {group.id === "learned" && (onRemoveImported ? <LessonList lessons={lessons} onRemove={onRemoveImported} /> : brandId && <Lessons brandId={brandId} lessons={lessons as readonly PlaybookLesson[]} />)}
         </fieldset>
       ))}
     </div>
@@ -95,6 +95,11 @@ function Lessons({ brandId, lessons }: { brandId: string; lessons: readonly Play
     }
     setRemoving(null);
   };
+  return <LessonList lessons={lessons} busy={removing !== null} onRemove={(lesson) => void remove(lesson.id)} />;
+}
+
+/** The lessons themselves. Those of an imported file (#522) are not stored yet, so removing one only changes the form. */
+function LessonList<T extends LessonNote>({ lessons, busy = false, onRemove }: { lessons: readonly T[]; busy?: boolean; onRemove: (lesson: T) => void }) {
   return (
     <div className="mt-4">
       <p className="text-[14px] font-semibold">Lessons from your videos</p>
@@ -102,13 +107,13 @@ function Lessons({ brandId, lessons }: { brandId: string; lessons: readonly Play
         <p className={hint}>None yet. Keep one from a video&apos;s Story tab in Video Studio.</p>
       ) : (
         <ul className="mt-2 divide-y divide-rule border-y border-rule">
-          {lessons.map((l) => (
-            <li key={l.id} className="flex items-start gap-3 py-2.5">
+          {lessons.map((l, i) => (
+            <li key={i} className="flex items-start gap-3 py-2.5">
               <div className="min-w-0 flex-1 text-[14px]">
                 <p className="break-words">{l.text}</p>
                 {l.example && <p className="mt-1 break-words text-graphite">&ldquo;{l.example}&rdquo;</p>}
               </div>
-              <button type="button" className="btn btn-ghost btn-sm" disabled={removing !== null} aria-label={`Remove the lesson: ${l.text.slice(0, 60)}`} onClick={() => void remove(l.id)}>
+              <button type="button" className="btn btn-ghost btn-sm" disabled={busy} aria-label={`Remove the lesson: ${l.text.slice(0, 60)}`} onClick={() => onRemove(l)}>
                 <X className="size-3.5" aria-hidden />
               </button>
             </li>
