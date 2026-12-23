@@ -198,6 +198,7 @@ Every action below is one change set and one undo, planned in `src/lib/video/stu
   The document holds only the crops (`framing`), so the page reads the choice back from them (`motionOf` in `src/lib/video/still-motion.ts`); crops no named motion makes are shown as **Custom** and kept until the person picks another.
 - **The moment** steps by the video's own frames, not the timeline's, and **Choose another moment** opens the frame picker (`FramePicker.tsx`) on the video's preview copy; the hold keeps its place, length, motion and scene.
 - **Use a frame**, on a video in Media, opens the same picker and holds the chosen frame for 4 seconds at the playhead on the images track, over only what is under it there; a clip that spans it carries on afterwards as if it had kept running.
+  Over a scene's picture it ends no later than that scene does, so later scenes do not move when automatic production next lays them out.
 - **Return to motion** joins the two parts of the clip the hold came from and puts the timeline back as it was, moving later clips back when the hold had moved them.
   Where the clip does not carry on around the hold, it plays the source from the held moment instead, without its sound.
 

@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { layoutOps } from "@/lib/video/autopilot/materialize";
 import { DEFAULT_CATALOG } from "@/lib/video/capabilities/catalog";
 import type { MediaRecord } from "@/lib/video/media/registry";
 import { applyToHistory, createHistory, realizationDigest, undo } from "@/lib/video/production/changes";
@@ -478,6 +479,27 @@ describe("using a frame from Media", () => {
     const two = apply(p, planUseFrame(p, other, 0, 55, "clip-new"));
     expect(placed(two, "images")).toEqual([["a", 0, 55], ["clip-new", 55, 120], ["d", 175, 75]]);
     expect(clipOf(two, "clip-new")).toMatchObject({ kind: "still", mediaId: OTHER, sceneId: "scene-1" });
+  });
+
+  it("ends with the scene of the picture under the playhead, so laying the scenes out again moves nothing", () => {
+    const one = { sceneId: "scene-1" };
+    const two = { sceneId: "scene-2" };
+    // Scene 1 ends at 150, where its narration does: its picture ends a little before.
+    const p = production({
+      images: [muted("a", 0, 140, 0, one), muted("b", 150, 150, 300, two)],
+      narration: [{ ...take("voice-1", 0, 150), ...one }, { ...take("voice-2", 150, 150), ...two }],
+      captions: [{ ...captions("cap-1", 0, 150, [[0, 150, "One idea."]]), ...one }, { ...captions("cap-2", 150, 150, [[0, 150, "Another idea."]]), ...two }],
+    });
+    p.storyboard!.scenes.push({ ...p.storyboard!.scenes[0], id: "scene-2" });
+    const second = (d: Production) => d.timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter((c) => c.sceneId === "scene-2"));
+    expect(layoutOps(p).moved).toEqual([]);
+
+    // One second before the scene's end: the frame lasts that second, not four.
+    const after = apply(p, planUseFrame(p, other, 0, 120, "clip-new"));
+    expect(placed(after, "images")).toEqual([["a", 0, 120], ["clip-new", 120, 30], ["b", 150, 150]]);
+    expect(clipOf(after, "clip-new")).toMatchObject({ sceneId: "scene-1" });
+    expect(second(after)).toEqual(second(p));
+    expect(layoutOps(after)).toEqual({ ops: [], moved: [] });
   });
 
   it("says why it cannot be placed", () => {
