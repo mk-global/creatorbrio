@@ -700,8 +700,8 @@ describe("narration engines declare their capabilities (#349)", () => {
     expect(engineFor("elevenlabs", env).capabilities).toBe(NARRATION_CAPABILITIES.elevenlabs);
     expect(engineFor("local", env, { transcriber }).capabilities).toBe(NARRATION_CAPABILITIES.local);
     expect(new StandInNarrationEngine().capabilities).toBe(STAND_IN_CAPABILITIES);
-    expect(ELEVENLABS_CAPABILITIES).toEqual({ speed: { min: 0.7, max: 1.2 }, energy: true, pitchShift: false, pauses: false, emphasis: false, wordTimings: "engine", voiceListing: false });
-    expect(LOCAL_CAPABILITIES).toEqual({ speed: { min: 0.25, max: 4 }, energy: false, pitchShift: false, pauses: false, emphasis: false, wordTimings: "alignment", voiceListing: true });
+    expect(ELEVENLABS_CAPABILITIES).toEqual({ speed: { min: 0.7, max: 1.2 }, energy: true, pitchShift: false, pauses: false, emphasis: false, tone: false, wordTimings: "engine", voiceListing: false });
+    expect(LOCAL_CAPABILITIES).toEqual({ speed: { min: 0.25, max: 4 }, energy: false, pitchShift: false, pauses: false, emphasis: false, tone: false, wordTimings: "alignment", voiceListing: true });
     expect(STAND_IN_CAPABILITIES.wordTimings).toBe("synthetic");
   });
 

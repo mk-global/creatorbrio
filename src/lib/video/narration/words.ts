@@ -119,23 +119,23 @@ const isSpace = (c: string) => /\s/u.test(c);
 
 /**
  * The text sent for continuity: the same respellings, so the neighbouring
- * delivery matches, and at most CONTEXT_CHARS of it. The section before keeps
+ * delivery matches, and at most `limit` characters of it. The section before keeps
  * its end and the one after keeps its start, each cut at a word boundary (a
  * single word longer than the limit is cut where it falls).
  */
-export function spokenContext(text: string | null, pronunciations: Readonly<Record<string, string>>, side: "previous" | "next"): string | null {
+export function spokenContext(text: string | null, pronunciations: Readonly<Record<string, string>>, side: "previous" | "next", limit = CONTEXT_CHARS): string | null {
   if (text === null || text.trim() === "") return null;
   const chars = [...spokenText(text, pronunciations).text];
-  if (chars.length <= CONTEXT_CHARS) return chars.join("");
+  if (chars.length <= limit) return chars.join("");
   if (side === "previous") {
-    let start = chars.length - CONTEXT_CHARS;
+    let start = chars.length - limit;
     if (!isSpace(chars[start - 1])) {
       const space = chars.findIndex((c, i) => i >= start && isSpace(c));
       if (space !== -1) start = space + 1;
     }
     return chars.slice(start).join("").trimStart();
   }
-  let end = CONTEXT_CHARS;
+  let end = limit;
   if (!isSpace(chars[end])) {
     const space = chars.slice(0, end).findLastIndex(isSpace);
     if (space !== -1) end = space;

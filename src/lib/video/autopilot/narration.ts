@@ -8,19 +8,29 @@ import { randomUUID } from "node:crypto";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { DEFAULT_NARRATION_MODELS, deliverySent, NARRATION_ENGINE_VERSIONS, voiceSnapshot } from "@/lib/video/narration/config";
+import { DEFAULT_NARRATION_MODELS, deliverySent, NARRATION_ENGINE_VERSIONS, narrationAdapterVersion, sentWithCues, voiceSnapshot } from "@/lib/video/narration/config";
+import { elevenLabsDelivery } from "@/lib/video/narration/elevenlabs";
+import { tonesOf } from "@/lib/video/narration/dialogue";
+import { usesDialogue } from "@/lib/video/narration/models";
 import { normalizedText, pronunciationsUsed, spokenText } from "@/lib/video/narration/words";
-import type { NarrationTake } from "@/lib/video/narration/types";
+import type { NarrationTake, SectionDirection } from "@/lib/video/narration/types";
 import { LIMITS } from "@/lib/video/production/limits";
 import { lineNarratable } from "@/lib/video/production/claims";
 import { NARRATION_GENERATOR_ID, spokenWords, type TakeWord } from "@/lib/video/production/narration";
 import { isSafePronunciationKey, isSafePronunciationText } from "@/lib/video/production/shape-narration";
 import type { BrandNarration } from "@/types/brand";
-import type { NarrationDirection, NarrationEngineName, Production, Scene, ScriptLine, Transcript, VoiceSettings } from "@/types/production";
+import type { NarrationDirection, NarrationEngineName, NarrationTone, Production, Scene, ScriptLine, Transcript, VoiceSettings } from "@/types/production";
 
 export const NARRATION_GENERATOR = { generator: NARRATION_GENERATOR_ID, generatorVersion: "1" } as const;
-/** Silence a narrated scene keeps after its take, before the next scene starts. */
+/** Silence a narrated scene keeps after its take, before the next scene starts: what every estimate counts, and what a take made before #510, or by another model than Eleven v4, keeps. */
 export const NARRATION_TAIL_MS = 400;
+/**
+ * The silence after an Eleven v4 take (#510), by what follows it, so a thought
+ * that runs on into the next scene is not broken by the pause a new chapter
+ * gets: the same chapter's next narrated scene, the film's own words, a new
+ * chapter, and the end of the video.
+ */
+export const JOIN_TAIL_MS = { runsOn: 150, dialogue: 250, chapter: 500, end: 600 } as const;
 
 /** A scene's take as the pass found or made it: the media, how long it plays and when each word is said. */
 export interface SceneNarration {
@@ -28,6 +38,23 @@ export interface SceneNarration {
   /** The registered audio's duration, as the registry measured it. */
   durationUs: number;
   words: readonly TakeWord[];
+  /** The silence kept after it, when the take is one `joinTailMs` decides; else NARRATION_TAIL_MS. */
+  tailMs?: number;
+}
+
+/** The silence after a scene's Eleven v4 take, by what the viewer hears next (`JOIN_TAIL_MS`). */
+export function joinTailMs(doc: Production, sceneId: string): number {
+  const scenes = doc.storyboard?.scenes ?? [];
+  const at = scenes.findIndex((s) => s.id === sceneId);
+  const next = scenes[at + 1];
+  if (at < 0 || !next) return JOIN_TAIL_MS.end;
+  if (hasQuotedLine(doc, next)) return JOIN_TAIL_MS.dialogue;
+  const chapterOf = (scene: Scene) => {
+    const section = (doc.script?.sections ?? []).find((s) => s.lines.some((l) => scene.scriptLineIds.includes(l.id)));
+    return section && doc.script?.chapters?.find((c) => c.sectionIds.includes(section.id))?.id;
+  };
+  const here = chapterOf(scenes[at]);
+  return here !== undefined && here === chapterOf(next) ? JOIN_TAIL_MS.runsOn : JOIN_TAIL_MS.chapter;
 }
 
 /** A take's word timings as the transcript kept beside the production. */
@@ -88,18 +115,23 @@ function safePronunciations(entries: Readonly<Record<string, string>> | undefine
  * The delivery a scene is narrated with: the voice's default under the
  * scene's own, the pronunciations the text uses (a line's over the scene's
  * over the voice's), and each spoken line's pauses and emphasis moved to the
- * take's word positions. A line's rate, energy and pitch and a scene's own
+ * take's word positions, and its tone, which holds until a later line has
+ * another (#510). A line's rate, energy and pitch and a scene's own
  * pauses and emphasis cannot apply to one take of the scene, so are not sent.
  */
-export function sectionDirection(voice: VoiceSettings, doc: Production, scene: Scene, ok: ReadonlySet<string>): NarrationDirection {
+export function sectionDirection(voice: VoiceSettings, doc: Production, scene: Scene, ok: ReadonlySet<string>): SectionDirection {
   const own = scene.audio.voiceDirection;
   const base = voice.defaultDirection;
   const lines = spokenLines(doc, scene, ok);
   const pronunciations: Record<string, string> = { ...safePronunciations(base.pronunciations), ...safePronunciations(own?.pronunciations) };
   const pausesMs: Array<{ afterWordIndex: number; ms: number }> = [];
   const emphasis: number[] = [];
+  const tones: Array<{ atWordIndex: number; tone: NarrationTone }> = [];
+  const opening = own?.tone ?? base.tone;
+  if (opening && !lines[0]?.delivery?.tone) tones.push({ atWordIndex: 0, tone: opening });
   let offset = 0;
   for (const line of lines) {
+    if (line.delivery?.tone) tones.push({ atWordIndex: offset, tone: line.delivery.tone });
     Object.assign(pronunciations, safePronunciations(line.delivery?.pronunciations));
     const count = spokenWords(line.text).length;
     for (const p of line.delivery?.pausesMs ?? []) if (p.afterWordIndex >= 0 && p.afterWordIndex < count) pausesMs.push({ afterWordIndex: offset + p.afterWordIndex, ms: p.ms });
@@ -115,6 +147,7 @@ export function sectionDirection(voice: VoiceSettings, doc: Production, scene: S
     ...(pitchShift !== undefined ? { pitchShift } : {}),
     ...(pausesMs.length > 0 ? { pausesMs } : {}),
     ...(emphasis.length > 0 ? { emphasis } : {}),
+    ...(tones.length > 0 ? { tones } : {}),
     ...(Object.keys(used).length > 0 ? { pronunciations: used } : {}),
   };
 }
@@ -125,8 +158,21 @@ export function sectionDirection(voice: VoiceSettings, doc: Production, scene: S
  * (`deliverySent`), so a change the engine never sends (emphasis, pauses or a
  * pitch shift for ElevenLabs, a rate past its clamp) buys nothing again.
  */
-export function narrateInputs(engine: NarrationEngineName, voice: VoiceSettings, direction: NarrationDirection, text: string): Record<string, unknown> {
-  return { generator: NARRATION_GENERATOR, engine, engineVersion: NARRATION_ENGINE_VERSIONS[engine], model: voice.model ?? null, voiceId: voice.voiceId, direction: deliverySent(engine, direction), text };
+export function narrateInputs(engine: NarrationEngineName, voice: VoiceSettings, direction: SectionDirection, text: string): Record<string, unknown> {
+  return { generator: NARRATION_GENERATOR, engine, engineVersion: narrationAdapterVersion(engine, voice.model), model: voice.model ?? null, voiceId: voice.voiceId, direction: deliverySent(engine, direction, voice.model), text };
+}
+
+/**
+ * The inputs an Eleven v4 take was bought under before #510, through text to
+ * speech, or null when there can be none: another model, or a direction with
+ * a tone, which was never sent. The same voice said the same words, so a take
+ * recorded under them is kept, never bought again because the way of asking
+ * for it changed.
+ */
+export function earlierNarrateInputs(engine: NarrationEngineName, voice: VoiceSettings, direction: SectionDirection, text: string): Record<string, unknown> | null {
+  if (engine !== "elevenlabs" || !usesDialogue(voice.model) || tonesOf(direction).length > 0) return null;
+  const { pronunciations } = deliverySent(engine, direction, voice.model) as { pronunciations?: Record<string, string> };
+  return { ...narrateInputs(engine, voice, direction, text), engineVersion: NARRATION_ENGINE_VERSIONS[engine], direction: { ...elevenLabsDelivery(direction), ...(pronunciations ? { pronunciations } : {}) } };
 }
 
 /** What a take was asked to say: the scene's text with its respellings applied, as the engine sends it. */
@@ -135,9 +181,10 @@ export function textSent(text: string, direction: NarrationDirection): string {
   return spokenText(sent.text, sent.pronunciations).text;
 }
 
-/** The characters a take of `text` is expected to cost: the text sent, respellings applied, as providers count it. */
-export function expectedCharacters(text: string, direction: NarrationDirection): number {
-  return [...textSent(text, direction)].length;
+/** The characters a take of `text` is expected to cost: the text sent, respellings applied, as providers count it, with Eleven v4's cues (#510), which may be charged too. */
+export function expectedCharacters(text: string, direction: SectionDirection, engine: NarrationEngineName = "local", model?: string | null): number {
+  const normalized = normalizedText(text, direction.pronunciations);
+  return [...sentWithCues(engine, model, spokenText(normalized.text, normalized.pronunciations), direction)].length;
 }
 
 /**

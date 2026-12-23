@@ -2,8 +2,11 @@
  * The ElevenLabs narration engine (#347), against the API as documented on
  * 2026-12-04 (docs/architecture/video-narration.md lists the pages read).
  *
- * One section is one request to text to speech with timestamps, which returns
- * the audio with a timing per character of the text sent. The neighbouring
+ * One section is one request, which returns the audio with a timing per
+ * character: to text to speech with timestamps, or, for Eleven v4 (#510), to
+ * Text to Dialogue with timestamps with one narrator (`dialogue.ts`). A model
+ * is never exchanged for another: what a voice names is what is asked for, and
+ * a model the account cannot use fails in words a person can act on. The neighbouring
  * sections' text is sent for continuity; request ids are never chained, so a
  * change to one section never makes its neighbours' takes stale. The key is
  * read from the server environment only, sent only in the request header,
@@ -11,17 +14,20 @@
  * any model's environment.
  */
 import { createHash } from "node:crypto";
-import type { NarrationDirection, UsageIntent } from "@/types/production";
+import type { UsageIntent } from "@/types/production";
+import { cuedText, DIALOGUE_CONTEXT_CHARS, DIALOGUE_MAX_CHARS, timingsWithoutCues, tonesOf, withoutBrackets } from "./dialogue";
 import { neverConnected, readBounded } from "./http";
-import { NarrationError, type NarrationCapabilities, type NarrationEngine, type NarrationRequest, type NarrationTake } from "./types";
+import { NarrationError, type NarrationCapabilities, type NarrationEngine, type NarrationRequest, type NarrationTake, type SectionDirection } from "./types";
 import { readWav } from "./wav";
 import { normalizedText, spokenContext, spokenText, wordTimings } from "./words";
-import { ELEVENLABS_DEFAULT_MODEL } from "./models";
+import { ELEVENLABS_DEFAULT_MODEL, usesDialogue } from "./models";
 
 export { ELEVENLABS_DEFAULT_MODEL };
 export const ELEVENLABS_KEY_ENV = "ELEVENLABS_API_KEY";
 /** The adapter's version (#348), in every narration fingerprint: raised whenever the same request would be sent or read differently. */
 export const ELEVENLABS_ADAPTER_VERSION = "1";
+/** The version of how Eleven v4 is sent and read (#510): its own, so a change to it never makes another model's takes stale. Before #510 v4 went through text to speech, under version 1. */
+export const ELEVENLABS_DIALOGUE_VERSION = "2.dialogue";
 const API = "https://api.elevenlabs.io";
 /** 24 kHz WAV: every paid plan may request it (44.1 kHz PCM and WAV need the Pro plan). */
 export const ELEVENLABS_OUTPUT_FORMAT = "wav_24000";
@@ -42,8 +48,10 @@ export interface ElevenLabsLimits {
 export const ELEVENLABS_LIMITS: Readonly<ElevenLabsLimits> = { answerBytes: MAX_AUDIO_BYTES * 2, planBytes: 1024 * 1024, errorBytes: 16 * 1024 };
 /** Speed as ElevenLabs documents it (2026-12-04): 0.7 to 1.2. A direction's rate can be wider (0.8 to 1.25). */
 export const ELEVENLABS_SPEED = { min: 0.7, max: 1.2 } as const;
-/** What the adapter applies of a direction (#349): the rate within its speed, the energy as stability; timings are ElevenLabs' own. */
-export const ELEVENLABS_CAPABILITIES: Readonly<NarrationCapabilities> = { speed: ELEVENLABS_SPEED, energy: true, pitchShift: false, pauses: false, emphasis: false, wordTimings: "engine", voiceListing: false };
+/** What the adapter applies of a direction (#349): the rate within its speed, the energy as stability; timings are ElevenLabs' own. Those of every model but Eleven v4. */
+export const ELEVENLABS_CAPABILITIES: Readonly<NarrationCapabilities> = { speed: ELEVENLABS_SPEED, energy: true, pitchShift: false, pauses: false, emphasis: false, tone: false, wordTimings: "engine", voiceListing: false };
+/** What Eleven v4 applies (#510): the tones as cues and the energy as stability; it has no speed setting. */
+export const ELEVENLABS_V4_CAPABILITIES: Readonly<NarrationCapabilities> = { ...ELEVENLABS_CAPABILITIES, speed: { min: 1, max: 1 }, tone: true };
 /** The key goes in a header: visible ASCII only, no space. */
 const KEY_CHARACTERS = /^[\x21-\x7e]+$/;
 
@@ -200,10 +208,16 @@ export function classify(status: number, code: string | null): NarrationError {
 /**
  * The voice settings a direction is sent as (#348): the rate as `speed`,
  * clamped to the range ElevenLabs documents, and the energy as `stability`
- * (absent is neutral). Pitch shift, pauses and emphasis are not sent.
+ * (absent is neutral). Pitch shift, pauses, emphasis and tone are not sent.
  */
-export function elevenLabsDelivery(direction: NarrationDirection): { speed: number; stability: number } {
+export function elevenLabsDelivery(direction: SectionDirection): { speed: number; stability: number } {
   return { speed: Math.min(ELEVENLABS_SPEED.max, Math.max(ELEVENLABS_SPEED.min, direction.rate)), stability: STABILITY[direction.energy ?? "neutral"] };
+}
+
+/** What Eleven v4 is sent of a direction (#510): the energy as `stability`, and each tone with the word it starts at. Its speed cannot be set. */
+export function dialogueDelivery(direction: SectionDirection): { stability: number; tones?: ReturnType<typeof tonesOf> } {
+  const tones = tonesOf(direction);
+  return { stability: STABILITY[direction.energy ?? "neutral"], ...(tones.length > 0 ? { tones } : {}) };
 }
 
 /** A per-section seed, so the same text, voice and model ask for the same take. */
@@ -374,35 +388,65 @@ export class ElevenLabsEngine implements NarrationEngine {
     if (spoken.words.length === 0) throw new NarrationError("permanent", "nothing_to_say", "the section has no words to narrate");
     // The plan is checked here, not left to the caller: nothing is synthesised, or recorded as made under a plan, before it is.
     const { plan } = await this.preflight(request.usage, request.signal);
-    const previous = spokenContext(request.previousText?.normalize("NFC") ?? null, pronunciations, "previous");
-    const next = spokenContext(request.nextText?.normalize("NFC") ?? null, pronunciations, "next");
     const rate = request.direction.rate;
+    const dialogue = usesDialogue(model);
+    const contextChars = dialogue ? DIALOGUE_CONTEXT_CHARS : undefined;
+    const previous = spokenContext(request.previousText?.normalize("NFC") ?? null, pronunciations, "previous", contextChars);
+    const next = spokenContext(request.nextText?.normalize("NFC") ?? null, pronunciations, "next", contextChars);
     const { speed, stability } = elevenLabsDelivery(request.direction);
-    const body = {
-      text: spoken.text,
-      model_id: model,
-      voice_settings: { stability, similarity_boost: 0.75, style: 0, use_speaker_boost: true, speed },
-      ...(previous ? { previous_text: previous } : {}),
-      ...(next ? { next_text: next } : {}),
-      seed: seedFor(spoken.text, request.voiceId, model),
-      apply_text_normalization: "auto",
-    };
+    const tones = dialogue ? tonesOf(request.direction) : [];
+    const sent = dialogue ? cuedText(spoken, tones) : spoken.text;
+    if (dialogue && [...sent].length > DIALOGUE_MAX_CHARS) {
+      throw new NarrationError("user-correctable", "text_too_long", `This section's text is longer than the ${DIALOGUE_MAX_CHARS.toLocaleString("en-US")} characters Eleven v4 narrates reliably at once. Shorten the section or split it`);
+    }
+    const seed = seedFor(sent, request.voiceId, model);
+    const pathname = dialogue ? "/v1/text-to-dialogue/with-timestamps" : `/v1/text-to-speech/${encodeURIComponent(request.voiceId)}/with-timestamps`;
+    const bodyWith = (context: boolean) =>
+      dialogue
+        ? {
+            inputs: [{ text: sent, voice_id: request.voiceId }],
+            model_id: model,
+            settings: { stability, similarity: 0.75 },
+            ...(context && previous ? { previous_text: withoutBrackets(previous) } : {}),
+            ...(context && next ? { future_text: withoutBrackets(next) } : {}),
+            seed,
+            apply_text_normalization: "auto",
+          }
+        : {
+            text: sent,
+            model_id: model,
+            voice_settings: { stability, similarity_boost: 0.75, style: 0, use_speaker_boost: true, speed },
+            ...(previous ? { previous_text: previous } : {}),
+            ...(next ? { next_text: next } : {}),
+            seed,
+            apply_text_normalization: "auto",
+          };
     // Every request that reaches a success answer is produced and charged, whatever becomes of its body or of what it says.
     let charged = 0;
     let requestId: string | null = null;
     const billed = {
       answered: (answered: Response) => {
-        charged += characterCost(answered, spoken.text);
+        charged += characterCost(answered, sent);
         requestId = requestIdOf(answered);
       },
     };
-    try {
-      const { response, body: answer } = await this.send(
-        `/v1/text-to-speech/${encodeURIComponent(request.voiceId)}/with-timestamps?output_format=${ELEVENLABS_OUTPUT_FORMAT}`,
-        { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body) },
+    const ask = (context: boolean) =>
+      this.send(
+        `${pathname}?output_format=${ELEVENLABS_OUTPUT_FORMAT}`,
+        { method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(bodyWith(context)) },
         request.signal,
         { maxBytes: this.limits.answerBytes, billed }
       );
+    let withContext = previous !== null || next !== null;
+    try {
+      const { response, body: answer } = await ask(withContext).catch((error: unknown) => {
+        // The neighbouring text is documented for Text to Dialogue as "not supported by every model", without saying which (#510).
+        // A refusal made nothing and charged nothing, so a refused v4 request is asked once more without it, and the take says so.
+        const refused = error instanceof NarrationError && error.code === "request_refused" && error.charactersCharged === 0 && !error.possiblyCharged;
+        if (!dialogue || !withContext || !refused) throw error;
+        withContext = false;
+        return ask(false);
+      });
       const json = parseJson(answer) as { audio_base64?: unknown; alignment?: { characters?: unknown; character_start_times_seconds?: unknown; character_end_times_seconds?: unknown } | null } | null;
       if (typeof json?.audio_base64 !== "string" || json.audio_base64.length > (MAX_AUDIO_BYTES * 4) / 3 + 4) throw new NarrationError("permanent", "unexpected_answer", "ElevenLabs answered without usable audio");
       const a = json.alignment;
@@ -411,12 +455,16 @@ export class ElevenLabsEngine implements NarrationEngine {
       }
       const wav = Buffer.from(json.audio_base64, "base64");
       const facts = readWav(wav);
-      const words = wordTimings(spoken, { characters: a.characters as string[], startsSeconds: a.character_start_times_seconds as number[], endsSeconds: a.character_end_times_seconds as number[] }, facts.durationMs);
+      const given = { characters: a.characters as string[], startsSeconds: a.character_start_times_seconds as number[], endsSeconds: a.character_end_times_seconds as number[] };
+      const words = wordTimings(spoken, dialogue ? timingsWithoutCues(spoken, tones, given) : given, facts.durationMs);
       const notApplied = [
         ...(request.direction.pitchShift ? ["pitch shift"] : []),
         ...(request.direction.pausesMs?.length ? ["pauses"] : []),
         ...(request.direction.emphasis?.length ? ["emphasis"] : []),
-        ...(speed !== rate ? [`rate ${rate} (ElevenLabs allows ${ELEVENLABS_SPEED.min} to ${ELEVENLABS_SPEED.max}; sent ${speed})`] : []),
+        ...(!dialogue && (request.direction.tone || request.direction.tones?.length) ? ["tone"] : []),
+        ...(dialogue && rate !== 1 ? [`rate ${rate} (Eleven v4 has no speed setting)`] : []),
+        ...(dialogue && !withContext && (previous !== null || next !== null) ? ["the text before and after"] : []),
+        ...(!dialogue && speed !== rate ? [`rate ${rate} (ElevenLabs allows ${ELEVENLABS_SPEED.min} to ${ELEVENLABS_SPEED.max}; sent ${speed})`] : []),
       ];
       return {
         wav,

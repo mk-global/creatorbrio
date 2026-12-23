@@ -132,7 +132,7 @@ export function BrandEditor({ existing }: { existing: Brand | null }) {
             <p className="mt-1 max-w-[62ch] text-[14px] text-graphite">
               The voice automatic production narrates this brand&apos;s videos with. A video keeps the voice it started with; one that started without a voice takes this one when it is next narrated.
             </p>
-            <BrandVoiceFields form={voice} onChange={setVoice} keptPronunciations={Object.keys(existing?.narration?.pronunciations ?? {}).length} />
+            <BrandVoiceFields form={voice} onChange={setVoice} stored={existing?.narration} keptPronunciations={Object.keys(existing?.narration?.pronunciations ?? {}).length} />
           </section>
 
           {error && (

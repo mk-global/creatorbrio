@@ -30,11 +30,12 @@ import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import { CHECK_POLICY, checkRender, checkScene, RENDER_VALIDATOR, SCENE_VALIDATOR, type RenderEvidence } from "./checks";
 import { changedInputs, clipSlice, digest, fingerprint, productionSlice, sceneSlice } from "./fingerprint";
 import { remainingNarrationCharacters, remainingUsd, type KeptTake, type Ledger } from "./ledger";
-import { expectedCharacters, hasQuotedLine, isNarratorLine, narrateInputs, narrationFile, narrationLabel, narrationText, NARRATION_GENERATOR, sectionDirection, takeTranscript, textSent, voiceToFix, writeNarration, type SceneNarration } from "./narration";
+import { expectedCharacters, hasQuotedLine, isNarratorLine, earlierNarrateInputs, joinTailMs, narrateInputs, narrationFile, narrationLabel, narrationText, NARRATION_GENERATOR, sectionDirection, takeTranscript, textSent, voiceToFix, writeNarration, type SceneNarration } from "./narration";
 import { expectedLengthFinding, expectedNarratedMs, lengthFinding } from "./narration-length";
 import { MAX_WORD_DIFFERENCE, NARRATION_CHECK, wordDifference, type Transcriber } from "./narration-check";
 import { DEFAULT_NARRATION_MODELS, defaultEngine, LOCAL_ENGINE_ENV, NARRATION_ENGINE_CHARGES, requestChanges, voiceSnapshot, type NarrationInstallation } from "@/lib/video/narration/config";
-import { NarrationError, type NarrationEngine, type NarrationTake } from "@/lib/video/narration/types";
+import { ELEVENLABS_DIALOGUE_VERSION } from "@/lib/video/narration/elevenlabs";
+import { NarrationError, type NarrationEngine, type NarrationTake, type SectionDirection } from "@/lib/video/narration/types";
 import { wordsOf } from "@/lib/video/narration/transcripts";
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import { OUTLINE_SCHEMA, OUTLINE_SYSTEM_PROMPT, outlineInput, outlineOps, parseOutline } from "./outline";
@@ -62,7 +63,7 @@ import { fit, hasResearch, isResearchProposal, parseResearch, RESEARCH_PROMPT_VE
 import { parseSourceResearch, readCollection, SOURCE_RESEARCH_SCHEMA, SOURCE_RESEARCHER_SYSTEM_PROMPT, sourceResearchInputs, type SourceReading } from "./source-research";
 import type { SourceLibrary, TranscriptChunk } from "@/types/source-library";
 import { LIMITS } from "@/lib/video/production/limits";
-import { CLAIM_VERDICTS, PRODUCTION_STAGES, type Claim, type ClaimVerification, type NarrationDirection, type NarrationEngineName, type Production, type ProductionStage, type Scene, type SourceRange, type VoiceSettings } from "@/types/production";
+import { CLAIM_VERDICTS, PRODUCTION_STAGES, type Claim, type ClaimVerification, type NarrationEngineName, type Production, type ProductionStage, type Scene, type SourceRange, type VoiceSettings } from "@/types/production";
 import type { BrandNarration } from "@/types/brand";
 import type { LoadedProduction } from "@/lib/video/production/store/store";
 import { captionTexts } from "@/lib/video/production/caption-source";
@@ -1967,7 +1968,7 @@ export class Pass {
     // Going past a scene passes over its request, and the scenes before it, held or waiting ones included.
     const goPast = (index: number) => scenes.slice(0, index + 1).forEach((s) => passed.add(s.id));
     for (const { scene, text } of order) {
-      if (text !== "" && heldBy(this.doc, scene)) this.heldNarrate.set(scene.id, fingerprint({ kind: "narrate", unit: scene.id, inputs: narrateInputs(engineName, voice, sectionDirection(voice, this.doc, scene, ok), text) }).fingerprint);
+      if (text !== "" && heldBy(this.doc, scene)) this.heldNarrate.set(scene.id, (await this.narrateStep(engineName, voice, scene, sectionDirection(voice, this.doc, scene, ok), text)).fp.fingerprint);
     }
     // A dialogue scene says nothing the narrator says (#474), so it is never narrated; it is realized as the film itself (#483).
     // A scene whose text cannot be shown is never realized, so nothing new is narrated until it can be;
@@ -1987,9 +1988,7 @@ export class Pass {
       const index = scenes.indexOf(scene);
       goPast(index - 1);
       const direction = sectionDirection(voice, this.doc, scene, ok);
-      const inputs = narrateInputs(engineName, voice, direction, text);
-      const fp = fingerprint({ kind: "narrate", unit: scene.id, inputs });
-      const record = await this.deps.ledger.readStep(fp.fingerprint);
+      const { inputs, fp, record } = await this.narrateStep(engineName, voice, scene, direction, text);
       const reused = record?.status === "succeeded" ? await this.recordedTake(record) : null;
       if (reused) {
         goPast(index);
@@ -2014,7 +2013,7 @@ export class Pass {
       if (record?.status === "failed" && record.outputs.retried === "true") {
         goPast(index);
         this.report("narrate", scene.id, "skipped", "tried once more before, so it is not sent again", at);
-        return this.silent("narration_take_failed", `${retriedOutcome(record.outputs)}. The same request is not sent again: change ${requestChanges(engineName)}, then press Resume. The video is silent until then`, started, "material", { sceneId: scene.id });
+        return this.silent("narration_take_failed", `${retriedOutcome(record.outputs)}. The same request is not sent again: change ${requestChanges(engineName, voice.model)}, then press Resume. The video is silent until then`, started, "material", { sceneId: scene.id });
       }
       // A take charged and not delivered is not bought again until what it depends on changes, or the person
       // presses "Try once more" for this very request, which sends it once more and never again (#366).
@@ -2023,8 +2022,8 @@ export class Pass {
       if (chargedFailure && !retrying) {
         goPast(index);
         this.report("narrate", scene.id, "skipped", `failed before (${record!.outputs.code ?? "unknown"}) after it was charged`, at);
-        const expected = expectedCharacters(text, direction);
-        return this.silent("narration_take_failed", `this scene's narration failed (${record!.outputs.code ?? "unknown"}) after the narration engine charged ${record!.outputs.charged} characters for it, so the same request is not sent again unless you ask: it would be charged again, even when only the download broke. Change ${requestChanges(engineName)}, then press Resume, or ${TRY_ONCE_MORE} (about ${expected} characters, charged again). The video is silent until then`, started, "material", { sceneId: scene.id, retryCharacters: expected });
+        const expected = expectedCharacters(text, direction, engineName, voice.model);
+        return this.silent("narration_take_failed", `this scene's narration failed (${record!.outputs.code ?? "unknown"}) after the narration engine charged ${record!.outputs.charged} characters for it, so the same request is not sent again unless you ask: it would be charged again, even when only the download broke. Change ${requestChanges(engineName, voice.model)}, then press Resume, or ${TRY_ONCE_MORE} (about ${expected} characters, charged again). The video is silent until then`, started, "material", { sceneId: scene.id, retryCharacters: expected });
       }
       // Buying stops once the takes made certainly pass the format.
       if (lengthFinding(this.doc, takes, pending)?.severity === "material") {
@@ -2050,7 +2049,7 @@ export class Pass {
         if ("silent" in ready) return this.silent(ready.silent.code, ready.silent.message, started);
         engine = ready.engine;
       }
-      const expected = expectedCharacters(text, direction);
+      const expected = expectedCharacters(text, direction, engineName, voice.model);
       // Saving adopts the caps on disk, which the person may have changed.
       await this.save();
       const left = remainingNarrationCharacters(this.run.budget);
@@ -2121,8 +2120,7 @@ export class Pass {
     for (const { scene, text } of speaking) {
       if (waits(scene) || known.has(scene.id)) continue;
       // A take recorded for this exact request is reused, so it counts as it is; reading it buys nothing.
-      const fp = fingerprint({ kind: "narrate", unit: scene.id, inputs: narrateInputs(engineName, voice, sectionDirection(voice, this.doc, scene, ok), text) });
-      const record = await this.deps.ledger.readStep(fp.fingerprint);
+      const { record } = await this.narrateStep(engineName, voice, scene, sectionDirection(voice, this.doc, scene, ok), text);
       const reused = record?.status === "succeeded" ? await this.recordedTake(record) : null;
       if (reused) known.set(scene.id, reused);
       else estimates.set(scene.id, expectedSceneMs(this.doc, scene, ok, rate.wpm));
@@ -2183,8 +2181,7 @@ export class Pass {
     this.narration.clear();
     for (const { scene, text } of speaking) {
       if (waits(scene) || excluded.includes(scene)) continue;
-      const fp = fingerprint({ kind: "narrate", unit: scene.id, inputs: narrateInputs(engineName, voice, sectionDirection(voice, this.doc, scene, ok), text) });
-      const record = await this.deps.ledger.readStep(fp.fingerprint);
+      const { record } = await this.narrateStep(engineName, voice, scene, sectionDirection(voice, this.doc, scene, ok), text);
       const take = record?.status === "succeeded" ? await this.recordedTake(record) : null;
       if (take && this.placedTake(scene.id) === take.mediaId) this.narration.set(scene.id, take);
     }
@@ -2203,7 +2200,7 @@ export class Pass {
     if (!mediaId) return null;
     const record = (await this.deps.ledger.listSteps()).find((r) => r.kind === "narrate" && r.unit === scene.id && r.status === "succeeded" && r.outputs.mediaId === mediaId);
     const durationUs = Number(record?.outputs.durationUs);
-    return record && Number.isSafeInteger(durationUs) && durationUs > 0 ? { take: { mediaId, durationUs, words: [] }, fingerprint: record.fingerprint } : null;
+    return record && Number.isSafeInteger(durationUs) && durationUs > 0 ? { take: { mediaId, durationUs, words: [], ...this.tailOf(scene.id, record.inputs) }, fingerprint: record.fingerprint } : null;
   }
 
   /** The engine for this pass, once: reachable and with a plan that allows the production's use, or why the video is made silent. */
@@ -2297,7 +2294,30 @@ export class Pass {
     // The neighbours sent for continuity are recorded with the take, as digests, and never fingerprinted.
     const sentWith = { previous: context.previous === null ? null : digest(context.previous), next: context.next === null ? null : digest(context.next) };
     await this.deps.ledger.writeStep(this.record("narrate", scene.id, fp, { outputs: { mediaId: media.mediaId, durationUs: String(media.facts.durationUs) }, proposal: { provenance: kept.provenance, context: sentWith }, model: `${kept.provenance.engine}:${kept.provenance.model}` }));
-    return { mediaId: media.mediaId, durationUs: media.facts.durationUs, words: wordsOf(transcript) };
+    return { mediaId: media.mediaId, durationUs: media.facts.durationUs, words: wordsOf(transcript), ...this.tailOf(scene.id, fp.inputs) };
+  }
+
+  /**
+   * A scene's narrate step for what its engine would be sent now: its inputs,
+   * fingerprint and record. An Eleven v4 take bought before #510 that is still
+   * there is the scene's take (`earlierNarrateInputs`), so it is not bought again.
+   */
+  private async narrateStep(engineName: NarrationEngineName, voice: VoiceSettings, scene: Scene, direction: SectionDirection, text: string): Promise<{ inputs: Record<string, unknown>; fp: ReturnType<typeof fingerprint>; record: StepRecord | null }> {
+    const step = async (inputs: Record<string, unknown>) => {
+      const fp = fingerprint({ kind: "narrate", unit: scene.id, inputs });
+      return { inputs, fp, record: await this.deps.ledger.readStep(fp.fingerprint) };
+    };
+    const now = await step(narrateInputs(engineName, voice, direction, text));
+    if (now.record?.status === "succeeded") return now;
+    const earlier = earlierNarrateInputs(engineName, voice, direction, text);
+    if (!earlier) return now;
+    const before = await step(earlier);
+    return before.record?.status === "succeeded" && (await this.recordedTake(before.record)) ? before : now;
+  }
+
+  /** The silence a take keeps after it when it was made by the adapter whose joins are decided by what follows (#510); nothing for any other, which keeps the pause it was laid out with. */
+  private tailOf(sceneId: string, inputs: Readonly<Record<string, string>> | undefined): { tailMs?: number } {
+    return inputs?.engineVersion === digest(ELEVENLABS_DIALOGUE_VERSION) ? { tailMs: joinTailMs(this.doc, sceneId) } : {};
   }
 
   /** A recorded take, when its words are still beside the production; else null, and it is narrated again. */
@@ -2306,7 +2326,7 @@ export class Pass {
     const durationUs = Number(record.outputs.durationUs);
     if (!mediaId || !Number.isSafeInteger(durationUs) || durationUs <= 0) return null;
     const transcript = await this.deps.service.readTranscript(this.productionId, mediaId).catch(() => null);
-    return transcript ? { mediaId, durationUs, words: wordsOf(transcript) } : null;
+    return transcript ? { mediaId, durationUs, words: wordsOf(transcript), ...this.tailOf(record.unit, record.inputs) } : null;
   }
 
   /**
@@ -2316,7 +2336,7 @@ export class Pass {
    * charged (#349). A failure is recorded, logged and never retried by the
    * pass; one that charged is not bought again until its inputs change.
    */
-  private async buyTake(engine: NarrationEngine, t: { scene: Scene; index: number; text: string; direction: NarrationDirection; voice: VoiceSettings; engineName: NarrationEngineName; expected: number; context: { previous: string | null; next: string | null }; at: number; fp: ReturnType<typeof fingerprint>; retried?: boolean }): Promise<KeptTake> {
+  private async buyTake(engine: NarrationEngine, t: { scene: Scene; index: number; text: string; direction: SectionDirection; voice: VoiceSettings; engineName: NarrationEngineName; expected: number; context: { previous: string | null; next: string | null }; at: number; fp: ReturnType<typeof fingerprint>; retried?: boolean }): Promise<KeptTake> {
     this.reserveNarration(t.fp.fingerprint, NARRATION_ENGINE_CHARGES[t.engineName] ? t.expected : 0);
     await this.save();
     let take: NarrationTake;
@@ -2341,9 +2361,9 @@ export class Pass {
           : "";
       const retryable = charged > 0 && !error.possiblyCharged && !t.retried;
       const charges = t.retried
-        ? `; it was tried once more, so it is not sent again until you change ${requestChanges(t.engineName)}`
+        ? `; it was tried once more, so it is not sent again until you change ${requestChanges(t.engineName, t.voice.model)}`
         : retryable
-          ? `; it is not sent again until you change ${requestChanges(t.engineName)}, or ${TRY_ONCE_MORE} (about ${t.expected} characters, charged again)`
+          ? `; it is not sent again until you change ${requestChanges(t.engineName, t.voice.model)}, or ${TRY_ONCE_MORE} (about ${t.expected} characters, charged again)`
           : "";
       if (error.failure === "cancelled" || this.deps.signal.aborted) throw new Stop("stopped", charged > 0 ? `you stopped the run while scene ${t.index + 1} was being narrated${spent}${charges}` : null);
       this.report("narrate", t.scene.id, "failed", `${error.code}${charged > 0 ? `, ${charged} characters ${error.possiblyCharged ? "possibly " : ""}charged` : ""}`, t.at);

@@ -164,13 +164,13 @@ describe("schema versions and migrations", () => {
     expect(result.production).toEqual({ ...v3, schemaVersion: PRODUCTION_SCHEMA_VERSION });
   });
 
-  it("migrates a version 4 document to version 5 unchanged, its lines without an authorship stamp (#380)", () => {
-    expect(PRODUCTION_SCHEMA_VERSION).toBe(5);
+  it("migrates a version 4 document to the current version unchanged, its lines without an authorship stamp (#380)", () => {
+    expect(PRODUCTION_SCHEMA_VERSION).toBe(6);
     const v4 = { ...scriptProduction(), schemaVersion: 4 };
     const result = admitFrozen(v4);
     if (!result.ok) throw new Error(JSON.stringify(result.issues));
     expect(result.migratedFrom).toBe(4);
-    expect(result.production).toEqual({ ...v4, schemaVersion: 5 });
+    expect(result.production).toEqual({ ...v4, schemaVersion: PRODUCTION_SCHEMA_VERSION });
     expect(result.production.script!.sections.flatMap((s) => s.lines).every((l) => l.author === undefined)).toBe(true);
   });
 

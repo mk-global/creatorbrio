@@ -1,8 +1,8 @@
 import type { BrandNarration, BrandNarrationDirection } from "@/types/brand";
-import { NARRATION_ENGINES, type NarrationEngineName } from "@/types/production";
+import { NARRATION_ENGINES, type NarrationEngineName, type NarrationTone } from "@/types/production";
 import { ID_PATTERN } from "@/lib/video/production/primitives";
 import { NARRATION_MODEL_PATTERN } from "@/lib/video/production/shape-narration";
-import { ELEVENLABS_DEFAULT_MODEL, LOCAL_DEFAULT_MODEL } from "@/lib/video/narration/models";
+import { ELEVENLABS_DEFAULT_MODEL, ELEVENLABS_MODELS, ELEVENLABS_V4_MODEL, LOCAL_DEFAULT_MODEL, usesDialogue } from "@/lib/video/narration/models";
 
 /**
  * The Brands screen's narration voice (#366): a brand's narration default as
@@ -29,20 +29,42 @@ export interface VoiceForm {
   rate: string;
   /** Empty: the engine's normal delivery. */
   energy: VoiceEnergy | "";
+  /** The tone a section opens in when its script gives none; empty for the voice's own. */
+  tone: NarrationTone | "";
+  /** A model the list does not name is being typed. */
+  otherModel?: boolean;
 }
 
 export type VoiceField = "voiceId" | "model" | "rate";
 
-/** The form's fields for a brand's stored narration default, or an empty form. */
+/** The form's fields for a brand's stored narration default, or an empty form, which starts on the model recommended for a new voice (#510). A stored voice without a model keeps none. */
 export function voiceFormOf(stored: BrandNarration | undefined): VoiceForm {
   return {
     engine: stored?.engine ?? "elevenlabs",
     voiceId: stored?.voiceId ?? "",
-    model: stored?.model ?? "",
+    model: stored ? (stored.model ?? "") : ELEVENLABS_V4_MODEL,
     rate: stored?.direction?.rate === undefined ? "" : String(stored.direction.rate),
     energy: stored?.direction?.energy ?? "",
+    tone: stored?.direction?.tone ?? "",
   };
 }
+
+/** The form on another engine: the model stored for it, else the one recommended for a new voice, since a model belongs to one engine (#510). */
+export function withEngine(form: VoiceForm, engine: NarrationEngineName, stored: BrandNarration | undefined): VoiceForm {
+  return { ...form, engine, model: stored?.engine === engine ? (stored.model ?? "") : engine === "elevenlabs" ? ELEVENLABS_V4_MODEL : "", otherModel: false };
+}
+
+/** Whether the form's voice is narrated by Eleven v4, which takes a tone and has no speaking rate. */
+export const isV4 = (form: Pick<VoiceForm, "engine" | "model">): boolean => form.engine === "elevenlabs" && usesDialogue(form.model.trim());
+
+/** What the model list shows as chosen: a model it names, "" for a stored voice without one, or "other" for one typed. */
+export function modelChoice(form: VoiceForm): string {
+  const model = form.model.trim();
+  if (form.otherModel) return "other";
+  return model === "" || ELEVENLABS_MODELS.some((m) => m.id === model) ? model : "other";
+}
+
+export const TONE_LABELS: Record<NarrationTone, string> = { curious: "Curious", warm: "Warm", amused: "Amused", dry: "Dry", reflective: "Reflective", serious: "Serious", tense: "Tense" };
 
 /** Short enough for the half-width select, and true whether or not it is set up; the form says below it what the local engine needs (`BrandVoiceFields`). */
 export const ENGINE_LABELS: Record<NarrationEngineName, string> = {
@@ -74,7 +96,9 @@ export function voiceProblems(form: VoiceForm): Partial<Record<VoiceField, strin
     const n = Number(rate);
     if (!Number.isFinite(n) || n < RATE_RANGE.min || n > RATE_RANGE.max) problems.rate = `Use a rate from ${RATE_RANGE.min} to ${RATE_RANGE.max}; 1 is the voice's normal pace.`;
   }
-  if (voiceId === "" && (model !== "" || rate !== "" || form.energy !== "")) problems.voiceId = "Enter a voice ID, or clear the other narration fields.";
+  // The recommended model a new form starts on is not something the person entered.
+  const typedModel = model !== "" && model !== ELEVENLABS_V4_MODEL;
+  if (voiceId === "" && (typedModel || rate !== "" || form.energy !== "" || form.tone !== "")) problems.voiceId = "Enter a voice ID, or clear the other narration fields.";
   return problems;
 }
 
@@ -95,6 +119,7 @@ export function narrationFromForm(form: VoiceForm, stored: BrandNarration | unde
   const direction: BrandNarrationDirection = {};
   if (form.rate.trim() !== "") direction.rate = Number(form.rate.trim());
   if (form.energy !== "") direction.energy = form.energy;
+  if (form.tone !== "") direction.tone = form.tone;
   if (stored?.direction?.pitchShift !== undefined) direction.pitchShift = stored.direction.pitchShift;
   if (Object.keys(direction).length > 0) narration.direction = direction;
   return { ok: true, narration: stored !== undefined && sameNarration(narration, stored) ? stored : narration };
@@ -110,6 +135,7 @@ function sameNarration(a: BrandNarration, b: BrandNarration): boolean {
     a.pronunciations === b.pronunciations &&
     da.rate === db.rate &&
     da.energy === db.energy &&
+    da.tone === db.tone &&
     da.pitchShift === db.pitchShift
   );
 }

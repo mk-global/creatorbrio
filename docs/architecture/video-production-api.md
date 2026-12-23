@@ -252,6 +252,12 @@ The verdict on a claim is described under [Automatic production](#automatic-prod
 A voice may name its `engine` (`elevenlabs` or `local`) and a `model` (letters, digits, `.`, `-` and `_`, at most 64 characters).
 Both are absent on a voice set before narration existed, which the installation's narration engine then speaks (#347).
 
+## Narration tone
+
+What schema 6 (#510) adds: a narration direction (a line's `delivery`, a scene's `voiceDirection` or the voice's `defaultDirection`) may carry `tone`, one of `curious`, `warm`, `amused`, `dry`, `reflective`, `serious` and `tense`.
+Only Eleven v4 applies it ([Eleven v4](video-narration.md#eleven-v4)), and it is never part of the spoken words or the captions.
+An older document is read as schema 6 unchanged.
+
 ## Script line authorship
 
 What schema 5 (#380) adds: each script line may carry `author`, `{ by, changeSetId }`, naming who last decided its words or claims and in which change set.

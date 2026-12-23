@@ -399,7 +399,10 @@ Beat scenes in a source script come next under #398.
 
 ### Length
 
-A scene's length has one authority (#396): a narrated scene lasts as long as its take and 400 ms (`sceneMs`), and any other scene as long as it is laid out (`narratedFrames`).
+A scene's length has one authority (#396): a narrated scene lasts as long as its take and a short silence (`sceneMs`), and any other scene as long as it is laid out (`narratedFrames`).
+The silence is 400 ms, except after a take Eleven v4 made through Text to Dialogue (#510), where it depends on what the viewer hears next (`joinTailMs`): 150 ms before the same chapter's next narrated scene, 250 ms before the film speaks, 500 ms before a new chapter and 600 ms at the end.
+One pause at every join is part of what makes narration sound read aloud.
+Every other take keeps 400 ms, so no video already laid out changes length.
 Before a take exists, one estimator gives a narrator scene's expected length (`src/lib/video/autopilot/scene-length.ts`): its words at the voice's rate, counted as narration counts them, plus the same 400 ms.
 The same module gives a scene's planned length (`durationTargetMs`), the length of its title card while it has no take and of the silent version: its words at the same rate, at least three seconds, without the 400 ms.
 Both are built on one estimate of a line's words at the rate.

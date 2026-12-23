@@ -1,4 +1,4 @@
-import type { NarrationEngineName } from "./production";
+import type { NarrationEngineName, NarrationTone } from "./production";
 
 export interface BrandColors {
   primary: string;
@@ -44,6 +44,8 @@ export interface BrandNarrationDirection {
   /** 0.8 to 1.25; absent means 1. */
   rate?: number;
   energy?: "calm" | "neutral" | "energetic";
+  /** The tone a section opens in when its script gives none (#510); applied by Eleven v4 only. */
+  tone?: NarrationTone;
   /** Semitones, -12 to 12. */
   pitchShift?: number;
 }

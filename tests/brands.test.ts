@@ -396,12 +396,12 @@ describe("brand API", () => {
     }
     // A default delivery is held to the production's own direction rule (#347).
     const withDirection = (direction: unknown) => ({ engine: "local", voiceId: "af_heart", direction });
-    for (const bad of [{ rate: 2 }, { rate: 0.5 }, { energy: "loud" }, { pitchShift: 13 }, { pausesMs: [] }, { pronunciations: {} }, [], null, "calm"]) {
+    for (const bad of [{ rate: 2 }, { rate: 0.5 }, { energy: "loud" }, { tone: "shouting" }, { pitchShift: 13 }, { pausesMs: [] }, { pronunciations: {} }, [], null, "calm"]) {
       const refused = await put({ narration: withDirection(bad) });
       expect(refused.status, JSON.stringify(bad)).toBe(400);
       expect((await refused.json()).error).toMatch(/narration\.direction/);
     }
-    const delivery = withDirection({ rate: 1.1, energy: "calm", pitchShift: -2 });
+    const delivery = withDirection({ rate: 1.1, energy: "calm", tone: "dry", pitchShift: -2 });
     expect((await put({ narration: delivery })).status).toBe(200);
     expect((await stored()).narration).toEqual(delivery);
     expect((await put({ narration: withDirection({}) })).status).toBe(200);
@@ -496,7 +496,7 @@ describe("a brand's narration voice set on the Brands screen (#366)", () => {
     expect(untouched).toEqual({ ok: true, narration: undefined });
     expect(screenSave(await stored(), undefined)).not.toHaveProperty("narration");
 
-    const typed = narrationFromForm({ engine: "elevenlabs", voiceId: " 21m00Tcm4TlvDq8ikWAM ", model: "eleven_turbo_v2_5", rate: "1.1", energy: "calm" }, undefined);
+    const typed = narrationFromForm({ engine: "elevenlabs", voiceId: " 21m00Tcm4TlvDq8ikWAM ", model: "eleven_turbo_v2_5", rate: "1.1", energy: "calm", tone: "" }, undefined);
     if (!typed.ok) throw new Error("the form refused a valid voice");
     expect((await put(screenSave(await stored(), typed.narration))).status).toBe(200);
     expect((await stored()).narration).toEqual({ engine: "elevenlabs", voiceId: "21m00Tcm4TlvDq8ikWAM", model: "eleven_turbo_v2_5", direction: { rate: 1.1, energy: "calm" } });
@@ -523,7 +523,7 @@ describe("a brand's narration voice set on the Brands screen (#366)", () => {
   });
 
   it("creates a brand with the voice typed, and the server still refuses a voice the screen would not send", async () => {
-    const typed = narrationFromForm({ engine: "elevenlabs", voiceId: "voice-abc", model: "", rate: "", energy: "" }, undefined);
+    const typed = narrationFromForm({ engine: "elevenlabs", voiceId: "voice-abc", model: "", rate: "", energy: "", tone: "" }, undefined);
     if (!typed.ok) throw new Error("the form refused a valid voice");
     const created = await postBrandsRoute(json("http://localhost:3000/api/brands", "POST", screenSave({ name: "Voiced" }, typed.narration)));
     expect(created.status).toBe(201);
@@ -541,7 +541,7 @@ describe("a brand's narration voice set on the Brands screen (#366)", () => {
   it("saves a local engine voice chosen on the screen as the local engine takes it, and a video names what the engine still needs (#349)", async () => {
     const north = await createBrand({ name: "Northwind Labs" });
     const stored = async () => (await listBrands()).brands.find((b) => b.id === north.id)!;
-    const typed = narrationFromForm({ engine: "local", voiceId: " af_heart ", model: "", rate: "0.9", energy: "" }, undefined);
+    const typed = narrationFromForm({ engine: "local", voiceId: " af_heart ", model: "", rate: "0.9", energy: "", tone: "" }, undefined);
     if (!typed.ok) throw new Error("the form refused a valid local voice");
     const res = await putBrandRoute(json(`http://localhost:3000/api/brands/${north.id}`, "PUT", screenSave(await stored(), typed.narration)), idParams(north.id));
     expect(res.status).toBe(200);

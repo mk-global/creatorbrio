@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readdir, readFile, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -23,7 +23,8 @@ import { ProductionService } from "@/lib/video/autopilot/service";
 import { DEFAULT_ROUTES, ModelRuntime } from "@/lib/video/autopilot/runtime";
 import { Ledger, remainingNarrationCharacters } from "@/lib/video/autopilot/ledger";
 import { framesFor, ownedClips, sceneMs } from "@/lib/video/autopilot/materialize";
-import { expectedCharacters, narrationText, sectionDirection, voiceToFix } from "@/lib/video/autopilot/narration";
+import { fingerprint } from "@/lib/video/autopilot/fingerprint";
+import { earlierNarrateInputs, expectedCharacters, JOIN_TAIL_MS, joinTailMs, narrationText, NARRATION_TAIL_MS, sectionDirection, voiceToFix } from "@/lib/video/autopilot/narration";
 import { comparableWords, MAX_WORD_DIFFERENCE, wordDifference, whisperTranscriber, type Transcriber } from "@/lib/video/autopilot/narration-check";
 import { DEFAULT_NARRATION_MODELS, engineFor, narrationInstallation, voiceSnapshot } from "@/lib/video/narration/config";
 import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
@@ -1594,5 +1595,65 @@ describe.skipIf(FFMPEG_MISSING)(`the WAV probe stand-in${FFMPEG_MISSING ? ` (ski
     await writeFile(file, take.wav);
     expect(await probeWav(file)).toEqual(await probeFile(file));
     expect((await readdir(ws.workdir)).includes("take.wav")).toBe(true);
+  });
+});
+
+describe("a run narrated by Eleven v4 (#510)", () => {
+  const V4: BrandNarration = { ...NARRATION, model: "eleven_v4" };
+  const spanMs = (d: Production, scene: Scene) => {
+    const owned = ownedClips(d, scene.id).map((o) => o.clip as Clip);
+    return Math.max(...owned.map((c) => c.start + c.duration)) - Math.min(...owned.map((c) => c.start));
+  };
+  const takeUs = async (d: Production, scene: Scene) => (await ws.media.get(voiceClip(d, scene)!.source.mediaId))!.facts.durationUs!;
+
+  it("pauses between scenes by what follows, sends a line's tone without captioning it, and buys only the scene it changed", { timeout: 60_000 }, async () => {
+    await ws.create("Explain why morning light helps you sleep");
+    await targetTheNarrationMeets();
+    await pass({ brand: V4 });
+    let d = await doc();
+    expect(d.voice).toMatchObject({ engine: "elevenlabs", model: "eleven_v4" });
+    const scenes = speakingScenes(d);
+    const tails = scenes.map((s) => joinTailMs(d, s.id));
+    expect(tails.at(-1)).toBe(JOIN_TAIL_MS.end);
+    expect(new Set(tails).size).toBeGreaterThan(1);
+    for (const [i, scene] of scenes.entries()) expect(spanMs(d, scene), scene.id).toBe(framesFor(d, Math.ceil((await takeUs(d, scene)) / 1000) + tails[i]));
+    const bought = engine.requests.length;
+    expect(bought).toBe(scenes.length);
+
+    const line = lines(d).find((l) => scenes[1].scriptLineIds.includes(l.id))!;
+    await personChange([{ op: "editScriptLine", lineId: line.id, delivery: { rate: 1, tone: "dry" } }]);
+    await pass({ brand: V4 });
+    d = await doc();
+    expect(engine.requests).toHaveLength(bought + 1);
+    expect(engine.requests.at(-1)!.direction.tones).toEqual([{ atWordIndex: 0, tone: "dry" }]);
+    expect(cuesOf(captionClip(d, scenes[1])).map((c) => c.text).join(" ")).toBe(said(d, scenes[1]));
+    expect((await compiledCaptions(d, scenes[1])).text).not.toMatch(/dry|\[/);
+    await pass({ brand: V4 });
+    expect(engine.requests).toHaveLength(bought + 1);
+  });
+
+  it("keeps every take a v4 voice was bought before, and the pauses it was laid out with, and buys nothing again", { timeout: 60_000 }, async () => {
+    await ws.create("Explain why morning light helps you sleep");
+    await targetTheNarrationMeets();
+    await pass({ brand: V4 });
+    const before = await doc();
+    const scenes = speakingScenes(before);
+    // The records as they were written before #510: the same takes, named by text to speech's request.
+    const l = ledger();
+    for (const record of (await l.listSteps()).filter((r) => r.kind === "narrate")) {
+      const scene = scenes.find((s) => s.id === record.unit)!;
+      const earlier = earlierNarrateInputs("elevenlabs", before.voice!, sectionDirection(before.voice!, before, scene, narratableClaimIds(before)), said(before, scene))!;
+      await l.writeStep({ ...record, ...fingerprint({ kind: "narrate", unit: scene.id, inputs: earlier }) });
+      await rm(path.join(ws.workdir, "video", ID, "autopilot", "steps", `${record.fingerprint}.json`));
+    }
+    const bought = engine.requests.length;
+    const { report } = await pass({ brand: V4 });
+    expect(engine.requests).toHaveLength(bought);
+    expect(steps(report, "narrate").map((s) => s.outcome)).toEqual(scenes.map(() => "reused"));
+    const d = await doc();
+    for (const scene of scenes) {
+      expect(voiceClip(d, scene)!.source.mediaId).toBe(voiceClip(before, scene)!.source.mediaId);
+      expect(spanMs(d, scene)).toBe(framesFor(d, Math.ceil((await takeUs(d, scene)) / 1000) + NARRATION_TAIL_MS));
+    }
   });
 });

@@ -44,7 +44,7 @@ export { LOCAL_DEFAULT_MODEL };
 /** Speed as the OpenAI speech contract defines it, which Kokoro-FastAPI follows: 0.25 to 4. */
 export const LOCAL_SPEED = { min: 0.25, max: 4 } as const;
 /** The contract has a rate and nothing else of a direction; the timings come from aligning the text to the audio. */
-export const LOCAL_CAPABILITIES: Readonly<NarrationCapabilities> = { speed: LOCAL_SPEED, energy: false, pitchShift: false, pauses: false, emphasis: false, wordTimings: "alignment", voiceListing: true };
+export const LOCAL_CAPABILITIES: Readonly<NarrationCapabilities> = { speed: LOCAL_SPEED, energy: false, pitchShift: false, pauses: false, emphasis: false, tone: false, wordTimings: "alignment", voiceListing: true };
 /** The most characters of text one request sends: the OpenAI speech contract's input limit. */
 export const LOCAL_MAX_INPUT_CHARS = 4096;
 /** The most bytes of audio read from the server: far more than LOCAL_MAX_INPUT_CHARS of speech. */
