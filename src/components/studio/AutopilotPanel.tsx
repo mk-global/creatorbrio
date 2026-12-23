@@ -26,6 +26,7 @@ import { withAcceptedNotes } from "@/lib/video/studio/production-cards";
 import { cn } from "@/lib/utils";
 import { AutopilotReport } from "./AutopilotReport";
 import { NarrationBudgetForm, narrationSummary, possiblyChargedSummary } from "./NarrationBudgetForm";
+import { VideoVoice } from "./VideoVoice";
 import type { useAutopilotRun } from "./useAutopilotRun";
 import { useMoreBelow } from "./useMoreBelow";
 import { useWorkspace } from "./workspace";
@@ -157,6 +158,7 @@ export function AutopilotPanel({ autopilot }: { autopilot: ReturnType<typeof use
                 </Button>
               </form>
               <NarrationBudgetForm budget={run.budget} busy={busy} enabled={controlsEnabled} set={setNarrationBudget} say={say} />
+              <VideoVoice busy={busy} working={working} />
             </div>
           </div>
           {/* Decorative, so hidden from assistive technology, which reads the content itself. Pinned to the box's foot inside it, clear of a scroll bar, taking no space. */}

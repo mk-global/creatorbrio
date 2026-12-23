@@ -111,6 +111,13 @@ describe("Eleven v4", () => {
     expect(first.calls[2].body).not.toHaveProperty("previous_text");
     expect(first.calls[2].body!.model_id).toBe("eleven_v4");
     expect(take.provenance.notApplied).toEqual(["the text before and after"]);
+    // The model being called unsupported may only mean the neighbouring text is; without it too, the model is what is said.
+    const unsupported = json(400, { detail: { code: "unsupported_model" } });
+    const helped = engineWith([PLAN, unsupported, json(200, answer(CUED))]);
+    expect((await helped.engine.narrate(request({ nextText: "After." }))).provenance.notApplied).toEqual(["the text before and after"]);
+    const truly = engineWith([PLAN, unsupported, unsupported]);
+    await expect(truly.engine.narrate(request({ nextText: "After." }))).rejects.toMatchObject({ failure: "user-correctable", code: "unsupported_model" });
+    expect(truly.calls).toHaveLength(3);
     // With no neighbouring text to leave out, a refusal is a refusal.
     const second = engineWith([PLAN, refusal]);
     await expect(second.engine.narrate(request())).rejects.toMatchObject({ code: "request_refused" });

@@ -2,6 +2,8 @@ import { readDataSafe, mutateData } from "./data";
 import { generateId, now } from "./utils";
 import { brandIdOf } from "./brand-ownership";
 import type { Brand, BrandConfig, BrandNarration, BrandsData } from "@/types/brand";
+import type { BrandPlaybook, PlaybookLesson } from "@/types/playbook";
+import { PLAYBOOK_LIMITS } from "./video-playbook";
 import { DEFAULT_BRAND } from "@/types/brand";
 import type { Carousel } from "@/types/carousel";
 
@@ -22,9 +24,11 @@ const LEGACY_FILE = "brand.json";
 export const DEFAULT_BRAND_ID = "default";
 
 /** Fields a caller may set on a brand. `id` and the timestamps are server-owned. */
-export type BrandUpdate = Partial<Omit<BrandConfig, "createdAt" | "updatedAt" | "narration">> & {
+export type BrandUpdate = Partial<Omit<BrandConfig, "createdAt" | "updatedAt" | "narration" | "playbook">> & {
   /** A new narration default, or null to remove it. */
   narration?: BrandNarration | null;
+  /** A new playbook, or null to remove it. Its lessons are the stored ones either way (`addBrandLesson`). */
+  playbook?: BrandPlaybook | null;
 };
 
 const defaultBrand = (): BrandConfig => ({
@@ -84,9 +88,15 @@ async function mutate<R>(fn: (data: BrandsData) => R): Promise<R> {
 }
 
 function applyUpdate(brand: Brand, updates: BrandUpdate): void {
-  const { narration, ...rest } = updates;
+  const { narration, playbook, ...rest } = updates;
   if (narration === null) delete brand.narration;
   else if (narration) brand.narration = narration;
+  if (playbook !== undefined) {
+    const lessons = brand.playbook?.lessons;
+    const next: BrandPlaybook = { ...playbook, ...(lessons ? { lessons } : {}) };
+    if (Object.keys(next).length > 0) brand.playbook = next;
+    else delete brand.playbook;
+  }
   // Mutated in place so the object the lock persists is the object returned.
   Object.assign(brand, rest, {
     colors: { ...brand.colors, ...updates.colors },
@@ -136,6 +146,39 @@ export async function updateBrandById(
     if (!brand) return null;
     applyUpdate(brand, updates);
     return brand;
+  });
+}
+
+/** Keeps one lesson for the brand's next videos (#512), newest last; null when there is no such brand, "full" when it holds as many as it may. */
+export async function addBrandLesson(id: string, lesson: { text: string; example?: string }): Promise<PlaybookLesson | "full" | null> {
+  return mutate((data) => {
+    const brand = data.brands.find((b) => b.id === id);
+    if (!brand) return null;
+    const lessons = brand.playbook?.lessons ?? [];
+    // Saved twice, for example by a second press, it is one lesson.
+    const same = lessons.find((l) => l.text === lesson.text && l.example === lesson.example);
+    if (same) return same;
+    if (lessons.length >= PLAYBOOK_LIMITS.lessons) return "full";
+    const kept: PlaybookLesson = { id: generateId(), ...lesson, at: now() };
+    brand.playbook = { ...brand.playbook, lessons: [...lessons, kept] };
+    brand.updatedAt = now();
+    return kept;
+  });
+}
+
+/** Forgets one lesson; false when the brand or the lesson does not exist. Videos already made keep their own copy. */
+export async function removeBrandLesson(id: string, lessonId: string): Promise<boolean> {
+  return mutate((data) => {
+    const brand = data.brands.find((b) => b.id === id);
+    const lessons = brand?.playbook?.lessons;
+    if (!brand?.playbook || !lessons?.some((l) => l.id === lessonId)) return false;
+    const left = lessons.filter((l) => l.id !== lessonId);
+    const next: BrandPlaybook = { ...brand.playbook, lessons: left };
+    if (left.length === 0) delete next.lessons;
+    if (Object.keys(next).length > 0) brand.playbook = next;
+    else delete brand.playbook;
+    brand.updatedAt = now();
+    return true;
   });
 }
 

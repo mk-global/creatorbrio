@@ -31,6 +31,8 @@ export interface VoiceForm {
   energy: VoiceEnergy | "";
   /** The tone a section opens in when its script gives none; empty for the voice's own. */
   tone: NarrationTone | "";
+  /** What the creator calls the voice (#512); shown, never sent. */
+  voiceName?: string;
   /** A model the list does not name is being typed. */
   otherModel?: boolean;
 }
@@ -46,6 +48,7 @@ export function voiceFormOf(stored: BrandNarration | undefined): VoiceForm {
     rate: stored?.direction?.rate === undefined ? "" : String(stored.direction.rate),
     energy: stored?.direction?.energy ?? "",
     tone: stored?.direction?.tone ?? "",
+    ...(stored?.voiceName ? { voiceName: stored.voiceName } : {}),
   };
 }
 
@@ -96,8 +99,8 @@ export function voiceProblems(form: VoiceForm): Partial<Record<VoiceField, strin
     const n = Number(rate);
     if (!Number.isFinite(n) || n < RATE_RANGE.min || n > RATE_RANGE.max) problems.rate = `Use a rate from ${RATE_RANGE.min} to ${RATE_RANGE.max}; 1 is the voice's normal pace.`;
   }
-  // The recommended model a new form starts on is not something the person entered.
-  const typedModel = model !== "" && model !== ELEVENLABS_V4_MODEL;
+  // A model chosen from the list is not a voice being entered: the list has no empty choice, so clearing the voice ID alone removes the voice.
+  const typedModel = model !== "" && !(form.engine === "elevenlabs" && ELEVENLABS_MODELS.some((m) => m.id === model));
   if (voiceId === "" && (typedModel || rate !== "" || form.energy !== "" || form.tone !== "")) problems.voiceId = "Enter a voice ID, or clear the other narration fields.";
   return problems;
 }
@@ -113,6 +116,8 @@ export function narrationFromForm(form: VoiceForm, stored: BrandNarration | unde
   const voiceId = form.voiceId.trim();
   if (voiceId === "") return { ok: true, narration: stored === undefined ? undefined : null };
   const narration: BrandNarration = { engine: form.engine, voiceId };
+  const voiceName = form.voiceName?.trim() ?? "";
+  if (voiceName !== "") narration.voiceName = voiceName;
   const model = form.model.trim();
   if (model !== "") narration.model = model;
   if (stored?.pronunciations !== undefined) narration.pronunciations = stored.pronunciations;
@@ -131,6 +136,7 @@ function sameNarration(a: BrandNarration, b: BrandNarration): boolean {
   return (
     a.engine === b.engine &&
     a.voiceId === b.voiceId &&
+    a.voiceName === b.voiceName &&
     a.model === b.model &&
     a.pronunciations === b.pronunciations &&
     da.rate === db.rate &&

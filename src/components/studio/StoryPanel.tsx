@@ -12,6 +12,7 @@ import { useMemo } from "react";
 import { editorialLineMarks } from "@/lib/video/studio/autopilot-status";
 import { chapterOpenings, lineVoice, sceneAt, sceneRanges } from "@/lib/video/studio/story";
 import { HeldLinesPanel } from "./HeldLinesPanel";
+import { KeepLesson } from "./KeepLesson";
 import { OutlinePanel } from "./OutlinePanel";
 import type { OutlineStory } from "./OutlineStory";
 import type { AutopilotRunState } from "./useAutopilotRun";
@@ -45,6 +46,7 @@ export function StoryPanel({ run }: { run: AutopilotRunState }) {
   return (
     <div className="h-full overflow-y-auto px-4 py-3">
       <OutlinePanel editorial={run.status === "ready" ? editorialLineMarks(run.run.report, production) : undefined} story={story} />
+      <KeepLesson />
     </div>
   );
 }
