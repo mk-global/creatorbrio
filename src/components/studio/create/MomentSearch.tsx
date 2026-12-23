@@ -67,7 +67,7 @@ export function MomentSearch({ collectionId, media }: { collectionId: string; me
   }
 
   return (
-    <section aria-labelledby="find-a-moment" className="panel p-5 sm:p-6">
+    <section aria-labelledby="find-a-moment" className="panel @container p-5 sm:p-6">
       <h3 id="find-a-moment" className="text-[17px] font-semibold text-ink">
         Find a moment
       </h3>
@@ -93,7 +93,7 @@ export function MomentSearch({ collectionId, media }: { collectionId: string; me
         </button>
       </form>
 
-      <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+      <div className="mt-4 grid gap-4 @2xl:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
         <div aria-live="polite" className="min-w-0">
           {results.status === "error" && <p className="text-[14px] text-alert">{results.message}</p>}
           {results.status === "ready" && results.hits.length === 0 && <p className="text-[14px] text-graphite">No line says &ldquo;{results.query}&rdquo;.</p>}
@@ -130,7 +130,7 @@ export function MomentSearch({ collectionId, media }: { collectionId: string; me
             </ul>
           )}
         </div>
-        <div className={cn("min-w-0", !playing && (results.status === "ready" && results.hits.length > 0 ? "hidden xl:block" : "hidden"))}>
+        <div className={cn("min-w-0", !playing && (results.status === "ready" && results.hits.length > 0 ? "hidden @2xl:block" : "hidden"))}>
           <div className="paper aspect-video w-full bg-ink">
             {playing ? (
               <video ref={player} key={playing.mediaId} src={mediaFileUrl(playing.mediaId, "proxy.mp4")} controls playsInline preload="metadata" className="h-full w-full" aria-label={`The moment at ${runningTime(playing.startUs)}`} />

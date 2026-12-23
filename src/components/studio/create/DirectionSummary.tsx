@@ -121,7 +121,7 @@ export function DirectionSummary({
             <span className="min-w-0">
               <span className="block font-semibold">{footage ? footage.title : "Research on the web"}</span>
               <span className="block text-[13px] text-graphite">
-                {footage ? `${footage.films === 1 ? "1 film" : `${footage.films} films`}${footage.minutes ? ` · ${footage.minutes} min of footage` : ""}` : "Sources are found and every fact is checked"}
+                {footage ? `${footage.films === 1 ? "1 video" : `${footage.films} videos`}${footage.minutes ? ` · ${footage.minutes} min of footage` : ""}` : "Sources are found and every fact is checked"}
               </span>
             </span>
           </p>

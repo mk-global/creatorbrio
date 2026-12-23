@@ -2,7 +2,7 @@
 
 /**
  * The folders being indexed (#505): read when the screen opens and every few
- * seconds while one is running. When another video is ready, `onReady` has
+ * seconds while one has a video in hand. When another video is ready, `onReady` has
  * the library read again, so the video can be chosen at once.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -15,7 +15,8 @@ const POLL_MS = 3000;
 /** What changes when the library has something new to show: a video registered, or one ready. */
 const shown = (list: readonly FolderIndexView[]) => list.map((f) => `${f.id}:${f.ready}:${f.failed.length}:${f.current && f.current.step !== "reading" ? f.current.name : ""}`).join("|");
 
-export function useFolders(onReady: () => void) {
+/** `added` changes when footage was added from a dialog closed meanwhile, so the folders are read again. */
+export function useFolders(onReady: () => void, added = 0) {
   const api = useStudioApi();
   const [list, setList] = useState<FolderIndexView[]>([]);
   const last = useRef<string | null>(null);
@@ -30,7 +31,8 @@ export function useFolders(onReady: () => void) {
     last.current = now;
   }, [api, onReady]);
 
-  const running = list.some((f) => f.state === "running");
+  // A paused folder still finishes the video in hand, so it is read until that one is done.
+  const running = list.some((f) => f.state === "running" || f.current !== null);
   useEffect(() => {
     const first = setTimeout(() => void refresh(), 0);
     const timer = running ? setInterval(() => void refresh(), POLL_MS) : null;
@@ -38,7 +40,7 @@ export function useFolders(onReady: () => void) {
       clearTimeout(first);
       if (timer) clearInterval(timer);
     };
-  }, [refresh, running]);
+  }, [refresh, running, added]);
 
   return { list, refresh: useCallback(() => void refresh(), [refresh]) };
 }

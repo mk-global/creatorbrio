@@ -228,6 +228,8 @@ describe("action hierarchy", () => {
           "src/components/create/CreateFlow.tsx": 1,
           // "Confirm and create design" on the research screen's summary bar, which starts the design (#253).
           "src/components/research/DirectionForm.tsx": 1,
+          // "Create video" in the Studio's own navigation, the one create action on each of its sections (#507).
+          "src/components/studio/StudioNav.tsx": 1,
           // The Studio's "Create and open editor" for a blank timeline (#498).
           "src/components/studio/create/BlankScreen.tsx": 1,
           // The Studio's "Generate draft", which starts a video from footage or a topic (#498).

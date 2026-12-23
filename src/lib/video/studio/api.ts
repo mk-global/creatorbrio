@@ -13,6 +13,7 @@ import type { Production } from "@/types/production";
 import type {
   AppliedView,
   AutopilotRunView,
+  CollectionRequest,
   CollectionScenesView,
   DerivedFileName,
   FolderIndexView,
@@ -141,6 +142,11 @@ export class StudioApi {
     return (await this.call<{ collections: SourceCollectionView[] }>("GET", "/api/video/library/collections")).collections;
   }
 
+  /** Creates a collection with its rights, which never change afterwards (#420). */
+  async createCollection(request: CollectionRequest): Promise<SourceCollectionView> {
+    return (await this.call<{ collection: SourceCollectionView }>("POST", "/api/video/library/collections", request)).collection;
+  }
+
   /** A collection's transcripts searched for a line (#498): each hit's media, time and words. */
   async searchCollection(collectionId: string, query: string): Promise<TranscriptHitView[]> {
     return (await this.call<{ hits: TranscriptHitView[] }>("GET", `/api/video/library/collections/${enc(collectionId)}/search?q=${encodeURIComponent(query)}`)).hits;
@@ -151,9 +157,19 @@ export class StudioApi {
     return (await this.call<{ analyses: MediaAnalysisView[] }>("GET", `/api/video/library/media/${enc(mediaId)}`)).analyses;
   }
 
-  /** How many scenes each media of a collection has summarised (#419). */
+  /** Tries a failed analysis of a media once more (#422). */
+  retryAnalysis(mediaId: string, analyser: string): Promise<unknown> {
+    return this.call("POST", `/api/video/library/media/${enc(mediaId)}/retry`, { analyser });
+  }
+
+  /** How many scenes each media of a collection has summarised, the last run and what was spent (#419). */
   async collectionScenes(collectionId: string): Promise<CollectionScenesView> {
     return this.call("GET", `/api/video/library/collections/${enc(collectionId)}/scenes`);
+  }
+
+  /** Starts summarising a collection's scenes, which spends money: `capUsd` is the most scene summaries may ever spend here (#419). */
+  startScenes(collectionId: string, capUsd: number): Promise<unknown> {
+    return this.call("POST", `/api/video/library/collections/${enc(collectionId)}/scenes`, { capUsd });
   }
 
   /** Puts an imported media in a collection (#420), which gives it the collection's rights. */

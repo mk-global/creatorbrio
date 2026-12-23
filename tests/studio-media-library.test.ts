@@ -1,0 +1,163 @@
+/** Media Library's own rules (#507): seasons, a new collection, what scene summaries may spend, and what the footage step no longer does. */
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+
+import { CollectionCard, collectionStatus } from "@/components/studio/library/CollectionCard";
+import type { MediaReadiness } from "@/components/studio/create/useLibrary";
+import { SECTIONS, sectionOf, StudioNav } from "@/components/studio/StudioNav";
+import { refusesCollectionText } from "@/lib/video/media/collections";
+import { isCollectionId } from "@/lib/video/library/collection-id";
+import { MAX_SCENES_CAP_USD, type MediaProgress } from "@/lib/video/library/scene-run";
+import { SCENES_CALL_CAP_USD } from "@/lib/video/library/scenes";
+import { collectionIdFor, collectionProblem, collectionRequest, EMPTY_COLLECTION, type CollectionForm } from "@/lib/video/studio/collection-form";
+import { mediaLabel } from "@/lib/video/studio/media-labels";
+import { CALL_CAP_USD, MAX_CAP_USD, readCap, runSummary, sceneCounts } from "@/lib/video/studio/scene-summaries";
+import { bySeason } from "@/lib/video/studio/seasons";
+import type { CollectionScenesView, FolderIndexView, MediaView, SourceCollectionView } from "@/lib/video/studio/types";
+
+describe("the Studio's sections", () => {
+  it("are Overview, My Videos and Media Library, each a link that says which one is open", () => {
+    expect(SECTIONS.map((s) => s.label)).toEqual(["Overview", "My Videos", "Media Library"]);
+    expect(["videos", "library", null, "nowhere"].map(sectionOf)).toEqual(["videos", "library", "overview", "overview"]);
+    const markup = renderToStaticMarkup(createElement(StudioNav, { current: "library", onSection: () => {}, onCreate: () => {} }));
+    expect(markup.match(/<a [^>]*aria-current="page"/g)).toHaveLength(1);
+    expect(markup).toMatch(/href="\/studio\?section=library" aria-current="page"/);
+    expect(markup).toMatch(/href="\/studio"/);
+    expect(markup).toContain('aria-label="Create video"');
+  });
+});
+
+describe("a collection's seasons", () => {
+  const group = (names: string[]) => bySeason(names, (n) => n).map((s) => [s.title, s.items]);
+
+  it("puts seasons and episodes in order whatever order they were added in, then specials, then what has no code", () => {
+    const names = ["Show S10E01 Ten.mkv", "Show S02E10 B.mkv", "Trailer.mp4", "Show S02E09 A.mkv", "Show S00E01 Special.mkv", "Show S01E01 One.mkv"];
+    expect(group(names)).toEqual([
+      ["Season 1", [names[5]]],
+      ["Season 2", [names[3], names[1]]],
+      ["Season 10", [names[0]]],
+      ["Specials", [names[4]]],
+      ["Other videos", [names[2]]],
+    ]);
+  });
+
+  it("is one plain group when no name has an episode code, and none for an empty collection", () => {
+    expect(group(["b.mp4", "a 10.mp4", "a 2.mp4"])).toEqual([["Videos", ["a 2.mp4", "a 10.mp4", "b.mp4"]]]);
+    expect(group([])).toEqual([]);
+  });
+
+  it("reads 1x05 as an episode code and a frame size or shape as none", () => {
+    expect(mediaLabel("Show 1x05 The Door.mkv")).toEqual({ series: "Show", episode: "S01E05", title: "The Door" });
+    for (const name of ["Show S02E01E02 Both.mkv", "Show.S02E01-E02.Both.mkv", "Show S02E01v2 Both.mkv"]) expect(mediaLabel(name), name).toEqual({ series: "Show", episode: "S02E01", title: "Both" });
+    for (const name of ["Clip 1920x1080.mkv", "promo_9x16.mp4", "Launch teaser 9x16 v2.mov", "16x10 test.mp4", "Movie.2004.DD5.1x264.mkv", "Film.AAC2.0x265.mkv"]) expect(mediaLabel(name).episode, name).toBeNull();
+  });
+});
+
+describe("a new collection", () => {
+  const form = (over: Partial<CollectionForm> = {}): CollectionForm => ({ ...EMPTY_COLLECTION, title: "The Signal", basis: "third-party-exception", use: "publishable", ...over });
+
+  it("chooses none of the rights for the person, and says what is still missing", () => {
+    expect([EMPTY_COLLECTION.basis, EMPTY_COLLECTION.use]).toEqual([null, null]);
+    expect(collectionProblem(form({ title: " " }), [])).toMatch(/name/);
+    expect(collectionProblem(form({ basis: null }), [])).toMatch(/why/);
+    expect(collectionProblem(form({ use: null }), [])).toMatch(/published/);
+    expect(collectionProblem(form({ basis: "open-licence" }), [])).toMatch(/licence/);
+    expect(collectionProblem(form(), ["the signal "])).toMatch(/already/);
+    expect(collectionProblem(form(), ["Another"])).toBeNull();
+  });
+
+  it("becomes the request the server takes: a valid free id, credits by line or the title, and a licence only where it is the basis", () => {
+    expect(collectionRequest(form({ credits: " One \n\nTwo\n", licence: "left over", note: " why " }), new Set(["the-signal"]))).toEqual({
+      id: "the-signal-2",
+      title: "The Signal",
+      rights: { basis: "third-party-exception", licence: null, credits: ["One", "Two"], use: "publishable", note: "why" },
+    });
+    expect(collectionRequest(form({ basis: "open-licence", licence: " CC BY 4.0 " }), new Set()).rights).toMatchObject({ licence: "CC BY 4.0", credits: ["The Signal"], note: null });
+    for (const title of ["Amélie & Co. (2001)", "東京物語", "--", "x".repeat(200), `${"a".repeat(59)} b`]) {
+      const id = collectionIdFor(title, new Set([collectionIdFor(title, new Set())]));
+      expect(isCollectionId(id), title).toBe(true);
+    }
+    expect(refusesCollectionText("The Signal")).toBe(false);
+  });
+});
+
+describe("scene summaries in Media Library", () => {
+  const view = (over: Partial<CollectionScenesView> = {}): CollectionScenesView => ({
+    collectionId: "c",
+    media: [
+      { mediaId: "a", analysed: true, scenes: 4 },
+      { mediaId: "b", analysed: true, scenes: null },
+      { mediaId: "c", analysed: true, scenes: null, callUnsettled: true },
+      { mediaId: "d", analysed: false, scenes: null },
+    ],
+    run: null,
+    spentUsd: 2.5,
+    ...over,
+  });
+
+  it("states the server's own limits", () => {
+    expect([MAX_CAP_USD, CALL_CAP_USD]).toEqual([MAX_SCENES_CAP_USD, SCENES_CALL_CAP_USD]);
+  });
+
+  it("takes only a limit under which a call could be made, since the limit covers what is spent already", () => {
+    expect(readCap("5", 2.5)).toEqual({ cap: 5 });
+    expect(readCap(" $3.50 ", 2.5)).toEqual({ cap: 3.5 });
+    for (const typed of ["", "abc", "0", "-3", "3.49", "20.01", "Infinity"]) expect(readCap(typed, 2.5), typed).toHaveProperty("problem");
+    // The least it names is one it takes, whatever fraction of a cent is spent.
+    for (const spent of [0.1234, 2.4534, 0, 7.77]) {
+      const { problem } = readCap("0.5", spent) as { problem: string };
+      expect(readCap(/at least \$([\d.]+)/.exec(problem)![1], spent), problem).toHaveProperty("cap");
+    }
+  });
+
+  it("counts what is indexed, summarised and still open to a call, one cut short among them, and says how the last run ended", () => {
+    expect(sceneCounts(view())).toEqual({ indexed: 3, summarised: 1, left: 2, cutShort: 1 });
+    expect(runSummary(view())).toBeNull();
+    const media: MediaProgress[] = [{ mediaId: "a", state: "summarised" }, { mediaId: "b", state: "over_cap" }, { mediaId: "c", state: "failed", code: "call_failed" }, { mediaId: "d", state: "waiting" }];
+    const run = { collectionId: "c", capUsd: 5, state: "finished" as const, startedAt: "", media };
+    expect(runSummary(view({ run }))).toBe("Last run: 1 of 4 videos have summaries, 1 left out to stay within $5.00, 1 failed, 1 not indexed yet.");
+    expect(runSummary(view({ run: { ...run, state: "running" } }))).toBe("Writing summaries: 1 of 4 videos done.");
+  });
+});
+
+describe("a collection's card", () => {
+  const collection: SourceCollectionView = { id: "c", title: "The Signal", mediaIds: ["a"], createdAt: "", rights: { use: "internal-only" } };
+  const folder = (over: Partial<FolderIndexView>): FolderIndexView => ({ id: "f", collectionId: "c", path: "/Volumes/D/S", indexPath: "/Volumes/D/S - CreatorBrio index", state: "running", message: null, total: 3, ready: 1, failed: [], waiting: ["S01E02.mkv", "S01E03.mkv"], current: null, ...over });
+  const card = (folders: FolderIndexView[]) => renderToStaticMarkup(createElement(CollectionCard, { collection, media: new Map(), readiness: new Map(), folders, onOpen: () => {} }));
+
+  it("counts the videos still waiting, and shows a folder that stopped by itself before one that is running", () => {
+    expect(card([])).toMatch(/1 video(?!s)/);
+    expect(card([folder({})])).toContain("3 videos");
+    expect(card([folder({})])).toContain("Indexing");
+    const both = card([folder({}), folder({ id: "g", state: "paused", message: "connect its drive" })]);
+    expect(both).toContain("Needs attention");
+    expect(both).toContain("connect its drive");
+  });
+
+  it("says a finished collection is ready, one with a video of its own only once that video is, and nothing before it is read", () => {
+    const own = new Map([["a", { mediaId: "a", inPlace: false } as MediaView]]);
+    const said = (state: MediaReadiness["state"] | null, folders: FolderIndexView[] = []) => {
+      const { status, line } = collectionStatus(collection, own, new Map(state ? [["a", { state, words: null, shots: null, scenes: null }]] : []), folders);
+      return [status?.label ?? null, line];
+    };
+    const done = folder({ state: "finished", ready: 2, failed: [{ name: "S01E09.mkv", message: "damaged" }], waiting: [] });
+    expect(said("ready")).toEqual(["Ready", null]);
+    expect(said("preparing")).toEqual(["Preparing", null]);
+    expect(said(null)).toEqual([null, null]);
+    expect(said("no-speech")).toEqual([null, null]);
+    expect(said("failed")).toEqual(["Needs attention", "1 video could not be indexed."]);
+    expect(said("ready", [done])).toEqual(["Ready", "1 video could not be indexed."]);
+  });
+});
+
+describe("the footage step", () => {
+  it("chooses footage and never adds it: no import, folder or collection request is made from the creation screens", () => {
+    for (const file of ["LibraryScreen.tsx", "DirectionScreen.tsx", "useLibrary.ts", "useFolders.ts"]) {
+      const source = readFileSync(path.join(process.cwd(), "src/components/studio/create", file), "utf8");
+      expect(source, file).not.toMatch(/importMedia|indexFolder|addToCollection|createCollection|controlFolder|startScenes/);
+    }
+  });
+});

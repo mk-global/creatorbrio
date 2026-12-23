@@ -24,6 +24,8 @@ export interface CreationDraft {
   collectionId: string | null;
   /** The chosen media of the collection, in its order. */
   mediaIds: string[];
+  /** The person chose or cleared the media themselves, so the collection's default is not chosen again (#507). */
+  picked?: boolean;
   presetId: string;
   title: string;
   direction: string;
@@ -85,6 +87,7 @@ export function readDraft(kind: CreationKind, storage: () => Storage = () => win
     kind,
     collectionId: typeof v.collectionId === "string" ? v.collectionId : null,
     mediaIds: Array.isArray(v.mediaIds) ? v.mediaIds.filter((m): m is string => typeof m === "string") : [],
+    ...(v.picked === true ? { picked: true } : {}),
     presetId: typeof v.presetId === "string" ? v.presetId : emptyDraft(kind).presetId,
     title: text(v.title),
     direction: text(v.direction),

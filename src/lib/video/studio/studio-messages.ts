@@ -22,6 +22,8 @@ export function importErrorMessage(error: ApiErrorLike): string {
       return "That file is inside CreatorBrio's own data folder. Choose the original file instead.";
     case "too_large":
       return "That file is larger than CreatorBrio can import (32 GiB).";
+    case "not_a_video":
+      return "That file is not a video, so it was not added to the collection.";
     case "unsupported_media":
       return "That file is not a video, sound or still image CreatorBrio can read.";
     case "tool_missing":
@@ -46,6 +48,32 @@ export function folderErrorMessage(error: ApiErrorLike): string {
       return UNREACHABLE;
     default:
       return `${error.message.charAt(0).toUpperCase()}${error.message.slice(1).replace(/\.$/, "")}.`;
+  }
+}
+
+/** Why a collection was not created (#507). */
+export function collectionErrorMessage(error: ApiErrorLike): string {
+  switch (error.code) {
+    case "collection_exists":
+      return "A collection with this name exists already. Choose another name.";
+    case "network_error":
+      return UNREACHABLE;
+    default:
+      return `The collection was not created: ${error.message}`;
+  }
+}
+
+/** Why scene summaries did not start (#507): nothing was spent by the refused request. */
+export function scenesErrorMessage(error: ApiErrorLike): string {
+  switch (error.code) {
+    case "run_in_progress":
+      return "Scene summaries are being written already. Wait until they finish, then start again.";
+    case "ledger_unreadable":
+      return "The record of what scene summaries have spent cannot be read, so nothing was started.";
+    case "network_error":
+      return UNREACHABLE;
+    default:
+      return `Scene summaries were not started: ${error.message}`;
   }
 }
 
@@ -84,15 +112,15 @@ export function createErrorMessage(error: ApiErrorLike): string {
  */
 export function startErrorMessage(error: ApiErrorLike, films = 0): string {
   if (error.code === "invalid_field" && /^(collectionId|mediaIds) /.test(error.message)) {
-    return "The video was not started: your footage could not be used. It may have been removed, or a chosen film is not transcribed yet. Go back to Footage and choose it again.";
+    return "The video was not started: your footage could not be used. It may have been removed, or a chosen video is not transcribed yet. Go back to Footage and choose it again.";
   }
   if (error.code === "invalid_field" && /^brandId /.test(error.message)) return "The video was not started: the brand could not be found. Choose another brand.";
   if (error.code === "source_unavailable") return "The video was not started: your footage cannot be reached. Connect the drive it is on, then try again.";
   if (error.code === "source_too_large") {
     // One film over the limit cannot be helped by choosing fewer: research cannot read a film in parts yet.
     return films === 1
-      ? "The video was not started: this film is longer than one video's research can read, and reading a film in parts is not built yet. Choose a shorter film."
-      : `The video was not started: the ${films > 1 ? `${films} films` : "films"} you chose are more than one video's research can read. Go back to Footage and choose fewer films.`;
+      ? "The video was not started: this footage is longer than the research for one video can read, and reading it in parts is not built yet. Choose a shorter one."
+      : `The video was not started: the ${films > 1 ? `${films} videos` : "videos"} you chose are more than the research for one video can read. Go back to Footage and choose fewer videos.`;
   }
   return createErrorMessage(error);
 }

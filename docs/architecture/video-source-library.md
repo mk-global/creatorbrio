@@ -343,7 +343,7 @@ The log events are `[video library] collection_created` and `media_collected`, w
 
 ## Indexing a folder in place
 
-A person names a folder and a collection, and every supported video in the folder and its subfolders becomes media of that collection, without being copied (#505; `src/lib/video/library/folder-index.ts`).
+A person names a folder and a collection, in the Studio's [Media Library](video-studio-page.md#sections), and every supported video in the folder and its subfolders becomes media of that collection, without being copied (#505; `src/lib/video/library/folder-index.ts`).
 It adds nothing to what a video goes through: each is [referenced](video-media-registry.md#referencing-a-video-in-place), put in the collection and processed by the same jobs as an import.
 
 - **What is found.** Files named mp4, m4v, mov, mkv, avi, webm, ts, m2ts, mts, mpg, mpeg, wmv, flv or ogv, in name order with numbers read as numbers, so season 2 comes before season 10.
@@ -364,10 +364,10 @@ It adds nothing to what a video goes through: each is [referenced](video-media-r
 
 | Route | Answers |
 |---|---|
-| `GET /api/video/library/folders` | `{ folders }`: each with its path, its working folder's name, its state (`running`, `paused` with a `message` when it paused by itself, `finished`), how many videos it has and how many are ready, the failed ones by name with the reason, and the video in hand with its step. |
+| `GET /api/video/library/folders` | `{ folders }`: each with its path (`path`), its working folder's path (`indexPath`), its state (`running`, `paused` with a `message` when it paused by itself, `finished`), how many videos it has and how many are ready, the failed ones by name with the reason, the names of those not in the library yet (`waiting`), and the video in hand with its step. |
 | `POST /api/video/library/folders` | `{ collectionId, path }` starts indexing (202, `{ folder }`), or goes on with a folder already added. `invalid_id`, `invalid_path`, `not_a_folder`, `inside_data_directory`, `folder_too_large` and `no_videos` are 400; `folder_unreadable` is 403; `not_found` and `collection_not_found` are 404; `folder_not_writable` is 409. |
 | `POST /api/video/library/folders/:id` | `{ action: "pause" }` or `{ action: "resume" }` (200, `{ folder }`); `folder_not_indexed` is 404. |
-| `GET /api/video/library/browse?path=` | `{ path, parent, folders }`: the names and paths of the folders inside one, or, without a path, the connected drives and the home folder. |
+| `GET /api/video/library/browse?path=` | `{ path, parent, folders, videos }`: the names and paths of the folders inside one and of the supported videos directly in it, or, without a path, the connected drives and the home folder with `videos` empty. |
 
 A person only; agents are refused.
 These are the only video routes that answer with paths, because choosing a folder is what they are for; the log events (`folder_index_started`, `folder_video_registered`, `folder_video_failed`, `folder_index_paused`, `folder_index_finished`) hold ids, counts and codes only.
