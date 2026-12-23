@@ -22,6 +22,7 @@ import { framingFor, type PictureSize, type StillMotion } from "@/lib/video/stil
 import type { AudioClip, Clip, Keyframe, Production, StillClip, Track, VideoClip } from "@/types/production";
 import { captionCues, clipEnd, documentIds, findClip, gainOf, keepGain, neighbours, newClipId, sourceLimits, trimRange, type Edit } from "./edits";
 import { mediaLabel, mediaName } from "./media-placement";
+import { sceneRanges } from "./story";
 import type { MediaView, ProductionOp } from "./types";
 
 /** How long a frame is held when a clip is frozen, and when a frame is placed from Media, in seconds. */
@@ -414,6 +415,9 @@ function keepLooks(clip: Clip, clipId: string, from: number, to: number): Produc
  * Places a frame of a library video at the playhead on the images track, over
  * whatever is there for its length and nothing else: clips under it are cut
  * back, and one that runs on past it continues as if it had kept playing.
+ * Over a scene's picture it is that scene's, and ends where the scene does at
+ * the latest: a scene's length is measured from all its clips, so running past
+ * it would move every later scene when automatic production next lays them out.
  */
 export function planUseFrame(production: Production, media: MediaView, frameUs: number, playheadFrame: number, clipId: string, seconds = USE_FRAME_SECONDS): HoldPlan {
   const track = production.timeline.tracks.find((t) => t.id === STUDIO_TRACKS.images);
@@ -422,7 +426,9 @@ export function planUseFrame(production: Production, media: MediaView, frameUs: 
   if (media.facts.durationUs !== undefined && frameUs >= media.facts.durationUs) return refuse("The video ends before this moment.");
   const start = Math.max(0, Math.round(playheadFrame));
   const lane = [...track.clips].sort((a, b) => a.start - b.start);
-  const end = start + Math.max(1, Math.round(seconds * production.format.fps));
+  const sceneId = pictureAt(production, start)?.sceneId;
+  const sceneEnd = sceneId === undefined ? Number.POSITIVE_INFINITY : sceneRanges(production).get(sceneId)!.end;
+  const end = Math.min(start + Math.max(1, Math.round(seconds * production.format.fps)), sceneEnd);
 
   const ops: ProductionOp[] = [];
   if (!production.media.some((m) => m.mediaId === media.mediaId)) ops.push({ op: "addMedia", media: { mediaId: media.mediaId, role: "b-roll", label: mediaLabel(mediaName(media)) } });
@@ -437,7 +443,6 @@ export function planUseFrame(production: Production, media: MediaView, frameUs: 
       ops.push({ op: "trimClip", clipId: rightId, edge: "in", toFrame: end }, ...keepLooks(clip, rightId, end - clip.start, clip.duration));
     }
   }
-  const sceneId = pictureAt(production, start)?.sceneId;
   ops.push({ op: "insertClip", trackId: track.id, clip: { kind: "still", id: clipId, start, duration: end - start, mediaId: media.mediaId, frameUs, ...(sceneId !== undefined ? { sceneId } : {}) } });
   return planned("Use a frame", ops, clipId);
 }
