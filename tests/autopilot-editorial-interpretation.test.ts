@@ -1,3 +1,4 @@
+import { STORY_EDITOR_SYSTEM_PROMPT } from "@/lib/video/autopilot/story-review";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -151,7 +152,9 @@ describe("the critic of a run made from a source collection", () => {
     await ws.create("Make a short film essay about waiting for a signal");
     const { run } = await pass();
     expect(run.state, run.reason ?? "").toBe("idle");
-    expect(critic.length).toBe(2);
+    expect(critic.length).toBe(3);
+    // The whole story is read first (#515), then each chapter.
+    expect(critic.shift()!.systemPrompt).toBe(STORY_EDITOR_SYSTEM_PROMPT);
     for (const c of critic) {
       expect(c.systemPrompt).toBe(SOURCE_CRITIC_SYSTEM_PROMPT);
       expect(c.schema).toEqual(SOURCE_CRITIC_SCHEMA);

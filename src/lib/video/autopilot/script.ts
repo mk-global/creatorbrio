@@ -17,6 +17,8 @@
 import { createHash } from "node:crypto";
 
 import { isBoundedText } from "@/lib/creative-brief";
+import { storyPlanProblem } from "@/lib/story-plan";
+import { playbookFacts } from "@/lib/video-playbook";
 import { untrustedPageContent } from "@/lib/source-text";
 import { FORBIDDEN_TEXT, textLength } from "@/lib/video/capabilities/params";
 import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
@@ -26,10 +28,13 @@ import { spokenWords } from "@/lib/video/production/narration";
 import { LIMITS } from "@/lib/video/production/limits";
 import {
   HOOK_TECHNIQUES,
+  NARRATION_TONES,
   SECTION_ROLES,
+  type NarrationTone,
   type Production,
   type SourceRange,
   type SpokenAnchor,
+  type StoryPlan,
 } from "@/types/production";
 import { NARRATION_TAIL_MS } from "./narration";
 import { dialogueSceneMs, MIN_SECTION_MS, narratorSceneMs, sectionMs, speechMs } from "./scene-length";
@@ -279,6 +284,7 @@ export function scriptFacts(doc: Production, brandName: string, budget: ScriptBu
     mustInclude: brief.mustInclude.map((i) => i.text),
     mustAvoid: brief.mustAvoid.map((i) => i.text),
     brand: brandName,
+    playbook: playbookFacts(brief.playbook, brief.targetDurationMs, doc.workflow === "hybrid"),
     platform: doc.format.platform,
     targetSeconds: {
       min: Math.round(brief.targetDurationMs.min / 1000),
@@ -308,6 +314,8 @@ export interface ScriptLineProposal {
   claimIds: string[];
   /** Only on a line of a dialogue section: what its quotation resolved to. */
   quote?: QuotedLine;
+  /** Only on a narrator line of a source script (#515): the tone it is said in, never part of its words. */
+  tone?: NarrationTone;
 }
 
 export interface ScriptSectionProposal {
@@ -327,6 +335,8 @@ export interface ScriptProposal {
     title: string;
     sections: ScriptSectionProposal[];
   }>;
+  /** The story the script tells, as a source script's writer planned it (#515). */
+  story?: StoryPlan;
 }
 
 /** The bounds of a dialogue section (#477): its lines, the words of each quotation, and the stretch of one media it plays. */
@@ -358,7 +368,7 @@ export function plannedSectionMs(section: ScriptSectionProposal, wpm: number, fp
 }
 
 /** A section's expected length before narration is bought: a dialogue section's planned length, a narrator section's words at `wpm` and the tail. */
-function expectedSectionMs(section: ScriptSectionProposal, wpm: number, fps: number): number {
+export function expectedSectionMs(section: ScriptSectionProposal, wpm: number, fps: number): number {
   return section.kind === "dialogue" ? plannedSectionMs(section, wpm, fps) : narratorSceneMs(section.lines, wpm);
 }
 
@@ -581,6 +591,7 @@ export function isScriptProposal(
 ): value is ScriptProposal {
   if (!isRecord(value) || !Array.isArray(value.hooks) || !Array.isArray(value.chapters)) return false;
   if (value.hooks.length < 1 || value.hooks.length > SCRIPT_LIMITS.hooks) return false;
+  if (value.story !== undefined && storyPlanProblem(value.story) !== null) return false;
   for (const h of value.hooks) {
     if (
       !isRecord(h) ||
@@ -619,6 +630,7 @@ export function isScriptProposal(
         if (!isRecord(l) || typeof l.text !== "string" || !usable(l.text, SCRIPT_LIMITS.line) || !isClaimIds(l.claimIds, known)) return false;
         // A narrator line quotes nothing; a quoted line cites the one observation it quotes and holds what its quotation resolved to.
         if (dialogue ? (l.claimIds as string[]).length !== 1 || !isQuotedLine(l.quote) || spokenWords(l.text).length < DIALOGUE_LIMITS.minWords : l.quote !== undefined) return false;
+        if (l.tone !== undefined && (dialogue || !(NARRATION_TONES as readonly unknown[]).includes(l.tone))) return false;
       }
       if (dialogue && dialogueBoundsBroken((sec.lines as ScriptLineProposal[]).map((l) => l.quote!)) !== null) return false;
     }
@@ -748,6 +760,7 @@ export function scriptOps(
                 text: line.text,
                 claimIds: line.claimIds,
                 estimatedMs: speechMs(line.text, wpm),
+                ...(line.tone ? { delivery: { rate: 1, tone: line.tone } } : {}),
               },
         });
         lineIds.push(lineId);
@@ -800,6 +813,7 @@ export function scriptOps(
       hookSceneId: SCENE_ID(0),
       targetDurationMs: total,
       rationale: "Narrated script in chapters, one scene per section",
+      ...(proposal.story ? { plan: proposal.story } : {}),
     },
   });
   return ops;

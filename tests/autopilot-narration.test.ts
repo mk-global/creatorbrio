@@ -145,7 +145,7 @@ const said = (d: Production, s: Scene) => narrationText(d, s, narratableClaimIds
 const speakingScenes = (d: Production) => d.storyboard!.scenes.filter((s) => said(d, s) !== "");
 const transcriptOf = async (mediaId: string) => (await readTranscript(ws.store.root, ID, mediaId))!;
 /** The characters the stand-in charges for every scene's take: the text sent, respellings applied. */
-const charactersFor = (d: Production, scenes: Scene[]) => scenes.reduce((sum, s) => sum + expectedCharacters(said(d, s), sectionDirection(d.voice!, d, s, narratableClaimIds(d))), 0);
+const charactersFor = (d: Production, scenes: Scene[]) => scenes.reduce((sum, s) => sum + expectedCharacters(said(d, s), sectionDirection(d.voice!, d, s, narratableClaimIds(d)), "elevenlabs", DEFAULT_NARRATION_MODELS.elevenlabs), 0);
 /** The compiled captions of a scene's clip, as preview, render and export show them. */
 const compiledCaptions = async (d: Production, scene: Scene) => {
   const compiled = await service.preview(d);
@@ -386,7 +386,7 @@ describe("a narrated run", () => {
       await pass({ cap: 1 });
       const d = await doc();
       const s = speakingScenes(d)[0];
-      return expectedCharacters(said(d, s), sectionDirection({ ...voiceSnapshot(NARRATION)!, model: DEFAULT_NARRATION_MODELS.elevenlabs! }, d, s, narratableClaimIds(d)));
+      return expectedCharacters(said(d, s), sectionDirection({ ...voiceSnapshot(NARRATION)!, model: DEFAULT_NARRATION_MODELS.elevenlabs! }, d, s, narratableClaimIds(d)), "elevenlabs", DEFAULT_NARRATION_MODELS.elevenlabs);
     })();
     expect(engine.requests).toHaveLength(0);
     expect((await ledger().readRun())!.state).toBe("budget_exhausted");
@@ -765,7 +765,7 @@ describe("a narrated run", () => {
       engine = failing;
       const first = await pass();
       const scene = speakingScenes(await doc())[0];
-      const expected = expectedCharacters(said(await doc(), scene), sectionDirection((await doc()).voice!, await doc(), scene, narratableClaimIds(await doc())));
+      const expected = expectedCharacters(said(await doc(), scene), sectionDirection((await doc()).voice!, await doc(), scene, narratableClaimIds(await doc())), "elevenlabs", DEFAULT_NARRATION_MODELS.elevenlabs);
       expect(first.run.state).toBe("failed");
       expect(first.report.findings).toContainEqual(expect.objectContaining({ code: "narration_take_failed", sceneId: scene.id, retryCharacters: expected, message: expect.stringContaining(`press Try once more and resume to send the same request once more (about ${expected} characters, charged again)`) }));
       // The scene is named once: the Studio puts it before a finding about it, and the run's reason names it by its place.
@@ -861,7 +861,7 @@ describe("a narrated run", () => {
     it("is never offered again once sent, even when the server stopped before its answer came", { timeout: 60_000 }, async () => {
       const held = new ChargedThenHeld();
       const { scene } = await retryOut(held);
-      const expected = expectedCharacters(said(await doc(), scene), sectionDirection((await doc()).voice!, await doc(), scene, narratableClaimIds(await doc())));
+      const expected = expectedCharacters(said(await doc(), scene), sectionDirection((await doc()).voice!, await doc(), scene, narratableClaimIds(await doc())), "elevenlabs", DEFAULT_NARRATION_MODELS.elevenlabs);
       // Marked and the press used up before it was sent.
       expect(await failedRecord(scene.id)).toMatchObject({ outputs: { retried: "true", retryOutcome: "unknown" } });
       expect((await ledger().readRun())!.narrationRetries).toBeUndefined();
@@ -1630,6 +1630,32 @@ describe("a run narrated by Eleven v4 (#510)", () => {
     expect((await compiledCaptions(d, scenes[1])).text).not.toMatch(/dry|\[/);
     await pass({ brand: V4 });
     expect(engine.requests).toHaveLength(bought + 1);
+  });
+
+  it("holds the cues' characters against the cap before a scene is sent (#512)", { timeout: 60_000 }, async () => {
+    await ws.create("Explain why morning light helps you sleep");
+    await targetTheNarrationMeets();
+    await pass({ cap: null, brand: V4 });
+    const scene = speakingScenes(await doc())[0];
+    const line = lines(await doc()).find((l) => scene.scriptLineIds.includes(l.id))!;
+    await personChange([{ op: "editScriptLine", lineId: line.id, delivery: { rate: 1, tone: "dry" } }]);
+    const d = await doc();
+    const words = [...narrationText(d, scene, narratableClaimIds(d))].length;
+    // Room for the words and not for the tone's cue: nothing may be sent.
+    await ledger().updateRun((r) => ({ ...r!, budget: { ...r!.budget, narrationCapCharacters: words } }));
+    const { run } = await pass({ brand: V4 });
+    expect(run).toMatchObject({ state: "budget_exhausted", reason: expect.stringContaining("more than the") });
+    expect(engine.requests).toHaveLength(0);
+  });
+
+  it("pauses by what comes next: a line running on, a quoted scene, a new chapter, the end (#512)", () => {
+    const scene = (id: string, line: string) => ({ id, scriptLineIds: [line] });
+    const section = (id: string, line: string, anchor?: object) => ({ id, lines: [{ id: line, text: "Words.", speaker: "narrator", ...(anchor ? { spoken: anchor } : {}) }] });
+    const document = {
+      script: { sections: [section("s1", "l1"), section("s2", "l2", { mediaId: "m", fromWordId: "a", toWordId: "b" }), section("s3", "l3"), section("s4", "l4"), section("s5", "l5")], chapters: [{ id: "c1", sectionIds: ["s1", "s2", "s3", "s4"] }, { id: "c2", sectionIds: ["s5"] }] },
+      storyboard: { scenes: [scene("a", "l1"), scene("b", "l2"), scene("c", "l3"), scene("d", "l4"), scene("e", "l5")] },
+    } as unknown as Production;
+    expect(["a", "b", "c", "d", "e"].map((id) => joinTailMs(document, id))).toEqual([JOIN_TAIL_MS.dialogue, JOIN_TAIL_MS.runsOn, JOIN_TAIL_MS.runsOn, JOIN_TAIL_MS.chapter, JOIN_TAIL_MS.end]);
   });
 
   it("keeps every take a v4 voice was bought before, and the pauses it was laid out with, and buys nothing again", { timeout: 60_000 }, async () => {

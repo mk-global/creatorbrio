@@ -59,7 +59,7 @@ The screens for making a video and the editor keep their own headers and do not 
 ## Making a video
 
 Each screen is in the address (`?create=library`, then `&step=direction`; `?create=topic`; `?create=blank`), so Back and Forward move between them, and what the person entered is kept for the browser tab (`creation-prefs.ts`) until the video starts, so going back loses nothing.
-Choices that are a preference (platform, length, brand, narration, dialogue) are remembered on this computer for the next video.
+Choices that are a preference (platform, length, brand, narration, dialogue) are remembered on this computer for the next video, but never over what the brand says now ([video-playbook.md](video-playbook.md#what-comes-first)) (#512).
 
 1. **Footage** (from the library only).
    The source library's collections are listed newest first, each with a frame, its number of videos and whether its rights keep it internal.
@@ -76,7 +76,9 @@ Choices that are a preference (platform, length, brand, narration, dialogue) are
    A preset is a sentence of direction written into the instruction after the person's own words, saying that their direction wins where the two differ, so the engine, its prompts and its fingerprints are unchanged, and topic research, which searches the web from the instruction's opening words, searches for what the person asked about.
    The person writes a working title (the production's name; without one the page names it from the person's own direction, never the preset's sentence, by the server's rule, `nameFromText()`), the creative direction and optional additional instructions, up to 10,000 characters in all with line breaks kept, counted as the server stores them.
    The panel beside it shows what the video is made from and only what changes the video: platform, length, brand, narration on or off with the voice it would use, how much of the original dialogue to use (from footage), and how captions are made.
-   The brand starts on the one remembered, else the one chosen for new work when its own voice can narrate here, else the first whose own voice can, else, when this computer offers local voices, the one chosen for new work when it has no voice of its own, else the first brand with none, before any brand whose voice needs an engine not set up here (#502).
+   It also shows the brand's [Video Playbook](video-playbook.md), readable in place, with a switch that leaves it out of this video (#512); a brand's mix is where the dialogue choice starts, as **Playbook**, with its seconds for the chosen length.
+   Nothing has to be confirmed, and a brand without a playbook is offered a link to set one up.
+   The brand starts on the last video's, or on one chosen for new work since that video (#515); with neither known, on the one chosen for new work when its own voice can narrate here, else the first whose own voice can, else, when this computer offers local voices, the one chosen for new work when it has no voice of its own, else the first brand with none, before any brand whose voice needs an engine not set up here (#502).
    The voice is the brand's own when it can narrate here, as the server resolves it (`narration-choice.ts`).
    When it cannot (the brand has none, or its engine is not set up) and the local speech server lists its voices, the panel offers a **Voice** from that list, the one chosen last time while it is offered, with a note that it costs nothing; the start sends it as the video's own voice (`voice`), and the brand's stored voice is unchanged (#502).
    With no list, a brand without a working voice cannot narrate, and the panel says to set one on the Brands screen.
@@ -157,6 +159,7 @@ All three stay mounted, so an unsaved draft and a scroll position are kept; the 
 
 - **Story** (`StoryPanel.tsx`) is the script as the [Outline](#automatic-production) edits it, placed on the timeline: its chapters, when each scene plays, and who says each line.
   A scene's time is a button that moves the player to its start, and choosing a title or a line moves the player to its scene unless it is there already; the scene playing is marked.
+  Above a video made from footage it says the story in a few lines (#515): the question, the point of view, why it opens as it does, its beats and ending, any picture that would help, and what the review of the whole story suggests, none of which asks for a decision.
   A line is marked **Narration**, **On camera**, **Character** (in a script a person or an agent wrote), or **Original dialogue** with the film's episode code (its title when its file name has none) and the time in the film the scene's footage of it begins.
   That time is read from the clip on the timeline (`lineVoice` in `src/lib/video/studio/story.ts`): the production does not hold the film's transcript, so it is where the passage begins, never where one word is.
   The mark also describes the line's field, so it is heard on it.
@@ -215,6 +218,9 @@ When the run reads **Interrupted**, the report shown is the last finished pass's
 An interrupted run is one the server stopped in the middle of a pass, or one a Resume marked as running whose pass never began, because the server stopped first or another process held the run's lease.
 A pass whose report was never written is named the same way, its predecessor's headline reading "the last reported", and with no report at all the panel says there is no pass report to show yet rather than that no pass has finished.
 Beside the report are a budget field and a narration budget field in characters (`NarrationBudgetForm.tsx`; setting one on a silent run narrates it, one set while a pass works is acted on by one more pass after it, and a failed or budget-stopped run goes on only when the person presses Resume), and the script is in the Story tab, as the **Outline**: each scene's title and caption (for a narrated script, each of the scene's spoken lines, up to 300 characters), edited in place with `editScene` and `editScriptLine` through the session like any other edit.
+Under the budgets the panel says which voice the video is narrated in, and when its brand's voice has changed since and can narrate on this computer, offers to use it (`VideoVoice.tsx`, #512).
+A video never follows its brand by itself, so this is also how a voice or model the provider refused is replaced: choose another in the brand, then press the button.
+It is one `setVoice` edit; the video is then narrated again within the narration budget, except scenes the person edited or locked, which keep the narration they have, and undo brings back the earlier voice and the takes already paid for.
 While more of the opened panel lies below what it shows, a fade at its foot says so until the end is reached, since macOS hides the scroll bar (`useMoreBelow.ts`, #335); the fade is decorative and hidden from assistive technology, takes no space, and appears without animation when the person prefers reduced motion.
 A spoken line that cites research claims is released by rewriting it there: the edit also sends `claimIds: []`, so the line becomes the person's own words, no longer held from narration or revised when a claim changes (the Studio cannot edit claims), and a note beside the lines says so (`tests/studio-outline.test.ts`).
 The Outline marks each spoken line held from narration, beside its field and in the field's border, in the Warning tone (it needs attention; nothing failed), and the field is described by the mark.

@@ -1,5 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { AspectRatio, Carousel, Slide } from "@/types/carousel";
+import { isBoundedText } from "@/lib/creative-brief";
+import type { BrandPlaybook } from "@/types/playbook";
 import type { BrandColors, BrandConfig, BrandFonts, BrandNarration, BrandNarrationDirection } from "@/types/brand";
 import { LIMITS } from "@/lib/video/production/limits";
 import { ID_PATTERN } from "@/lib/video/production/primitives";
@@ -96,10 +98,12 @@ export function pickSlideUpdate(body: unknown): SlideUpdate {
 
 /** Fields `PUT /api/brand` may change. Timestamps stay server-owned. */
 export type BrandUpdate = Partial<
-  Omit<BrandConfig, "createdAt" | "updatedAt" | "narration">
+  Omit<BrandConfig, "createdAt" | "updatedAt" | "narration" | "playbook">
 > & {
   /** Set only through `pickBrandNarration`: a new narration default, or null to remove it. */
   narration?: BrandNarration | null;
+  /** Set only through `pickBrandPlaybook`: a new playbook, or null to remove it. */
+  playbook?: BrandPlaybook | null;
 };
 
 const BRAND_COLOR_KEYS: (keyof BrandColors)[] = [
@@ -164,6 +168,8 @@ export function pickBrandUpdate(body: unknown): BrandUpdate {
   return update;
 }
 
+/** The longest name a creator gives a voice (#512). */
+export const VOICE_NAME_MAX = 80;
 export const BRAND_PRONUNCIATIONS_MAX = LIMITS.count.pronunciations;
 
 /**
@@ -185,8 +191,8 @@ export function pickBrandNarration(body: unknown, stored?: BrandNarration): { ok
   if (stored !== undefined && isDeepStrictEqual(input.narration, stored)) return { ok: true };
   const n = asRecord(input.narration);
   const keys = Object.keys(n);
-  if (typeof input.narration !== "object" || Array.isArray(input.narration) || keys.some((k) => !["engine", "voiceId", "model", "pronunciations", "direction"].includes(k))) {
-    return { ok: false, error: "narration must be { engine, voiceId, model?, pronunciations?, direction? }" };
+  if (typeof input.narration !== "object" || Array.isArray(input.narration) || keys.some((k) => !["engine", "voiceId", "voiceName", "model", "pronunciations", "direction"].includes(k))) {
+    return { ok: false, error: "narration must be { engine, voiceId, voiceName?, model?, pronunciations?, direction? }" };
   }
   // One of the production's own engines.
   const engine = NARRATION_ENGINES.find((e) => e === n.engine);
@@ -194,6 +200,10 @@ export function pickBrandNarration(body: unknown, stored?: BrandNarration): { ok
   // The production's own rules, so a brand default can always become a production's voice.
   if (typeof n.voiceId !== "string" || !ID_PATTERN.test(n.voiceId)) return { ok: false, error: "narration.voiceId must be a voice identifier of letters, digits, '-' or '_' (at most 64 characters)" };
   const narration: BrandNarration = { engine, voiceId: n.voiceId };
+  if (n.voiceName !== undefined) {
+    if (!isBoundedText(n.voiceName, VOICE_NAME_MAX) || /[\t\n]/.test(n.voiceName)) return { ok: false, error: `narration.voiceName is one line of at most ${VOICE_NAME_MAX} characters` };
+    narration.voiceName = n.voiceName.trim();
+  }
   if (n.model !== undefined) {
     if (typeof n.model !== "string" || !NARRATION_MODEL_PATTERN.test(n.model)) return { ok: false, error: "narration.model must be a model name of letters, digits, '.', '-' or '_' (at most 64 characters)" };
     narration.model = n.model;

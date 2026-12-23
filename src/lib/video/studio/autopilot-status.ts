@@ -117,6 +117,8 @@ const STEP_LABEL: Record<string, string> = {
   "verify-claim": "Check claim",
   script: "Script",
   "revise-line": "Revise line",
+  "review-story": "Review the whole story",
+  "rewrite-story": "Rewrite the story",
   "review-chapter": "Review chapter",
   "repair-chapter": "Repair chapter",
   outline: "Outline",

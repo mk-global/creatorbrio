@@ -11,16 +11,20 @@ import type { Brand, BrandConfig } from "@/types/brand";
 import { DEFAULT_BRAND } from "@/types/brand";
 import { brandSaveTarget } from "@/lib/brand-save-target";
 import { narrationFromForm, voiceFormOf, type VoiceForm } from "@/lib/brand-voice";
+import { playbookFormOf, playbookFromForm, type PlaybookForm } from "@/lib/playbook-form";
 import { cn } from "@/lib/utils";
+import { moveComparison } from "@/lib/voice-auditions";
 import { ColorFields, FontField, LogoField, StyleWords } from "./BrandFields";
 import { BrandVoiceFields } from "./BrandVoiceFields";
+import { PlaybookFields } from "./PlaybookFields";
+import { VoiceAuditions } from "./VoiceAuditions";
 
 /**
- * One brand's colours, fonts, logo, style words (#175) and narration voice
- * (#366), replacing the five-step brand dialog. It saves the whole brand, as
+ * One brand's colours, fonts, logo, style words (#175), narration voice (#366)
+ * and Video Playbook (#512), replacing the five-step brand dialog. It saves the whole brand, as
  * that dialog did, to the brand's own route; the server keeps only the fields
  * a person may set. Every design made after saving uses it; existing slides
- * are not redrawn, and a video keeps the voice it started with.
+ * are not redrawn, and a video keeps the voice and playbook it started with.
  */
 export function BrandEditor({ existing }: { existing: Brand | null }) {
   const { reload, toast } = useApp();
@@ -30,15 +34,17 @@ export function BrandEditor({ existing }: { existing: Brand | null }) {
   const [error, setError] = useState<string | null>(null);
   const [badColors, setBadColors] = useState<string[]>([]);
   const [voice, setVoice] = useState<VoiceForm>(() => voiceFormOf(existing?.narration));
+  const [playbookForm, setPlaybookForm] = useState<PlaybookForm>(() => playbookFormOf(existing?.playbook));
   const isNew = existing === null;
+  const playbook = playbookFromForm(playbookForm, existing?.playbook);
   const narration = narrationFromForm(voice, existing?.narration);
-  const canSave = draft.name.trim().length > 0 && badColors.length === 0 && narration.ok && !saving;
+  const canSave = draft.name.trim().length > 0 && badColors.length === 0 && narration.ok && playbook.ok && !saving;
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canSave) return;
     const target = brandSaveTarget(isNew ? "create" : "edit", existing?.id);
-    if (!target || !narration.ok) return;
+    if (!target || !narration.ok || !playbook.ok) return;
     setSaving(true);
     setError(null);
     try {
@@ -46,10 +52,11 @@ export function BrandEditor({ existing }: { existing: Brand | null }) {
         method: target.method,
         headers: { "Content-Type": "application/json" },
         // No narration key at all when nothing is stored and none is set; null removes the stored one.
-        body: JSON.stringify({ ...draft, narration: narration.narration }),
+        body: JSON.stringify({ ...draft, narration: narration.narration, playbook: playbook.playbook }),
       });
       const body = (await res.json().catch(() => ({}))) as Brand & { error?: string };
       if (!res.ok) throw new Error(body.error || `Saving failed with status ${res.status}.`);
+      if (isNew) moveComparison("new", body.id);
       // A new brand becomes the one new work uses, as it did before.
       await reload(isNew ? body.id : undefined);
       toast(isNew ? `Created ${body.name}. New projects use it.` : `Saved ${body.name}.`);
@@ -133,6 +140,17 @@ export function BrandEditor({ existing }: { existing: Brand | null }) {
               The voice automatic production narrates this brand&apos;s videos with. A video keeps the voice it started with; one that started without a voice takes this one when it is next narrated.
             </p>
             <BrandVoiceFields form={voice} onChange={setVoice} stored={existing?.narration} keptPronunciations={Object.keys(existing?.narration?.pronunciations ?? {}).length} />
+            <VoiceAuditions brandId={existing?.id ?? "new"} form={voice} pronunciations={existing?.narration?.pronunciations} onChoose={setVoice} />
+          </section>
+
+          <section aria-labelledby="playbook">
+            <h2 id="playbook" className="type-section">
+              Video Playbook
+            </h2>
+            <p className="mt-1 max-w-[62ch] text-[14px] text-graphite">
+              How this brand&apos;s videos tell a story. Every new video starts from it, so a short topic is enough; what you ask of one video comes first. Videos already made keep the playbook they started with.
+            </p>
+            <PlaybookFields brandId={existing?.id ?? null} form={playbookForm} onChange={setPlaybookForm} lessons={existing?.playbook?.lessons ?? []} />
           </section>
 
           {error && (
@@ -154,6 +172,8 @@ export function BrandEditor({ existing }: { existing: Brand | null }) {
               <span className="text-[13px] text-alert">Fix the {badColors.join(", ").toLowerCase()} colour to save it.</span>
             ) : !narration.ok ? (
               <span className="text-[13px] text-alert">Fix the narration voice to save it.</span>
+            ) : !playbook.ok ? (
+              <span className="text-[13px] text-alert">Fix the playbook to save it: {playbook.error}.</span>
             ) : null}
           </div>
         </form>

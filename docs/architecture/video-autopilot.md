@@ -27,6 +27,7 @@ Research (#343) runs first in a `narrated` run, and within a narration budget th
 | `research` (narrated runs only) | web search, page reading and model (`researcher`); for a run made from a source collection, the collection's transcripts instead | the instruction, the links in it and the brief's questions; for a collection, the instruction, the questions and the collection's research documents with their scene summaries | sources and claims with quoted evidence in the research dossier, in one change set, and each cited page's or document's text as a side file; see [Research](#research) |
 | `verify-claim` (per claim, narrated runs only) | model (`verifier`), or deterministic | the claim's content basis (its text, sources, evidence and their stored text), the prompt and rubric versions | the claim's verdict, reason and quote check, through the service-only verdict operation; see [Claim verification](#claim-verification) |
 | `script` (narrated runs only) | model (`director.script`) | the brief, its target length, the format, the brand name, the claims that may be narrated and the voice's measured rate ([Length](#length)); for a run made from a source collection, also each claim's evidence quotes and where each resolves in the collection's transcript now | the chaptered script with its hooks, and one title-card scene per section titled by its chapter, in one change set; a source script's dialogue sections hold quoted lines anchored to the footage, which the change set registers as a-roll; see [Script](#script) |
+| `review-story` and `rewrite-story` (runs made from a source collection only) | model (`critic.editorial`, then `director.script`) | the draft of the source script, before it is committed; the brief and the claims are read as context | advice about the story as a whole, kept with the step, and at most one rewrite of the draft, which is what is then committed; see [The story as a whole](#the-story-as-a-whole) |
 | `revise-line` (per line, narrated runs only) | model (`director.script`) | the line, its neighbours, what the claims it cites say now and the claims it may cite; for a run made from a source collection, also each of those observations' quotes in the transcript windows the verifier reads them in, under a prompt version of its own (#482) | that one line rewritten, in a change set scoped to the line and its scene; only after a claim it cites changed, and never for a line a person edited or in a scene they locked |
 | `review-chapter` (per chapter, narrated runs only) | model (`critic.editorial`) | the lines automatic production wrote in the chapter, the titles it set on its scenes, the chapter's own title and the claims those lines cite, whether any claim assessed as supported may be cited at all, the rubric and prompt versions, and for a run made from a source collection the transcript windows of the observations those lines cite (#482) and the chapter's quoted lines, in place as the film's own words, never judged (#485); the brief, the neighbouring lines, the earlier chapters' lines and the chapter's earlier repair rounds are read as context only | findings against the editorial rubric, kept in the step ledger; see [Editorial review](#editorial-review) |
 | `repair-chapter` (per chapter and round, narrated runs only) | model (`director.script`) | the chapter's lines in their sections with what may change marked, its material findings, the claims it may cite, what its earlier rounds found and changed and the rubric and prompt versions, and for a run made from a source collection the transcript windows of the observations it may cite (#482) and the chapter's quoted lines, in place as the film's own words, never changed (#485); the earlier chapters' lines are read as context only | the chapter as it should read: lines reworded, added, split, moved and removed, in one change set scoped to those lines and the scenes that show them, and remembered as written like the script's lines; at most two rounds per chapter |
@@ -398,6 +399,40 @@ While a script is due, a pass whose library cannot be read, or no longer holds t
 A dialogue scene is then realized as the film saying its words, and the render waits while one lacks its film clip or while the pass reports one it cannot realize (`dialogue_not_realized`, for example without the source library, or a scene that also holds narrator lines; [Narration](#narration), #483, #489).
 Beat scenes in a source script come next under #398.
 
+### The story as a whole
+
+A source script can have good chapters and still not be a story (#515).
+So its writer plans before it writes, and one editor reads the whole draft before anything is committed or recorded.
+What makes good commentary is in the [storytelling guide](../research/video-studio/storytelling-guide.md); the prompts apply it without naming any film.
+
+**The plan** (`story` in the answer, `src/lib/story-plan.ts`) is the question the video raises, its point of view, its beats, each linked to the one before by cause, contrast or discovery, how the ending answers, and any point a still or an original illustration would make clearer.
+The writer offers two or three openings that differ in kind and says why the first is the best supported.
+The first section may be a dialogue section, so a video can open on the footage.
+The plan is stored on the storyboard's structure (`structure.plan`, schema 8) and the openings with their reasons on the script; the recorded opening is always the script's real first line.
+A plan that is missing or malformed is left out and never refuses a script.
+
+**Tones.** A narrator line may carry one of the seven narration tones, stored as that line's delivery, apart from its words, its captions and its transcript check ([Eleven v4](video-narration.md#eleven-v4)).
+
+**The review** (`story-review.ts`, `STORY_REVIEW_VERSION`) reads the plan and every line in the order it is heard, the footage's own words included, with estimated times.
+It judges the opening, the reason to stay, how parts connect, repetition, what each quotation is for, whether it sounds spoken, and whether the ending answers the opening.
+It judges no facts: the chapter reviews do that afterwards and still fail closed.
+
+**One rewrite.** A material finding buys one rewrite of the whole draft, checked exactly as the draft was, quotations resolved again.
+The rewrite is reviewed once, and is kept unless that review finds more material problems than the draft had.
+A rewrite the script's checks refuse leaves the draft in place.
+
+**Advice.** What is still open is reported as `story_note` on every pass until the person approves the script, and the Studio's Story tab lists it.
+It never holds the video, asks for a decision or buys a call.
+A note about a line is dropped once that line changes.
+A review with no usable answer lets the script go on and is reported as `story_not_reviewed`.
+A call the provider fails stops the pass as any model step does, and after three tries the script goes on without the review.
+
+This happens while the script is a draft in the step ledger, so it cannot reach a person's edit, a locked scene or a recorded take, and a committed script is never reviewed or rewritten whole again, whatever version changes.
+The script's record names its review (`outputs.story`), and each call is stored under the draft it was made for, so a restart buys neither again.
+
+**The playbook** ([video-playbook.md](video-playbook.md)) is read by the researcher, to choose what to look for, and by the writer, the story editor, the chapter critic and the repairer.
+The fact verifier never sees it.
+
 ### Length
 
 A scene's length has one authority (#396): a narrated scene lasts as long as its take and a short silence (`sceneMs`), and any other scene as long as it is laid out (`narratedFrames`).
@@ -638,12 +673,12 @@ A scene is a script section, so its take is its section's narration; the engines
   With a cap set, no voice (`narration_no_voice`), no engine set up (`narration_engine_not_set_up`; for a voice on the local engine, the finding says what is missing, #349) or an engine whose plan refuses the production (`narration_<code>`, in the engine's words) makes the silent version with a material finding, and every material finding whose code starts with `narration_` holds `review`.
   The local engine charges nothing, so its takes are never stopped at the cap and settle to no characters, but a run still narrates only with a cap set.
 - **The voice is fixed before the first take.**
-  The production's voice, or else its brand's default, is written with `setVoice`, naming the engine and the model, so a later change to the brand or to an engine's default model never changes a narrated production ([video-narration.md](video-narration.md#configuration)); it is written again whenever takes are placed on a production without one, as after an undo past it.
+  The production's voice, or else its brand's default, is written with `setVoice`, naming the engine and the model, so a later change to the brand or to an engine's default model never changes a narrated production ([video-narration.md](video-narration.md#configuration)), which only the person moves to the brand's voice, from the run's panel ([video-studio-page.md](video-studio-page.md#automatic-production), #512); it is written again whenever takes are placed on a production without one, as after an undo past it.
   A pronunciation entry the entry rule refuses is dropped, with an information finding (`narration_pronunciations_dropped`), and one engine is built per pass, whose plan check runs once.
 - **What a take depends on.**
   Its fingerprint names the generator and its version, the engine and its adapter version, the model, the voice id, what the engine is sent of the delivery (`deliverySent`) and the scene's text; the delivery is the voice's defaults under the scene's own, with only the pronunciations the text uses (`pronunciationsUsed`, a line's over the scene's over the voice's).
-  ElevenLabs is sent only its speed (the rate, clamped to 0.7 to 1.2), its stability (from the energy) and the pronunciations, so a pitch, a pause, an emphasis or a rate past the clamp buys no new take; the local engine is sent what its declared capabilities apply, the rate within 0.25 to 4 and the pronunciations, so an energy, a pitch, a pause or an emphasis buys no new local take either (#349, [video-narration.md](video-narration.md#the-engine-contract)).
-  A spoken line's pauses and emphasis are moved to the take's word positions; a line's own rate, energy and pitch, and a scene's own pauses and emphasis, are not sent.
+  ElevenLabs is sent only its speed (the rate, clamped to 0.7 to 1.2), its stability (from the energy) and the pronunciations, or on Eleven v4 no speed and the tones ([video-narration.md](video-narration.md#eleven-v4)), so a pitch, a pause, an emphasis or a rate past the clamp buys no new take; the local engine is sent what its declared capabilities apply, the rate within 0.25 to 4 and the pronunciations, so an energy, a pitch, a pause or an emphasis buys no new local take either (#349, [video-narration.md](video-narration.md#the-engine-contract)).
+  A spoken line's pauses, emphasis and tone are moved to the take's word positions; a line's own rate, energy and pitch, and a scene's own pauses and emphasis, are not sent.
   The neighbouring scenes' text is sent for continuity and recorded as digests, never fingerprinted, so a claim correction re-narrates only the scenes whose lines changed, a pronunciation change only the scenes that say the word, and a change of voice, engine or model every scene, with no research, verification or script again.
 - **A scene the person holds is never narrated.**
   Nothing is bought for a scene `heldBy` names; it is compared with the take its narration clip plays, as its narrate record names it, so it is reported only when its narration would now be made otherwise, and when the rest is narrated and it has no take a material `held_scene_not_narrated` finding names it without holding `review`.
@@ -654,7 +689,7 @@ A scene is a script section, so its take is its section's narration; the engines
   While a scene's title or lines are ones realization would refuse (`title_too_long`, `caption_too_long` for a scene with lines, `unusable_text`), nothing is bought or placed, with an information finding (`narration_waits_for_text`) naming the scenes; the realize step's own finding holds review, and the takes already bought are kept.
   Every other scene whose current take is already placed keeps it, as with an editorial finding, so no scene is laid out silent and narrated again while the text waits, and fixing it lays out only that scene (#366); with no take placed yet, the video is silent until then.
 - **Never longer than the format.**
-  A narrated scene runs as long as its take and 400 ms, so after the takes are made and before any is placed the narrated length (narrated scenes as their takes, every other scene as laid out) is checked against `format.maxDurationMs`.
+  A narrated scene runs as long as its take and the silence after it (400 ms, or on Eleven v4 what follows decides, [Length](#length)), so after the takes are made and before any is placed the narrated length (narrated scenes as their takes, every other scene as laid out) is checked against `format.maxDurationMs`.
   When it is longer, the video is made silent with a material `narration_too_long` finding giving the seconds over, the brief's target and the three longest narrated scenes, and the takes bought are kept; buying stops once the takes made and 400 ms for each remaining scene pass the limit, and the finding then says "at least".
   A narrated length within the format but outside the brief's `targetDurationMs` is an information finding (`narration_off_target`).
 - **Told before it is bought when the video will miss its length (#402).**
@@ -678,7 +713,7 @@ A scene is a script section, so its take is its section's narration; the engines
   A pass after a crash settles each reservation left from the take kept for it, or else at what was reserved as possibly charged, with an information finding (`narration_outcome_unknown`).
 - **A failed take.**
   It is never retried in the pass: the run stops as `failed` with a material `narration_take_failed` finding, and the failure (code, class, characters, whether it may have been charged, the provider's request id) is recorded against the take's fingerprint and logged as a `narration_failed` event, with no text or key.
-  A take the engine charged for and could not deliver is not sent again until what the engine is sent changes, even when only its download broke, and the finding names what to change for the engine in use (for ElevenLabs the lines, the rate within 0.7 to 1.2, the energy or the voice); any other failure is tried again when the person presses Resume.
+  A take the engine charged for and could not deliver is not sent again until what the engine is sent changes, even when only its download broke, and the finding names what to change for the engine in use (for ElevenLabs the lines, the energy, the voice and the rate within 0.7 to 1.2, or on Eleven v4 the tone in place of the rate); any other failure is tried again when the person presses Resume.
   Its finding also offers "Try once more and resume" (`retryCharacters`, the characters it is expected to cost again; #366): pressed, the person's grant names that exact request (`narrationRetries` on the run, by scene, to its narrate fingerprint), kept beside any other scene's, and the run resumes, so that pass may also narrate other scenes waiting, within the narration budget.
   The next pass that narrates checks the narration budget as for any take, then marks the request's record `retried` (its `retryOutcome` "unknown" until the engine answers) and clears the grant before it sends the request.
   A request so marked is never offered, granted or sent again, whatever came of it (charged, possibly charged, unknown after a crash or a stop, or not charged), until what it sends changes; a second press while it is out is refused, and a grant written anyway is ignored and cleared.
@@ -690,7 +725,7 @@ A scene is a script section, so its take is its section's narration; the engines
   Then it is registered as generated media (`creatorbrio.narration`, whose rights stay unknown until a rights policy decides, #275), its word timings are written to `transcripts/<mediaId>.json` by the production-service, and it is recorded as the step; a pass that stopped in between, or a take an undo removed, is restored from what was kept without calling the engine.
 - **Placing.**
   The service adds the narration track (`t-narration`, an audio track of role `voice`) when missing, and each take's media with role `narration`, labelled with the words it says, in one change set.
-  Realization places the whole take at the scene's start, makes the scene's clips as long as the take and 400 ms of silence, and times its captions from the take's words as the compiler does (`wordCues`); a scene whose words cannot all be captioned is reported (`captions_unfit`) and not realized.
+  Realization places the whole take at the scene's start, makes the scene's clips as long as the take and the silence after it, and times its captions from the take's words as the compiler does (`wordCues`); a scene whose words cannot all be captioned is reported (`captions_unfit`) and not realized.
   The planned length (`durationTargetMs`) stays the estimate made when the scene's lines were written, at the voice's rate then ([Length](#length)), and later scenes ripple as for any change of length.
 - **Never half spoken.**
   When a scene that needs a new take cannot get one (no engine, a take charged and not delivered, a video longer than the format), the whole video is silent this pass with the finding that says why, and the takes bought are kept; a scene whose text cannot be shown, and the chapters an editorial finding holds, wait while the takes already placed stay.
@@ -794,6 +829,9 @@ If the run cannot be started after the production was created (its run record ca
 
 ## Limits
 
+- The whole-story plan, review and rewrite are for videos made from footage. A video about a topic keeps the script step above, with the brand's playbook.
+- The story review reads a transcript's words and estimated times, never the picture or the recorded voice.
+- A chapter repair after the story review can still change a join between two chapters; it is not reviewed as a whole again.
 - Each commit section is one undo step, under the store's 100-step history limit.
 - Automatic labels beyond the newest ten that the run created are removed; a person's labels, and `auto-` labels a person made before #280, are never removed.
 - The outline and the script are never regenerated whole, so a changed instruction does not change an existing video; only lines whose claims changed are revised.

@@ -13,6 +13,7 @@
  */
 
 import type { AssetRelationship, BriefItem, BriefValue } from "./creative-brief";
+import type { VideoPlaybook } from "./playbook";
 import type { ResearchDossier } from "./research";
 
 // ---------------------------------------------------------------------------
@@ -23,10 +24,12 @@ import type { ResearchDossier } from "./research";
  * `Scene.advance`); version 4 (#342) adds claim evidence and verification,
  * script chapters and the narration engine of the voice; version 5 (#380)
  * adds a script line's authorship stamp (`ScriptLine.author`); version 6
- * (#510) adds a narration direction's `tone`. Older documents migrate
- * unchanged.
+ * (#510) adds a narration direction's `tone`; version 7 (#512) adds the
+ * brief's copy of the brand's Video Playbook (`brief.playbook`); version 8
+ * (#515) adds the storyboard's story plan (`StoryStructure.plan`). Older
+ * documents migrate unchanged.
  */
-export const PRODUCTION_SCHEMA_VERSION = 6 as const;
+export const PRODUCTION_SCHEMA_VERSION = 8 as const;
 
 export const WORKFLOWS = ["footage", "script", "hybrid"] as const;
 export type Workflow = (typeof WORKFLOWS)[number];
@@ -173,6 +176,8 @@ export interface ProductionBrief {
   mustInclude: BriefItem[];
   mustAvoid: BriefItem[];
   audienceKnowledge: (typeof AUDIENCE_KNOWLEDGE)[number];
+  /** The brand's Video Playbook as it was when the video was made (#512); absent when it had none, or the creator left it out. Never changed after. */
+  playbook?: VideoPlaybook;
   updatedAt: string;
 }
 
@@ -391,6 +396,24 @@ export interface StoryStructure {
   hookSceneId: string;
   targetDurationMs: number;
   rationale: string;
+  /** What the video's story is, as its writer planned it (#515); absent when no story was planned. */
+  plan?: StoryPlan;
+}
+
+/** How a beat follows from the one before it; the first one opens. */
+export const BEAT_LINKS = ["opening", "cause", "contrast", "discovery"] as const;
+export const PICTURE_KINDS = ["still", "illustration"] as const;
+
+/** The story a video tells: the question it raises, how it is seen, what happens in it and how it answers (#515). */
+export interface StoryPlan {
+  question: string;
+  /** The point of view: what this video sees that a summary would not. */
+  angle: string;
+  beats: Array<{ beat: string; link: (typeof BEAT_LINKS)[number] }>;
+  /** How the ending answers the question. */
+  ending: string;
+  /** Points a still from the footage or an original illustration would make clearer than moving footage. */
+  pictures?: Array<{ kind: (typeof PICTURE_KINDS)[number]; shows: string }>;
 }
 
 export interface Scene {

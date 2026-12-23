@@ -76,12 +76,12 @@ Narration is configured at three levels, and resolved in this order (`config.ts`
    A start that names a local voice (`voice`, #502) snapshots that voice with the local engine instead, keeping only the brand's pronunciations: the delivery is the default and the brand's model is not named.
    A production with no voice, such as one made when its brand had no narration default, or one created with `POST /api/video/productions` without a voice, resolves its brand's default until it is first narrated.
    Before a production's first take, automatic production fixes its voice into it with the engine and the model named (`DEFAULT_NARRATION_MODELS` when it names none), so no later change to the brand or to an engine's default model changes its takes (#348).
-2. **The brand's narration default** (`narration` on the brand: engine, voice, model, pronunciations and a default delivery of rate, energy and pitch shift; `/api/brands`), for a production with no voice of its own.
+2. **The brand's narration default** (`narration` on the brand: engine, voice, a display name for it, model, pronunciations and a default delivery of rate, energy, tone and pitch shift; `/api/brands`), for a production with no voice of its own.
    The delivery is held to the production's own direction rule, so a brand default always becomes a valid voice; pauses and emphasis name words of one line, so a brand never sets them.
-   The Brands screen sets it (#366): **Narration voice** in the brand editor takes the engine, the voice ID as the provider shows it, an optional model, the speaking rate and the energy (`src/components/brands/BrandVoiceFields.tsx`, with its rules in `src/lib/brand-voice.ts`, the same as the route's).
+   The Brands screen sets it (#366): **Narration voice** in the brand editor takes the engine, the voice ID as the provider shows it, the creator's name for it (shown in Video Studio, never sent), the model (a list for ElevenLabs, with Eleven v4 recommended), the speaking rate, the energy and, on Eleven v4, the usual tone (`src/components/brands/BrandVoiceFields.tsx`, with its rules in `src/lib/brand-voice.ts`, the same as the route's).
    The local engine can be chosen there too (#349), as "Local engine (on this computer)", with a note that it needs a speech server and whisper.cpp set up on this computer ([Setting up a local engine](#setting-up-a-local-engine)) and, under the energy, that it does not apply one (the energy chosen is kept).
    Choosing it never checks the installation: until the engine is set up, a video with that voice is made silent and its `narration_engine_not_set_up` finding says what is missing.
-   Nothing there calls a provider, so no key reaches the browser; the pronunciations and pitch shift a brand stores are kept as they are, and a cleared voice ID removes the default.
+   The fields themselves call no provider; [comparing voices](#comparing-voices) does, through the server, only when asked. No key reaches the browser; the pronunciations and pitch shift a brand stores are kept as they are, and a cleared voice ID removes the default.
 3. **The installation**, which says which engines are set up: ElevenLabs when its key is set, the local engine when its loopback address is valid and whisper.cpp, its model and FFmpeg are here to time its words (#349).
    A voice set before narration existed names no engine, and gets the installation's: ElevenLabs first, then the local engine.
    `narrationInstallation`, which `GET /api/status` reports and the default engine is chosen from, and `engineFor`, which builds an engine, ask the same question, so they always agree: the local engine is built exactly when it is reported as set up.
@@ -140,7 +140,7 @@ The adapter (`elevenlabs.ts`) follows the API as documented on 2026-12-04:
   For a production marked commercial or client, a free plan (tier `free`, or status `free` or `free_disabled`) is refused as `free_plan`, naming the plan and advising an upgrade or the local engine with a speech server set up on this computer, and a paid plan is allowed only while its status is `active` or `trialing`: `past_due` and `incomplete` are refused as `subscription_not_active`, naming the status, because ElevenLabs may suspend them.
   A production the Studio or automatic production creates is marked commercial, and one created with `POST /api/video/productions` carries the `usageIntent` its document names (`personal`, `commercial` or `client`); no operation changes it afterwards.
   So a free plan can narrate only a production created that way as personal.
-- **Failures.** Classified from the documented error types, the error's code first except for a refused key and server errors: `text_too_long`, `text_too_short`, `empty_text`, `invalid_voice_id`, `voice_access_denied`, `model_access_denied`, `subscription_required` and `daily_generation_limit_reached` are user-correctable, each with its own message naming what to change (the daily limit is never retried within the run); otherwise 401 is configuration (key refused), 402 user-correctable (credits), 403 configuration, 404 user-correctable (voice), 429 and 5xx transient, `unsupported_model` and `invalid_voice_settings` user-correctable, other 400s permanent.
+- **Failures.** Classified from the documented error types, the error's code first except for a refused key and server errors: `text_too_long`, `text_too_short`, `empty_text`, `invalid_voice_id`, `voice_access_denied`, `model_access_denied`, `subscription_required` and `daily_generation_limit_reached` are user-correctable, each with its own message naming what to change (the daily limit is never retried within the run); otherwise 401 is configuration (key refused), 402 user-correctable (credits), 403 configuration, 404 user-correctable (the model for `model_not_found`, else the voice), 429 and 5xx transient, `unsupported_model` and `invalid_voice_settings` user-correctable, other 400s permanent.
   A narration is tried again, at most three times in all with waits of one and then two seconds, only when it never reached ElevenLabs (a connection never made) or ElevenLabs itself answered with an error (a 4xx, or a 5xx whose body is its `{"detail": {...}}` error), which charged nothing.
   That ElevenLabs' own 429 and 5xx answers charge nothing is an assumption, not a documented fact; #274's real run is to confirm it.
   Any other narration may have been made and charged, so it is never sent again (#348): a timeout, a lost connection, a gateway's 502 or 504 whatever becomes of its body, and any other 5xx without ElevenLabs' error body fail as `no_answer` (transient) with `possiblyCharged`, saying it may have been charged; a stop while such an answer is read ends it as `cancelled` with `possiblyCharged`.
@@ -181,7 +181,7 @@ A voice whose model is `eleven_v4` is narrated through Text to Dialogue (#510), 
   A square bracket in the script's own words would be read as a tag, so it is sent as a round one.
 - **Timings.** Whether v4's `alignment` includes the tags is not documented, so an answer with them and one without them are both read, ignoring spaces; any other text is `alignment_mismatch`.
 - **Continuity.** The neighbouring sections' text is sent as `previous_text` and `future_text`, at most 100 characters each, the documented limit.
-  ElevenLabs says not every model supports them and does not say whether v4 does, so when a request that carried them is refused without charge, the same request is sent once more without them, and the take's provenance says the text before and after was not applied.
+  ElevenLabs says not every model supports them and does not say whether v4 does, so when a request that carried them is refused without charge as one ElevenLabs does not accept or as an unsupported model, the same request is sent once more without them, and the take's provenance says the text before and after was not applied.
   Nothing else about a request is ever changed: a model or voice the account may not use is an error the person reads, never another model, voice or engine.
 - **Characters.** The tags count towards the characters a take is expected to cost and reserves, because whether they are billed is not documented; the take is settled at the `character-cost` header when there is one.
 - **Takes made before #510.** `eleven_v4` was first narrated through text to speech.
@@ -214,6 +214,41 @@ Read from ElevenLabs' Terms of Service (last updated 9 October 2026), its privac
 Check these again before relying on them: they are ElevenLabs' to change.
 
 Sources: [text to speech with timestamps](https://elevenlabs.io/docs/api-reference/text-to-speech/convert-with-timestamps), [user subscription](https://elevenlabs.io/docs/api-reference/user/subscription/get), [errors](https://elevenlabs.io/docs/eleven-api/resources/errors.md), [models](https://elevenlabs.io/docs/models), [request stitching](https://elevenlabs.io/docs/eleven-api/guides/how-to/text-to-speech/request-stitching), [terms](https://elevenlabs.io/terms-of-use), [privacy policy](https://elevenlabs.io/privacy-policy), [pricing](https://elevenlabs.io/pricing), [publishing generated content](https://elevenlabs.io/docs/help-center/legal/can-i-publish-the-content-i-generate-on-the-platform), [zero retention](https://elevenlabs.io/docs/eleven-api/resources/zero-retention-mode).
+
+## Comparing voices
+
+The Brands screen's **Compare voices** (#512) lets a creator choose a narrator by listening: up to five voices say one editable sample of at most 700 characters (`AUDITION_TEXT_MAX`, `src/lib/video/narration/auditions.ts`), with the energy and usual tone chosen in the form.
+The original sample is the [audition passage](../research/video-studio/storytelling-guide.md#an-audition-passage); a tone in square brackets, such as `[dry]`, sets where a tone starts and is never spoken.
+A voice can be compared on Eleven v4 and Multilingual v2 at the same time.
+
+- **What costs.** Only **Prepare**, whose button states the characters ElevenLabs is expected to bill, cues included.
+  The request carries that number (`agreedCharacters`), and when it is no longer what the sample would cost it is refused (409 `estimate_changed`) and nothing is sent.
+- **What never costs.** Opening the page, pricing, typing, playing, choosing and saving ask no provider for speech.
+  **Choose from my voices** reads the account's first 100 voices by name (`GET /v2/voices`), which ElevenLabs does not bill, and only when pressed.
+- **A sample is prepared once.**
+  It is named by what the engine is sent (voice, model, delivery, words, cues and adapter version) and kept in `data/narration-auditions/`, listed in `data/narration-auditions.json`; a second press while one is being prepared waits for it.
+  Only the pronunciations its words use are part of it.
+  A failure is never tried again by itself.
+- **A charge is never lost from sight** (#515).
+  A paid request is written to the list before it is sent, and struck out only when its sample is kept or the refusal is known to have charged nothing.
+  So a server that stopped, a sample that could not be saved or an answer that never came is said beside the voice, after a reload too, with what was charged when that is known.
+  Preparing that sample again is a press on **Prepare again**, which sends `again`; without it the server refuses (409 `audition_unsettled`) and sends nothing.
+- **A sample without word timings is kept**, because it was paid for and can be heard; the screen says that a video may not be able to use the voice.
+  A video's narration still refuses such a take.
+- **Choosing is not saving.** **Use this voice** fills in the form; the brand's own **Save** keeps it.
+
+Only a person may ask (`/api/video/narration/voices` and `/api/video/narration/auditions`, [video-production-api.md](video-production-api.md)); an agent is refused.
+An audition is not a production's narration: it is outside every production's narration cap, and its limit is the characters agreed to for each sample.
+
+To audition ElevenLabs voices:
+
+1. Put `ELEVENLABS_API_KEY=<key>` in `.env.local` and restart CreatorBrio.
+   The key needs access to text to speech, voices and the account's subscription.
+   While it is set, carousel design needs the `contained` Design Agent ([design-agent.md](design-agent.md#provider-keys-and-the-legacy-profile)).
+2. Open **Brands**, edit the brand, and under **Compare voices** add voices by **Choose from my voices** or by voice ID.
+3. Press **Prepare** for one voice first, and listen.
+   This is also the first live check of Eleven v4's timings ([Eleven v4](#eleven-v4)).
+4. Prepare the others, play them against each other, press **Use this voice**, name it, and save the brand.
 
 ## The local engine
 

@@ -13,7 +13,7 @@ import { useApp } from "@/components/app/AppContext";
 import { useAppStatus } from "@/components/app/useAppStatus";
 import { StudioApiError } from "@/lib/video/studio/api";
 import { presetsFor, remainingCharacters } from "@/lib/video/studio/creative-presets";
-import { readPrefs, writePrefs, type CreationDraft } from "@/lib/video/studio/creation-prefs";
+import { readPrefs, rememberedBrand, startingChoices, writePrefs, type CreationDraft } from "@/lib/video/studio/creation-prefs";
 import { defaultVideoBrand, voiceFor } from "@/lib/video/studio/narration-choice";
 import { startErrorMessage } from "@/lib/video/studio/studio-messages";
 import { buildStartRequest } from "@/lib/video/studio/video-start";
@@ -59,9 +59,14 @@ export function DirectionScreen({ draft, onChange, onBack, onStarted }: { draft:
   const remembered = useMemo(() => {
     if (!ready) return null;
     const prefs = readPrefs();
-    return { format: prefs.format, seconds: prefs.seconds, brandId: defaultVideoBrand(brands, prefs.brandId, selectedBrandId, engines), narration: prefs.narration, dialogue: prefs.dialogue, localVoice: prefs.localVoice, budgetUsd: "", narrationCharacters: "" } satisfies SummaryValues;
-  }, [ready, brands, selectedBrandId, engines]);
-  const values: SummaryValues | null = remembered && { ...remembered, ...edits };
+    const brandId = edits.brandId ?? defaultVideoBrand(brands, rememberedBrand(prefs, selectedBrandId), selectedBrandId, engines);
+    const brand = brands.find((b) => b.id === brandId) ?? null;
+    const playbook = brand?.playbook !== undefined && edits.playbook !== false;
+    return { format: prefs.format, seconds: prefs.seconds, brandId, ...startingChoices(prefs, brand, playbook), localVoice: prefs.localVoice, playbook, budgetUsd: "", narrationCharacters: "" } satisfies SummaryValues;
+  }, [ready, brands, selectedBrandId, engines, edits.brandId, edits.playbook]);
+  // The brand's mix, chosen for one brand, is not a choice for a brand that has none.
+  const chosen = remembered && edits.dialogue === "brand" && remembered.dialogue !== "brand" ? { ...edits, dialogue: remembered.dialogue } : edits;
+  const values: SummaryValues | null = remembered && { ...remembered, ...chosen, playbook: remembered.playbook };
 
   const brand = brands.find((b) => b.id === values?.brandId) ?? null;
   const voice = voiceFor(brand, engines, values?.localVoice ?? null);
@@ -85,13 +90,13 @@ export function DirectionScreen({ draft, onChange, onBack, onStarted }: { draft:
 
   async function generate() {
     if (!values || sending) return;
-    const built = buildStartRequest({ direction, title: draft.title, format: values.format, seconds: values.seconds, brandId: values.brandId, narration: values.narration, voiceAvailable: voice.available, localVoice: voice.localVoice, budgetUsd: values.budgetUsd, narrationCharacters: values.narrationCharacters, source: source && { collectionId: source.collectionId, mediaIds: source.mediaIds, chosen: source.chosen } });
+    const built = buildStartRequest({ direction, title: draft.title, format: values.format, seconds: values.seconds, brandId: values.brandId, narration: values.narration, voiceAvailable: voice.available, localVoice: voice.localVoice, budgetUsd: values.budgetUsd, narrationCharacters: values.narrationCharacters, playbook: brand?.playbook ? values.playbook : undefined, source: source && { collectionId: source.collectionId, mediaIds: source.mediaIds, chosen: source.chosen } });
     if (!built.ok) return setError(built.message);
     setSending(true);
     setError(null);
     try {
       const started = await api.startAutopilot(built.request);
-      writePrefs({ format: values.format, seconds: built.request.durationSeconds, brandId: values.brandId, narration: values.narration, dialogue: values.dialogue, localVoice: voice.localVoice ?? values.localVoice });
+      writePrefs({ format: values.format, seconds: built.request.durationSeconds, brandId: values.brandId, narration: values.narration, dialogue: values.dialogue, localVoice: voice.localVoice ?? values.localVoice, chosenBrandId: selectedBrandId, savedAt: new Date().toISOString() });
       onStarted(started.productionId);
     } catch (e) {
       setError(startErrorMessage(e instanceof StudioApiError ? e : new StudioApiError(0, "unexpected_error", "something went wrong in the page"), source?.chosen.length ?? 0));

@@ -165,13 +165,29 @@ describe("schema versions and migrations", () => {
   });
 
   it("migrates a version 4 document to the current version unchanged, its lines without an authorship stamp (#380)", () => {
-    expect(PRODUCTION_SCHEMA_VERSION).toBe(6);
     const v4 = { ...scriptProduction(), schemaVersion: 4 };
     const result = admitFrozen(v4);
     if (!result.ok) throw new Error(JSON.stringify(result.issues));
     expect(result.migratedFrom).toBe(4);
     expect(result.production).toEqual({ ...v4, schemaVersion: PRODUCTION_SCHEMA_VERSION });
     expect(result.production.script!.sections.flatMap((s) => s.lines).every((l) => l.author === undefined)).toBe(true);
+  });
+
+  it("migrates a version 6 document to the current version unchanged, without a playbook (#512)", () => {
+    const v6 = { ...scriptProduction(), schemaVersion: 6 };
+    const result = admitFrozen(v6);
+    if (!result.ok) throw new Error(JSON.stringify(result.issues));
+    expect(result.migratedFrom).toBe(6);
+    expect(result.production).toEqual({ ...v6, schemaVersion: PRODUCTION_SCHEMA_VERSION });
+    expect(result.production.brief.playbook).toBeUndefined();
+  });
+
+  it("admits a storyboard's story plan and refuses a malformed one (#515)", () => {
+    const doc = scriptProduction();
+    const plan = { question: "Why?", angle: "Because of the warning.", beats: [{ beat: "One.", link: "opening" }, { beat: "Two.", link: "cause" }], ending: "So." };
+    const planned = (value: unknown) => ({ ...doc, storyboard: { ...doc.storyboard!, structure: { pattern: "explainer", hookSceneId: doc.storyboard!.scenes[0].id, targetDurationMs: 1000, rationale: "r", plan: value } } });
+    expect(admitFrozen(planned(plan)).ok).toBe(true);
+    for (const bad of [null, { ...plan, beats: [] }, { ...plan, question: "" }, { ...plan, more: 1 }]) expect(admitFrozen(planned(bad)).ok).toBe(false);
   });
 
   it("admits a line's authorship stamp and refuses a malformed one (#380)", () => {

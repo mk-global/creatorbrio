@@ -43,6 +43,10 @@ export const PRODUCTION_MIGRATIONS: readonly ProductionMigration[] = [
   { from: 4, to: 5, migrate: (doc) => ({ ...doc, schemaVersion: 5 }) },
   // Version 6 (#510) only adds a narration direction's optional tone.
   { from: 5, to: 6, migrate: (doc) => ({ ...doc, schemaVersion: 6 }) },
+  // Version 7 (#512) only adds the brief's optional copy of the brand's Video Playbook.
+  { from: 6, to: 7, migrate: (doc) => ({ ...doc, schemaVersion: 7 }) },
+  // Version 8 (#515) only adds the storyboard's optional story plan.
+  { from: 7, to: 8, migrate: (doc) => ({ ...doc, schemaVersion: 8 }) },
 ];
 
 export interface AdmissionOptions extends InvariantContext {

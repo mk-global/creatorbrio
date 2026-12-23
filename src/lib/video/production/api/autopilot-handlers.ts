@@ -15,6 +15,7 @@
  * no paths, owners, attempts' raw output or provider messages.
  */
 import { getBrandById, getDefaultBrandId } from "@/lib/brand";
+import { playbookSnapshot } from "@/lib/video-playbook";
 import { voiceSnapshot } from "@/lib/video/narration/config";
 import { checkProductionName, nameFromText, PRODUCTION_NAME_MAX } from "@/lib/video/studio/production-ids";
 import { defaultNarrationCharacters } from "../../autopilot/budget-limits";
@@ -106,7 +107,7 @@ export function normalizeInstruction(raw: unknown): string {
 export function startAutopilot(request: Request): Promise<Response> {
   return run(async () => {
     const { ctx } = await authorize(request, null, { human: true });
-    const fields = selectFields(await readJsonObject(request), ["instruction", "format"], ["brandId", "budgetUsd", "durationSeconds", "narrationCharacters", "narration", "collectionId", "mediaIds", "title", "voice"]);
+    const fields = selectFields(await readJsonObject(request), ["instruction", "format"], ["brandId", "budgetUsd", "durationSeconds", "narrationCharacters", "narration", "collectionId", "mediaIds", "title", "voice", "playbook"]);
     const instruction = normalizeInstruction(fields.instruction);
     if (typeof fields.format !== "string" || !Object.prototype.hasOwnProperty.call(NEW_PRODUCTION_FORMATS, fields.format)) {
       throw invalid(`format must be one of: ${Object.keys(NEW_PRODUCTION_FORMATS).join(", ")}`);
@@ -142,6 +143,10 @@ export function startAutopilot(request: Request): Promise<Response> {
       title = checked.name;
     }
 
+    // The brand's Video Playbook is copied into the brief unless the person leaves it out of this video (#512).
+    if (fields.playbook !== undefined && typeof fields.playbook !== "boolean") throw invalid("playbook must be true or false");
+    const playbook = fields.playbook === false ? null : playbookSnapshot(brand.playbook);
+
     const format = fields.format as NewProductionFormat;
     const range = durationRange(format);
     const seconds = fields.durationSeconds;
@@ -157,7 +162,7 @@ export function startAutopilot(request: Request): Promise<Response> {
     // The brand's narration default becomes the production's own voice, fixed from here on (#347); a local voice chosen
     // for this video takes its place, keeping the brand's pronunciations, its words, and nothing tuned for another voice (#502).
     const voice = localVoice === null ? voiceSnapshot(brand.narration) : voiceSnapshot({ engine: "local", voiceId: localVoice, ...(brand.narration?.pronunciations ? { pronunciations: brand.narration.pronunciations } : {}) });
-    const document = newAutopilotProduction({ id: productionId, name: title ?? nameFromText(instruction), at: ctx.now(), format, brandId: brand.id, instruction, voice, ...(seconds === undefined ? {} : { durationSeconds: seconds as number }), ...(collectionId === undefined ? {} : { fromCollection: true }) });
+    const document = newAutopilotProduction({ id: productionId, name: title ?? nameFromText(instruction), at: ctx.now(), format, brandId: brand.id, instruction, voice, playbook, ...(seconds === undefined ? {} : { durationSeconds: seconds as number }), ...(collectionId === undefined ? {} : { fromCollection: true }) });
     if (collectionId !== undefined) {
       if (!isCollectionId(collectionId)) throw invalid("collectionId must name one of your source collections");
       const library = await readCollectionLibrary(ctx.media, collectionId);

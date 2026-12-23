@@ -19,6 +19,7 @@ import {
   VISUAL_MODES,
   GRAPHICS_LAYERS,
 } from "@/types/production";
+import { storyPlanProblem } from "@/lib/story-plan";
 import { LIMITS } from "./limits";
 import {
   array,
@@ -52,12 +53,16 @@ export function checkStoryboard(issues: Issues, value: unknown, path: string): v
   array(issues, o.scenes, at(path, "scenes"), C.scenes)?.forEach((s, i) => checkScene(issues, s, at(at(path, "scenes"), i)));
   if (o.structure !== null) {
     const sp = at(path, "structure");
-    const st = shape(issues, o.structure, sp, ["pattern", "hookSceneId", "targetDurationMs", "rationale"]);
+    const st = shape(issues, o.structure, sp, ["pattern", "hookSceneId", "targetDurationMs", "rationale"], ["plan"]);
     if (st) {
       oneOf(issues, st.pattern, at(sp, "pattern"), STORY_PATTERNS);
       id(issues, st.hookSceneId, at(sp, "hookSceneId"));
       int(issues, st.targetDurationMs, at(sp, "targetDurationMs"), 1, MAX_PRODUCTION_DURATION_MS);
       text(issues, st.rationale, at(sp, "rationale"), T.rationale);
+      if (has(st, "plan")) {
+        const problem = storyPlanProblem(st.plan);
+        if (problem) issues.add(at(sp, "plan"), "invalid_value", problem);
+      }
     }
   }
   oneOf(issues, o.status, at(path, "status"), ["draft", "in-review", "approved", "locked"]);

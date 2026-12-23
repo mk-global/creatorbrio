@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest";
 import { BrandVoiceFields } from "@/components/brands/BrandVoiceFields";
 import { APPLIES_ENERGY, defaultModelOf, modelChoice, narrationFromForm, voiceFormOf, voiceProblems, withEngine, type VoiceForm } from "@/lib/brand-voice";
 import { DEFAULT_NARRATION_MODELS, NARRATION_CAPABILITIES } from "@/lib/video/narration/config";
+import { auditionBody, candidateOf, chooseCandidate, DEFAULT_SAMPLE, deliveryOf, isChosen, moveComparison, readComparison, withCandidate, writeComparison } from "@/lib/voice-auditions";
 import type { BrandNarration } from "@/types/brand";
 
 const empty: VoiceForm = { engine: "elevenlabs", voiceId: "", model: "", rate: "", energy: "", tone: "" };
@@ -180,5 +181,46 @@ describe("the narration voice fields", () => {
     expect(renderToStaticMarkup(render({ ...empty, voiceId: "voice-abc" }, 2) as ReactElement)).toContain("This voice also has 2 pronunciations, kept as they are.");
     expect(renderToStaticMarkup(render(empty, 1) as ReactElement)).toContain("This voice also has 1 pronunciation, kept as it is; saving without a voice ID removes it too.");
     expect(renderToStaticMarkup(render(empty) as ReactElement)).not.toContain("pronunciation");
+  });
+});
+
+describe("choosing a voice by listening (#512)", () => {
+  it("clears a voice by its ID alone, whichever model of the list it was on", () => {
+    const stored: BrandNarration = { engine: "elevenlabs", voiceId: "v1", model: "eleven_multilingual_v2" };
+    const cleared = { ...voiceFormOf(stored), voiceId: "" };
+    expect(voiceProblems(cleared)).toEqual({});
+    expect(narrationFromForm(cleared, stored)).toEqual({ ok: true, narration: null });
+    expect(voiceProblems({ ...cleared, model: "eleven_custom" }).voiceId).toContain("Enter a voice ID");
+  });
+
+  it("compares up to five voices, each once per model, with the form's delivery, and choosing one changes only the voice", () => {
+    const form: VoiceForm = { ...empty, voiceId: "v1", voiceName: "June", model: "eleven_v4", energy: "calm", tone: "dry" };
+    const own = candidateOf(form)!;
+    expect(own).toEqual({ engine: "elevenlabs", voiceId: "v1", name: "June", model: "eleven_v4" });
+    const v2 = { ...own, model: "eleven_multilingual_v2" };
+    expect(withCandidate([own], own)).toHaveLength(1);
+    expect(withCandidate([own], v2)).toHaveLength(2);
+    const five = ["a", "b", "c", "d", "e"].map((voiceId) => ({ ...own, voiceId, name: voiceId }));
+    expect(withCandidate(five, own)).toEqual(five);
+    expect(auditionBody(v2, deliveryOf(form, { Ada: "Ay-da" }), "Hi")).toEqual({ engine: "elevenlabs", voiceId: "v1", model: "eleven_multilingual_v2", direction: { energy: "calm", tone: "dry", pronunciations: { Ada: "Ay-da" } }, text: "Hi" });
+    const chosen = chooseCandidate(form, { engine: "elevenlabs", voiceId: "v2", name: "Ansel", model: "eleven_v4" });
+    expect(chosen).toMatchObject({ voiceId: "v2", voiceName: "Ansel", energy: "calm", tone: "dry" });
+    expect([isChosen(chosen, own), isChosen(form, own)]).toEqual([false, true]);
+    expect(candidateOf(empty)).toBeNull();
+  });
+
+  it("keeps a comparison for its own brand and drops anything unreadable", () => {
+    const data = new Map<string, string>();
+    const storage = () => ({ getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => void data.set(k, v), removeItem: (k: string) => void data.delete(k) }) as unknown as Storage;
+    const one ={ engine: "local" as const, voiceId: "af_heart", name: "af_heart", model: "kokoro" };
+    writeComparison("b1", { sample: "Hello.", candidates: [one] }, storage);
+    expect(readComparison("b1", storage)).toEqual({ sample: "Hello.", candidates: [one] });
+    expect(readComparison("b2", storage)).toEqual({ sample: DEFAULT_SAMPLE, candidates: [] });
+    // A new brand's comparison becomes the created brand's, and leaves nothing for the next new one (#515).
+    moveComparison("b1", "b3", storage);
+    expect(readComparison("b3", storage)).toEqual({ sample: "Hello.", candidates: [one] });
+    expect(readComparison("b1", storage)).toEqual({ sample: DEFAULT_SAMPLE, candidates: [] });
+    writeComparison("b1", { sample: "", candidates: [{ ...one, voiceId: "../x" }, null as never] }, storage);
+    expect(readComparison("b1", storage)).toEqual({ sample: DEFAULT_SAMPLE, candidates: [] });
   });
 });

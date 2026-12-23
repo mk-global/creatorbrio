@@ -19,7 +19,7 @@ import { MAX_SOURCE_RESEARCH_CHARS } from "@/lib/video/autopilot/research-limits
 import { normalizeVideoInstruction, VIDEO_INSTRUCTION_MAX } from "@/lib/video/production/brief-limits";
 import { durationRange, NEW_PRODUCTION_FORMATS, newAutopilotProduction, newEditProduction } from "@/lib/video/production/new-production";
 import { composeInstruction, PRESET_DEFERS, presetsFor, remainingCharacters, SOURCE_PRESETS, storedLength, TOPIC_PRESETS, type CreativeDirection } from "@/lib/video/studio/creative-presets";
-import { DEFAULT_PREFS, readDraft, readPrefs, writeDraft, writePrefs, emptyDraft } from "@/lib/video/studio/creation-prefs";
+import { DEFAULT_PREFS, readDraft, readPrefs, rememberedBrand, startingChoices, writeDraft, writePrefs, emptyDraft } from "@/lib/video/studio/creation-prefs";
 import { draftRendered, generationStages } from "@/lib/video/studio/generation-stages";
 import { lengthWords, mediaLabel, runningTime, thumbnailAtUs } from "@/lib/video/studio/media-labels";
 import { defaultVideoBrand, voiceFor, type NarrationEngines } from "@/lib/video/studio/narration-choice";
@@ -183,7 +183,7 @@ describe("the voice a video would be narrated with (#498)", () => {
 
   it("is the brand's own voice when it has one, available only when its engine is set up here", () => {
     expect(voiceFor(paid, engines(false, true))).toMatchObject({ engine: "elevenlabs", available: false, paid: true, reason: expect.stringContaining("not set up") });
-    expect(voiceFor(paid, engines(true, false))).toMatchObject({ engine: "elevenlabs", available: true, paid: true, label: "ElevenLabs · rachel" });
+    expect(voiceFor(paid, engines(true, false))).toMatchObject({ engine: "elevenlabs", available: true, paid: true, label: "ElevenLabs · rachel · Multilingual v2" });
     expect(voiceFor(local, engines(false, true))).toMatchObject({ engine: "local", available: true, paid: false });
   });
 
@@ -414,6 +414,15 @@ describe("what the Studio remembers (#498)", () => {
     expect(readPrefs(broken)).toEqual(DEFAULT_PREFS);
   });
 
+  it("opens on the last video's brand, unless another was chosen for new work since (#515)", () => {
+    const storage = memory();
+    writePrefs({ ...DEFAULT_PREFS, brandId: "wellness", chosenBrandId: "default" }, storage);
+    expect(rememberedBrand(readPrefs(storage), "default")).toBe("wellness");
+    expect(rememberedBrand(readPrefs(storage), "commentary")).toBe("commentary");
+    // Remembered before this browser noted the choice: the brand chosen now is weighed as for a first video.
+    expect(rememberedBrand({ ...DEFAULT_PREFS, brandId: "wellness" }, "commentary")).toBeNull();
+  });
+
   it("keeps the video being set up for its kind only, so Back loses nothing and another kind starts fresh", () => {
     const storage = memory();
     writeDraft({ ...emptyDraft("source"), collectionId: "films", mediaIds: ["m1"], direction: "Words" }, storage);
@@ -603,5 +612,47 @@ describe("how much footage one video's research reads (#498)", () => {
     const season = words({ e1: episode, e2: episode, e3: episode, e4: episode });
     expect(likelyTooLong(["e1", "e2", "e3"], season)).toBe(false);
     expect(likelyTooLong(["e1", "e2", "e3", "e4"], season)).toBe(true);
+  });
+});
+
+describe("the brand's playbook on the creative direction screen (#512)", () => {
+  const brand = { id: "b", name: "Second Look", updatedAt: "2026-12-23T10:00:00.000Z", playbook: { tone: "Dry", mix: { dialogueSeconds: 30, breathingSeconds: 15 }, lessons: [{ id: "l", text: "Name the person first.", at: "2026-12-23T10:00:00.000Z" }] } } as unknown as Brand;
+  const plain = { id: "p", name: "Plain", updatedAt: "2026-12-23T10:00:00.000Z" } as unknown as Brand;
+  const values = { format: "youtube" as const, seconds: 300, brandId: "b", narration: true, dialogue: "brand" as const, localVoice: null, budgetUsd: "", narrationCharacters: "", playbook: true };
+  const render = (over: Record<string, unknown> = {}) =>
+    renderToStaticMarkup(createElement(DirectionSummary, { footage: { status: "ready", title: "Films", films: 1, minutes: 44 }, onChooseFootage: () => {}, values, onChange: () => {}, brands: [brand, plain], voice: voiceFor({ narration: { engine: "elevenlabs", voiceId: "v1", voiceName: "June" } }, engines(true, true)), sending: false, error: null, onGenerate: () => {}, ...over }));
+
+  it("starts from the brand, never from what this browser remembers over it", () => {
+    const stale = { ...DEFAULT_PREFS, brandId: "b", narration: false, dialogue: "more" as const, savedAt: "2026-12-22T10:00:00.000Z" };
+    expect(startingChoices(stale, brand, true)).toEqual({ narration: true, dialogue: "brand" });
+    // Remembered before times were kept, or for another brand: not known to be newer than what the brand says.
+    expect(startingChoices({ ...stale, savedAt: undefined }, brand, true).narration).toBe(true);
+    expect(startingChoices({ ...stale, savedAt: "2026-12-24T10:00:00.000Z" }, plain, false)).toEqual({ narration: true, dialogue: "more" });
+    // Narration turned off for this very brand since it last changed is the creator's last word.
+    expect(startingChoices({ ...stale, savedAt: "2026-12-24T10:00:00.000Z" }, brand, true).narration).toBe(false);
+    // Without the brand's mix, what was last chosen, and never a mix that is not there.
+    expect(startingChoices(stale, brand, false).dialogue).toBe("more");
+    expect(startingChoices({ ...stale, dialogue: "brand" }, plain, false).dialogue).toBe("balanced");
+  });
+
+  it("shows what will be applied and the voice by its name, with nothing to confirm", () => {
+    const html = render();
+    expect(html).toContain("Used for this video");
+    expect(html).toContain("Name the person first.");
+    expect(html).toContain("About 30 s of dialogue, 15 s of breathing room and 255 s of narration");
+    expect(html).toContain("ElevenLabs · June");
+    expect(html).toContain('href="/brands/b#playbook"');
+    const off = render({ values: { ...values, playbook: false, dialogue: "balanced" } });
+    expect(off).toContain("Not used");
+    expect(off).not.toContain("of breathing room");
+    expect(render({ values: { ...values, brandId: "p", playbook: false, dialogue: "balanced" } })).toContain("Set one up");
+  });
+
+  it("adds nothing to the creator's words for the brand's mix, and leaves the playbook out only when it was turned off", () => {
+    expect(composeInstruction(direction({ dialogue: "brand" }))).not.toContain("Original dialogue");
+    const used = buildStartRequest(choices({ playbook: true }));
+    expect(used.ok && "playbook" in used.request).toBe(false);
+    const off = buildStartRequest(choices({ playbook: false }));
+    expect(off.ok && off.request.playbook).toBe(false);
   });
 });

@@ -7,6 +7,7 @@
  * the same hooks, so leaving and coming back shows the run as it is; Stop,
  * Resume and Continue are the run panel's own controls.
  */
+import { storyOf } from "@/lib/video/studio/story";
 import { useEffect, useState } from "react";
 import { ArrowLeft, Check, CircleDashed, Loader2, Minus, Pause, Play, PenLine, X } from "lucide-react";
 
@@ -65,6 +66,7 @@ export function GenerationView({ productionId, onHome, onOpenEditor, onNoRun }: 
   }
 
   const run = runState.run;
+  const story = storyOf(production);
   const stages = generationStages({ run, fromSource: Boolean(run.source), narrated: run.budget.narrationCapCharacters !== null });
   const view = panelView(run, production.stage, runState.problem, message);
   const status = cardStatus(production, run);
@@ -119,6 +121,7 @@ export function GenerationView({ productionId, onHome, onOpenEditor, onNoRun }: 
               {run.active && <span className="text-[13px] text-graphite">You can leave this page; the video keeps going.</span>}
             </div>
             <h1 className="type-title mt-3 break-words">{production.name}</h1>
+            {story && <p className="mt-2 text-[15.5px]">{story.plan.question}</p>}
             {line && (
               <p role="status" className="mt-3 text-[14.5px] text-graphite">
                 {line}

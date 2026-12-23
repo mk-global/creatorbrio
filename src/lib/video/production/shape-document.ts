@@ -8,6 +8,7 @@
  */
 
 import { BRIEF_LIMITS } from "@/lib/creative-brief";
+import { playbookProblem } from "@/lib/video-playbook";
 import { VIDEO_INSTRUCTION_MAX } from "./brief-limits";
 import {
   AUDIENCE_KNOWLEDGE,
@@ -161,7 +162,7 @@ export function checkBrief(issues: Issues, value: unknown, path: string): void {
       "audienceKnowledge",
       "updatedAt",
     ],
-    BRIEF_VALUE_FIELDS
+    [...BRIEF_VALUE_FIELDS, "playbook"]
   );
   if (!o) return;
   // The objective is the person's whole creative direction (#498); the brief's other values keep the carousel brief's limit.
@@ -190,6 +191,10 @@ export function checkBrief(issues: Issues, value: unknown, path: string): void {
     }
   }
   array(issues, o.tone, at(path, "tone"), C.tone)?.forEach((t, i) => text(issues, t, at(at(path, "tone"), i), T.short));
+  if (has(o, "playbook")) {
+    const problem = playbookProblem(o.playbook);
+    if (problem) issues.add(at(path, "playbook"), "invalid_value", problem);
+  }
   oneOf(issues, o.audienceKnowledge, at(path, "audienceKnowledge"), AUDIENCE_KNOWLEDGE);
   timestamp(issues, o.updatedAt, at(path, "updatedAt"));
 }

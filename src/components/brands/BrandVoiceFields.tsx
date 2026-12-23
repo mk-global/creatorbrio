@@ -74,7 +74,8 @@ export function BrandVoiceFields({ form, onChange, stored, keptPronunciations }:
             placeholder="Paste a voice ID"
             aria-invalid={problems.voiceId !== undefined}
             aria-describedby="voice-voiceId-hint"
-            onChange={(e) => set({ voiceId: e.target.value })}
+            // A name belongs to the voice it was given to.
+            onChange={(e) => set({ voiceId: e.target.value, voiceName: "" })}
           />
           {hint("voiceId", form.engine === "elevenlabs" ? "The ID ElevenLabs shows for a voice in your voice library. Empty means no narration voice." : "The name your speech server gives a voice, such as af_heart. Empty means no narration voice.")}
         </div>
@@ -182,6 +183,17 @@ export function BrandVoiceFields({ form, onChange, stored, keptPronunciations }:
           </div>
         )}
       </div>
+      {form.voiceId.trim() !== "" && (
+        <div className="sm:max-w-[272px]">
+          <label htmlFor="voice-name" className="mb-1.5 block text-[14px] font-semibold">
+            Name <span className="font-normal text-graphite">(optional)</span>
+          </label>
+          <input id="voice-name" className="field" value={form.voiceName ?? ""} maxLength={80} autoComplete="off" aria-describedby="voice-name-hint" onChange={(e) => set({ voiceName: e.target.value })} />
+          <p id="voice-name-hint" className="mt-1.5 text-[13px] text-graphite">
+            What you call this voice. Video Studio shows it with the voice ID and the model.
+          </p>
+        </div>
+      )}
       {keptPronunciations > 0 && (
         <p className="text-[13px] text-graphite">
           This voice also has {keptPronunciations} {keptPronunciations === 1 ? "pronunciation" : "pronunciations"}, kept as {keptPronunciations === 1 ? "it is" : "they are"}

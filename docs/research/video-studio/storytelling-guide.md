@@ -31,20 +31,23 @@ Its script, stills and subject stay out of this repository.
 | Weakest join | The film plays two lines, and the narrator then repeats both in other words before adding anything. Other quotes are restated too. |
 | Best evidence | The one moment that contradicts the video's premise arrives after 2:34, with under 65 seconds left. |
 | Dialogue | 94 of 218 seconds (43%), in seven stretches. One lasts 30 seconds and holds 18 words. |
-| Pace | About 171 words a minute while the narrator speaks. |
+| Pace | About 171 words a minute, counting only the time the narrator speaks. |
 | Pauses | None in the narration longer than 0.92 seconds, and nearly the same one at every join. |
 | Ending | Three possible answers and two sentences beginning "maybe". The opening question is not answered. |
 
 **Hypotheses, not established.** Nobody measured how the voice itself sounds; "flat" is the creator's description.
 The cut was narrated by the free local voice, not by a paid one, so it says nothing about how an ElevenLabs voice would deliver the same script.
-Pace is unlikely to be the problem, because the videos below run at 169 to 199 words a minute.
+Its pace alone does not explain the feeling, though it may add to it.
+On the same basis, counting only the time someone speaks, Victoria's first minute runs at about 208 words a minute and Jesse Tribble's two parts at about 177 and 173.
 A better voice would still have had this script to read.
 
 ## What was studied
 
 Four channels, with a more and a less viewed video from each, on 2026-12-23.
-Captions were read in full; pictures and sound levels were sampled for the first minute of four videos.
-Nobody listened to the audio, so music, effects and vocal delivery are unknown.
+Captions were read in full; for six of the eight they are YouTube's automatic ones.
+Pictures and sound levels were sampled for the first minute of four videos: Victoria, Barney, Pam and Jesse Tribble's Part 1.
+The other four were read as text only.
+Nobody listened to the audio, so music, effects and vocal delivery are unknown, and how much of each video shows the series' own pictures was not measured.
 
 | Channel | More viewed | Less viewed |
 |---|---|---|
@@ -53,7 +56,7 @@ Nobody listened to the audio, so music, effects and vocal delivery are unknown.
 | captainmidnight | [The Absolute Worst Episode of Community](https://www.youtube.com/watch?v=s2onaB4ybkY), 530,656 in 47 days | [Why Michael Scott Had to Leave The Office](https://www.youtube.com/watch?v=zvzMpyCZGpg), 67,477 in 362 days |
 | Jesse Tribble | [Part 1 of a six-part series study](https://www.youtube.com/watch?v=xwbB7XkjwHw), 2,454,807 since 2020 | [Part 3](https://www.youtube.com/watch?v=ZpXUNhPjfLo), 682,028 since 2020 |
 
-The Blue Horn pair is the closest comparison: five days apart, with the same title pattern, length, layout and pace (199 words a minute).
+The Blue Horn pair is the closest comparison: five days apart, with the same title pattern, length, layout and pace (199 captioned words a minute over the whole video).
 The Jesse Tribble pair is the weakest, because a third part of a series is always seen by fewer people.
 Four pairs that also differ in subject are too few for a general rule.
 
@@ -70,7 +73,7 @@ Four pairs that also differ in subject are too few for a general rule.
 
 In two pairs, Pam and McKean, Community and Michael Scott, the more viewed video puts its question to the viewer sooner.
 Both Blue Horn videos open on a specific claim, and differ in how soon they show the moment they promised.
-A fast opening is not universal: Jesse Tribble's Part 1 begins with about 20 seconds of silent cards.
+A fast opening is not universal: Jesse Tribble's Part 1 begins with about 20 seconds of cards with no speech.
 
 One minute of each of four videos, split by what is heard:
 
@@ -134,8 +137,8 @@ Do: aim the joke at the situation, not the viewer. One every minute or so is ple
 
 ### 7. End by answering, then leave one thing open
 
-**Observed.** Victoria asks its question again and [answers it with "No"](https://www.youtube.com/watch?v=3eXl3ndjHiA&t=1492s), then closes on [a different open question](https://www.youtube.com/watch?v=3eXl3ndjHiA&t=1552s).
-Pam gives [a verdict](https://www.youtube.com/watch?v=loNMR8fZQiI&t=1055s) and its reason.
+**Observed.** Pam answers the question it opened with: [a verdict](https://www.youtube.com/watch?v=loNMR8fZQiI&t=1055s) and its reason.
+Victoria asks a second, narrower question late and [answers it with "No"](https://www.youtube.com/watch?v=3eXl3ndjHiA&t=1492s), then closes on [another it leaves open](https://www.youtube.com/watch?v=3eXl3ndjHiA&t=1552s).
 Community closes on [why that failure is worse](https://www.youtube.com/watch?v=s2onaB4ybkY&t=542s) than an ambitious one.
 
 Do: answer in one sentence a viewer could repeat to a friend. A list of possibilities is not an ending.
@@ -156,7 +159,7 @@ It is a starting mix to adjust, never a quota; a quote that earns its place matt
 
 ### 10. Match the picture to the sentence
 
-**Observed.** Victoria puts its question on screen over a clip of the people in it. The first cut opens on someone the narrator is not talking about.
+**Observed.** Victoria puts its question on screen over a clip. The first cut opens on someone the narrator is not talking about.
 
 **Preference.** Name a person while they are visible, hold a still only when there is something in it to look at, and never show a character talking silently under the narrator's first line.
 
@@ -203,7 +206,7 @@ The first gives the question back. The second answers it, and changes what the o
 
 **The topic:** "Why Inspector Vale works alone."
 
-**1. Look for the contradiction.** The evidence holds six moments:
+**1. Look for the contradiction.** The evidence holds eight moments:
 
 | | Moment | Use |
 |---|---|---|
@@ -212,7 +215,9 @@ The first gives the question back. The second answers it, and changes what the o
 | C | He lies to his captain to keep his sergeant off a case | It looks like the rule |
 | D | A colleague lists his awards | Praise |
 | E | The sergeant learns the case was a trap for whoever took it | **The reveal** |
-| F | He leaves the sergeant's old badge on her desk, repaired | The payoff |
+| F | She reports him for lying about the case | The complication |
+| G | Asked why he did it, he says only that she has a daughter | The answer |
+| H | He leaves the sergeant's old badge on her desk, repaired | The payoff |
 
 **2. Ask one question.** C and E contradict the topic: he did not push her away because he works alone.
 The question becomes *why would a man who works alone lie to protect a partner he says he doesn't have?*
@@ -221,10 +226,10 @@ The question becomes *why would a man who works alone lie to protect a partner h
 
 1. Hook: the lie to the captain (C), without the reason.
 2. *It looks like him being himself*: the rule (A).
-3. *But* the case he took from her was a trap (E, first half).
-4. Complication: he never tells her, and she reports him for it. Perhaps he is protecting himself.
-5. *So* listen to what he says when he is asked (E, second half).
-6. Ending: he does not work alone. He works so that nobody else has to find out what it costs. The badge (F) is the last picture, with no explanation.
+3. *But* the case he took from her was a trap (E).
+4. Complication: she reports him for the lie (F). Perhaps he was protecting himself.
+5. *So* listen to what he says when he is asked (G).
+6. Ending: he does not work alone. He works so that nobody else has to find out what it costs. The badge (H) is the last picture, with no explanation.
 
 **4. Cut what does not move it.** B says what A already said. D is praise, and nobody was disputing it.
 If the draft still rambles, remove a beat and read across the gap: if nothing is missed, leave it out.

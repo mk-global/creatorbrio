@@ -24,6 +24,8 @@ export interface NarrationRequest {
   /** The neighbouring sections' text, for continuity of delivery only. */
   previousText: string | null;
   nextText: string | null;
+  /** `optional` keeps a take whose word timings cannot be read, with no words, instead of failing it after it was charged (#512): for a sample to listen to, never for a video. */
+  timings?: "optional";
   signal?: AbortSignal;
 }
 

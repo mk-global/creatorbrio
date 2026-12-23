@@ -10,8 +10,12 @@
  * `network_error`.
  */
 import type { Production } from "@/types/production";
+import type { PlaybookLesson } from "@/types/playbook";
+import type { AuditionBody } from "@/lib/voice-auditions";
 import type {
   AppliedView,
+  AuditionPlanView,
+  AuditionView,
   AutopilotRunView,
   CollectionRequest,
   CollectionScenesView,
@@ -20,6 +24,7 @@ import type {
   FolderListingView,
   MediaAnalysisView,
   MediaView,
+  NarrationVoicesView,
   PreviewView,
   ProductionOp,
   ProductionSummary,
@@ -196,9 +201,31 @@ export class StudioApi {
     return this.call("GET", `/api/video/library/browse${path === null ? "" : `?path=${encodeURIComponent(path)}`}`);
   }
 
+  // -- voices and auditions (#512) -----------------------------------------------
+
+  /** The voices to choose from: the local server's and the person's ElevenLabs voices. Not charged. */
+  narrationVoices(): Promise<NarrationVoicesView> {
+    return this.call("GET", "/api/video/narration/voices");
+  }
+
+  /** What preparing a sample would cost, and the sample when it is prepared already. Asks no provider. */
+  async auditionPlan(body: AuditionBody): Promise<AuditionPlanView> {
+    return (await this.call<{ plan: AuditionPlanView }>("POST", "/api/video/narration/auditions", body)).plan;
+  }
+
+  /** Prepares a sample, which an ElevenLabs voice is billed for: `agreedCharacters` is what the person was shown, `again` that they accept paying anew where an earlier request may have been charged. */
+  async prepareAudition(body: AuditionBody, agreedCharacters: number, again = false): Promise<AuditionView> {
+    return (await this.call<{ audition: AuditionView }>("POST", "/api/video/narration/auditions", { ...body, agreedCharacters, ...(again ? { again } : {}) })).audition;
+  }
+
+  /** Keeps a lesson for a brand's next videos. */
+  async keepLesson(brandId: string, lesson: { text: string; example?: string }): Promise<PlaybookLesson> {
+    return this.call("POST", `/api/brands/${enc(brandId)}/lessons`, lesson);
+  }
+
   // -- automatic production (#284) -----------------------------------------------
 
-  startAutopilot(input: { instruction: string; format: "youtube" | "instagram-reel"; brandId?: string; budgetUsd?: number; durationSeconds?: number; narrationCharacters?: number; narration?: boolean; collectionId?: string; mediaIds?: string[]; title?: string; voice?: { engine: "local"; voiceId: string } }): Promise<{ status: "started"; productionId: string; run: AutopilotRunView }> {
+  startAutopilot(input: { instruction: string; format: "youtube" | "instagram-reel"; brandId?: string; budgetUsd?: number; durationSeconds?: number; narrationCharacters?: number; narration?: boolean; collectionId?: string; mediaIds?: string[]; title?: string; voice?: { engine: "local"; voiceId: string }; playbook?: boolean }): Promise<{ status: "started"; productionId: string; run: AutopilotRunView }> {
     return this.call("POST", "/api/video/autopilot", input);
   }
 
@@ -256,7 +283,9 @@ function parseJson(text: string): unknown {
 /** The `StudioApiError` for a response that is not 2xx: the server's stable code and details, or a generic one. */
 async function refusalOf(res: Response): Promise<StudioApiError> {
   const json = parseJson(await res.text().catch(() => ""));
-  const error = (json as { error?: Record<string, unknown> } | null)?.error;
+  const error = (json as { error?: Record<string, unknown> | string } | null)?.error;
+  // The brand routes answer with the reason itself.
+  if (typeof error === "string") return new StudioApiError(res.status, "refused", error);
   if (error && typeof error.code === "string") {
     const { code, message, ...details } = error;
     // How long to wait, from the header the server sends with 429 and 503.
@@ -265,6 +294,11 @@ async function refusalOf(res: Response): Promise<StudioApiError> {
     return new StudioApiError(res.status, code, typeof message === "string" ? message : code, details);
   }
   return new StudioApiError(res.status, "unexpected_response", `The app answered ${res.status} without an explanation.`);
+}
+
+/** Where the page's player reads a prepared sample (#512). */
+export function auditionAudioUrl(id: string): string {
+  return `/api/video/narration/auditions/${enc(id)}/audio`;
 }
 
 /** Where a media element reads a derived file; the media-element rule lets it omit the Studio header. */

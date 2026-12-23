@@ -101,7 +101,7 @@ function speaking(d: Production) {
   return (d.storyboard?.scenes ?? [])
     .map((scene) => ({ scene, text: narrationText(d, scene, ok) }))
     .filter((o) => o.text !== "")
-    .map((o) => ({ ...o, characters: expectedCharacters(o.text, sectionDirection(voice, d, o.scene, ok)) }));
+    .map((o) => ({ ...o, characters: expectedCharacters(o.text, sectionDirection(voice, d, o.scene, ok), voice.engine as "elevenlabs" | "local", voice.model) }));
 }
 
 /** A run that made the silent version first (no narration cap), so the script is written before the target is changed. */
