@@ -32,6 +32,7 @@ import { readRealizedCaptions } from "../../autopilot/realized-captions";
 import { isServiceRunId } from "../../autopilot/run-ids";
 import { DEFAULT_CATALOG } from "../../capabilities/catalog";
 import { FolderIndexer } from "../../library/folder-index";
+import { SceneSummaries } from "../../library/scene-run";
 import { MediaJobs } from "../../media/jobs";
 import { MediaRegistry } from "../../media/registry";
 import { RenderJobs } from "../../render/jobs";
@@ -52,6 +53,8 @@ export interface ApiContext {
   jobs: MediaJobs;
   /** The folders being indexed into collections, in place (#505). */
   folders: FolderIndexer;
+  /** The scene summaries, written by themselves for every video in a collection, in their own lane beside `jobs`. */
+  scenes: SceneSummaries;
   /** The one render job runner for this data directory, in its own lane beside `jobs`. */
   renders: RenderJobs;
   authority: AuthorityRegistry;
@@ -77,6 +80,9 @@ export function apiContext(dataDir = path.resolve(/*turbopackIgnore: true*/ proc
     void jobs.start().catch((error) => console.error("[video media] job recovery failed", { name: (error as Error)?.name, code: (error as NodeJS.ErrnoException)?.code }));
     const folders = new FolderIndexer(media, jobs);
     void folders.start().catch((error) => console.error("[video library] folder index recovery failed", { name: (error as Error)?.name, code: (error as NodeJS.ErrnoException)?.code }));
+    const scenes = new SceneSummaries(media, { paused: () => folders.pausedMedia() });
+    jobs.onAnalysed = media.onCollected = (mediaId) => scenes.wake(mediaId);
+    scenes.wake();
     // Loaded on the first render, so the browser and FFmpeg code stays out of every other route's module graph.
     const storeRoot = path.join(/*turbopackIgnore: true*/ dataDir, "video");
     const pipeline: RenderPipeline = { run: async (input) => (await import("../../render/pipeline")).createRenderPipeline({ media, storeRoot }).run(input) };
@@ -87,6 +93,7 @@ export function apiContext(dataDir = path.resolve(/*turbopackIgnore: true*/ proc
       media,
       jobs,
       folders,
+      scenes,
       renders,
       authority: new AuthorityRegistry(path.join(/*turbopackIgnore: true*/ dataDir, "video-studio.key")),
       now: () => new Date().toISOString(),

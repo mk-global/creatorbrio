@@ -5,11 +5,13 @@
  * the media registry's view of each media (name, facts, preview files), and,
  * for the collection on screen, each media's analyses and its scene summaries.
  * It is read again while a video is being prepared or scenes are being
- * written. Nothing here starts an analysis.
+ * written, which the server does by itself. Nothing here starts an analysis.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { CollectionScenesView, MediaAnalysisView, MediaView, SourceCollectionView } from "@/lib/video/studio/types";
+import { scenesMoving } from "@/lib/video/studio/scene-summaries";
+import type { SceneState } from "@/lib/video/library/scene-run";
 import { useStudioApi } from "../workspace";
 
 export type Readiness = "ready" | "preparing" | "failed" | "no-speech";
@@ -19,6 +21,8 @@ export interface MediaReadiness {
   words: number | null;
   shots: number | null;
   scenes: number | null;
+  /** Where its scene summaries are; null until they were read. */
+  summary: SceneState | null;
 }
 
 const TRANSCRIPT = /^creatorbrio\.(subtitles|speech)@/;
@@ -37,7 +41,7 @@ export function readinessOf(analyses: readonly MediaAnalysisView[], scenes: numb
   else if (pending || analyses.length === 0) state = "preparing";
   else if (failed) state = "failed";
   else state = "no-speech";
-  return { state, words: words > 0 ? words : null, shots: shotCount, scenes };
+  return { state, words: words > 0 ? words : null, shots: shotCount, scenes, summary: null };
 }
 
 export type Loaded<T> = { status: "loading" } | { status: "ready"; value: T } | { status: "error" };
@@ -98,7 +102,7 @@ export function useLibrary(collectionId: string | null, { singles = false, added
         ids.map(async (id) => {
           const done = settled.current.get(id);
           if (done) return [id, done] as const;
-          if (soundOrStill(id)) return [id, { state: "no-speech", words: null, shots: null, scenes: null }] as const;
+          if (soundOrStill(id)) return [id, { state: "no-speech", words: null, shots: null, scenes: null, summary: null }] as const;
           const now = readinessOf(await api.mediaAnalyses(id).catch(() => [] as MediaAnalysisView[]), null);
           if (now.state === "ready") settled.current.set(id, now);
           return [id, now] as const;
@@ -129,7 +133,7 @@ export function useLibrary(collectionId: string | null, { singles = false, added
     let again: ReturnType<typeof setTimeout> | undefined;
     api.collectionScenes(collectionId).then(
       (value) => current && setScenes(value),
-      // Asked again: a run that is going would otherwise look as if it never ended.
+      // Asked again: summaries being written would otherwise look as if they never ended.
       () => {
         if (current) again = setTimeout(() => setScenesRound((r) => r + 1), POLL_MS);
       }
@@ -141,14 +145,14 @@ export function useLibrary(collectionId: string | null, { singles = false, added
   }, [api, collectionId, readyCount, scenesRound]);
   const scenes = scenesRead?.collectionId === collectionId ? scenesRead : null;
   useEffect(() => {
-    if (scenes?.run?.state !== "running") return;
+    if (!scenes || !scenesMoving(scenes)) return;
     const timer = setTimeout(() => setScenesRound((r) => r + 1), POLL_MS);
     return () => clearTimeout(timer);
   }, [scenes]);
 
   const readiness = useMemo(() => {
-    const counts = new Map(scenes?.media.map((m) => [m.mediaId, m.scenes]));
-    return new Map([...read].map(([id, r]) => [id, { ...r, scenes: counts.get(id) ?? null }]));
+    const known = new Map(scenes?.media.map((m) => [m.mediaId, m]));
+    return new Map([...read].map(([id, r]) => [id, { ...r, scenes: known.get(id)?.scenes ?? null, summary: scenes?.enabled && scenes.ready ? (known.get(id)?.state ?? null) : null }]));
   }, [read, scenes]);
 
   const reload = useCallback(() => setRound((r) => r + 1), []);

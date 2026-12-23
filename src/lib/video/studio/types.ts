@@ -18,7 +18,7 @@ import type { RenderState } from "@/lib/video/render/render-record";
 import type { MediaKind, Production } from "@/types/production";
 import type { Finding, ReportStep, RunState, StepKind } from "@/lib/video/autopilot/types";
 import type { CollectionRights, SourceCollection } from "@/types/source-library";
-import type { SceneRun } from "@/lib/video/library/scene-run";
+import type { SceneState, ScenesTrouble } from "@/lib/video/library/scene-run";
 
 export type { ProductionOp, ProductionSummary };
 
@@ -34,15 +34,18 @@ export interface MediaAnalysisView {
   failure?: { failureClass: string; code: string; message: string };
 }
 
-/** A collection's scene summaries (#419): `GET /api/video/library/collections/[id]/scenes`. */
+/** A collection's scene summaries, written by themselves: `GET /api/video/library/collections/[id]/scenes`. */
 export interface CollectionScenesView {
   collectionId: string;
-  /** `callUnsettled`: a call for it was made and its outcome is unknown, so it may have been charged. */
-  media: Array<{ mediaId: string; analysed: boolean; scenes: number | null; callUnsettled?: boolean }>;
-  /** The last run started for the collection since the server started. */
-  run?: SceneRun | null;
+  /** Whether summaries are written on this server at all. */
+  enabled: boolean;
+  /** Whether every video has been looked at since the server started; until then a state may say less than is there. */
+  ready: boolean;
+  media: Array<{ mediaId: string; state: SceneState; scenes: number | null; message: string | null }>;
+  /** Why none is written for now, and when one is tried again. */
+  trouble: ScenesTrouble | null;
   /** What scene summaries have spent in this installation, all collections together; null when the ledger cannot be read. */
-  spentUsd?: number | null;
+  spentUsd: number | null;
 }
 
 /** A folder being indexed in place into a collection (#505): `GET /api/video/library/folders`. */
@@ -60,6 +63,8 @@ export interface FolderIndexView {
   failed: Array<{ name: string; message: string }>;
   /** The file names of the videos not in the library yet, in order. */
   waiting: string[];
+  /** Of its ready videos: how many have scene summaries, how many will get them by themselves, and how many need a look. */
+  scenes: { done: number; left: number; attention: number };
   current: { name: string; step: "reading" | "preview" | "transcript" | "shots" } | null;
 }
 

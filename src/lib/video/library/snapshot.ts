@@ -68,13 +68,15 @@ const sameIdentity = (a: unknown, b: AnalyserIdentity) => !!a && typeof a === "o
  * folder's) is passed over, so a stale, damaged or mislabelled file never
  * refuses the library. Of several that fit, the newest prompt version is read
  * and, at that version, the one the current model wrote, each scene with the
- * contract's fields only.
+ * contract's fields only. With `writtenBy`, summaries written after that time
+ * are passed over.
  */
 export async function readScenes(
   registry: MediaRegistry,
   record: MediaLocation,
   inputs: { transcript: AnalyserIdentity; shots: AnalyserIdentity },
-  shots: ShotsOutput["shots"]
+  shots: ShotsOutput["shots"],
+  writtenBy?: string
 ): Promise<{ scenes: MediaAnalysis["scenes"]; by: AnalyserIdentity } | null> {
   const names = await readdir(path.join(/*turbopackIgnore: true*/ registry.filesDir(record), "analysis")).catch(() => [] as string[]);
   let best: { scenes: MediaAnalysis["scenes"]; by: AnalyserIdentity; prompt: string; current: boolean } | null = null;
@@ -89,6 +91,7 @@ export async function readScenes(
     const by: AnalyserIdentity = { id: SCENES_ID, version: key.slice(SCENES_ID.length + 1) };
     const output = await readJson<ScenesOutput>(registry, record, by, SCENES_FILE);
     if (!output || !sameIdentity(output.inputs?.transcript, inputs.transcript) || !sameIdentity(output.inputs?.shots, inputs.shots)) continue;
+    if (writtenBy !== undefined && typeof output.writtenAt === "string" && output.writtenAt > writtenBy) continue;
     if (typeof output.promptVersion !== "string" || typeof output.model !== "string") continue;
     // A file records the effort it was made at; one written before that was recorded was made at the run's effort.
     const effort = typeof output.effort === "string" ? output.effort : SCENES_EFFORT;
@@ -125,7 +128,7 @@ async function readTranscript(
 }
 
 /** One media's analysis as published, or null while its transcript or shots are missing. */
-export async function readAnalysis(registry: MediaRegistry, mediaId: string): Promise<MediaAnalysis | null> {
+export async function readAnalysis(registry: MediaRegistry, mediaId: string, scenesWrittenBy?: string): Promise<MediaAnalysis | null> {
   const record = await registry.get(mediaId);
   if (!record || !analysed(record)) return null;
   const versions = await publishedVersions(registry, record);
@@ -136,7 +139,7 @@ export async function readAnalysis(registry: MediaRegistry, mediaId: string): Pr
   const shots = await readJson<ShotsOutput>(registry, record, shotsBy, SHOTS_FILE);
   if (!heard || !Array.isArray(shots?.shots)) return null;
   const { transcript, transcriptOrigin, by: transcriptBy } = heard;
-  const scenes = await readScenes(registry, record, { transcript: transcriptBy, shots: shotsBy }, shots.shots);
+  const scenes = await readScenes(registry, record, { transcript: transcriptBy, shots: shotsBy }, shots.shots, scenesWrittenBy);
   return {
     mediaId,
     durationUs: record.facts.durationUs!,
@@ -148,12 +151,16 @@ export async function readAnalysis(registry: MediaRegistry, mediaId: string): Pr
   };
 }
 
-/** The library's snapshot: the collections as given, and the analysis of every media in them that has one. */
-export async function readLibrarySnapshot(registry: MediaRegistry, collections: readonly SourceCollection[]): Promise<LibrarySnapshot> {
+/**
+ * The library's snapshot: the collections as given, and the analysis of every media in them that has one. With
+ * `scenesWrittenBy`, only the scene summaries there were at that time: they arrive by themselves, and a video in
+ * production keeps reading its footage as it did when it was started.
+ */
+export async function readLibrarySnapshot(registry: MediaRegistry, collections: readonly SourceCollection[], scenesWrittenBy?: string): Promise<LibrarySnapshot> {
   const analyses: MediaAnalysis[] = [];
   for (const collection of collections) {
     for (const mediaId of collection.mediaIds) {
-      const analysis = await readAnalysis(registry, mediaId);
+      const analysis = await readAnalysis(registry, mediaId, scenesWrittenBy);
       if (analysis) analyses.push(analysis);
     }
   }

@@ -388,7 +388,7 @@ describe("a media on the library screen (#498)", () => {
 
   it("is ready with a transcript that has words and its shots, and says why it is not otherwise", () => {
     const a = (analyser: string, state: string, counts: Record<string, unknown> = {}) => ({ analyser, state, attempts: 1, updatedAt: "", counts });
-    expect(readinessOf([a("creatorbrio.subtitles@1", "succeeded", { words: 0, none: "no-text-subtitles" }), a("creatorbrio.shots@1", "succeeded", { shots: 698 }), a("creatorbrio.speech@1", "succeeded", { words: 5389 })], 18)).toEqual({ state: "ready", words: 5389, shots: 698, scenes: 18 });
+    expect(readinessOf([a("creatorbrio.subtitles@1", "succeeded", { words: 0, none: "no-text-subtitles" }), a("creatorbrio.shots@1", "succeeded", { shots: 698 }), a("creatorbrio.speech@1", "succeeded", { words: 5389 })], 18)).toEqual({ state: "ready", words: 5389, shots: 698, scenes: 18, summary: null });
     expect(readinessOf([a("creatorbrio.subtitles@1", "succeeded", { words: 0 }), a("creatorbrio.shots@1", "running")], null).state).toBe("preparing");
     expect(readinessOf([], null).state).toBe("preparing");
     expect(readinessOf([a("creatorbrio.speech@1", "failed"), a("creatorbrio.shots@1", "succeeded", { shots: 3 })], null).state).toBe("failed");

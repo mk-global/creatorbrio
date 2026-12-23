@@ -63,17 +63,13 @@ export function collectionErrorMessage(error: ApiErrorLike): string {
   }
 }
 
-/** Why scene summaries did not start (#507): nothing was spent by the refused request. */
+/** Why the failed scene summaries were not tried again (#507): nothing was spent by the refused request. */
 export function scenesErrorMessage(error: ApiErrorLike): string {
   switch (error.code) {
-    case "run_in_progress":
-      return "Scene summaries are being written already. Wait until they finish, then start again.";
-    case "ledger_unreadable":
-      return "The record of what scene summaries have spent cannot be read, so nothing was started.";
     case "network_error":
       return UNREACHABLE;
     default:
-      return `Scene summaries were not started: ${error.message}`;
+      return `Scene summaries were not tried again: ${error.message}`;
   }
 }
 

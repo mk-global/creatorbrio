@@ -29,14 +29,21 @@ export function collectionStatus(collection: SourceCollectionView, media: Readon
   const told = folders.find((f) => f.state === "paused" && f.message) ?? folders.find((f) => f.state === "running") ?? folders.find((f) => f.state === "paused");
   if (told) {
     const status = told.message ? ({ label: "Needs attention", tone: "attention" } as const) : told.state === "running" ? ({ label: "Indexing", tone: "working" } as const) : ({ label: "Paused", tone: "neutral" } as const);
-    return { status, line: `${ready} of ${total} ready. ${folderStatus(told)}` };
+    return { status, line: `${ready} of ${total} ready${folders.some((f) => f.scenes.left > 0) ? `, ${folders.reduce((n, f) => n + f.scenes.done, 0)} summarised` : ""}. ${folderStatus(told)}` };
   }
   const singles = collection.mediaIds.filter((id) => media.get(id)?.inPlace === false).map((id) => readiness.get(id)?.state);
   // Nothing is said of what has not been read yet.
   if (singles.includes(undefined)) return { status: null, line: null };
   if (singles.includes("preparing")) return { status: { label: "Preparing", tone: "working" }, line: null };
   const failed = folders.reduce((n, f) => n + f.failed.length, 0) + singles.filter((s) => s === "failed").length;
-  const line = failed === 0 ? null : failed === 1 ? "1 video could not be indexed." : `${failed} videos could not be indexed.`;
+  const scenes = { done: folders.reduce((n, f) => n + f.scenes.done, 0), left: folders.reduce((n, f) => n + f.scenes.left, 0), attention: folders.reduce((n, f) => n + f.scenes.attention, 0) };
+  // A collection is ready while its scenes are still being summarised: its videos can be used.
+  const said = [
+    failed > 0 && (failed === 1 ? "1 video could not be indexed." : `${failed} videos could not be indexed.`),
+    scenes.left > 0 && `Summarising scenes: ${scenes.done} of ${scenes.done + scenes.left + scenes.attention} videos done.`,
+    scenes.attention > 0 && (scenes.attention === 1 ? "1 video could not be summarised." : `${scenes.attention} videos could not be summarised.`),
+  ].filter(Boolean);
+  const line = said.length > 0 ? said.join(" ") : null;
   if (ready + singles.filter((s) => s === "ready").length > 0) return { status: { label: "Ready", tone: "ready" }, line };
   return { status: failed > 0 ? { label: "Needs attention", tone: "attention" } : null, line };
 }

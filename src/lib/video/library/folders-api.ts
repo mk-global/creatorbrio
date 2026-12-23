@@ -62,6 +62,7 @@ async function stepOf(ctx: ApiContext, mediaId: string | undefined): Promise<"re
 
 async function folderView(ctx: ApiContext, folder: FolderIndex) {
   const current = ctx.folders.current(folder);
+  const states = folder.files.flatMap((f) => (f.state === "ready" && f.mediaId ? [ctx.scenes.of(f.mediaId).state] : []));
   return {
     id: folder.id,
     collectionId: folder.collectionId,
@@ -73,8 +74,21 @@ async function folderView(ctx: ApiContext, folder: FolderIndex) {
     ready: folder.files.filter((f) => f.state === "ready").length,
     failed: folder.files.filter((f) => f.state === "failed").map((f) => ({ name: path.basename(f.path), message: f.message ?? "" })),
     waiting: folder.files.filter((f) => f.state === "pending" && !f.mediaId).map((f) => path.basename(f.path)),
+    // Of its ready videos: how many are summarised, how many still will be, and how many need a look.
+    scenes: {
+      done: states.filter((s) => s === "summarised").length,
+      left: ctx.scenes.enabled ? states.filter((s) => s === "pending" || s === "running").length : 0,
+      attention: states.filter((s) => s === "attention").length,
+    },
     current: current && { name: path.basename(current.path), step: await stepOf(ctx, current.mediaId) },
   };
+}
+
+/** A folder that goes on, whose ready videos may have waited for it, and for its drive, to be summarised. */
+async function started(ctx: ApiContext, folder: Promise<FolderIndex>): Promise<FolderIndex> {
+  const going = await folder;
+  ctx.scenes.wake();
+  return going;
 }
 
 export function listFolders(request: Request): Promise<Response> {
@@ -90,7 +104,7 @@ export function addFolder(request: Request): Promise<Response> {
     const { ctx } = await authorize(request, null, { human: true });
     const { collectionId, path: folder } = selectFields(await readJsonObject(request), ["collectionId", "path"]);
     if (!isCollectionId(collectionId)) return errorResponse(400, { code: "invalid_id", message: "a collection id is lowercase letters, digits and single hyphens, at most 64 characters" });
-    return okResponse({ folder: await folderView(ctx, await ctx.folders.add(collectionId, folder)) }, 202);
+    return okResponse({ folder: await folderView(ctx, await started(ctx, ctx.folders.add(collectionId, folder))) }, 202);
   });
 }
 
@@ -100,7 +114,7 @@ export function controlFolder(request: Request, id: string): Promise<Response> {
     const { ctx } = await authorize(request, null, { human: true });
     const { action } = selectFields(await readJsonObject(request), ["action"]);
     if (action !== "pause" && action !== "resume") return errorResponse(400, { code: "invalid_field", message: "action must be pause or resume" });
-    return okResponse({ folder: await folderView(ctx, action === "pause" ? await ctx.folders.pause(id) : await ctx.folders.resume(id)) });
+    return okResponse({ folder: await folderView(ctx, action === "pause" ? await ctx.folders.pause(id) : await started(ctx, ctx.folders.resume(id))) });
   });
 }
 

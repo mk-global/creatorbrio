@@ -24,6 +24,7 @@ import { AutopilotController } from "@/lib/video/autopilot/controller";
 import { DEFAULT_ROUTES } from "@/lib/video/autopilot/runtime";
 import { Ledger } from "@/lib/video/autopilot/ledger";
 import { analyserKey, SHOTS, SHOTS_FILE, SUBTITLES, TRANSCRIPT_FILE } from "@/lib/video/library/analysers";
+import { SCENES_EFFORT, SCENES_FILE, SCENES_MODEL, SCENES_PROMPT_VERSION, scenesIdentity, silentScenes, type ScenesOutput } from "@/lib/video/library/scenes";
 import { CollectionStore } from "@/lib/video/media/collections";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
 import type { SourceLibrary } from "@/types/source-library";
@@ -69,6 +70,16 @@ async function publishAnalysis(id: string, home = path.join(ws.workdir, "video-m
   await mkdir(place(SHOTS), { recursive: true });
   await writeFile(path.join(place(SUBTITLES), TRANSCRIPT_FILE), JSON.stringify({ stream: null, transcript: analysis.transcript, none: null }));
   await writeFile(path.join(place(SHOTS), SHOTS_FILE), JSON.stringify({ threshold: 0.3, shots: analysis.shots }));
+}
+
+/** Publishes one scene over every shot of a media, as the summaries' worker writes it. */
+async function publishSummary(id: string, writtenAt: string, summary: string): Promise<void> {
+  const { shots } = fixtureSnapshot(id).analyses[0];
+  const dir = path.join(ws.workdir, "video-media", "objects", id, "analysis", encodeURIComponent(analyserKey(scenesIdentity(SUBTITLES, SHOTS))));
+  await mkdir(dir, { recursive: true });
+  const scenes = [{ ...silentScenes(shots)[0], summary }];
+  const output: ScenesOutput = { promptVersion: SCENES_PROMPT_VERSION, model: SCENES_MODEL, effort: SCENES_EFFORT, inputs: { transcript: SUBTITLES, shots: SHOTS }, writtenAt, costUsd: 0, droppedCharacters: 0, scenes };
+  await writeFile(path.join(dir, SCENES_FILE), JSON.stringify(output));
 }
 
 function controller(overrides: Partial<ConstructorParameters<typeof AutopilotController>[0]> = {}): AutopilotController {
@@ -144,19 +155,35 @@ describe("a run made from a source collection (#471)", () => {
     expect(input).toContain("D2");
   });
 
+  it("reads the scene summaries written before the production was made, and none written since", { timeout: 60_000 }, async () => {
+    await publishAnalysis(FIRST);
+    await publishAnalysis(SECOND);
+    await new CollectionStore(ws.media, { now: () => AT }).addMedia(COLLECTION, SECOND);
+    await publishSummary(FIRST, "2000-01-01T00:00:00.000Z", "Summarised before the production.");
+    await publishSummary(SECOND, "2999-01-01T00:00:00.000Z", "Summarised after the production.");
+    await createFromCollection();
+    const c = controller();
+    await c.start(ID, 5, { pipeline: "narrated", source: { collectionId: COLLECTION } });
+    await settled(c);
+    const input = await researcherInput();
+    expect(input).toContain("Summarised before the production.");
+    expect(input).not.toContain("Summarised after the production.");
+  });
+
   it("stops for want of a library, buying nothing, when the library cannot be read", { timeout: 60_000 }, async () => {
     await publishAnalysis(FIRST);
     await createFromCollection();
-    const reads: string[] = [];
+    const reads: Array<[string, string | undefined]> = [];
     const c = controller({
-      library: async (collectionId) => {
-        reads.push(collectionId);
+      library: async (collectionId, startedAt) => {
+        reads.push([collectionId, startedAt]);
         throw new Error("the library is unreadable in this test");
       },
     });
     await c.start(ID, 5, { pipeline: "narrated", source: { collectionId: COLLECTION } });
     const status = await settled(c);
-    expect(reads).toEqual([COLLECTION]);
+    // It is told when the production was made, so that it can leave out the scene summaries written since.
+    expect(reads).toEqual([[COLLECTION, AT]]);
     expect(status.run.state).toBe("failed");
     expect(status.run.reason).toMatch(/no source library is available/);
     expect(await researcherCalls()).toBe(0);

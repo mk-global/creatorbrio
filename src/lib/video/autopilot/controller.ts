@@ -106,9 +106,12 @@ export interface ControllerOptions {
    * Reads the source library a run made from a collection researches (#471),
    * once before each of its passes; defaults to that collection as the media
    * registry holds it now. Null when it cannot be read: the pass then stops
-   * for want of a library and buys nothing. Tests pass a fixture library.
+   * for want of a library and buys nothing. `startedAt` is when the production
+   * was made: scene summaries written later are left out, because they arrive by
+   * themselves and would change what its claims were checked against. Tests
+   * pass a fixture library.
    */
-  library?: (collectionId: string) => Promise<SourceLibrary | null>;
+  library?: (collectionId: string, startedAt?: string) => Promise<SourceLibrary | null>;
 }
 
 export interface RunStatus {
@@ -180,13 +183,13 @@ export class AutopilotController {
   // Only what the controller needs, in true private fields: it never keeps the
   // store itself, so the store's history commands are not reachable through it.
   readonly #tuning: Pick<ControllerOptions, "debounceMs" | "maxWaitMs" | "pollMs" | "checkRender" | "search" | "retrieve" | "narration">;
-  readonly #library: (collectionId: string) => Promise<SourceLibrary | null>;
+  readonly #library: (collectionId: string, startedAt?: string) => Promise<SourceLibrary | null>;
   readonly #unreachable: (mediaIds: readonly string[]) => Promise<Set<string>>;
 
   constructor(options: ControllerOptions) {
     this.#tuning = { debounceMs: options.debounceMs, maxWaitMs: options.maxWaitMs, pollMs: options.pollMs, checkRender: options.checkRender, search: options.search, retrieve: options.retrieve, narration: options.narration };
     this.now = options.now ?? (() => new Date().toISOString());
-    this.#library = options.library ?? ((collectionId) => readCollectionLibrary(options.media, collectionId));
+    this.#library = options.library ?? ((collectionId, startedAt) => readCollectionLibrary(options.media, collectionId, startedAt));
     this.#unreachable = (mediaIds) => options.media.unreachable(mediaIds);
     this.service = new ProductionService(options.store, options.media, options.renders, this.now);
     this.brand =
@@ -514,9 +517,9 @@ export class AutopilotController {
   }
 
   /** The run's collection as the library holds it now, or null when it cannot be read; the failure is logged by name only. */
-  private async readLibrary(productionId: string, collectionId: string): Promise<SourceLibrary | null> {
+  private async readLibrary(productionId: string, collectionId: string, startedAt?: string): Promise<SourceLibrary | null> {
     try {
-      return await this.#library(collectionId);
+      return await this.#library(collectionId, startedAt);
     } catch (error) {
       log("library_unreadable", { productionId, collectionId, name: error instanceof Error ? error.name : "unknown" });
       return null;
@@ -568,7 +571,7 @@ export class AutopilotController {
         const brandId = loaded.status === "ok" ? loaded.state.history.current.brandId : "default";
         const brand = (await this.brand(brandId)) ?? { name: "Brand", colors: null };
         // A run made from a collection reads it once per pass, so a pass never sees two versions of it; a run without one reads nothing.
-        const read = run.source ? await this.readLibrary(productionId, run.source.collectionId) : null;
+        const read = run.source ? await this.readLibrary(productionId, run.source.collectionId, loaded.status === "ok" ? loaded.state.history.current.createdAt : undefined) : null;
         // A run scoped to some media reads the collection narrowed to them (#498), so every stage sees only those.
         const library = read && run.source?.mediaIds ? scopeLibrary(read, run.source.collectionId, run.source.mediaIds) : read;
         if (run.source && library && loaded.status === "ok" && (await this.footageAway(run.source, library, loaded.state.history.current))) {
@@ -614,10 +617,10 @@ export class AutopilotController {
   }
 }
 
-/** The source library holding one collection as the registry has it now (#471): the collection's record and its media's analyses. A collection no longer stored reads as an empty library, which research reports in its own words. */
-export async function readCollectionLibrary(media: MediaRegistry, collectionId: string): Promise<SourceLibrary> {
+/** The source library holding one collection as the registry has it now (#471): the collection's record and its media's analyses. A collection no longer stored reads as an empty library, which research reports in its own words. With `startedAt`, without the scene summaries written after it. */
+export async function readCollectionLibrary(media: MediaRegistry, collectionId: string, startedAt?: string): Promise<SourceLibrary> {
   const collection = await new CollectionStore(media).get(collectionId);
-  return createSourceLibrary(await readLibrarySnapshot(media, collection ? [collection] : []));
+  return createSourceLibrary(await readLibrarySnapshot(media, collection ? [collection] : [], startedAt));
 }
 
 const NARRATION_CAP_RULE = `the narration cap must be a whole number of characters from 1 to ${MAX_NARRATION_CHARACTERS}`;

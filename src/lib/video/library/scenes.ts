@@ -37,11 +37,13 @@ export const SCENES_PROMPT_VERSION = "1";
 /** The model and effort every summary uses, pinned so a version names what wrote it. */
 export const SCENES_MODEL = "claude-sonnet-5-5";
 export const SCENES_EFFORT = "low";
-/** The most one call may spend; the run starts a call only when the cap leaves this much. */
-export const SCENES_CALL_CAP_USD = 1;
-export const SCENES_TIMEOUT_MS = 300_000;
-/** The largest input one call reads: a two-hour film's dialogue and shots fit. */
-export const MAX_SCENES_INPUT_CHARS = 200_000;
+/** What one call may spend for each hour of video it reads, an hour at least: an episode of 44 minutes cost US$0.13. */
+export const SCENES_CAP_USD_PER_HOUR = 1;
+export const callCapUsd = (durationUs: number): number => SCENES_CAP_USD_PER_HOUR * Math.max(1, Math.ceil(durationUs / 3_600_000_000));
+/** A call's deadline. A call may read five times the dialogue it first could, so a long video's has room: a 44-minute episode took about 11 seconds. */
+export const SCENES_TIMEOUT_MS = 900_000;
+/** The largest input one call reads, well inside the model's context: about 1,250 characters a minute, so some twelve hours of video. */
+export const MAX_SCENES_INPUT_CHARS = 1_000_000;
 export const MAX_SUMMARY_CHARS = 600;
 export const MAX_CHARACTERS = 20;
 export const MAX_CHARACTER_CHARS = 60;
@@ -100,6 +102,8 @@ export interface ScenesOutput {
   /** The effort the call ran at; absent from a file written before it was recorded, which the library reads as `SCENES_EFFORT`. */
   effort?: string;
   inputs: { transcript: AnalyserIdentity; shots: AnalyserIdentity };
+  /** When it was written; absent from a file older than automatic summaries. A video in production reads only those written before it was started. */
+  writtenAt?: string;
   /** The call's reported cost; 0 when the media has no dialogue and no call was made. */
   costUsd: number;
   /** Character names the model gave that the dialogue does not hold, or that hold a hidden character, left out. */

@@ -258,6 +258,8 @@ export class MediaRegistry {
   private cache: { mtimeMs: number; records: Map<string, MediaRecord> } | null = null;
   /** Called after a new media is published, e.g. to queue its derived files. */
   onPublished: ((record: MediaRecord) => void) | null = null;
+  /** Called after a media was put in a collection, e.g. to summarise its scenes. */
+  onCollected: ((mediaId: string) => void) | null = null;
 
   constructor(options: RegistryOptions) {
     this.dataDir = path.resolve(/*turbopackIgnore: true*/ options.dataDir);
@@ -570,6 +572,7 @@ export class MediaRegistry {
       collection: { id: collection.id, at: claim.at },
     };
     await this.rewrite(next);
+    this.onCollected?.(mediaId);
     return { record: next, assigned: true };
   }
 
