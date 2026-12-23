@@ -14,6 +14,7 @@ import { chapterOpenings, lineVoice, sceneAt, sceneRanges } from "@/lib/video/st
 import { HeldLinesPanel } from "./HeldLinesPanel";
 import { KeepLesson } from "./KeepLesson";
 import { OutlinePanel } from "./OutlinePanel";
+import { StoryAngle } from "./StoryAngle";
 import type { OutlineStory } from "./OutlineStory";
 import type { AutopilotRunState } from "./useAutopilotRun";
 import { useWorkspace } from "./workspace";
@@ -45,6 +46,7 @@ export function StoryPanel({ run }: { run: AutopilotRunState }) {
   if (run.status === "none") return <HeldLinesPanel story={story} />;
   return (
     <div className="h-full overflow-y-auto px-4 py-3">
+      <StoryAngle production={production} report={run.status === "ready" ? run.run.report : null} />
       <OutlinePanel editorial={run.status === "ready" ? editorialLineMarks(run.run.report, production) : undefined} story={story} />
       <KeepLesson />
     </div>

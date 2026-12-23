@@ -142,6 +142,8 @@ process.stdin.on("end", () => {
         ? "reviser"
         : argv.includes("repairing lines of one chapter")
           ? "repairer"
+          : argv.includes("You are the story editor")
+            ? "editor"
           : argv.includes("You are the editorial critic")
             ? "critic"
             : argv.includes("You are the story director")
@@ -215,6 +217,7 @@ export async function autopilotWorkspace(): Promise<AutopilotWorkspace> {
     await writeFile(path.join(fakeDir, "output-director.json"), JSON.stringify(SCRIPT));
     await writeFile(path.join(fakeDir, "output-reviser.json"), JSON.stringify(REVISION));
     await writeFile(path.join(fakeDir, "output-critic.json"), JSON.stringify(NO_FINDINGS));
+    await writeFile(path.join(fakeDir, "output-editor.json"), JSON.stringify(NO_FINDINGS));
     await scenario("ok");
     await renders.start();
   } catch (error) {

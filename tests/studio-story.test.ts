@@ -17,6 +17,7 @@ const workspace = vi.hoisted(() => ({ value: null as unknown }));
 vi.mock("@/components/studio/workspace", () => ({ useWorkspace: () => workspace.value }));
 const { OutlinePanel } = await import("@/components/studio/OutlinePanel");
 const { SceneTime } = await import("@/components/studio/OutlineStory");
+const { StoryAngle } = await import("@/components/studio/StoryAngle");
 const { StoryPanel } = await import("@/components/studio/StoryPanel");
 const { tabForKey } = await import("@/components/studio/WorkspacePanels");
 
@@ -137,6 +138,27 @@ describe("the Story tab", () => {
   it("leaves the Outline as it was where no story is given", () => {
     open();
     expect(renderToStaticMarkup(createElement(OutlinePanel, { spoken: true }))).not.toContain("Go to scene");
+  });
+});
+
+describe("the story of the video (#515)", () => {
+  const plan = { question: "Why open it?", angle: "The warning decides it.", beats: [{ beat: "A warning.", link: "opening" }, { beat: "They agree with it.", link: "contrast" }], ending: "They never meant to close it.", pictures: [{ kind: "still", shows: "The hand on the door." }] };
+  const report = { findings: [{ code: "story_note", severity: "info", message: "The stakes could come sooner." }, { code: "editorial_open", severity: "material", message: "A held line." }] };
+  const production = () => {
+    const base = handBuiltProduction();
+    return { ...base, storyboard: { ...base.storyboard!, structure: { pattern: "explainer", hookSceneId: "scene-1", targetDurationMs: 1000, rationale: "r", plan } }, script: { ...base.script!, selectedHookId: "h1", hookOptions: [{ id: "h1", text: "t", technique: "contrast", rationale: "The strongest line." }] } } as unknown as Production;
+  };
+  const show = (p: Production, r: unknown) => renderToStaticMarkup(createElement(StoryAngle, { production: p, report: r as never }));
+
+  it("says the question, the angle, why it opens as it does, its beats and ending, and lists the advice apart from any decision", () => {
+    const markup = show(production(), report);
+    for (const said of [plan.question, plan.angle, "The strongest line.", "But:", "They agree with it.", plan.ending, "A still: The hand on the door.", "1 suggestion about the story", "The stakes could come sooner."]) expect(markup).toContain(said);
+    expect(markup).not.toContain("A held line.");
+  });
+
+  it("shows nothing for a video with no plan and no advice", () => {
+    expect(show(handBuiltProduction(), { findings: [] })).toBe("");
+    expect(show(handBuiltProduction(), null)).toBe("");
   });
 });
 

@@ -20,6 +20,7 @@
  */
 import { MIN_QUOTE_CHARS, normalizeForQuote, textHash } from "@/lib/research/synthesis";
 import { untrustedPageContent } from "@/lib/source-text";
+import { playbookFacts } from "@/lib/video-playbook";
 import { LIMITS } from "@/lib/video/production/limits";
 import type { Production } from "@/types/production";
 import type { MediaAnalysis, SceneSummary, SourceCollection, SourceLibrary, TranscriptChunk } from "@/types/source-library";
@@ -27,7 +28,7 @@ import type { MediaAnalysis, SceneSummary, SourceCollection, SourceLibrary, Tran
 import { fit, MAX_RESEARCH_CLAIMS, proposalFrom, type Readable, type ResearchProposal } from "./research";
 
 /** Raised when the prompt, the schema or the input's layout changes, so research made for an older one is not mistaken for current. */
-export const SOURCE_RESEARCH_PROMPT_VERSION = 1;
+export const SOURCE_RESEARCH_PROMPT_VERSION = 2;
 import { MAX_SOURCE_RESEARCH_CHARS } from "./research-limits";
 
 export { MAX_SOURCE_RESEARCH_CHARS };
@@ -43,6 +44,7 @@ Rules:
 - A claim is one observation of what is said in the footage, written as a plain sentence a narrator could say, such as "Someone says the signal came back at dawn." It is about the footage, not about the real world beyond it, and it is not an interpretation: what a line means for the story is for the script, not for research. Do not say where in the footage a line is: a claim is checked against the transcript's words alone.
 - Read a line of dialogue in its scene, as the document gives it: what is said just before and after it, and the scene's summary. Write a claim about a line only from the scene it belongs to. If what a line says depends on anything the document does not give you (an earlier scene, an event off screen, a reference you cannot resolve), leave the claim out.
 - Say who says a line only when the document makes the speaker clear; otherwise do not name a speaker.
+- Look for what a story can be made of, because a video needs more than a list of true things: something said that is later shown to be untrue, a person who says one thing and does another, a change of mind, a choice and what it costs, a reveal and what was said before it. When you keep one half of such a pair, keep the other half too, each as its own claim. A quiet line that changes the meaning of another is worth more than a famous one. Keep only what the documents say: never supply the missing half yourself.
 - Keep the observations that matter to the instruction and its audience; at most ${MAX_RESEARCH_CLAIMS}, the most important first.
 - Each claim cites 1 to ${MAX_QUOTES} passages. A passage is copied exactly, character for character, from the transcript of one scene of one document: a contiguous span of ${MIN_PASSAGE_CHARS} to ${LIMITS.text.quote} characters, of whole words only, that on its own shows what the claim says. A line shorter than ${MIN_PASSAGE_CHARS} characters is quoted together with the sentence just before or after it in the same scene. Never quote a scene summary, never start or end a passage inside a word, and never paraphrase, join or shorten inside a passage. If no passage shows a claim, leave the claim out.
 - Mark a claim sensitive when it concerns health, finance or law.`;
@@ -205,6 +207,8 @@ function briefPart(doc: Production): string {
   if (brief.audience?.value) lines.push(`Audience: ${brief.audience.value}`);
   const questions = doc.research?.questions ?? [];
   if (questions.length > 0) lines.push("Questions the person wants answered:", ...questions.map((q) => `- ${q}`));
+  // How this creator tells stories, to choose by, never something to state (#515).
+  if (brief.playbook) lines.push(`How this creator tells stories, as data to choose observations by, never a source: ${JSON.stringify(playbookFacts(brief.playbook, brief.targetDurationMs, true))}`);
   return lines.join("\n");
 }
 
@@ -229,7 +233,7 @@ function documentsPart(chunks: readonly LabelledChunk[]): string {
  * keeps its fingerprint.
  */
 export function sourceResearchInputs(doc: Production, collectionId: string, reading: Extract<SourceReading, { ok: true }>): Record<string, unknown> {
-  return { instruction: doc.brief.objective?.value ?? "", questions: doc.research?.questions ?? [], collectionId, documents: reading.documents, prompt: SOURCE_RESEARCH_PROMPT_VERSION };
+  return { instruction: doc.brief.objective?.value ?? "", questions: doc.research?.questions ?? [], collectionId, documents: reading.documents, prompt: SOURCE_RESEARCH_PROMPT_VERSION, ...(doc.brief.playbook ? { playbook: doc.brief.playbook } : {}) };
 }
 
 /**

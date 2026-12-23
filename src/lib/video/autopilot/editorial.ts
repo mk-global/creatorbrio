@@ -27,6 +27,7 @@
  * own words.
  */
 import { isBoundedText } from "@/lib/creative-brief";
+import { playbookFacts } from "@/lib/video-playbook";
 import { FORBIDDEN_TEXT } from "@/lib/video/capabilities/params";
 import { heldBy } from "@/lib/video/production/changes";
 import type { Production, ScriptChapter, ScriptLine } from "@/types/production";
@@ -228,12 +229,15 @@ export interface ChapterView {
   quoted: Array<{ afterLineId: string | null; text: string }>;
 }
 
+/** Whether a line's delivery says no more than a tone, which is what a source script's writer gives a line (#515). */
+const onlyTone = (d: NonNullable<ScriptLine["delivery"]>): boolean => d.tone !== undefined && Object.entries(d).every(([key, value]) => key === "tone" || (key === "rate" && value === 1));
+
 /** Whether a repair may change which lines a section has, and their order (see `ChapterSection`). */
 function isOpenSection(doc: Production, lines: readonly ScriptLine[], shown: number): boolean {
   if (shown !== lines.length) return false;
   const ids = lines.map((l) => l.id);
-  // A delivery direction or a comment on a line is never automatic production's: taking the line out would lose the one, and leave the other about nothing, which the engine refuses.
-  if (lines.some((l) => l.delivery !== undefined) || doc.review.comments.some((c) => c.target.kind === "script-line" && ids.includes(c.target.lineId))) return false;
+  // A comment on a line, or a delivery that is more than the tone the writer gave it (#515), is a person's: taking the line out would lose the one, and leave the other about nothing, which the engine refuses.
+  if (lines.some((l) => l.delivery !== undefined && !onlyTone(l.delivery)) || doc.review.comments.some((c) => c.target.kind === "script-line" && ids.includes(c.target.lineId))) return false;
   const scenes = (doc.storyboard?.scenes ?? []).filter((x) => x.scriptLineIds.some((id) => ids.includes(id)));
   if (scenes.length !== 1) return false;
   const [scene] = scenes;
@@ -474,6 +478,7 @@ export function criticInput(doc: Production, view: ChapterView, rounds: readonly
     claimsTheVideoMayCite: basis.size,
     personsOwnLinesLeftOut: view.omitted.lines,
     personsOwnTitlesLeftOut: view.omitted.titles,
+    playbook: playbookFacts(brief.playbook, brief.targetDurationMs, doc.workflow === "hybrid"),
   };
   return [
     "The brief, as data describing the video, how many claims the video may cite, and how many of the person's own lines and titles are left out:",

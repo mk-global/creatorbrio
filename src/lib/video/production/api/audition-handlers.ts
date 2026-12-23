@@ -16,7 +16,7 @@ import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { Readable } from "node:stream";
 
-import { AUDITION_TEXT_MAX, AuditionEstimateChanged, Auditions, readSample, type AuditionRequest } from "@/lib/video/narration/auditions";
+import { AUDITION_TEXT_MAX, AuditionEstimateChanged, Auditions, AuditionUnsettled, readSample, type AuditionRequest } from "@/lib/video/narration/auditions";
 import { engineFor, localVoiceList, narrationInstallation } from "@/lib/video/narration/config";
 import { ElevenLabsEngine, type ElevenLabsVoice } from "@/lib/video/narration/elevenlabs";
 import { NarrationError, type NarrationEngine } from "@/lib/video/narration/types";
@@ -63,7 +63,8 @@ function readRequest(fields: Record<string, unknown>): AuditionRequest {
 /** A failure as the page shows it: our own words and what was charged. A wrong setting or voice is the person's to change (422), the rest the provider's (502). */
 function failed(error: NarrationError): Response {
   const status = error.failure === "user-correctable" || error.failure === "configuration" ? 422 : 502;
-  return errorResponse(status, { code: error.code, message: error.message, charactersCharged: error.charactersCharged, possiblyCharged: error.possiblyCharged });
+  // A video's narration is tried again later; a sample never is by itself (#515).
+  return errorResponse(status, { code: error.code, message: error.message.replace("; narration is retried later", ". You can try again in a moment"), charactersCharged: error.charactersCharged, possiblyCharged: error.possiblyCharged });
 }
 
 export function listAuditions(request: Request): Promise<Response> {
@@ -76,16 +77,18 @@ export function listAuditions(request: Request): Promise<Response> {
 export function postAudition(request: Request): Promise<Response> {
   return run(async () => {
     const { ctx } = await authorize(request, null, { human: true });
-    const fields = selectFields(await readJsonObject(request), ["engine", "voiceId", "text"], ["model", "direction", "agreedCharacters"]);
+    const fields = selectFields(await readJsonObject(request), ["engine", "voiceId", "text"], ["model", "direction", "agreedCharacters", "again"]);
     const wanted = readRequest(fields);
     const auditions = auditionsFor(ctx);
     const agreed = fields.agreedCharacters;
+    if (fields.again !== undefined && typeof fields.again !== "boolean") throw invalid("again must be true or false");
     if (agreed === undefined) return okResponse({ plan: await auditions.plan(wanted) });
     if (typeof agreed !== "number" || !Number.isSafeInteger(agreed) || agreed < 0) throw invalid("agreedCharacters must be the whole number of characters the sample was said to cost");
     try {
-      return okResponse({ audition: await auditions.prepare(wanted, agreed) }, 201);
+      return okResponse({ audition: await auditions.prepare(wanted, agreed, fields.again === true) }, 201);
     } catch (error) {
       if (error instanceof AuditionEstimateChanged) return errorResponse(409, { code: "estimate_changed", message: "this sample's cost changed since it was shown; check it and try again", characters: error.characters });
+      if (error instanceof AuditionUnsettled) return errorResponse(409, { code: "audition_unsettled", message: "an earlier request for this sample may have been charged; prepare it again only if you accept paying for it anew" });
       if (error instanceof NarrationError) return failed(error);
       throw error;
     }

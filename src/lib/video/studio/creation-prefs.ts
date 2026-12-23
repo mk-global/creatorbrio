@@ -18,6 +18,8 @@ export interface CreationPrefs {
   dialogue: DialoguePreference;
   /** The local voice last chosen for a video whose brand voice cannot narrate here (#502). */
   localVoice: string | null;
+  /** The brand chosen for new work when they were remembered, so one chosen since is not passed over (#515). */
+  chosenBrandId?: string | null;
   /** When they were remembered, so a choice older than the brand's last change is not put over it (#512). */
   savedAt?: string;
 }
@@ -70,12 +72,23 @@ export function readPrefs(storage: () => Storage = () => window.localStorage): C
     narration: typeof v.narration === "boolean" ? v.narration : true,
     dialogue: v.dialogue === "more" || v.dialogue === "less" ? v.dialogue : "balanced",
     localVoice: typeof v.localVoice === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(v.localVoice) ? v.localVoice : null,
+    ...(typeof v.chosenBrandId === "string" || v.chosenBrandId === null ? { chosenBrandId: v.chosenBrandId } : {}),
     ...(typeof v.savedAt === "string" ? { savedAt: v.savedAt } : {}),
   };
 }
 
 export function writePrefs(prefs: CreationPrefs, storage: () => Storage = () => window.localStorage): void {
   write(storage, PREFS_KEY, prefs);
+}
+
+/**
+ * The brand a new video opens on before anything else is weighed (#515): the last video's, unless the person has chosen
+ * another brand for new work since, by creating or picking one, and then that one. Null when this browser did not note
+ * which brand was chosen then.
+ */
+export function rememberedBrand(prefs: CreationPrefs, chosen: string | null): string | null {
+  if (prefs.chosenBrandId === undefined) return null;
+  return prefs.chosenBrandId === chosen ? prefs.brandId : chosen;
 }
 
 /**

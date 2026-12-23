@@ -97,6 +97,18 @@ export function readComparison(brandId: string, storage: () => Storage = () => w
   }
 }
 
+/** The voices compared while a brand was new become that brand's, and the next new brand starts with none (#515). */
+export function moveComparison(from: string, to: string, storage: () => Storage = () => window.localStorage): void {
+  try {
+    const kept = storage().getItem(keyFor(from));
+    if (kept === null) return;
+    storage().setItem(keyFor(to), kept);
+    storage().removeItem(keyFor(from));
+  } catch {
+    // As when writing: the comparison lasted as long as the page.
+  }
+}
+
 export function writeComparison(brandId: string, value: { sample: string; candidates: readonly Candidate[] }, storage: () => Storage = () => window.localStorage): void {
   try {
     storage().setItem(keyFor(brandId), JSON.stringify(value));

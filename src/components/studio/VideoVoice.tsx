@@ -14,7 +14,7 @@ import { useWorkspace } from "./workspace";
  * is one ordinary edit: undo brings the earlier voice back, and with it the
  * takes already paid for.
  */
-export function VideoVoice({ busy, working }: { busy: boolean; working: boolean }) {
+export function VideoVoice({ busy, working, narrated }: { busy: boolean; working: boolean; narrated: boolean }) {
   const { state, session } = useWorkspace();
   const { brands } = useApp();
   const status = useAppStatus();
@@ -34,7 +34,8 @@ export function VideoVoice({ busy, working }: { busy: boolean; working: boolean 
             Use {brandDisplayName(brand)}&apos;s voice
           </Button>
           <p id="video-voice-note" className="mt-1 break-words text-muted-foreground">
-            {offer.label}. Every scene is narrated again in it, within the narration budget{offer.paid ? ", and ElevenLabs bills those characters" : ""}.
+            {offer.label}.{" "}
+            {narrated ? `The video is narrated again in it, within the narration budget${offer.paid ? ", and ElevenLabs bills those characters" : ""}. Scenes you edited or locked keep the narration they have.` : "It is used once the video has a narration budget."}
           </p>
         </>
       )}

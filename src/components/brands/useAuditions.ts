@@ -57,12 +57,13 @@ export function useAuditions(candidates: readonly Candidate[], delivery: SampleD
       const asked = wanted;
       setSamples((s) => ({ ...s, [key]: { plan, preparing: true, error: null } }));
       try {
-        const prepared = await api.prepareAudition(auditionBody(candidate, delivery, text), plan.characters);
-        setSamples((s) => ({ ...s, [key]: { plan: latest.current === asked ? { ...plan, prepared } : (s[key]?.plan ?? null), preparing: false, error: null } }));
+        const prepared = await api.prepareAudition(auditionBody(candidate, delivery, text), plan.characters, plan.unsettled !== null);
+        setSamples((s) => ({ ...s, [key]: { plan: latest.current === asked ? { ...plan, prepared, unsettled: null } : (s[key]?.plan ?? null), preparing: false, error: null } }));
         return prepared;
       } catch (error) {
-        const charged = error instanceof StudioApiError && error.details.possiblyCharged === true ? " ElevenLabs may have charged for it; its usage page says." : "";
-        setSamples((s) => ({ ...s, [key]: { plan: s[key]?.plan ?? plan, preparing: false, error: `${words(error)}${charged}` } }));
+        // Asked again, since whether it may have been charged is the server's to say, whatever answer did or did not arrive (#515).
+        const now = await api.auditionPlan(auditionBody(candidate, delivery, text)).catch(() => null);
+        setSamples((s) => ({ ...s, [key]: { plan: latest.current === asked ? (now ?? plan) : (s[key]?.plan ?? null), preparing: false, error: words(error) } }));
         return null;
       }
     },

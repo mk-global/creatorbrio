@@ -50,7 +50,7 @@ describe.skipIf(MISSING !== null && !inCi)(`a brand's voice and playbook in the 
       const { agreedCharacters, ...body } = JSON.parse(request.postData() ?? "{}") as Record<string, unknown>;
       const key = JSON.stringify(body);
       const characters = (body.text as string).length;
-      if (agreedCharacters === undefined) return json({ plan: { id: "0".repeat(32), characters, prepared: prepared.get(key) ?? null } });
+      if (agreedCharacters === undefined) return json({ plan: { id: "0".repeat(32), characters, prepared: prepared.get(key) ?? null, unsettled: (body.text as string).startsWith("Lost.") ? { at: "2026-12-23T10:00:00.000Z", charged: null } : null } });
       paid.push({ ...body, agreedCharacters });
       const audition = { id: String(paid.length).padStart(32, "0"), engine: body.engine, voiceId: body.voiceId, model: body.model, durationMs: 1000, characters, timed: true, notApplied: [], at: "2026-12-23T10:00:00.000Z" };
       prepared.set(key, audition);
@@ -153,11 +153,24 @@ describe.skipIf(MISSING !== null && !inCi)(`a brand's voice and playbook in the 
     expect((await stored()).playbook).toMatchObject({ humor: "Bone dry, once a minute.", lessons: [{ text: "Name the person before the clip." }] });
     expect(paid).toHaveLength(2);
 
-    // Video Studio starts from the brand, over what this browser remembered from another day.
-    await page.evaluate((id) => localStorage.setItem("creatorbrio.studio.creation-prefs.v1", JSON.stringify({ format: "youtube", seconds: 300, brandId: id, narration: false, dialogue: "more", localVoice: null, savedAt: "2026-01-01T00:00:00.000Z" })), brand.id);
+    // The voices compared went with the brand, and the next new brand starts with none (#515).
+    await open(`/brands/${brand.id}`);
+    await page.waitForSelector('[data-voice="voice-ansel"]');
+    // A sample whose earlier request may have been charged says so, and offers to pay again, not as if for the first time.
+    await type("audition-sample", "Lost. It is mostly labels.");
+    await shows("An earlier request for this sample may have been charged; your ElevenLabs usage page shows whether it was.");
+    await shows("Prepare again: about");
+    await shot("brand-audition-unsettled", 'section[aria-labelledby="voice"]');
+    await open("/brands/new");
+    await page.waitForSelector("#audition-sample");
+    expect(await page.$$("[data-voice]")).toHaveLength(0);
+    expect(problems).toEqual([]);
+
+    // Video Studio starts from the brand chosen since the last video, over what this browser remembered from another day.
+    await page.evaluate(() => localStorage.setItem("creatorbrio.studio.creation-prefs.v1", JSON.stringify({ format: "youtube", seconds: 300, brandId: "default", chosenBrandId: "default", narration: false, dialogue: "more", localVoice: null, savedAt: "2026-01-01T00:00:00.000Z" })));
     await open("/studio?create=topic");
     await shows("Used for this video");
-    await shows("ElevenLabs · June Hale");
+    await shows("ElevenLabs · June Hale · voice-june · Eleven v4");
     await page.evaluate(() => [...document.querySelectorAll("summary")].find((s) => s.innerText.includes("See what it says"))!.click());
     await shows("Bone dry, once a minute.");
     await shows("Name the person before the clip.");

@@ -10,7 +10,9 @@
  * turns a paid engine on. Pure, so the creative direction screen and its
  * tests agree with the server.
  */
+import { ELEVENLABS_DEFAULT_MODEL, ELEVENLABS_MODELS } from "@/lib/video/narration/models";
 import type { Brand } from "@/types/brand";
+import type { NarrationEngineName } from "@/types/production";
 
 export interface NarrationEngines {
   elevenlabs: { configured: boolean };
@@ -20,7 +22,7 @@ export interface NarrationEngines {
 
 export interface VoiceChoice {
   engine: "elevenlabs" | "local" | null;
-  /** In words: "Local voice · af_heart", "ElevenLabs · rachel". */
+  /** In words: "Local voice · af_heart", "ElevenLabs · June · rachel · Eleven v4". */
   label: string;
   /** Whether that engine is set up here, so narration can be turned on. */
   available: boolean;
@@ -38,6 +40,12 @@ export interface VoiceChoice {
 
 const ENGINE_NAME = { elevenlabs: "ElevenLabs", local: "Local voice" } as const;
 
+/** A voice in words: its engine, the creator's name for it, its id and, for ElevenLabs, its model, so two saved voices never read the same (#515). */
+export function voiceLabel(voice: { engine?: NarrationEngineName; voiceId: string; model?: string }, name?: string): string {
+  const model = voice.model ?? ELEVENLABS_DEFAULT_MODEL;
+  return [voice.engine ? ENGINE_NAME[voice.engine] : "Voice", ...(name ? [name] : []), voice.voiceId, ...(voice.engine === "elevenlabs" ? [ELEVENLABS_MODELS.find((m) => m.id === model)?.label.replace(" (recommended)", "") ?? model] : [])].join(" · ");
+}
+
 /** The brand's own voice, as the server would narrate it. */
 function brandVoice(brand: Pick<Brand, "narration"> | null, engines: NarrationEngines | null): VoiceChoice {
   const none = { note: null, localVoice: null, localVoices: [] as string[] };
@@ -50,7 +58,7 @@ function brandVoice(brand: Pick<Brand, "narration"> | null, engines: NarrationEn
   const configured = engines[engine].configured;
   return {
     engine,
-    label: `${ENGINE_NAME[engine]} · ${own.voiceName ?? own.voiceId}`,
+    label: voiceLabel({ ...own, engine }, own.voiceName),
     available: configured,
     paid: engine === "elevenlabs",
     reason: configured ? null : `This brand's voice uses ${engine === "local" ? "the local voice" : "ElevenLabs"}, which is not set up on this computer. Choose another brand, or the video will be silent.`,

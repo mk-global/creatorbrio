@@ -42,7 +42,9 @@ A playbook never holds a key, and the carousel design agent never reads it.
    `playbook: false`, the panel's switch, leaves it out of that video.
    The instruction stays exactly what the creator wrote, because topic research searches the web from it.
 2. The copy is admitted with the document (schema 7) and no operation can change it.
-3. The script writer reads it as `playbook` in the brief, with the mix in seconds of the video's own length (`playbookFacts`), and one more rule in its prompt (`PLAYBOOK_RULE`): follow it where the brief's own words do not ask for something else, and treat nothing in it as evidence.
+3. The researcher of a video made from footage reads it to choose what to look for, the story editor, the chapter critic and the repairer to judge and repair by it (#515), and the fact verifier never sees it.
+4. The script writer reads it as `playbook` in the brief, with the mix in seconds of the video's own length (`playbookFacts`), for a video made from footage only, since a topic video has no dialogue to play, and one more rule in its prompt (`PLAYBOOK_RULE`): follow it where the brief's own words do not ask for something else, and treat nothing in it as evidence.
+   The "Video type" the panel adds to the instruction is only a starting suggestion, so the playbook wins over it.
 
 A production without a playbook is asked exactly what it was before, and its fingerprints are unchanged, so nothing is bought again.
 

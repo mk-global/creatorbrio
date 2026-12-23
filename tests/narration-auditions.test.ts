@@ -5,7 +5,7 @@
  * per sample) and what never does (loading, pricing, playing, a second press,
  * a restart).
  */
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -143,6 +143,68 @@ describe("preparing and playing a sample (#512)", () => {
     expect((await plan(sample())).body.plan.prepared).toBeNull();
   });
 
+  const unsettled = async (over: Record<string, unknown> = {}) => (await plan(sample(over))).body.plan.unsettled;
+  const restart = async () => {
+    await restartApi();
+    delete (globalThis as { __creatorbrioAuditions?: unknown }).__creatorbrioAuditions;
+  };
+
+  it("never pays anew for a request that may have been charged until the person says so, after a restart too (#515)", async () => {
+    const cost = (await plan(sample())).body.plan.characters;
+    answer = async () => {
+      throw new NarrationError("transient", "interrupted", "The connection broke; narration is retried later", 0, { possiblyCharged: true });
+    };
+    const lost = await plan(sample({ agreedCharacters: cost }));
+    expect([lost.status, lost.body.error.possiblyCharged]).toEqual([502, true]);
+    // A sample is never tried again by itself, so it does not say so.
+    expect(lost.body.error.message).toBe("The connection broke. You can try again in a moment");
+    await restart();
+    expect(await unsettled()).toEqual({ at: expect.any(String), charged: null });
+    const blind = await plan(sample({ agreedCharacters: cost }));
+    expect([blind.status, blind.body.error.code]).toEqual([409, "audition_unsettled"]);
+    expect(asked).toHaveLength(1);
+    answer = async (request) => take(request);
+    expect((await plan(sample({ agreedCharacters: cost, again: true }))).status).toBe(201);
+    expect(asked).toHaveLength(2);
+    expect(await unsettled()).toBeNull();
+  });
+
+  it("writes a paid request down before it is sent, so a server that stopped or a take that could not be kept is said (#515)", async () => {
+    const cost = (await plan(sample())).body.plan.characters;
+    let written: unknown = null;
+    answer = async (request) => {
+      written = JSON.parse(await readFile(path.join(workdir, "data", "narration-auditions.json"), "utf8")).unsettled;
+      // The folder the audio goes in cannot be made: a file has its name.
+      await writeFile(path.join(workdir, "data", "narration-auditions"), "");
+      return take(request);
+    };
+    expect((await plan(sample({ agreedCharacters: cost }))).status).toBe(500);
+    expect(written).toEqual([{ id: expect.any(String), at: expect.any(String), charged: null }]);
+    expect(await unsettled()).toEqual({ at: expect.any(String), charged: 32 });
+  });
+
+  it("strikes out a refusal that charged nothing, and says what a failed one charged (#515)", async () => {
+    const cost = (await plan(sample())).body.plan.characters;
+    answer = async () => {
+      throw new NarrationError("user-correctable", "voice_not_found", "no such voice");
+    };
+    await plan(sample({ agreedCharacters: cost }));
+    expect(await unsettled()).toBeNull();
+    answer = async () => {
+      throw new NarrationError("permanent", "unexpected_answer", "no audio").charged(20);
+    };
+    await plan(sample({ agreedCharacters: cost }));
+    expect(await unsettled()).toEqual({ at: expect.any(String), charged: 20 });
+    expect(asked).toHaveLength(2);
+  });
+
+  it("is the same sample whatever pronunciations of words it does not say are added (#515)", async () => {
+    const id = async (pronunciations: Record<string, string>) => (await plan(sample({ direction: { pronunciations } }))).body.plan.id;
+    const plain = (await plan(sample())).body.plan.id;
+    expect(await id({ Theo: "THEE-oh" })).toBe(plain);
+    expect(await id({ labels: "LAY-bulls", Theo: "THEE-oh" })).not.toBe(plain);
+  });
+
   it("costs nothing with the local engine", async () => {
     expect((await plan(sample({ engine: "local", voiceId: "af_heart", model: undefined }))).body.plan.characters).toBe(0);
   });
@@ -152,7 +214,7 @@ describe("preparing and playing a sample (#512)", () => {
     expect(agent.status).toBe(401);
     const bare = await post(ask("POST", "/api/video/narration/auditions", sample({ agreedCharacters: 10 }), { host: "127.0.0.1:3000" }));
     expect(bare.status).toBe(401);
-    for (const bad of [{ engine: "cloud" }, { voiceId: "../x" }, { model: "a b" }, { text: " " }, { text: "[dry]" }, { text: "a".repeat(701) }, { direction: { rate: 9 } }, { direction: { pausesMs: [] } }, { agreedCharacters: -1 }, { extra: 1 }]) expect((await plan(sample(bad))).status, JSON.stringify(bad)).toBe(400);
+    for (const bad of [{ engine: "cloud" }, { voiceId: "../x" }, { model: "a b" }, { text: " " }, { text: "[dry]" }, { text: "a".repeat(701) }, { direction: { rate: 9 } }, { direction: { pausesMs: [] } }, { agreedCharacters: -1 }, { agreedCharacters: 5, again: "yes" }, { extra: 1 }]) expect((await plan(sample(bad))).status, JSON.stringify(bad)).toBe(400);
     for (const id of ["../../brands", "0".repeat(32)]) expect((await audio(ask("GET", "/x"), { params: Promise.resolve({ id }) })).status).toBe(404);
     expect(asked).toHaveLength(0);
   });

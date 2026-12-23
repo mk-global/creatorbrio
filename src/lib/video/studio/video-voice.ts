@@ -1,4 +1,4 @@
-import type { NarrationEngines } from "@/lib/video/studio/narration-choice";
+import { voiceLabel, type NarrationEngines } from "@/lib/video/studio/narration-choice";
 import { voiceSnapshot } from "@/lib/video/narration/voice-snapshot";
 import type { Brand } from "@/types/brand";
 import type { VoiceSettings } from "@/types/production";
@@ -13,10 +13,7 @@ import type { VoiceSettings } from "@/types/production";
 export function videoVoice(voice: VoiceSettings | null, brand: Pick<Brand, "narration"> | null, engines: NarrationEngines | null): { label: string; offer: { label: string; voice: VoiceSettings; paid: boolean } | null } | null {
   if (!voice) return null;
   const own = brand?.narration;
-  const named = (v: VoiceSettings) => {
-    const known = own?.voiceName && own.voiceId === v.voiceId ? own.voiceName : v.voiceId;
-    return `${v.engine === "local" ? "Local voice" : v.engine === "elevenlabs" ? "ElevenLabs" : "Voice"} · ${known}${v.engine === "elevenlabs" && v.model ? ` · ${v.model}` : ""}`;
-  };
+  const named = (v: VoiceSettings) => voiceLabel(v, own?.voiceId === v.voiceId ? own.voiceName : undefined);
   const next = voiceSnapshot(own);
   const same =
     next !== null &&

@@ -27,6 +27,8 @@ const STAGE_OF: Record<StepKind, StageId> = {
   script: "script",
   "revise-line": "script",
   "line-seen": "script",
+  "review-story": "review",
+  "rewrite-story": "review",
   "review-chapter": "review",
   "repair-chapter": "review",
   narrate: "narrate",

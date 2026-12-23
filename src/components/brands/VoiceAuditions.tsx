@@ -7,7 +7,7 @@
  * kept and played again for nothing. Choosing a voice fills in the form above,
  * and the brand's own Save keeps it.
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from "react";
 import { Check, Loader2, Pause, Play, X } from "lucide-react";
 
 import { useAppStatus } from "@/components/app/useAppStatus";
@@ -20,7 +20,15 @@ import { useAuditions } from "./useAuditions";
 
 const modelName = (c: Candidate) => (c.engine === "local" ? ENGINE_LABELS.local : (ELEVENLABS_MODELS.find((m) => m.id === c.model)?.label ?? c.model));
 
-export function VoiceAuditions({ brandId, form, pronunciations, onChoose }: { brandId: string; form: VoiceForm; pronunciations: Record<string, string> | undefined; onChoose: (form: VoiceForm) => void }) {
+const never = () => () => undefined;
+
+/** The comparison is this browser's, which the server cannot know, so it is drawn once the page is in the browser (#515). */
+export function VoiceAuditions(props: ComponentProps<typeof Comparison>) {
+  const inBrowser = useSyncExternalStore(never, () => true, () => false);
+  return inBrowser ? <Comparison {...props} /> : null;
+}
+
+function Comparison({ brandId, form, pronunciations, onChoose }: { brandId: string; form: VoiceForm; pronunciations: Record<string, string> | undefined; onChoose: (form: VoiceForm) => void }) {
   const engines = useAppStatus()?.narration?.engines ?? null;
   const [comparison, setComparison] = useState(() => {
     const kept = readComparison(brandId);
@@ -96,6 +104,11 @@ export function VoiceAuditions({ brandId, form, pronunciations, onChoose }: { br
                   ) : off ? (
                     <p className="mt-1 text-[13px] text-graphite">{paid ? "Needs an ElevenLabs key in CreatorBrio's settings file." : "Needs the local speech server."}</p>
                   ) : null}
+                  {!ready && !preparing && plan?.unsettled && (
+                    <p className="mt-1 text-[13px]">
+                      {plan.unsettled.charged !== null ? `ElevenLabs charged ${plan.unsettled.charged.toLocaleString("en-US")} characters for this sample, but it was not kept.` : "An earlier request for this sample may have been charged; your ElevenLabs usage page shows whether it was."} Preparing it again is billed again.
+                    </p>
+                  )}
                   {failed !== null && failed === ready?.id && <p role="alert" className="mt-1 text-[13px] text-alert">This sample could not be played.</p>}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -107,7 +120,7 @@ export function VoiceAuditions({ brandId, form, pronunciations, onChoose }: { br
                   ) : (
                     <button type="button" className="btn btn-quiet btn-sm" disabled={!plan || preparing || off} onClick={() => void auditions.prepare(c).then((a) => a && toggle(a.id))}>
                       {preparing && <Loader2 className="size-3.5 animate-spin" aria-hidden />}
-                      {preparing ? "Preparing…" : !plan ? "Prepare sample" : paid ? `Prepare: about ${plan.characters.toLocaleString("en-US")} paid characters` : "Prepare: free"}
+                      {preparing ? "Preparing…" : !plan ? "Prepare sample" : paid ? `${plan.unsettled ? "Prepare again" : "Prepare"}: about ${plan.characters.toLocaleString("en-US")} paid characters` : "Prepare: free"}
                     </button>
                   )}
                   <button type="button" className="btn btn-quiet btn-sm" disabled={chosen} onClick={() => onChoose(chooseCandidate(form, c))}>

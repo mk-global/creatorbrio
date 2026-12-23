@@ -158,7 +158,7 @@ export function DirectionSummary({
         <label className="flex cursor-pointer items-center justify-between gap-3">
           <span className="min-w-0">
             <span className="block text-[15px] font-semibold text-ink">{narrated ? "Narrated" : "No narration"}</span>
-            <span className="block truncate text-[13px] text-graphite">{voice.label}</span>
+            <span className="block break-words text-[13px] text-graphite">{voice.label}</span>
           </span>
           <Switch checked={narrated} disabled={!voice.available} onChange={(narration) => onChange({ narration })} />
         </label>
