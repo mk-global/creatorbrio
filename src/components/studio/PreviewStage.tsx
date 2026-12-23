@@ -58,8 +58,9 @@ export function PreviewStage({ plan, overlay, playhead, playheadState, media }: 
   return (
     <div ref={ref} className="absolute inset-0 overflow-hidden">
       {fit.scale > 0 && (
+        // Isolated, so the layers' own order stays inside the canvas and captions never show over a dialog (#513).
         <div
-          className="absolute overflow-hidden bg-black shadow-sm ring-1 ring-border"
+          className="absolute isolate overflow-hidden bg-black shadow-sm ring-1 ring-border"
           style={{ left: GUTTER + fit.left, top: GUTTER + fit.top, width: fit.width, height: fit.height }}
           role="group"
           aria-label={`Preview canvas, ${canvas.width} by ${canvas.height}`}

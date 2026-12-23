@@ -362,6 +362,37 @@ describe.skipIf(MISSING)(`the Studio end to end in the built app${MISSING ? ` (s
     expect(await page.evaluate(() => (window as unknown as { sameDocument?: boolean }).sameDocument)).toBe(true);
   });
 
+  it("freezes the frame at the playhead, opens its picker over the preview and returns to motion (#513)", { timeout: 120_000 }, async () => {
+    const id = "held-frame";
+    const file = await makeMedia(app.scratch, "video", "held.mp4");
+    await api("POST", "/api/video/productions", { production: newEditProduction({ id, name: "Held frame", at: new Date().toISOString() }) });
+    const { media } = await api<{ media: MediaView }>("POST", "/api/video/media", { path: file });
+    const opened = await api<{ revision: number; production: Production }>("GET", `/api/video/productions/${id}`);
+    const placed = placeMedia(opened.production, media, "shot");
+    if (!placed.ok) throw new Error(placed.reason);
+    await api("POST", `/api/video/productions/${id}/changes`, { baseRevision: opened.revision, summary: placed.summary, ops: placed.ops });
+    await page.goto(`${app.url}/studio?production=${id}&view=edit`, { waitUntil: "networkidle0" });
+    const before = await stored(id);
+    const footage = track(before, "t-footage");
+
+    await pressOn(await timelineClip("Video"), "f");
+    const frozen = await revisionAfter(id, before.revision);
+    expect(track(frozen, "t-footage").map((c) => c.kind)).toEqual(["still", "video"]);
+    await timelineClip("Held frame");
+
+    // The captions' layer is above the pictures and must stay inside the canvas: outside it, it was drawn over every dialog.
+    expect(await page.$eval('[aria-label^="Preview canvas"]', (el) => getComputedStyle(el).isolation)).toBe("isolate");
+    await (await page.waitForSelector("button ::-p-text(Choose another moment)"))!.click();
+    await byName("The frame chosen");
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.querySelector('[role="dialog"]'), { timeout: 30_000 });
+
+    await (await page.waitForSelector("button ::-p-text(Return to motion)"))!.click();
+    const back = await revisionAfter(id, frozen.revision);
+    const plain = (clips: Clip[]) => clips.map(({ id: clipId, kind, start, duration }) => ({ clipId, kind, start, duration }));
+    expect(plain(track(back, "t-footage"))).toEqual(plain(footage));
+  });
+
   it("draws a graphic only from its first frame, though it is loaded before (#499)", { timeout: 120_000 }, async () => {
     const id = "later-title";
     const START = 5;
