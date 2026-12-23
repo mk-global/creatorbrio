@@ -17,6 +17,8 @@ export type TimelineCommand =
   | { kind: "trim"; edge: Edge; direction: -1 | 1; by: "frame" | "second" }
   | { kind: "reorder"; direction: "earlier" | "later" }
   | { kind: "split" }
+  /** Freezes the frame at the playhead (#513). Its edit is `planFreeze`, which also says why it cannot be made. */
+  | { kind: "freeze" }
   | { kind: "delete" }
   | { kind: "select" }
   | { kind: "deselect" };
@@ -51,6 +53,8 @@ export function keyCommand(e: KeyInput): TimelineCommand | null {
       return { kind: "trim", edge: "out", direction: 1, by };
     case "KeyS":
       return e.shiftKey ? null : { kind: "split" };
+    case "KeyF":
+      return e.shiftKey ? null : { kind: "freeze" };
   }
   if (e.shiftKey) return null;
   if (e.key === "Delete" || e.key === "Backspace") return { kind: "delete" };
@@ -59,7 +63,7 @@ export function keyCommand(e: KeyInput): TimelineCommand | null {
   return null;
 }
 
-/** The edit a command commits on `clipId`, or null when it changes nothing (or only the selection). */
+/** The edit a command commits on `clipId`, or null when it changes nothing, only the selection, or is planned elsewhere (`freeze`). */
 export function commandEdit(
   production: Production,
   clipId: string,
@@ -96,6 +100,7 @@ export const KEYBOARD_HELP: { keys: string[]; action: string }[] = [
   { keys: ["Shift", "[ ]", ", ."], action: "Trim by one second" },
   { keys: ["Alt", "←/→"], action: "Swap with the clip before or after" },
   { keys: ["S"], action: "Split at the playhead" },
+  { keys: ["F"], action: "Freeze the frame at the playhead" },
   { keys: ["Delete"], action: "Delete the clip" },
   { keys: ["Space"], action: "Play or pause" },
 ];

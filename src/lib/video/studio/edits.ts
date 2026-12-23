@@ -18,14 +18,18 @@
  *     other entity of the document uses;
  *   - timed captions keep their cues clip-relative, so a trim or split of a
  *     caption clip also rebases its cues in the same change set (otherwise
- *     the capability would refuse cues past the clip's new length).
+ *     the capability would refuse cues past the clip's new length);
+ *   - the engine drops the gain keyframes a trim or split cuts away, so the
+ *     same change set sets the level at the cut again (otherwise the later
+ *     half of muted footage would be heard, #513).
  * The server stays the judge: a refusal is shown by the workspace and the
  * timeline draws what the store holds.
  */
 import { isAutomaticCaption } from "@/lib/video/production/caption-source";
+import { easeAt } from "@/lib/video/production/framing";
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
-import type { Clip, FrameRate, JsonValue, Production, Track } from "@/types/production";
+import type { Clip, FrameRate, JsonValue, Keyframe, Production, Track } from "@/types/production";
 import { secondsToFrame } from "./frames";
 import type { ProductionOp } from "./types";
 
@@ -149,13 +153,13 @@ export function trimRange(production: Production, clipId: string, edge: Edge, me
 
 const CAPTIONS = "captions.timed";
 
-interface Cue {
+export interface Cue {
   start: number;
   end: number;
   text: string;
 }
 
-function captionCues(clip: Clip): { params: Record<string, JsonValue>; cues: Cue[] } | null {
+export function captionCues(clip: Clip): { params: Record<string, JsonValue>; cues: Cue[] } | null {
   if (clip.kind !== "graphics" || clip.capability.id !== CAPTIONS) return null;
   const params = clip.capability.params;
   if (!params || typeof params !== "object" || Array.isArray(params) || !Array.isArray(params.cues)) return null;
@@ -183,6 +187,38 @@ export function rebaseCaptionParams(clip: Clip, offset: number, duration: number
   const same = cues.length === found.cues.length && cues.every((c, i) => c.start === found.cues[i].start && c.end === found.cues[i].end);
   if (same) return null;
   return { ...found.params, cues: cues.map((c) => ({ start: c.start, end: c.end, text: c.text })) };
+}
+
+// ---------------------------------------------------------------------------
+// Gain
+
+/** A clip's own gain keyframes; none for a clip without sound of its own. */
+export function gainOf(clip: Clip): readonly Keyframe<number>[] {
+  return clip.kind === "audio" ? clip.gainDb : clip.kind === "video" ? (clip.audio?.gainDb ?? []) : [];
+}
+
+function gainAtFrame(frames: readonly Keyframe<number>[], frame: number): number {
+  const next = frames.findIndex((k) => k.frame > frame);
+  if (next === 0) return frames[0].value;
+  if (next < 0) return frames[frames.length - 1].value;
+  const [a, b] = [frames[next - 1], frames[next]];
+  return a.value + (b.value - a.value) * easeAt(b.ease ?? "linear", (frame - a.frame) / (b.frame - a.frame));
+}
+
+/**
+ * Sets, on `clipId`, the gain `clip` has over its frames `from` to `to`, when
+ * a trim or split to those frames cuts keyframes away: the level at a cut
+ * takes the place of the keyframes beyond it. Nothing to send otherwise.
+ */
+export function keepGain(clip: Clip, clipId: string, from: number, to: number): ProductionOp[] {
+  const frames = gainOf(clip);
+  const startCut = frames.some((k) => k.frame < from);
+  const beyond = frames.find((k) => k.frame > to);
+  if (!startCut && !beyond) return [];
+  const kept = frames.filter((k) => (startCut ? k.frame > from : k.frame >= from) && k.frame <= to).map((k) => ({ ...k, frame: k.frame - from }));
+  const keyframes: Keyframe<number>[] = [...(startCut ? [{ frame: 0, value: gainAtFrame(frames, from) }] : []), ...kept];
+  if (beyond && keyframes.at(-1)?.frame !== to - from) keyframes.push({ frame: to - from, value: gainAtFrame(frames, to), ...(beyond.ease ? { ease: beyond.ease } : {}) });
+  return [{ op: "setClipKeyframes", clipId, property: "gainDb", keyframes }];
 }
 
 // ---------------------------------------------------------------------------
@@ -226,6 +262,7 @@ export function planTrim(production: Production, clipId: string, edge: Edge, toF
   const ops: ProductionOp[] = [{ op: "trimClip", clipId, edge, toFrame: to }];
   const params = edge === "in" ? rebaseCaptionParams(clip, to - clip.start, clipEnd(clip) - to) : rebaseCaptionParams(clip, 0, to - clip.start);
   if (params !== null) ops.push({ op: "setGraphicParams", clipId, params });
+  ops.push(...(edge === "in" ? keepGain(clip, clipId, to - clip.start, clip.duration) : keepGain(clip, clipId, 0, to - clip.start)));
   return { summary: edge === "in" ? "Trim clip start" : "Trim clip end", ops };
 }
 
@@ -259,6 +296,7 @@ export function documentIds(production: Production): Set<string> {
   for (const s of production.research?.sources ?? []) ids.add(s.id);
   for (const c of production.research?.claims ?? []) ids.add(c.id);
   for (const h of production.script?.hookOptions ?? []) ids.add(h.id);
+  for (const c of production.script?.chapters ?? []) ids.add(c.id);
   for (const s of production.script?.sections ?? []) {
     ids.add(s.id);
     for (const l of s.lines) ids.add(l.id);
@@ -315,6 +353,7 @@ export function planSplit(production: Production, clipId: string, atFrame: numbe
   const right = rebaseCaptionParams(clip, at - clip.start, clipEnd(clip) - at);
   if (left !== null) ops.push({ op: "setGraphicParams", clipId, params: left });
   if (right !== null) ops.push({ op: "setGraphicParams", clipId: newClipId_, params: right });
+  ops.push(...keepGain(clip, clipId, 0, at - clip.start), ...keepGain(clip, newClipId_, at - clip.start, clip.duration));
   return { summary: "Split clip", ops };
 }
 

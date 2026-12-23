@@ -12,7 +12,7 @@ import { clipEnd, laneClips } from "./edits";
 import type { MediaView } from "./types";
 
 /** How a clip is drawn and named: one colour per kind. */
-export type ClipTone = "video" | "image" | "audio" | "title" | "captions" | "graphic";
+export type ClipTone = "video" | "held" | "image" | "audio" | "title" | "captions" | "graphic";
 
 const STUDIO_LABELS: Record<string, string> = {
   [STUDIO_TRACKS.footage]: "Footage",
@@ -52,7 +52,7 @@ export function displayTracks(production: Production): Track[] {
 
 export function clipTone(clip: Clip): ClipTone {
   if (clip.kind === "video") return "video";
-  if (clip.kind === "still") return "image";
+  if (clip.kind === "still") return clip.frameUs === undefined ? "image" : "held";
   if (clip.kind === "audio") return "audio";
   if (clip.capability.id === "captions.timed") return "captions";
   if (clip.capability.id === "graphics.title-card" || clip.capability.id === "graphics.lower-third") return "title";
@@ -61,7 +61,7 @@ export function clipTone(clip: Clip): ClipTone {
 
 export function clipKindName(clip: Clip): string {
   if (clip.kind === "video") return "Video";
-  if (clip.kind === "still") return "Image";
+  if (clip.kind === "still") return clip.frameUs === undefined ? "Image" : "Held frame";
   if (clip.kind === "audio") return "Audio";
   switch (clip.capability.id) {
     case "captions.timed":

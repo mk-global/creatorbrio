@@ -25,6 +25,7 @@ import type {
   Track,
   VideoClip,
 } from "@/types/production";
+import { splitFraming, stretchFraming } from "../framing";
 import { framesToSourceSpanUs } from "../time";
 import { captionTexts } from "../caption-source";
 import { claimBasis, sameClaimContent } from "../claims";
@@ -159,7 +160,7 @@ function fitToDuration(clip: Clip): void {
 }
 
 function rebaseClipKeyframes(clip: Clip, offset: number): void {
-  if (clip.kind === "video" || clip.kind === "still") {
+  if (clip.kind === "video") {
     const framing = rebaseKeyframes<Rect>(clip.framing, offset, clip.duration);
     if (framing) clip.framing = framing;
   }
@@ -520,6 +521,7 @@ function trim(state: ApplyState, op: Extract<ProductionOp, { op: "trimClip" }>, 
   const { track, clip } = findClip(state.draft, op.clipId, `${path}.clipId`);
   const fps = state.draft.format.fps;
   const end = clip.start + clip.duration;
+  const before = clip.duration;
   const speed = clip.kind === "video" || clip.kind === "audio" ? clip.speed ?? 1 : 1;
   if (op.edge === "in") {
     if (op.toFrame >= end) fail("invalid_op", `${path}.toFrame`, "the new start must be before the clip's end");
@@ -540,6 +542,8 @@ function trim(state: ApplyState, op: Extract<ProductionOp, { op: "trimClip" }>, 
     }
     rebaseClipKeyframes(clip, 0);
   }
+  // A still has no source time to lose: its motion plays over whatever length it is given (#513).
+  if (clip.kind === "still" && clip.framing) clip.framing = stretchFraming(clip.framing, before, clip.duration);
   fitToDuration(clip);
   clip.provenance = stamp(state);
   sortClips(track);
@@ -576,6 +580,11 @@ function split(state: ApplyState, op: Extract<ProductionOp, { op: "splitClip" }>
 
   rebaseClipKeyframes(left, 0);
   rebaseClipKeyframes(right, leftDuration);
+  if (left.kind === "still" && right.kind === "still" && left.framing) {
+    const halves = splitFraming(left.framing, leftDuration);
+    left.framing = halves.left;
+    right.framing = halves.right;
+  }
   fitToDuration(left);
   fitToDuration(right);
   left.provenance = stamp(state);

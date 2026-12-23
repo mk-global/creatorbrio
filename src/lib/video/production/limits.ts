@@ -44,6 +44,7 @@ export const LIMITS = {
     scenes: 1_000,
     scriptLineIdsPerScene: 2_000,
     layers: 32,
+    pictures: 32,
     sfxCues: 64,
     slots: 32,
     candidates: 50,

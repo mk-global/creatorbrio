@@ -26,12 +26,14 @@ import type { ProductionOp } from "@/lib/video/production/changes";
 import { narratableBasis } from "@/lib/video/production/claims";
 import { spokenWords } from "@/lib/video/production/narration";
 import { LIMITS } from "@/lib/video/production/limits";
+import { MAX_SOURCE_US } from "@/lib/video/production/time";
 import {
   HOOK_TECHNIQUES,
   NARRATION_TONES,
   SECTION_ROLES,
   type NarrationTone,
   type Production,
+  type ScenePicture,
   type SourceRange,
   type SpokenAnchor,
   type StoryPlan,
@@ -309,6 +311,18 @@ export interface QuotedLine {
   range: SourceRange;
 }
 
+/** How long a card's words and a held frame's reason may be, in characters. */
+export const PICTURE_LIMITS = { card: 60, purpose: 200 } as const;
+export const HOLD_MOVES = ["none", "push-in", "pull-out"] as const;
+
+/**
+ * The picture a source script's writer chose for a narrator line (#513), as it resolved in the pass that bought it: a
+ * frame of the footage to hold, with the words it follows and the moment held, or a few original words to show.
+ */
+export type LinePicture =
+  | { kind: "hold"; source: SourceRange; frameUs: number; move: (typeof HOLD_MOVES)[number]; purpose: string }
+  | { kind: "card"; text: string };
+
 export interface ScriptLineProposal {
   text: string;
   claimIds: string[];
@@ -316,6 +330,8 @@ export interface ScriptLineProposal {
   quote?: QuotedLine;
   /** Only on a narrator line of a source script (#515): the tone it is said in, never part of its words. */
   tone?: NarrationTone;
+  /** Only on a narrator line of a source script (#513): what is shown while it is said, in place of moving footage. */
+  picture?: LinePicture;
 }
 
 export interface ScriptSectionProposal {
@@ -631,6 +647,7 @@ export function isScriptProposal(
         // A narrator line quotes nothing; a quoted line cites the one observation it quotes and holds what its quotation resolved to.
         if (dialogue ? (l.claimIds as string[]).length !== 1 || !isQuotedLine(l.quote) || spokenWords(l.text).length < DIALOGUE_LIMITS.minWords : l.quote !== undefined) return false;
         if (l.tone !== undefined && (dialogue || !(NARRATION_TONES as readonly unknown[]).includes(l.tone))) return false;
+        if (l.picture !== undefined && (dialogue || !isLinePicture(l.picture))) return false;
       }
       if (dialogue && dialogueBoundsBroken((sec.lines as ScriptLineProposal[]).map((l) => l.quote!)) !== null) return false;
     }
@@ -642,14 +659,41 @@ const SHA256 = /^[0-9a-f]{64}$/;
 const wordId = (v: unknown) => typeof v === "string" && v.length > 0 && v.length <= 200;
 const micros = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 
+/** Whether a range names one media and ends after it starts. */
+const isRange = (range: unknown): range is SourceRange => isRecord(range) && Object.keys(range).length === 3 && typeof range.mediaId === "string" && SHA256.test(range.mediaId) && micros(range.inUs) && micros(range.outUs) && range.outUs > range.inUs;
+
+/**
+ * Whether a picture is one a line can carry (#513). Nobody checks a card's words against the evidence, so one holding
+ * a number, which on screen reads as a fact, is not a card.
+ */
+export function isLinePicture(value: unknown): value is LinePicture {
+  if (!isRecord(value)) return false;
+  const keys = (n: number) => Object.keys(value).length === n;
+  if (value.kind === "card") return keys(2) && typeof value.text === "string" && usable(value.text, PICTURE_LIMITS.card) && !/\p{N}/u.test(value.text);
+  return (
+    value.kind === "hold" &&
+    keys(5) &&
+    isRange(value.source) &&
+    micros(value.frameUs) &&
+    value.frameUs <= MAX_SOURCE_US &&
+    (HOLD_MOVES as readonly unknown[]).includes(value.move) &&
+    typeof value.purpose === "string" &&
+    usable(value.purpose, PICTURE_LIMITS.purpose)
+  );
+}
+
+/** A line's picture as its scene's plan keeps it, by the line's id, so it stays with the line through later revisions. */
+const scenePicture = (picture: LinePicture, lineId: string): ScenePicture =>
+  picture.kind === "card" ? { kind: "card", lineId, text: picture.text } : { kind: "hold", lineId, mediaId: picture.source.mediaId, frameUs: picture.frameUs, move: picture.move, purpose: picture.purpose };
+
 /** Whether a stored quoted line's resolution has the shape a line can carry: a usable quotation, a `spoken` anchor and its range in one media. */
 function isQuotedLine(value: unknown): value is QuotedLine {
   if (!isRecord(value) || typeof value.quotation !== "string" || !usable(value.quotation, SCRIPT_LIMITS.line)) return false;
   const { spoken, range } = value;
-  if (!isRecord(spoken) || !isRecord(range)) return false;
+  if (!isRecord(spoken) || !isRange(range)) return false;
   const anchorKeys = Object.keys(spoken).every((k) => ["mediaId", "fromWordId", "toWordId", "takeGroupId"].includes(k));
   if (!anchorKeys || typeof spoken.mediaId !== "string" || !SHA256.test(spoken.mediaId) || !wordId(spoken.fromWordId) || !wordId(spoken.toWordId) || (spoken.takeGroupId !== undefined && !wordId(spoken.takeGroupId))) return false;
-  return Object.keys(range).length === 3 && range.mediaId === spoken.mediaId && micros(range.inUs) && micros(range.outUs) && range.outUs > range.inUs;
+  return range.mediaId === spoken.mediaId;
 }
 
 /** Claim ids a stored line cites: strings, none repeated, each in the dossier. */
@@ -725,6 +769,7 @@ export function scriptOps(
     lineIds: string[];
     ms: number;
     dialogue: boolean;
+    pictures: ScenePicture[];
   }> = [];
   let s = 0;
   let l = 0;
@@ -773,6 +818,7 @@ export function scriptOps(
         lineIds,
         ms: section.kind === "dialogue" ? plannedSectionMs(section, wpm, footage!.fps) : sectionMs(section.lines, wpm),
         dialogue: section.kind === "dialogue",
+        pictures: section.lines.flatMap((line, k) => (line.picture ? [scenePicture(line.picture, lineIds[k])] : [])),
       });
       sectionIds.push(id);
       s += 1;
@@ -797,6 +843,7 @@ export function scriptOps(
             ? "Quoted source footage"
             : "Chapter title on the brand background (until #275 authors scenes)",
           layers: [],
+          ...(scene.pictures.length > 0 ? { pictures: scene.pictures } : {}),
         },
         audio: { sfx: [] },
         captions: { emphasisWordIds: [] },

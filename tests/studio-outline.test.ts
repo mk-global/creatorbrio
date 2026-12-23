@@ -111,7 +111,7 @@ function narrated(): Production {
       ],
     },
     // Its clips are what the pass made: the engine records that the realization has not diverged.
-    storyboard: { scenes: [{ id: "scene-1", title: "Why evenings matter", scriptLineIds: ["line-1", "line-2"], realization: { clipIds: ["scene-1-cap"], diverged: false } }] },
+    storyboard: { scenes: [{ id: "scene-1", title: "Why evenings matter", scriptLineIds: ["line-1", "line-2"], visual: { mode: "a-roll", description: "The speaker to camera", layers: [] }, realization: { clipIds: ["scene-1-cap"], diverged: false } }] },
     timeline: { tracks: [{ id: "t-captions", clips: [captionClip("system")] }] },
   } as unknown as Production;
 }
@@ -152,7 +152,7 @@ describe("rewriting a line in the Outline", () => {
   });
 
   it("edits the caption of a script that was not written automatically as before, with no note", async () => {
-    workspace.production = { script: { sections: [{ id: "sec-1", role: "point", lines: [{ id: "line-1", speaker: "narrator", text: "Move the last cup before noon.", claimIds: [] }] }] }, storyboard: { scenes: [{ id: "scene-1", title: "Earlier coffee", scriptLineIds: ["line-1"] }] }, timeline: { tracks: [] } };
+    workspace.production = { script: { sections: [{ id: "sec-1", role: "point", lines: [{ id: "line-1", speaker: "narrator", text: "Move the last cup before noon.", claimIds: [] }] }] }, storyboard: { scenes: [{ id: "scene-1", title: "Earlier coffee", scriptLineIds: ["line-1"], visual: { mode: "a-roll", description: "The speaker to camera", layers: [] } }] }, timeline: { tracks: [] } };
     expect(renderToStaticMarkup(createElement(OutlinePanel, {}))).not.toContain("outline-lines-note");
     await field(OutlinePanel({}), "Scene 1 caption")!.props.onCommit("Coffee before noon.");
     expect(workspace.applied).toEqual([{ label: "Caption of scene 1", ops: [{ op: "editScriptLine", lineId: "line-1", text: "Coffee before noon." }] }]);

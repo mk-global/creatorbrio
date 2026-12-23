@@ -15,7 +15,11 @@
  * frame k shows the source frame on screen at `sourceInUs + k / fps` (the
  * latest one starting at or before it, within `SELECT_TOLERANCE_US`); a source
  * that ends early holds its last frame. It is then scaled to the cover size
- * and cropped at the placement offsets. Stills loop for their clip. SDR
+ * and cropped at the placement offsets. Stills loop for their clip. A frame of
+ * a video held still (#513) is chosen by the same rule as a moving clip's
+ * frame 0 at that source time, then repeated, so the cut from motion to still
+ * and back shows the same frame; a still that moves is resampled per frame
+ * (`motion`). SDR
  * sources are turned upright by FFmpeg's autorotation; HLG and PQ sources go
  * through the VideoToolbox conversion the preview proxies use (`hdrToSdr`).
  * Tracks are composited bottom to top, then the overlay, whose RGBA PNG
@@ -27,7 +31,7 @@
  * metadata and bitexact muxing, so one plan encodes to the same bytes on the
  * same machine and FFmpeg build.
  */
-import type { PlanInput, RenderPlan, VideoLayer } from "./plan";
+import type { FrameWindow, PlanInput, RenderPlan, VideoLayer } from "./plan";
 import type { ExportProfile } from "./profile";
 import { hdrToSdr } from "@/lib/video/media/proxy";
 import { fileUrl } from "@/lib/video/media/tools";
@@ -98,6 +102,74 @@ export interface VideoSourceFile {
 const BT709 = "out_color_matrix=bt709:out_range=tv";
 const SCALE_FLAGS = "flags=lanczos+accurate_rnd+full_chroma_int";
 
+/**
+ * A window's number as an expression of the clip's frame, by the rule
+ * `windowAt` applies. `perspective` counts its frames (`on`) from 1. The
+ * pieces are chosen by halving, because FFmpeg refuses an expression nested
+ * about a hundred deep and a clip may hold far more keyframes than that.
+ */
+function travel(windows: readonly FrameWindow[], of: (w: FrameWindow) => number): string {
+  const pieces: { before: number; value: string }[] = [];
+  // Before the first window the picture waits on it.
+  if (windows[0].frame > 0 && windows.length > 1) pieces.push({ before: windows[0].frame, value: num(of(windows[0]), 6) });
+  for (let i = 1; i < windows.length; i++) {
+    const a = windows[i - 1];
+    const b = windows[i];
+    const u = `((on-${a.frame + 1})/${b.frame - a.frame})`;
+    const eased = { linear: u, "ease-in": `(${u}*${u})`, "ease-out": `(1-(1-${u})*(1-${u}))`, "ease-in-out": `(${u}*${u}*(3-2*${u}))`, hold: "0" }[b.ease ?? "linear"];
+    const from = num(of(a), 6);
+    const delta = num(of(b) - of(a), 6);
+    pieces.push({ before: b.frame, value: delta === "0" ? from : `${from}+(${delta})*${eased}` });
+  }
+  pieces.push({ before: Infinity, value: num(of(windows[windows.length - 1]), 6) });
+  const choose = (from: number, to: number): string => {
+    if (to - from === 1) return pieces[from].value;
+    const middle = (from + to) >> 1;
+    return `if(lt(on,${pieces[middle - 1].before + 1}),${choose(from, middle)},${choose(middle, to)})`;
+  };
+  return choose(0, pieces.length);
+}
+
+/**
+ * The filters of a still that moves (#513), after its one frame is scaled:
+ * the part of the picture its windows ever show, repeated for the clip, then
+ * each frame resampled from its own window at sub-pixel positions, so a slow
+ * push does not step from pixel to pixel. The picture is kept at up to twice
+ * the canvas's scale when its source has the detail for the closest window.
+ */
+function motion(layer: VideoLayer, windows: readonly FrameWindow[], display: { width: number } | undefined, canvas: RenderPlan["canvas"]): string[] {
+  const { placement } = layer;
+  if (!windows.every((w, i) => Number.isSafeInteger(w.frame) && (i === 0 || w.frame > windows[i - 1].frame) && w.width > 0 && w.height > 0 && w.x >= 0 && w.y >= 0 && w.x + w.width <= placement.scaledWidth + 0.01 && w.y + w.height <= placement.scaledHeight + 0.01)) {
+    throw new GraphError("a still's framing leaves its picture");
+  }
+  const closest = canvas.width / Math.min(...windows.map((w) => w.width));
+  const detail = (display?.width ?? placement.scaledWidth) / placement.scaledWidth;
+  const k = Math.max(1, Math.min(closest, detail, 2));
+  const width = Math.round(placement.scaledWidth * k);
+  const height = Math.round(placement.scaledHeight * k);
+  const [kx, ky] = [width / placement.scaledWidth, height / placement.scaledHeight];
+  const left = Math.floor(Math.min(...windows.map((w) => w.x)) * kx);
+  const top = Math.floor(Math.min(...windows.map((w) => w.y)) * ky);
+  const right = Math.min(width, Math.ceil(Math.max(...windows.map((w) => w.x + w.width)) * kx));
+  const bottom = Math.min(height, Math.ceil(Math.max(...windows.map((w) => w.y + w.height)) * ky));
+  const x0 = travel(windows, (w) => w.x * kx - left);
+  const x1 = travel(windows, (w) => (w.x + w.width) * kx - left);
+  const y0 = travel(windows, (w) => w.y * ky - top);
+  const y1 = travel(windows, (w) => (w.y + w.height) * ky - top);
+  return [
+    `scale=w=${width}:h=${height}:${SCALE_FLAGS}:${BT709}`,
+    "format=yuva444p",
+    `crop=w=${right - left}:h=${bottom - top}:x=${left}:y=${top}:exact=1`,
+    ...held(layer.durationFrames),
+    `perspective=x0='${x0}':y0='${y0}':x1='${x1}':y1='${y0}':x2='${x0}':y2='${y1}':x3='${x1}':y3='${y1}':interpolation=cubic:sense=source:eval=frame`,
+    `scale=w=${canvas.width}:h=${canvas.height}:${SCALE_FLAGS}`,
+    "setsar=1",
+  ];
+}
+
+/** One frame repeated for the clip's whole length. */
+const held = (frames: number) => [`tpad=stop_mode=clone:stop=${frames}`, `trim=end_frame=${frames}`, "setpts=PTS-STARTPTS"];
+
 /** The filters that turn one layer's input into exactly its clip's frames, placed on the canvas, as yuva444p BT.709. */
 function layerChain(plan: RenderPlan, layer: VideoLayer, index: number, input: PlanInput): { options: string[]; chain: string } {
   const { width, height, fps } = plan.canvas;
@@ -108,16 +180,17 @@ function layerChain(plan: RenderPlan, layer: VideoLayer, index: number, input: P
     throw new GraphError("a picture layer's placement does not cover the canvas");
   }
   const frames = layer.durationFrames;
-  const place = [
-    `tpad=stop_mode=clone:stop=${frames}`,
-    `trim=end_frame=${frames}`,
-    "setpts=PTS-STARTPTS",
+  const cover = [
     `scale=w=${placement.scaledWidth}:h=${placement.scaledHeight}:${SCALE_FLAGS}:${BT709}`,
     "format=yuva444p",
     `crop=w=${width}:h=${height}:x=${placement.offsetX}:y=${placement.offsetY}:exact=1`,
     "setsar=1",
   ];
-  if (layer.kind === "still") {
+  const moving = layer.framing && layer.framing.length > 0 ? ["trim=end_frame=1", ...motion(layer, layer.framing, input.display, plan.canvas)] : null;
+  const heldFrame = layer.kind === "still" && layer.sourceInUs !== undefined;
+  // A held frame is scaled once and then repeated; everything else is repeated or padded to its length first.
+  const place = moving ?? (heldFrame ? ["trim=end_frame=1", ...cover, ...held(frames)] : [...held(frames), ...cover]);
+  if (layer.kind === "still" && !heldFrame) {
     // Looped at the plan's rate for one frame longer than needed; the trim makes it exact. Autorotation stays on:
     // it turns an EXIF-oriented still upright, and the facts read that same turn from the decoded frame (`facts.ts`).
     const options = ["-loop", "1", "-framerate", String(fps), "-t", num((frames + 1) / fps, 6)];
@@ -135,10 +208,15 @@ function layerChain(plan: RenderPlan, layer: VideoLayer, index: number, input: P
     options.push(...hdr.input);
     steps.push(hdr.filter);
   }
-  if (openAt > 0) options.push("-ss", seconds(openAt));
+  // A held frame is opened from the keyframe before, so the frame on screen is found however long ago it began (#513).
+  if (openAt > 0) options.push(...(heldFrame ? ["-noaccurate_seek"] : []), "-ss", seconds(openAt));
   // Shifted so the tolerance-adjusted source time is 0; rounding timestamps up then keeps, for each
   // output frame, the latest source frame that starts at or before its time.
-  steps.push(`setpts=PTS-${seconds(shiftUs)}/TB`, `fps=fps=${fps}:start_time=0:round=up`);
+  steps.push(`setpts=PTS-${seconds(shiftUs)}/TB`);
+  // A held moment can be after the picture's last frame, where only the sound goes on: the last frame is then repeated up to it,
+  // because a layer of no frames would move everything after it on its track.
+  if (heldFrame) steps.push(`fps=fps=${fps}:round=up`, "tpad=stop_mode=clone:stop=-1", "trim=start=0");
+  else steps.push(`fps=fps=${fps}:start_time=0:round=up`);
   return { options, chain: [`[${index}:v:0]${steps.join(",")}`, ...place].join(",") };
 }
 

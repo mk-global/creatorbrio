@@ -273,6 +273,20 @@ An older document is read as schema 7 unchanged, without one.
 What schema 8 (#515) adds: the storyboard's `structure` may carry `plan`, `{ question, angle, beats: [{ beat, link }], ending, pictures?: [{ kind, shows }] }`, with 2 to 12 beats linked by `opening`, `cause`, `contrast` or `discovery` and each text at most 300 characters ([The story as a whole](video-autopilot.md#the-story-as-a-whole)).
 An older document is read unchanged, without one.
 
+## Held frames and chosen pictures
+
+What schema 9 (#513) adds, both optional:
+- **A still clip's `frameUs`**, a whole number of source microseconds.
+  With it, `mediaId` names a video of the production and the clip holds that video's frame at that moment, without sound; without it, `mediaId` names an image, as before.
+  A `frameUs` on media that is not a video, or on a video at or after its end, is refused (`inconsistent`, `out_of_range`).
+- **A scene visual's `pictures`**, at most 32 pictures chosen for the scene's lines: `{ kind: "hold", lineId, mediaId, frameUs, move, purpose }`, a frame to hold while the line is said, with `move` one of `none`, `push-in` and `pull-out`, or `{ kind: "card", lineId, text }`, a few words to show.
+  A line that no longer exists is accepted, and its picture is not shown.
+
+`trimClip` stretches a still's `framing` over its new length, so a push still ends on the last frame, and leaves `frameUs` alone; `splitClip` gives both halves the same `frameUs` and the crop shown at the cut.
+A moving clip's `framing` keeps the keyframes inside the trim, as before.
+How both are drawn is in [Held frames and still motion](video-rendering.md#held-frames-and-still-motion).
+An older document is read unchanged, without them.
+
 ## Script line authorship
 
 What schema 5 (#380) adds: each script line may carry `author`, `{ by, changeSetId }`, naming who last decided its words or claims and in which change set.

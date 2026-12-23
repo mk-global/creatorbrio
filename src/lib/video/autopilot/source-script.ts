@@ -16,6 +16,10 @@
  * or an anchor: a line's text is the transcript's words and its anchor names
  * them, and a quotation that does not resolve refuses the whole script.
  *
+ * A narrator line may name a picture (#513): a frame of the footage to hold
+ * while it is said, by the words it follows, or a few original words. One that
+ * cannot be used is left out, and never refuses the script.
+ *
  * The script is bought for the passages it may quote and where they are, never
  * for the library's version: a change to the collection that leaves them
  * where they were buys nothing again (`sourceScriptInputs`).
@@ -28,24 +32,29 @@ import type { SourceLibrary, TranscriptChunk, WordSpan } from "@/types/source-li
 import {
   DIALOGUE_LIMITS,
   dialogueBoundsBroken,
+  HOLD_MOVES,
+  isLinePicture,
   isScriptProposal,
   parseNarratorSection,
   parseScriptWith,
+  PICTURE_LIMITS,
   SCRIPT_LIMITS,
   SCRIPT_SCHEMA,
   scriptFacts,
   untrustedBlock,
+  type LinePicture,
   type NarratableClaim,
   type ParsedScript,
   type ParsedSection,
   type QuotedLine,
   type ScriptBudget,
 } from "./script";
+import { momentsOf } from "./held-frames";
 import { wholeWords } from "./source-research";
 import { evidenceSpan, isTranscriptSource } from "./verification";
 
 /** Raised when the source script's prompt, schema or input layout changes. */
-export const SOURCE_SCRIPT_PROMPT_VERSION = 3;
+export const SOURCE_SCRIPT_PROMPT_VERSION = 4;
 
 /** One evidence quote of a claim the director may cite, and where it resolves in the collection's transcript now. */
 export interface EvidencePassage {
@@ -129,7 +138,7 @@ Plan the story first, in "story", from the claims and passages alone:
 - question is what the video makes the viewer want to know. angle is how this video sees it, in one sentence someone could disagree with. ending is the answer, which the viewer could not have given at the start. If the claims are thin, ask a smaller question; never invent an event, a motive or a twist to make a better one.
 - beats are the steps from question to ending, each with its link to the one before it: "cause" (because of that), "contrast" (but), or "discovery" (we now learn something that changes it); the first is "opening". A beat that only comes next has no link: join it to another or drop it. One beat, near the middle, holds what argues against your angle.
 - hooks are two or three openings that differ in kind, not wording, for example a line from the footage, a surprising fact, or a contradiction. Put the one the claims support best first, and say in its rationale why it beats the others for this story.
-- pictures, only where they would help, name a point that a still from the footage or an original illustration would make clearer than moving footage.
+- pictures, only where they would help, name a point that a still from the footage or an original illustration would make clearer than moving footage. This is the plan's intent; a line's own picture, below, is what puts one on screen.
 
 Then write the script that tells that story:
 - The first 15 seconds say something specific and true that a viewer did not expect, and leave the reason open. No greeting, no announcing what the video is about, no question that would fit any other video. The first section may be a dialogue section, when a line of the footage is the strongest opening; the narrator then answers it.
@@ -144,6 +153,10 @@ Rules:
 - A dialogue section lets the viewer hear the footage itself. It has 1 to ${DIALOGUE_LIMITS.linesPerSection} lines. Each line names one claim by its label and quotes, word for word, part of one of the passages printed under that claim: copy the quotation exactly, whole words from its first word to its last, at least ${DIALOGUE_LIMITS.minWords} words, and never change, add, drop or join words. A claim with no passages printed under it cannot be quoted. The server finds each quotation in the footage, and a quotation it cannot find refuses the whole script.
 - The lines of one dialogue section quote the same footage (the same F label), in the order they are said there, without overlapping, at most ${DIALOGUE_LIMITS.gapUs / 1_000_000} seconds apart, and at most ${DIALOGUE_LIMITS.stretchUs / 1_000_000} seconds from the first line's start to the last line's end. The seconds printed with each passage tell you where its words are.
 - Give every dialogue section a job: it proves the point, turns the story, or lands the joke. If the video would lose nothing without it, leave it out. Do not say beforehand what the viewer is about to hear, and never say it again in other words afterwards: the narrator's next line adds something new, such as what it cost, what it hides or what it leads to.
+- A narrator line's picture is what the viewer sees while it is said. null is moving footage, which is the normal choice for most lines and for a whole script. Follow what the brief's playbook says about pictures where the story allows, never to fill a share.
+- A picture of kind "hold" stops the footage on one frame, for a line that asks the viewer to weigh a reaction, compare two moments or look at a detail. A hold has a reason, and motion returns after it. Vary it: do not hold in line after line, and never hold the same moment in two neighbouring lines. claim is the label of a claim with passages printed under it; words are the words said at the moment, copied exactly from one of those passages, or null for the end of its first passage, and the frame is taken as those words end. move is "none", or a slow "push-in" or "pull-out" when closing in or stepping back helps the thought.
+- You have read words, not seen pictures: a transcript cannot say what a face or a thing looks like. So no line describes what a frame shows, and purpose (at most ${PICTURE_LIMITS.purpose} characters) says what the viewer is weighing, not what is visible.
+- A picture of kind "card" shows a few words of your own (at most ${PICTURE_LIMITS.card} characters) on a plain background, for an idea no footage shows: a question, the two names being compared, a label. Like a chapter title it is never a statement of fact, because nothing on it is cited: no date, number, name of an event, cause or result. Never repeat the line on it. Cards are rare, and most scripts have none.
 - Never quote the same moment twice. Do not name who is speaking unless a claim says so. When the brief asks for mostly narration, choose the few moments worth stopping for and keep each short; when it asks for more dialogue, let them carry the turns.
 - Fit the target duration: write within targetWords, the narrator words that keep the narrated length inside the target at the voice's pace of wordsPerMinute (or a little faster or slower than it), less the short pause after each narrator section. If targetWords.min and targetWords.max are the same count, the target is short: write that many words and no more.
 - Both targetWords and acceptedWords are for a script of sectionsAssumed narrator sections and no dialogue, because every narrator section keeps a short pause. For each narrator section you write beyond sectionsAssumed, take wordsPerPause words off the min and the max of both; for each one fewer, add that many. A dialogue section keeps no pause, but it plays for as long as its stretch of footage, from its first line's start to its last line's end: for each second of dialogue, take wordsPerMinute divided by 60 words off the min and the max of both. A script with fewer words than the moved acceptedWords.min or more than the moved acceptedWords.max is refused, though a count within a few words of an edge can go either way, so stay inside the moved targetWords.
@@ -154,10 +167,38 @@ Rules:
 
 const NARRATOR_SECTION = SCRIPT_SCHEMA.properties.chapters.items.properties.sections.items;
 const NARRATOR_LINES = NARRATOR_SECTION.properties.lines;
-/** A narrator section's lines, each with the tone it is said in, or null (#515). */
-const TONED_LINES = {
+/** What is shown while a narrator line is said (#513): null for moving footage, a frame to hold, or a card's words. */
+const PICTURE_SCHEMA = {
+  anyOf: [
+    { type: "null" },
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["kind", "claim", "words", "move", "purpose"],
+      properties: {
+        kind: { type: "string", enum: ["hold"] },
+        claim: { type: "string" },
+        words: { type: ["string", "null"], maxLength: SCRIPT_LIMITS.line },
+        move: { type: "string", enum: [...HOLD_MOVES] },
+        purpose: { type: "string", maxLength: PICTURE_LIMITS.purpose },
+      },
+    },
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["kind", "text"],
+      properties: { kind: { type: "string", enum: ["card"] }, text: { type: "string", maxLength: PICTURE_LIMITS.card } },
+    },
+  ],
+} as const;
+/** A narrator section's lines, each with the tone it is said in (#515) and the picture shown while it is (#513), or null. */
+const DIRECTED_LINES = {
   ...NARRATOR_LINES,
-  items: { ...NARRATOR_LINES.items, required: ["text", "claims", "tone"], properties: { ...NARRATOR_LINES.items.properties, tone: { type: ["string", "null"], enum: [...NARRATION_TONES, null] } } },
+  items: {
+    ...NARRATOR_LINES.items,
+    required: ["text", "claims", "tone", "picture"],
+    properties: { ...NARRATOR_LINES.items.properties, tone: { type: ["string", "null"], enum: [...NARRATION_TONES, null] }, picture: PICTURE_SCHEMA },
+  },
 } as const;
 
 export const SOURCE_SCRIPT_SCHEMA = {
@@ -187,7 +228,7 @@ export const SOURCE_SCRIPT_SCHEMA = {
                   type: "object",
                   additionalProperties: false,
                   required: ["kind", "role", "lines"],
-                  properties: { kind: { type: "string", enum: ["narrator"] }, role: NARRATOR_SECTION.properties.role, lines: TONED_LINES },
+                  properties: { kind: { type: "string", enum: ["narrator"] }, role: NARRATOR_SECTION.properties.role, lines: DIRECTED_LINES },
                 },
                 {
                   type: "object",
@@ -295,12 +336,40 @@ export function parseDialogueSection(s: Record<string, unknown>, byRef: Readonly
   return { ok: true, section: { role: s.role as (typeof SECTION_ROLES)[number], kind: "dialogue", lines } };
 }
 
-/** A narrator section of a source script: a generated one's, each line with the tone it was given, when it is a known one (#515). */
-function parseTonedSection(s: Record<string, unknown>, byRef: ReadonlyMap<string, string>): ParsedSection {
+/**
+ * A line's picture in the answer (#513), resolved, or null when there is none or it cannot be used: a picture never
+ * refuses a script, its line keeps moving footage. A hold's words are found inside a passage of its claim, as a
+ * quotation is; words found in none of them stand for the claim's first passage.
+ */
+export function pictureFrom(value: unknown, byRef: ReadonlyMap<string, string>, offer: SourceOffer, library: SourceLibrary, collectionId: string): LinePicture | null {
+  if (!isRecord(value)) return null;
+  const trimmed = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  let picture: unknown = null;
+  if (value.kind === "card") picture = { kind: "card", text: trimmed(value.text) };
+  if (value.kind === "hold") {
+    const passages = offer.quotable.get(byRef.get(trimmed(value.claim)) ?? "") ?? [];
+    if (passages.length === 0) return null;
+    const words = trimmed(value.words);
+    const found = words === "" || words.length > SCRIPT_LIMITS.line ? undefined : passages.map((p) => quotationIn(library, collectionId, words, p.span)).find((span) => span !== null);
+    const source = (found ?? passages[0].span).range;
+    const analysis = library.analysis(source.mediaId);
+    if (!analysis) return null;
+    picture = { kind: "hold", source, frameUs: momentsOf(analysis, source)[0], move: value.move, purpose: trimmed(value.purpose) };
+  }
+  return isLinePicture(picture) ? picture : null;
+}
+
+/** A narrator section of a source script: a generated one's, each line with its tone, when it is a known one (#515), and its picture, when it can be shown (#513). */
+function parseDirectedSection(s: Record<string, unknown>, byRef: ReadonlyMap<string, string>, pictureOf: (value: unknown) => LinePicture | null): ParsedSection {
   const parsed = parseNarratorSection(s, byRef);
   if (!parsed.ok) return parsed;
-  const tones = (s.lines as Array<{ tone?: unknown }>).map((l) => ((NARRATION_TONES as readonly unknown[]).includes(l.tone) ? (l.tone as NarrationTone) : null));
-  return { ok: true, section: { ...parsed.section, lines: parsed.section.lines.map((l, i) => (tones[i] ? { ...l, tone: tones[i]! } : l)) } };
+  const given = s.lines as Array<{ tone?: unknown; picture?: unknown }>;
+  const lines = parsed.section.lines.map((l, i) => {
+    const tone = (NARRATION_TONES as readonly unknown[]).includes(given[i].tone) ? (given[i].tone as NarrationTone) : null;
+    const picture = pictureOf(given[i].picture);
+    return { ...l, ...(tone ? { tone } : {}), ...(picture ? { picture } : {}) };
+  });
+  return { ok: true, section: { ...parsed.section, lines } };
 }
 
 /**
@@ -322,7 +391,7 @@ export function parseSourceScript(
     output,
     (s) => {
       if (!isRecord(s) || (s.kind !== "narrator" && s.kind !== "dialogue")) return { ok: false, message: "a section is not a narrator or a dialogue section" };
-      return s.kind === "dialogue" ? parseDialogueSection(s, byRef, offer, library, collectionId) : parseTonedSection(s, byRef);
+      return s.kind === "dialogue" ? parseDialogueSection(s, byRef, offer, library, collectionId) : parseDirectedSection(s, byRef, (value) => pictureFrom(value, byRef, offer, library, collectionId));
     },
     budget,
     format,

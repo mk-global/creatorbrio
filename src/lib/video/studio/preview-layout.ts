@@ -5,7 +5,8 @@
  * footage exactly as the parity tests prove the export does. Nothing here
  * computes a box any other way.
  */
-import { layerBox, type CoverPlacement, type LayerBox } from "@/lib/video/render/plan";
+import { windowAt } from "@/lib/video/render/placement";
+import { layerBox, type CoverPlacement, type FrameWindow, type LayerBox } from "@/lib/video/render/plan";
 
 export interface Size {
   width: number;
@@ -38,4 +39,16 @@ export function fitCanvas(panel: Size, canvas: Size): CanvasFit {
 export function scaledLayerBox(placement: CoverPlacement, scale: number): LayerBox {
   const box = layerBox(placement);
   return { left: box.left * scale, top: box.top * scale, width: box.width * scale, height: box.height * scale };
+}
+
+/**
+ * The CSS transform that shows a moving still's window at `frame` of its clip
+ * (#513), for an element already placed by `scaledLayerBox` and transformed
+ * from its top-left corner. A transform, not a new box: layout snaps boxes to
+ * whole device pixels, which would make a slow push step.
+ */
+export function framingTransform(windows: readonly FrameWindow[], placement: CoverPlacement, canvas: Size, scale: number, frame: number): string {
+  const w = windowAt(windows, frame);
+  const zoom = canvas.width / w.width;
+  return `translate(${(placement.offsetX - w.x * zoom) * scale}px, ${(placement.offsetY - w.y * zoom) * scale}px) scale(${zoom})`;
 }

@@ -8,6 +8,8 @@
  *   of a still's `proxy.png`); when the plan also has that clip's sound, the
  *   same `<video>` plays it, so picture and sound share one element clock, and
  *   when it has none the element is muted;
+ * - a frame of a video held still (#513) is a `<video>` of its proxy that
+ *   never plays: it waits, paused, on that frame for the whole clip;
  * - a sound with no picture layer (an audio clip, or a video clip on a hidden
  *   track) is an `<audio>` of the media's proxy: `proxy.m4a` for audio media,
  *   `proxy.mp4` for video media, which has no `proxy.m4a`.
@@ -29,13 +31,18 @@ export interface PreviewElement {
   file: Extract<DerivedFileName, "proxy.mp4" | "proxy.png" | "proxy.m4a">;
   startFrame: number;
   durationFrames: number;
-  /** Source time at the clip's first frame; absent for stills. */
+  /** Source time at the clip's first frame, or of the one frame a held still shows; absent for images. */
   sourceInUs?: number;
+  /** A held frame: the element stays paused at `sourceInUs` while the playhead moves. */
+  held?: true;
   /** The picture this element draws, if any. */
   layer: VideoLayer | null;
   /** The sound this element plays, if any; a `<video>` without one is muted. */
   sound: AudioSource | null;
 }
+
+/** The export's `SELECT_TOLERANCE_US`, stated here so the page does not load the export's code. */
+export const HELD_TOLERANCE_US = 100;
 
 /** One element per clip: picture layers bottom to top, then sound-only clips. */
 export function previewElements(plan: Pick<RenderPlan, "video" | "audio" | "inputs">): PreviewElement[] {
@@ -44,14 +51,17 @@ export function previewElements(plan: Pick<RenderPlan, "video" | "audio" | "inpu
   const pictures = [...plan.video].sort((a, b) => a.trackIndex - b.trackIndex);
   const elements: PreviewElement[] = pictures.map((layer) => {
     const still = layer.kind === "still";
+    const held = still && layer.sourceInUs !== undefined;
+    const image = still && !held;
     return {
       clipId: layer.clipId,
       mediaId: layer.mediaId,
-      tag: still ? "img" : "video",
-      file: still ? "proxy.png" : "proxy.mp4",
+      tag: image ? "img" : "video",
+      file: image ? "proxy.png" : "proxy.mp4",
       startFrame: layer.startFrame,
       durationFrames: layer.durationFrames,
-      ...(still ? {} : { sourceInUs: layer.sourceInUs ?? 0 }),
+      ...(image ? {} : { sourceInUs: layer.sourceInUs ?? 0 }),
+      ...(held ? { held } : {}),
       layer,
       sound: still ? null : (sounds.get(layer.clipId) ?? null),
     };
@@ -95,21 +105,26 @@ export function mountedAt(elements: readonly PreviewElement[], frame: number, fp
 /**
  * The time in the element's own media that the playhead's `seconds` of
  * timeline time shows: `sourceInUs / 1e6 + (seconds - startFrame / fps)`.
- * Stills have no media time and answer 0.
+ * Images have no media time and answer 0. A held frame's is always its own
+ * moment, plus the export's allowance for rounded timestamps
+ * (`SELECT_TOLERANCE_US`), so both show the frame that starts there.
  */
-export function targetMediaSeconds(element: Pick<PreviewElement, "sourceInUs" | "startFrame">, seconds: number, fps: number): number {
+export function targetMediaSeconds(element: Pick<PreviewElement, "sourceInUs" | "startFrame" | "held">, seconds: number, fps: number): number {
   if (element.sourceInUs === undefined) return 0;
+  if (element.held) return (element.sourceInUs + HELD_TOLERANCE_US) / 1e6;
   return Math.max(0, element.sourceInUs / 1e6 + (seconds - element.startFrame / fps));
 }
 
 /**
  * Where an element should be at the playhead's frame and seconds: its
  * target media time while its clip is active, and otherwise its clip's first
- * source frame, where a preloaded element waits for the cut.
+ * source frame, where a preloaded element waits for the cut. A held frame is
+ * never asked for past `mediaSeconds`, the length of the element's file: the
+ * player would stop at the file's end and be seeked again on every tick.
  */
-export function elementTarget(element: PreviewElement, frame: number, seconds: number, fps: number): number {
-  if (activeAt(element, frame)) return targetMediaSeconds(element, seconds, fps);
-  return (element.sourceInUs ?? 0) / 1e6;
+export function elementTarget(element: PreviewElement, frame: number, seconds: number, fps: number, mediaSeconds = Infinity): number {
+  if (element.held) return Math.min(targetMediaSeconds(element, seconds, fps), mediaSeconds);
+  return activeAt(element, frame) ? targetMediaSeconds(element, seconds, fps) : (element.sourceInUs ?? 0) / 1e6;
 }
 
 /** True when the clip is not on the playhead yet but its first frame comes within `leadSeconds` of `seconds`. */

@@ -4,6 +4,8 @@
  * The media bin (#150), the left panel's Media tab: import by path, the
  * library with each media's preview state, and "Add to timeline", which
  * commits one change set placing the media at the end of its Studio track.
+ * "Use a frame" of a video opens the frame picker and holds the chosen frame
+ * at the playhead (#513).
  * The library comes from the workspace (`media`), the production from the
  * session; the bin keeps only what is in flight and the last message.
  */
@@ -12,19 +14,22 @@ import { AlertTriangle, Film, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { StudioApiError } from "@/lib/video/studio/api";
+import { momentOnScreen, planUseFrame } from "@/lib/video/studio/hold-edits";
 import { libraryOrder } from "@/lib/video/studio/media-library";
 import { mediaInProduction, placeMedia } from "@/lib/video/studio/media-placement";
 import { cryptoRandom, newClipId, usedIds } from "@/lib/video/studio/production-ids";
 import { retryErrorMessage } from "@/lib/video/studio/studio-messages";
 import type { MediaView } from "@/lib/video/studio/types";
+import { FramePicker } from "./FramePicker";
 import { MediaBinImport } from "./MediaBinImport";
 import { MediaBinItem } from "./MediaBinItem";
 import { useWorkspace } from "./workspace";
 
 export function MediaBin() {
-  const { api, session, state, media, refreshMedia, select } = useWorkspace();
+  const { api, session, state, media, playhead, refreshMedia, select } = useWorkspace();
   const [retrying, setRetrying] = useState<ReadonlySet<string>>(new Set());
   const [notice, setNotice] = useState<string | null>(null);
+  const [picking, setPicking] = useState<{ media: MediaView; startUs: number } | null>(null);
   const production = state.view.production;
 
   async function add(item: MediaView) {
@@ -36,6 +41,17 @@ export function MediaBin() {
     }
     // A refusal is shown by the workspace's banner, with the stored state kept.
     if ((await session.apply(placement.summary, placement.ops)) === "applied") select(placement.clipId, { keepPanel: true });
+  }
+
+  async function placeFrame(item: MediaView, frameUs: number) {
+    setPicking(null);
+    setNotice(null);
+    const plan = planUseFrame(production, item, frameUs, playhead.currentFrame(), newClipId(usedIds(production), Date.now(), cryptoRandom));
+    if (!plan.ok) {
+      setNotice(plan.reason);
+      return;
+    }
+    if ((await session.apply(plan.edit.summary, plan.edit.ops)) === "applied") select(plan.clipId, { keepPanel: true });
   }
 
   async function retry(item: MediaView) {
@@ -90,12 +106,28 @@ export function MediaBin() {
                 busy={state.busy}
                 retrying={retrying.has(item.mediaId)}
                 onAdd={() => void add(item)}
+                onUseFrame={() => {
+                  playhead.pause();
+                  setPicking({ media: item, startUs: momentOnScreen(production, item.mediaId, playhead.currentFrame()) });
+                }}
                 onRetry={() => void retry(item)}
               />
             ))}
           </ul>
         )}
       </div>
+      {picking && (
+        <FramePicker
+          media={picking.media}
+          fps={production.format.fps}
+          title="Use a frame"
+          confirmLabel="Place at the playhead"
+          startUs={picking.startUs}
+          busy={state.busy}
+          onChoose={(us) => void placeFrame(picking.media, us)}
+          onClose={() => setPicking(null)}
+        />
+      )}
     </section>
   );
 }

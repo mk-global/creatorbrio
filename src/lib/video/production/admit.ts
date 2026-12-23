@@ -47,6 +47,8 @@ export const PRODUCTION_MIGRATIONS: readonly ProductionMigration[] = [
   { from: 6, to: 7, migrate: (doc) => ({ ...doc, schemaVersion: 7 }) },
   // Version 8 (#515) only adds the storyboard's optional story plan.
   { from: 7, to: 8, migrate: (doc) => ({ ...doc, schemaVersion: 8 }) },
+  // Version 9 (#513) only adds a still's optional source moment and a scene's optional pictures.
+  { from: 8, to: 9, migrate: (doc) => ({ ...doc, schemaVersion: 9 }) },
 ];
 
 export interface AdmissionOptions extends InvariantContext {

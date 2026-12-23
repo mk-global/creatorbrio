@@ -53,9 +53,10 @@
  *   clip shows what the takes play instead of the script rule (`remadeFrom`).
  * - Features with no export semantics yet are refused with
  *   `unsupported_feature` naming the clip, never ignored: `transitionIn`,
- *   clips on an `overlay` video track, non-empty `framing`, `speed` other
- *   than 1, `behind-subject` graphics, non-empty `effects`, and audio
- *   `processing` with any field set.
+ *   clips on an `overlay` video track, non-empty `framing` of a moving clip,
+ *   a still's `framing` that leaves its picture or is closer than
+ *   `MAX_FRAMING_ZOOM` (#513), `speed` other than 1, `behind-subject`
+ *   graphics, non-empty `effects`, and audio `processing` with any field set.
  * - Not rendered, by design: `sceneId` and `provenance` (beyond the
  *   narration rule above), `renderCacheKey`,
  *   `Timeline.markers` and `Timeline.captions.presetId` (caption styling is
@@ -68,7 +69,7 @@ import { narratableClaimIds } from "@/lib/video/production/claims";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import type { AudioClip, FrameRate, GraphicsClip, Keyframe, MediaKind, Production, StillClip, Track, VideoClip } from "@/types/production";
 import { buildEnvelope, type Interval } from "./audio-envelope";
-import { coverPlacement, displaySize } from "./placement";
+import { coverPlacement, displaySize, framingWindows } from "./placement";
 import {
   PLAN_VERSION,
   type AudioSource,
@@ -88,7 +89,7 @@ import type { ExportProfile } from "./profile";
  * profile would change (placement, sound, envelope sampling, refusals), and
  * recorded in the render manifest. `PLAN_VERSION` is the plan's shape.
  */
-export const COMPILER_VERSION = 2;
+export const COMPILER_VERSION = 3;
 
 export interface CompileOptions {
   profile: ExportProfile;
@@ -231,13 +232,15 @@ class Compilation {
   private visual(track: VideoTrack, trackIndex: number, clip: VideoClip | StillClip, path: string): void {
     const refuse = (field: string, what: string) => this.issue("unsupported_feature", `${path}/${field}`, `${what} cannot be exported yet`, clip.id);
     if (clip.transitionIn) refuse("transitionIn", "transitions");
-    if (clip.framing && clip.framing.length > 0) refuse("framing", "framing");
+    if (clip.kind === "video" && clip.framing && clip.framing.length > 0) refuse("framing", "framing of a moving clip");
     if (clip.effects && clip.effects.length > 0) refuse("effects", "clip effects");
     if (clip.kind === "video" && clip.speed !== undefined && clip.speed !== 1) refuse("speed", "speed changes");
 
     const isVideo = clip.kind === "video";
+    // A frame of a video held still (#513): drawn from the video itself, and silent, because a still has no sound.
+    const heldUs = clip.kind === "still" ? clip.frameUs : undefined;
     const mediaId = isVideo ? clip.source.mediaId : clip.mediaId;
-    const record = this.record(mediaId, isVideo ? `${path}/source/mediaId` : `${path}/mediaId`, clip.id, isVideo ? ["video"] : ["image"]);
+    const record = this.record(mediaId, isVideo ? `${path}/source/mediaId` : `${path}/mediaId`, clip.id, isVideo || heldUs !== undefined ? ["video"] : ["image"]);
     if (!record || track.role === "overlay") return;
 
     if (!track.hidden) {
@@ -247,6 +250,13 @@ class Compilation {
         return;
       }
       const { width, height } = this.production.format;
+      const display = displaySize(picture);
+      const placement = coverPlacement(display, { width, height });
+      const framing = clip.kind === "still" && clip.framing && clip.framing.length > 0 ? framingWindows(clip.framing, display, { width, height }, placement) : null;
+      if (framing && "problem" in framing) {
+        this.issue("unsupported_feature", `${path}/framing`, framing.problem, clip.id);
+        return;
+      }
       this.use(record);
       this.video.push({
         clipId: clip.id,
@@ -256,8 +266,9 @@ class Compilation {
         mediaId,
         startFrame: clip.start,
         durationFrames: clip.duration,
-        ...(isVideo ? { sourceInUs: clip.source.inUs } : {}),
-        placement: coverPlacement(displaySize(picture), { width, height }),
+        ...(isVideo ? { sourceInUs: clip.source.inUs } : heldUs !== undefined ? { sourceInUs: heldUs } : {}),
+        placement,
+        ...(framing ? { framing } : {}),
       });
     }
     if (isVideo && record.facts.audio) {

@@ -12,9 +12,11 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardE
 
 import type { CommandOutcome } from "@/lib/video/studio/production-session";
 import { findClip, neighbours, overlaps, planMoveGesture, planTrimGesture, trimRange, type Edit } from "@/lib/video/studio/edits";
+import { freezeOutcome, pictureAt, planFreeze } from "@/lib/video/studio/hold-edits";
 import { secondsToFrame, timelineEndFrame } from "@/lib/video/studio/frames";
 import { commandEdit, keyCommand, type TimelineCommand } from "@/lib/video/studio/timeline-keys";
 import { captionLabels, fitZoomIndex, laneViews, ZOOM_STEPS } from "@/lib/video/studio/timeline-view";
+import { freezeHint } from "./FreezeFrame";
 import { TimelineLanes } from "./TimelineLanes";
 import { TimelineToolbar } from "./TimelineToolbar";
 import { useWorkspace } from "./workspace";
@@ -30,6 +32,8 @@ export function Timeline() {
   const root = useRef<HTMLElement>(null);
   const editStartedAt = useRef<number | null>(null);
   const [epoch, setEpoch] = useState(0);
+  // Why the last freeze did nothing, until the playhead or the selection changes or another command runs (#513).
+  const [notice, setNotice] = useState<{ text: string; clipId: string | null; frame: number } | null>(null);
   const [zoom, setZoom] = useState(() => fitZoomIndex(timelineEndFrame(production) / fps, fitWidth()));
 
   // Captions are labelled with what the preview shows, while the preview is of this revision (#348).
@@ -75,9 +79,23 @@ export function Timeline() {
     if (outcome !== "applied") setEpoch((e) => e + 1);
   };
 
+  /** Holds the frame at the playhead of `clipId`, or says why it cannot, and selects the held frame, whose properties can then be changed. */
+  const freeze = (clipId: string | null, fromKeyboard: boolean) => {
+    const plan = planFreeze(production, clipId, playhead.currentFrame(), media);
+    if (!plan.ok) return setNotice({ text: plan.reason, clipId: selectedClipId, frame: playhead.currentFrame() });
+    setNotice(null);
+    void commit(plan.edit).then((outcome) => {
+      if (outcome !== "applied") return;
+      select(plan.clipId);
+      if (fromKeyboard) requestAnimationFrame(() => focusClip(plan.clipId));
+    });
+  };
+
   const runCommand = (clipId: string, command: TimelineCommand, fromKeyboard: boolean) => {
+    setNotice(null);
     if (command.kind === "select") return select(clipId);
     if (command.kind === "deselect") return select(null);
+    if (command.kind === "freeze") return freeze(clipId, fromKeyboard);
     const found = findClip(production, clipId);
     if (!found) return;
     select(clipId);
@@ -122,15 +140,23 @@ export function Timeline() {
     later: !!around?.next,
     delete: !!selected,
   };
+  // With nothing selected, Freeze frame means the clip on screen: it is found from the player, not the timeline.
+  const freezable = selectedClipId ?? pictureAt(production, frame)?.id ?? null;
+  const frozen = freezeOutcome(production, freezable, frame, media);
   const empty = lanes.every((l) => l.clips.length === 0);
 
   return (
     <section ref={root} aria-label="Timeline" className="flex h-60 shrink-0 flex-col border-t border-border bg-surface">
       <TimelineToolbar
         can={can}
+        freeze={{ ok: frozen.ok, hint: freezeHint(frozen, fps) }}
+        notice={notice?.clipId === selectedClipId && notice.frame === frame ? notice.text : null}
         busy={busy}
         selectedLabel={selectedView?.label ?? null}
-        onCommand={(command) => selectedClipId && runCommand(selectedClipId, command, false)}
+        onCommand={(command) => {
+          if (command.kind === "freeze") freeze(freezable, false);
+          else if (selectedClipId) runCommand(selectedClipId, command, false);
+        }}
         zoom={{
           canIn: zoom < ZOOM_STEPS.length - 1,
           canOut: zoom > 0,

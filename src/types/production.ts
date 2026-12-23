@@ -26,10 +26,11 @@ import type { ResearchDossier } from "./research";
  * adds a script line's authorship stamp (`ScriptLine.author`); version 6
  * (#510) adds a narration direction's `tone`; version 7 (#512) adds the
  * brief's copy of the brand's Video Playbook (`brief.playbook`); version 8
- * (#515) adds the storyboard's story plan (`StoryStructure.plan`). Older
- * documents migrate unchanged.
+ * (#515) adds the storyboard's story plan (`StoryStructure.plan`); version 9
+ * (#513) adds held frames (`StillClip.frameUs`) and a scene's chosen pictures
+ * (`VisualPlan.pictures`). Older documents migrate unchanged.
  */
-export const PRODUCTION_SCHEMA_VERSION = 8 as const;
+export const PRODUCTION_SCHEMA_VERSION = 9 as const;
 
 export const WORKFLOWS = ["footage", "script", "hybrid"] as const;
 export type Workflow = (typeof WORKFLOWS)[number];
@@ -444,7 +445,19 @@ export interface VisualPlan {
   layers: LayerPlan[];
   camera?: { move: (typeof CAMERA_MOVES)[number]; onWordIds?: string[] };
   framing?: (typeof SUBJECT_FRAMINGS)[number];
+  /** The pictures chosen for the scene's lines (#513): frames to hold and words to show while a line is said. */
+  pictures?: ScenePicture[];
 }
+
+/**
+ * A picture for one narrator line (#513). A `hold` is a frame of the film held
+ * while the line is said, named by its source and moment, with why it is
+ * worth looking at. A `card` is a few original words on the brand background.
+ * A picture whose line is gone, or is not narrated, is not shown.
+ */
+export type ScenePicture =
+  | { kind: "hold"; lineId: string; mediaId: string; frameUs: number; move: "none" | "push-in" | "pull-out"; purpose: string }
+  | { kind: "card"; lineId: string; text: string };
 
 export type LayerPlan =
   | { kind: "a-roll"; take: "selected" }
@@ -554,7 +567,7 @@ export interface VideoClip extends ClipBase {
   source: SourceRange;
   /** Constant playback speed; 1 is normal. */
   speed?: number;
-  /** Crop in source pixels over the clip's frames. */
+  /** Crop in upright source pixels over the clip's frames. */
   framing?: Keyframe<Rect>[];
   effects?: EffectRef[];
   audio?: { gainDb: Keyframe<number>[]; fadeInFrames?: number; fadeOutFrames?: number };
@@ -563,7 +576,15 @@ export interface VideoClip extends ClipBase {
 
 export interface StillClip extends ClipBase {
   kind: "still";
+  /** An image, or, with `frameUs`, the video the held frame is from. */
   mediaId: string;
+  /**
+   * A frame of a video held still (#513): the source time, in microseconds, of
+   * the frame on screen. The clip names its source and moment, so its rights,
+   * credits and collection are the video's own, and it has no sound.
+   */
+  frameUs?: number;
+  /** Crop in upright source pixels over the clip's frames; the canvas shows the largest part of it in its own shape. */
   framing?: Keyframe<Rect>[];
   effects?: EffectRef[];
   transitionIn?: TransitionRef;

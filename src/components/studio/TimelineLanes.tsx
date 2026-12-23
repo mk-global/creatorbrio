@@ -37,7 +37,7 @@ export const ROW_HEIGHT = 34;
 const START_LEFT = 12;
 const LABEL_WIDTH = 88;
 
-const TONES: ClipTone[] = ["video", "image", "audio", "title", "captions", "graphic"];
+const TONES: ClipTone[] = ["video", "held", "image", "audio", "title", "captions", "graphic"];
 const EFFECTS = Object.fromEntries(TONES.map((t) => [t, { id: t, name: t }]));
 
 export interface TimelineLanesProps {

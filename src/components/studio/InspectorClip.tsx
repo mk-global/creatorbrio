@@ -2,7 +2,9 @@
 
 /**
  * One selected clip in the Inspector (#150): its kind, track and timing, then
- * the editor its kind has. Media clips show their source range read-only;
+ * the editor its kind has. Media clips show their source range read-only; a
+ * moving clip can be frozen, and a still has its length, motion and moment
+ * (#513);
  * graphics clips of a capability the Studio has no form for show their
  * parameters read-only.
  */
@@ -12,7 +14,10 @@ import { Button } from "@/components/ui/button";
 import { graphicKindOf } from "@/lib/video/studio/capability-forms";
 import type { ClipFacts } from "@/lib/video/studio/clip-placement";
 import { formatTimecode } from "@/lib/video/studio/frames";
+import { momentLabel } from "@/lib/video/studio/source-frames";
 import { trackLabel } from "@/lib/video/studio/timeline-view";
+import { FreezeFrame } from "./FreezeFrame";
+import { HoldControls } from "./HoldControls";
 import { Fact } from "./InspectorFields";
 import { InspectorGraphic, type DraftEntry } from "./InspectorGraphic";
 import { useWorkspace } from "./workspace";
@@ -55,6 +60,7 @@ export function InspectorClip({ facts, draft, updateDraft }: Props) {
             <Fact label="Source out" value={tc(facts.source.outFrame)} meta />
           </>
         )}
+        {facts.heldUs !== null && <Fact label="Moment in the source" value={momentLabel(facts.heldUs)} meta />}
       </dl>
 
       {clip.kind === "graphics" && kind && (
@@ -67,7 +73,9 @@ export function InspectorClip({ facts, draft, updateDraft }: Props) {
         />
       )}
       {clip.kind === "graphics" && !kind && <ReadOnlyParams params={clip.capability.params} note="The Studio has no form for this capability, so its parameters are shown as stored." />}
-      {clip.kind !== "graphics" && (
+      {clip.kind === "video" && <FreezeFrame clipId={clip.id} />}
+      {clip.kind === "still" && <HoldControls clip={clip} />}
+      {(clip.kind === "video" || clip.kind === "audio") && (
         <p className="px-4 py-3 text-xs text-muted-foreground">
           Trim and move this clip on the timeline. Its source range is shown in the production&apos;s timecode.
         </p>

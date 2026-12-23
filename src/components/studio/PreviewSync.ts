@@ -60,7 +60,7 @@ export function usePreviewSync(playhead: Playhead, elements: readonly PreviewEle
         // A seek in flight reports the time it is going to; correcting again would only queue more seeks.
         if (el.seeking) continue;
         const active = activeAt(element, frame);
-        const target = elementTarget(element, frame, seconds, fps);
+        const target = elementTarget(element, frame, seconds, fps, Number.isFinite(el.duration) ? el.duration : Infinity);
         const startedAt = starting.get(el);
         const settling = startedAt !== undefined && performance.now() - startedAt < START_SETTLE_MS;
         if (startedAt !== undefined && (!playing || el.paused)) starting.delete(el);
@@ -72,7 +72,8 @@ export function usePreviewSync(playhead: Playhead, elements: readonly PreviewEle
           elementSeconds: el.currentTime,
           targetSeconds: target,
           active,
-          playing,
+          // A held frame never plays: it waits on its frame while the playhead moves on (#513).
+          playing: playing && !element.held,
           elementPaused: el.paused,
           elementRate: el.playbackRate,
           startsSoon: startsWithin(element, seconds, fps, lead),
@@ -93,7 +94,7 @@ export function usePreviewSync(playhead: Playhead, elements: readonly PreviewEle
         } else if (!el.muted) {
           el.muted = true;
         }
-        if (playing && active) el.dataset.driftMs = ((el.currentTime - target) * 1000).toFixed(1);
+        if (playing && active && !element.held) el.dataset.driftMs = ((el.currentTime - target) * 1000).toFixed(1);
       }
       handle = requestAnimationFrame(tick);
     };

@@ -316,6 +316,59 @@ describe("compile: the golden plan", () => {
   });
 });
 
+describe("compile: held frames and stills that move (#513)", () => {
+  const whole = (width: number, height: number) => ({ x: 0, y: 0, width, height });
+  /** The golden production with one still on the b-roll track, after its clip. */
+  const withStill = (mediaId: string, extra: Partial<StillClip>) => {
+    const p = golden();
+    (p.timeline.tracks[1] as Extract<Track, { kind: "video" }>).clips.push(sclip("still-1", 80, 30, mediaId, extra));
+    return p;
+  };
+  const stillIn = (p: Production) => planOf(p).video.find((v) => v.clipId === "still-1")!;
+
+  it("draws a held frame from the video itself, placed as its moving clip is, and silent", () => {
+    const plan = planOf(withStill(MEDIA.bRoll, { frameUs: 1_500_000 }));
+    const moving = plan.video.find((v) => v.clipId === "b1")!;
+    expect(plan.video.find((v) => v.clipId === "still-1")).toEqual({ clipId: "still-1", trackId: "t-broll", trackIndex: 1, kind: "still", mediaId: MEDIA.bRoll, startFrame: 80, durationFrames: 30, sourceInUs: 1_500_000, placement: moving.placement });
+    expect(plan.audio.map((a) => a.clipId)).not.toContain("still-1");
+    // The video is one input, however it is used.
+    expect(plan.inputs.filter((i) => i.mediaId === MEDIA.bRoll)).toHaveLength(1);
+  });
+
+  it("keeps an image still without a source time, and an empty framing as none", () => {
+    const layer = stillIn(withStill(MEDIA.logo, { framing: [] }));
+    expect(layer).not.toHaveProperty("sourceInUs");
+    expect(layer).not.toHaveProperty("framing");
+    expect(stillIn(withStill(MEDIA.bRoll, { frameUs: 0 })).sourceInUs).toBe(0);
+  });
+
+  it("turns a framing into windows of the scaled picture, keeping frames and eases", () => {
+    const layer = stillIn(withStill(MEDIA.bRoll, { frameUs: 0, framing: [{ frame: 0, value: whole(1920, 1080) }, { frame: 30, value: { x: 1000, y: 200, width: 405, height: 720 }, ease: "ease-out" }] }));
+    expect(layer.framing).toEqual([
+      { frame: 0, x: 1166.5, y: 0, width: 1080, height: 1920 },
+      { frame: 30, x: expect.closeTo(1777.6, 1), y: expect.closeTo(355.6, 1), width: expect.closeTo(720, 0), height: expect.closeTo(1280, 0), ease: "ease-out" },
+    ]);
+    // A phone's picture is framed in its upright pixels.
+    expect(stillIn(withStill(MEDIA.aRoll, { frameUs: 0, framing: [{ frame: 0, value: { x: 270, y: 480, width: 540, height: 960 } }] })).framing).toEqual([{ frame: 0, x: 270, y: 480, width: 540, height: 960 }]);
+  });
+
+  it("refuses a framing that leaves the picture or is too close, and a held frame of what is not a video", () => {
+    const framing = "/timeline/tracks/1/clips/1/framing";
+    for (const value of [{ x: 1500, y: 0, width: 608, height: 1080 }, { x: 0, y: 0, width: 60, height: 107 }]) {
+      expect(brief(issuesOf(withStill(MEDIA.bRoll, { frameUs: 0, framing: [{ frame: 0, value }] })))).toEqual([{ code: "unsupported_feature", path: framing, clipId: "still-1" }]);
+    }
+    const kind = [{ code: "media_kind_mismatch", path: "/timeline/tracks/1/clips/1/mediaId", clipId: "still-1" }];
+    expect(brief(issuesOf(withStill(MEDIA.logo, { frameUs: 0 })))).toEqual(kind);
+    expect(brief(issuesOf(withStill(MEDIA.bRoll, {})))).toEqual(kind);
+  });
+
+  it("still refuses the framing of a moving clip", () => {
+    const p = golden();
+    Object.assign((p.timeline.tracks[1] as Extract<Track, { kind: "video" }>).clips[0], { framing: [{ frame: 0, value: whole(1920, 1080) }] });
+    expect(brief(issuesOf(p))).toEqual([{ code: "unsupported_feature", path: "/timeline/tracks/1/clips/0/framing", clipId: "b1" }]);
+  });
+});
+
 describe("compile: refusals", () => {
   it("returns every issue in the footage fixture at once, each with its path and clip", () => {
     const issues = issuesOf(footageProduction());
