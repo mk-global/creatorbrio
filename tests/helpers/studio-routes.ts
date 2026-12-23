@@ -20,6 +20,7 @@ const routes: Route[] = [
   { pattern: /^\/api\/video\/productions$/, names: [], load: () => import("@/app/api/video/productions/route") },
   { pattern: /^\/api\/video\/productions\/([^/]+)$/, names: ["id"], load: () => import("@/app/api/video/productions/[id]/route") },
   { pattern: /^\/api\/video\/productions\/([^/]+)\/preview$/, names: ["id"], load: () => import("@/app/api/video/productions/[id]/preview/route") },
+  { pattern: /^\/api\/video\/productions\/([^/]+)\/usage$/, names: ["id"], load: () => import("@/app/api/video/productions/[id]/usage/route") },
   { pattern: /^\/api\/video\/productions\/([^/]+)\/changes$/, names: ["id"], load: () => import("@/app/api/video/productions/[id]/changes/route") },
   { pattern: /^\/api\/video\/productions\/([^/]+)\/undo$/, names: ["id"], load: () => import("@/app/api/video/productions/[id]/undo/route") },
   { pattern: /^\/api\/video\/productions\/([^/]+)\/redo$/, names: ["id"], load: () => import("@/app/api/video/productions/[id]/redo/route") },

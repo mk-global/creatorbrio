@@ -270,6 +270,8 @@ An Outline edit that is not applied (a pass committed first, say) returns its fi
 ### Export and downloads
 
 **Export Instagram Reel** (**Export YouTube video** for a 16:9 production) queues a render job for the current revision ([video-rendering.md](video-rendering.md)); the header shows its progress while it runs.
+The panel also shows [what the video is made of](video-usage-report.md): how its sound and picture are shared, beside what its playbook aims for, with places worth a look (#514).
+It is read when the panel opens and again after an edit, and never holds an export back.
 A link cannot send the Studio header, so downloads read the file through the API client and save it from memory, which a reel of at most 90 seconds allows.
 The browser rules are unchanged: a download navigation without the header has no authority and is refused.
 
@@ -309,6 +311,7 @@ On the development Mac (Apple Silicon, 18 cores, with other workloads running), 
 - `tests/studio-story.test.ts`: when each scene plays, the scene at a frame, where chapters begin, who says a line and where a quoted passage is from, the player moved to a chosen scene, and the left panel's tabs (#499).
 - `tests/studio-inspector-note.test.ts`: the automatic captions note, and the offer to keep a caption's words, whose change set, applied by the engine, makes the compiler show them.
 - `tests/studio-autopilot-e2e.test.ts`: a topic video's creative direction and a length to a verified Reel through the progress view and into the editor in a browser against the production build with a stand-in Claude CLI (offline, research reads nothing and says so; the test adds the source and claims a person could, then resumes), then an Outline title edit that re-runs only that scene's work, and the Outline field itself: a field left as it was sends nothing, Enter sends once while every field is read-only, the same field takes a second edit, and a refused edit resets, then a scene edited by hand whose title changes, its finding whole and in the panel's view at 1440x900 without scrolling, with the fade shown while more lies below and gone at the end, that a pass's report is never drawn over the revision before it, and at 768x900 the whole timecode, the revision on one line, the production's name with its tooltip and a long Outline line read whole (#368); the editor's story beside the larger player, a scene and a line moving the player, and a selected clip opening its properties (#499); the footage path (#498); and, on brands shaped like a real installation's, the open collection clicked again keeping its films, and a brand without a working voice opening narrated with a local voice that the start sends (#502); skipped like the next.
+- `tests/usage-report.test.ts`, `tests/usage-api.test.ts`, `tests/usage-panel.test.ts`: what a video is made of (#514): the arithmetic on timings whose answer is known, the route, and the panel rendered.
 - `tests/studio-e2e.test.ts`: the whole flow in a browser against the production build, with no Claude CLI on the server's PATH, and a graphic further on never seen before its first frame (#499); skipped without FFmpeg, Chromium or an up-to-date build.
 
 ## Not built yet

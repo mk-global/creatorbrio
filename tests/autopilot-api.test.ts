@@ -616,6 +616,45 @@ describe("starting from a source collection (#471)", () => {
     expect(await productions()).toEqual(before);
   });
 
+  it("puts a balance for one video in that video's own playbook, leaves the brand alone, and refuses a malformed one before creating anything (#514)", { timeout: 60_000 }, async () => {
+    const { createBrand, getBrandById, updateBrandById } = await import("@/lib/brand");
+    await collection([media(13)], [media(13)]);
+    await writeFile(path.join(fakeDir, "scenario"), "hang");
+    const own = { dialogueSeconds: 30, breathingSeconds: 15, pictures: { dialogue: 10, moving: 25, stills: 30, graphics: 20, other: 15 } };
+    const mix = { dialogueSeconds: 90, breathingSeconds: 0, pictures: { dialogue: 30, moving: 30, stills: 40, graphics: 0, other: 0 } };
+    const brand = await createBrand({ name: "Second Look", playbook: { tone: "Dry", mix: own } });
+    const plain = await createBrand({ name: "Plain" });
+    const before = JSON.stringify(await getBrandById(brand.id));
+    const body = { instruction: "A film essay about waiting", format: "youtube", collectionId: COLLECTION, brandId: brand.id };
+    const playbookOf = async (over: Record<string, unknown>) => {
+      const id = await start({ ...body, ...over });
+      await human("stop", { ...of(id), body: {} });
+      return { id, playbook: ((await human("production", of(id))).body.production as Production).brief.playbook };
+    };
+    const changed = await playbookOf({ mix });
+    expect(changed.playbook).toEqual({ tone: "Dry", mix });
+    expect((await playbookOf({})).playbook).toEqual({ tone: "Dry", mix: own });
+    // The brand's playbook switched off, or none at all: the video's holds the balance and nothing else.
+    expect((await playbookOf({ mix, playbook: false })).playbook).toEqual({ mix });
+    expect((await playbookOf({ mix, brandId: plain.id })).playbook).toEqual({ mix });
+    expect(JSON.stringify(await getBrandById(brand.id))).toBe(before);
+    // Changing the brand afterwards does not change what the person started.
+    await updateBrandById(brand.id, { playbook: { tone: "Tender" } });
+    expect(((await human("production", of(changed.id))).body.production as Production).brief.playbook).toEqual({ tone: "Dry", mix });
+
+    const productions = async () => (await readdir(path.join(dataDir(), "video"))).filter((name) => name.startsWith("auto"));
+    const made = await productions();
+    for (const bad of [null, "more", {}, { dialogueSeconds: 30 }, { dialogueSeconds: 290, breathingSeconds: 10 }, { ...mix, voice: "x" }, { ...mix, pictures: { ...mix.pictures, stills: 41 } }, { ...mix, pictures: { stills: 100 } }]) {
+      const res = await human("start", { body: { ...body, mix: bad } });
+      expect([res.status, res.body.error.code], JSON.stringify(bad)).toEqual([400, "invalid_field"]);
+    }
+    // A video about a topic has no footage to share its time with.
+    expect((await human("start", { body: { instruction: "x", format: "youtube", mix } })).body.error.message).toContain("collectionId");
+    // And only a person chooses it.
+    expect((await call("start", { body: { ...body, mix } })).status).toBeGreaterThanOrEqual(401);
+    expect(await productions()).toEqual(made);
+  });
+
   it("refuses footage on a drive that is away as that, before creating anything (#505)", async () => {
     await collection([media(21), media(22)], [media(21)]);
     const record = path.join(dataDir(), "video-media", "objects", media(22), "record.json");

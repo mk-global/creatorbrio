@@ -15,6 +15,7 @@ export interface CreationPrefs {
   seconds: number | null;
   brandId: string | null;
   narration: boolean;
+  /** The balance last chosen for a video from footage (#514), never `custom`: numbers typed for one video are only that video's. */
   dialogue: DialoguePreference;
   /** The local voice last chosen for a video whose brand voice cannot narrate here (#502). */
   localVoice: string | null;
@@ -100,7 +101,7 @@ export function startingChoices(prefs: CreationPrefs, brand: Pick<Brand, "id" | 
   const current = brand !== null && prefs.brandId === brand.id && prefs.savedAt !== undefined && prefs.savedAt >= brand.updatedAt;
   return {
     narration: current ? prefs.narration : true,
-    dialogue: usePlaybook && brand?.playbook?.mix ? "brand" : prefs.dialogue === "brand" ? "balanced" : prefs.dialogue,
+    dialogue: usePlaybook && brand?.playbook?.mix ? "brand" : prefs.dialogue === "brand" || prefs.dialogue === "custom" ? "balanced" : prefs.dialogue,
   };
 }
 

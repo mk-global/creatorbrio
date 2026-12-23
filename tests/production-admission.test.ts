@@ -182,6 +182,21 @@ describe("schema versions and migrations", () => {
     expect(result.production.brief.playbook).toBeUndefined();
   });
 
+  it("migrates a version 9 document to the current version unchanged, its playbook without picture shares (#514)", () => {
+    const base = scriptProduction();
+    const mix = { dialogueSeconds: 30, breathingSeconds: 15 };
+    const v9 = { ...base, schemaVersion: 9, brief: { ...base.brief, playbook: { tone: "Dry", mix } } };
+    const result = admitFrozen(v9);
+    if (!result.ok) throw new Error(JSON.stringify(result.issues));
+    expect(result.migratedFrom).toBe(9);
+    expect(result.production).toEqual({ ...v9, schemaVersion: PRODUCTION_SCHEMA_VERSION });
+    // The current version may carry them, and only as shares of a whole.
+    const shared = (pictures: unknown) => ({ ...base, brief: { ...base.brief, playbook: { mix: { ...mix, pictures } } } });
+    const shares = { dialogue: 10, moving: 25, stills: 30, graphics: 20, other: 15 };
+    expect(admitFrozen(shared(shares)).ok).toBe(true);
+    expectRejected(admitFrozen(shared({ ...shares, other: 14 })), "invalid_value", "brief.playbook");
+  });
+
   it("admits a storyboard's story plan and refuses a malformed one (#515)", () => {
     const doc = scriptProduction();
     const plan = { question: "Why?", angle: "Because of the warning.", beats: [{ beat: "One.", link: "opening" }, { beat: "Two.", link: "cause" }], ending: "So." };

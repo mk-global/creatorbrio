@@ -6,6 +6,7 @@ The Brands screen has **Download Brand JSON** and **Import Brand JSON** on both 
 The file is the stored brand itself (`BrandConfig` in `src/types/brand.ts`), not a second model.
 `src/lib/brand-file.ts` writes and reads it, and checks it with the rules the save routes use.
 A setting added to the stored brand and not to the file does not compile.
+A file from before a setting existed still imports, with that setting not set.
 
 ## Making a brand from a file
 
@@ -52,6 +53,7 @@ For a starter that already tells stories, choose **Fill the gaps with the commen
 | `playbook.audience`, `personality`, `language`, `structure`, `tone`, `hooks`, `humor`, `ending`, `dialogue`, `pacing`, `visuals`, `captions`, `avoid` | Text, at most 600 characters each. |
 | `playbook.examples` | Text, at most 2,000 characters. |
 | `playbook.mix` | `dialogueSeconds` and `breathingSeconds`, whole seconds of a five-minute video. The rest is narration. |
+| `playbook.mix.pictures` | `dialogue`, `moving`, `stills`, `graphics` and `other`, whole percents that add up to 100: all five, or none for no preference. |
 | `playbook.lessons` | At most 30 of `{ "text", "example" }`, at most 400 and 600 characters. |
 
 What each part of the playbook is for is in [video-playbook.md](video-playbook.md).
@@ -122,7 +124,14 @@ CreatorBrio stores custom fonts with the brand but does not use them in designs 
     "examples": "He says he is fine. Watch his hands.",
     "mix": {
       "dialogueSeconds": 60,
-      "breathingSeconds": 20
+      "breathingSeconds": 20,
+      "pictures": {
+        "dialogue": 20,
+        "moving": 20,
+        "stills": 30,
+        "graphics": 15,
+        "other": 15
+      }
     },
     "lessons": [
       {

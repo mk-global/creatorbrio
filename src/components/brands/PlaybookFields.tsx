@@ -4,9 +4,10 @@ import { useState } from "react";
 import { X } from "lucide-react";
 
 import { useApp } from "@/components/app/AppContext";
-import { fillWithStarter, narrationLeft, type PlaybookForm } from "@/lib/playbook-form";
+import { fillWithStarter, type PlaybookForm } from "@/lib/playbook-form";
 import { maxOf, PLAYBOOK_GROUPS, PLAYBOOK_LIMITS } from "@/lib/video-playbook";
 import { PLAYBOOK_KEYS, type LessonNote, type PlaybookLesson } from "@/types/playbook";
+import { MixFields } from "./MixFields";
 
 const label = "mb-1.5 block text-[14px] font-semibold";
 const hint = "mt-1.5 text-[13px] text-graphite";
@@ -17,7 +18,6 @@ const hint = "mt-1.5 text-[13px] text-graphite";
  * made, so editing this changes the next video and none already made.
  */
 export function PlaybookFields({ brandId, form, onChange, lessons, onRemoveImported }: { brandId: string | null; form: PlaybookForm; onChange: (form: PlaybookForm) => void; lessons: readonly LessonNote[]; onRemoveImported?: (lesson: LessonNote) => void }) {
-  const left = narrationLeft(form);
   const gaps = PLAYBOOK_KEYS.some((k) => k !== "examples" && k !== "captions" && form.text[k].trim() === "");
   return (
     <div className="mt-4 max-w-[720px] space-y-7">
@@ -57,19 +57,7 @@ export function PlaybookFields({ brandId, form, onChange, lessons, onRemoveImpor
           </div>
           {group.id === "edit" && (
             <div className="mt-4">
-              <p className="text-[14px] font-semibold">In a five-minute video</p>
-              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-[14px]">
-                <label className="flex items-center gap-2">
-                  <input aria-label="Seconds of original dialogue in a five-minute video" className="field num w-[72px]" inputMode="numeric" maxLength={3} value={form.dialogueSeconds} onChange={(e) => onChange({ ...form, dialogueSeconds: e.target.value })} />
-                  seconds of dialogue
-                </label>
-                <label className="flex items-center gap-2">
-                  <input aria-label="Seconds of breathing room in a five-minute video" className="field num w-[72px]" inputMode="numeric" maxLength={3} value={form.breathingSeconds} onChange={(e) => onChange({ ...form, breathingSeconds: e.target.value })} />
-                  of breathing room
-                </label>
-                {left !== null && <span className="num text-graphite">{left} of narration</span>}
-              </div>
-              <p className={hint}>A preference, scaled to each video&apos;s length. A line is never cut off to meet it. Leave both empty for none.</p>
+              <MixFields id="playbook" form={form} onChange={onChange} />
             </div>
           )}
           {group.id === "learned" && (onRemoveImported ? <LessonList lessons={lessons} onRemove={onRemoveImported} /> : brandId && <Lessons brandId={brandId} lessons={lessons as readonly PlaybookLesson[]} />)}

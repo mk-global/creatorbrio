@@ -12,7 +12,7 @@ import { readBrandNarration } from "@/lib/brand-narration";
 import { ELEVENLABS_V4_MODEL } from "@/lib/video/narration/models";
 import { maxOf, MIX_SECONDS, pickBrandLessons, pickBrandPlaybook, PLAYBOOK_LIMITS } from "@/lib/video-playbook";
 import { DEFAULT_BRAND, type BrandColors, type BrandConfig, type BrandFonts, type BrandNarration, type BrandNarrationDirection, type CustomFont } from "@/types/brand";
-import { PLAYBOOK_KEYS, type BrandPlaybook, type LessonNote, type PlaybookKey, type PlaybookMix } from "@/types/playbook";
+import { PICTURE_KEYS, PLAYBOOK_KEYS, type BrandPlaybook, type LessonNote, type PictureKey, type PlaybookKey, type PlaybookMix } from "@/types/playbook";
 import { NARRATION_ENGINES, NARRATION_TONES } from "@/types/production";
 
 export const BRAND_FILE_VERSION = 1;
@@ -39,13 +39,14 @@ const HELP = [
   "logoPath and customFonts name files uploaded to one CreatorBrio. The files are not in here: upload them again on another computer.",
   `narration: engine is ${NARRATION_ENGINES.join(" or ")}; voiceId is the engine's own id for the voice; pronunciations maps one word to how it is said, like "Nguyen": "win".`,
   `narration.direction: rate 0.8 to 1.25; energy calm, neutral or energetic; tone ${NARRATION_TONES.join(", ")}; pitchShift -12 to 12 semitones.`,
-  `playbook: each text at most ${PLAYBOOK_LIMITS.text} characters, examples ${PLAYBOOK_LIMITS.examples}. mix: whole seconds of a ${MIX_SECONDS}-second video, the rest is narration. lessons: at most ${PLAYBOOK_LIMITS.lessons} of { "text": at most ${PLAYBOOK_LIMITS.lesson} characters, "example": at most ${PLAYBOOK_LIMITS.example} }.`,
+  `playbook: each text at most ${PLAYBOOK_LIMITS.text} characters, examples ${PLAYBOOK_LIMITS.examples}. mix: whole seconds of a ${MIX_SECONDS}-second video, the rest is narration. mix.pictures: whole percents that add up to 100, all five or none; dialogue is the film with its own words, moving the film with the sound off, stills held frames of it, graphics original cards and drawings, other any other original or licensed pictures. lessons: at most ${PLAYBOOK_LIMITS.lessons} of { "text": at most ${PLAYBOOK_LIMITS.lesson} characters, "example": at most ${PLAYBOOK_LIMITS.example} }.`,
 ];
 
 /** The file of a brand, as the object it holds. */
 export function brandFile({ name, colors, fonts, customFonts, logoPath, styleKeywords, narration, playbook }: BrandSettings) {
   const { rate = null, energy = "", tone = "", pitchShift = null } = narration?.direction ?? {};
   const { dialogueSeconds = null, breathingSeconds = null } = playbook?.mix ?? {};
+  const pictures = Object.fromEntries(PICTURE_KEYS.map((key) => [key, playbook?.mix?.pictures?.[key] ?? null])) as Record<PictureKey, number | null>;
   return {
     formatVersion: BRAND_FILE_VERSION,
     help: HELP,
@@ -69,7 +70,7 @@ export function brandFile({ name, colors, fonts, customFonts, logoPath, styleKey
         channelName: playbook?.channelName ?? "",
         channelUrl: playbook?.channelUrl ?? "",
         ...(Object.fromEntries(PLAYBOOK_KEYS.map((key) => [key, playbook?.[key] ?? ""])) as Record<PlaybookKey, string>),
-        mix: { dialogueSeconds, breathingSeconds } satisfies Every<PlaybookMix>,
+        mix: { dialogueSeconds, breathingSeconds, pictures } satisfies Every<PlaybookMix>,
         lessons: (playbook?.lessons ?? []).map((l) => ({ text: l.text, example: l.example ?? "" }) satisfies Every<LessonNote>),
       } satisfies Every<BrandPlaybook>,
     } satisfies Every<BrandSettings>),

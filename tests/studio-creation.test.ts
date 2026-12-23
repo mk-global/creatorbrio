@@ -18,7 +18,7 @@ import { defaultNarrationCharacters, narrationEstimate } from "@/lib/video/autop
 import { MAX_SOURCE_RESEARCH_CHARS } from "@/lib/video/autopilot/research-limits";
 import { normalizeVideoInstruction, VIDEO_INSTRUCTION_MAX } from "@/lib/video/production/brief-limits";
 import { durationRange, NEW_PRODUCTION_FORMATS, newAutopilotProduction, newEditProduction } from "@/lib/video/production/new-production";
-import { composeInstruction, PRESET_DEFERS, presetsFor, remainingCharacters, SOURCE_PRESETS, storedLength, TOPIC_PRESETS, type CreativeDirection } from "@/lib/video/studio/creative-presets";
+import { balanceFor, BALANCES, composeInstruction, PRESET_DEFERS, presetsFor, remainingCharacters, SOURCE_PRESETS, storedLength, TOPIC_PRESETS, type CreativeDirection } from "@/lib/video/studio/creative-presets";
 import { DEFAULT_PREFS, readDraft, readPrefs, rememberedBrand, startingChoices, writeDraft, writePrefs, emptyDraft } from "@/lib/video/studio/creation-prefs";
 import { draftRendered, generationStages } from "@/lib/video/studio/generation-stages";
 import { lengthWords, mediaLabel, runningTime, thumbnailAtUs } from "@/lib/video/studio/media-labels";
@@ -31,9 +31,11 @@ import { startErrorMessage } from "@/lib/video/studio/studio-messages";
 import { searchQuery } from "@/lib/research/search";
 import { withoutSourceLinks } from "@/lib/source-retrieval";
 import { buildStartRequest, DEFAULT_LENGTH, LENGTHS, lengthFor, STUDIO_BUDGET_USD, type StartChoices } from "@/lib/video/studio/video-start";
+import { mixFormOf } from "@/lib/playbook-form";
+import { mixProblem, STARTER_PLAYBOOK } from "@/lib/video-playbook";
 import type { Brand } from "@/types/brand";
 
-const direction = (over: Partial<CreativeDirection> = {}): CreativeDirection => ({ kind: "source", presetId: "character-analysis", direction: "Follow the doctor who trusts no one.", additional: "", dialogue: "balanced", ...over });
+const direction = (over: Partial<CreativeDirection> = {}): CreativeDirection => ({ kind: "source", presetId: "character-analysis", direction: "Follow the doctor who trusts no one.", additional: "", ...over });
 
 const choices = (over: Partial<StartChoices> = {}): StartChoices => ({
   direction: direction(),
@@ -145,20 +147,17 @@ describe("the presets and the instruction (#498)", () => {
     expect(SOURCE_PRESETS.map((p) => p.label)).toEqual(["Episode recap", "Character analysis", "Scene breakdown", "Video essay", "Compilation with commentary", "Custom"]);
     expect(TOPIC_PRESETS.map((p) => p.label)).toEqual(["Explainer", "Documentary", "Educational", "Storytelling", "Custom"]);
     for (const kind of ["source", "topic"] as const) expect(new Set(presetsFor(kind).map((p) => p.id)).size).toBe(presetsFor(kind).length);
-    expect(composeInstruction(direction({ presetId: "custom" }))).toBe("Follow the doctor who trusts no one.\n\nOriginal dialogue: mix narration with the characters' own lines at the key moments.");
+    expect(composeInstruction(direction({ presetId: "custom" }))).toBe("Follow the doctor who trusts no one.");
   });
 
-  it("puts the person's words first and whole, the preset after them, the additional instructions under a heading and the dialogue preference last", () => {
+  it("puts the person's words first and whole, the preset after them, and the additional instructions under a heading last", () => {
     const words = "Open on the clinic at night.\n\nKeep it under five minutes.";
-    const composed = composeInstruction(direction({ direction: words, additional: "End on the bus scene.", dialogue: "more" }));
+    const composed = composeInstruction(direction({ direction: words, additional: "End on the bus scene." }));
     const parts = composed.split("\n\n");
     expect(composed.startsWith(words)).toBe(true);
     expect(parts[2]).toMatch(/^Video type: character analysis\./);
     expect(parts[2].endsWith(PRESET_DEFERS)).toBe(true);
-    expect(composed).toContain("Additional instructions:\nEnd on the bus scene.");
-    expect(parts.at(-1)).toMatch(/^Original dialogue: let the characters' own lines carry/);
-    // A topic video has no footage, so no dialogue preference.
-    expect(composeInstruction(direction({ kind: "topic", presetId: "explainer" }))).not.toContain("Original dialogue");
+    expect(parts.at(-1)).toBe("Additional instructions:\nEnd on the bus scene.");
   });
 
   it("leaves the web search topic research makes from the instruction's opening words to the person's own words, whatever the preset", () => {
@@ -458,13 +457,13 @@ describe("the creative direction screen's production panel (#498)", () => {
     expect(html).toContain("Narrated");
     expect(html).toContain("Local voice · af_heart");
     expect(html).toContain(defaultNarrationCharacters(300).toLocaleString("en-US"));
-    expect(html).toContain("Original dialogue");
+    expect(html).toContain('aria-label="Balance"');
     expect(html).toContain("Generate draft");
   });
 
-  it("offers no dialogue choice for a topic video, and turns narration off and says why when the voice cannot narrate", () => {
+  it("offers no balance for a topic video, and turns narration off and says why when the voice cannot narrate", () => {
     const html = render({ footage: null, voice: voiceFor({ narration: { engine: "elevenlabs", voiceId: "v" } }, engines(false, true)) });
-    expect(html).not.toContain("Original dialogue");
+    expect(html).not.toContain('aria-label="Balance"');
     expect(html).toContain("Research on the web");
     expect(html).toContain("No narration");
     expect(html).toContain("not set up on this computer");
@@ -644,15 +643,69 @@ describe("the brand's playbook on the creative direction screen (#512)", () => {
     expect(html).toContain('href="/brands/b#playbook"');
     const off = render({ values: { ...values, playbook: false, dialogue: "balanced" } });
     expect(off).toContain("Not used");
-    expect(off).not.toContain("of breathing room");
+    expect(off).not.toContain("as this brand prefers");
+    expect(off).toContain("About 75 s of dialogue, 15 s of breathing room and 210 s of narration");
     expect(render({ values: { ...values, brandId: "p", playbook: false, dialogue: "balanced" } })).toContain("Set one up");
   });
 
-  it("adds nothing to the creator's words for the brand's mix, and leaves the playbook out only when it was turned off", () => {
-    expect(composeInstruction(direction({ dialogue: "brand" }))).not.toContain("Original dialogue");
+  it("leaves the playbook out only when it was turned off", () => {
     const used = buildStartRequest(choices({ playbook: true }));
     expect(used.ok && "playbook" in used.request).toBe(false);
     const off = buildStartRequest(choices({ playbook: false }));
     expect(off.ok && off.request.playbook).toBe(false);
+  });
+});
+
+describe("the balance of one video (#514)", () => {
+  const brandMix = { dialogueSeconds: 40, breathingSeconds: 10 };
+  const brand = { id: "b", name: "Second Look", updatedAt: "2026-12-24T10:00:00.000Z", playbook: { tone: "Dry", mix: brandMix } } as unknown as Brand;
+  const values = { format: "youtube" as const, seconds: 300, brandId: "b", narration: true, dialogue: "brand", localVoice: null, budgetUsd: "", narrationCharacters: "", playbook: true };
+  const render = (over: Record<string, unknown> = {}) =>
+    renderToStaticMarkup(createElement(DirectionSummary, { footage: { status: "ready", title: "Films", films: 1, minutes: 44 }, onChooseFootage: () => {}, values: { ...values, ...over } as never, onChange: () => {}, brands: [brand], voice: voiceFor({}, engines(false, true)), sending: false, error: null, onGenerate: () => {} }));
+
+  it("offers simple choices the server accepts, each with its film on screen as long as its dialogue is heard", () => {
+    expect(BALANCES.map((b) => b.label)).toEqual(["Mostly narration", "Balanced", "More from the footage"]);
+    for (const { mix } of BALANCES) {
+      expect(mixProblem(mix)).toBeNull();
+      expect(mix.pictures!.dialogue * 3).toBe(mix.dialogueSeconds);
+    }
+    expect(BALANCES[0].mix).toEqual(STARTER_PLAYBOOK.mix);
+  });
+
+  it("is the brand's, a simple one or the numbers typed for it, and says what is wrong with those", () => {
+    expect(balanceFor("brand", brandMix, null)).toEqual({ ok: true, mix: brandMix });
+    // A choice remembered from before these were numbers (#498) is the balance of the same name.
+    expect(balanceFor("more", brandMix, null)).toEqual({ ok: true, mix: BALANCES[2].mix });
+    const own = { ...mixFormOf(STARTER_PLAYBOOK.mix), dialogueSeconds: "60" };
+    expect(balanceFor("custom", brandMix, own)).toEqual({ ok: true, mix: { ...STARTER_PLAYBOOK.mix, dialogueSeconds: 60 } });
+    expect(balanceFor("custom", brandMix, { ...own, pictures: { ...own.pictures, stills: "31" } })).toMatchObject({ ok: false, error: expect.stringContaining("101%") });
+    expect(balanceFor("custom", brandMix, mixFormOf(undefined))).toMatchObject({ ok: false });
+  });
+
+  it("is sent as numbers with a video from footage, never as words, and never with a topic video", () => {
+    const words = buildStartRequest(choices());
+    const built = buildStartRequest(choices({ balance: balanceFor("less", null, null) }));
+    expect(built.ok && built.request).toEqual({ ...(words.ok ? words.request : {}), mix: STARTER_PLAYBOOK.mix });
+    expect(buildStartRequest(choices({ balance: balanceFor("brand", brandMix, null) }))).toMatchObject({ ok: true, request: { mix: brandMix } });
+    const topic = buildStartRequest(choices({ direction: direction({ kind: "topic", presetId: "explainer" }), source: null, balance: balanceFor("less", null, null) }));
+    expect(topic.ok && "mix" in topic.request).toBe(false);
+    expect(buildStartRequest(choices({ balance: { ok: false, error: "the picture shares add up to 100%" } }))).toEqual({ ok: false, message: "The balance for this video: the picture shares add up to 100%." });
+  });
+
+  it("shows the balance chosen, what is on screen, and the numbers only when they are asked for", () => {
+    const kept = render();
+    expect(kept).toContain("About 40 s of dialogue, 10 s of breathing room and 250 s of narration, as this brand prefers.");
+    expect(kept).toContain("Set my own numbers");
+    expect(kept).not.toContain("What is on screen");
+    const less = render({ dialogue: "less" });
+    expect(less).toContain("Still frames of the film</span><span class=\"tabular-nums\">30%");
+    expect(less).not.toContain('id="video-mix-dialogue-seconds"');
+    const own = render({ dialogue: "custom", mix: { ...mixFormOf(STARTER_PLAYBOOK.mix), dialogueSeconds: "60" } });
+    expect(own).toContain("About 60 s of dialogue, 15 s of breathing room and 225 s of narration, for this video only.");
+    expect(own).toContain('id="video-mix-pictures-stills"');
+    expect(own).toContain("100% in all");
+    const wrong = render({ dialogue: "custom", mix: { ...mixFormOf(STARTER_PLAYBOOK.mix), pictures: { dialogue: "10", moving: "25", stills: "50", graphics: "20", other: "15" } } });
+    expect(wrong).toContain("120% in all, 20% over");
+    expect(wrong).toContain("Fix the numbers: the picture shares add up to 100%, and these add up to 120%.");
   });
 });

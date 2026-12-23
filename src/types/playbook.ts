@@ -8,10 +8,19 @@
 export const PLAYBOOK_KEYS = ["audience", "personality", "language", "structure", "tone", "hooks", "humor", "ending", "dialogue", "pacing", "visuals", "captions", "avoid", "examples"] as const;
 export type PlaybookKey = (typeof PLAYBOOK_KEYS)[number];
 
+/** The kinds of picture a video made from footage shares its time between (#514), in the order they are shown. */
+export const PICTURE_KEYS = ["dialogue", "moving", "stills", "graphics", "other"] as const;
+export type PictureKey = (typeof PICTURE_KEYS)[number];
+
+/** How a video shares its pictures (#514), as a preference: whole percents of its length that make 100 together. */
+export type PlaybookPictures = Record<PictureKey, number>;
+
 /** How a five-minute video divides its time, as a preference: the rest is narration. Scaled to a video's own length. */
 export interface PlaybookMix {
   dialogueSeconds: number;
   breathingSeconds: number;
+  /** What is on screen meanwhile (#514); absent when the creator has not said. */
+  pictures?: PlaybookPictures;
 }
 
 /** What a lesson says, without the record of when it was kept. */

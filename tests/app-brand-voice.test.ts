@@ -98,6 +98,15 @@ describe.skipIf(MISSING !== null && !inCi)(`a brand's voice and playbook in the 
     await press("Fill the gaps with the commentary starter");
     expect(await value("playbook-hooks")).toContain("most surprising true thing");
     await shows("255 of narration");
+    // The picture shares come with the starter, and say what is left or over (#514).
+    await shows("100% in all");
+    await type("playbook-pictures-stills", "40");
+    await shows("110% in all, 10% over");
+    await shows("Fix the playbook to save it: the picture shares add up to 100%, and these add up to 110%.");
+    await type("playbook-pictures-moving", "10");
+    await shows("95% so far, 5% left");
+    await type("playbook-pictures-moving", "15");
+    await shows("100% in all");
     await type("playbook-humor", "Bone dry, once a minute.");
     await type("playbook-channel", "Second Look TV");
 
@@ -138,7 +147,7 @@ describe.skipIf(MISSING !== null && !inCi)(`a brand's voice and playbook in the 
     const stored = async () => (JSON.parse(await readFile(path.join(app.dataDir, "brands.json"), "utf-8")) as { brands: Array<{ id: string; name: string; narration?: unknown; playbook?: Record<string, unknown> }> }).brands.find((b) => b.name === "Second Look")!;
     const brand = await stored();
     expect(brand.narration).toEqual({ engine: "elevenlabs", voiceId: "voice-june", voiceName: "June Hale", model: "eleven_v4" });
-    expect(brand.playbook).toMatchObject({ humor: "Bone dry, once a minute.", channelName: "Second Look TV", mix: { dialogueSeconds: 30, breathingSeconds: 15 } });
+    expect(brand.playbook).toMatchObject({ humor: "Bone dry, once a minute.", channelName: "Second Look TV", mix: { dialogueSeconds: 30, breathingSeconds: 15, pictures: { dialogue: 10, moving: 15, stills: 40, graphics: 20, other: 15 } } });
 
     // The next day: a new server, a fresh page. Everything is there and nothing was asked for again.
     await app.restart();
@@ -180,6 +189,13 @@ describe.skipIf(MISSING !== null && !inCi)(`a brand's voice and playbook in the 
     await shows("Used for this video");
     expect(await page.$$eval('[role="radiogroup"], fieldset', (groups) => groups.some((g) => /Playbook/.test(g.textContent ?? "")))).toBe(true);
     await shot("studio-direction-from-footage");
+    // Numbers for this video only start from the brand's and change nothing in it (#514).
+    await press("Set my own numbers");
+    expect([await value("video-mix-dialogue-seconds"), await value("video-mix-pictures-stills")]).toEqual(["30", "40"]);
+    await type("video-mix-pictures-stills", "50");
+    await shows("Fix the numbers: the picture shares add up to 100%, and these add up to 110%.");
+    await shot("studio-direction-own-balance");
+    expect((await stored()).playbook).toMatchObject({ mix: { pictures: { stills: 40 } } });
     for (const width of [768, 390, 320]) {
       await page.setViewport({ width, height: 900 });
       for (const at of [`/brands/${brand.id}`, "/studio?create=library&step=direction"]) {

@@ -12,7 +12,7 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { useApp } from "@/components/app/AppContext";
 import { useAppStatus } from "@/components/app/useAppStatus";
 import { StudioApiError } from "@/lib/video/studio/api";
-import { presetsFor, remainingCharacters } from "@/lib/video/studio/creative-presets";
+import { balanceFor, presetsFor, remainingCharacters } from "@/lib/video/studio/creative-presets";
 import { readPrefs, rememberedBrand, startingChoices, writePrefs, type CreationDraft } from "@/lib/video/studio/creation-prefs";
 import { defaultVideoBrand, voiceFor } from "@/lib/video/studio/narration-choice";
 import { startErrorMessage } from "@/lib/video/studio/studio-messages";
@@ -85,18 +85,19 @@ export function DirectionScreen({ draft, onChange, onBack, onStarted }: { draft:
   // A video from footage waits for its footage: while it is read, and when it cannot be found, nothing is sent (#498).
   const footage: Footage = draft.kind !== "source" ? null : source ? { status: "ready", title: source.title, films: source.chosen.length, minutes: source.minutes } : draft.collectionId === null || library.collections.status !== "loading" ? { status: "missing" } : { status: "loading" };
 
-  const direction = { kind: draft.kind, presetId: draft.presetId, direction: draft.direction, additional: draft.additional, dialogue: values?.dialogue ?? "balanced" };
+  const direction = { kind: draft.kind, presetId: draft.presetId, direction: draft.direction, additional: draft.additional };
   const remaining = remainingCharacters(direction);
 
   async function generate() {
     if (!values || sending) return;
-    const built = buildStartRequest({ direction, title: draft.title, format: values.format, seconds: values.seconds, brandId: values.brandId, narration: values.narration, voiceAvailable: voice.available, localVoice: voice.localVoice, budgetUsd: values.budgetUsd, narrationCharacters: values.narrationCharacters, playbook: brand?.playbook ? values.playbook : undefined, source: source && { collectionId: source.collectionId, mediaIds: source.mediaIds, chosen: source.chosen } });
+    const brandMix = (values.playbook && brand?.playbook?.mix) || null;
+    const built = buildStartRequest({ direction, title: draft.title, format: values.format, seconds: values.seconds, brandId: values.brandId, narration: values.narration, voiceAvailable: voice.available, localVoice: voice.localVoice, budgetUsd: values.budgetUsd, narrationCharacters: values.narrationCharacters, playbook: brand?.playbook ? values.playbook : undefined, balance: balanceFor(values.dialogue, brandMix, values.mix ?? null), source: source && { collectionId: source.collectionId, mediaIds: source.mediaIds, chosen: source.chosen } });
     if (!built.ok) return setError(built.message);
     setSending(true);
     setError(null);
     try {
       const started = await api.startAutopilot(built.request);
-      writePrefs({ format: values.format, seconds: built.request.durationSeconds, brandId: values.brandId, narration: values.narration, dialogue: values.dialogue, localVoice: voice.localVoice ?? values.localVoice, chosenBrandId: selectedBrandId, savedAt: new Date().toISOString() });
+      writePrefs({ format: values.format, seconds: built.request.durationSeconds, brandId: values.brandId, narration: values.narration, dialogue: values.dialogue === "custom" ? readPrefs().dialogue : values.dialogue, localVoice: voice.localVoice ?? values.localVoice, chosenBrandId: selectedBrandId, savedAt: new Date().toISOString() });
       onStarted(started.productionId);
     } catch (e) {
       setError(startErrorMessage(e instanceof StudioApiError ? e : new StudioApiError(0, "unexpected_error", "something went wrong in the page"), source?.chosen.length ?? 0));

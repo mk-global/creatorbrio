@@ -24,7 +24,7 @@ const FULL = {
   fonts: { heading: "Space Grotesk", body: "Lora" },
   styleKeywords: ["bold", "quiet"],
   narration: { engine: "elevenlabs", voiceId: "voice-june", voiceName: "June Hale", model: "eleven_v4", direction: { energy: "calm", tone: "dry", pitchShift: -2 }, pronunciations: { Nguyen: "win" } },
-  playbook: { tone: "Dry.", hooks: "Start with the surprise.", mix: { dialogueSeconds: 60, breathingSeconds: 20 }, channelName: "Second Look TV" },
+  playbook: { tone: "Dry.", hooks: "Start with the surprise.", mix: { dialogueSeconds: 60, breathingSeconds: 20, pictures: { dialogue: 20, moving: 20, stills: 30, graphics: 15, other: 15 } }, channelName: "Second Look TV" },
   lessons: [{ text: "Name the person before the clip." }, { text: "End on an image.", example: "The empty chair." }],
 };
 
