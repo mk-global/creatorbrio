@@ -34,7 +34,8 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
   const problems: string[] = [];
 
   const named = (name: string, role = "button") => page.waitForSelector(`::-p-aria([name="${name}"][role="${role}"])`, { timeout: 30_000 }) as Promise<ElementHandle<Element>>;
-  const press = async (name: string, role?: string) => (await named(name, role)).click();
+  // A locator finds the button again when the page redraws between finding and pressing it.
+  const press = (name: string, role = "button") => page.locator(`::-p-aria([name="${name}"][role="${role}"])`).setTimeout(30_000).click();
   const shows = (text: string, timeout = 30_000) => page.waitForFunction((t) => document.body.innerText.includes(t), { timeout }, text);
   const text = () => page.evaluate(() => document.body.innerText);
   const query = () => new URL(page.url()).search;
@@ -235,7 +236,7 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
       else if (pathname === "/api/video/productions") json({ productions: [] });
       else void r.continue();
     });
-    const click = async (name: string, role = "button") => (await tab.waitForSelector(`::-p-aria([name="${name}"][role="${role}"])`, { timeout: 30_000 }))!.click();
+    const click = (name: string, role = "button") => tab.locator(`::-p-aria([name="${name}"][role="${role}"])`).setTimeout(30_000).click();
     const said = (t: string) => tab.waitForFunction((x) => document.body.innerText.includes(x), { timeout: 30_000 }, t);
 
     await tab.goto(`${app.url}/studio?section=library`, { waitUntil: "domcontentloaded" });
@@ -310,6 +311,8 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
     const addOne = async () => {
       finishCopy = null;
       await click("Media Library", "link");
+      // The page left has an Add footage of its own; only the list of collections has this button.
+      await tab.waitForSelector('::-p-aria([name="Open Dusk clips"][role="button"])', { timeout: 30_000 });
       await click("Add footage");
       await tab.select("#add-footage-target", "dawn");
       await click("One video");
