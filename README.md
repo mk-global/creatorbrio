@@ -17,7 +17,7 @@ CreatorBrio designs Instagram carousels, LinkedIn documents and Reel covers from
 You describe a post in the chat panel; a planning step decides what the post should say and which slides need imagery, and a Claude design agent writes each slide as HTML and CSS in your brand's colours and fonts.
 The slides render live in the editor, and you export them as Instagram PNGs or as a LinkedIn PDF whose text stays real, selectable text.
 
-An early **Video Studio** makes a video from footage you imported, from a topic, or from a blank timeline.
+An early **Video Studio** keeps a library of your footage and makes a video from it, from a topic, or from a blank timeline.
 From footage, you choose the films, give a creative direction, and it writes a narrated commentary from their transcripts that quotes the original dialogue, assembles it from the footage and renders it as a Reel or a 16:9 YouTube video of the length you choose.
 From a topic, it researches the topic, checks each fact against its sources, writes a script in chapters from the facts that hold up, and renders it as title cards with captions on your brand's colours.
 You then review, edit and export the video on a timeline, where you can also edit footage and music by hand: trim and arrange clips, add titles and captions, and export a verified MP4.
@@ -172,7 +172,9 @@ Your Claude account's own usage limits always apply; the costs CreatorBrio logs 
 3. Choose **Blank timeline**, name the production, then import a video and a sound file by their full paths and add them to the timeline.
 4. Add a title card or captions in the **Properties** tab, then **Export** an Instagram Reel and download the MP4 once it passes the checks.
 
-To have CreatorBrio make the video, choose **From my library** (then the films) or **From a topic** on the Studio's home, write your creative direction, choose the platform, length, brand and narration, and press **Generate draft**.
+To work with your own series or films, open **Media Library**, choose **New collection**, then **Add footage** and the folder they are in: they are indexed where they are, never copied or changed, and you can leave the page meanwhile.
+
+To have CreatorBrio make the video, choose **Create video**, then **From my library** (and the videos) or **From a topic**, write your creative direction, choose the platform, length, brand and narration, and press **Generate draft**.
 Follow its progress, settle anything it asks you, then open the editor, where the **Story** tab holds the script beside the player, and choosing a line shows its scene; edit a scene's title or a line there and only the work that depends on it and the render run again.
 The **Automatic production** bar above shows the run's state and estimated spend; open it for each step and its result.
 
@@ -309,7 +311,7 @@ The full plan, with its workstreams, qualification gates and the 113 product req
 - **Claude Code is required** to create slide content, and the design agent picks up your Claude Code configuration ([#156](https://github.com/mk-global/creatorbrio/issues/156)).
 - **Export needs the network** to fetch Google Fonts, and the native PDF refuses some CSS effects (filters over text, masks, backdrop filters and others) rather than print them wrongly; see [Native PDF limits](docs/architecture/carousel-export.md#native-pdf-limits).
 - **Custom font uploads and style presets** exist in the API but cannot be used yet ([#159](https://github.com/mk-global/creatorbrio/issues/159)).
-- **The Video Studio is early.** It imports by file path only, makes Instagram Reels only (1080×1920, 30 fps, up to 90 seconds), has no transitions, speed changes or effects, and has been verified with synthetic media only. Preview sync is within a frame while playing but can lag briefly at the start of playback and when a clip begins ([#151](https://github.com/mk-global/creatorbrio/issues/151)).
+- **The Video Studio is early.** Its editor imports by file path only, makes Instagram Reels only (1080×1920, 30 fps, up to 90 seconds), has no transitions, speed changes or effects, and has been verified with synthetic media only. Preview sync is within a frame while playing but can lag briefly at the start of playback and when a clip begins ([#151](https://github.com/mk-global/creatorbrio/issues/151)).
 - **Platforms.** Developed on macOS and tested in CI on Linux; Windows is untested.
 - **Open security issues.** Carousel export hardening continues ([#196](https://github.com/mk-global/creatorbrio/issues/196), [#197](https://github.com/mk-global/creatorbrio/issues/197), [#198](https://github.com/mk-global/creatorbrio/issues/198)), and some dependencies have known advisories ([#162](https://github.com/mk-global/creatorbrio/issues/162), [#167](https://github.com/mk-global/creatorbrio/issues/167)). CreatorBrio is a single-user app meant to run on your own machine; do not expose it to a network.
 
@@ -330,7 +332,7 @@ Application source and your data are kept apart: Git tracks only the source, and
 | `data/generation-runs.json` | Whether each carousel's last chat run finished, and its last creative run, including a plan kept for 24 hours so a run stopped before design can be retried |
 | `data/asset-staging/` | Generated images waiting to be added to a carousel; removed once added, or after 24 hours |
 | `data/video/` | Video Studio productions, each with its full edit history |
-| `data/video-media/` | The Video Studio media library: a read-only copy of every imported file and its preview copies |
+| `data/video-media/` | The Video Studio media library: a read-only copy of every file imported by itself and its preview copies; a folder's videos stay where they are, with their index beside the folder |
 | `data/video-renders/` | Exported videos, their captions and manifests |
 | `data/video-studio.key` | The local key scripts use to call the Video Studio API; keep it private (`data/video-auth/` holds browser sessions from before #493 and is no longer used) |
 | `public/uploads/` | Uploaded logos and reference images, and generated images |

@@ -1,7 +1,8 @@
 # Video Studio page
 
 The Studio page at `/studio` is where a person makes a video and edits it ([#150](https://github.com/mk-global/creatorbrio/issues/150), [#498](https://github.com/mk-global/creatorbrio/issues/498)).
-It opens without pairing or a key on this computer (#493) onto its home: three ways to make a video and the recent productions.
+It opens without pairing or a key on this computer (#493).
+It is a workspace of three sections with its own navigation, **Overview**, **My Videos** and **Media Library** ([Sections](#sections), #507), so managing footage, making a video and working on an existing one do not depend on each other.
 A video is made from footage in the source library or from a topic, with a creative direction, and followed while it is generated; or started as a blank timeline.
 In the editor a person imports media by path, previews the production with its sound, captions and graphics, edits the timeline and the graphics, undoes and redoes, and exports a verified MP4.
 It is a client of the [Production API](video-production-api.md) and nothing else: it owns no production state, writes nothing itself, and holds no key.
@@ -9,8 +10,8 @@ It is a client of the [Production API](video-production-api.md) and nothing else
 ## What a person does
 
 1. **Make a video, or open one** ([Making a video](#making-a-video)).
-   The home offers **From my library**, **From a topic** and **Blank timeline**, and the recent productions as cards: a frame from the video's first footage (its poster, or a plain card, without one), its length, name, state ("Generating", "Needs your decision", "Ready to review", "Draft"), the collection it was made from and when it was last edited.
-   The home reads the 24 most recent in full; every older production is listed under **Older videos** by name and last change, from the production list alone, so each can be opened.
+   Overview offers **From my library**, **From a topic** and **Blank timeline**, and the recent productions as cards: a frame from the video's first footage (its poster, or a plain card, without one), its length, name, state ("Generating", "Needs your decision", "Ready to review", "Draft"), the collection it was made from and when it was last edited.
+   Overview shows the eight most recent, with **View all** leading to My Videos, which has every one, 24 at a time.
    A blank timeline is an empty YouTube video (1920 × 1080) or Instagram Reel (1080 × 1920) at 30 frames per second, with footage, image, music, title and caption tracks.
    The open production is in the address (`/studio?production=<id>`, with `&view=progress` or `&view=edit`), so a reload or a restart reopens it; without a view, a production whose run is generating or has no rendered draft opens on its progress, any other in the editor.
    The header names it and its revision; in a narrow window a long name is cut short, its whole text in a tooltip, and the revision never wraps (#368).
@@ -27,24 +28,49 @@ It is a client of the [Production API](video-production-api.md) and nothing else
 5. **Export** from the header: the render is verified against the checks of the profile its canvas takes (Instagram Reel, or YouTube video for a 16:9 production) before the MP4, the SRT and WebVTT captions and the manifest can be downloaded.
    A **Credits** download (`credits.txt`) is offered only when the render's files include it, which is when its media belong to a source library collection (#430).
 
+## Sections
+
+A bar across the top of the Studio links the sections and holds **Create video**, a menu of the same three ways to make one (`src/components/studio/StudioNav.tsx`).
+CreatorBrio's own sidebar has one entry for the Studio.
+A section is in the address: `/studio` is Overview, `?section=videos` My Videos, `?section=library` Media Library, and `?section=library&collection=<id>` one collection; an unknown section is Overview.
+Another section is one more entry in `SECTIONS` and its screen in `StudioApp`.
+The screens for making a video and the editor keep their own headers and do not show the bar.
+
+**Media Library** (`src/components/studio/library/`) is where footage is managed, whether or not a video is being made; it uses the source library's own [routes](video-source-library.md) and holds no state of its own.
+
+- **New collection** asks for a name, why the footage may be used, whether videos made from it may be published, and the credits.
+  None of the rights is chosen beforehand, because a collection's name, rights and credits can never be changed (#420); a note says so, and credits left empty become the collection's name.
+- **Add footage** takes a whole folder or one video, into a collection chosen there or a new one made in the same step.
+  A folder is chosen from the drives and folders the server lists, because a browser never tells a page where a folder is, or by its path; each folder says how many videos are directly in it, and its videos are [indexed in place](video-source-library.md#indexing-a-folder-in-place).
+  One video is imported by its path, which copies it into CreatorBrio's own library, and the dialog says so.
+  A long copy goes on in the server when the dialog is closed.
+  When a new collection was made and its footage was then refused, the collection stays and a second try uses it.
+- **A collection's card** says whether it is ready, being prepared or indexed, paused, or needs attention, and how many videos could not be indexed.
+- **A collection** shows its videos by season, from the episode codes in their file names (`seasons.ts`): a frame, the running time, and what each is ready for or why it is not.
+  A video its folder has not brought in yet is listed by name under its season.
+  A video plays from its preview copy, a failed analysis can be tried again, and **Find a moment** searches what is said.
+- **Indexing** goes on in the server when the page is left.
+  Each folder shows how many videos are ready, the one in hand and its step, why it paused, those that failed and why, where the originals are and where their index is, with **Pause**, **Resume**, or **Rescan** once it is done, which finds new videos and tries the failed ones again without repeating any that are ready.
+- **AI scene summaries** are the library's one paid step.
+  They start only with a spending limit the person types and then confirms; the panel says what has been spent, that the limit covers every summary ever made on this computer, and what one video may cost at most (`scene-summaries.ts`).
+  A call cut short by a stopped server is said, since it may have been charged; the next start clears it and the one after can make it again, as the [ledger](video-source-library.md#scene-summaries) decides.
+- **Make a video from it** opens the footage step with that collection.
+
 ## Making a video
 
 Each screen is in the address (`?create=library`, then `&step=direction`; `?create=topic`; `?create=blank`), so Back and Forward move between them, and what the person entered is kept for the browser tab (`creation-prefs.ts`) until the video starts, so going back loses nothing.
 Choices that are a preference (platform, length, brand, narration, dialogue) are remembered on this computer for the next video.
 
 1. **Footage** (from the library only).
-   The source library's collections are listed newest first, each with a frame, its number of films and whether its rights keep it internal.
-   The chosen collection shows its rights in words and its films: a frame a fifth of the way in (the stored poster is the first frame, often black), the episode code and title read from the imported file's name (`media-labels.ts`), its running time and what it is ready for (transcript words, shots, scenes), from its analyses.
-   A film is choosable once its transcript has words and its shots are found; one still being prepared, failed or without speech says so.
-   A collection opens with its ready films chosen, in order, as many as one video's research is estimated to read from their transcripts' word counts (`footage-fit.ts`); the person may choose others, and only those are researched and used (the run's `mediaIds`, always sent, so a collection that grows afterwards does not change the video).
-   Clicking the collection already open keeps its chosen films; choosing another starts from its own default (#502).
-   A selection estimated to be more than research reads is said on the screen, and **Clear selection** starts again; the server is the authority: more than one research call reads is refused when the video is started, before anything is created, and the page asks for fewer films (or, for one film, a shorter one), keeping what the person wrote.
-   **Find a moment**, above the films, searches what is said in the collection's transcripts and plays the moment from just before the line, with the episode, time and scene summary.
-   **Add footage** takes a whole folder or one video (#505).
-   A folder is chosen from the drives and folders the server lists, because a browser never tells a page where a folder is, or by its path; its videos are [indexed in place](video-source-library.md#indexing-a-folder-in-place).
-   Its progress is on the collection: how many videos are ready, the one in hand and its step, why it paused, the ones that failed, and Pause, Resume or **Check for new videos**.
-   One video is imported by its path, which copies it.
-   Both take the collection's rights, and a video becomes choosable when it is ready, while the others are still being processed.
+   The source library's collections are listed newest first, each with a frame, its number of videos and whether its rights keep it internal.
+   The chosen collection shows whether its rights keep it internal and its videos by season: a frame a fifth of the way in (the stored poster is the first frame, often black), the episode code and title read from the imported file's name (`media-labels.ts`), its running time and what it is ready for (transcript words, shots, scenes), from its analyses.
+   A video is choosable once its transcript has words and its shots are found; one still being prepared, failed or without speech says so.
+   A collection opens with its ready videos chosen, in order, as many as one video's research is estimated to read from their transcripts' word counts (`footage-fit.ts`); the person may choose others, and only those are researched and used (the run's `mediaIds`, always sent, so a collection that grows afterwards does not change the video).
+   Clicking the collection already open keeps its chosen videos; choosing another starts from its own default (#502).
+   A selection estimated to be more than research reads is said on the screen, and **Clear selection** starts again; the server is the authority: more than one research call reads is refused when the video is started, before anything is created, and the page asks for fewer videos (or, for one, a shorter one), keeping what the person wrote.
+   **Find a moment**, above the videos, searches what is said in the collection's transcripts and plays the moment from just before the line, with the episode, time and scene summary.
+   This step only chooses footage: it says how far a folder still being indexed is, and **Manage library** opens the collection in Media Library, where footage is added (#507).
+   A video becomes choosable when it is ready, while the others are still being processed.
 2. **Creative direction.**
    The kind of video is a preset: Episode recap, Character analysis, Scene breakdown, Video essay, Compilation with commentary or Custom from footage; Explainer, Documentary, Educational, Storytelling or Custom from a topic (`creative-presets.ts`).
    A preset is a sentence of direction written into the instruction after the person's own words, saying that their direction wins where the two differ, so the engine, its prompts and its fingerprints are unchanged, and topic research, which searches the web from the instruction's opening words, searches for what the person asked about.
@@ -271,6 +297,8 @@ On the development Mac (Apple Silicon, 18 cores, with other workloads running), 
 - `tests/studio-run-hook.test.ts`: `useAutopilotRun` and an Outline field run against a small stand-in for React's hooks that records every render: the report drawn with the production its pass committed, or with a later load that answers first, on its own when the reload fails or never answers with the next read reloading again, answers applied in the order they came, and a pasted multi-line draft saved as one line (#368).
 - `tests/studio-creation.test.ts`: the creation workflow's rules (#498): the lengths each platform offers, exactly what Generate draft sends, the presets composed into the instruction and counted as the server counts it, the voice and brand a video starts with (a local voice in place of a brand's that cannot narrate here, #502), the stages drawn from a run's steps, a production's card and its state, a film's label, frame and readiness, what is remembered, the production panel rendered, and the editorial decision offered and settled.
   `tests/studio-autopilot-client.test.ts` checks the client lists collections and sends the id.
+- `tests/studio-media-library.test.ts`: the sections and their links, seasons, what a new collection must state and the request it becomes, the scene summaries' limit held to the server's own constants, a collection card's state, and that the footage step never adds footage (#507).
+- `tests/studio-media-library-e2e.test.ts`: from an empty library, a person creates a collection, indexes a folder of synthetic episodes, leaves and comes back, searches, plays, rescans and takes the footage to a new video in a browser against the production build, with the originals unchanged, the index beside them and no request beyond those asked for (#507); skipped like the next.
 - `tests/studio-outline.test.ts`: the Outline's line edits and its note, rendered as the server renders it with a stand-in workspace, and the held lines panel of a production with no run, whose rewrite, applied by the engine, releases the line.
 - `tests/studio-story.test.ts`: when each scene plays, the scene at a frame, where chapters begin, who says a line and where a quoted passage is from, the player moved to a chosen scene, and the left panel's tabs (#499).
 - `tests/studio-inspector-note.test.ts`: the automatic captions note, and the offer to keep a caption's words, whose change set, applied by the engine, makes the compiler show them.
@@ -282,6 +310,8 @@ On the development Mac (Apple Silicon, 18 cores, with other workloads running), 
 - A voice preview, and captions that can be turned off: captions are always made.
 - Choosing original dialogue beyond the preference written into the direction.
 
+- A rights basis for footage a person made themselves: a collection is used under an open licence or a copyright exception.
+- Changing a collection's name, rights or credits, deleting one, or taking a video out of one: the source library has no such routes (#420).
 - Browser upload of media ([#141](https://github.com/mk-global/creatorbrio/issues/141)); import is by path.
 - Muting a clip's own sound ([#146](https://github.com/mk-global/creatorbrio/issues/146)) and deleting renders ([#147](https://github.com/mk-global/creatorbrio/issues/147)).
 - Transcript editing, a storyboard view beyond the Outline's titles and captions, a canvas inspector for transforms, ripple editing and keyframes.

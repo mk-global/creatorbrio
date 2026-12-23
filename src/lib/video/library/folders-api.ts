@@ -8,8 +8,8 @@
  *
  * Choosing a folder reads this computer's disks, so it is a person's action
  * only, like an import by path. These are the only responses that hold paths:
- * the folder names the person chooses from and the folder they chose. Logs
- * hold ids and counts, never a path.
+ * the folders and videos the person chooses from, the folder they chose and
+ * where its index is kept (#507). Logs hold ids and counts, never a path.
  */
 import { readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -20,7 +20,7 @@ import { errorResponse, okResponse, readJsonObject, selectFields } from "@/lib/v
 import { PREVIEW } from "../media/jobs";
 import { SHOTS, SPEECH, SUBTITLES } from "./analysers";
 import { isCollectionId } from "./collection-id";
-import { FolderFailure, unreadableFolder, type FolderIndex } from "./folder-index";
+import { FolderFailure, isVideo, unreadableFolder, type FolderIndex } from "./folder-index";
 
 const STATUS: Record<FolderFailure["code"], number> = {
   invalid_path: 400,
@@ -66,12 +66,13 @@ async function folderView(ctx: ApiContext, folder: FolderIndex) {
     id: folder.id,
     collectionId: folder.collectionId,
     path: folder.path,
-    workFolder: path.basename(folder.workDir),
+    indexPath: folder.workDir,
     state: folder.state,
     message: folder.message ?? null,
     total: folder.files.length,
     ready: folder.files.filter((f) => f.state === "ready").length,
     failed: folder.files.filter((f) => f.state === "failed").map((f) => ({ name: path.basename(f.path), message: f.message ?? "" })),
+    waiting: folder.files.filter((f) => f.state === "pending" && !f.mediaId).map((f) => path.basename(f.path)),
     current: current && { name: path.basename(current.path), step: await stepOf(ctx, current.mediaId) },
   };
 }
@@ -105,7 +106,7 @@ export function controlFolder(request: Request, id: string): Promise<Response> {
 
 const VOLUMES = "/Volumes";
 
-/** The folders inside `?path=`, or, without it, where to start: the connected drives and the home folder. */
+/** The folders and videos inside `?path=`, or, without it, where to start: the connected drives and the home folder. */
 export function browseFolders(request: Request): Promise<Response> {
   return answering(async () => {
     await authorize(request, null, { human: true });
@@ -117,16 +118,18 @@ export function browseFolders(request: Request): Promise<Response> {
         const at = path.join(VOLUMES, name);
         if (!name.startsWith(".") && (await realpath(at).catch(() => "/")) !== "/") drives.push({ name, path: at });
       }
-      return okResponse({ path: null, parent: null, folders: [...drives, { name: "Home folder", path: homedir() }] });
+      return okResponse({ path: null, parent: null, folders: [...drives, { name: "Home folder", path: homedir() }], videos: [] });
     }
     if (!path.isAbsolute(asked) || asked.length > 4096 || asked.includes("\0")) throw new FolderFailure("invalid_path", "give the absolute path of a folder on this computer");
     try {
       const here = await realpath(/*turbopackIgnore: true*/ asked);
       if (!(await stat(here)).isDirectory()) throw new FolderFailure("not_a_folder", "that path is not a folder");
-      const names = (await readdir(here, { withFileTypes: true })).filter((e) => e.isDirectory() && !e.name.startsWith(".")).map((e) => e.name);
-      names.sort(new Intl.Collator("en", { numeric: true, sensitivity: "base" }).compare);
+      const inside = (await readdir(here, { withFileTypes: true })).filter((e) => !e.name.startsWith("."));
+      const order = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+      inside.sort((a, b) => order.compare(a.name, b.name));
+      const entry = (e: { name: string }) => ({ name: e.name, path: path.join(/*turbopackIgnore: true*/ here, e.name) });
       const atStart = here === homedir() || path.dirname(here) === VOLUMES || here === "/";
-      return okResponse({ path: here, parent: atStart ? null : path.dirname(here), folders: names.map((name) => ({ name, path: path.join(/*turbopackIgnore: true*/ here, name) })) });
+      return okResponse({ path: here, parent: atStart ? null : path.dirname(here), folders: inside.filter((e) => e.isDirectory()).map(entry), videos: inside.filter((e) => e.isFile() && isVideo(e.name)).map(entry) });
     } catch (error) {
       throw unreadableFolder(error);
     }

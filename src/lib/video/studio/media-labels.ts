@@ -16,7 +16,8 @@ export interface MediaLabel {
 const EXTENSION = /\.[A-Za-z0-9]{2,4}$/;
 /** Release details in brackets: "(1080p BluRay x265)", "[WEB-DL]". A year alone, "(2004)", is kept. */
 const RELEASE = /\s*[([](?!\d{4}[)\]])[^()[\]]*[)\]]/g;
-const EPISODE = /\b[Ss](\d{1,2})[ ._-]?[Ee](\d{1,3})\b/;
+/** "S01E05", "s1.e5" or "1x05"; a frame size such as "1920x1080" or a shape such as "9x16" is not one. */
+const EPISODE = /\b(?:[Ss](\d{1,2})[ ._-]?[Ee](\d{1,3})|(?!(?:9x16|16x10)\b)(\d{1,2})x(\d{2,3}))\b/;
 
 export function mediaLabel(originalName: string): MediaLabel {
   let base = originalName.replace(EXTENSION, "").replace(RELEASE, "").replace(/[._]+/g, " ").replace(/\s+/g, " ").trim();
@@ -24,7 +25,7 @@ export function mediaLabel(originalName: string): MediaLabel {
   if (!/\s/.test(base)) base = base.replace(/-+/g, " ").trim();
   const match = EPISODE.exec(base);
   if (!match) return { title: base || originalName, episode: null, series: null };
-  const episode = `S${match[1].padStart(2, "0")}E${match[2].padStart(2, "0")}`;
+  const episode = `S${(match[1] ?? match[3]).padStart(2, "0")}E${(match[2] ?? match[4]).padStart(2, "0")}`;
   const clean = (s: string) => s.replace(/^[\s\-\u2013\u2014:]+|[\s\-\u2013\u2014:]+$/g, "").trim();
   const series = clean(base.slice(0, match.index)) || null;
   const title = clean(base.slice(match.index + match[0].length)) || episode;

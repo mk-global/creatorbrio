@@ -17,6 +17,7 @@ import type { RenderState } from "@/lib/video/render/render-record";
 import type { MediaKind, Production } from "@/types/production";
 import type { Finding, ReportStep, RunState, StepKind } from "@/lib/video/autopilot/types";
 import type { CollectionRights, SourceCollection } from "@/types/source-library";
+import type { SceneRun } from "@/lib/video/library/scene-run";
 
 export type { ProductionOp, ProductionSummary };
 
@@ -29,12 +30,18 @@ export interface MediaAnalysisView {
   attempts: number;
   updatedAt: string;
   counts?: { words?: number; sentences?: number; shots?: number; none?: string } | null;
+  failure?: { failureClass: string; code: string; message: string };
 }
 
 /** A collection's scene summaries (#419): `GET /api/video/library/collections/[id]/scenes`. */
 export interface CollectionScenesView {
   collectionId: string;
-  media: Array<{ mediaId: string; analysed: boolean; scenes: number | null }>;
+  /** `callUnsettled`: a call for it was made and its outcome is unknown, so it may have been charged. */
+  media: Array<{ mediaId: string; analysed: boolean; scenes: number | null; callUnsettled?: boolean }>;
+  /** The last run started for the collection since the server started. */
+  run?: SceneRun | null;
+  /** What scene summaries have spent in this installation, all collections together; null when the ledger cannot be read. */
+  spentUsd?: number | null;
 }
 
 /** A folder being indexed in place into a collection (#505): `GET /api/video/library/folders`. */
@@ -42,26 +49,32 @@ export interface FolderIndexView {
   id: string;
   collectionId: string;
   path: string;
-  /** The working folder's name; it is on the folder's own drive. */
-  workFolder: string;
+  /** Where its previews, transcripts and analyses are kept, on the folder's own drive. */
+  indexPath: string;
   state: "running" | "paused" | "finished";
   /** Why it paused by itself. */
   message: string | null;
   total: number;
   ready: number;
   failed: Array<{ name: string; message: string }>;
+  /** The file names of the videos not in the library yet, in order. */
+  waiting: string[];
   current: { name: string; step: "reading" | "preview" | "transcript" | "shots" } | null;
 }
 
-/** The folders inside one, or, with no path, the drives and the home folder: `GET /api/video/library/browse`. */
+/** The folders and videos inside one folder, or, with no path, the drives and the home folder: `GET /api/video/library/browse`. */
 export interface FolderListingView {
   path: string | null;
   parent: string | null;
   folders: Array<{ name: string; path: string }>;
+  videos: Array<{ name: string; path: string }>;
 }
 
-/** A source library collection as the start form shows it (#494): `GET /api/video/library/collections`. */
-export type SourceCollectionView = Pick<SourceCollection, "id" | "title" | "mediaIds" | "createdAt"> & { rights: Pick<CollectionRights, "use"> };
+/** A source library collection (#494): `GET /api/video/library/collections`. Making a video needs only its use; Media Library shows all of its rights (#507). */
+export type SourceCollectionView = Pick<SourceCollection, "id" | "title" | "mediaIds" | "createdAt"> & { rights: Pick<CollectionRights, "use"> & Partial<CollectionRights> };
+
+/** What a person states to create a collection (#420): `POST /api/video/library/collections`. */
+export type CollectionRequest = Pick<SourceCollection, "id" | "title"> & { rights: Pick<CollectionRights, "basis" | "licence" | "credits" | "use" | "note"> };
 
 export interface HistoryStepView {
   label: string;
@@ -106,6 +119,8 @@ export interface MediaView {
   importedAt: string;
   facts: MediaFacts;
   provenance: MediaProvenance;
+  /** Whether the original is read where the person keeps it, in an indexed folder, rather than copied (#505). */
+  inPlace?: boolean;
   derived: {
     state: "queued" | "running" | "succeeded" | "failed";
     attempts: number;

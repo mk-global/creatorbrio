@@ -66,6 +66,8 @@ function mediaView(record: MediaRecord, job: MediaJob | null) {
     importedAt: record.importedAt,
     facts: record.facts,
     provenance: record.provenance,
+    // Whether the original is read where the person keeps it (an indexed folder, #505) or is a copy in the registry; never the path.
+    inPlace: record.source !== undefined,
     derived: jobView(job),
   };
 }

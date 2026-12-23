@@ -884,7 +884,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
       await (await named('[name="Continue to story"][role="button"]')).click();
 
       await (await named('[name="Creative direction"][role="textbox"]')).type("Follow Mara as she decides to open the door.");
-      await tab.waitForFunction(() => document.body.innerText.includes("Signal shorts") && document.body.innerText.includes("1 film"), { timeout: 30_000 });
+      await tab.waitForFunction(() => document.body.innerText.includes("Signal shorts") && document.body.innerText.includes("1 video"), { timeout: 30_000 });
       await (await named('[name="Generate draft"][role="button"]')).click();
       await until("the start request", async () => starts.length === 1);
       // The platform and length are the remembered preferences, so only what the footage decides is checked.

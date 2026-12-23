@@ -2,7 +2,7 @@
 
 /**
  * The folders being indexed (#505): read when the screen opens and every few
- * seconds while one is running. When another video is ready, `onReady` has
+ * seconds while one has a video in hand. When another video is ready, `onReady` has
  * the library read again, so the video can be chosen at once.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -30,7 +30,8 @@ export function useFolders(onReady: () => void) {
     last.current = now;
   }, [api, onReady]);
 
-  const running = list.some((f) => f.state === "running");
+  // A paused folder still finishes the video in hand, so it is read until that one is done.
+  const running = list.some((f) => f.state === "running" || f.current !== null);
   useEffect(() => {
     const first = setTimeout(() => void refresh(), 0);
     const timer = running ? setInterval(() => void refresh(), POLL_MS) : null;

@@ -77,7 +77,8 @@ export class FolderFailure extends Error {
 
 const byName = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 const isWorkFolder = (name: string) => name === WORK_FOLDER || name.endsWith(` - ${WORK_FOLDER}`);
-const isVideo = (name: string) => VIDEO_EXTENSIONS.has(path.extname(name).toLowerCase());
+/** Whether a file is one the index looks for, by its name. */
+export const isVideo = (name: string) => VIDEO_EXTENSIONS.has(path.extname(name).toLowerCase());
 
 /** The working folder: beside the source folder, or inside it when the folder is a whole drive, so it is always on the same drive. */
 export async function workFolderFor(folder: string): Promise<string> {
@@ -170,9 +171,9 @@ export class FolderIndexer {
     return folder;
   }
 
-  /** The video being processed now, if this folder is the one being worked on. */
+  /** The video being processed now, if it is this folder's: one in hand when the folder is paused is finished first. */
   current(folder: FolderIndex): IndexedFile | null {
-    return folder.state === "running" && this.inHand?.folder === folder ? this.inHand.file : null;
+    return this.inHand?.folder === folder ? this.inHand.file : null;
   }
   private inHand: { folder: FolderIndex; file: IndexedFile } | null = null;
 

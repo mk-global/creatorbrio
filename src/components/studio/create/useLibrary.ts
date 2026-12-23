@@ -1,12 +1,13 @@
 "use client";
 
 /**
- * What the library screen reads (#498): the collections, the media registry's
- * view of each media (name, facts, preview files), and, for the collection on
- * screen, each media's analyses and scene count. Everything comes from routes
- * that already exist; nothing here starts an analysis.
+ * What the footage step and Media Library read (#498, #507): the collections,
+ * the media registry's view of each media (name, facts, preview files), and,
+ * for the collection on screen, each media's analyses and its scene summaries.
+ * It is read again while a video is being prepared or scenes are being
+ * written. Nothing here starts an analysis.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { CollectionScenesView, MediaAnalysisView, MediaView, SourceCollectionView } from "@/lib/video/studio/types";
 import { useStudioApi } from "../workspace";
@@ -41,43 +42,63 @@ export function readinessOf(analyses: readonly MediaAnalysisView[], scenes: numb
 
 export type Loaded<T> = { status: "loading" } | { status: "ready"; value: T } | { status: "error" };
 
-export function useLibrary(collectionId: string | null) {
+/** How often a collection is read again while one of its videos is being prepared, or its scenes are being summarised. */
+const POLL_MS = 5000;
+
+/** `singles`: with no collection open, the videos added on their own are read too, so each collection can say whether it is ready. */
+/** A read that failed leaves what is shown; only a first read has nothing to leave. */
+const kept = <T,>(shown: Loaded<T>): Loaded<T> => (shown.status === "ready" ? shown : { status: "error" });
+
+export function useLibrary(collectionId: string | null, { singles = false }: { singles?: boolean } = {}) {
   const api = useStudioApi();
   const [collections, setCollections] = useState<Loaded<SourceCollectionView[]>>({ status: "loading" });
   const [media, setMedia] = useState<Loaded<Map<string, MediaView>>>({ status: "loading" });
-  const [readiness, setReadiness] = useState<Map<string, MediaReadiness>>(new Map());
+  const [read, setRead] = useState<ReadonlyMap<string, MediaReadiness>>(new Map());
+  const [scenesRead, setScenes] = useState<CollectionScenesView | null>(null);
   const [round, setRound] = useState(0);
+  const [scenesRound, setScenesRound] = useState(0);
+  // A ready video stays ready, so a series is not asked about again each time one more of its episodes is.
+  const settled = useRef(new Map<string, MediaReadiness>());
 
   useEffect(() => {
     let current = true;
     api.listCollections().then(
       (value) => current && setCollections({ status: "ready", value }),
-      () => current && setCollections({ status: "error" })
+      () => current && setCollections(kept)
     );
     api.listMedia().then(
       (value) => current && setMedia({ status: "ready", value: new Map(value.map((m) => [m.mediaId, m])) }),
-      () => current && setMedia({ status: "error" })
+      () => current && setMedia(kept)
     );
     return () => {
       current = false;
     };
   }, [api, round]);
 
-  const ids = collections.status === "ready" ? (collections.value.find((c) => c.id === collectionId)?.mediaIds ?? []) : [];
+  const known = media.status === "ready" ? media.value : null;
+  const ids =
+    collections.status !== "ready"
+      ? []
+      : collectionId !== null
+        ? (collections.value.find((c) => c.id === collectionId)?.mediaIds ?? [])
+        : singles && known
+          ? collections.value.flatMap((c) => c.mediaIds.filter((id) => known.get(id)?.inPlace === false))
+          : [];
   const key = `${collectionId}|${ids.join(",")}|${round}`;
   useEffect(() => {
-    if (!collectionId || ids.length === 0) return;
+    if (ids.length === 0) return;
     let current = true;
     void (async () => {
-      const scenes: CollectionScenesView | null = await api.collectionScenes(collectionId).catch(() => null);
       const entries = await Promise.all(
         ids.map(async (id) => {
-          const analyses = await api.mediaAnalyses(id).catch(() => [] as MediaAnalysisView[]);
-          const count = scenes?.media.find((m) => m.mediaId === id)?.scenes ?? null;
-          return [id, readinessOf(analyses, count)] as const;
+          const done = settled.current.get(id);
+          if (done) return [id, done] as const;
+          const now = readinessOf(await api.mediaAnalyses(id).catch(() => [] as MediaAnalysisView[]), null);
+          if (now.state === "ready") settled.current.set(id, now);
+          return [id, now] as const;
         })
       );
-      if (current) setReadiness(new Map(entries));
+      if (current) setRead(new Map(entries));
     })();
     return () => {
       current = false;
@@ -86,6 +107,45 @@ export function useLibrary(collectionId: string | null) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, key]);
 
+  const beingMade = (id: string) => ["queued", "running"].includes(known?.get(id)?.derived.state ?? "");
+  const preparing = ids.some((id) => read.get(id)?.state === "preparing" || beingMade(id));
+  useEffect(() => {
+    if (!preparing) return;
+    const timer = setTimeout(() => setRound((r) => r + 1), POLL_MS);
+    return () => clearTimeout(timer);
+  }, [preparing, read]);
+
+  // Scenes come from the transcripts, so they are read once a video is ready, and again when another one is.
+  const readyCount = ids.filter((id) => read.get(id)?.state === "ready").length;
+  useEffect(() => {
+    if (!collectionId || readyCount === 0) return;
+    let current = true;
+    let again: ReturnType<typeof setTimeout> | undefined;
+    api.collectionScenes(collectionId).then(
+      (value) => current && setScenes(value),
+      // Asked again: a run that is going would otherwise look as if it never ended.
+      () => {
+        if (current) again = setTimeout(() => setScenesRound((r) => r + 1), POLL_MS);
+      }
+    );
+    return () => {
+      current = false;
+      clearTimeout(again);
+    };
+  }, [api, collectionId, readyCount, scenesRound]);
+  const scenes = scenesRead?.collectionId === collectionId ? scenesRead : null;
+  useEffect(() => {
+    if (scenes?.run?.state !== "running") return;
+    const timer = setTimeout(() => setScenesRound((r) => r + 1), POLL_MS);
+    return () => clearTimeout(timer);
+  }, [scenes]);
+
+  const readiness = useMemo(() => {
+    const counts = new Map(scenes?.media.map((m) => [m.mediaId, m.scenes]));
+    return new Map([...read].map(([id, r]) => [id, { ...r, scenes: counts.get(id) ?? null }]));
+  }, [read, scenes]);
+
   const reload = useCallback(() => setRound((r) => r + 1), []);
-  return { collections, media, readiness, reload };
+  const reloadScenes = useCallback(() => setScenesRound((r) => r + 1), []);
+  return { collections, media, readiness, scenes, reload, reloadScenes };
 }

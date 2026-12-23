@@ -1,0 +1,232 @@
+/**
+ * Media Library end to end in the production build (#507): with an empty
+ * library a person creates a collection, chooses a folder of synthetic
+ * episodes, starts indexing, leaves the page, comes back to the finished
+ * series, searches and plays it, and takes it to the footage step of a new
+ * video, all through the page. No video is started and nothing is spent, the
+ * originals stay byte for byte as they were, and everything made from them is
+ * beside their folder.
+ *
+ * Skipped without FFmpeg, Chromium or a production build, as studio-e2e is.
+ */
+import { createHash } from "node:crypto";
+import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
+import path from "node:path";
+import puppeteer, { type Browser, type ElementHandle, type Page } from "puppeteer";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { FFMPEG_MISSING } from "./helpers/media-fixtures";
+import { chromiumPath } from "./helpers/native-pdf";
+import { spokenClip } from "./helpers/spoken-clip";
+import { builtAppMissing, startBuiltApp, type BuiltApp } from "./helpers/studio-app";
+
+const PORT = 3193;
+const CHROMIUM = chromiumPath();
+const MISSING = FFMPEG_MISSING ?? (CHROMIUM ? null : "Chromium is not installed") ?? builtAppMissing();
+
+const print = async (file: string) => `${createHash("sha256").update(await readFile(file)).digest("hex")} ${(await stat(file)).mtimeMs}`;
+
+describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: ${MISSING})` : ""}`, () => {
+  let app: BuiltApp;
+  let browser: Browser;
+  let page: Page;
+  const writes: string[] = [];
+  const problems: string[] = [];
+
+  const named = (name: string, role = "button") => page.waitForSelector(`::-p-aria([name="${name}"][role="${role}"])`, { timeout: 30_000 }) as Promise<ElementHandle<Element>>;
+  const press = async (name: string, role?: string) => (await named(name, role)).click();
+  const shows = (text: string, timeout = 30_000) => page.waitForFunction((t) => document.body.innerText.includes(t), { timeout }, text);
+  const text = () => page.evaluate(() => document.body.innerText);
+  const query = () => new URL(page.url()).search;
+  const chosen = () => page.$$eval('input[type="checkbox"]', (boxes) => boxes.filter((b) => (b as HTMLInputElement).checked).length);
+
+  beforeAll(async () => {
+    app = await startBuiltApp(PORT, { chromium: CHROMIUM! });
+    browser = await puppeteer.launch({ executablePath: CHROMIUM!, headless: true, args: ["--autoplay-policy=no-user-gesture-required"] });
+    page = await browser.newPage();
+    await page.setViewport({ width: 1440, height: 900 });
+    page.on("request", (r) => {
+      if (r.method() !== "GET" && r.url().includes("/api/")) writes.push(`${r.method()} ${new URL(r.url()).pathname}`);
+    });
+    page.on("pageerror", (e) => problems.push(String(e)));
+    page.on("response", (r) => {
+      if (r.url().includes("/api/video/") && r.status() >= 400) problems.push(`${r.status()} ${new URL(r.url()).pathname}`);
+    });
+  }, 120_000);
+  afterAll(async () => {
+    await browser?.close();
+    await app?.stop();
+  });
+
+  it("creates a collection, indexes a folder while the person is elsewhere, and offers it to a new video", { timeout: 300_000 }, async () => {
+    // The server's home folder is the test's own, so the folder is found the way a person finds it.
+    const home = path.join(path.dirname(app.scratch), "home");
+    const series = path.join(home, "Signal Shorts");
+    const first = path.join(series, "Season 1");
+    const second = path.join(series, "Season 2");
+    await mkdir(first, { recursive: true });
+    await mkdir(second, { recursive: true });
+    const episodes = [
+      await spokenClip(first, "Signal.Shorts.S01E01.Dawn.mkv", { seconds: 4, subtitles: true }),
+      await spokenClip(first, "Signal.Shorts.S01E02.The.Door.mkv", { seconds: 5, subtitles: true }),
+      await spokenClip(second, "Signal.Shorts.S02E01.Return.mkv", { seconds: 6, subtitles: true }),
+    ];
+    for (const e of episodes) await rm(`${e}.srt`);
+    const before = await Promise.all(episodes.map(print));
+
+    // From the Studio's front page to an empty library, by its own navigation.
+    await page.goto(`${app.url}/studio`, { waitUntil: "networkidle0" });
+    await press("Media Library", "link");
+    await shows("Your library is empty");
+    expect(query()).toBe("?section=library");
+
+    // A collection cannot be made until its rights are stated.
+    await press("New collection");
+    // It opens where it stays: its entrance adds nothing to how it is centred.
+    const opening = await page.waitForSelector('[role="dialog"]').then((d) => d!.evaluate((e) => { const b = e.getBoundingClientRect(); return [b.left + b.width / 2 - innerWidth / 2, b.top + b.height / 2 - innerHeight / 2].map(Math.abs); }));
+    expect(Math.max(...opening)).toBeLessThan(3);
+    await (await named("Name", "textbox")).type("Signal Shorts");
+    await press("Create collection");
+    await shows("Say why you may use this footage.");
+    expect(writes).toEqual([]);
+    for (const choice of ["Copyright exception", "No, internal only"]) await (await page.waitForSelector(`[role="dialog"] ::-p-text(${choice})`, { timeout: 30_000 }))!.click();
+    await press("Create collection");
+    await shows("Add the first footage");
+    expect(query()).toBe("?section=library&collection=signal-shorts");
+
+    // The folder is chosen by opening it, and goes to the collection that is open.
+    await press("Add footage to Signal Shorts");
+    expect(await page.$eval("#add-footage-target", (e) => (e as HTMLSelectElement).value)).toBe("signal-shorts");
+    await press("Home folder");
+    await press("Signal Shorts");
+    await page.waitForFunction((want) => (document.querySelector("#add-footage-path") as HTMLInputElement).value === want, { timeout: 30_000 }, series);
+    await press("Index this folder");
+    await shows("of 3 videos ready");
+
+    // Leaving does not stop it: the person is on My Videos while the server works.
+    await press("My Videos", "link");
+    await shows("No videos yet");
+    await expect
+      .poll(async () => {
+        const res = await page.evaluate(async () => (await fetch("/api/video/library/folders", { headers: { "x-creatorbrio-request": "studio" } })).json());
+        return (res as { folders: { state: string; ready: number }[] }).folders.map((f) => `${f.state} ${f.ready}`);
+      }, { timeout: 150_000, interval: 1_000 })
+      .toEqual(["finished 3"]);
+    await page.goBack();
+    await shows("Every video is ready.");
+
+    // The series by season, with where the originals and the index are.
+    await page.waitForFunction(() => /3 videos, 3 ready/.test(document.body.innerText), { timeout: 30_000 });
+    const about = await text();
+    for (const said of ["Season 1", "Season 2", "S01E02", "Return", series, `${series} - CreatorBrio index`]) expect(about).toContain(said);
+    await page.reload({ waitUntil: "networkidle0" });
+    await shows("Every video is ready.");
+
+    // What is said can be searched, and an episode played.
+    await page.type("#moment-query", "open the door");
+    await press("Search");
+    await page.waitForFunction(() => document.querySelectorAll("mark").length === 3, { timeout: 30_000 });
+    await press("Play S01E02 The Door");
+    await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>('[role="dialog"] video')?.readyState ?? 0) >= 2, { timeout: 30_000 });
+    await press("Close");
+
+    // Paid summaries need a limit and a confirmation; cancelled, nothing is asked of the server.
+    await page.type("#scenes-cap", "0.5");
+    await press("Start");
+    await shows("Enter at least $1.00");
+    await page.$eval("#scenes-cap", (e) => (e as HTMLInputElement).select());
+    await page.type("#scenes-cap", "2");
+    await press("Start");
+    await shows("Start paid scene summaries?");
+    await press("Cancel");
+
+    // A new episode in the folder is found by Rescan, and the ones done are not done again.
+    await spokenClip(second, "Signal.Shorts.S02E02.Night.mkv", { seconds: 3, subtitles: true });
+    await rm(path.join(second, "Signal.Shorts.S02E02.Night.mkv.srt"));
+    await press("Rescan");
+    await shows("4 of 4 videos ready", 90_000);
+
+    // The footage step: everything ready is offered, nothing can be added there, and Manage library comes back here.
+    await press("Make a video from it");
+    await page.waitForFunction(() => document.querySelectorAll('input[type="checkbox"]:checked').length === 4, { timeout: 30_000 });
+    expect(await text()).not.toContain("Add footage");
+    await page.$$eval('input[type="checkbox"]', (boxes) => (boxes[3] as HTMLInputElement).click());
+    await expect.poll(chosen).toBe(3);
+    await press("Manage library");
+    await shows("4 of 4 videos ready");
+    expect(query()).toBe("?section=library&collection=signal-shorts");
+    await press("Create video");
+    await (await page.waitForSelector('[role="menuitem"] ::-p-text(From my library)', { timeout: 30_000 }))!.click();
+    await page.waitForFunction(() => document.querySelectorAll('input[type="checkbox"]').length === 4, { timeout: 30_000 });
+    await expect.poll(chosen).toBe(3);
+
+    // The originals are as they were, the index is beside them, and CreatorBrio's own library holds no copy.
+    expect(await Promise.all(episodes.map(print))).toEqual(before);
+    expect(await readdir(`${series} - CreatorBrio index/objects`)).toHaveLength(4);
+    const objects = path.join(app.dataDir, "video-media", "objects");
+    const kept = (await readdir(objects, { recursive: true })).filter((f) => /\.(mkv|mp4)$/.test(f));
+    expect(kept).toEqual([]);
+
+    // Only what the person asked for was written: no video was started and no summary paid for.
+    expect(writes.map((w) => w.replace(/folders\/.+$/, "folders/:id"))).toEqual(["POST /api/video/library/collections", "POST /api/video/library/folders", "POST /api/video/library/folders/:id"]);
+    expect(problems).toEqual([]);
+  });
+
+  it("leaves the person where they are when a slow copy ends after its dialog was closed, and keeps a collection on screen while reads fail", { timeout: 120_000 }, async () => {
+    const tab = await browser.newPage();
+    await tab.setViewport({ width: 1440, height: 900 });
+    let finishCopy: (() => void) | null = null;
+    let away = false;
+    let failedReads = 0;
+    const [id, other] = ["a", "b"].map((c) => c.repeat(64));
+    const at = "2026-12-23T00:00:00.000Z";
+    const media = (mediaId: string) => ({ mediaId, kind: "video", originalName: "Signal.Shorts.S01E01.Dawn.mkv", sizeBytes: 1, importedAt: at, facts: { durationUs: 4_000_000 }, derived: { state: "running", attempts: 1, files: [] }, inPlace: false });
+    await tab.setRequestInterception(true);
+    tab.on("request", (r) => {
+      const { pathname } = new URL(r.url());
+      const json = (body: unknown, status = 200) => void r.respond({ status, contentType: "application/json", body: JSON.stringify(body) });
+      if (!pathname.startsWith("/api/video/")) return void r.continue();
+      if (away) {
+        failedReads++;
+        return void r.abort();
+      }
+      if (r.method() === "POST" && pathname === "/api/video/media") finishCopy = () => json({ media: media(other), status: "registered" }, 201);
+      else if (r.method() === "POST") json({ status: "added", mediaId: other, collection: { id: "dawn", at } });
+      else if (pathname === "/api/video/library/collections") json({ collections: [{ id: "dawn", title: "Dawn clips", rights: { basis: "open-licence", licence: "CC BY 4.0", credits: ["Dawn"], use: "publishable", note: null }, createdAt: at, mediaIds: [id] }] });
+      else if (pathname === "/api/video/media") json({ media: [media(id)] });
+      else if (pathname === `/api/video/library/media/${id}`) json({ mediaId: id, analyses: [] });
+      else if (pathname === "/api/video/library/folders") json({ folders: [] });
+      else if (pathname === "/api/video/productions") json({ productions: [] });
+      else void r.continue();
+    });
+    const click = async (name: string, role = "button") => (await tab.waitForSelector(`::-p-aria([name="${name}"][role="${role}"])`, { timeout: 30_000 }))!.click();
+    const said = (t: string) => tab.waitForFunction((x) => document.body.innerText.includes(x), { timeout: 30_000 }, t);
+
+    await tab.goto(`${app.url}/studio?section=library`, { waitUntil: "domcontentloaded" });
+    await click("Add footage");
+    await tab.select("#add-footage-target", "dawn");
+    await click("One video");
+    await tab.type("#add-footage-path", "/films/long.mkv");
+    await click("Add video");
+    await said("You can close this");
+    await expect.poll(() => finishCopy !== null).toBe(true);
+    await (await tab.waitForSelector('[role="dialog"] form ::-p-text(Close)'))!.click();
+    await click("My Videos", "link");
+    await said("No videos yet");
+    const added = tab.waitForResponse((r) => r.url().endsWith("/collections/dawn/media"), { timeout: 30_000 });
+    finishCopy!();
+    await added;
+    await new Promise((r) => setTimeout(r, 500));
+    expect(new URL(tab.url()).search).toBe("?section=videos");
+
+    // The server goes away while a video is being prepared: what was read stays on screen.
+    await tab.goto(`${app.url}/studio?section=library&collection=dawn`, { waitUntil: "domcontentloaded" });
+    await said("Season 1");
+    away = true;
+    await expect.poll(() => failedReads, { timeout: 30_000 }).toBeGreaterThanOrEqual(2);
+    await new Promise((r) => setTimeout(r, 500));
+    expect(await tab.evaluate(() => document.body.innerText)).toContain("Season 1");
+    expect(await tab.evaluate(() => document.body.innerText)).not.toContain("could not be read");
+    await tab.close();
+  });
+});

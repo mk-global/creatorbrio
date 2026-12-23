@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { folderStatus } from "@/components/studio/create/FolderProgress";
+import { folderStatus } from "@/components/studio/library/FolderProgress";
 import { analysed, analyserKey, SHOTS, shotsAnalyser, subtitlesAnalyser } from "@/lib/video/library/analysers";
 import { findVideos, FolderIndexer, workFolderFor, type FolderIndex } from "@/lib/video/library/folder-index";
 import { CollectionStore } from "@/lib/video/media/collections";
@@ -163,6 +163,34 @@ describe.skipIf(FFMPEG_MISSING)(`indexing a folder${FFMPEG_MISSING ? ` (skipped:
     await later.indexer.start();
     await later.indexer.idle();
     expect((await later.indexer.list())[0].state).toBe("paused");
+  });
+
+  it("still names the video in hand after Pause, until it is finished (#507)", async () => {
+    let start = () => {};
+    const begun = new Promise<void>((r) => {
+      start = r;
+    });
+    let release = () => {};
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    const s = await setup({
+      builder: async () => {
+        start();
+        await held;
+        return { files: [], color: "none" };
+      },
+    });
+    for (const n of [1, 2]) await episode(path.join(s.series, `e${n}.mp4`), `${n}`);
+    const { id } = await s.indexer.add("series", s.series);
+    await begun;
+    const paused = await s.indexer.pause(id);
+    expect(s.indexer.current(paused)?.path).toBe("e1.mp4");
+    release();
+    await s.indexer.idle();
+    const [folder] = await s.indexer.list();
+    expect(folder).toMatchObject({ state: "paused", files: [{ state: "ready" }, { state: "pending" }] });
+    expect(s.indexer.current(folder)).toBeNull();
   });
 
   it("pauses when the drive goes away mid-video, failing nothing, and finishes after Resume once it is back", async () => {
@@ -323,14 +351,16 @@ describe("the folder routes", () => {
     }
   });
 
-  it("lists the folders inside one, without files or hidden folders, and the way back up", async () => {
+  it("lists the folders and videos inside one, without other files or anything hidden, and the way back up", async () => {
     await mkdir(path.join(workdir, "shows", "Season 10"), { recursive: true });
     await mkdir(path.join(workdir, "shows", "Season 2"), { recursive: true });
     await mkdir(path.join(workdir, "shows", ".hidden"), { recursive: true });
-    await writeFile(path.join(workdir, "shows", "note.txt"), "x");
     const at = path.join(workdir, "shows");
+    for (const name of ["note.txt", "E10.mkv", "E2.MP4", "._E2.MP4"]) await writeFile(path.join(at, name), "x");
     const res = await browse.GET(request(`/browse?path=${encodeURIComponent(at)}`, person()));
-    expect(await res.json()).toEqual({ path: at, parent: workdir, folders: ["Season 2", "Season 10"].map((name) => ({ name, path: path.join(at, name) })) });
+    expect(await res.json()).toEqual({ path: at, parent: workdir, folders: ["Season 2", "Season 10"].map((name) => ({ name, path: path.join(at, name) })), videos: ["E2.MP4", "E10.mkv"].map((name) => ({ name, path: path.join(at, name) })) });
+    // The tests below index this folder, which must hold no video yet.
+    for (const name of ["E10.mkv", "E2.MP4", "._E2.MP4"]) await rm(path.join(at, name));
     expect(((await (await browse.GET(request("/browse", person()))).json()) as { folders: Array<{ name: string }> }).folders.at(-1)?.name).toBe("Home folder");
     expect((await browse.GET(request(`/browse?path=${encodeURIComponent(path.join(at, "nope"))}`, person()))).status).toBe(404);
   });
@@ -350,15 +380,17 @@ describe("the folder routes", () => {
     const { apiContext } = await import("@/lib/video/production/api/handlers");
     await apiContext().folders.idle();
     const { folders: list } = (await (await folders.GET(request("/folders", person()))).json()) as { folders: FolderIndexView[] };
-    expect(list).toEqual([{ id: expect.any(String), collectionId: "series", path: path.join(workdir, "shows"), workFolder: "shows - CreatorBrio index", state: "finished", message: null, total: 1, ready: 0, failed: [{ name: "broken.mkv", message: expect.any(String) }], current: null }]);
+    expect(list).toEqual([{ id: expect.any(String), collectionId: "series", path: path.join(workdir, "shows"), indexPath: path.join(workdir, "shows - CreatorBrio index"), state: "finished", message: null, total: 1, ready: 0, failed: [{ name: "broken.mkv", message: expect.any(String) }], waiting: [], current: null }]);
   });
 });
 
 describe("the folder's status line", () => {
-  const view = (over: Partial<FolderIndexView>): FolderIndexView => ({ id: "f", collectionId: "c", path: "/Volumes/D/Series", workFolder: "w", state: "running", message: null, total: 3, ready: 1, failed: [], current: null, ...over });
+  const view = (over: Partial<FolderIndexView>): FolderIndexView => ({ id: "f", collectionId: "c", path: "/Volumes/D/Series", indexPath: "/Volumes/D/Series - CreatorBrio index", state: "running", message: null, total: 3, ready: 1, failed: [], waiting: [], current: null, ...over });
   it("names the video in hand and its step, and why indexing paused", () => {
     expect(folderStatus(view({ current: { name: "Show (2004) - S01E02 - Second (1080p).mkv", step: "transcript" } }))).toBe("S01E02 Second: writing the transcript");
     expect(folderStatus(view({ state: "paused", message: "connect its drive" }))).toBe("Paused: connect its drive.");
+    expect(folderStatus(view({ state: "paused", current: { name: "Show - S01E02 - Second.mkv", step: "shots" } }))).toBe("Paused. S01E02 Second is finished first.");
+    expect(folderStatus(view({ state: "paused" }))).toBe("Paused.");
     expect(folderStatus(view({ state: "finished" }))).toBe("Every video is ready.");
   });
 });

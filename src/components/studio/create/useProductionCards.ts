@@ -1,69 +1,89 @@
 "use client";
 
 /**
- * The Studio home's productions (#498): the list, then each recent
- * production's document and run read in parallel, so a card shows its real
- * length, status, collection and a frame of its footage. The grid shows once
- * every recent read has answered; a production that cannot be read is listed
- * as such and never holds the others back. Older productions are listed from
- * the list alone, by name and last change, so every production can be opened.
+ * The Studio's productions as cards (#498, #507): the list, then the first
+ * `count` productions' documents and runs read in parallel, so a card shows
+ * its real length, status, collection and a frame of its footage. A production
+ * that cannot be read is listed as such and never holds the others back.
+ * Asking for more reads only the ones not read yet.
  */
 import { useCallback, useEffect, useState } from "react";
 
-import { StudioApiError } from "@/lib/video/studio/api";
+import { StudioApiError, type StudioApi } from "@/lib/video/studio/api";
 import { productionCard, type ProductionCard } from "@/lib/video/studio/production-cards";
 import { sortProductions } from "@/lib/video/studio/production-ids";
 import { readErrorMessage } from "@/lib/video/studio/studio-messages";
 import type { ProductionSummary, SourceCollectionView } from "@/lib/video/studio/types";
 import { useStudioApi } from "../workspace";
 
-/** How many productions the home reads in full. */
-const RECENT = 24;
-
 export type CardEntry = { kind: "card"; card: ProductionCard } | { kind: "unreadable"; id: string; name: string; message: string };
-/** A production past the recent ones: its name and last change from the list, or why the list could not read it. */
-export type OlderEntry = { id: string; name: string; updatedAt: string | null; problem: string | null };
-export type Cards = { status: "loading" } | { status: "ready"; entries: CardEntry[]; older: OlderEntry[] } | { status: "error"; message: string };
+export type Cards =
+  | { status: "loading" }
+  /** `total` counts every production; `loadingMore` while some of those asked for are still being read. */
+  | { status: "ready"; entries: CardEntry[]; total: number; loadingMore: boolean }
+  | { status: "error"; message: string };
 
-export function useProductionCards(): { cards: Cards; reload: () => void } {
+interface Listing {
+  list: ProductionSummary[];
+  collections: SourceCollectionView[];
+  read: Map<string, Promise<CardEntry>>;
+}
+
+async function readCard(api: StudioApi, p: ProductionSummary, collections: SourceCollectionView[]): Promise<CardEntry> {
+  if (p.status !== "ok") return { kind: "unreadable", id: p.productionId, name: p.productionId, message: p.message };
+  try {
+    const [view, run] = await Promise.all([api.production(p.productionId), api.autopilot(p.productionId).catch(() => null)]);
+    return { kind: "card", card: productionCard(view.production, p.updatedAt, run, collections) };
+  } catch {
+    return { kind: "unreadable", id: p.productionId, name: p.name, message: "it could not be read just now" };
+  }
+}
+
+export function useProductionCards(count: number): { cards: Cards; reload: () => void } {
   const api = useStudioApi();
-  const [cards, setCards] = useState<Cards>({ status: "loading" });
+  const [listing, setListing] = useState<Listing | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [entries, setEntries] = useState<CardEntry[] | null>(null);
   const [round, setRound] = useState(0);
 
   useEffect(() => {
     let current = true;
     void (async () => {
-      let list: ProductionSummary[];
       try {
-        list = sortProductions(await api.listProductions());
+        const [list, collections] = await Promise.all([api.listProductions(), api.listCollections().catch(() => [] as SourceCollectionView[])]);
+        if (current) setListing({ list: sortProductions(list), collections, read: new Map() });
       } catch (e) {
-        const error = e instanceof StudioApiError ? e : new StudioApiError(0, "unexpected_error", "something went wrong in the page");
-        if (current) setCards({ status: "error", message: readErrorMessage(error, "The productions") });
-        return;
+        const problem = e instanceof StudioApiError ? e : new StudioApiError(0, "unexpected_error", "something went wrong in the page");
+        if (current) setError(readErrorMessage(problem, "The productions"));
       }
-      const collections: SourceCollectionView[] = await api.listCollections().catch(() => []);
-      const entries = await Promise.all(
-        list.slice(0, RECENT).map(async (p): Promise<CardEntry> => {
-          if (p.status !== "ok") return { kind: "unreadable", id: p.productionId, name: p.productionId, message: p.message };
-          try {
-            const [view, run] = await Promise.all([api.production(p.productionId), api.autopilot(p.productionId).catch(() => null)]);
-            return { kind: "card", card: productionCard(view.production, p.updatedAt, run, collections) };
-          } catch {
-            return { kind: "unreadable", id: p.productionId, name: p.name, message: "it could not be read just now" };
-          }
-        })
-      );
-      const older = list.slice(RECENT).map((p): OlderEntry => (p.status === "ok" ? { id: p.productionId, name: p.name, updatedAt: p.updatedAt, problem: null } : { id: p.productionId, name: p.productionId, updatedAt: null, problem: p.message }));
-      if (current) setCards({ status: "ready", entries, older });
     })();
     return () => {
       current = false;
     };
   }, [api, round]);
 
+  useEffect(() => {
+    if (!listing) return;
+    let current = true;
+    const reads = listing.list.slice(0, count).map((p) => {
+      const reading = listing.read.get(p.productionId) ?? readCard(api, p, listing.collections);
+      listing.read.set(p.productionId, reading);
+      return reading;
+    });
+    void Promise.all(reads).then((value) => current && setEntries(value));
+    return () => {
+      current = false;
+    };
+  }, [api, listing, count]);
+
   const reload = useCallback(() => {
-    setCards({ status: "loading" });
+    setListing(null);
+    setEntries(null);
+    setError(null);
     setRound((r) => r + 1);
   }, []);
+
+  const total = listing?.list.length ?? 0;
+  const cards: Cards = error !== null ? { status: "error", message: error } : !listing || !entries ? { status: "loading" } : { status: "ready", entries, total, loadingMore: entries.length < Math.min(count, total) };
   return { cards, reload };
 }

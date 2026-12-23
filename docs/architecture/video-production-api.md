@@ -169,7 +169,7 @@ A revision that cannot be exported is still a 200, with the compiler's issues; a
 
 | Method and path | Who | Body | Success |
 |---|---|---|---|
-| `GET /api/video/media` | human | none | 200 `{ media }`: every record with its facts, provenance (`origin` and `rights`, see [provenance](video-media-registry.md#provenance-origin-and-rights)) and `derived` state |
+| `GET /api/video/media` | human | none | 200 `{ media }`: every record with its facts, provenance (`origin` and `rights`, see [provenance](video-media-registry.md#provenance-origin-and-rights)), `derived` state and `inPlace`: whether its original is [read where it is](video-media-registry.md#referencing-a-video-in-place) rather than copied, never its path |
 | `POST /api/video/media` | human | `{ path }`: the absolute path of a local file | 201 `{ status: "created", media }`, or 200 `{ status: "existing", media }` for bytes already registered |
 | `GET /api/video/media/:mediaId` | human | none | 200: the record and its `derived` state (`queued`, `running`, `succeeded`, `failed` with `failure`) |
 | `POST /api/video/media/:mediaId/proxy` | human | none | 202: a failed derived-files job is queued again |

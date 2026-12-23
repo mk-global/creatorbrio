@@ -4,8 +4,10 @@
  * The Video Studio page (#150, #498). The address says where the person is,
  * so Back, Forward and a reload keep their place:
  *
- * - no parameter: the Studio home, with its three ways to make a video and
- *   the recent productions;
+ * - `?section=`: one of the Studio's sections (#507), under its own navigation
+ *   (`StudioNav.tsx`): the Overview without one, with its three ways to make a
+ *   video and the recent productions; `videos`, every production; `library`,
+ *   the Media Library, on one collection with `&collection=<id>`;
  * - `?create=library`, then `&step=direction`: a video from footage;
  *   `?create=topic`: a video from a topic; `?create=blank`: a blank timeline;
  * - `?production=<id>`: one production, on its progress (`&view=progress`) or
@@ -24,10 +26,14 @@ import { Loader2, MonitorSmartphone } from "lucide-react";
 import { clearDraft, readDraft, writeDraft, type CreationDraft } from "@/lib/video/studio/creation-prefs";
 import { draftRendered } from "@/lib/video/studio/generation-stages";
 import { BlankScreen } from "./create/BlankScreen";
+import type { CreationRoute } from "./create/choices";
 import { DirectionScreen } from "./create/DirectionScreen";
 import { GenerationView } from "./create/GenerationView";
 import { LibraryScreen } from "./create/LibraryScreen";
-import { StudioHome, type CreationRoute } from "./create/StudioHome";
+import { MyVideos } from "./create/MyVideos";
+import { StudioHome } from "./create/StudioHome";
+import { MediaLibrary } from "./library/MediaLibrary";
+import { sectionOf, StudioNav, type StudioSection } from "./StudioNav";
 import { StudioWorkspace } from "./StudioWorkspace";
 import { useStudioApi } from "./workspace";
 
@@ -39,6 +45,7 @@ export function StudioApp() {
   const view = params.get("view");
   const create = params.get("create");
   const step = params.get("step");
+  const section = sectionOf(params.get("section"));
 
   // Every move is a history entry; `replace` corrects the address without one (a view decided for the person).
   const go = useCallback((place: Place, replace = false) => {
@@ -49,6 +56,18 @@ export function StudioApp() {
   }, []);
   const home = useCallback(() => go({}), [go]);
   const openProduction = useCallback((id: string, as?: "edit" | "progress") => go(as ? { production: id, view: as } : { production: id }), [go]);
+
+  const openSection = useCallback((id: StudioSection) => go(id === "overview" ? {} : { section: id }), [go]);
+  const openLibrary = useCallback((collectionId: string | null) => go(collectionId ? { section: "library", collection: collectionId } : { section: "library" }), [go]);
+  // The collection a person was managing is the one its footage step opens on; the films already chosen in it are kept.
+  const makeFrom = useCallback(
+    (collectionId: string) => {
+      const draft = readDraft("source");
+      if (draft.collectionId !== collectionId) writeDraft({ ...draft, collectionId, mediaIds: [], picked: false });
+      go({ create: "library" });
+    },
+    [go]
+  );
 
   const wide = useWideScreen();
   const chooseView = useCallback((as: "edit" | "progress") => productionId && go({ production: productionId, view: as }, true), [go, productionId]);
@@ -62,14 +81,22 @@ export function StudioApp() {
     return <ChooseView key={productionId} productionId={productionId} onChosen={chooseView} />;
   }
 
-  if (create === "library" || create === "topic") return <Creation key={create} kind={create === "library" ? "source" : "topic"} step={step} go={go} onStarted={(id) => openProduction(id, "progress")} />;
+  if (create === "library" || create === "topic") return <Creation key={create} kind={create === "library" ? "source" : "topic"} step={step} go={go} onManage={openLibrary} onStarted={(id) => openProduction(id, "progress")} />;
   if (create === "blank") return <BlankScreen onBack={home} onCreated={(id) => openProduction(id, "edit")} />;
 
-  return <StudioHome onCreate={(route: CreationRoute) => go({ create: route })} onOpen={(id) => openProduction(id)} />;
+  const make = (route: CreationRoute) => go({ create: route });
+  return (
+    <>
+      <StudioNav current={section} onSection={openSection} onCreate={make} />
+      {section === "overview" && <StudioHome onCreate={make} onOpen={(id) => openProduction(id)} onViewAll={() => openSection("videos")} />}
+      {section === "videos" && <MyVideos onOpen={(id) => openProduction(id)} />}
+      {section === "library" && <MediaLibrary collectionId={params.get("collection")} onOpen={openLibrary} onMakeVideo={makeFrom} />}
+    </>
+  );
 }
 
 /** Making a video from footage or a topic: the draft kept for the tab, and its screens in order. */
-function Creation({ kind, step, go, onStarted }: { kind: "source" | "topic"; step: string | null; go: (place: Place, replace?: boolean) => void; onStarted: (id: string) => void }) {
+function Creation({ kind, step, go, onManage, onStarted }: { kind: "source" | "topic"; step: string | null; go: (place: Place, replace?: boolean) => void; onManage: (collectionId: string | null) => void; onStarted: (id: string) => void }) {
   // The page renders only in the browser (it reads the address under a Suspense boundary), so the tab's draft is read at once.
   const [draft, setDraft] = useState<CreationDraft>(() => readDraft(kind));
   const change = useCallback((next: CreationDraft) => {
@@ -77,7 +104,7 @@ function Creation({ kind, step, go, onStarted }: { kind: "source" | "topic"; ste
     writeDraft(next);
   }, []);
   if (kind === "source" && step !== "direction") {
-    return <LibraryScreen draft={draft} onChange={change} onBack={() => go({})} onContinue={() => go({ create: "library", step: "direction" })} />;
+    return <LibraryScreen draft={draft} onChange={change} onBack={() => go({})} onContinue={() => go({ create: "library", step: "direction" })} onManage={onManage} />;
   }
   return (
     <DirectionScreen
