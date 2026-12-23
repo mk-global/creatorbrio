@@ -5,7 +5,7 @@
  */
 
 import { LIMITS } from "./limits";
-import { NARRATION_ENGINES } from "@/types/production";
+import { NARRATION_ENGINES, NARRATION_TONES } from "@/types/production";
 import { array, at, has, id, int, isPlainObject, Issues, num, oneOf, pattern, shape, text, type AdmissionIssue } from "./primitives";
 
 /** A narration model name, such as eleven_multilingual_v2 or kokoro. */
@@ -59,9 +59,10 @@ const T = LIMITS.text;
 const C = LIMITS.count;
 
 export function checkNarrationDirection(issues: Issues, value: unknown, path: string): void {
-  const o = shape(issues, value, path, ["rate"], ["pitchShift", "energy", "pausesMs", "emphasis", "pronunciations"]);
+  const o = shape(issues, value, path, ["rate"], ["tone", "pitchShift", "energy", "pausesMs", "emphasis", "pronunciations"]);
   if (!o) return;
   num(issues, o.rate, at(path, "rate"), 0.8, 1.25);
+  if (has(o, "tone")) oneOf(issues, o.tone, at(path, "tone"), NARRATION_TONES);
   if (has(o, "pitchShift")) num(issues, o.pitchShift, at(path, "pitchShift"), -12, 12);
   if (has(o, "energy")) oneOf(issues, o.energy, at(path, "energy"), ["calm", "neutral", "energetic"]);
   if (has(o, "pausesMs")) {

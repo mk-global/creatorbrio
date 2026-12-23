@@ -1,7 +1,9 @@
 "use client";
 
-import { APPLIES_ENERGY, ENGINE_LABELS, RATE_RANGE, defaultModelOf, voiceProblems, type VoiceEnergy, type VoiceForm } from "@/lib/brand-voice";
-import { NARRATION_ENGINES, type NarrationEngineName } from "@/types/production";
+import { APPLIES_ENERGY, ENGINE_LABELS, RATE_RANGE, TONE_LABELS, defaultModelOf, isV4, modelChoice, voiceProblems, withEngine, type VoiceEnergy, type VoiceForm } from "@/lib/brand-voice";
+import { ELEVENLABS_MODELS } from "@/lib/video/narration/models";
+import type { BrandNarration } from "@/types/brand";
+import { NARRATION_ENGINES, NARRATION_TONES, type NarrationEngineName, type NarrationTone } from "@/types/production";
 
 const ENERGIES: ReadonlyArray<{ value: VoiceEnergy | ""; label: string }> = [
   { value: "", label: "The voice's normal delivery" },
@@ -19,10 +21,13 @@ const ENERGIES: ReadonlyArray<{ value: VoiceEnergy | ""; label: string }> = [
  * none, and keeps it. Pronunciations and a pitch shift the brand already
  * stores are kept as they are.
  */
-export function BrandVoiceFields({ form, onChange, keptPronunciations }: { form: VoiceForm; onChange: (form: VoiceForm) => void; keptPronunciations: number }) {
+export function BrandVoiceFields({ form, onChange, stored, keptPronunciations }: { form: VoiceForm; onChange: (form: VoiceForm) => void; stored?: BrandNarration; keptPronunciations: number }) {
   const problems = voiceProblems(form);
   const set = (patch: Partial<VoiceForm>) => onChange({ ...form, ...patch });
   const defaultModel = defaultModelOf(form.engine);
+  const v4 = isV4(form);
+  const chosen = modelChoice(form);
+  const named = ELEVENLABS_MODELS.find((m) => m.id === chosen);
   const hint = (field: keyof typeof problems, text: string) => (
     <p id={`voice-${field}-hint`} className={`mt-1.5 text-[13px] ${problems[field] ? "text-alert" : "text-graphite"}`}>
       {problems[field] ?? text}
@@ -40,7 +45,7 @@ export function BrandVoiceFields({ form, onChange, keptPronunciations }: { form:
             className="field"
             value={form.engine}
             aria-describedby={form.engine === "local" ? "voice-engine-hint" : undefined}
-            onChange={(e) => set({ engine: e.target.value as NarrationEngineName })}
+            onChange={(e) => onChange(withEngine(form, e.target.value as NarrationEngineName, stored))}
           >
             {NARRATION_ENGINES.map((engine) => (
               <option key={engine} value={engine}>
@@ -77,21 +82,43 @@ export function BrandVoiceFields({ form, onChange, keptPronunciations }: { form:
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
           <label htmlFor="voice-model" className="mb-1.5 block text-[14px] font-semibold">
-            Model <span className="font-normal text-graphite">(optional)</span>
+            Model
           </label>
-          <input
-            id="voice-model"
-            className="field"
-            value={form.model}
-            maxLength={64}
-            spellCheck={false}
-            autoComplete="off"
-            placeholder={defaultModel}
-            aria-invalid={problems.model !== undefined}
-            aria-describedby="voice-model-hint"
-            onChange={(e) => set({ model: e.target.value })}
-          />
-          {hint("model", `Empty uses ${defaultModel}.`)}
+          {form.engine === "elevenlabs" && (
+            <select
+              id="voice-model"
+              className="field"
+              value={chosen}
+              aria-invalid={chosen !== "other" && problems.model !== undefined}
+              aria-describedby="voice-model-hint"
+              onChange={(e) => set(e.target.value === "other" ? { model: "", otherModel: true } : { model: e.target.value, otherModel: false })}
+            >
+              {/* A voice saved without a model keeps the one it has always used, and says so. */}
+              {chosen === "" && <option value="">Multilingual v2 (as saved)</option>}
+              {ELEVENLABS_MODELS.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label}
+                </option>
+              ))}
+              <option value="other">Another model…</option>
+            </select>
+          )}
+          {(form.engine !== "elevenlabs" || chosen === "other") && (
+            <input
+              id={form.engine === "elevenlabs" ? "voice-model-name" : "voice-model"}
+              className={form.engine === "elevenlabs" ? "field mt-2" : "field"}
+              value={form.model}
+              maxLength={64}
+              spellCheck={false}
+              autoComplete="off"
+              aria-label={form.engine === "elevenlabs" ? "Model name" : undefined}
+              placeholder={defaultModel}
+              aria-invalid={problems.model !== undefined}
+              aria-describedby="voice-model-hint"
+              onChange={(e) => set({ model: e.target.value })}
+            />
+          )}
+          {hint("model", named ? named.note : chosen === "" && form.engine === "elevenlabs" ? "This voice was saved without a model, which uses Multilingual v2. Choose Eleven v4 for expressive commentary." : `Empty uses ${defaultModel}.`)}
         </div>
         <div>
           <label htmlFor="voice-rate" className="mb-1.5 block text-[14px] font-semibold">
@@ -108,10 +135,11 @@ export function BrandVoiceFields({ form, onChange, keptPronunciations }: { form:
             aria-describedby="voice-rate-hint"
             onChange={(e) => set({ rate: e.target.value })}
           />
-          {hint("rate", `From ${RATE_RANGE.min} to ${RATE_RANGE.max}; 1 is the voice's normal pace.`)}
+          {hint("rate", v4 ? "Eleven v4 has no speaking rate: it keeps the voice's own pace." : `From ${RATE_RANGE.min} to ${RATE_RANGE.max}; 1 is the voice's normal pace.`)}
         </div>
       </div>
-      <div className="sm:max-w-[calc(50%-0.5rem)]">
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div>
         <label htmlFor="voice-energy" className="mb-1.5 block text-[14px] font-semibold">
           Energy
         </label>
@@ -133,6 +161,25 @@ export function BrandVoiceFields({ form, onChange, keptPronunciations }: { form:
           <p id="voice-energy-hint" className="mt-1.5 text-[13px] text-graphite">
             The local engine does not apply energy; its voice keeps its normal delivery.
           </p>
+        )}
+        </div>
+        {(v4 || form.tone !== "") && (
+          <div>
+            <label htmlFor="voice-tone" className="mb-1.5 block text-[14px] font-semibold">
+              Usual tone
+            </label>
+            <select id="voice-tone" className="field" value={form.tone} aria-describedby="voice-tone-hint" onChange={(e) => set({ tone: e.target.value as NarrationTone | "" })}>
+              <option value="">The voice&apos;s own</option>
+              {NARRATION_TONES.map((tone) => (
+                <option key={tone} value={tone}>
+                  {TONE_LABELS[tone]}
+                </option>
+              ))}
+            </select>
+            <p id="voice-tone-hint" className="mt-1.5 text-[13px] text-graphite">
+              {v4 ? "How a passage starts when its script gives no tone. It is never spoken or captioned." : "Only Eleven v4 applies a tone; it is kept for then."}
+            </p>
+          </div>
         )}
       </div>
       {keptPronunciations > 0 && (

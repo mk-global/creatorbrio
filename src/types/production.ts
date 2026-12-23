@@ -22,10 +22,11 @@ import type { ResearchDossier } from "./research";
  * Version 3 (#281) adds the optional automatic-advance records (`stageAdvance`,
  * `Scene.advance`); version 4 (#342) adds claim evidence and verification,
  * script chapters and the narration engine of the voice; version 5 (#380)
- * adds a script line's authorship stamp (`ScriptLine.author`). Older
- * documents migrate unchanged.
+ * adds a script line's authorship stamp (`ScriptLine.author`); version 6
+ * (#510) adds a narration direction's `tone`. Older documents migrate
+ * unchanged.
  */
-export const PRODUCTION_SCHEMA_VERSION = 5 as const;
+export const PRODUCTION_SCHEMA_VERSION = 6 as const;
 
 export const WORKFLOWS = ["footage", "script", "hybrid"] as const;
 export type Workflow = (typeof WORKFLOWS)[number];
@@ -260,10 +261,20 @@ export interface SpokenAnchor {
 // ---------------------------------------------------------------------------
 // Speech spine (extension types; no ASR or TTS runs in this slice)
 
+/**
+ * How a narrator says something (#510): a closed list, so a direction can never
+ * carry words of its own to an engine. An engine that takes performance cues
+ * is sent the tone's cue; it is never part of the script or a caption.
+ */
+export const NARRATION_TONES = ["curious", "warm", "amused", "dry", "reflective", "serious", "tense"] as const;
+export type NarrationTone = (typeof NARRATION_TONES)[number];
+
 /** Engine directions for one narrated line or scene (spec 07 §3). */
 export interface NarrationDirection {
   /** Relative speaking rate, 0.8–1.25. */
   rate: number;
+  /** The tone it is said in, until a later line has another (#510). */
+  tone?: NarrationTone;
   pitchShift?: number;
   energy?: "calm" | "neutral" | "energetic";
   pausesMs?: Array<{ afterWordIndex: number; ms: number }>;

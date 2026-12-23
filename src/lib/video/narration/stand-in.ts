@@ -14,7 +14,7 @@ const MS_PER_LETTER = 60;
 const MIN_WORD_MS = 180;
 const GAP_MS = 60;
 /** It applies a rate to its timings (tests slow it far past what a direction allows) and nothing else; its timings are made up. */
-export const STAND_IN_CAPABILITIES: Readonly<NarrationCapabilities> = { speed: { min: 0.1, max: 10 }, energy: false, pitchShift: false, pauses: false, emphasis: false, wordTimings: "synthetic", voiceListing: false };
+export const STAND_IN_CAPABILITIES: Readonly<NarrationCapabilities> = { speed: { min: 0.1, max: 10 }, energy: false, pitchShift: false, pauses: false, emphasis: false, tone: false, wordTimings: "synthetic", voiceListing: false };
 
 export class StandInNarrationEngine implements NarrationEngine {
   readonly name = "stand-in" as const;

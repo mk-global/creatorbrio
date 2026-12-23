@@ -5,7 +5,12 @@
  * section and returns WAV audio, one timing per word of the section's text as
  * written, and the take's provenance. Engines run only in the server.
  */
-import type { NarrationDirection, NarrationEngineName, UsageIntent } from "@/types/production";
+import type { NarrationDirection, NarrationEngineName, NarrationTone, UsageIntent } from "@/types/production";
+
+/** A section's direction (#510): a direction, with the tone each part of the section is said in, by the word it starts at. */
+export interface SectionDirection extends NarrationDirection {
+  tones?: Array<{ atWordIndex: number; tone: NarrationTone }>;
+}
 
 export interface NarrationRequest {
   /** The section's text exactly as the script holds it; timings name these words. */
@@ -13,7 +18,7 @@ export interface NarrationRequest {
   voiceId: string;
   /** The engine's model; the engine's default when absent. */
   model?: string;
-  direction: NarrationDirection;
+  direction: SectionDirection;
   /** The production's usage intent: an engine whose plan limits commercial use checks it itself, before it narrates. */
   usage: UsageIntent;
   /** The neighbouring sections' text, for continuity of delivery only. */
@@ -119,6 +124,8 @@ export interface NarrationCapabilities {
   pitchShift: boolean;
   pauses: boolean;
   emphasis: boolean;
+  /** Whether a take is said in a direction's tones (#510). */
+  tone: boolean;
   /** The take's word timings: the engine's own, the known text aligned to the audio, or made up by a stand-in. */
   wordTimings: "engine" | "alignment" | "synthetic";
   /** Whether CreatorBrio can list the engine's voices: the local engine's, when its server offers a list (#502); otherwise a voice is named by its id. Read by no fingerprint. */

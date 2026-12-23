@@ -223,9 +223,9 @@ export function pickBrandNarration(body: unknown, stored?: BrandNarration): { ok
  * valid voice and the two rules cannot drift apart.
  */
 function pickBrandDirection(value: unknown): { ok: true; direction: BrandNarrationDirection } | { ok: false; error: string } {
-  const allowed = ["rate", "energy", "pitchShift"];
+  const allowed = ["rate", "energy", "tone", "pitchShift"];
   if (value === null || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some((k) => !allowed.includes(k))) {
-    return { ok: false, error: "narration.direction must be { rate?, energy?, pitchShift? }" };
+    return { ok: false, error: "narration.direction must be { rate?, energy?, tone?, pitchShift? }" };
   }
   const d = value as Record<string, unknown>;
   const issues = new Issues();
@@ -236,6 +236,7 @@ function pickBrandDirection(value: unknown): { ok: true; direction: BrandNarrati
   const direction: BrandNarrationDirection = {};
   if (d.rate !== undefined) direction.rate = d.rate as number;
   if (d.energy !== undefined) direction.energy = d.energy as BrandNarrationDirection["energy"];
+  if (d.tone !== undefined) direction.tone = d.tone as BrandNarrationDirection["tone"];
   if (d.pitchShift !== undefined) direction.pitchShift = d.pitchShift as number;
   return { ok: true, direction };
 }

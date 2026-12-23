@@ -111,7 +111,7 @@ export function footagePieces(doc: Production, frames: number): number[] {
  */
 export function sceneMs(scene: Scene, narration: SceneNarration | null, footage: SceneFootage | null = null): number {
   if (footage?.kind === "dialogue") return Math.max(1, Math.round((footage.source.outUs - footage.source.inUs) / 1000));
-  return narration ? Math.ceil(narration.durationUs / 1000) + NARRATION_TAIL_MS : scene.durationTargetMs.max;
+  return narration ? Math.ceil(narration.durationUs / 1000) + (narration.tailMs ?? NARRATION_TAIL_MS) : scene.durationTargetMs.max;
 }
 
 /** Film as a video clip of `duration` frames from `start`: its source from the range's start, as long as the clip at normal speed; muted under narration. */

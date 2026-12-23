@@ -13,17 +13,18 @@ Every engine implements one interface (`NarrationEngine` in `types.ts`):
 - `narrate(request)` narrates one section: its text exactly as the script holds it, the voice, the model, the direction (rate, energy, pronunciations and the rest), the production's usage intent and the neighbouring sections' text for continuity.
   It returns 16-bit PCM WAV, one timing per word of the section's text (split on whitespace), and the take's provenance: engine, model, voice, plan, provider request id, characters charged, and any direction the engine could not apply.
   Every engine sends the text, the pronunciations and the neighbouring text in Unicode NFC (`normalizedText`), and its timings name the words of the text in that form, so a provider that normalizes what it is given still returns timings for exactly what was sent (#348).
-- Each engine has an adapter version (`ELEVENLABS_ADAPTER_VERSION` and `LOCAL_ADAPTER_VERSION`, collected in `NARRATION_ENGINE_VERSIONS`), raised whenever the same request would be sent or read differently; automatic production names it in every take's fingerprint, so takes an earlier adapter made are narrated again.
-- Each engine declares its `capabilities` (#349; `NarrationCapabilities` in `types.ts`, collected by engine name in `NARRATION_CAPABILITIES`, so they are known before an engine is built): the speeds it accepts, whether it applies a direction's energy, pitch shift, pauses and emphasis, where its word timings come from (`engine`, `alignment` or a stand-in's `synthetic`), and whether CreatorBrio can list its voices (the local engine's, when its speech server offers a list, #502; an ElevenLabs voice is named by its id).
+- Each engine has an adapter version (`ELEVENLABS_ADAPTER_VERSION` and `LOCAL_ADAPTER_VERSION`, collected in `NARRATION_ENGINE_VERSIONS`; Eleven v4 has its own, `ELEVENLABS_DIALOGUE_VERSION`, chosen by `narrationAdapterVersion(engine, model)`, #510), raised whenever the same request would be sent or read differently; automatic production names it in every take's fingerprint, so takes an earlier adapter made are narrated again.
+- Each engine declares its `capabilities` (#349; `NarrationCapabilities` in `types.ts`, collected by engine name in `NARRATION_CAPABILITIES`, so they are known before an engine is built): the speeds it accepts, whether it applies a direction's energy, tone, pitch shift, pauses and emphasis, where its word timings come from (`engine`, `alignment` or a stand-in's `synthetic`), and whether CreatorBrio can list its voices (the local engine's, when its speech server offers a list, #502; an ElevenLabs voice is named by its id).
   A take's `notApplied` names exactly the direction its engine's capabilities leave out.
 
-  | Engine | Speed | Energy | Pitch shift, pauses, emphasis | Word timings |
-  |---|---|---|---|---|
-  | ElevenLabs | 0.7 to 1.2 | applied, as stability | not applied | ElevenLabs' own |
-  | Local | 0.25 to 4 | not applied | not applied | whisper.cpp aligned to the text |
-  | Stand-in (tests) | 0.1 to 10 | not applied | not applied | made up |
+  | Engine | Speed | Energy | Tone | Pitch shift, pauses, emphasis | Word timings |
+  |---|---|---|---|---|---|
+  | ElevenLabs | 0.7 to 1.2 | applied, as stability | not applied | not applied | ElevenLabs' own |
+  | ElevenLabs, `eleven_v4` | not applied | applied, as stability | applied, as audio tags | not applied | ElevenLabs' own, without the tags |
+  | Local | 0.25 to 4 | not applied | not applied | not applied | whisper.cpp aligned to the text |
+  | Stand-in (tests) | 0.1 to 10 | not applied | not applied | not applied | made up |
 
-- `deliverySent(engine, direction)` in `config.ts` is what an engine is sent of a direction (#348): for ElevenLabs the `speed` and `stability` its adapter makes (`elevenLabsDelivery`) and the pronunciations, and for any other engine what its capabilities say it applies (`deliveryApplied`), which for the local engine is the rate within its speeds and the pronunciations (#349).
+- `deliverySent(engine, direction, model)` in `config.ts` is what an engine is sent of a direction (#348): for ElevenLabs the `speed` and `stability` its adapter makes (`elevenLabsDelivery`) and the pronunciations, and for any other engine what its capabilities say it applies (`deliveryApplied`), which for the local engine is the rate within its speeds and the pronunciations (#349).
   Automatic production names a take by it, so direction an engine is never sent buys no new take.
 
 Engines run only in the server.
@@ -127,6 +128,8 @@ The adapter (`elevenlabs.ts`) follows the API as documented on 2026-12-04:
 - **Reproducibility.** Each request carries a `seed` derived from the text sent, the voice and the model.
 - **Model.** `eleven_multilingual_v2` unless the voice names another; ElevenLabs documents it as the most stable on long-form generation, and `eleven_v4` for long-form narration with complex emotional delivery.
   `eleven_v3` does not support request stitching, which CreatorBrio does not use.
+  The Brands screen recommends `eleven_v4` for a new voice (#510) and saves it by name; a voice saved without a model stays on `eleven_multilingual_v2`.
+  Everything in this list is for the models narrated through text to speech; [Eleven v4](#eleven-v4) is asked differently.
 - **Direction.** Rate is sent as `speed`; energy as `stability` (calm 0.7, neutral 0.5, energetic 0.3; ElevenLabs' default is 0.5).
   ElevenLabs documents a speed of 0.7 to 1.2, narrower than a direction's rate (0.8 to 1.25), so a rate above 1.2 is sent as 1.2 and one below 0.7 as 0.7, and the take's provenance names the change.
   Pitch shift, pauses and emphasis have no equivalent, and are named in the take's provenance as not applied.
@@ -164,9 +167,35 @@ The adapter (`elevenlabs.ts`) follows the API as documented on 2026-12-04:
   An error answer over its limit is classified by its status alone, as if it had no code, and is never read further, on any attempt.
   Audio that decodes to more than 64 MiB is `unexpected_answer`.
 
+### Eleven v4
+
+A voice whose model is `eleven_v4` is narrated through Text to Dialogue (#510), as documented on 2026-12-23, with one speaker.
+`dialogue.ts` holds its pure rules and `elevenlabs.ts` the request.
+
+- **Request.** `POST /v1/text-to-dialogue/with-timestamps?output_format=wav_24000`, with the section as one entry of `inputs`, `model_id`, `settings` (`stability` from the energy as above, and `similarity` 0.75, ElevenLabs' default), the seed and `apply_text_normalization` `"auto"`.
+  ElevenLabs documents no speed for v4, so a rate other than 1 is named in the take's provenance as not applied, and changing it buys no new take.
+- **Length.** ElevenLabs advises at most 2,000 characters of input in one request for reliable speech, so a longer section, its cues included, is refused as `text_too_long` before anything is sent.
+- **Tone.** A script line's delivery, a scene's voice direction or the voice's default may hold one of seven tones (`NARRATION_TONES`): curious, warm, amused, dry, reflective, serious, tense.
+  Each is sent as one audio tag before the first word it applies to and holds until the next one; a tone that repeats the one before it is not sent again.
+  Tags are never part of the script's words, the captions, the take's word timings or what the transcription check expects to hear.
+  A square bracket in the script's own words would be read as a tag, so it is sent as a round one.
+- **Timings.** Whether v4's `alignment` includes the tags is not documented, so an answer with them and one without them are both read, ignoring spaces; any other text is `alignment_mismatch`.
+- **Continuity.** The neighbouring sections' text is sent as `previous_text` and `future_text`, at most 100 characters each, the documented limit.
+  ElevenLabs says not every model supports them and does not say whether v4 does, so when a request that carried them is refused without charge, the same request is sent once more without them, and the take's provenance says the text before and after was not applied.
+  Nothing else about a request is ever changed: a model or voice the account may not use is an error the person reads, never another model, voice or engine.
+- **Characters.** The tags count towards the characters a take is expected to cost and reserves, because whether they are billed is not documented; the take is settled at the `character-cost` header when there is one.
+- **Takes made before #510.** `eleven_v4` was first narrated through text to speech.
+  A take recorded that way for the same voice, words and direction, with no tone, is still the scene's take (`earlierNarrateInputs`), so nothing already paid for is bought again.
+
+Not established, because no paid request has been made with this adapter: how v4 sounds, whether tags appear in its timings or its bill, and whether it accepts the neighbouring text.
+The first audition or narration the person authorizes shows them.
+
+Sources: ElevenLabs' [model guide](https://elevenlabs.io/docs/eleven-api/choosing-the-right-model), [Eleven v4](https://elevenlabs.io/docs/overview/capabilities/text-to-speech/eleven-v4) and [Text to Dialogue with timestamps](https://elevenlabs.io/docs/api-reference/text-to-dialogue/convert-with-timestamps).
+
 ### What is sent to ElevenLabs
 
-For each section: its text with respellings applied (the narrator's lines only; a quoted line is never sent, #474), the neighbouring sections' text, the voice id (in the path), the model (`model_id`), the output format (`wav_24000`), the seed, and the voice settings `speed` and `stability`.
+For Eleven v4, what [its section](#eleven-v4) lists.
+For any other model, for each section: its text with respellings applied (the narrator's lines only; a quoted line is never sent, #474), the neighbouring sections' text, the voice id (in the path), the model (`model_id`), the output format (`wav_24000`), the seed, and the voice settings `speed` and `stability`.
 Four settings are fixed and never come from a production or a brand: `similarity_boost` 0.75, `style` 0, `use_speaker_boost` true, and, outside the voice settings, `apply_text_normalization` `"auto"`.
 Nothing else from the production, the brand or the research is sent.
 
@@ -258,6 +287,8 @@ It applies a rate to its timings and nothing else of a direction, and names the 
 It also scans `src/` for settings named like a secret and fails when one is neither on the provider secret list nor explained as not being a provider's key.
 `tests/legacy-provider-credentials.test.ts` confirms, through the real chat route, that a legacy run is refused while either key is configured and that its CLI is sent the stop when one appears (a stand-in CLI that ends on SIGTERM, and one that ignores it and is ended by the kill after the grace period), and `tests/chat-route-stream.test.ts` that no legacy Design Agent starts with either key.
 `tests/real-claude-credential-files.test.ts` runs the real Claude Code with a stand-in model to show that the contained Design Agent's shell and the structured calls' `Read` tool are refused a synthetic environment file.
+`tests/narration-dialogue.test.ts` covers Eleven v4 (#510) against stubbed answers shaped as its API reference documents: the exact request, timings with and without the tags, respellings and brackets, the length limit, the one request without neighbouring text, refusals that never become another model, and which changes name a new take.
+Those answers are written from the documentation, not recorded from ElevenLabs.
 `tests/narration-local.test.ts` covers the local engine (#349) against a stand-in speech server on `127.0.0.1` and stand-in transcribers: the exact request, words that equal the section's text through realistic recognition errors (a missed word, words run together, other casing and punctuation, numerals heard as words), the alignment on its own (a long section heard a quarter short or 80 words long at one end, words heard with no duration, and whisper.cpp output made to be slow to compare), refused addresses (public, private, unspecified and IPv6 addresses, credentials, no port, `localhost` resolving elsewhere, redirects), a Node process with the environment proxy on, a compressed answer, bounds on size and time (a slow lookup of `localhost` included), no retries, stops, missing whisper.cpp, model or FFmpeg, the whisper.cpp runner's arguments and environment through stand-in tools, the agreement of the status, the default engine and `engineFor`, the engines' capabilities, and ElevenLabs fingerprints computed before #349 that must not change.
 `tests/autopilot-narration.test.ts` narrates a production with the local engine through the real pass and shows a second pass reuses every take without recording any again.
 A real ElevenLabs narration needs the person's key, voice and narration budget, and is recorded on #274, which it must be before #274 closes.

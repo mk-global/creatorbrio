@@ -14,20 +14,33 @@
  * server, never the key or the address.
  */
 import type { BrandNarration } from "@/types/brand";
-import type { NarrationDirection, NarrationEngineName, VoiceSettings } from "@/types/production";
+import type { NarrationEngineName, VoiceSettings } from "@/types/production";
 import { deliveryApplied } from "./capabilities";
-import { ElevenLabsEngine, ELEVENLABS_ADAPTER_VERSION, ELEVENLABS_CAPABILITIES, ELEVENLABS_DEFAULT_MODEL, ELEVENLABS_KEY_ENV, ELEVENLABS_SPEED, elevenLabsDelivery, type ElevenLabsDeps } from "./elevenlabs";
+import { cuedText, tonesOf } from "./dialogue";
+import { dialogueDelivery, ElevenLabsEngine, ELEVENLABS_ADAPTER_VERSION, ELEVENLABS_CAPABILITIES, ELEVENLABS_DEFAULT_MODEL, ELEVENLABS_DIALOGUE_VERSION, ELEVENLABS_KEY_ENV, ELEVENLABS_SPEED, ELEVENLABS_V4_CAPABILITIES, elevenLabsDelivery, type ElevenLabsDeps } from "./elevenlabs";
 import { LOCAL_ADAPTER_VERSION, LOCAL_CAPABILITIES, LOCAL_DEFAULT_MODEL, LOCAL_ENGINE_ENV, listLocalVoices, localAddress, LocalNarrationEngine, type LocalDeps } from "./local";
-import { NarrationError, type NarrationCapabilities, type NarrationEngine } from "./types";
+import { usesDialogue } from "./models";
+import { NarrationError, type NarrationCapabilities, type NarrationEngine, type SectionDirection } from "./types";
 import { whisperTranscriber, type WordTranscriber } from "./whisper";
+import type { SpokenText } from "./words";
 
 export { LOCAL_ENGINE_ENV } from "./local";
 
 /** Each engine's adapter version (#348), named in every narration fingerprint so a new adapter narrates again. */
 export const NARRATION_ENGINE_VERSIONS: Readonly<Record<NarrationEngineName, string>> = { elevenlabs: ELEVENLABS_ADAPTER_VERSION, local: LOCAL_ADAPTER_VERSION };
 
+/** The adapter version a voice's takes are named by (#510): Eleven v4's own, else its engine's. */
+export function narrationAdapterVersion(engine: NarrationEngineName, model: string | null | undefined): string {
+  return engine === "elevenlabs" && usesDialogue(model) ? ELEVENLABS_DIALOGUE_VERSION : NARRATION_ENGINE_VERSIONS[engine];
+}
+
 /** What each engine applies of a direction and where its timings come from (#349), known before an engine is built. */
 export const NARRATION_CAPABILITIES: Readonly<Record<NarrationEngineName, Readonly<NarrationCapabilities>>> = { elevenlabs: ELEVENLABS_CAPABILITIES, local: LOCAL_CAPABILITIES };
+
+/** What a voice applies of a direction (#510): Eleven v4's own capabilities, else its engine's. */
+export function narrationCapabilities(engine: NarrationEngineName, model: string | null | undefined): Readonly<NarrationCapabilities> {
+  return engine === "elevenlabs" && usesDialogue(model) ? ELEVENLABS_V4_CAPABILITIES : NARRATION_CAPABILITIES[engine];
+}
 
 /**
  * Whether an engine's takes may be charged: ElevenLabs bills the characters
@@ -45,16 +58,23 @@ export const NARRATION_ENGINE_CHARGES: Readonly<Record<NarrationEngineName, bool
  * ElevenLabs sends the clamped rate and the energy as its voice settings, and
  * the pronunciations in the text; never pitch shift, pauses or emphasis.
  * Another engine sends what its capabilities say it applies (#349): the local
- * engine only the rate within its speeds, and the pronunciations.
+ * engine only the rate within its speeds, and the pronunciations. Eleven v4
+ * (#510) sends the energy and the tones, never the rate.
  */
-export function deliverySent(engine: NarrationEngineName, direction: NarrationDirection): Record<string, unknown> {
+export function deliverySent(engine: NarrationEngineName, direction: SectionDirection, model?: string | null): Record<string, unknown> {
   const pronunciations = direction.pronunciations && Object.keys(direction.pronunciations).length > 0 ? { pronunciations: direction.pronunciations } : {};
   if (engine !== "elevenlabs") return { ...deliveryApplied(NARRATION_CAPABILITIES[engine], direction), ...pronunciations };
-  return { ...elevenLabsDelivery(direction), ...pronunciations };
+  return { ...(usesDialogue(model) ? dialogueDelivery(direction) : elevenLabsDelivery(direction)), ...pronunciations };
+}
+
+/** The text a voice's engine is sent for a section already respelled: for Eleven v4 with its tones' cues (#510), which may be charged as characters. */
+export function sentWithCues(engine: NarrationEngineName, model: string | null | undefined, spoken: SpokenText, direction: SectionDirection): string {
+  return engine === "elevenlabs" && usesDialogue(model) ? cuedText(spoken, tonesOf(direction)) : spoken.text;
 }
 
 /** What a person can change so an engine is sent another request (#348): only what `deliverySent` sends of a delivery. */
-export function requestChanges(engine: NarrationEngineName): string {
+export function requestChanges(engine: NarrationEngineName, model?: string | null): string {
+  if (engine === "elevenlabs" && usesDialogue(model)) return "the scene's lines, its tone or energy, or the voice";
   if (engine === "elevenlabs") return `the scene's lines, its rate (within ${ELEVENLABS_SPEED.min} to ${ELEVENLABS_SPEED.max}) or energy, or the voice`;
   const { speed, energy } = NARRATION_CAPABILITIES[engine];
   return `the scene's lines, its rate (within ${speed.min} to ${speed.max})${energy ? " or energy" : ""}, or the voice`;
@@ -141,6 +161,7 @@ export function voiceSnapshot(narration: BrandNarration | undefined): VoiceSetti
     defaultDirection: {
       rate: narration.direction?.rate ?? 1,
       ...(narration.direction?.energy ? { energy: narration.direction.energy } : {}),
+      ...(narration.direction?.tone ? { tone: narration.direction.tone } : {}),
       ...(narration.direction?.pitchShift !== undefined ? { pitchShift: narration.direction.pitchShift } : {}),
       ...(narration.pronunciations && Object.keys(narration.pronunciations).length > 0 ? { pronunciations: { ...narration.pronunciations } } : {}),
     },

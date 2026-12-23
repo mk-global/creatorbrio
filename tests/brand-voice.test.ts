@@ -9,11 +9,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { BrandVoiceFields } from "@/components/brands/BrandVoiceFields";
-import { APPLIES_ENERGY, defaultModelOf, narrationFromForm, voiceFormOf, voiceProblems, type VoiceForm } from "@/lib/brand-voice";
+import { APPLIES_ENERGY, defaultModelOf, modelChoice, narrationFromForm, voiceFormOf, voiceProblems, withEngine, type VoiceForm } from "@/lib/brand-voice";
 import { DEFAULT_NARRATION_MODELS, NARRATION_CAPABILITIES } from "@/lib/video/narration/config";
 import type { BrandNarration } from "@/types/brand";
 
-const empty: VoiceForm = { engine: "elevenlabs", voiceId: "", model: "", rate: "", energy: "" };
+const empty: VoiceForm = { engine: "elevenlabs", voiceId: "", model: "", rate: "", energy: "", tone: "" };
 
 function find(node: ReactNode, accept: (props: Record<string, unknown>) => boolean): ReactElement<Record<string, unknown>> | null {
   if (Array.isArray(node)) {
@@ -29,9 +29,12 @@ function find(node: ReactNode, accept: (props: Record<string, unknown>) => boole
 }
 
 describe("the narration voice form", () => {
-  it("shows a stored voice, or an empty form on ElevenLabs", () => {
-    expect(voiceFormOf(undefined)).toEqual(empty);
-    expect(voiceFormOf({ engine: "local", voiceId: "af_heart", model: "kokoro-1", direction: { rate: 1.1, energy: "calm", pitchShift: 3 } })).toEqual({ engine: "local", voiceId: "af_heart", model: "kokoro-1", rate: "1.1", energy: "calm" });
+  // Changed with #510: a new voice starts on Eleven v4, the recommended model; before, the form named none and meant Multilingual v2.
+  it("shows a stored voice, or an empty form on ElevenLabs with the recommended model", () => {
+    expect(voiceFormOf(undefined)).toEqual({ ...empty, model: "eleven_v4" });
+    // A voice stored without a model keeps none, so it stays the Multilingual v2 voice it was.
+    expect(voiceFormOf({ engine: "elevenlabs", voiceId: "voice-abc" })).toEqual({ ...empty, voiceId: "voice-abc" });
+    expect(voiceFormOf({ engine: "local", voiceId: "af_heart", model: "kokoro-1", direction: { rate: 1.1, energy: "calm", pitchShift: 3 } })).toEqual({ engine: "local", voiceId: "af_heart", model: "kokoro-1", rate: "1.1", energy: "calm", tone: "" });
   });
 
   it("says what is wrong with a voice ID, model or rate before anything is sent", () => {
@@ -71,8 +74,8 @@ describe("the narration voice fields", () => {
   it("labels every field and names the default model", () => {
     const html = renderToStaticMarkup(render(empty) as ReactElement);
     for (const label of ["Engine", "Voice ID", "Model", "Speaking rate", "Energy"]) expect(html, label).toContain(label);
-    expect(html).toContain('placeholder="eleven_multilingual_v2"');
-    expect(html).toContain("Empty uses eleven_multilingual_v2.");
+    // A voice saved without a model says which model that is (#510).
+    expect(html).toContain("This voice was saved without a model, which uses Multilingual v2.");
     expect(html).toContain("The ID ElevenLabs shows for a voice in your voice library.");
     // A plain name, true whether or not it is set up here; what it needs is said beside it.
     expect(html).toContain("Local engine (on this computer)");
@@ -93,7 +96,7 @@ describe("the narration voice fields", () => {
     expect(options({ ...empty, engine: "local" })).toEqual([["elevenlabs", false], ["local", false]]);
     changes.length = 0;
     (find(render(empty), (p) => p.id === "voice-engine")!.props.onChange as (e: unknown) => void)({ target: { value: "local" } });
-    expect(changes).toEqual([{ ...empty, engine: "local" }]);
+    expect(changes).toEqual([{ ...empty, engine: "local", otherModel: false }]);
 
     const local = { ...empty, engine: "local" as const, voiceId: "af_heart" };
     const tree = render(local);
@@ -141,9 +144,36 @@ describe("the narration voice fields", () => {
     (find(render({ ...empty, voiceId: "voice-abc" }), (p) => p.id === "voice-model")!.props.onChange as (e: unknown) => void)({ target: { value: "eleven_v3" } });
     (find(render({ ...empty, voiceId: "voice-abc" }), (p) => p.id === "voice-energy")!.props.onChange as (e: unknown) => void)({ target: { value: "energetic" } });
     expect(changes).toEqual([
-      { ...empty, voiceId: "voice-abc", model: "eleven_v3" },
+      { ...empty, voiceId: "voice-abc", model: "eleven_v3", otherModel: false },
       { ...empty, voiceId: "voice-abc", energy: "energetic" },
     ]);
+  });
+
+  it("offers Eleven v4 as the recommended model, keeps any other model, and never moves a saved voice by itself (#510)", () => {
+    const select = (form: VoiceForm) => find(render(form), (p) => p.id === "voice-model")!;
+    const values = (form: VoiceForm) => (select(form).props.children as ReactNode[]).flat().filter(isValidElement<Record<string, unknown>>).map((o) => o.props.value);
+    expect(values({ ...empty, model: "eleven_v4" })).toEqual(["eleven_v4", "eleven_multilingual_v2", "other"]);
+    expect(values(empty)).toEqual(["", "eleven_v4", "eleven_multilingual_v2", "other"]);
+    expect(modelChoice({ ...empty, model: "eleven_flash_v2_5" })).toBe("other");
+    expect(find(render({ ...empty, model: "eleven_flash_v2_5" }), (p) => p.id === "voice-model-name")!.props.value).toBe("eleven_flash_v2_5");
+    expect(find(render({ ...empty, model: "eleven_v4" }), (p) => p.id === "voice-model-name")).toBeNull();
+    // Untouched, the new form saves nothing; with a voice, it saves v4 by name.
+    expect(narrationFromForm(voiceFormOf(undefined), undefined)).toEqual({ ok: true, narration: undefined });
+    expect(narrationFromForm({ ...voiceFormOf(undefined), voiceId: "voice-abc" }, undefined)).toEqual({ ok: true, narration: { engine: "elevenlabs", voiceId: "voice-abc", model: "eleven_v4" } });
+    // A saved voice without a model, opened and saved, or moved to another engine and back, stays without one.
+    const saved: BrandNarration = { engine: "elevenlabs", voiceId: "voice-abc" };
+    const there = withEngine(voiceFormOf(saved), "local", saved);
+    expect(there.model).toBe("");
+    const back = narrationFromForm(withEngine(there, "elevenlabs", saved), saved);
+    expect(back.ok && back.narration).toBe(saved);
+  });
+
+  it("offers a tone with Eleven v4 only, and says it has no speaking rate (#510)", () => {
+    const v4 = { ...empty, voiceId: "voice-abc", model: "eleven_v4" };
+    expect(find(render(v4), (p) => p.id === "voice-tone")).not.toBeNull();
+    expect(find(render({ ...v4, model: "eleven_multilingual_v2" }), (p) => p.id === "voice-tone")).toBeNull();
+    expect(renderToStaticMarkup(render(v4) as ReactElement)).toContain("Eleven v4 has no speaking rate");
+    expect(narrationFromForm({ ...v4, tone: "dry" }, undefined)).toEqual({ ok: true, narration: { engine: "elevenlabs", voiceId: "voice-abc", model: "eleven_v4", direction: { tone: "dry" } } });
   });
 
   it("says the stored pronunciations are kept, and that clearing the voice removes them", () => {
