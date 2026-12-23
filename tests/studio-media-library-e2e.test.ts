@@ -3,7 +3,8 @@
  * library a person creates a collection, chooses a folder of synthetic
  * episodes, starts indexing, leaves the page, comes back to the finished
  * series, searches and plays it, and takes it to the footage step of a new
- * video, all through the page. No video is started and nothing is spent, the
+ * video, all through the page. A script stands in for Claude and summarises
+ * each episode without being asked. No video is started, the
  * originals stay byte for byte as they were, and everything made from them is
  * beside their folder.
  *
@@ -23,6 +24,15 @@ import { builtAppMissing, startBuiltApp, type BuiltApp } from "./helpers/studio-
 const PORT = 3193;
 const CHROMIUM = chromiumPath();
 const MISSING = FFMPEG_MISSING ?? (CHROMIUM ? null : "Chromium is not installed") ?? builtAppMissing();
+
+/** Stands in for the Claude CLI: every video is one scene, named by its first line. */
+const CLAUDE = `#!${process.execPath}
+let input = "";
+process.stdin.on("data", (d) => (input += d)).on("end", () => {
+  const asked = process.argv.includes("claude-sonnet-5-5") && /Shots \\(\\d+\\):/.test(input) && /Dialogue:/.test(input);
+  process.stdout.write(JSON.stringify({ is_error: !asked, total_cost_usd: asked ? 0.01 : 0, ...(asked ? { structured_output: { scenes: [{ firstShot: 1, summary: "Someone asks for the door to be opened.", characters: [] }] } } : {}) }));
+});
+`;
 
 const print = async (file: string) => `${createHash("sha256").update(await readFile(file)).digest("hex")} ${(await stat(file)).mtimeMs}`;
 
@@ -50,7 +60,7 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
   const chosen = () => page.$$eval('input[type="checkbox"]', (boxes) => boxes.filter((b) => (b as HTMLInputElement).checked).length);
 
   beforeAll(async () => {
-    app = await startBuiltApp(PORT, { chromium: CHROMIUM! });
+    app = await startBuiltApp(PORT, { chromium: CHROMIUM!, claudeScript: CLAUDE, sceneSummaries: true });
     browser = await puppeteer.launch({ executablePath: CHROMIUM!, headless: true, args: ["--autoplay-policy=no-user-gesture-required"] });
     page = await browser.newPage();
     await page.setViewport({ width: 1440, height: 900 });
@@ -141,21 +151,19 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
     // Closing the player gives the keyboard back to the episode, a moment later; what is typed before that is lost.
     await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Play S01E02 The Door", { timeout: 30_000 });
 
-    // Paid summaries need a limit and a confirmation; cancelled, nothing is asked of the server.
-    await page.type("#scenes-cap", "0.5");
-    await press("Start");
-    await shows("Enter at least $1.00");
-    await page.$eval("#scenes-cap", (e) => (e as HTMLInputElement).select());
-    await page.type("#scenes-cap", "2");
-    await press("Start");
-    await shows("Start paid scene summaries?");
-    await press("Cancel");
+    // Their scenes were summarised without anyone asking, and there is no budget to enter or button to press for it.
+    await shows("3 of 3 ready videos summarised", 60_000);
+    await shows("Every ready video is summarised.");
+    await page.waitForFunction(() => (document.body.innerText.match(/\b1 scene\b/g) ?? []).length === 3, { timeout: 30_000 });
+    expect(await page.$("#scenes-cap")).toBeNull();
 
     // A new episode in the folder is found by Rescan, and the ones done are not done again.
     await spokenClip(second, "Signal.Shorts.S02E02.Night.mkv", { seconds: 3, subtitles: true });
     await rm(path.join(second, "Signal.Shorts.S02E02.Night.mkv.srt"));
     await press("Rescan");
     await shows("4 of 4 videos ready", 90_000);
+    await shows("4 of 4 ready videos summarised");
+    expect(await text()).toContain("About $0.04 of Claude usage so far");
 
     // The footage step: everything ready is offered, nothing can be added there, and Manage library comes back here.
     await press("Make a video from it");
@@ -178,12 +186,12 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
     const kept = (await readdir(objects, { recursive: true })).filter((f) => /\.(mkv|mp4)$/.test(f));
     expect(kept).toEqual([]);
 
-    // Only what the person asked for was written: no video was started and no summary paid for.
+    // Only what the person asked for was written: no video was started, and the summaries needed no request.
     expect(writes.map((w) => w.replace(/folders\/.+$/, "folders/:id"))).toEqual(["POST /api/video/library/collections", "POST /api/video/library/folders", "POST /api/video/library/folders/:id"]);
     expect(problems).toEqual([]);
   });
 
-  it("leaves the person where they are when a slow copy ends after its dialog was closed, sends only a confirmed limit, and keeps a collection on screen while reads fail", { timeout: 120_000 }, async () => {
+  it("leaves the person where they are when a slow copy ends after its dialog was closed, asks for summaries again only when told to, and keeps a collection on screen while reads fail", { timeout: 120_000 }, async () => {
     const tab = await browser.newPage();
     await tab.setViewport({ width: 1440, height: 900 });
     let finishCopy: ((refuse?: boolean) => void) | null = null;
@@ -200,7 +208,7 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
     const [id, other] = ["a", "b"].map((c) => c.repeat(64));
     const at = "2026-12-23T00:00:00.000Z";
     const media = (mediaId: string) => ({ mediaId, kind: "video", originalName: "Signal.Shorts.S01E01.Dawn.mkv", sizeBytes: 1, importedAt: at, facts: { durationUs: 4_000_000 }, derived: { state: "running", attempts: 1, files: [] }, inPlace: false });
-    const folder = () => ({ id: "f1", collectionId: "dusk", path: "/films/dusk", indexPath: "/films/dusk - CreatorBrio index", state: folderState, message: null, total: 1, ready: 0, failed: [], waiting: [], current: null });
+    const folder = () => ({ id: "f1", collectionId: "dusk", path: "/films/dusk", indexPath: "/films/dusk - CreatorBrio index", state: folderState, message: null, total: 1, ready: 0, failed: [], waiting: [], scenes: { done: 0, left: 0, attention: 0 }, current: null });
     await tab.setRequestInterception(true);
     tab.on("request", (r) => {
       const { pathname } = new URL(r.url());
@@ -213,7 +221,7 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
       if (r.method() === "POST" && pathname === "/api/video/media") finishCopy = (refuse) => (refuse ? json({ error: { code: "too_large", message: "too large" } }, 413) : json({ media: { ...media(other), kind }, status: "created" }, 201));
       else if (r.method() === "POST" && pathname.endsWith("/scenes")) {
         paid.push([pathname, JSON.parse(r.postData()!)]);
-        json(paid.length === 1 ? { error: { code: "run_in_progress", message: "a run is going" } } : { run: null, spentUsd: 0.1234 }, paid.length === 1 ? 409 : 202);
+        json(paid.length === 1 ? { error: { code: "internal_error", message: "it did not answer" } } : { status: "retrying" }, paid.length === 1 ? 500 : 202);
       }
       else if (r.method() === "POST" && pathname === "/api/video/library/collections") {
         finishCreate = () => {
@@ -238,7 +246,7 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
       }
       else if (pathname === "/api/video/library/collections") json({ collections: [{ id: "dawn", title: "Dawn clips", rights: { basis: "open-licence", licence: "CC BY 4.0", credits: ["Dawn"], use: "publishable", note: null }, createdAt: at, mediaIds: [id] }, { id: "dusk", title: "Dusk clips", rights: { basis: "open-licence", licence: "CC BY 4.0", credits: ["Dusk"], use: "publishable", note: null }, createdAt: at, mediaIds: [other] }, { id: "late", title: "Late clips", rights: { basis: "open-licence", licence: "CC BY 4.0", credits: ["Late"], use: "publishable", note: null }, createdAt: at, mediaIds: joined ? [other] : [] }, ...(made ? [{ id: "made", title: "Made clips", rights: { basis: "open-licence", licence: "CC BY 4.0", credits: ["Made"], use: "publishable", note: null }, createdAt: at, mediaIds: [] }] : [])] });
       else if (pathname === "/api/video/library/browse") json(new URL(r.url()).searchParams.get("path") ? { path: "/films", parent: null, folders: [{ name: "Dusk", path: "/films/dusk" }], videos: [] } : { path: null, parent: null, folders: [{ name: "Films", path: "/films" }], videos: [] });
-      else if (pathname === "/api/video/library/collections/dusk/scenes") json({ collectionId: "dusk", media: [{ mediaId: other, analysed: true, scenes: null, callUnsettled: false }], run: null, spentUsd: 0.1234 });
+      else if (pathname === "/api/video/library/collections/dusk/scenes") json({ collectionId: "dusk", enabled: true, ready: true, media: [{ mediaId: other, ...(paid.length < 2 ? { state: "attention", scenes: null, message: "Claude was asked 3 times" } : { state: "summarised", scenes: 2, message: null }) }], trouble: null, spentUsd: 0.1234 });
       else if (pathname === `/api/video/library/media/${other}`) json({ mediaId: other, analyses: [["subtitles", { words: 9 }], ["shots", { shots: 2 }]].map(([a, counts]) => ({ analyser: `creatorbrio.${a}@1`, state: broken && a === "subtitles" ? "failed" : "succeeded", attempts: 1, updatedAt: at, counts: broken && a === "subtitles" ? null : counts })) });
       else if (pathname === "/api/video/media") json({ media: [media(id), { ...media(other), derived: { state: "succeeded", attempts: 1, files: [] } }] });
       else if (pathname === `/api/video/library/media/${id}`) json({ mediaId: id, analyses: [] });
@@ -350,20 +358,16 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
     await tab.goBack();
     await tab.waitForFunction(() => !document.querySelector('[role="dialog"]'), { timeout: 30_000 });
     await click("Open Dusk clips");
-    await said("The limit covers every scene summary");
+    await said("1 video could not be summarised");
     expect(await tab.$('[role="dialog"]')).toBeNull();
 
-    // Paid summaries: only the confirmed limit is sent, once per confirmation, and a refusal is said.
-    await tab.type("#scenes-cap", "1.13");
-    await click("Start");
-    await said("Start paid scene summaries?");
+    // A video that could not be summarised is tried again only when the person says so, and a refusal is said.
     expect(paid).toEqual([]);
-    await click("Start and spend");
-    await said("Scene summaries are being written already.");
-    await click("Start");
-    await click("Start and spend");
-    await expect.poll(() => paid.length).toBe(2);
-    expect(paid).toEqual([1, 2].map(() => ["/api/video/library/collections/dusk/scenes", { capUsd: 1.13 }]));
+    await click("Try now");
+    await said("Scene summaries were not tried again: it did not answer");
+    await click("Try now");
+    await said("1 of 1 ready video summarised");
+    expect(paid).toEqual([1, 2].map(() => ["/api/video/library/collections/dusk/scenes", { action: "retry" }]));
 
     // Pause, Resume and a failed video's Try again each ask for what they say.
     broken = true;

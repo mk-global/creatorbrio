@@ -66,7 +66,7 @@ export function MediaLibrary({ collectionId, onOpen, onMakeVideo, onNotAdded, ad
           onMakeVideo={() => onMakeVideo(open.id)}
           onFolderChanged={folders.refresh}
           onChanged={reload}
-          onScenesStarted={reloadScenes}
+          onScenesRetried={reloadScenes}
         />
         {dialogs}
       </>
@@ -126,7 +126,7 @@ export function MediaLibrary({ collectionId, onOpen, onMakeVideo, onNotAdded, ad
           <Library className="mx-auto size-8 text-create" aria-hidden />
           <p className="mt-4 text-[17px] font-semibold text-ink">Your library is empty</p>
           <p className="mx-auto mt-2 max-w-[56ch] text-[14.5px] text-graphite">
-            Add a folder that holds a series or films, on this computer or an external drive. CreatorBrio transcribes every video and finds its shots, so you can search what is said and make videos from it. The originals are never changed.
+            Add a folder that holds a series or films, on this computer or an external drive. CreatorBrio transcribes every video, finds its shots and has Claude summarise its scenes from the transcript, so you can search what is said and make videos from it. The originals are never changed.
           </p>
         </div>
       )}

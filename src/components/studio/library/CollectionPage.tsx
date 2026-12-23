@@ -35,7 +35,7 @@ export function CollectionPage({
   onMakeVideo,
   onFolderChanged,
   onChanged,
-  onScenesStarted,
+  onScenesRetried,
 }: {
   collection: SourceCollectionView;
   media: ReadonlyMap<string, MediaView>;
@@ -47,7 +47,7 @@ export function CollectionPage({
   onMakeVideo: () => void;
   onFolderChanged: () => void;
   onChanged: () => void;
-  onScenesStarted: () => void;
+  onScenesRetried: () => void;
 }) {
   const [playing, setPlaying] = useState<string | null>(null);
   const items = useMemo((): Item[] => [...collection.mediaIds.map((mediaId) => ({ mediaId })), ...folders.flatMap((f) => f.waiting.map((waiting) => ({ waiting })))], [collection, folders]);
@@ -95,7 +95,7 @@ export function CollectionPage({
           {folders.map((f) => (
             <FolderProgress key={f.id} folder={f} onChanged={onFolderChanged} />
           ))}
-          {items.length > 0 && <ScenesPanel key={collection.id} collectionId={collection.id} ready={ready > 0} scenes={scenes} onStarted={onScenesStarted} />}
+          {scenes && <ScenesPanel key={collection.id} collectionId={collection.id} scenes={scenes} held={folders.some((f) => f.state === "paused" && !f.message)} nameOf={(id) => titleOf(media.get(id)?.originalName ?? "")} onRetried={onScenesRetried} />}
           <Rights collection={collection} copied={copied} />
         </aside>
 

@@ -1,9 +1,10 @@
 /**
- * What scene summaries have spent (#419, F5 on #398): one durable ledger for
- * the installation, so a person's cap holds across runs and restarts.
+ * What scene summaries have spent (#419): one durable ledger for the
+ * installation, which shows a person the cost and bounds how often one video
+ * is called for, across restarts (`scene-run.ts`).
  *
  *   data/video-media/scene-summaries/ledger.json
- *     { version: 1, entries: [{ id?, at, settledAt?, collectionId, mediaId, costUsd, counted, outcome }] }
+ *     { version: 1, entries: [{ id?, at, settledAt?, collectionId, mediaId, analyser?, costUsd, counted, outcome }] }
  *
  * - A call is reserved before it is made: an entry `reserved` that counts at
  *   the call's cap. Settling it replaces that entry with how the call ended.
@@ -35,6 +36,8 @@ export interface SpendEntry {
   settledAt?: string;
   collectionId: string;
   mediaId: string;
+  /** The summaries' version the call was for, which names its inputs; absent from an entry written before summaries were automatic. */
+  analyser?: string;
   /** What the entry counts: the call's cap while reserved or when its cost is unknown, else the cost reported. */
   costUsd: number;
   counted: "reported" | "cap";
@@ -69,6 +72,7 @@ const validEntry = (e: unknown): e is SpendEntry => {
   const x = e as Record<string, unknown>;
   return (
     (x.id === undefined || typeof x.id === "string") &&
+    (x.analyser === undefined || typeof x.analyser === "string") &&
     (x.settledAt === undefined || typeof x.settledAt === "string") &&
     typeof x.at === "string" &&
     typeof x.collectionId === "string" &&
@@ -112,16 +116,10 @@ export class SceneSpendLedger {
     return total(await this.entries());
   }
 
-  /** The total, and the media a call is reserved for and not settled. */
-  async spend(): Promise<{ spentUsd: number; unsettled: Set<string> }> {
-    const entries = await this.entries();
-    return { spentUsd: total(entries), unsettled: new Set(entries.filter((e) => e.outcome === "reserved").map((e) => e.mediaId)) };
-  }
-
   /** Writes a reservation counted at `capUsd`, durably, before the call is made; resolves with its id. */
-  async reserve(call: { at: string; collectionId: string; mediaId: string; capUsd: number }): Promise<string> {
+  async reserve(call: { at: string; collectionId: string; mediaId: string; analyser: string; capUsd: number }): Promise<string> {
     const id = `res-${randomUUID()}`;
-    await this.change((entries) => [...entries, { id, at: call.at, collectionId: call.collectionId, mediaId: call.mediaId, costUsd: call.capUsd, counted: "cap", outcome: "reserved" }]);
+    await this.change((entries) => [...entries, { id, at: call.at, collectionId: call.collectionId, mediaId: call.mediaId, analyser: call.analyser, costUsd: call.capUsd, counted: "cap", outcome: "reserved" }]);
     return id;
   }
 
@@ -141,14 +139,14 @@ export class SceneSpendLedger {
   /**
    * Marks every reservation still unsettled as `uncertain`, still counted at
    * its cap, and returns them. Only the run holding the run lock reserves, so
-   * one found before a run starts belongs to a run that stopped mid-call: its
+   * one found when that lock is taken belongs to a server that stopped mid-call: its
    * call may have been charged, and may still be.
    */
-  async recoverUnsettled(at: string, collectionId: string): Promise<SpendEntry[]> {
+  async recoverUnsettled(at: string): Promise<SpendEntry[]> {
     const found: SpendEntry[] = [];
     await this.change((entries) => {
       const next = entries.map((e) => {
-        if (e.outcome !== "reserved" || e.collectionId !== collectionId) return e;
+        if (e.outcome !== "reserved") return e;
         const recovered: SpendEntry = { ...e, settledAt: at, outcome: "uncertain", counted: "cap" };
         found.push(recovered);
         return recovered;

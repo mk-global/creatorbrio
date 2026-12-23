@@ -100,7 +100,7 @@ export function FolderProgress({ folder, onChanged }: { folder: FolderIndexView;
           <dd className="meta mt-0.5 [overflow-wrap:anywhere] text-ink">{folder.path}</dd>
         </div>
         <div>
-          <dt className="font-semibold text-graphite">Index: previews, transcripts and shots</dt>
+          <dt className="font-semibold text-graphite">Index: previews, transcripts, shots and scene summaries</dt>
           <dd className="meta mt-0.5 [overflow-wrap:anywhere] text-ink">{folder.indexPath}</dd>
         </div>
       </dl>

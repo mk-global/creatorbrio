@@ -1,24 +1,23 @@
 /**
- * `/api/video/library/collections/:id/scenes` (#419): a person starts a scene
- * summary run under a cap and follows it. The Claude CLI is replaced at its
+ * `/api/video/library/collections/:id/scenes` (#419): putting a video in a
+ * collection has its scenes summarised, and a person follows them and has the
+ * ones that failed tried again. The Claude CLI is replaced at its
  * launch, so the real caller's arguments, environment and answer reading are
  * what is tested, and no call leaves the test.
  */
-import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
-import { hostname, tmpdir } from "node:os";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { restartApi } from "./helpers/api-contexts";
 
-const cli = vi.hoisted(() => ({ calls: [] as { args: string[]; input: string; env: NodeJS.ProcessEnv }[], cost: 0.07, hold: null as Promise<void> | null }));
+const cli = vi.hoisted(() => ({ calls: [] as { args: string[]; input: string; env: NodeJS.ProcessEnv }[], cost: 0.07, usable: true }));
 vi.mock("@/lib/structured-claude", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/structured-claude")>();
   const runStructuredClaude: typeof actual.runStructuredClaude = async (args, _cwd, input, _timeout, _signal, env) => {
     cli.calls.push({ args, input, env: env ?? process.env });
-    await cli.hold;
-    const structured_output = { scenes: [{ firstShot: 1, summary: "Thom and Celia argue.", characters: ["Thom", "Celia"] }] };
+    const structured_output = { scenes: !cli.usable ? [] : [{ firstShot: 1, summary: "Thom and Celia argue.", characters: ["Thom", "Celia"] }] };
     return { exitCode: 0, stdout: JSON.stringify({ structured_output, total_cost_usd: cli.cost, is_error: false }), timedOut: false, cancelled: false, startError: false };
   };
   return { ...actual, runStructuredClaude };
@@ -40,6 +39,8 @@ beforeAll(async () => {
   workdir = await realpath(await mkdtemp(path.join(tmpdir(), "creatorbrio-scenes-api-")));
   dataDir = path.join(workdir, "data");
   process.chdir(workdir);
+  // The suite turns summaries off (tests/global-setup.ts); here they run as shipped, over the replaced CLI.
+  vi.stubEnv("CREATORBRIO_SCENE_SUMMARIES", undefined);
   scenes = (await import("@/app/api/video/library/collections/[id]/scenes/route")) as unknown as Module;
   collections = (await import("@/app/api/video/library/collections/route")) as unknown as Module;
   media = (await import("@/app/api/video/library/collections/[id]/media/route")) as unknown as Module;
@@ -49,6 +50,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await restartApi();
+  vi.unstubAllEnvs();
   process.chdir(originalCwd);
   await rm(workdir, { recursive: true, force: true });
 });
@@ -57,7 +59,7 @@ beforeEach(async () => {
   await restartApi();
   await rm(path.join(dataDir, "video-media"), { recursive: true, force: true });
   cli.calls.length = 0;
-  cli.hold = null;
+  cli.usable = true;
 });
 
 function call(handler: Handler, collectionId: string | null, body?: unknown, human = true, token?: string) {
@@ -69,9 +71,8 @@ function call(handler: Handler, collectionId: string | null, body?: unknown, hum
 }
 
 async function idle(): Promise<void> {
-  const { sceneRuns } = await import("@/lib/video/library/scenes-api");
   const { apiContext } = await import("@/lib/video/production/api/handlers");
-  await sceneRuns(apiContext().media).idle();
+  await apiContext().scenes.idle();
 }
 
 /** An imported film with a two-sentence transcript and three shots, in the collection `film`. */
@@ -107,19 +108,10 @@ async function filmInCollection(): Promise<void> {
 }
 
 describe("scene summaries over HTTP", () => {
-  it("starts a run a person caps, calls the pinned model once with the dialogue on stdin, and reports what was spent", async () => {
+  it("summarises a video put in a collection without being asked, with the pinned model and the dialogue on stdin", async () => {
+    vi.stubEnv("ANTHROPIC_MODEL", "a-model-the-person-prefers");
     await filmInCollection();
-    process.env.ANTHROPIC_MODEL = "a-model-the-person-prefers";
-    try {
-      const started = await call(scenes.POST, "film", { capUsd: 2 });
-      expect(started.status).toBe(202);
-      expect(started.body.run).toMatchObject({ collectionId: "film", capUsd: 2, state: "running" });
-      const { sceneRuns } = await import("@/lib/video/library/scenes-api");
-      const { apiContext } = await import("@/lib/video/production/api/handlers");
-      await sceneRuns(apiContext().media).idle();
-    } finally {
-      delete process.env.ANTHROPIC_MODEL;
-    }
+    await idle();
     expect(cli.calls).toHaveLength(1);
     const [{ args, input, env }] = cli.calls;
     expect(args).toEqual(expect.arrayContaining(["--model", "claude-sonnet-5-5", "--effort", "low", "--max-budget-usd", "1", "--no-session-persistence", "--strict-mcp-config"]));
@@ -128,80 +120,46 @@ describe("scene summaries over HTTP", () => {
     expect(env.ANTHROPIC_MODEL).toBeUndefined();
 
     const read = await call(scenes.GET, "film");
-    expect(read.status).toBe(200);
-    expect(read.body).toMatchObject({ collectionId: "film", spentUsd: 0.07, run: { state: "finished", media: [{ mediaId: FILM, state: "summarised", costUsd: 0.07 }] } });
-    expect(read.body.media).toEqual([{ mediaId: FILM, analysed: true, scenes: 1, analyser: { id: "creatorbrio.scenes", version: expect.stringMatching(/^1\./) }, callUnsettled: false }]);
-    expect(JSON.stringify(read.body)).not.toMatch(/argue|jerk|\/data\//);
+    expect(read).toEqual({ status: 200, body: { collectionId: "film", enabled: true, ready: true, media: [{ mediaId: FILM, state: "summarised", scenes: 1, message: null }], trouble: null, spentUsd: 0.07 } });
+
+    // A restarted server finds it done, from its first request on.
+    await restartApi();
+    await call(scenes.GET, "film");
+    await idle();
+    expect((await call(scenes.GET, "film")).body.media[0].state).toBe("summarised");
+    expect(cli.calls).toHaveLength(1);
   });
 
-  it("refuses a request without a person's key, a bad cap, an unknown or malformed collection, and an unknown field", async () => {
-    await filmInCollection();
-    expect((await call(scenes.POST, "film", { capUsd: 2 }, false)).status).toBe(401);
-    expect((await call(scenes.GET, "film", undefined, false)).status).toBe(401);
-    expect(await call(scenes.POST, "film", { capUsd: 50 })).toMatchObject({ status: 400, body: { error: { code: "invalid_cap" } } });
-    expect(await call(scenes.POST, "film", {})).toMatchObject({ status: 400 });
-    expect(await call(scenes.POST, "film", { capUsd: 2, model: "opus" })).toMatchObject({ status: 400 });
-    expect(await call(scenes.POST, "elsewhere", { capUsd: 2 })).toMatchObject({ status: 404, body: { error: { code: "collection_not_found" } } });
-    expect(await call(scenes.GET, "elsewhere")).toMatchObject({ status: 404, body: { error: { code: "collection_not_found" } } });
-    expect(await call(scenes.GET, "Not An Id")).toMatchObject({ status: 400, body: { error: { code: "invalid_id" } } });
-    expect(cli.calls).toHaveLength(0);
-  });
-
-  it("refuses an agent's token on both routes, whatever production it is for, and never calls the model", async () => {
+  it("has a video that could not be summarised tried again when the person asks", async () => {
+    cli.usable = false;
     await filmInCollection();
     const { apiContext } = await import("@/lib/video/production/api/handlers");
-    const token = apiContext().authority.mintRunToken("prod-footage", "run-x");
-    expect((await call(scenes.GET, "film", undefined, false, token)).status).toBe(403);
-    expect((await call(scenes.POST, "film", { capUsd: 2 }, false, token)).status).toBe(403);
-    expect(cli.calls).toHaveLength(0);
-    // Nothing was started, reserved or locked.
-    expect(await stat(path.join(dataDir, "video-media", "scene-summaries")).then(() => true, () => false)).toBe(false);
-    expect((await call(scenes.GET, "film")).body.run).toBeNull();
-  });
-
-  it("starts one run when two people post at once: one is accepted, one is refused with 409, and the model is called once", async () => {
-    await filmInCollection();
-    let release!: () => void;
-    cli.hold = new Promise<void>((resolve) => (release = resolve));
-    try {
-      const posts = await Promise.all([call(scenes.POST, "film", { capUsd: 2 }), call(scenes.POST, "film", { capUsd: 2 })]);
-      expect(posts.map((p) => p.status).sort()).toEqual([202, 409]);
-      expect(posts.find((p) => p.status === 409)!.body).toMatchObject({ error: { code: "run_in_progress" } });
-    } finally {
-      release();
+    for (let i = 0; i < 4; i++) {
+      apiContext().scenes.wake();
       await idle();
     }
-    expect(cli.calls).toHaveLength(1);
-    expect((await call(scenes.GET, "film")).body).toMatchObject({ spentUsd: 0.07, run: { state: "finished" } });
-  });
-
-  it("keeps one set of runs for the folder when this module is loaded again", async () => {
-    const first = await import("@/lib/video/library/scenes-api");
-    const { apiContext } = await import("@/lib/video/production/api/handlers");
-    const runs = first.sceneRuns(apiContext().media);
-    vi.resetModules();
-    const again = await import("@/lib/video/library/scenes-api");
-    expect(again).not.toBe(first);
-    expect(again.sceneRuns(apiContext().media)).toBe(runs);
-  });
-
-  it("after a restart reads a call the stopped server left as unsettled, counted at its cap, and does not make it again", async () => {
-    await filmInCollection();
-    const dir = path.join(dataDir, "video-media", "scene-summaries");
-    await mkdir(dir, { recursive: true });
-    const left = { id: "res-left-behind", at: "2026-12-16T00:00:00.000Z", collectionId: "film", mediaId: FILM, costUsd: 1, counted: "cap", outcome: "reserved" };
-    await writeFile(path.join(dir, "ledger.json"), JSON.stringify({ version: 1, entries: [left] }));
-    await writeFile(path.join(dir, "run.lock"), JSON.stringify({ pid: spawnSync(process.execPath, ["-e", ""]).pid, host: hostname(), instance: "a-server-that-stopped" }));
-
-    const before = await call(scenes.GET, "film");
-    expect(before.body).toMatchObject({ spentUsd: 1, run: null, media: [{ mediaId: FILM, scenes: null, callUnsettled: true }] });
-
-    expect((await call(scenes.POST, "film", { capUsd: 5 })).status).toBe(202);
+    expect((await call(scenes.GET, "film")).body.media).toEqual([{ mediaId: FILM, state: "attention", scenes: null, message: expect.stringMatching(/asked 3 times/) }]);
+    expect(cli.calls).toHaveLength(3);
+    cli.usable = true;
+    expect(await call(scenes.POST, "film", { action: "retry" })).toMatchObject({ status: 202 });
     await idle();
-    expect(cli.calls).toHaveLength(0);
-    const after = await call(scenes.GET, "film");
-    expect(after.body).toMatchObject({ spentUsd: 1, run: { state: "finished", media: [{ mediaId: FILM, state: "failed", code: "call_uncertain", costUsd: 1 }] }, media: [{ mediaId: FILM, callUnsettled: false }] });
-    expect(JSON.parse(await readFile(path.join(dir, "ledger.json"), "utf-8")).entries).toEqual([expect.objectContaining({ id: "res-left-behind", counted: "cap", outcome: "uncertain", costUsd: 1 })]);
-    expect(await stat(path.join(dir, "run.lock")).then(() => true, () => false)).toBe(false);
+    expect((await call(scenes.GET, "film")).body.media[0].state).toBe("summarised");
+  });
+
+  it("refuses anyone but a person, a request that is not a retry, and an unknown or malformed collection", async () => {
+    await filmInCollection();
+    await idle();
+    const { apiContext } = await import("@/lib/video/production/api/handlers");
+    const token = apiContext().authority.mintRunToken("prod-footage", "run-x");
+    for (const body of [undefined, { action: "retry" }]) {
+      const handler = body ? scenes.POST : scenes.GET;
+      expect((await call(handler, "film", body, false)).status).toBe(401);
+      expect((await call(handler, "film", body, false, token)).status).toBe(403);
+      expect(await call(handler, "elsewhere", body)).toMatchObject({ status: 404, body: { error: { code: "collection_not_found" } } });
+      expect(await call(handler, "Not An Id", body)).toMatchObject({ status: 400, body: { error: { code: "invalid_id" } } });
+    }
+    expect((await call(scenes.POST, "film", { action: "start" })).status).toBe(400);
+    expect((await call(scenes.POST, "film", { capUsd: 2 })).status).toBe(400);
+    expect(cli.calls).toHaveLength(1);
   });
 });

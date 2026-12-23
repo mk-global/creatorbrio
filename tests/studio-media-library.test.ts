@@ -1,4 +1,4 @@
-/** Media Library's own rules (#507): seasons, a new collection, what scene summaries may spend, and what the footage step no longer does. */
+/** Media Library's own rules (#507): seasons, a new collection, what it says of scene summaries, and what the footage step no longer does. */
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { createElement } from "react";
@@ -10,11 +10,9 @@ import type { MediaReadiness } from "@/components/studio/create/useLibrary";
 import { SECTIONS, sectionOf, StudioNav } from "@/components/studio/StudioNav";
 import { refusesCollectionText } from "@/lib/video/media/collections";
 import { isCollectionId } from "@/lib/video/library/collection-id";
-import { MAX_SCENES_CAP_USD, type MediaProgress } from "@/lib/video/library/scene-run";
-import { SCENES_CALL_CAP_USD } from "@/lib/video/library/scenes";
 import { collectionIdFor, collectionProblem, collectionRequest, EMPTY_COLLECTION, type CollectionForm } from "@/lib/video/studio/collection-form";
 import { mediaLabel } from "@/lib/video/studio/media-labels";
-import { CALL_CAP_USD, MAX_CAP_USD, readCap, runSummary, sceneCounts } from "@/lib/video/studio/scene-summaries";
+import { sceneCounts, scenesMoving, scenesStatus, scenesTrouble } from "@/lib/video/studio/scene-summaries";
 import { bySeason } from "@/lib/video/studio/seasons";
 import type { CollectionScenesView, FolderIndexView, MediaView, SourceCollectionView } from "@/lib/video/studio/types";
 
@@ -85,47 +83,38 @@ describe("a new collection", () => {
 });
 
 describe("scene summaries in Media Library", () => {
-  const view = (over: Partial<CollectionScenesView> = {}): CollectionScenesView => ({
-    collectionId: "c",
-    media: [
-      { mediaId: "a", analysed: true, scenes: 4 },
-      { mediaId: "b", analysed: true, scenes: null },
-      { mediaId: "c", analysed: true, scenes: null, callUnsettled: true },
-      { mediaId: "d", analysed: false, scenes: null },
-    ],
-    run: null,
-    spentUsd: 2.5,
-    ...over,
+  const media = (...states: CollectionScenesView["media"][number]["state"][]) => states.map((state, i) => ({ mediaId: `m${i}`, state, scenes: state === "summarised" ? 4 : null, message: null }));
+  const view = (over: Partial<CollectionScenesView> = {}): CollectionScenesView => ({ collectionId: "c", enabled: true, ready: true, media: media("summarised", "running", "pending", "attention", "waiting"), trouble: null, spentUsd: 2.5, ...over });
+  const status = (over: Partial<CollectionScenesView>, held = false) => scenesStatus(view(over), (id) => `S01E0${Number(id.slice(1)) + 1}`, held);
+
+  it("counts what is done, left and needs a look, of the videos that are ready", () => {
+    expect(sceneCounts(view())).toEqual({ done: 1, left: 2, attention: 1, indexed: 4 });
   });
 
-  it("states the server's own limits", () => {
-    expect([MAX_CAP_USD, CALL_CAP_USD]).toEqual([MAX_SCENES_CAP_USD, SCENES_CALL_CAP_USD]);
+  it("says what is happening, and reads the state again only while it changes by itself", () => {
+    expect(status({})).toBe("Summarising S01E02.");
+    expect(status({ media: media("summarised", "pending") })).toBe("Waiting for its turn.");
+    expect(status({ media: media("summarised", "pending") }, true)).toBe("Paused with the folder.");
+    expect(status({ media: media("summarised", "attention") })).toBe("Finished, except the videos listed below.");
+    expect(status({ media: media("summarised", "waiting") })).toBe("Every ready video is summarised.");
+    expect(status({ media: media("waiting") })).toBe("Each video is summarised once it is ready.");
+    expect(status({ ready: false })).toBe("Checking which videos are summarised.");
+    expect(status({ enabled: false, media: media("pending") })).toBe("Summaries are turned off on this server.");
+    expect([view(), view({ ready: false }), view({ media: media("summarised", "attention") }), view({ enabled: false })].map(scenesMoving)).toEqual([true, true, false, false]);
   });
 
-  it("takes only a limit under which a call could be made, since the limit covers what is spent already", () => {
-    expect(readCap("5", 2.5)).toEqual({ cap: 5 });
-    expect(readCap(" $3.50 ", 2.5)).toEqual({ cap: 3.5 });
-    for (const typed of ["", "abc", "0", "-3", "3.49", "20.01", "Infinity"]) expect(readCap(typed, 2.5), typed).toHaveProperty("problem");
-    // The least it names is one it takes, whatever fraction of a cent is spent.
-    for (const spent of [0.1234, 2.4534, 0, 7.77]) {
-      const { problem } = readCap("0.5", spent) as { problem: string };
-      expect(readCap(/at least \$([\d.]+)/.exec(problem)![1], spent), problem).toHaveProperty("cap");
-    }
-  });
-
-  it("counts what is indexed, summarised and still open to a call, one cut short among them, and says how the last run ended", () => {
-    expect(sceneCounts(view())).toEqual({ indexed: 3, summarised: 1, left: 2, cutShort: 1 });
-    expect(runSummary(view())).toBeNull();
-    const media: MediaProgress[] = [{ mediaId: "a", state: "summarised" }, { mediaId: "b", state: "over_cap" }, { mediaId: "c", state: "failed", code: "call_failed" }, { mediaId: "d", state: "waiting" }];
-    const run = { collectionId: "c", capUsd: 5, state: "finished" as const, startedAt: "", media };
-    expect(runSummary(view({ run }))).toBe("Last run: 1 of 4 videos have summaries, 1 left out to stay within $5.00, 1 failed, 1 not indexed yet.");
-    expect(runSummary(view({ run: { ...run, state: "running" } }))).toBe("Writing summaries: 1 of 4 videos done.");
+  it("says why nothing is written for now and that it goes on by itself, only while something is left", () => {
+    const trouble = { message: "Claude did not answer", nextAttemptAt: "2026-12-23T10:00:00.000Z" };
+    expect(scenesTrouble(view())).toBeNull();
+    expect(scenesTrouble(view({ trouble }), Date.parse("2026-12-23T09:00:00Z"))).toMatch(/^Claude did not answer\. CreatorBrio tries again by itself at \d+:00.[AP]M\.$/);
+    expect(scenesTrouble(view({ trouble }), Date.parse("2026-12-23T10:00:01Z"))).toBe("Claude did not answer. CreatorBrio tries again by itself now.");
+    expect(scenesTrouble(view({ trouble, media: media("summarised") }))).toBeNull();
   });
 });
 
 describe("a collection's card", () => {
   const collection: SourceCollectionView = { id: "c", title: "The Signal", mediaIds: ["a"], createdAt: "", rights: { use: "internal-only" } };
-  const folder = (over: Partial<FolderIndexView>): FolderIndexView => ({ id: "f", collectionId: "c", path: "/Volumes/D/S", indexPath: "/Volumes/D/S - CreatorBrio index", state: "running", message: null, total: 3, ready: 1, failed: [], waiting: ["S01E02.mkv", "S01E03.mkv"], current: null, ...over });
+  const folder = (over: Partial<FolderIndexView>): FolderIndexView => ({ id: "f", collectionId: "c", path: "/Volumes/D/S", indexPath: "/Volumes/D/S - CreatorBrio index", state: "running", message: null, total: 3, ready: 1, failed: [], waiting: ["S01E02.mkv", "S01E03.mkv"], scenes: { done: 0, left: 0, attention: 0 }, current: null, ...over });
   const card = (folders: FolderIndexView[]) => renderToStaticMarkup(createElement(CollectionCard, { collection, media: new Map(), readiness: new Map(), folders, onOpen: () => {} }));
 
   it("counts the videos still waiting, and shows a folder that stopped by itself before one that is running", () => {
@@ -140,11 +129,14 @@ describe("a collection's card", () => {
   it("says a finished collection is ready, one with a video of its own only once that video is, and nothing before it is read", () => {
     const own = new Map([["a", { mediaId: "a", inPlace: false } as MediaView]]);
     const said = (state: MediaReadiness["state"] | null, folders: FolderIndexView[] = []) => {
-      const { status, line } = collectionStatus(collection, own, new Map(state ? [["a", { state, words: null, shots: null, scenes: null }]] : []), folders);
+      const { status, line } = collectionStatus(collection, own, new Map(state ? [["a", { state, words: null, shots: null, scenes: null, summary: null }]] : []), folders);
       return [status?.label ?? null, line];
     };
     const done = folder({ state: "finished", ready: 2, failed: [{ name: "S01E09.mkv", message: "damaged" }], waiting: [] });
     expect(said("ready")).toEqual(["Ready", null]);
+    // It is ready while its scenes are still being summarised, and says so.
+    expect(said("ready", [folder({ state: "finished", ready: 3, waiting: [], scenes: { done: 1, left: 2, attention: 0 } })])).toEqual(["Ready", "Summarising scenes: 1 of 3 videos done."]);
+    expect(said("ready", [folder({ state: "finished", ready: 3, waiting: [], scenes: { done: 2, left: 0, attention: 1 } })])).toEqual(["Ready", "1 video could not be summarised."]);
     expect(said("preparing")).toEqual(["Preparing", null]);
     expect(said(null)).toEqual([null, null]);
     expect(said("no-speech")).toEqual([null, null]);
@@ -157,7 +149,7 @@ describe("the footage step", () => {
   it("chooses footage and never adds it: no import, folder or collection request is made from the creation screens", () => {
     for (const file of ["LibraryScreen.tsx", "DirectionScreen.tsx", "useLibrary.ts", "useFolders.ts"]) {
       const source = readFileSync(path.join(process.cwd(), "src/components/studio/create", file), "utf8");
-      expect(source, file).not.toMatch(/importMedia|indexFolder|addToCollection|createCollection|controlFolder|startScenes/);
+      expect(source, file).not.toMatch(/importMedia|indexFolder|addToCollection|createCollection|controlFolder|retryScenes/);
     }
   });
 });

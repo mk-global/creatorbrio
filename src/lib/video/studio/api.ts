@@ -162,14 +162,14 @@ export class StudioApi {
     return this.call("POST", `/api/video/library/media/${enc(mediaId)}/retry`, { analyser });
   }
 
-  /** How many scenes each media of a collection has summarised, the last run and what was spent (#419). */
+  /** Each media's scene summaries, why none is written for now, and what they have cost. */
   async collectionScenes(collectionId: string): Promise<CollectionScenesView> {
     return this.call("GET", `/api/video/library/collections/${enc(collectionId)}/scenes`);
   }
 
-  /** Starts summarising a collection's scenes, which spends money: `capUsd` is the most scene summaries may ever spend here (#419). */
-  startScenes(collectionId: string, capUsd: number): Promise<unknown> {
-    return this.call("POST", `/api/video/library/collections/${enc(collectionId)}/scenes`, { capUsd });
+  /** Has the collection's videos that could not be summarised tried again, and any wait end now. */
+  retryScenes(collectionId: string): Promise<unknown> {
+    return this.call("POST", `/api/video/library/collections/${enc(collectionId)}/scenes`, { action: "retry" });
   }
 
   /** Puts an imported media in a collection (#420), which gives it the collection's rights. */

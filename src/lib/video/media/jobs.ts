@@ -141,6 +141,8 @@ export class MediaJobs {
   private draining: Promise<void> | null = null;
   private started: Promise<void> | null = null;
   private readonly controller = new AbortController();
+  /** Called after an analysis of a media was published, e.g. to summarise its scenes. */
+  onAnalysed: ((mediaId: string) => void) | null = null;
 
   constructor(registry: MediaRegistry, options: JobOptions = {}) {
     this.registry = registry;
@@ -371,6 +373,7 @@ export class MediaJobs {
           job.history.push({ at: job.updatedAt, event: "succeeded" });
           await this.write(job);
           this.log("job_succeeded", { mediaId, kind: key, attempt: job.attempts });
+          if (key !== PREVIEW) this.onAnalysed?.(mediaId);
           return;
         }
         const failure = outcome.failure;

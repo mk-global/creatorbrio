@@ -173,6 +173,7 @@ Your Claude account's own usage limits always apply; the costs CreatorBrio logs 
 4. Add a title card or captions in the **Properties** tab, then **Export** an Instagram Reel and download the MP4 once it passes the checks.
 
 To work with your own series or films, open **Media Library**, choose **New collection**, then **Add footage** and the folder they are in: they are indexed where they are, never copied or changed, and you can leave the page meanwhile.
+Claude summarises each video's scenes from its transcript as part of indexing, using your Claude account.
 
 To have CreatorBrio make the video, choose **Create video**, then **From my library** (and the videos) or **From a topic**, write your creative direction, choose the platform, length, brand and narration, and press **Generate draft**.
 Follow its progress, settle anything it asks you, then open the editor, where the **Story** tab holds the script beside the player, and choosing a line shows its scene; edit a scene's title or a line there and only the work that depends on it and the render run again.
@@ -197,7 +198,10 @@ How the page works is described in [docs/architecture/video-studio-page.md](docs
 - **Fonts.** CreatorBrio's server fetches the typefaces the preview and the export use from Google Fonts; the preview loads them from the server, never from Google itself.
   The brand font picker still loads the typefaces it shows from Google Fonts, in the app's own page.
 - **Generated images** go only to the image service on this machine; any other address is refused.
-- **The Video Studio** sends nothing out: it uses FFmpeg and Chromium locally, with bundled fonts.
+- **The Video Studio** sends no picture or sound to Claude: previews, transcripts, shots and exports are made on this computer, with bundled fonts.
+  Text does leave it.
+  Once a video in a Media Library collection has its transcript and shots, that transcript and the times of its shots go to Anthropic through Claude Code, by themselves, to have its scenes summarised (#519); `CREATORBRIO_SCENE_SUMMARIES=off` in the server's environment turns that off.
+  A video CreatorBrio makes for you sends your instruction and the text it researches the same way.
 
 The server listens on this machine only (127.0.0.1), and its API refuses requests from other websites.
 

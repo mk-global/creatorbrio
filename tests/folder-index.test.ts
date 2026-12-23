@@ -380,7 +380,7 @@ describe("the folder routes", () => {
     const { apiContext } = await import("@/lib/video/production/api/handlers");
     await apiContext().folders.idle();
     const { folders: list } = (await (await folders.GET(request("/folders", person()))).json()) as { folders: FolderIndexView[] };
-    expect(list).toEqual([{ id: expect.any(String), collectionId: "series", path: path.join(workdir, "shows"), indexPath: path.join(workdir, "shows - CreatorBrio index"), state: "finished", message: null, total: 1, ready: 0, failed: [{ name: "broken.mkv", message: expect.any(String) }], waiting: [], current: null }]);
+    expect(list).toEqual([{ id: expect.any(String), collectionId: "series", path: path.join(workdir, "shows"), indexPath: path.join(workdir, "shows - CreatorBrio index"), state: "finished", message: null, total: 1, ready: 0, failed: [{ name: "broken.mkv", message: expect.any(String) }], waiting: [], scenes: { done: 0, left: 0, attention: 0 }, current: null }]);
   });
 
   it.skipIf(FFMPEG_MISSING)("names the videos a folder has still to bring in, and says which media are read where they are (#507)", async () => {
@@ -402,7 +402,7 @@ describe("the folder routes", () => {
 });
 
 describe("the folder's status line", () => {
-  const view = (over: Partial<FolderIndexView>): FolderIndexView => ({ id: "f", collectionId: "c", path: "/Volumes/D/Series", indexPath: "/Volumes/D/Series - CreatorBrio index", state: "running", message: null, total: 3, ready: 1, failed: [], waiting: [], current: null, ...over });
+  const view = (over: Partial<FolderIndexView>): FolderIndexView => ({ id: "f", collectionId: "c", path: "/Volumes/D/Series", indexPath: "/Volumes/D/Series - CreatorBrio index", state: "running", message: null, total: 3, ready: 1, failed: [], waiting: [], scenes: { done: 0, left: 0, attention: 0 }, current: null, ...over });
   it("names the video in hand and its step, and why indexing paused", () => {
     expect(folderStatus(view({ current: { name: "Show (2004) - S01E02 - Second (1080p).mkv", step: "transcript" } }))).toBe("S01E02 Second: writing the transcript");
     expect(folderStatus(view({ state: "paused", message: "connect its drive" }))).toBe("Paused: connect its drive.");

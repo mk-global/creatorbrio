@@ -1,53 +1,40 @@
 /**
- * What the Media Library says about scene summaries (#507, #419): how many
- * videos could be summarised, whether a cap allows a call at all, and how the
- * last run ended. The cap is on everything scene summaries ever spend in this
- * installation, so a cap at or under what is spent buys nothing. Pure; the
- * server enforces the cap.
+ * What the Media Library says about scene summaries, which are written by
+ * themselves once a video is ready: how many are done and left, what is being
+ * summarised, and whether anything needs the person. Pure.
  */
 import type { CollectionScenesView } from "./types";
 
-/** The server's own limits (`scene-run.ts`, `scenes.ts`), which the page cannot import; `tests/studio-media-library.test.ts` holds them equal. */
-export const MAX_CAP_USD = 20;
-export const CALL_CAP_USD = 1;
-
 export const dollars = (usd: number) => `$${usd.toFixed(2)}`;
 
+/** Of the collection's videos with a transcript and shots: how many are summarised, being summarised or still to be, and need a look. */
 export function sceneCounts(view: CollectionScenesView) {
-  const indexed = view.media.filter((m) => m.analysed);
-  return {
-    indexed: indexed.length,
-    summarised: indexed.filter((m) => m.scenes !== null).length,
-    /** Those a run could still make a call for: one cut short counts, since only another run settles what it may have cost. */
-    left: indexed.filter((m) => m.scenes === null).length,
-    cutShort: indexed.filter((m) => m.scenes === null && m.callUnsettled).length,
-  };
-}
-
-/** Why a typed cap cannot start a run, or the cap. */
-export function readCap(typed: string, spentUsd: number): { cap: number } | { problem: string } {
-  const text = typed.trim().replace(/^\$/, "");
-  const cap = Number(text);
-  if (text === "" || !Number.isFinite(cap) || cap <= 0) return { problem: "Enter the most scene summaries may ever spend, in US dollars." };
-  if (cap > MAX_CAP_USD) return { problem: `The highest limit is ${dollars(MAX_CAP_USD)}.` };
-  // The server starts a call only while the cap leaves room for what one is planned at; one can cost more, since its budget is checked only between turns.
-  // What is spent has fractions of a cent, so the least that works is named rounded up.
-  const least = Math.ceil((spentUsd + CALL_CAP_USD) * 100 - 1e-6) / 100;
-  if (cap < spentUsd + CALL_CAP_USD) return { problem: `Enter at least ${dollars(least)}: ${dollars(spentUsd)} is spent already, and a video starts only with ${dollars(CALL_CAP_USD)} left.` };
-  return { cap };
-}
-
-/** How the last run went, in a sentence; null before any run. */
-export function runSummary(view: CollectionScenesView): string | null {
-  const run = view.run;
-  if (!run) return null;
-  const count = (state: string) => run.media.filter((m) => m.state === state).length;
+  const count = (...states: string[]) => view.media.filter((m) => states.includes(m.state)).length;
   const done = count("summarised");
-  if (run.state === "running") return `Writing summaries: ${done} of ${run.media.length} videos done.`;
-  const rest = [
-    count("over_cap") > 0 && `${count("over_cap")} left out to stay within ${dollars(run.capUsd)}`,
-    count("failed") > 0 && `${count("failed")} failed`,
-    count("waiting") > 0 && `${count("waiting")} not indexed yet`,
-  ].filter(Boolean);
-  return `Last run: ${done} of ${run.media.length} videos have summaries${rest.length > 0 ? `, ${rest.join(", ")}` : ""}.`;
+  const left = count("pending", "running");
+  const attention = count("attention");
+  return { done, left, attention, indexed: done + left + attention };
+}
+
+/** Whether the view will change without the person doing anything, so the page reads it again. */
+export const scenesMoving = (view: CollectionScenesView): boolean => !view.ready || (view.enabled && sceneCounts(view).left > 0);
+
+/** What is happening with the summaries, in a sentence. `nameOf` names a video; `held` is true while its folder is paused by the person. */
+export function scenesStatus(view: CollectionScenesView, nameOf: (mediaId: string) => string, held: boolean): string {
+  if (!view.ready) return "Checking which videos are summarised.";
+  const { left, attention, indexed } = sceneCounts(view);
+  if (indexed === 0) return "Each video is summarised once it is ready.";
+  if (left > 0 && !view.enabled) return "Summaries are turned off on this server.";
+  const running = view.media.find((m) => m.state === "running");
+  if (running) return `Summarising ${nameOf(running.mediaId)}.`;
+  if (left > 0) return view.trouble ? "Waiting to go on." : held ? "Paused with the folder." : "Waiting for its turn.";
+  return attention > 0 ? "Finished, except the videos listed below." : "Every ready video is summarised.";
+}
+
+/** Why none is written for now and when it goes on, or null. */
+export function scenesTrouble(view: CollectionScenesView, now: number = Date.now()): string | null {
+  if (!view.trouble || !view.enabled || sceneCounts(view).left === 0) return null;
+  const at = Date.parse(view.trouble.nextAttemptAt);
+  const when = at <= now ? "now" : `at ${new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`;
+  return `${view.trouble.message.charAt(0).toUpperCase()}${view.trouble.message.slice(1)}. CreatorBrio tries again by itself ${when}.`;
 }

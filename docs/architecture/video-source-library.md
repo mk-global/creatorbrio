@@ -157,7 +157,7 @@ The threshold was measured on the qualification films ([#462](https://github.com
 
 ## Storage
 
-The library is plain files keyed by media hash and analyser version, beside the media registry, built by durable background jobs as the registry's preview files are, except the scene summaries, which a person starts (below): no database, vector store or knowledge graph.
+The library is plain files keyed by media hash and analyser version, beside the media registry, built by durable background jobs as the registry's preview files are, except the scene summaries, which a worker of their own writes after them (below): no database, vector store or knowledge graph.
 An analyser upgrade writes new files beside the old ones, and the library version changes with them.
 
 ## Analyses
@@ -193,7 +193,8 @@ Image subtitles (PGS, DVB, VobSub) are not read.
 ### Scene summaries
 
 Scene summaries group a media's shots into scenes, each with what happens and the characters present (#419, F5 on #398).
-They cost money, so they are not an analysis job: nothing queues them on import or at startup, and only a person starts them, for one collection at a time, with a cap (`src/lib/video/library/scene-run.ts`).
+They are a standard part of indexing (#519, the decision register's FD-Y): every video of every collection gets them by itself once its transcript and shots are there, and nobody starts them or enters a budget.
+One worker writes them (`src/lib/video/library/scene-run.ts`), one call at a time and beside the analysis jobs, so indexing never waits for a model and a video can be used before it is summarised.
 
 - **One call per media.** The model reads the media's shots, numbered with their times, and its transcript's sentences with their times (`scenes.ts`): never a picture.
   It answers with each scene's first shot only, so the scenes tile the shots by construction, and the server makes every id and time from the shots.
@@ -208,45 +209,43 @@ They cost money, so they are not an analysis job: nothing queues them on import 
   A name given again in other case or accents is kept once, as first spelled.
   An answer that does not start at shot 1, goes backwards, names a shot past the last, or holds a blank or hidden-character summary is refused, and the media is left without scenes.
   A summary is model text drawn from untrusted dialogue, so any later prompt that reads one treats it as data and never as instructions, as research does with its sources (`src/lib/video/autopilot/source-research.ts`).
-- **What it is written with.** The Claude CLI as structured output (`src/lib/structured-claude.ts`), with the model `claude-sonnet-5-5` at low effort pinned and the variables that would replace them removed from its environment, a budget of US$1 a call and a 5-minute deadline.
-  The CLI checks that budget only between the model's turns, so one call can cost more than US$1; its reported cost is recorded as reported, so a run's total can pass the person's cap by that overshoot, while a call whose cost is not known is counted at US$1.
-  A media whose transcript has no words gets one scene over every shot without a call, and one whose shots and dialogue exceed 200,000 characters is refused as `too_long` (reading it in parts is not built).
-- **Versions.** `creatorbrio.scenes@<prompt version>.<hash>` names the prompt, the model and effort, and the transcript's and shots' analysers, and `scenes.json` records the prompt version, model, effort and inputs with the call's cost.
+- **What it is written with.** The Claude CLI as structured output (`src/lib/structured-claude.ts`), with the model `claude-sonnet-5-5` at low effort pinned and the variables that would replace them removed from its environment, a budget for each call of US$1 for every started hour of the video, and a 5-minute deadline.
+  An episode of 44 minutes cost about US$0.13, so the budget stops a call that goes wrong and not one that costs a little more.
+  The CLI checks that budget only between the model's turns, so one call can cost more than its budget; its reported cost is recorded as reported, while a call whose cost is not known is counted at its budget.
+  A media whose transcript has no words gets one scene over every shot without a call, and one whose shots and dialogue exceed 1,000,000 characters, some twelve hours, needs attention as too long (reading it in parts is not built).
+- **Versions.** `creatorbrio.scenes@<prompt version>.<hash>` names the prompt, the model and effort, and the transcript's and shots' analysers, and `scenes.json` records the prompt version, model, effort and inputs with the call's cost and when it was written (`writtenAt`).
   The library reads the summaries whose recorded inputs are the transcript and shots it reads and whose folder is the version those inputs, the file's own prompt version, model name and effort name (`scenesIdentity`), so a file cannot claim another version than its folder's.
   A file written before the effort was recorded is read as made at the effort of the run, `low`.
   Of those it reads the newest prompt version and, at that version, the one the current model wrote, then the larger version, so the choice never depends on the order the folders are listed in.
   A file made from other inputs, damaged, mislabelled, or whose scenes do not fit the shots is passed over, so the media has no scenes (`analysers.scenes: null`) rather than the library refusing them.
-  A media whose transcript or shots change has no scenes until a person summarises it again.
-- **The cap and the ledger.** `data/video-media/scene-summaries/ledger.json` holds an entry for every call: the collection, the media, what it counts for and how it ended.
-  A call is reserved before it is made: an entry `reserved`, counted at the call's cap of US$1, is written durably first, and when it cannot be written no call is made.
-  After the call, and once its scenes are published, the entry is settled in place at the cost the CLI reported, or kept at the cap when no cost was reported (a timeout, a stop or an answer without a cost may have spent all of it).
+  A media whose transcript or shots change has no scenes until it is summarised again, which happens by itself.
+- **A video in production** reads only the summaries written before it was started (`writtenAt`; a file without one is always read), because summaries arriving by themselves would change what its claims were checked against ([video-autopilot.md](video-autopilot.md)).
+- **What is summarised.** The worker looks at every collected media when the server's first video request is made, when a video's analysis is published, when one is put in a collection, when a folder is added or resumed, and every ten minutes while something is left, as after a drive came back.
+  A media without a transcript and shots waits: it is not analysed yet, its analysis failed, its drive is away, or it is sound or a picture, which never gets them.
+  The videos of a folder the person paused wait until it is resumed; a folder that paused by itself holds nothing.
+  `CREATORBRIO_SCENE_SUMMARIES=off` in the server's environment makes no call at all, for tests and for development over a copy of real footage.
+- **What bounds the spending** is what goes wrong, not a total: there is none, so a library of any size is finished without anyone raising a limit.
+  A video is called for at most three times for the same transcript and shots, and at most three times in a day whatever they are; then it needs attention, and the person's **Try now** allows as many again.
+  A call that cost nothing (Claude signed out, out of usage or offline) never counts against its video, and one whose cost is not known counts for a day.
+  After three calls in a row without a summary, whatever the video, none is made for a minute, then one is tried, and the wait doubles up to an hour until one succeeds; the videos that never failed go first.
+  The folder a summary goes in is made before its call, so a full or read-only drive costs nothing.
+- **The ledger.** `data/video-media/scene-summaries/ledger.json` holds an entry for every call: the collection, the media, the summaries' version it was for, what it counts for and how it ended.
+  A call is reserved before it is made: an entry `reserved`, counted at the call's budget, is written durably first, and when it cannot be written no call is made.
+  After the call, and once its scenes are published, the entry is settled in place at the cost the CLI reported, or kept at the budget when no cost was reported (a timeout, a stop or an answer without a cost may have spent all of it).
   A paid answer that cannot be published or is refused settles as `failed` at its cost.
-  The person's cap is on the ledger's total, what scene summaries may ever spend in this installation, so it holds across runs and restarts; the cap itself is not stored, only the spending is.
-  Every reservation counts at its cap until it is settled, and a call starts only when the total plus US$1 stays within the cap.
-  Otherwise that media is `over_cap`, and so is each later media that would need a call; a media that already has its scenes, has no words or is not analysed yet needs none, and is not.
-  A ledger that cannot be read is never taken as empty: no run starts until it is repaired.
-  A ledger that cannot be read or written during a run ends it at once: no further call is made, and the media not yet reached are `failed` with `ledger_unwritable`.
-  A call whose settlement could not be written stays counted at its cap, which is the safe side: counting a call twice is allowed, never counting it is not.
-- **A run.** One at a time per installation, over the collection's media in order: `waiting` (no transcript and shots yet: not analysed yet, a video whose speech recognition cannot run here (whisper.cpp or its model missing) or failed, a video whose text subtitles hold no words (only sound descriptions or music notes, which speech recognition leaves to the subtitles), or audio or a picture, which never gets them), `summarised` (now, or already for these inputs, which makes no call), `over_cap`, or `failed` with `call_failed`, `call_uncertain`, `answer_refused`, `too_long`, `publish_failed`, `ledger_unwritable`, `stopped` or `internal_error`.
-  The slot for the run is claimed before anything else is read, so two starts at once never both run: the second is refused as `run_in_progress`.
-  `data/video-media/scene-summaries/run.lock` keeps the rule across processes: it names its owner's process, host and start time, is created exclusively and removed when the run ends, and a start is refused as `run_in_progress` while another live process holds it.
+  A ledger that cannot be read is never taken as empty: no call is made until it is repaired, and Media Library says so.
+  A call whose settlement could not be written stays counted at its budget, which is the safe side.
+- **One worker.** `data/video-media/scene-summaries/run.lock` keeps one call at a time across processes: it names its owner's process, host and start time, is created exclusively and removed when nothing is left to do, and another process holding it is left to its work.
   A lock whose owner process has gone is taken over.
-  A lock owned on another host, or one that cannot be read, is never broken by a run: once no server is running, an operator deletes the file.
+  A lock owned on another host, or one that cannot be read, is never broken: once no server is running, an operator deletes the file.
   Only the process holding the lock writes the ledger.
-  Nothing is retried by itself, so spending again is always a person's decision.
-  Only a summarised media is never called again for the same transcript and shots: a media that failed, was uncertain, was refused or could not be published is called again by the next run a person starts, under the cap.
-- **After a restart.** A server that stops while a call is under way leaves its reservation, counted at the cap, and the call may have been charged and may still be going.
-  The next run over that media's collection marks each such reservation `uncertain`, still counted at its cap, and does not call that media: it is `failed` with `call_uncertain`, saying the call was left unfinished and its cost is not known.
-  A run over another collection leaves it reserved and counted.
-  Until a run over its collection finds it, `GET` shows that media with `callUnsettled: true`, and the total already counts the cap.
-  The person decides what to do with it: once they have checked their Claude usage they may start another run, which treats the media like any other without scenes and makes a new call, reserved and counted at its own cap.
-  Nothing makes that call by itself.
-  Media summarised before the stop are not summarised twice, and the earlier call's cap is never taken out of the total.
+- **After a restart.** Summaries already written are found and never paid for again.
+  A server that stops while a call is under way leaves its reservation; the next one marks it `uncertain`, still counted at its budget and as one of its video's calls, and calls that video again by itself.
 
 | Route | Answers |
 |---|---|
-| `GET /api/video/library/collections/:id/scenes` | `{ collectionId, media, run, spentUsd }`: for each media whether it is analysed, how many scenes it has and from which version, and `callUnsettled` (a call is reserved for it and not settled, under way now or left by a stopped server); the last run started in this process (or null); and the ledger's total (null when it cannot be read). |
-| `POST /api/video/library/collections/:id/scenes` | `{ capUsd }`, 0.01 to 20, starts a run (202, `{ run, spentUsd }`). `invalid_cap` and `invalid_id` are 400, `collection_not_found` 404, and `run_in_progress` (a run is going here or in another process, or the run lock is owned on another host or cannot be read) and `ledger_unreadable` (the ledger cannot be read, or taking the run lock failed) 409; a missing or unknown field is 400. |
+| `GET /api/video/library/collections/:id/scenes` | `{ collectionId, enabled, ready, media, trouble, spentUsd }`: for each media its `state` (`waiting`, `pending`, `running`, `summarised` or `attention`), how many scenes it has and why it needs attention; whether every media was looked at since the server started (`ready`); why no call is made for now and when one is tried again (`trouble`, or null); and the ledger's total for all collections (null when it cannot be read). It is answered from the server's memory, so following a long series reads no transcripts. |
+| `POST /api/video/library/collections/:id/scenes` | `{ action: "retry" }` has the collection's videos that need attention tried again and ends any wait (202). `invalid_id` and `invalid_field` are 400, `collection_not_found` 404. |
 
 Both are a person's, over the Production API's authority; agents are refused.
 No response, ledger entry or log holds dialogue, a summary or a path.
@@ -360,11 +359,11 @@ It adds nothing to what a video goes through: each is [referenced](video-media-r
 - **Failures.** A video with a fault of its own is marked failed with the reason, and the next one follows.
   A folder that cannot be reached, or something that needs setting up, pauses the folder with the reason, and so do three videos in a row that the disk stopped.
   Resume looks for new videos, tries the failed ones once more and goes on.
-- **No paid work.** [Scene summaries](#scene-summaries) still start only when a person gives a cap.
+- **Scene summaries** follow by themselves once a video is ready ([above](#scene-summaries)); the next video never waits for them, and Pause holds them too.
 
 | Route | Answers |
 |---|---|
-| `GET /api/video/library/folders` | `{ folders }`: each with its path (`path`), its working folder's path (`indexPath`), its state (`running`, `paused` with a `message` when it paused by itself, `finished`), how many videos it has and how many are ready, the failed ones by name with the reason, the names of those not in the library yet (`waiting`), and the video in hand with its step. |
+| `GET /api/video/library/folders` | `{ folders }`: each with its path (`path`), its working folder's path (`indexPath`), its state (`running`, `paused` with a `message` when it paused by itself, `finished`), how many videos it has and how many are ready, the failed ones by name with the reason, the names of those not in the library yet (`waiting`), how many of its ready videos are summarised, still will be, and need attention (`scenes`), and the video in hand with its step. |
 | `POST /api/video/library/folders` | `{ collectionId, path }` starts indexing (202, `{ folder }`), or goes on with a folder already added. `invalid_id`, `invalid_path`, `not_a_folder`, `inside_data_directory`, `folder_too_large` and `no_videos` are 400; `folder_unreadable` is 403; `not_found` and `collection_not_found` are 404; `folder_not_writable` is 409. |
 | `POST /api/video/library/folders/:id` | `{ action: "pause" }` or `{ action: "resume" }` (200, `{ folder }`); `folder_not_indexed` is 404. |
 | `GET /api/video/library/browse?path=` | `{ path, parent, folders, videos }`: the names and paths of the folders inside one and of the supported videos directly in it, or, without a path, the connected drives and the home folder with `videos` empty. |

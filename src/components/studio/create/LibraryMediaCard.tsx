@@ -51,7 +51,9 @@ export function ReadinessLine({ readiness }: { readiness: MediaReadiness | undef
       </span>
       {readiness.words !== null && <span>{count(readiness.words)} words</span>}
       {readiness.shots !== null && <span>{count(readiness.shots)} shots</span>}
-      {readiness.scenes !== null && <span>{count(readiness.scenes)} scenes</span>}
+      {readiness.scenes !== null && <span>{count(readiness.scenes)} {readiness.scenes === 1 ? "scene" : "scenes"}</span>}
+      {readiness.summary === "running" && <span>Summarising scenes…</span>}
+      {readiness.summary === "pending" && <span>Scenes to come</span>}
     </span>
   );
 }

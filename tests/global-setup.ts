@@ -39,6 +39,8 @@ import { chromiumPath } from "./helpers/native-pdf";
 import { censusAvailable, createTestRun, endAbandonedRuns, endTestRun } from "./helpers/browser-census";
 
 export default async function setup(): Promise<() => Promise<void>> {
+  // Summaries are written by themselves for every video in a collection, by the real Claude CLI: a test asks for them by name.
+  process.env.CREATORBRIO_SCENE_SUMMARIES = "off";
   nameRunnerBrowserInCi();
   const removeHome = makeSyntheticHome();
   let teardown: (() => Promise<void>) | void;

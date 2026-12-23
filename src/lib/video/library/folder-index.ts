@@ -19,7 +19,8 @@
  *   One whose drive is away, or that needs something set up, pauses and says
  *   why; a video with a fault of its own is marked failed and passed over.
  *   `resume` looks for new videos, tries the failed ones once more and goes on.
- * - No paid work: scene summaries still start only with a person's cap (#419).
+ * - A video's scenes are summarised once it is ready, by `scene-run.ts` and not
+ *   here: the next video never waits for a model, and a pause holds both.
  */
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
@@ -169,6 +170,12 @@ export class FolderIndexer {
     const folder = await this.known(id);
     if (folder.state === "running") await this.save(folder, { state: "paused", message: undefined });
     return folder;
+  }
+
+  /** The media of the folders a person paused, whose summaries wait too; a folder that paused by itself holds nothing. */
+  async pausedMedia(): Promise<Set<string>> {
+    const paused = (await this.list()).filter((f) => f.state === "paused" && !f.message);
+    return new Set(paused.flatMap((f) => f.files.flatMap((file) => (file.mediaId ? [file.mediaId] : []))));
   }
 
   /** The video being processed now, if it is this folder's: one in hand when the folder is paused is finished first. */

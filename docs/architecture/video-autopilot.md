@@ -181,6 +181,7 @@ Every claim of a narrated run is assessed once per content, except a person's ow
   After any change that rewrote or regrouped that document (a corrected word anywhere in it, or scene summaries written after research, which group the documents by scene), the quote is read where the collection's transcript says it as whole words (`searchText`, then the quote check's whole-word rule), once and only once.
   `contextOf` then gives the sentences that hold those words, up to three sentences before and after them, crossing scene boundaries, and the summary of the scene the cited words start in.
   The window always holds the cited words.
+  Scene summaries are written by themselves while footage is indexed (#519), so a run reads only those written before its production was created: one that arrives later changes no window and buys no verification again.
   Such a claim gets the verifier's instructions with a transcript addendum: the transcript does not say who speaks, and the neighbouring sentences and the model-written scene summary are context for reading the cited words, never evidence on their own.
   A source is a transcript when research over a collection made it (a `document` it retrieved itself), told from the source as stored, never cut from the stored text.
   Its passage is missing, under today's rules, only when the transcript no longer says the quote, says it in more than one place, or the window would not hold it; the reasons then say the collection's transcript changed.
