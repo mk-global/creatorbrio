@@ -27,6 +27,7 @@ Research (#343) runs first in a `narrated` run, and within a narration budget th
 | `research` (narrated runs only) | web search, page reading and model (`researcher`); for a run made from a source collection, the collection's transcripts instead | the instruction, the links in it and the brief's questions; for a collection, the instruction, the questions and the collection's research documents with their scene summaries | sources and claims with quoted evidence in the research dossier, in one change set, and each cited page's or document's text as a side file; see [Research](#research) |
 | `verify-claim` (per claim, narrated runs only) | model (`verifier`), or deterministic | the claim's content basis (its text, sources, evidence and their stored text), the prompt and rubric versions | the claim's verdict, reason and quote check, through the service-only verdict operation; see [Claim verification](#claim-verification) |
 | `script` (narrated runs only) | model (`director.script`) | the brief, its target length, the format, the brand name, the claims that may be narrated and the voice's measured rate ([Length](#length)); for a run made from a source collection, also each claim's evidence quotes and where each resolves in the collection's transcript now | the chaptered script with its hooks, and one title-card scene per section titled by its chapter, in one change set; a source script's dialogue sections hold quoted lines anchored to the footage, which the change set registers as a-roll; see [Script](#script) |
+| `review-story` and `rewrite-story` (runs made from a source collection only) | model (`critic.editorial`, then `director.script`) | the draft of the source script, before it is committed; the brief and the claims are read as context | advice about the story as a whole, kept with the step, and at most one rewrite of the draft, which is what is then committed; see [The story as a whole](#the-story-as-a-whole) |
 | `revise-line` (per line, narrated runs only) | model (`director.script`) | the line, its neighbours, what the claims it cites say now and the claims it may cite; for a run made from a source collection, also each of those observations' quotes in the transcript windows the verifier reads them in, under a prompt version of its own (#482) | that one line rewritten, in a change set scoped to the line and its scene; only after a claim it cites changed, and never for a line a person edited or in a scene they locked |
 | `review-chapter` (per chapter, narrated runs only) | model (`critic.editorial`) | the lines automatic production wrote in the chapter, the titles it set on its scenes, the chapter's own title and the claims those lines cite, whether any claim assessed as supported may be cited at all, the rubric and prompt versions, and for a run made from a source collection the transcript windows of the observations those lines cite (#482) and the chapter's quoted lines, in place as the film's own words, never judged (#485); the brief, the neighbouring lines, the earlier chapters' lines and the chapter's earlier repair rounds are read as context only | findings against the editorial rubric, kept in the step ledger; see [Editorial review](#editorial-review) |
 | `repair-chapter` (per chapter and round, narrated runs only) | model (`director.script`) | the chapter's lines in their sections with what may change marked, its material findings, the claims it may cite, what its earlier rounds found and changed and the rubric and prompt versions, and for a run made from a source collection the transcript windows of the observations it may cite (#482) and the chapter's quoted lines, in place as the film's own words, never changed (#485); the earlier chapters' lines are read as context only | the chapter as it should read: lines reworded, added, split, moved and removed, in one change set scoped to those lines and the scenes that show them, and remembered as written like the script's lines; at most two rounds per chapter |
@@ -396,6 +397,40 @@ A collection change that leaves those passages where they were buys no new scrip
 While a script is due, a pass whose library cannot be read, or no longer holds the collection, stops with a reason the person sees before any model call; a script present never reads the library.
 A dialogue scene is then realized as the film saying its words, and the render waits while one lacks its film clip or while the pass reports one it cannot realize (`dialogue_not_realized`, for example without the source library, or a scene that also holds narrator lines; [Narration](#narration), #483, #489).
 Beat scenes in a source script come next under #398.
+
+### The story as a whole
+
+A source script can have good chapters and still not be a story (#515).
+So its writer plans before it writes, and one editor reads the whole draft before anything is committed or recorded.
+What makes good commentary is in the [storytelling guide](../research/video-studio/storytelling-guide.md); the prompts apply it without naming any film.
+
+**The plan** (`story` in the answer, `src/lib/story-plan.ts`) is the question the video raises, its point of view, its beats, each linked to the one before by cause, contrast or discovery, how the ending answers, and any point a still or an original illustration would make clearer.
+The writer offers two or three openings that differ in kind and says why the first is the best supported.
+The first section may be a dialogue section, so a video can open on the footage.
+The plan is stored on the storyboard's structure (`structure.plan`, schema 8) and the openings with their reasons on the script; the recorded opening is always the script's real first line.
+A plan that is missing or malformed is left out and never refuses a script.
+
+**Tones.** A narrator line may carry one of the seven narration tones, stored as that line's delivery, apart from its words, its captions and its transcript check ([Eleven v4](video-narration.md#eleven-v4)).
+
+**The review** (`story-review.ts`, `STORY_REVIEW_VERSION`) reads the plan and every line in the order it is heard, the footage's own words included, with estimated times.
+It judges the opening, the reason to stay, how parts connect, repetition, what each quotation is for, whether it sounds spoken, and whether the ending answers the opening.
+It judges no facts: the chapter reviews do that afterwards and still fail closed.
+
+**One rewrite.** A material finding buys one rewrite of the whole draft, checked exactly as the draft was, quotations resolved again.
+The rewrite is reviewed once, and is kept unless that review finds more material problems than the draft had.
+A rewrite the script's checks refuse leaves the draft in place.
+
+**Advice.** What is still open is reported as `story_note` on every pass until the person approves the script, and the Studio's Story tab lists it.
+It never holds the video, asks for a decision or buys a call.
+A note about a line is dropped once that line changes.
+A review with no usable answer lets the script go on and is reported as `story_not_reviewed`.
+A call the provider fails stops the pass as any model step does, and after three tries the script goes on without the review.
+
+This happens while the script is a draft in the step ledger, so it cannot reach a person's edit, a locked scene or a recorded take, and a committed script is never reviewed or rewritten whole again, whatever version changes.
+The script's record names its review (`outputs.story`), and each call is stored under the draft it was made for, so a restart buys neither again.
+
+**The playbook** ([video-playbook.md](video-playbook.md)) is read by the researcher, to choose what to look for, and by the writer, the story editor, the chapter critic and the repairer.
+The fact verifier never sees it.
 
 ### Length
 
@@ -793,6 +828,9 @@ If the run cannot be started after the production was created (its run record ca
 
 ## Limits
 
+- The whole-story plan, review and rewrite are for videos made from footage. A video about a topic keeps the script step above, with the brand's playbook.
+- The story review reads a transcript's words and estimated times, never the picture or the recorded voice.
+- A chapter repair after the story review can still change a join between two chapters; it is not reviewed as a whole again.
 - Each commit section is one undo step, under the store's 100-step history limit.
 - Automatic labels beyond the newest ten that the run created are removed; a person's labels, and `auto-` labels a person made before #280, are never removed.
 - The outline and the script are never regenerated whole, so a changed instruction does not change an existing video; only lines whose claims changed are revised.

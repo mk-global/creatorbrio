@@ -182,6 +182,14 @@ describe("schema versions and migrations", () => {
     expect(result.production.brief.playbook).toBeUndefined();
   });
 
+  it("admits a storyboard's story plan and refuses a malformed one (#515)", () => {
+    const doc = scriptProduction();
+    const plan = { question: "Why?", angle: "Because of the warning.", beats: [{ beat: "One.", link: "opening" }, { beat: "Two.", link: "cause" }], ending: "So." };
+    const planned = (value: unknown) => ({ ...doc, storyboard: { ...doc.storyboard!, structure: { pattern: "explainer", hookSceneId: doc.storyboard!.scenes[0].id, targetDurationMs: 1000, rationale: "r", plan: value } } });
+    expect(admitFrozen(planned(plan)).ok).toBe(true);
+    for (const bad of [null, { ...plan, beats: [] }, { ...plan, question: "" }, { ...plan, more: 1 }]) expect(admitFrozen(planned(bad)).ok).toBe(false);
+  });
+
   it("admits a line's authorship stamp and refuses a malformed one (#380)", () => {
     const doc = scriptProduction();
     const line = doc.script!.sections[0].lines[0];

@@ -190,7 +190,7 @@ export function BrandVoiceFields({ form, onChange, stored, keptPronunciations }:
           </label>
           <input id="voice-name" className="field" value={form.voiceName ?? ""} maxLength={80} autoComplete="off" aria-describedby="voice-name-hint" onChange={(e) => set({ voiceName: e.target.value })} />
           <p id="voice-name-hint" className="mt-1.5 text-[13px] text-graphite">
-            What you call this voice. Video Studio shows it beside the voice ID.
+            What you call this voice. Video Studio shows it with the voice ID and the model.
           </p>
         </div>
       )}

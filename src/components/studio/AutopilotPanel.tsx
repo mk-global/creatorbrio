@@ -158,7 +158,7 @@ export function AutopilotPanel({ autopilot }: { autopilot: ReturnType<typeof use
                 </Button>
               </form>
               <NarrationBudgetForm budget={run.budget} busy={busy} enabled={controlsEnabled} set={setNarrationBudget} say={say} />
-              <VideoVoice busy={busy} working={working} />
+              <VideoVoice busy={busy} working={working} narrated={run.budget.narrationCapCharacters !== null} />
             </div>
           </div>
           {/* Decorative, so hidden from assistive technology, which reads the content itself. Pinned to the box's foot inside it, clear of a scroll bar, taking no space. */}

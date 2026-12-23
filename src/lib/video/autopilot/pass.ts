@@ -25,7 +25,7 @@ import { readFile } from "node:fs/promises";
 
 import { AUTO_LABEL_PREFIX, heldBy, type ProductionOp, type ScopeTarget } from "@/lib/video/production/changes";
 import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, sceneMs, writeBackground, footagePieces, framesFor, type SceneFootage } from "./materialize";
-import { withPlaybookRule } from "@/lib/video-playbook";
+import { playbookFacts, withPlaybookJudgeRule, withPlaybookRule } from "@/lib/video-playbook";
 import { footageCandidates, snapRange } from "@/lib/video/library/composition";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import { CHECK_POLICY, checkRender, checkScene, RENDER_VALIDATOR, SCENE_VALIDATOR, type RenderEvidence } from "./checks";
@@ -51,8 +51,9 @@ import { findSourceLinks, retrieveLinks, withoutSourceLinks, type SourceOutcome 
 import { claimBasis, currentVerification, lineNarratable, narratableClaimIds, needsVerification } from "@/lib/video/production/claims";
 import { isCaptionsClip } from "@/lib/video/capabilities/catalog";
 import { sceneCaption, sceneCaptionSource } from "@/lib/video/production/narration";
-import { isLineRevision, isScriptProposal, lineDigest, narratableClaims, parseScript, proposedLines, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, scriptBudget, scriptInput, scriptOps, type NarratableClaim } from "./script";
-import { parseSourceScript, resolveEvidence, sourceOffer, sourceScriptInput, sourceScriptInputs, SOURCE_SCRIPT_SCHEMA, SOURCE_SCRIPT_SYSTEM_PROMPT, type SourceOffer } from "./source-script";
+import { isLineRevision, isScriptProposal, lineDigest, narratableClaims, parseScript, proposedLines, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, scriptBudget, scriptInput, scriptOps, type NarratableClaim, type ScriptBudget, type ScriptProposal } from "./script";
+import { parseSourceScript, resolveEvidence, sourceOffer, sourceScriptInput, sourceScriptInputs, SOURCE_SCRIPT_PROMPT_VERSION, SOURCE_SCRIPT_SCHEMA, SOURCE_SCRIPT_SYSTEM_PROMPT, type SourceOffer } from "./source-script";
+import { isStoryNotes, materialNotes, parseStoryNotes, STORY_REVIEW_SCHEMA, STORY_REVIEW_VERSION, STORY_REWRITE_VERSION, storyEditorPrompt, storyReviewInput, storyRewriteInput, storyRewritePrompt, storySeconds, type StoryNote } from "./story-review";
 import { expectedSceneMs, speechMs } from "./scene-length";
 import { DEFAULT_RATE, measuredRate, type VoiceRate } from "./voice-rate";
 import { automaticMayRevise, citesOf, isWrittenLine, judgeLine, LINE_WRITERS, lineMemories, linksDigest, memoryOutputs, type ClaimBases, type LineMemory } from "./line-memory";
@@ -650,7 +651,8 @@ export class Pass {
       if (fp && last && last.fingerprint !== fp.fingerprint) {
         if (reading !== null && changedInputs(last.inputs, fp.inputs).includes("documents")) {
           this.findings.push({ code: "source_collection_changed", severity: "info", message: "the source collection's transcripts or scene summaries changed after research was done; the research is kept as it is, and a new production researches them again" });
-        } else {
+        } else if (changedInputs(last.inputs, fp.inputs).some((name) => name !== "prompt")) {
+          // Research made for an earlier prompt is current for the person: only what they asked for can make it out of date.
           this.findings.push({ code: "instruction_changed", severity: "info", message: "the instruction changed after research was done; the research is kept as it is" });
         }
       }
@@ -1136,6 +1138,7 @@ export class Pass {
       if (last && !unchanged(last) && (last.inputs.brief !== digest(inputs.brief) || last.inputs.target !== digest(inputs.target))) {
         this.findings.push({ code: "instruction_changed", severity: "info", message: "the brief or its target length changed after the script was written; the script is kept as it is" });
       }
+      if (last) await this.reportStoryNotes(last);
       this.report("script", unit, "reused", last && unchanged(last) ? "unchanged" : "a script is present; it is never rewritten whole", started);
       return;
     }
@@ -1152,8 +1155,8 @@ export class Pass {
     let why = claims.length === 0 ? "no script yet; no claim may be narrated, so it states no facts" : "no script yet";
     // A record of these exact inputs is used again whatever it holds: a damaged one is stopped on below, never replaced by a new paid call.
     const reusable = record?.status === "committing" || record?.status === "succeeded";
+    const budget = scriptBudget(this.doc, rate);
     if (!reusable) {
-      const budget = scriptBudget(this.doc, rate);
       const bought = await this.callModel({
         role: "director.script",
         // Its attempts are counted without the rate, so a rate that moved between them never allows more.
@@ -1179,15 +1182,133 @@ export class Pass {
     } else {
       why = "committing the script written earlier for these inputs; no new model call";
     }
-    const proposal = record!.proposal;
-    if (!isScriptProposal(proposal, this.knownClaimIds())) throw new Stop("failed", STORED_SCRIPT_INVALID);
+    if (!isScriptProposal(record!.proposal, this.knownClaimIds())) throw new Stop("failed", STORED_SCRIPT_INVALID);
+    // The whole story is read, and rewritten at most once, while the script is still a draft (#515): a record that names its review is never reviewed again.
+    if (source && record!.status === "committing" && record!.outputs.story === undefined) record = await this.settleStory(record!, claims, source, collectionId!, budget);
+    const proposal = record!.proposal as ScriptProposal;
     const outputs = this.lineOutputsOf(record!, this.knownClaimIds());
     if (claims.length === 0) this.findings.push({ code: "no_narratable_claims", severity: "info", message: "no claim was assessed as supported by its sources, so the script states no facts" });
     // A quoted line's footage is registered as the production's a-roll in the same change set; a commit reads no library (#477).
     await this.commit("Narrated script", [{ id: record!.changeSetId!, ops: scriptOps(proposal, rate.wpm, { fps: this.doc.format.fps, present: new Set(this.doc.media.map((m) => m.mediaId)) }) }]);
     await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs: { ...outputs, scenes: digest(this.sceneIds()) }, at: this.deps.now() });
+    if (source) {
+      const { total, dialogue } = storySeconds(proposal, rate.wpm, this.doc.format.fps);
+      why = `${why}; about ${total} seconds, ${dialogue} of them the footage's own words`;
+      await this.reportStoryNotes(record!);
+    }
     this.report("script", unit, "ran", why, started, cost, model);
     await this.advanceStage("storyboard", [record!.fingerprint]);
+  }
+
+  /**
+   * Reads a source script's draft whole and rewrites it at most once (#515), before it is committed, so nothing of the
+   * person's is ever in its reach and no narration has been bought. Returns the script's record, holding the draft or
+   * the rewrite and naming the review of the one it holds (`outputs.story`), written before the commit so a restart
+   * reviews nothing twice. Both calls are recorded by the draft they were made for: a pass that stopped between them
+   * goes on from what it bought. What is still open is advice (`reportStoryNotes`), never a hold: a review that gives no
+   * usable answer, or a rewrite the script's own checks refuse, leaves the draft as it is.
+   */
+  private async settleStory(record: StepRecord, claims: NarratableClaim[], source: { offer: SourceOffer; library: SourceLibrary }, collectionId: string, budget: ScriptBudget): Promise<StepRecord> {
+    const draft = record.proposal as ScriptProposal;
+    const first = await this.reviewStory(draft, claims, budget);
+    let kept: { proposal: ScriptProposal; review: string } = { proposal: draft, review: first?.fingerprint ?? "none" };
+    const material = materialNotes(first?.notes ?? []);
+    if (material.length > 0) {
+      const rewritten = await this.rewriteStory(draft, material, claims, source, collectionId, budget);
+      if (rewritten) {
+        const second = await this.reviewStory(rewritten, claims, budget);
+        // The rewrite is kept unless its own review finds it worse than the draft was.
+        if (!second || materialNotes(second.notes).length <= material.length) kept = { proposal: rewritten, review: second?.fingerprint ?? "none" };
+      }
+    }
+    const settled: StepRecord = { ...record, proposal: kept.proposal, outputs: { ...this.writtenOutputs(proposedLines(kept.proposal)), story: kept.review } };
+    await this.deps.ledger.writeStep(settled);
+    return settled;
+  }
+
+  /** The whole-story review of one draft (#515), bought once; null when no usable answer came, which the report says. */
+  private async reviewStory(draft: ScriptProposal, claims: NarratableClaim[], budget: ScriptBudget): Promise<{ notes: StoryNote[]; fingerprint: string } | null> {
+    const started = Date.now();
+    const unit = this.productionId;
+    const fp = fingerprint({ kind: "review-story", unit, inputs: { draft, prompt: STORY_REVIEW_VERSION } });
+    const stored = await this.deps.ledger.readStep(fp.fingerprint);
+    if (stored?.status === "succeeded" && isStoryNotes(stored.proposal)) return { notes: stored.proposal, fingerprint: fp.fingerprint };
+    if ((await this.attemptsMade(fp.fingerprint, "critic.editorial")) >= MAX_ATTEMPTS) {
+      this.report("review-story", unit, "skipped", `the review was tried ${MAX_ATTEMPTS} times without an answer; the script goes on without it`, started);
+      return null;
+    }
+    const bought = await this.callModel({
+      role: "critic.editorial",
+      fingerprint: fp.fingerprint,
+      step: { kind: "review-story", unit, started },
+      what: "the review of the whole story",
+      exhausted: "the review of the whole story could not be made",
+      systemPrompt: storyEditorPrompt(this.doc.brief.playbook),
+      schema: STORY_REVIEW_SCHEMA,
+      input: storyReviewInput(this.doc, this.deps.brand.name, claims, draft, budget),
+    });
+    const parsed = parseStoryNotes(bought.output, draft);
+    if (!parsed.ok) {
+      this.report("review-story", unit, "skipped", `${parsed.message}; the script goes on without it`, started, bought.costUsd, bought.model);
+      return null;
+    }
+    const open = materialNotes(parsed.notes).length;
+    await this.deps.ledger.writeStep(this.record("review-story", unit, fp, { proposal: parsed.notes, outputs: { material: String(open) }, costUsd: bought.costUsd, model: bought.model }));
+    this.report("review-story", unit, "ran", open === 0 ? "the draft holds together" : `${open} ${open === 1 ? "thing" : "things"} would lose a viewer`, started, bought.costUsd, bought.model);
+    return { notes: parsed.notes, fingerprint: fp.fingerprint };
+  }
+
+  /** The one rewrite of a draft for what its review found (#515), checked as the draft was; null when it was refused, and then the draft stands. */
+  private async rewriteStory(draft: ScriptProposal, material: StoryNote[], claims: NarratableClaim[], source: { offer: SourceOffer; library: SourceLibrary }, collectionId: string, budget: ScriptBudget): Promise<ScriptProposal | null> {
+    const started = Date.now();
+    const unit = this.productionId;
+    const fp = fingerprint({ kind: "rewrite-story", unit, inputs: { draft, findings: material, prompt: STORY_REWRITE_VERSION, source: SOURCE_SCRIPT_PROMPT_VERSION } });
+    const stored = await this.deps.ledger.readStep(fp.fingerprint);
+    if (stored?.status === "succeeded" && isScriptProposal(stored.proposal, this.knownClaimIds())) return stored.proposal;
+    // One rewrite: an answer that was refused is not asked for again.
+    if (stored?.status === "failed" || (await this.attemptsMade(fp.fingerprint, "director.script")) >= MAX_ATTEMPTS) return null;
+    const { fps, maxDurationMs } = this.doc.format;
+    const bought = await this.callModel({
+      role: "director.script",
+      fingerprint: fp.fingerprint,
+      step: { kind: "rewrite-story", unit, started },
+      what: "the rewrite of the story",
+      exhausted: "the rewrite of the story could not be made",
+      systemPrompt: storyRewritePrompt(this.doc.brief.playbook),
+      schema: SOURCE_SCRIPT_SCHEMA,
+      input: storyRewriteInput(sourceScriptInput(this.doc, this.deps.brand.name, claims, source.offer, budget), claims, draft, material, budget.wpm, fps),
+    });
+    const parsed = parseSourceScript(bought.output, claims, source.offer, source.library, collectionId, budget, { maxDurationMs, fps });
+    const paid = { costUsd: bought.costUsd, model: bought.model };
+    if (!parsed.ok) {
+      await this.deps.ledger.writeStep(this.record("rewrite-story", unit, fp, { status: "failed", failure: parsed.message, ...paid }));
+      this.report("rewrite-story", unit, "skipped", `the rewrite was not usable (${parsed.message}), so the draft is kept`, started, bought.costUsd, bought.model);
+      return null;
+    }
+    await this.deps.ledger.writeStep(this.record("rewrite-story", unit, fp, { proposal: parsed.proposal, ...paid }));
+    this.report("rewrite-story", unit, "ran", `the whole story, once, for ${material.length} ${material.length === 1 ? "finding" : "findings"}`, started, bought.costUsd, bought.model);
+    return parsed.proposal;
+  }
+
+  /**
+   * What the whole-story review still advises about the script as it was committed (#515), as notes on every pass until
+   * the person approves the script. A note about a line is dropped once the line no longer says what was reviewed.
+   */
+  private async reportStoryNotes(script: StepRecord): Promise<void> {
+    const review = script.outputs.story;
+    if (review === undefined || this.doc.script?.status === "approved") return;
+    if (review === "none") {
+      this.findings.push({ code: "story_not_reviewed", severity: "info", message: "the story as a whole could not be reviewed; read the script through once before you publish" });
+      return;
+    }
+    const stored = await this.deps.ledger.readStep(review);
+    if (!stored || !isStoryNotes(stored.proposal) || !isScriptProposal(script.proposal, this.knownClaimIds())) return;
+    const lines = proposedLines(script.proposal);
+    for (const note of stored.proposal) {
+      const reviewed = note.line === null ? null : lines[note.line];
+      if (reviewed === undefined || (reviewed && this.findLine(reviewed.id)?.line.text !== reviewed.text)) continue;
+      this.findings.push({ code: "story_note", severity: "info", ...(reviewed ? { lineIds: [reviewed.id] } : {}), message: `${reviewed ? `"${excerpt(reviewed.text)}": ` : ""}${note.problem} Suggestion: ${note.fix}` });
+    }
   }
 
   /**
@@ -1605,7 +1726,7 @@ export class Pass {
       step: { kind: "review-chapter", unit, started },
       what: "a chapter's editorial review",
       exhausted: `a chapter's editorial review was attempted ${MAX_ATTEMPTS} times without a usable answer; edit the chapter to try again`,
-      systemPrompt: this.sourceDriven() ? SOURCE_CRITIC_SYSTEM_PROMPT : CRITIC_SYSTEM_PROMPT,
+      systemPrompt: withPlaybookJudgeRule(this.sourceDriven() ? SOURCE_CRITIC_SYSTEM_PROMPT : CRITIC_SYSTEM_PROMPT, this.doc.brief.playbook),
       schema: this.sourceDriven() ? SOURCE_CRITIC_SCHEMA : CRITIC_SCHEMA,
       input: criticInput(this.doc, view, earlier, (await this.voiceRate()).wpm, windows === null ? null : windows.byClaim),
     });
@@ -1710,9 +1831,9 @@ export class Pass {
         step: { kind: "repair-chapter", unit, started },
         what: "a chapter's repair",
         exhausted: `a chapter's repair was attempted ${MAX_ATTEMPTS} times without being kept; edit the chapter yourself to settle its findings`,
-        systemPrompt: windows === null ? REPAIR_SYSTEM_PROMPT : SOURCE_REPAIR_SYSTEM_PROMPT,
+        systemPrompt: withPlaybookRule(windows === null ? REPAIR_SYSTEM_PROMPT : SOURCE_REPAIR_SYSTEM_PROMPT, this.doc.brief.playbook),
         schema: REPAIR_SCHEMA,
-        input: repairInput(view, material, changeable, claims, { rounds: history.earlier, roomMs: roomMs(this.doc), ...(windows === null ? {} : { source: { claims: windows.claims, passages: windows.byClaim } }) }),
+        input: repairInput(view, material, changeable, claims, { playbook: playbookFacts(this.doc.brief.playbook, this.doc.brief.targetDurationMs, this.doc.workflow === "hybrid"), rounds: history.earlier, roomMs: roomMs(this.doc), ...(windows === null ? {} : { source: { claims: windows.claims, passages: windows.byClaim } }) }),
       });
       cost = bought.costUsd;
       model = bought.model;

@@ -213,9 +213,9 @@ export class StudioApi {
     return (await this.call<{ plan: AuditionPlanView }>("POST", "/api/video/narration/auditions", body)).plan;
   }
 
-  /** Prepares a sample, which an ElevenLabs voice is billed for: `agreedCharacters` is what the person was shown. */
-  async prepareAudition(body: AuditionBody, agreedCharacters: number): Promise<AuditionView> {
-    return (await this.call<{ audition: AuditionView }>("POST", "/api/video/narration/auditions", { ...body, agreedCharacters })).audition;
+  /** Prepares a sample, which an ElevenLabs voice is billed for: `agreedCharacters` is what the person was shown, `again` that they accept paying anew where an earlier request may have been charged. */
+  async prepareAudition(body: AuditionBody, agreedCharacters: number, again = false): Promise<AuditionView> {
+    return (await this.call<{ audition: AuditionView }>("POST", "/api/video/narration/auditions", { ...body, agreedCharacters, ...(again ? { again } : {}) })).audition;
   }
 
   /** Keeps a lesson for a brand's next videos. */

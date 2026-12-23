@@ -227,7 +227,12 @@ A voice can be compared on Eleven v4 and Multilingual v2 at the same time.
   **Choose from my voices** reads the account's first 100 voices by name (`GET /v2/voices`), which ElevenLabs does not bill, and only when pressed.
 - **A sample is prepared once.**
   It is named by what the engine is sent (voice, model, delivery, words, cues and adapter version) and kept in `data/narration-auditions/`, listed in `data/narration-auditions.json`; a second press while one is being prepared waits for it.
-  A failure is shown with whether it may have been charged, and is never tried again by itself.
+  Only the pronunciations its words use are part of it.
+  A failure is never tried again by itself.
+- **A charge is never lost from sight** (#515).
+  A paid request is written to the list before it is sent, and struck out only when its sample is kept or the refusal is known to have charged nothing.
+  So a server that stopped, a sample that could not be saved or an answer that never came is said beside the voice, after a reload too, with what was charged when that is known.
+  Preparing that sample again is a press on **Prepare again**, which sends `again`; without it the server refuses (409 `audition_unsettled`) and sends nothing.
 - **A sample without word timings is kept**, because it was paid for and can be heard; the screen says that a video may not be able to use the voice.
   A video's narration still refuses such a take.
 - **Choosing is not saving.** **Use this voice** fills in the form; the brand's own **Save** keeps it.

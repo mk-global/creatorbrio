@@ -7,7 +7,10 @@
  * as wanted. Preparing one is the only thing here that can cost anything. It
  * happens only when the person asks for that sample with the number of
  * characters they were shown, and a sample already prepared, or being
- * prepared, is never asked for again.
+ * prepared, is never asked for again. A paid request is written down before it
+ * is sent and struck out only when it is known not to have been charged, or
+ * its sample is kept (#515), so a crash, a failed save or an answer that never
+ * came is said, and preparing that sample again takes a press that says so.
  *
  * The audio is `data/narration-auditions/<id>.wav`, listed in
  * `data/narration-auditions.json`. Neither holds a key.
@@ -19,8 +22,8 @@ import path from "node:path";
 import { mutateData, readDataSafe } from "@/lib/data";
 import { NARRATION_TONES, type NarrationDirection, type NarrationEngineName, type NarrationTone } from "@/types/production";
 import { DEFAULT_NARRATION_MODELS, deliverySent, engineFor, narrationAdapterVersion, sentWithCues } from "./config";
-import type { NarrationEngine, SectionDirection } from "./types";
-import { normalizedText, spokenText } from "./words";
+import { NarrationError, type NarrationEngine, type SectionDirection } from "./types";
+import { normalizedText, pronunciationsUsed, spokenText } from "./words";
 
 const INDEX = "narration-auditions.json";
 const FOLDER = "narration-auditions";
@@ -57,12 +60,21 @@ export interface AuditionPlan {
   characters: number;
   /** The sample, when it was prepared before. */
   prepared: Audition | null;
+  /** An earlier paid request for this sample that left none, and may have been charged: when, and the characters charged when that is known (#515). */
+  unsettled: { at: string; charged: number | null } | null;
 }
 
 /** The characters the person was shown are not what this sample would be billed now. */
 export class AuditionEstimateChanged extends Error {
   constructor(readonly characters: number) {
     super("the sample changed since its cost was shown");
+  }
+}
+
+/** An earlier request for this sample may have been charged, and the person has not said to pay for it again. */
+export class AuditionUnsettled extends Error {
+  constructor() {
+    super("an earlier request for this sample may have been charged");
   }
 }
 
@@ -101,7 +113,10 @@ function resolve(r: AuditionRequest): Resolved {
   const { tone, ...rest } = r.direction;
   // The voice's usual tone opens the sample when the sample gives none, as it opens a section.
   const opening = tone && tones[0]?.atWordIndex !== 0 ? [{ atWordIndex: 0, tone }] : [];
-  const direction: SectionDirection = { ...rest, ...(opening.length + tones.length > 0 ? { tones: [...opening, ...tones] } : {}) };
+  // Only the pronunciations the sample's words use, so adding one for another word makes no new sample to pay for (#515).
+  const given = normalizedText(text, r.direction.pronunciations);
+  const used = pronunciationsUsed(given.text, given.pronunciations);
+  const direction: SectionDirection = { ...rest, pronunciations: Object.keys(used).length > 0 ? used : undefined, ...(opening.length + tones.length > 0 ? { tones: [...opening, ...tones] } : {}) };
   const model = r.model ?? DEFAULT_NARRATION_MODELS[r.engine];
   const identity = { engine: r.engine, engineVersion: narrationAdapterVersion(r.engine, model), model, voiceId: r.voiceId, direction: deliverySent(r.engine, direction, model), text, tones: direction.tones && sentTones(r.engine, model, text, direction) };
   const normalized = normalizedText(text, direction.pronunciations);
@@ -117,6 +132,8 @@ function sentTones(engine: NarrationEngineName, model: string | null, text: stri
 
 interface Index {
   auditions: Audition[];
+  /** Paid requests that left no sample yet: being answered, or never settled (#515). */
+  unsettled?: Array<{ id: string; at: string; charged: number | null }>;
 }
 
 export class Auditions {
@@ -147,11 +164,24 @@ export class Auditions {
   /** What preparing a sample would cost, and the sample when it is prepared already. Asks no engine. */
   async plan(request: AuditionRequest): Promise<AuditionPlan> {
     const { id, characters } = resolve(request);
-    return { id, characters, prepared: await this.find(id) };
+    return { id, characters, prepared: await this.find(id), unsettled: this.preparing.has(id) ? null : await this.unsettled(id) };
   }
 
-  /** The sample, prepared now if it never was: the one call here that may be charged, made for the cost the person agreed to and never repeated. */
-  async prepare(request: AuditionRequest, agreedCharacters: number): Promise<Audition> {
+  private async unsettled(id: string): Promise<AuditionPlan["unsettled"]> {
+    const { unsettled = [] } = await readDataSafe<Index>(INDEX, { auditions: [] });
+    const found = unsettled.find((u) => u.id === id);
+    return found ? { at: found.at, charged: found.charged } : null;
+  }
+
+  /** Writes down a sample's paid request, or strikes it out with null. */
+  private settle(id: string, request: { at: string; charged: number | null } | null): Promise<void> {
+    return mutateData<Index, void>(INDEX, () => ({ auditions: [] }), (index) => {
+      index.unsettled = [...(index.unsettled ?? []).filter((u) => u.id !== id), ...(request ? [{ id, ...request }] : [])];
+    });
+  }
+
+  /** The sample, prepared now if it never was: the one call here that may be charged, made for the cost the person agreed to and never repeated. `again` is the person paying anew for a sample whose earlier request may have been charged. */
+  async prepare(request: AuditionRequest, agreedCharacters: number, again = false): Promise<Audition> {
     const wanted = resolve(request);
     const existing = this.preparing.get(wanted.id);
     if (existing) return existing;
@@ -159,6 +189,7 @@ export class Auditions {
       const prepared = await this.find(wanted.id);
       if (prepared) return prepared;
       if (agreedCharacters !== wanted.characters) throw new AuditionEstimateChanged(wanted.characters);
+      if (!again && (await this.unsettled(wanted.id))) throw new AuditionUnsettled();
       return this.make(request, wanted);
     })().finally(() => this.preparing.delete(wanted.id));
     this.preparing.set(wanted.id, work);
@@ -166,15 +197,23 @@ export class Auditions {
   }
 
   private async make(request: AuditionRequest, wanted: Resolved): Promise<Audition> {
+    const paid = wanted.characters > 0;
+    const at = this.now();
+    if (paid) await this.settle(wanted.id, { at, charged: null });
     // Judged as a new video is, so a plan that could not narrate one says so here.
-    const take = await this.engine(request.engine).narrate({ text: wanted.text, voiceId: request.voiceId, ...(wanted.model ? { model: wanted.model } : {}), direction: wanted.direction, usage: "commercial", previousText: null, nextText: null, timings: "optional" });
-    const audition: Audition = { id: wanted.id, engine: request.engine, voiceId: request.voiceId, model: wanted.model, durationMs: Math.round(take.durationMs), characters: take.provenance.characters, timed: take.words.length > 0, notApplied: take.provenance.notApplied, at: this.now() };
+    const take = await this.engine(request.engine).narrate({ text: wanted.text, voiceId: request.voiceId, ...(wanted.model ? { model: wanted.model } : {}), direction: wanted.direction, usage: "commercial", previousText: null, nextText: null, timings: "optional" }).catch(async (error: unknown) => {
+      if (paid && error instanceof NarrationError) await this.settle(wanted.id, error.charactersCharged > 0 ? { at, charged: error.charactersCharged } : error.possiblyCharged ? { at, charged: null } : null);
+      throw error;
+    });
+    if (paid) await this.settle(wanted.id, { at, charged: take.provenance.characters });
+    const audition: Audition = { id: wanted.id, engine: request.engine, voiceId: request.voiceId, model: wanted.model, durationMs: Math.round(take.durationMs), characters: take.provenance.characters, timed: take.words.length > 0, notApplied: take.provenance.notApplied, at };
     const file = this.file(wanted.id);
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(`${file}.tmp`, take.wav);
     await rename(`${file}.tmp`, file);
     await mutateData<Index, void>(INDEX, () => ({ auditions: [] }), (index) => {
       index.auditions = [...index.auditions.filter((a) => a.id !== audition.id), audition];
+      index.unsettled = (index.unsettled ?? []).filter((u) => u.id !== audition.id);
     });
     return audition;
   }

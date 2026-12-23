@@ -6,7 +6,7 @@
  */
 import { mediaLabel, runningTime } from "@/lib/video/studio/media-labels";
 import type { MediaView } from "@/lib/video/studio/types";
-import type { Clip, Production, Scene, ScriptLine } from "@/types/production";
+import type { Clip, Production, Scene, ScriptLine, StoryPlan } from "@/types/production";
 
 /** Frames on the timeline, `end` exclusive. */
 export interface FrameRange {
@@ -83,4 +83,17 @@ export function lineVoice(production: Pick<Production, "timeline">, scene: Pick<
   const passages = production.timeline.tracks.flatMap((t) => (t.clips as Clip[]).flatMap((c) => (c.kind === "video" && c.sceneId === scene.id && c.source.mediaId === mediaId ? [c.source.inUs] : [])));
   const from = passages.length > 0 ? `from ${runningTime(Math.floor(Math.min(...passages) / 1_000_000) * 1_000_000)}` : null;
   return { kind: "dialogue", label: ["Original dialogue", [name?.episode ?? name?.title, from].filter(Boolean).join(", ")].filter(Boolean).join(" · ") };
+}
+
+/** The story a video tells as its writer planned it (#515), with why its opening was chosen; null when none was planned. */
+export function storyOf(production: Pick<Production, "script" | "storyboard">): { plan: StoryPlan; opening: string | null } | null {
+  const plan = production.storyboard?.structure?.plan;
+  if (!plan) return null;
+  const chosen = production.script?.hookOptions.find((h) => h.id === production.script?.selectedHookId);
+  return { plan, opening: chosen?.rationale ?? null };
+}
+
+/** What the review of the whole story advises in the latest pass (#515). Advice only: none of it is a decision. */
+export function storyNotes(report: { findings: ReadonlyArray<{ code: string; message: string }> } | null | undefined): string[] {
+  return (report?.findings ?? []).filter((f) => f.code === "story_note" || f.code === "story_not_reviewed").map((f) => f.message);
 }

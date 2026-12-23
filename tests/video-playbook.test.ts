@@ -60,8 +60,12 @@ describe("the copy a video takes (#512)", () => {
     expect(_none).toBeUndefined();
     const old = admitProduction({ ...made(null), schemaVersion: 6, brief });
     expect(old.ok && old.production.brief).toEqual(brief);
-    const applied = applyChangeSet(made(null), { baseRevision: 0, summary: "x", ops: [{ op: "updateBrief", patch: { playbook: STARTER_PLAYBOOK } }] } as never, { actor: "human", at: "2026-12-23T10:00:00.000Z" } as never);
-    expect(applied.status).toBe("rejected");
+    const edit = (patch: Record<string, unknown>) => applyChangeSet(made(null), { id: "cs-1", baseRevision: made(null).revision, at: "2026-12-23T10:00:00.000Z", by: "user", summary: "x", ops: [{ op: "updateBrief", patch }] } as never);
+    // The same edit of a field a person may write is applied, so it is the playbook that is refused.
+    expect(edit({ tone: ["dry"] }).status).toBe("applied");
+    const refused = edit({ playbook: STARTER_PLAYBOOK });
+    expect(refused.status).toBe("rejected");
+    expect(JSON.stringify(refused)).toContain("playbook");
   });
 
   it("reaches the script writer as part of the brief, in seconds of the video's own length, and changes nothing for a video without one", () => {
@@ -70,13 +74,25 @@ describe("the copy a video takes (#512)", () => {
     expect(input).toContain(STARTER_PLAYBOOK.hooks!);
     expect(input).toContain(lesson.text);
     expect(input).not.toContain(lesson.at);
-    const facts = playbookFacts(doc.brief.playbook, { min: 270_000, max: 330_000 })!;
+    const facts = playbookFacts(doc.brief.playbook, { min: 270_000, max: 330_000 }, true)!;
     expect(facts.preferredSeconds).toEqual({ narration: 255, dialogue: 30, breathing: 15 });
     expect(mixFor(STARTER_PLAYBOOK.mix, 60)).toEqual({ narration: 51, dialogue: 6, breathing: 3 });
     const plain = made(null);
     expect(scriptInput(plain, "Second Look", [], scriptBudget(plain, { wpm: 150, takes: 0 } as never))).not.toContain("playbook");
     expect(withPlaybookRule("P", undefined)).toBe("P");
     expect(withPlaybookRule("P", {})).toBe(`P\n${PLAYBOOK_RULE}`);
+  });
+});
+
+describe("the mix and a video about a topic (#515)", () => {
+  it("asks only a video made from footage for the brand's seconds of dialogue", () => {
+    const input = (fromCollection: boolean) => {
+      const doc = newAutopilotProduction({ id: "prod-1", name: "x", at: "2026-12-23T10:00:00.000Z", format: "youtube", instruction: "Why?", playbook: STARTER_PLAYBOOK, ...(fromCollection ? { fromCollection } : {}) });
+      return JSON.stringify(scriptInput(doc, "Second Look", [], scriptBudget(doc, { wpm: 150, takes: 0 } as never)));
+    };
+    expect(input(true)).toContain("preferredSeconds");
+    expect(input(false)).not.toContain("preferredSeconds");
+    expect(input(false)).toContain("playbook");
   });
 });
 

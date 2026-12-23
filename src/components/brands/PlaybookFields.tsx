@@ -91,7 +91,7 @@ function Lessons({ brandId, lessons }: { brandId: string; lessons: readonly Play
       if (!res.ok && res.status !== 404) throw new Error();
       await reload();
     } catch {
-      toast("The lesson could not be removed.");
+      toast("The lesson could not be removed.", { tone: "alert" });
     }
     setRemoving(null);
   };

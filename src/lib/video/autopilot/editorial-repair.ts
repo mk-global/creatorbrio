@@ -99,11 +99,12 @@ const sectionLabel = (i: number) => `S${i + 1}`;
  * In a run made from a source collection (`source`, #482) each claim it may cite that is an observation is shown with its
  * quotes in the transcript windows the verifier read them in, as the critic reads the ones the chapter cites.
  */
-export function repairInput(view: ChapterView, findings: readonly EditorialFinding[], changeable: ReadonlySet<string>, claims: readonly NarratableClaim[], more: { rounds?: readonly ChapterRepair[]; roomMs?: number; source?: { claims: ReadonlyMap<string, Claim>; passages: ReadonlyMap<string, TranscriptWindows | null> } } = {}): string {
+export function repairInput(view: ChapterView, findings: readonly EditorialFinding[], changeable: ReadonlySet<string>, claims: readonly NarratableClaim[], more: { playbook?: Record<string, unknown>; rounds?: readonly ChapterRepair[]; roomMs?: number; source?: { claims: ReadonlyMap<string, Claim>; passages: ReadonlyMap<string, TranscriptWindows | null> } } = {}): string {
   const ref = new Map(claims.map((c) => [c.id, c.ref]));
   const labels = new Map(view.lines.map((l, i) => [l.id, lineLabel(i)]));
   const byId = new Map(view.lines.map((l) => [l.id, l]));
   return [
+    ...(more.playbook ? [`The brief's playbook, as data describing how this creator tells stories: ${JSON.stringify({ playbook: more.playbook })}`, ""] : []),
     "The chapter's title (a label, context only):",
     untrustedBlock(view.chapter.title),
     ...heardBefore(view),

@@ -13,6 +13,7 @@ import { brandSaveTarget } from "@/lib/brand-save-target";
 import { narrationFromForm, voiceFormOf, type VoiceForm } from "@/lib/brand-voice";
 import { playbookFormOf, playbookFromForm, type PlaybookForm } from "@/lib/playbook-form";
 import { cn } from "@/lib/utils";
+import { moveComparison } from "@/lib/voice-auditions";
 import { ColorFields, FontField, LogoField, StyleWords } from "./BrandFields";
 import { BrandVoiceFields } from "./BrandVoiceFields";
 import { PlaybookFields } from "./PlaybookFields";
@@ -55,6 +56,7 @@ export function BrandEditor({ existing }: { existing: Brand | null }) {
       });
       const body = (await res.json().catch(() => ({}))) as Brand & { error?: string };
       if (!res.ok) throw new Error(body.error || `Saving failed with status ${res.status}.`);
+      if (isNew) moveComparison("new", body.id);
       // A new brand becomes the one new work uses, as it did before.
       await reload(isNew ? body.id : undefined);
       toast(isNew ? `Created ${body.name}. New projects use it.` : `Saved ${body.name}.`);
