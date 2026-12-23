@@ -21,12 +21,10 @@ import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { Readable } from "node:stream";
 
-import { DEFAULT_CATALOG } from "../../capabilities/catalog";
-import { compile } from "../../render/compile";
-import { takeWordsOf } from "../../narration/transcripts";
 import { EXPORT_PROFILES, profileFor, type ExportProfileId } from "../../render/profile";
 import { RENDER_FILES, type RenderFileName, type RenderJob } from "../../render/render-record";
 import { ID_PATTERN } from "../primitives";
+import { compileForExport } from "./compiled";
 import { authorize, run } from "./handlers";
 import { errorResponse, failureResponse, HttpFailure, okResponse, readJsonObject, selectFields } from "./http";
 import { parseRange } from "./media-handlers";
@@ -80,8 +78,7 @@ export function requestRender(request: Request, productionId: string): Promise<R
     // Without a stated profile, the one the production's canvas is exported with (#282).
     const profile = fields.profile === undefined ? profileFor(production.format) : EXPORT_PROFILES[fields.profile as ExportProfileId];
     // The same inputs the render pipeline compiles the snapshot against.
-    const media = new Map((await ctx.media.list()).map((record) => [record.mediaId, record]));
-    const compiled = compile(production, media, { profile, catalog: DEFAULT_CATALOG, narration: await takeWordsOf(ctx.store.root, production) });
+    const { compiled } = await compileForExport(ctx, production, profile);
     if (!compiled.ok) {
       console.info("[video render] render_refused", { productionId, revision: production.revision, codes: [...new Set(compiled.issues.map((i) => i.code))] });
       return errorResponse(422, {

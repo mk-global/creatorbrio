@@ -15,7 +15,7 @@
  * no paths, owners, attempts' raw output or provider messages.
  */
 import { getBrandById, getDefaultBrandId } from "@/lib/brand";
-import { playbookSnapshot } from "@/lib/video-playbook";
+import { mixProblem, playbookSnapshot } from "@/lib/video-playbook";
 import { voiceSnapshot } from "@/lib/video/narration/config";
 import { checkProductionName, nameFromText, PRODUCTION_NAME_MAX } from "@/lib/video/studio/production-ids";
 import { defaultNarrationCharacters } from "../../autopilot/budget-limits";
@@ -25,6 +25,7 @@ import { readCollection } from "../../autopilot/source-research";
 import { scopeLibrary } from "../../library/scoped";
 import { durationRange, NEW_PRODUCTION_FORMATS, newAutopilotProduction, type NewProductionFormat } from "../new-production";
 import { ID_PATTERN } from "../primitives";
+import type { PlaybookMix, VideoPlaybook } from "@/types/playbook";
 import { isCollectionId } from "../../library/collection-id";
 import type { ApiContext } from "./handlers";
 import { authorize, run } from "./handlers";
@@ -107,7 +108,7 @@ export function normalizeInstruction(raw: unknown): string {
 export function startAutopilot(request: Request): Promise<Response> {
   return run(async () => {
     const { ctx } = await authorize(request, null, { human: true });
-    const fields = selectFields(await readJsonObject(request), ["instruction", "format"], ["brandId", "budgetUsd", "durationSeconds", "narrationCharacters", "narration", "collectionId", "mediaIds", "title", "voice", "playbook"]);
+    const fields = selectFields(await readJsonObject(request), ["instruction", "format"], ["brandId", "budgetUsd", "durationSeconds", "narrationCharacters", "narration", "collectionId", "mediaIds", "title", "voice", "playbook", "mix"]);
     const instruction = normalizeInstruction(fields.instruction);
     if (typeof fields.format !== "string" || !Object.prototype.hasOwnProperty.call(NEW_PRODUCTION_FORMATS, fields.format)) {
       throw invalid(`format must be one of: ${Object.keys(NEW_PRODUCTION_FORMATS).join(", ")}`);
@@ -145,7 +146,15 @@ export function startAutopilot(request: Request): Promise<Response> {
 
     // The brand's Video Playbook is copied into the brief unless the person leaves it out of this video (#512).
     if (fields.playbook !== undefined && typeof fields.playbook !== "boolean") throw invalid("playbook must be true or false");
-    const playbook = fields.playbook === false ? null : playbookSnapshot(brand.playbook);
+    let playbook: VideoPlaybook | null = fields.playbook === false ? null : playbookSnapshot(brand.playbook);
+    // A balance for this video only (#514) takes the place of the whole mix in the video's own copy. The brand is never
+    // changed, and a video without a playbook gets one that holds nothing else.
+    if (fields.mix !== undefined) {
+      const problem = mixProblem(fields.mix);
+      if (problem) throw invalid(`mix: ${problem}`);
+      if (fields.collectionId === undefined) throw invalid("mix can be sent only with a collectionId");
+      playbook = { ...playbook, mix: fields.mix as PlaybookMix };
+    }
 
     const format = fields.format as NewProductionFormat;
     const range = durationRange(format);

@@ -59,7 +59,7 @@ The screens for making a video and the editor keep their own headers and do not 
 ## Making a video
 
 Each screen is in the address (`?create=library`, then `&step=direction`; `?create=topic`; `?create=blank`), so Back and Forward move between them, and what the person entered is kept for the browser tab (`creation-prefs.ts`) until the video starts, so going back loses nothing.
-Choices that are a preference (platform, length, brand, narration, dialogue) are remembered on this computer for the next video, but never over what the brand says now ([video-playbook.md](video-playbook.md#what-comes-first)) (#512).
+Choices that are a preference (platform, length, brand, narration, balance) are remembered on this computer for the next video, but never over what the brand says now ([video-playbook.md](video-playbook.md#what-comes-first)) (#512).
 
 1. **Footage** (from the library only).
    The source library's collections are listed newest first, each with a frame, its number of videos and whether its rights keep it internal.
@@ -75,8 +75,8 @@ Choices that are a preference (platform, length, brand, narration, dialogue) are
    The kind of video is a preset: Episode recap, Character analysis, Scene breakdown, Video essay, Compilation with commentary or Custom from footage; Explainer, Documentary, Educational, Storytelling or Custom from a topic (`creative-presets.ts`).
    A preset is a sentence of direction written into the instruction after the person's own words, saying that their direction wins where the two differ, so the engine, its prompts and its fingerprints are unchanged, and topic research, which searches the web from the instruction's opening words, searches for what the person asked about.
    The person writes a working title (the production's name; without one the page names it from the person's own direction, never the preset's sentence, by the server's rule, `nameFromText()`), the creative direction and optional additional instructions, up to 10,000 characters in all with line breaks kept, counted as the server stores them.
-   The panel beside it shows what the video is made from and only what changes the video: platform, length, brand, narration on or off with the voice it would use, how much of the original dialogue to use (from footage), and how captions are made.
-   It also shows the brand's [Video Playbook](video-playbook.md), readable in place, with a switch that leaves it out of this video (#512); a brand's mix is where the dialogue choice starts, as **Playbook**, with its seconds for the chosen length.
+   The panel beside it shows what the video is made from and only what changes the video: platform, length, brand, narration on or off with the voice it would use, the balance of narration and footage (from footage), and how captions are made.
+   It also shows the brand's [Video Playbook](video-playbook.md), readable in place, with a switch that leaves it out of this video (#512); a brand's own balance is where the **Balance** starts, as **Playbook**, with its seconds for the chosen length and its picture shares when it sets numbers; a simple alternative or typed numbers change this video only ([video-playbook.md](video-playbook.md#the-balance-of-one-video), #514).
    Nothing has to be confirmed, and a brand without a playbook is offered a link to set one up.
    The brand starts on the last video's, or on one chosen for new work since that video (#515); with neither known, on the one chosen for new work when its own voice can narrate here, else the first whose own voice can, else, when this computer offers local voices, the one chosen for new work when it has no voice of its own, else the first brand with none, before any brand whose voice needs an engine not set up here (#502).
    The voice is the brand's own when it can narrate here, as the server resolves it (`narration-choice.ts`).
@@ -298,6 +298,8 @@ An Outline edit that is not applied (a pass committed first, say) returns its fi
 ### Export and downloads
 
 **Export Instagram Reel** (**Export YouTube video** for a 16:9 production) queues a render job for the current revision ([video-rendering.md](video-rendering.md)); the header shows its progress while it runs.
+The panel also shows [what the video is made of](video-usage-report.md): how its sound and picture are shared, beside what its playbook aims for, with places worth a look (#514).
+It is read when the panel opens and again after an edit, and never holds an export back.
 A link cannot send the Studio header, so downloads read the file through the API client and save it from memory, which a reel of at most 90 seconds allows.
 The browser rules are unchanged: a download navigation without the header has no authority and is refused.
 
@@ -338,12 +340,13 @@ On the development Mac (Apple Silicon, 18 cores, with other workloads running), 
 - `tests/studio-story.test.ts`: when each scene plays, the scene at a frame, where chapters begin, who says a line and where a quoted passage is from, the player moved to a chosen scene, and the left panel's tabs (#499).
 - `tests/studio-inspector-note.test.ts`: the automatic captions note, and the offer to keep a caption's words, whose change set, applied by the engine, makes the compiler show them.
 - `tests/studio-autopilot-e2e.test.ts`: a topic video's creative direction and a length to a verified Reel through the progress view and into the editor in a browser against the production build with a stand-in Claude CLI (offline, research reads nothing and says so; the test adds the source and claims a person could, then resumes), then an Outline title edit that re-runs only that scene's work, and the Outline field itself: a field left as it was sends nothing, Enter sends once while every field is read-only, the same field takes a second edit, and a refused edit resets, then a scene edited by hand whose title changes, its finding whole and in the panel's view at 1440x900 without scrolling, with the fade shown while more lies below and gone at the end, that a pass's report is never drawn over the revision before it, and at 768x900 the whole timecode, the revision on one line, the production's name with its tooltip and a long Outline line read whole (#368); the editor's story beside the larger player, a scene and a line moving the player, and a selected clip opening its properties (#499); the footage path (#498); and, on brands shaped like a real installation's, the open collection clicked again keeping its films, and a brand without a working voice opening narrated with a local voice that the start sends (#502); skipped like the next.
+- `tests/usage-report.test.ts`, `tests/usage-api.test.ts`, `tests/usage-panel.test.ts`: what a video is made of (#514): the arithmetic on timings whose answer is known, the route, and the panel rendered.
 - `tests/studio-e2e.test.ts`: the whole flow in a browser against the production build, with no Claude CLI on the server's PATH, and a graphic further on never seen before its first frame (#499); skipped without FFmpeg, Chromium or an up-to-date build.
 
 ## Not built yet
 
 - A voice preview, and captions that can be turned off: captions are always made.
-- Choosing original dialogue beyond the preference written into the direction.
+- Choosing which lines of original dialogue are heard: the balance says how much, and the writer chooses them.
 
 - A rights basis for footage a person made themselves: a collection is used under an open licence or a copyright exception.
 - Changing a collection's name, rights or credits, deleting one, or taking a video out of one: the source library has no such routes (#420).

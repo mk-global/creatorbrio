@@ -9,6 +9,7 @@ import { VIDEO_INSTRUCTION_MAX } from "@/lib/video/production/brief-limits";
 import { composeInstruction, storedLength, type CreativeDirection } from "./creative-presets";
 import { checkProductionName, nameFromText } from "./production-ids";
 import type { VideoFormat } from "./creation-prefs";
+import type { PlaybookMix } from "@/types/playbook";
 
 /**
  * The model spending limit a Studio video starts with. A narrated run reserves each call's whole cap before it makes
@@ -61,6 +62,8 @@ export interface StartChoices {
   narrationCharacters: string;
   /** False leaves the brand's Video Playbook out of this video (#512). */
   playbook?: boolean;
+  /** The balance shown for a video from footage (`balanceFor`, #514), or why its typed numbers are not one. */
+  balance?: { ok: true; mix: PlaybookMix | null } | { ok: false; error: string };
   /** A video from footage: the collection, its media and those chosen. */
   source: { collectionId: string; mediaIds: readonly string[]; chosen: readonly string[] } | null;
 }
@@ -78,6 +81,7 @@ export interface StartRequest {
   title?: string;
   voice?: { engine: "local"; voiceId: string };
   playbook?: false;
+  mix?: PlaybookMix;
 }
 
 export type BuiltStart = { ok: true; request: StartRequest } | { ok: false; message: string };
@@ -110,6 +114,10 @@ export function buildStartRequest(c: StartChoices): BuiltStart {
   // A video from footage is never sent without its collection: without one the server would research the web (#498).
   if (c.direction.kind === "source" && !c.source) return { ok: false, message: "Your footage is not chosen: go back to Footage and choose it." };
   if (c.source && c.source.chosen.length === 0) return { ok: false, message: "Choose the footage the video is made from." };
+  // A balance in numbers is always sent, the brand's own included (#514), so the video keeps the one shown here even when the brand
+  // was changed in another tab meanwhile. A topic video has no footage to divide its time with.
+  const balance = c.source ? c.balance : undefined;
+  if (balance && !balance.ok) return { ok: false, message: `The balance for this video: ${balance.error}.` };
   // The chosen media are always named, all of a collection's included, so a collection that grows later (#505) does not change what this video is made from.
   const scoped = c.source ? c.source.mediaIds.filter((id) => c.source!.chosen.includes(id)) : null;
   return {
@@ -127,6 +135,7 @@ export function buildStartRequest(c: StartChoices): BuiltStart {
       ...(scoped ? { mediaIds: scoped } : {}),
       ...(title ? { title } : {}),
       ...(c.playbook === false ? { playbook: false as const } : {}),
+      ...(balance?.mix ? { mix: balance.mix } : {}),
     },
   };
 }

@@ -3,30 +3,33 @@
 /**
  * The creative direction screen's production panel (#498): what the video is
  * made from, and only the settings that change it: platform, length, brand,
- * narration with the voice it would use, how much original dialogue, and how
- * captions are made. Technical caps are under Advanced settings. Generate
+ * narration with the voice it would use, the balance of a video from footage,
+ * and how captions are made. Technical caps are under Advanced settings. Generate
  * draft is the screen's one create action.
  */
 import { ChevronDown, Film, Globe, Loader2, Sparkles } from "lucide-react";
 
 import { brandDisplayName } from "@/lib/brand-display";
 import { defaultNarrationCharacters, MAX_BUDGET_USD, narrationEstimate } from "@/lib/video/autopilot/budget-limits";
-import { DIALOGUE_PREFERENCES, type DialoguePreference } from "@/lib/video/studio/creative-presets";
+import type { MixForm } from "@/lib/playbook-form";
+import type { DialoguePreference } from "@/lib/video/studio/creative-presets";
 import type { VideoFormat } from "@/lib/video/studio/creation-prefs";
 import type { VoiceChoice } from "@/lib/video/studio/narration-choice";
 import { LENGTHS, PLATFORMS, STUDIO_BUDGET_USD, lengthFor } from "@/lib/video/studio/video-start";
 import type { Brand } from "@/types/brand";
-import { mixFor } from "@/lib/video-playbook";
 import { cn } from "@/lib/utils";
+import { BalanceRow } from "./BalanceRow";
 import { PlaybookRow } from "./PlaybookRow";
-import { Row, Switch } from "./SummaryParts";
+import { Row, Segmented, Switch } from "./SummaryParts";
 
 export interface SummaryValues {
   format: VideoFormat;
   seconds: number | null;
   brandId: string | null;
   narration: boolean;
+  /** How a video from footage divides its time (#514), and the numbers typed for this video when that is `custom`. */
   dialogue: DialoguePreference;
+  mix?: MixForm | null;
   /** The local voice chosen for a video whose brand voice cannot narrate here (#502). */
   localVoice: string | null;
   budgetUsd: string;
@@ -39,27 +42,6 @@ export interface SummaryValues {
 export type Footage = { status: "ready"; title: string; films: number; minutes: number | null } | { status: "loading" } | { status: "missing" } | null;
 
 const field = "h-10 w-full rounded-[8px] bg-sheet px-3 text-[14px] text-ink shadow-[inset_0_0_0_1px_var(--color-rule-strong)] focus-visible:outline-2 focus-visible:outline-offset-1 disabled:opacity-60";
-
-function Segmented<T extends string>({ name, options, value, onChange }: { name: string; options: ReadonlyArray<{ id: T; label: string; detail?: string }>; value: T; onChange: (v: T) => void }) {
-  return (
-    <div role="radiogroup" aria-label={name} className="grid auto-cols-fr grid-flow-col gap-1 rounded-[10px] bg-ground p-1">
-      {options.map((o) => (
-        <button
-          key={o.id}
-          type="button"
-          role="radio"
-          aria-checked={o.id === value}
-          aria-label={o.label}
-          onClick={() => onChange(o.id)}
-          className={cn("rounded-[8px] px-2 py-1.5 text-center text-[13.5px] leading-tight", o.id === value ? "bg-sheet font-semibold text-ink shadow-[0_1px_2px_color-mix(in_srgb,var(--color-ink)_18%,transparent)]" : "text-graphite hover:text-ink")}
-        >
-          {o.label}
-          {o.detail && <span className="meta mt-0.5 block text-[11px] text-graphite">{o.detail}</span>}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 /** The model spending limit the video starts with: the one typed under Advanced settings when it is a valid amount, else the Studio's. */
 function spendingLimit(typed: string): string {
@@ -91,7 +73,6 @@ export function DirectionSummary({
   const seconds = lengthFor(values.format, values.seconds);
   const narrated = values.narration && voice.available;
   const brand = brands.find((b) => b.id === values.brandId) ?? null;
-  const mix = values.playbook && brand?.playbook?.mix ? mixFor(brand.playbook.mix, seconds) : null;
   // The most narration may bill: the allowance typed under Advanced settings, else the one derived from the length.
   const typed = Number(values.narrationCharacters.replace(/[,\s]/g, ""));
   const ceiling = values.narrationCharacters.trim() !== "" && Number.isSafeInteger(typed) && typed > 0 ? typed : defaultNarrationCharacters(seconds);
@@ -184,16 +165,7 @@ export function DirectionSummary({
           </p>
         )}
       </Row>
-      {footage && (
-        <Row label="Original dialogue">
-          <Segmented<DialoguePreference> name="Original dialogue" options={mix ? [{ id: "brand", label: "Playbook" }, ...DIALOGUE_PREFERENCES] : DIALOGUE_PREFERENCES} value={values.dialogue} onChange={(dialogue) => onChange({ dialogue })} />
-          {mix && values.dialogue === "brand" && (
-            <p className="mt-2 text-[13px] text-graphite">
-              About {mix.dialogue} s of dialogue, {mix.breathing} s of breathing room and {mix.narration} s of narration, as this brand prefers.
-            </p>
-          )}
-        </Row>
-      )}
+      {footage && <BalanceRow choice={values.dialogue} own={values.mix ?? null} playbook={(values.playbook && brand?.playbook) || null} seconds={seconds} onChange={onChange} />}
       <Row label="Captions">
         <p className="text-[14px] text-ink">Added automatically, timed to {narrated ? "the narration" : "the script"}.</p>
       </Row>

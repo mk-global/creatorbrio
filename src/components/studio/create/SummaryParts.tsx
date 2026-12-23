@@ -21,3 +21,25 @@ export function Switch({ checked, disabled = false, onChange }: { checked: boole
     </>
   );
 }
+
+/** A few choices side by side, one of them chosen; in two columns when there are four longer ones. */
+export function Segmented<T extends string>({ name, options, value, columns = false, onChange }: { name: string; options: ReadonlyArray<{ id: T; label: string; detail?: string }>; value: T; columns?: boolean; onChange: (v: T) => void }) {
+  return (
+    <div role="radiogroup" aria-label={name} className={cn("grid gap-1 rounded-[10px] bg-ground p-1", columns ? "grid-cols-2" : "auto-cols-fr grid-flow-col")}>
+      {options.map((o) => (
+        <button
+          key={o.id}
+          type="button"
+          role="radio"
+          aria-checked={o.id === value}
+          aria-label={o.label}
+          onClick={() => onChange(o.id)}
+          className={cn("rounded-[8px] px-2 py-1.5 text-center text-[13.5px] leading-tight", o.id === value ? "bg-sheet font-semibold text-ink shadow-[0_1px_2px_color-mix(in_srgb,var(--color-ink)_18%,transparent)]" : "text-graphite hover:text-ink")}
+        >
+          {o.label}
+          {o.detail && <span className="meta mt-0.5 block text-[11px] text-graphite">{o.detail}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}

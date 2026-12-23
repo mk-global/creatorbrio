@@ -36,7 +36,7 @@ const FULL: BrandSettings = {
     channelName: "Second Look TV",
     channelUrl: "https://example.com/second-look",
     ...Object.fromEntries(PLAYBOOK_KEYS.map((key) => [key, `How ${key} goes.\nAnd a second line.`])),
-    mix: { dialogueSeconds: 0, breathingSeconds: 20 },
+    mix: { dialogueSeconds: 0, breathingSeconds: 20, pictures: { dialogue: 0, moving: 35, stills: 30, graphics: 20, other: 15 } },
     lessons: [{ text: "Name the person before the clip.", example: "This is Mara." }, { text: "End on an image." }],
   },
 };
@@ -86,6 +86,14 @@ describe("a brand file", () => {
     expect(imported({ formatVersion: 1, name: "B" }, { ...DEFAULT_BRAND, name: "B" }).leftOut).toEqual([]);
   });
 
+  it("reads a file from before picture shares, and says when that clears the brand's own (#514)", () => {
+    const older = file({ playbook: { mix: { dialogueSeconds: 30, breathingSeconds: 15 } } });
+    const { brand, leftOut } = imported(older, FULL);
+    expect(brand.playbook).toEqual({ mix: { dialogueSeconds: 30, breathingSeconds: 15 } });
+    expect(leftOut).toContain("playbook.mix.pictures");
+    expect(imported(older).leftOut).toEqual([]);
+  });
+
   it("says what is wrong, and where", () => {
     expect(problems("{ not json")).toContain("not valid JSON");
     for (const other of [[], "text", null, { name: "A" }]) expect(problems(JSON.stringify(other))).toContain("not a CreatorBrio brand file");
@@ -113,6 +121,9 @@ describe("a brand file", () => {
     ["a rate out of range", { narration: { engine: "local", voiceId: "v", direction: { rate: 3 } } }, "rate from 0.8 to 1.25"],
     ["an unknown tone", { narration: { engine: "local", voiceId: "v", direction: { tone: "smug" } } }, "a tone of curious"],
     ["a mix longer than the video", { playbook: { mix: { dialogueSeconds: 299, breathingSeconds: 200 } } }, "leave at least"],
+    ["picture shares that are not a whole", { playbook: { mix: { dialogueSeconds: 30, breathingSeconds: 15, pictures: { dialogue: 10, moving: 25, stills: 30, graphics: 20, other: 5 } } } }, "add up to 90%"],
+    ["a picture share left empty", { playbook: { mix: { dialogueSeconds: 30, breathingSeconds: 15, pictures: { dialogue: 50, moving: 50, stills: null, graphics: null, other: null } } } }, "one each for"],
+    ["an unknown kind of picture", { playbook: { mix: { pictures: { music: 100 } } } }, '"playbook.mix.pictures.music" is not a brand setting'],
     ["a lesson without words", { playbook: { lessons: [{ example: "x" }] } }, "lesson 1"],
     ["too many lessons", { playbook: { lessons: Array.from({ length: 31 }, (_, i) => ({ text: `L${i}` })) } }, "at most 30"],
   ])("refuses %s", (_, changes, said) => {

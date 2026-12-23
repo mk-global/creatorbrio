@@ -465,6 +465,7 @@ The script's record names its review (`outputs.story`), and each call is stored 
 
 **The playbook** ([video-playbook.md](video-playbook.md)) is read by the researcher, to choose what to look for, and by the writer, the story editor, the chapter critic and the repairer.
 The fact verifier never sees it.
+Its preferred seconds and picture shares are the brand's, or the balance the person chose for this video, and guide the writer's choices without ever being a quota ([The balance of one video](video-playbook.md#the-balance-of-one-video), #514).
 
 ### Length
 
@@ -851,7 +852,7 @@ Files are written atomically; a succeeded step record is replaced only by newer 
 
 ## In the app
 
-A person starts a run from the Studio's creative direction screen, choosing footage or a topic, a kind of video, a platform, a length, a brand and whether it is narrated, or with `POST /api/video/autopilot` ([video-production-api.md](video-production-api.md#automatic-production-runs)); agents are refused.
+A person starts a run from the Studio's creative direction screen, choosing footage or a topic, a kind of video, a platform, a length, a brand, the balance of a video from footage and whether it is narrated, or with `POST /api/video/autopilot` ([video-production-api.md](video-production-api.md#automatic-production-runs)); agents are refused.
 The instruction is the brief's objective, up to 10,000 characters with its line breaks kept (`VIDEO_INSTRUCTION_MAX`), so a long creative direction reaches research, the script, the critic and every step that reads the objective whole.
 An intended length (`durationSeconds`, whole seconds inside the format's range: 15 to 90 for a Reel, 30 to 600 for YouTube) sets the brief's target to that length give or take 15%, kept inside the format's range (a 90 second Reel targets 77 to 90 seconds); without one the target is the format's whole range.
 The API's default budget is $8, and the Studio starts a video at $15 (`STUDIO_BUDGET_USD`), because a narrated run reserves each call's whole cap before it starts (research and its search, a verification per claim, the script, a review per chapter and up to two repairs each), and a five-minute video from footage needs that room; what it spends is usually far less.

@@ -1173,7 +1173,7 @@ export class Pass {
         step: { kind: "script", unit, started },
         what: "the script",
         exhausted: `the script was attempted ${MAX_ATTEMPTS} times without being kept; ${SCRIPT_RETRY}`,
-        systemPrompt: withPlaybookRule(source ? SOURCE_SCRIPT_SYSTEM_PROMPT : SCRIPT_SYSTEM_PROMPT, brief.playbook),
+        systemPrompt: withPlaybookRule(source ? SOURCE_SCRIPT_SYSTEM_PROMPT : SCRIPT_SYSTEM_PROMPT, brief.playbook, source !== null),
         schema: source ? SOURCE_SCRIPT_SCHEMA : SCRIPT_SCHEMA,
         input: source ? sourceScriptInput(this.doc, this.deps.brand.name, claims, source.offer, budget) : scriptInput(this.doc, this.deps.brand.name, claims, budget),
       });
@@ -1763,7 +1763,7 @@ export class Pass {
       step: { kind: "review-chapter", unit, started },
       what: "a chapter's editorial review",
       exhausted: `a chapter's editorial review was attempted ${MAX_ATTEMPTS} times without a usable answer; edit the chapter to try again`,
-      systemPrompt: withPlaybookJudgeRule(this.sourceDriven() ? SOURCE_CRITIC_SYSTEM_PROMPT : CRITIC_SYSTEM_PROMPT, this.doc.brief.playbook),
+      systemPrompt: withPlaybookJudgeRule(this.sourceDriven() ? SOURCE_CRITIC_SYSTEM_PROMPT : CRITIC_SYSTEM_PROMPT, this.doc.brief.playbook, this.sourceDriven()),
       schema: this.sourceDriven() ? SOURCE_CRITIC_SCHEMA : CRITIC_SCHEMA,
       input: criticInput(this.doc, view, earlier, (await this.voiceRate()).wpm, windows === null ? null : windows.byClaim),
     });
@@ -1868,7 +1868,7 @@ export class Pass {
         step: { kind: "repair-chapter", unit, started },
         what: "a chapter's repair",
         exhausted: `a chapter's repair was attempted ${MAX_ATTEMPTS} times without being kept; edit the chapter yourself to settle its findings`,
-        systemPrompt: withPlaybookRule(windows === null ? REPAIR_SYSTEM_PROMPT : SOURCE_REPAIR_SYSTEM_PROMPT, this.doc.brief.playbook),
+        systemPrompt: withPlaybookRule(windows === null ? REPAIR_SYSTEM_PROMPT : SOURCE_REPAIR_SYSTEM_PROMPT, this.doc.brief.playbook, windows !== null),
         schema: REPAIR_SCHEMA,
         input: repairInput(view, material, changeable, claims, { playbook: playbookFacts(this.doc.brief.playbook, this.doc.brief.targetDurationMs, this.doc.workflow === "hybrid"), rounds: history.earlier, roomMs: roomMs(this.doc), ...(windows === null ? {} : { source: { claims: windows.claims, passages: windows.byClaim } }) }),
       });

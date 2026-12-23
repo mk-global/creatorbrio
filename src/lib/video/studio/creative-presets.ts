@@ -8,7 +8,10 @@
  * that where the two differ the person's direction wins. Pure, so the composed
  * instruction is unit-tested.
  */
+import { mixFromForm, type MixForm } from "@/lib/playbook-form";
+import { guidesBalance, STARTER_PLAYBOOK } from "@/lib/video-playbook";
 import { normalizeVideoInstruction, VIDEO_INSTRUCTION_MAX } from "@/lib/video/production/brief-limits";
+import type { PlaybookMix, VideoPlaybook } from "@/types/playbook";
 
 export type CreationKind = "source" | "topic";
 
@@ -92,14 +95,31 @@ export function presetsFor(kind: CreationKind): readonly VideoPreset[] {
   return kind === "source" ? SOURCE_PRESETS : TOPIC_PRESETS;
 }
 
-/** How much of the source's own dialogue the video plays, for a video made from footage. */
-export const DIALOGUE_PREFERENCES = [
-  { id: "balanced", label: "Balanced", direction: "Original dialogue: mix narration with the characters' own lines at the key moments." },
-  { id: "more", label: "More dialogue", direction: "Original dialogue: let the characters' own lines carry as much of the video as possible, with narration only to link and explain them." },
-  { id: "less", label: "Mostly narration", direction: "Original dialogue: use only a few short lines from the footage, at the moments that matter most; narration carries the rest." },
-] as const;
-/** `brand`: the mix in the brand's playbook (#512), which the brief already holds, so nothing is added to the instruction. */
-export type DialoguePreference = (typeof DIALOGUE_PREFERENCES)[number]["id"] | "brand";
+/**
+ * The simple ways a video made from footage can divide its time (#514). Each is a mix like a brand's own, sent with the
+ * start as numbers and kept in the video's playbook; until #514 it was a sentence added to the instruction.
+ */
+export const BALANCES: ReadonlyArray<{ id: "less" | "balanced" | "more"; label: string; mix: PlaybookMix }> = [
+  { id: "less", label: "Mostly narration", mix: STARTER_PLAYBOOK.mix },
+  { id: "balanced", label: "Balanced", mix: { dialogueSeconds: 75, breathingSeconds: 15, pictures: { dialogue: 25, moving: 25, stills: 25, graphics: 15, other: 10 } } },
+  { id: "more", label: "More from the footage", mix: { dialogueSeconds: 135, breathingSeconds: 15, pictures: { dialogue: 45, moving: 30, stills: 15, graphics: 5, other: 5 } } },
+];
+/** `brand`: what the brand's playbook says, in numbers or in words (#512). `custom`: numbers typed for this video only (#514). */
+export type DialoguePreference = (typeof BALANCES)[number]["id"] | "brand" | "custom";
+
+/**
+ * The mix a video is made with (#514): the brand's, a simple choice, or the numbers typed for it, or why those are not a
+ * mix. Null when the brand describes its balance in words only: numbers nobody chose would win over those words.
+ */
+export function balanceFor(choice: DialoguePreference, playbook: Pick<VideoPlaybook, "mix" | "dialogue" | "visuals"> | null, own: MixForm | null): { ok: true; mix: PlaybookMix | null } | { ok: false; error: string } {
+  if (choice === "custom" && own) {
+    const typed = mixFromForm(own);
+    if (!typed.ok) return typed;
+    return typed.mix ? { ok: true, mix: typed.mix } : { ok: false, error: "fill in the numbers, or choose one of the balances above them" };
+  }
+  if (choice === "brand" && guidesBalance(playbook)) return { ok: true, mix: playbook?.mix ?? null };
+  return { ok: true, mix: (BALANCES.find((b) => b.id === choice) ?? BALANCES.find((b) => b.id === "balanced")!).mix };
+}
 
 export interface CreativeDirection {
   kind: CreationKind;
@@ -108,28 +128,25 @@ export interface CreativeDirection {
   direction: string;
   /** Optional further instructions, kept apart from the direction on the screen. */
   additional: string;
-  /** Only for a video made from footage. */
-  dialogue: DialoguePreference;
 }
 
-/**
- * The instruction the brief stores: the person's own direction, the preset's
- * direction with the person's taking precedence, their additional
- * instructions under a heading, and, for a video made from footage, the
- * dialogue preference, in paragraphs. Empty parts are left out; nothing is cut
- * short.
- */
 /** Said after a preset, which follows the person's direction, so their specific words still win where the two differ. */
 export const PRESET_DEFERS = "Where the direction above asks for something different, follow the direction above.";
 
+/**
+ * The instruction the brief stores: the person's own direction, the preset's
+ * direction with the person's taking precedence, and their additional
+ * instructions under a heading, in paragraphs. Empty parts are left out;
+ * nothing is cut short. The balance is never part of it (#514): it travels as
+ * numbers, so no sentence here can contradict them.
+ */
 export function composeInstruction(d: CreativeDirection): string {
   const sentence = presetsFor(d.kind).find((p) => p.id === d.presetId)?.direction ?? null;
   const preset = sentence && `${sentence} ${PRESET_DEFERS}`;
-  const dialogue = d.kind === "source" ? (DIALOGUE_PREFERENCES.find((p) => p.id === d.dialogue)?.direction ?? null) : null;
   const additional = d.additional.trim();
   // The person's words come first: topic research searches the web from the instruction's opening words (`searchQuery`),
   // so the search opens with what the video is about; a short direction still leaves room for the preset's words after it (#498).
-  return [d.direction.trim(), preset, additional ? `Additional instructions:\n${additional}` : "", dialogue]
+  return [d.direction.trim(), preset, additional ? `Additional instructions:\n${additional}` : ""]
     .filter((part): part is string => typeof part === "string" && part.length > 0)
     .join("\n\n");
 }
@@ -139,7 +156,7 @@ export function storedLength(instruction: string): number {
   return normalizeVideoInstruction(instruction).length;
 }
 
-/** Characters the person's own words may still use, after the preset and preference take theirs. */
+/** Characters the person's own words may still use, after the preset takes its own. */
 export function remainingCharacters(d: CreativeDirection): number {
   return VIDEO_INSTRUCTION_MAX - storedLength(composeInstruction(d));
 }

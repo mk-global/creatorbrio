@@ -13,12 +13,10 @@
  * person may read it; the answer contains no paths.
  */
 import { DEFAULT_CATALOG } from "../../capabilities/catalog";
-import { compile } from "../../render/compile";
 import { bundledFonts } from "../../render/fonts";
 import { RenderFailure } from "../../render/execute-types";
 import { buildOverlay } from "../../render/overlay";
-import { takeWordsOf } from "../../narration/transcripts";
-import { profileFor } from "../../render/profile";
+import { compileForExport } from "./compiled";
 import { authorize, run } from "./handlers";
 import { errorResponse, failureResponse, okResponse } from "./http";
 
@@ -30,8 +28,7 @@ export function getPreview(request: Request, productionId: string): Promise<Resp
     const production = loaded.state.history.current;
     const head = { productionId, revision: production.revision, generation: loaded.state.generation };
 
-    const media = new Map((await ctx.media.list()).map((record) => [record.mediaId, record]));
-    const compiled = compile(production, media, { profile: profileFor(production.format), catalog: DEFAULT_CATALOG, narration: await takeWordsOf(ctx.store.root, production) });
+    const { compiled } = await compileForExport(ctx, production);
     if (!compiled.ok) return okResponse({ ...head, preview: { ok: false, issues: compiled.issues } });
 
     let overlay;

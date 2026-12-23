@@ -24,6 +24,8 @@ export type { ProductionOp, ProductionSummary };
 
 export type { TranscriptHitView } from "@/lib/video/library/search-api";
 
+export type { UsageView } from "@/lib/video/production/api/usage-handlers";
+
 /** One analyser's state for a media (#422): `GET /api/video/library/media/[id]`. */
 export interface MediaAnalysisView {
   analyser: string;

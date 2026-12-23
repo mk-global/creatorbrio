@@ -4,8 +4,9 @@
  * Export (#150): the header's Export button and its panel. A person requests
  * a render of the current revision with the profile its canvas takes (an
  * Instagram Reel, or a YouTube video at 16:9 since #282), sees why a revision
- * cannot be exported (with the clip to fix), and follows, cancels, retries,
- * plays and downloads this production's renders.
+ * cannot be exported (with the clip to fix), what the video is made of
+ * (#514), and follows, cancels, retries, plays and downloads this
+ * production's renders.
  */
 import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
@@ -16,10 +17,11 @@ import { profileFor } from "@/lib/video/render/profile";
 import { activeSummary, deliverableName, describeCompileIssue } from "@/lib/video/studio/render-status";
 import { ExportRenderCard } from "./ExportRenderCard";
 import { useRenders, type RequestOutcome } from "./ExportRenders";
+import { UsagePanel } from "./UsagePanel";
 import { useWorkspace } from "./workspace";
 
 export function ExportPanel() {
-  const { api, state, select } = useWorkspace();
+  const { api, state, select, playhead } = useWorkspace();
   const { view } = state;
   const profile = profileFor(view.production.format);
   const deliverable = deliverableName(profile.id) ?? "video";
@@ -36,6 +38,14 @@ export function ExportPanel() {
     setRequesting(true);
     setOutcome(await request());
     setRequesting(false);
+  };
+
+  // Paused first, so the frame it lands on is the one shown; the dialog covers part of the page, so it closes.
+  const goTo = (frame: number, clipId: string | null) => {
+    playhead.pause();
+    playhead.seek(frame);
+    if (clipId) select(clipId);
+    setOpen(false);
   };
 
   return (
@@ -74,6 +84,7 @@ export function ExportPanel() {
             </Button>
 
             <div aria-live="polite">
+              {shown?.kind === "queued" && <p className="mt-2 text-xs text-muted-foreground">Revision {shown.render.revision} is being exported. Follow it under Renders below.</p>}
               {shown?.kind === "existing" && <p className="mt-2 text-xs text-muted-foreground">Revision {shown.render.revision} already has this render; it is listed below.</p>}
               {shown?.kind === "error" && (
                 <p role="alert" className="mt-2 text-xs text-destructive">
@@ -90,6 +101,8 @@ export function ExportPanel() {
                 />
               )}
             </div>
+
+            <UsagePanel api={api} productionId={view.productionId} revision={view.revision} onGo={goTo} />
 
             <h3 className="mt-6 text-xs font-medium text-muted-foreground">Renders</h3>
             {error && <p className="mt-2 text-xs text-destructive">{error}</p>}

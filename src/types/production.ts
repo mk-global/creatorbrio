@@ -28,9 +28,11 @@ import type { ResearchDossier } from "./research";
  * brief's copy of the brand's Video Playbook (`brief.playbook`); version 8
  * (#515) adds the storyboard's story plan (`StoryStructure.plan`); version 9
  * (#513) adds held frames (`StillClip.frameUs`) and a scene's chosen pictures
- * (`VisualPlan.pictures`). Older documents migrate unchanged.
+ * (`VisualPlan.pictures`); version 10 (#514) adds the picture shares to the
+ * playbook's mix (`brief.playbook.mix.pictures`). Older documents migrate
+ * unchanged.
  */
-export const PRODUCTION_SCHEMA_VERSION = 9 as const;
+export const PRODUCTION_SCHEMA_VERSION = 10 as const;
 
 export const WORKFLOWS = ["footage", "script", "hybrid"] as const;
 export type Workflow = (typeof WORKFLOWS)[number];

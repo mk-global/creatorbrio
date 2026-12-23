@@ -10,7 +10,7 @@
  * `network_error`.
  */
 import type { Production } from "@/types/production";
-import type { PlaybookLesson } from "@/types/playbook";
+import type { PlaybookLesson, PlaybookMix } from "@/types/playbook";
 import type { AuditionBody } from "@/lib/voice-auditions";
 import type {
   AppliedView,
@@ -32,6 +32,7 @@ import type {
   RenderView,
   SourceCollectionView,
   TranscriptHitView,
+  UsageView,
 } from "./types";
 
 export const STUDIO_HEADER = { name: "x-creatorbrio-request", value: "studio" } as const;
@@ -90,6 +91,11 @@ export class StudioApi {
 
   preview(id: string): Promise<PreviewView> {
     return this.call("GET", `/api/video/productions/${enc(id)}/preview`);
+  }
+
+  /** What the current revision is made of (#514). */
+  getUsage(id: string): Promise<UsageView> {
+    return this.call("GET", `/api/video/productions/${enc(id)}/usage`);
   }
 
   change(id: string, change: { baseRevision: number; summary: string; ops: ProductionOp[] }): Promise<AppliedView> {
@@ -225,7 +231,7 @@ export class StudioApi {
 
   // -- automatic production (#284) -----------------------------------------------
 
-  startAutopilot(input: { instruction: string; format: "youtube" | "instagram-reel"; brandId?: string; budgetUsd?: number; durationSeconds?: number; narrationCharacters?: number; narration?: boolean; collectionId?: string; mediaIds?: string[]; title?: string; voice?: { engine: "local"; voiceId: string }; playbook?: boolean }): Promise<{ status: "started"; productionId: string; run: AutopilotRunView }> {
+  startAutopilot(input: { instruction: string; format: "youtube" | "instagram-reel"; brandId?: string; budgetUsd?: number; durationSeconds?: number; narrationCharacters?: number; narration?: boolean; collectionId?: string; mediaIds?: string[]; title?: string; voice?: { engine: "local"; voiceId: string }; playbook?: boolean; mix?: PlaybookMix }): Promise<{ status: "started"; productionId: string; run: AutopilotRunView }> {
     return this.call("POST", "/api/video/autopilot", input);
   }
 
