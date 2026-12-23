@@ -18,6 +18,7 @@ import { defaultNarrationCharacters, narrationEstimate } from "@/lib/video/autop
 import { MAX_SOURCE_RESEARCH_CHARS } from "@/lib/video/autopilot/research-limits";
 import { normalizeVideoInstruction, VIDEO_INSTRUCTION_MAX } from "@/lib/video/production/brief-limits";
 import { durationRange, NEW_PRODUCTION_FORMATS, newAutopilotProduction, newEditProduction } from "@/lib/video/production/new-production";
+import { BalanceRow } from "@/components/studio/create/BalanceRow";
 import { balanceFor, BALANCES, composeInstruction, PRESET_DEFERS, presetsFor, remainingCharacters, SOURCE_PRESETS, storedLength, TOPIC_PRESETS, type CreativeDirection } from "@/lib/video/studio/creative-presets";
 import { DEFAULT_PREFS, readDraft, readPrefs, rememberedBrand, startingChoices, writeDraft, writePrefs, emptyDraft } from "@/lib/video/studio/creation-prefs";
 import { draftRendered, generationStages } from "@/lib/video/studio/generation-stages";
@@ -629,6 +630,9 @@ describe("the brand's playbook on the creative direction screen (#512)", () => {
     expect(startingChoices({ ...stale, savedAt: "2026-12-24T10:00:00.000Z" }, plain, false)).toEqual({ narration: true, dialogue: "more" });
     // Narration turned off for this very brand since it last changed is the creator's last word.
     expect(startingChoices({ ...stale, savedAt: "2026-12-24T10:00:00.000Z" }, brand, true).narration).toBe(false);
+    // Words about dialogue or pictures are the brand's balance too, and nobody chose numbers to put over them (#514).
+    for (const playbook of [{ dialogue: "One short quote at most." }, { visuals: "Never hold a still." }]) expect(startingChoices(stale, { ...brand, playbook }, true).dialogue).toBe("brand");
+    expect(startingChoices(stale, { ...brand, playbook: { tone: "Dry" } }, true).dialogue).toBe("more");
     // Without the brand's mix, what was last chosen, and never a mix that is not there.
     expect(startingChoices(stale, brand, false).dialogue).toBe("more");
     expect(startingChoices({ ...stale, dialogue: "brand" }, plain, false).dialogue).toBe("balanced");
@@ -673,23 +677,34 @@ describe("the balance of one video (#514)", () => {
   });
 
   it("is the brand's, a simple one or the numbers typed for it, and says what is wrong with those", () => {
-    expect(balanceFor("brand", brandMix, null)).toEqual({ ok: true, mix: brandMix });
+    expect(balanceFor("brand", { mix: brandMix }, null)).toEqual({ ok: true, mix: brandMix });
     // A choice remembered from before these were numbers (#498) is the balance of the same name.
-    expect(balanceFor("more", brandMix, null)).toEqual({ ok: true, mix: BALANCES[2].mix });
+    expect(balanceFor("more", { mix: brandMix }, null)).toEqual({ ok: true, mix: BALANCES[2].mix });
     const own = { ...mixFormOf(STARTER_PLAYBOOK.mix), dialogueSeconds: "60" };
-    expect(balanceFor("custom", brandMix, own)).toEqual({ ok: true, mix: { ...STARTER_PLAYBOOK.mix, dialogueSeconds: 60 } });
-    expect(balanceFor("custom", brandMix, { ...own, pictures: { ...own.pictures, stills: "31" } })).toMatchObject({ ok: false, error: expect.stringContaining("101%") });
-    expect(balanceFor("custom", brandMix, mixFormOf(undefined))).toMatchObject({ ok: false });
+    expect(balanceFor("custom", { mix: brandMix }, own)).toEqual({ ok: true, mix: { ...STARTER_PLAYBOOK.mix, dialogueSeconds: 60 } });
+    expect(balanceFor("custom", { mix: brandMix }, { ...own, pictures: { ...own.pictures, stills: "31" } })).toMatchObject({ ok: false, error: expect.stringContaining("101%") });
+    expect(balanceFor("custom", { mix: brandMix }, mixFormOf(undefined))).toMatchObject({ ok: false });
   });
 
   it("is sent as numbers with a video from footage, never as words, and never with a topic video", () => {
     const words = buildStartRequest(choices());
     const built = buildStartRequest(choices({ balance: balanceFor("less", null, null) }));
     expect(built.ok && built.request).toEqual({ ...(words.ok ? words.request : {}), mix: STARTER_PLAYBOOK.mix });
-    expect(buildStartRequest(choices({ balance: balanceFor("brand", brandMix, null) }))).toMatchObject({ ok: true, request: { mix: brandMix } });
+    expect(buildStartRequest(choices({ balance: balanceFor("brand", { mix: brandMix }, null) }))).toMatchObject({ ok: true, request: { mix: brandMix } });
     const topic = buildStartRequest(choices({ direction: direction({ kind: "topic", presetId: "explainer" }), source: null, balance: balanceFor("less", null, null) }));
     expect(topic.ok && "mix" in topic.request).toBe(false);
     expect(buildStartRequest(choices({ balance: { ok: false, error: "the picture shares add up to 100%" } }))).toEqual({ ok: false, message: "The balance for this video: the picture shares add up to 100%." });
+  });
+
+  it("sends no numbers for a brand that describes its balance in words, unless the creator picks some", () => {
+    const words = { dialogue: "One short quote at most." };
+    expect(balanceFor("brand", words, null)).toEqual({ ok: true, mix: null });
+    const built = buildStartRequest(choices({ balance: balanceFor("brand", words, null) }));
+    expect(built.ok && "mix" in built.request).toBe(false);
+    expect(balanceFor("less", words, null)).toEqual({ ok: true, mix: STARTER_PLAYBOOK.mix });
+    const html = renderToStaticMarkup(createElement(BalanceRow, { choice: "brand", own: null, playbook: words, seconds: 300, onChange: () => {} }));
+    expect(html).toContain("As this brand\u2019s playbook describes it. It sets no numbers.");
+    expect(html).not.toContain("s of dialogue");
   });
 
   it("shows the balance chosen, what is on screen, and the numbers only when they are asked for", () => {

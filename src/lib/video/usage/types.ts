@@ -61,7 +61,7 @@ export interface Excerpts {
   longest: Passage | null;
 }
 
-export type UsageNoteKind = "no_transcript" | "subtitle_times" | "unknown_origin" | "see_through";
+export type UsageNoteKind = "no_transcript" | "subtitle_times" | "own_sound" | "unknown_origin" | "see_through";
 
 export interface UsageSuggestion {
   kind: "long_quote" | "repeat" | "long_stretch" | "target";
@@ -85,7 +85,7 @@ export interface UsageReport {
   durationFrames: number;
   /** Every frame in exactly one, in the order of `SOUND_KEYS`: the first that applies. */
   sound: Record<SoundKey, Measure>;
-  /** Frames in which nobody speaks: the last three kinds of sound together. */
+  /** Frames with no words of the narrator or the film: the last three kinds of sound together. An estimate when some of it is the person's own sound, which may hold words. */
   withoutSpeech: Measure;
   /** Frames in which the narrator speaks over the film's own words, counted above as the narrator. */
   overlapFrames: number;

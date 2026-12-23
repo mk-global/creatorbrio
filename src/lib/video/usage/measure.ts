@@ -42,6 +42,10 @@ export interface Measured {
   /** The clip in front at a frame, if any, and the clip whose words are heard. */
   pictureClip(frame: number): string | null;
   soundClip(frame: number): string | null;
+  /** Whether a picture that may be see-through lies over film at a frame. */
+  overlaidAt: Uint8Array;
+  /** The person's own sound heard where neither the narrator nor the film speaks: nothing says whether it holds words. */
+  ownSound: ReadonlySet<string>;
   /** Media heard without a transcript, with subtitle times, or see-through over film; and of unknown origin. */
   noTranscript: ReadonlySet<string>;
   subtitleTimes: ReadonlySet<string>;
@@ -76,6 +80,8 @@ export function measure(plan: PlanSlice, media: ReadonlyMap<string, UsageMedia>)
   const [noTranscript, subtitleTimes, seeThrough, unknown] = [new Set<string>(), new Set<string>(), new Set<string>(), new Set<string>()];
 
   // -- sound
+  const spansOf = new Map<string, Interval[] | null>();
+  const ownHeard: { mediaId: string; from: number; to: number }[] = [];
   const heard = new Uint8Array(total);
   const speaking = new Int32Array(total).fill(-1);
   /** The source time a clip plays or shows at the middle of a frame. */
@@ -83,7 +89,8 @@ export function measure(plan: PlanSlice, media: ReadonlyMap<string, UsageMedia>)
   plan.audio.forEach((source, index) => {
     if (!everHeard(source)) return;
     const { origin, speech } = of(source.mediaId);
-    const spans = speech ? speechSpans(speech.words) : null;
+    if (!spansOf.has(source.mediaId)) spansOf.set(source.mediaId, speech ? speechSpans(speech.words) : null);
+    const spans = spansOf.get(source.mediaId)!;
     const speaks = origin === "narration" || origin === "source";
     let span = 0;
     let used = false;
@@ -93,6 +100,9 @@ export function measure(plan: PlanSlice, media: ReadonlyMap<string, UsageMedia>)
       used = true;
       if (!speaks) {
         heard[f] |= OTHER_SOUND;
+        const own = ownHeard.at(-1);
+        if (own?.mediaId === source.mediaId && own.to === f) own.to = f + 1;
+        else ownHeard.push({ mediaId: source.mediaId, from: f, to: f + 1 });
         continue;
       }
       while (spans && span < spans.length && spans[span].endUs <= at) span++;
@@ -123,8 +133,15 @@ export function measure(plan: PlanSlice, media: ReadonlyMap<string, UsageMedia>)
     sound[f] = h & NARRATOR ? "narrator" : h & FILM_WORDS ? "dialogue" : h & FILM_SOUND ? "otherSource" : h & OTHER_SOUND ? "otherSound" : "none";
   }
 
+  const wordless = (f: number) => (heard[f] & (NARRATOR | FILM_WORDS)) === 0;
+  const ownSound = new Set<string>();
+  for (const { mediaId, from, to } of ownHeard) {
+    for (let f = from; f < to && !ownSound.has(mediaId); f++) if (wordless(f)) ownSound.add(mediaId);
+  }
+
   // -- picture
   const front = new Int32Array(total).fill(-1);
+  const overlaidAt = new Uint8Array(total);
   const layers = [...plan.video].sort((a, b) => a.trackIndex - b.trackIndex);
   const isSource = (index: number) => index !== -1 && of(layers[index].mediaId).origin === "source";
   layers.forEach((layer, index) => {
@@ -133,6 +150,7 @@ export function measure(plan: PlanSlice, media: ReadonlyMap<string, UsageMedia>)
       if (clear && origin !== "source" && isSource(front[f])) {
         // Film may show through it, so it never hides film from the count.
         seeThrough.add(layer.mediaId);
+        overlaidAt[f] = 1;
         estimatedPicture.add("dialogue").add("moving").add("stills").add(kindOf(origin));
       } else front[f] = index;
     }
@@ -172,6 +190,8 @@ export function measure(plan: PlanSlice, media: ReadonlyMap<string, UsageMedia>)
     sourceRuns,
     quoteRuns,
     graphicAt,
+    overlaidAt,
+    ownSound,
     pictureClip: (f) => layers[front[f] ?? -1]?.clipId ?? null,
     soundClip: (f) => plan.audio[speaking[f] ?? -1]?.clipId ?? null,
     noTranscript,

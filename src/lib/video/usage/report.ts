@@ -41,6 +41,7 @@ export function usageReport(plan: PlanSlice, media: ReadonlyMap<string, UsageMed
   const notes: UsageReport["notes"] = [
     { kind: "no_transcript" as const, labels: labels(measured.noTranscript) },
     { kind: "subtitle_times" as const, labels: labels(measured.subtitleTimes) },
+    { kind: "own_sound" as const, labels: labels(measured.ownSound) },
     { kind: "see_through" as const, labels: labels(measured.seeThrough) },
     { kind: "unknown_origin" as const, labels: labels(measured.unknown) },
   ].filter((n) => n.labels.length > 0);
@@ -48,7 +49,7 @@ export function usageReport(plan: PlanSlice, media: ReadonlyMap<string, UsageMed
     fps,
     durationFrames: plan.durationFrames,
     sound,
-    withoutSpeech: { frames: plan.durationFrames - sound.narrator.frames - sound.dialogue.frames, basis: together(sound.narrator, sound.dialogue) },
+    withoutSpeech: { frames: plan.durationFrames - sound.narrator.frames - sound.dialogue.frames, basis: measured.ownSound.size > 0 ? "estimated" : together(sound.narrator, sound.dialogue) },
     overlapFrames: measured.overlapFrames,
     picture,
     sourcePicture: {

@@ -4,7 +4,7 @@
  * They are observations about the edit. None is a score or a verdict on
  * rights, and none stops an export.
  */
-import { MICROSECONDS_PER_SECOND } from "@/lib/video/production/time";
+import { framesToSourceSpanUs, MICROSECONDS_PER_SECOND } from "@/lib/video/production/time";
 import { runningTime } from "@/lib/video/studio/media-labels";
 import type { FrameRate } from "@/types/production";
 import type { Measured } from "./measure";
@@ -66,10 +66,12 @@ function longQuotes({ quotes, media, fps }: Context): UsageSuggestion[] {
 
 /** The last sentence end inside the length a quotation usually needs, or else the first one after it; never one at its very end. */
 function sentenceEnd(quote: RunPassage, media: ReadonlyMap<string, UsageMedia>, fps: FrameRate): { frame: number; clipId: string } | null {
+  // Frames are counted at their middle, so a sentence may end up to half a frame after the last one it is heard in.
+  const halfFrame = framesToSourceSpanUs(0.5, fps);
   const ends = quote.runs.flatMap((run) =>
     (media.get(run.mediaId)?.speech?.sentenceEndsUs ?? [])
       // A run ends where its words pause, which is often just where a sentence does.
-      .filter((at) => at > run.fromUs && at <= run.toUs)
+      .filter((at) => at > run.fromUs && at <= run.toUs + halfFrame)
       .map((at) => ({ frame: Math.min(run.endFrame, run.startFrame + Math.ceil(((at - run.fromUs) * fps) / MICROSECONDS_PER_SECOND)), clipId: run.clipId }))
   );
   const usable = ends.filter((e) => e.frame - quote.startFrame >= SHORTEST_QUOTE_S * fps && quote.endFrame - e.frame >= fps);
@@ -99,6 +101,7 @@ function firstRepeat(earlier: readonly RunPassage[], passage: RunPassage, fps: F
     for (const old of earlier) {
       if (old.mediaId !== run.mediaId) continue;
       for (const was of old.runs) {
+        if (was.startFrame >= run.startFrame) continue; // A passage that went on after a flash also holds later pictures.
         if (held(run) !== held(was)) continue; // Pausing on a moment already played is a way of looking at it, not a repeat.
         if (held(run)) {
           if (Math.abs(run.fromUs - was.fromUs) <= SAME_FRAME_US) return { frame: run.startFrame, before: was.startFrame, clipId: run.clipId };
@@ -128,7 +131,7 @@ function longestRun(total: number, holds: (frame: number) => boolean): { start: 
 }
 
 function longStretch({ measured, fps, durationFrames }: Context): UsageSuggestion[] {
-  const run = longestRun(durationFrames, (f) => SOURCE_KINDS.has(measured.picture[f]) && measured.graphicAt[f] === 0);
+  const run = longestRun(durationFrames, (f) => SOURCE_KINDS.has(measured.picture[f]) && measured.graphicAt[f] === 0 && measured.overlaidAt[f] === 0);
   if (!run || run.end - run.start <= LONG_STRETCH_S * fps) return [];
   return [
     {

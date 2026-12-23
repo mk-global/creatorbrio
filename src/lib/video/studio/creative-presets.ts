@@ -9,9 +9,9 @@
  * instruction is unit-tested.
  */
 import { mixFromForm, type MixForm } from "@/lib/playbook-form";
-import { STARTER_PLAYBOOK } from "@/lib/video-playbook";
+import { guidesBalance, STARTER_PLAYBOOK } from "@/lib/video-playbook";
 import { normalizeVideoInstruction, VIDEO_INSTRUCTION_MAX } from "@/lib/video/production/brief-limits";
-import type { PlaybookMix } from "@/types/playbook";
+import type { PlaybookMix, VideoPlaybook } from "@/types/playbook";
 
 export type CreationKind = "source" | "topic";
 
@@ -104,17 +104,20 @@ export const BALANCES: ReadonlyArray<{ id: "less" | "balanced" | "more"; label: 
   { id: "balanced", label: "Balanced", mix: { dialogueSeconds: 75, breathingSeconds: 15, pictures: { dialogue: 25, moving: 25, stills: 25, graphics: 15, other: 10 } } },
   { id: "more", label: "More from the footage", mix: { dialogueSeconds: 135, breathingSeconds: 15, pictures: { dialogue: 45, moving: 30, stills: 15, graphics: 5, other: 5 } } },
 ];
-/** `brand`: the mix in the brand's playbook (#512). `custom`: numbers typed for this video only (#514). */
+/** `brand`: what the brand's playbook says, in numbers or in words (#512). `custom`: numbers typed for this video only (#514). */
 export type DialoguePreference = (typeof BALANCES)[number]["id"] | "brand" | "custom";
 
-/** The mix a video is made with (#514): the brand's, a simple choice, or the numbers typed for it, or why those are not a mix. */
-export function balanceFor(choice: DialoguePreference, brandMix: PlaybookMix | null, own: MixForm | null): { ok: true; mix: PlaybookMix } | { ok: false; error: string } {
+/**
+ * The mix a video is made with (#514): the brand's, a simple choice, or the numbers typed for it, or why those are not a
+ * mix. Null when the brand describes its balance in words only: numbers nobody chose would win over those words.
+ */
+export function balanceFor(choice: DialoguePreference, playbook: Pick<VideoPlaybook, "mix" | "dialogue" | "visuals"> | null, own: MixForm | null): { ok: true; mix: PlaybookMix | null } | { ok: false; error: string } {
   if (choice === "custom" && own) {
     const typed = mixFromForm(own);
     if (!typed.ok) return typed;
     return typed.mix ? { ok: true, mix: typed.mix } : { ok: false, error: "fill in the numbers, or choose one of the balances above them" };
   }
-  if (choice === "brand" && brandMix) return { ok: true, mix: brandMix };
+  if (choice === "brand" && guidesBalance(playbook)) return { ok: true, mix: playbook?.mix ?? null };
   return { ok: true, mix: (BALANCES.find((b) => b.id === choice) ?? BALANCES.find((b) => b.id === "balanced")!).mix };
 }
 

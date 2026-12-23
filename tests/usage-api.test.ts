@@ -167,6 +167,16 @@ describe("the usage of a production", () => {
     expect([...known].map(([id, m]) => [id, m.origin, m.speech?.words.length])).toEqual([[PLAYED, "source", 200], [MUTED, "source", undefined]]);
   });
 
+  it("takes the background CreatorBrio draws as filling the frame, and a person's picture saved the same way as maybe see-through", async () => {
+    const saved = (origin: unknown, rights: unknown) => ({ originalName: "picture.png", facts: { video: { pixelFormat: "rgba" } }, provenance: { origin, rights } });
+    const records = new Map([
+      [PLAYED, saved({ kind: "generated", generator: "creatorbrio.brand-background" }, { status: "usable" })],
+      [MUTED, saved({ kind: "local-file" }, { status: "usable", basis: "person-supplied" })],
+    ]);
+    const known = await usageMedia({} as never, { inputs: [{ mediaId: PLAYED }, { mediaId: MUTED }] as never, audio: [] }, production(), records as never, new Map());
+    expect([...known.values()].map((m) => [m.origin, m.seeThrough ?? false])).toEqual([["graphic", false], ["own", true]]);
+  });
+
   it("follows an edit", async () => {
     await Promise.all([film(PLAYED), film(MUTED), collection()]);
     await create();

@@ -19,7 +19,7 @@ For every reader of a video's brief:
 3. CreatorBrio's defaults.
 
 A browser remembers the last platform, length and brand.
-What it remembers is never put over what a brand says now (`startingChoices` in `creation-prefs.ts`): a brand's mix is where the balance starts, and narration turned off earlier stays off only for that brand, while the brand has not changed since.
+What it remembers is never put over what a brand says now (`startingChoices` in `creation-prefs.ts`): a brand's own balance, in numbers or in its words about dialogue or pictures, is where the balance starts, and narration turned off earlier stays off only for that brand, while the brand has not changed since.
 
 ## What it holds
 
@@ -58,6 +58,7 @@ A production without a playbook is asked exactly what it was before, and its fin
 The creative direction screen shows the balance a video from footage starts with, under **Balance** (#514).
 The creator keeps the brand's (**Playbook**), chooses **Mostly narration**, **Balanced** or **More from the footage** (`BALANCES` in `creative-presets.ts`), or presses **Set my own numbers**.
 The choice is sent as numbers in `mix`, the brand's own included, so the video keeps the balance that was on screen even if the brand changes meanwhile.
+A brand that describes its dialogue or pictures in words and has no mix also starts on **Playbook**, and then no numbers are sent: numbers win over words, so they are only sent when somebody chose them.
 Nothing about it is written into the instruction, and the brand is never changed.
 To change where every video starts, edit the brand.
 
@@ -67,7 +68,7 @@ To change where every video starts, edit the brand.
 | Balanced | 210, 75, 15 | 25%, 25%, 25%, 15%, 10% |
 | More from the footage | 150, 135, 15 | 45%, 30%, 15%, 5%, 5% |
 
-A simple choice is remembered for a brand without a mix; numbers typed for one video are not.
+A simple choice is remembered for a brand that says nothing of its balance; numbers typed for one video are not.
 
 ## Lessons
 

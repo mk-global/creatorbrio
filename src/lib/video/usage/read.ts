@@ -29,7 +29,8 @@ export async function usageMedia(registry: MediaRegistry, plan: Pick<RenderPlan,
       origin,
       label: record ? nameOf(record) : "Media",
       ...(speech ? { speech } : {}),
-      ...(ALPHA.test(record?.facts.video?.pixelFormat ?? "") ? { seeThrough: true } : {}),
+      // The background CreatorBrio draws fills the frame, though it is saved in a format that could be transparent.
+      ...(origin !== "graphic" && ALPHA.test(record?.facts.video?.pixelFormat ?? "") ? { seeThrough: true } : {}),
     });
   }
   return media;

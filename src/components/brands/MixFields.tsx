@@ -50,7 +50,10 @@ export function MixFields<T extends MixForm>({ id, form, onChange, narrow = fals
           ))}
         </div>
         {empty ? (
-          <button type="button" className="btn btn-quiet btn-sm mt-3" onClick={() => onChange(fillMixWithStarter(form))}>
+          <button type="button" className="btn btn-quiet btn-sm mt-3" onClick={() => {
+              onChange(fillMixWithStarter(form));
+              requestAnimationFrame(() => document.getElementById(`${id}-pictures-${PICTURE_KEYS[0]}`)?.focus());
+            }}>
             Use the starting values
           </button>
         ) : (

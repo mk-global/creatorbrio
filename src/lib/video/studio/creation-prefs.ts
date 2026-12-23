@@ -5,6 +5,7 @@
  * video being set up, kept for the tab, so Back and a reload lose nothing.
  * Storage that cannot be read or written is treated as empty.
  */
+import { guidesBalance } from "@/lib/video-playbook";
 import type { Brand } from "@/types/brand";
 import type { CreationKind, DialoguePreference } from "./creative-presets";
 
@@ -93,15 +94,15 @@ export function rememberedBrand(prefs: CreationPrefs, chosen: string | null): st
 }
 
 /**
- * What a new video with `brand` starts with (#512). The brand comes first: its playbook's mix is how much dialogue the
- * video plays, whatever was last chosen, and narration turned off earlier stays off only for the brand it was turned
+ * What a new video with `brand` starts with (#512). The brand comes first: what its playbook says of dialogue and pictures, in numbers or in words, is how the
+ * video divides its time, whatever was last chosen, and narration turned off earlier stays off only for the brand it was turned
  * off with, while that brand has not changed since. A browser's memory never quietly overrides what a brand says now.
  */
 export function startingChoices(prefs: CreationPrefs, brand: Pick<Brand, "id" | "updatedAt" | "playbook"> | null, usePlaybook: boolean): Pick<CreationPrefs, "narration" | "dialogue"> {
   const current = brand !== null && prefs.brandId === brand.id && prefs.savedAt !== undefined && prefs.savedAt >= brand.updatedAt;
   return {
     narration: current ? prefs.narration : true,
-    dialogue: usePlaybook && brand?.playbook?.mix ? "brand" : prefs.dialogue === "brand" || prefs.dialogue === "custom" ? "balanced" : prefs.dialogue,
+    dialogue: usePlaybook && guidesBalance(brand?.playbook) ? "brand" : prefs.dialogue === "brand" || prefs.dialogue === "custom" ? "balanced" : prefs.dialogue,
   };
 }
 

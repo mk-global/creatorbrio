@@ -147,7 +147,11 @@ describe("sound", () => {
       media({ take: { origin: "narration", speech: says([0, 4]) }, song: { origin: "own" } })
     );
     expect(secondsOf(report).sound).toEqual({ narrator: 4, otherSound: 4, none: 4 });
-    expect(report.withoutSpeech.frames).toBe(8 * FPS);
+    // Nothing listens to the person's own sound for words, so how long nobody speaks is an estimate, and it says why.
+    expect(report.withoutSpeech).toEqual({ frames: 8 * FPS, basis: "estimated" });
+    expect(report.notes).toEqual([{ kind: "own_sound", labels: ["song"] }]);
+    const under = usageReport(plan(4, { audio: [sound("v", "take", 0, 4), sound("m", "song", 0, 4)] }), media({ take: { origin: "narration", speech: says([0, 4]) }, song: { origin: "own" } }));
+    expect(under).toMatchObject({ withoutSpeech: { frames: 0, basis: "measured" }, notes: [] });
   });
 });
 
@@ -214,6 +218,13 @@ describe("passages", () => {
     expect(cut.excerpts.distinctUs).toBe(40 * S);
   });
 
+  it("run on past a flash of other film, or of another moment of the same film", () => {
+    for (const flash of [moving("x", "other", 30, 30.3), still("x", "film", 30, 30.3, 500)]) {
+      const report = of([moving("a", "film", 0, 30), flash, moving("b", "film", 30.3, 60, 30.3)], 60);
+      expect(report.excerpts).toMatchObject({ count: 2, longest: { startFrame: 0, endFrame: 60 * FPS, clipId: "a" } });
+    }
+  });
+
   it("end where the film really jumps, another film starts, or something else takes the screen", () => {
     expect(of([moving("a", "film", 0, 10), moving("b", "film", 10, 20, 50)], 20).excerpts.count).toBe(2);
     expect(of([moving("a", "film", 0, 10), moving("b", "other", 10, 20, 10)], 20).excerpts.count).toBe(2);
@@ -265,6 +276,20 @@ describe("suggestions", () => {
     const long = usageReport(plan(90, { video: [moving("f", "film", 5, 80)] }), facts).suggestions;
     expect(long.map((s) => [s.kind, s.frame, s.clipId])).toEqual([["long_stretch", 5 * FPS, "f"]]);
     expect(usageReport(plan(90, { video: [moving("f", "film", 5, 80), still("bg", "brand", 40, 44, undefined, 1)] }), facts).suggestions).toEqual([]);
+  });
+
+  it("find the end of a sentence that falls inside the last frame before a pause", () => {
+    // The words stop 12 ms after the middle of the last frame they are heard in.
+    const end = 9 * S + 12_000;
+    const words = [{ startUs: 0, endUs: end }, { startUs: 11 * S, endUs: 24 * S }];
+    const report = usageReport(plan(24, { audio: [sound("q", "film", 0, 24)] }), media({ film: { speech: { words, sentenceEndsUs: [end, 24 * S], exact: true } } }));
+    expect(report.suggestions[0]).toMatchObject({ kind: "long_quote", clipId: "q", frame: 9 * FPS });
+  });
+
+  it("do not ask for a picture where one that may be see-through already breaks up the film", () => {
+    const facts = media({ film: {}, card: { origin: "own", seeThrough: true } });
+    const report = usageReport(plan(90, { video: [moving("f", "film", 0, 90), still("c", "card", 40, 50, undefined, 1)] }), facts);
+    expect(report.suggestions.filter((s) => s.kind === "long_stretch")).toEqual([]);
   });
 
   it("say when a target is missed by a wide margin, in the kind there is too much of", () => {

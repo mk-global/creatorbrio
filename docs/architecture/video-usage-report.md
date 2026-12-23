@@ -59,6 +59,7 @@ Every frame, asked at its middle, is exactly one of these, the first that applie
   Gaps are read in the recording's own time, so splitting a clip changes nothing.
   A pause between two clips is always a pause.
 - The narrator speaking over the film's words is counted once, as the narrator, and the overlap is shown on its own line.
+- Nothing listens for words in your own sound, music and voiceovers alike, so where it plays without the narrator or the film's words the time counts as without speech, as an estimate, with a note that names it.
 - A narration that pauses adds no other sound, so its pauses are quiet unless something else plays.
 
 **Measured or estimated.**
@@ -67,7 +68,8 @@ A time that says "about" is an estimate:
 
 - film with no transcript is all counted as other sound from the film;
 - a subtitle's words are spread over the time it is on screen, so their edges are approximate;
-- a narration without word times is counted whole.
+- a narration without word times is counted whole;
+- time without speech in which your own sound plays may hold words.
 
 ## Picture
 
@@ -86,13 +88,14 @@ Every frame is exactly one of these, by the frontmost picture:
 - Captions, lower thirds and title cards over film leave it counted as film.
 - A cropped or moving still is still a still of the film.
 - A picture that may be partly transparent, such as a logo, does not hide the film under it, and the numbers then say they are estimates.
+  The background CreatorBrio draws always fills the frame, so it does hide the film.
 - Where clips overlap, only the one in front is counted.
 
 ## Passages and quotations
 
 A passage is a stretch of one film that runs on, however it is cut.
 Two neighbouring clips are one passage when the film jumps by no more than a second between them, so a split, a small trim or a pause on the frame the motion stopped at does not start a new one.
-Something else on screen for up to half a second does not end a passage, and a pause of up to two seconds does not end a quotation.
+Something else on screen for up to half a second, other film included, does not end a passage, and a pause of up to two seconds does not end a quotation.
 
 **Different footage** counts each moment of a film once, however often it is shown, and a held frame as one frame.
 

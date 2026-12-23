@@ -165,7 +165,7 @@ export function DirectionSummary({
           </p>
         )}
       </Row>
-      {footage && <BalanceRow choice={values.dialogue} own={values.mix ?? null} brandMix={(values.playbook && brand?.playbook?.mix) || null} seconds={seconds} onChange={onChange} />}
+      {footage && <BalanceRow choice={values.dialogue} own={values.mix ?? null} playbook={(values.playbook && brand?.playbook) || null} seconds={seconds} onChange={onChange} />}
       <Row label="Captions">
         <p className="text-[14px] text-ink">Added automatically, timed to {narrated ? "the narration" : "the script"}.</p>
       </Row>

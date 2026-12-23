@@ -79,8 +79,8 @@ describe("the copy a video takes (#512)", () => {
     expect(mixFor(STARTER_PLAYBOOK.mix, 60)).toEqual({ narration: 51, dialogue: 6, breathing: 3 });
     const plain = made(null);
     expect(scriptInput(plain, "Second Look", [], scriptBudget(plain, { wpm: 150, takes: 0 } as never))).not.toContain("playbook");
-    expect(withPlaybookRule("P", undefined)).toBe("P");
-    expect(withPlaybookRule("P", {})).toBe(`P\n${PLAYBOOK_RULE}`);
+    expect(withPlaybookRule("P", undefined, true)).toBe("P");
+    expect(withPlaybookRule("P", {}, true)).toBe(`P\n${PLAYBOOK_RULE}`);
   });
 });
 
@@ -131,9 +131,11 @@ describe("what is on screen (#514)", () => {
 
   it("adds its rule only for a playbook that has it, for the writer and for a judge", () => {
     const playbook = { mix: STARTER_PLAYBOOK.mix };
-    expect(withPlaybookRule("P", playbook)).toBe(`P\n${PLAYBOOK_RULE}\n${PLAYBOOK_PICTURES_RULE}`);
-    expect(withPlaybookJudgeRule("P", playbook)).toContain(PLAYBOOK_PICTURES_JUDGE_RULE);
-    for (const wrap of [withPlaybookRule, withPlaybookJudgeRule]) expect(wrap("P", { mix: { dialogueSeconds: 30, breathingSeconds: 15 } })).not.toContain("preferredPictures");
+    expect(withPlaybookRule("P", playbook, true)).toBe(`P\n${PLAYBOOK_RULE}\n${PLAYBOOK_PICTURES_RULE}`);
+    expect(withPlaybookJudgeRule("P", playbook, true)).toContain(PLAYBOOK_PICTURES_JUDGE_RULE);
+    for (const wrap of [withPlaybookRule, withPlaybookJudgeRule]) expect(wrap("P", { mix: { dialogueSeconds: 30, breathingSeconds: 15 } }, true)).not.toContain("preferredPictures");
+    // A video about a topic is given no shares, so it is told nothing about them.
+    for (const wrap of [withPlaybookRule, withPlaybookJudgeRule]) expect(wrap("P", playbook, false)).not.toContain("preferredPictures");
   });
 
   it("is typed as five percents: a gap counts as none, the total is told, and seconds are never made up", () => {

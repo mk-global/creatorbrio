@@ -84,6 +84,7 @@ export function ExportPanel() {
             </Button>
 
             <div aria-live="polite">
+              {shown?.kind === "queued" && <p className="mt-2 text-xs text-muted-foreground">Revision {shown.render.revision} is being exported. Follow it under Renders below.</p>}
               {shown?.kind === "existing" && <p className="mt-2 text-xs text-muted-foreground">Revision {shown.render.revision} already has this render; it is listed below.</p>}
               {shown?.kind === "error" && (
                 <p role="alert" className="mt-2 text-xs text-destructive">

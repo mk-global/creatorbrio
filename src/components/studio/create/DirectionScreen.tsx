@@ -64,7 +64,7 @@ export function DirectionScreen({ draft, onChange, onBack, onStarted }: { draft:
     const playbook = brand?.playbook !== undefined && edits.playbook !== false;
     return { format: prefs.format, seconds: prefs.seconds, brandId, ...startingChoices(prefs, brand, playbook), localVoice: prefs.localVoice, playbook, budgetUsd: "", narrationCharacters: "" } satisfies SummaryValues;
   }, [ready, brands, selectedBrandId, engines, edits.brandId, edits.playbook]);
-  // The brand's mix, chosen for one brand, is not a choice for a brand that has none.
+  // A brand's own balance, chosen for one brand, is not a choice for a brand that says nothing of it.
   const chosen = remembered && edits.dialogue === "brand" && remembered.dialogue !== "brand" ? { ...edits, dialogue: remembered.dialogue } : edits;
   const values: SummaryValues | null = remembered && { ...remembered, ...chosen, playbook: remembered.playbook };
 
@@ -90,8 +90,7 @@ export function DirectionScreen({ draft, onChange, onBack, onStarted }: { draft:
 
   async function generate() {
     if (!values || sending) return;
-    const brandMix = (values.playbook && brand?.playbook?.mix) || null;
-    const built = buildStartRequest({ direction, title: draft.title, format: values.format, seconds: values.seconds, brandId: values.brandId, narration: values.narration, voiceAvailable: voice.available, localVoice: voice.localVoice, budgetUsd: values.budgetUsd, narrationCharacters: values.narrationCharacters, playbook: brand?.playbook ? values.playbook : undefined, balance: balanceFor(values.dialogue, brandMix, values.mix ?? null), source: source && { collectionId: source.collectionId, mediaIds: source.mediaIds, chosen: source.chosen } });
+    const built = buildStartRequest({ direction, title: draft.title, format: values.format, seconds: values.seconds, brandId: values.brandId, narration: values.narration, voiceAvailable: voice.available, localVoice: voice.localVoice, budgetUsd: values.budgetUsd, narrationCharacters: values.narrationCharacters, playbook: brand?.playbook ? values.playbook : undefined, balance: balanceFor(values.dialogue, (values.playbook && brand?.playbook) || null, values.mix ?? null), source: source && { collectionId: source.collectionId, mediaIds: source.mediaIds, chosen: source.chosen } });
     if (!built.ok) return setError(built.message);
     setSending(true);
     setError(null);

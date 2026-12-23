@@ -27,18 +27,28 @@ export interface RunPassage extends Passage {
   runs: Run[];
 }
 
-/** Joins runs, in timeline order, whose source runs on across at most `maxGapFrames` of something else. */
+/**
+ * Joins runs, in timeline order, whose source runs on across at most
+ * `maxGapFrames` of something else. What came between may itself be film, so
+ * every passage that ended so recently is looked at, the latest first.
+ */
 export function passagesOf(runs: readonly Run[], fps: FrameRate, maxGapFrames: number): RunPassage[] {
   const passages: RunPassage[] = [];
+  let recent: RunPassage[] = [];
   for (const run of runs) {
-    const last = passages[passages.length - 1];
-    const before = last?.runs[last.runs.length - 1];
-    const gap = before ? run.startFrame - before.endFrame : 0;
-    if (before && before.mediaId === run.mediaId && gap <= maxGapFrames && Math.abs(run.fromUs - before.toUs) <= PASSAGE_JUMP_US + framesToSourceSpanUs(gap, fps)) {
-      last.runs.push(run);
-      last.endFrame = run.endFrame;
+    recent = recent.filter((p) => run.startFrame - p.endFrame <= maxGapFrames);
+    const on = recent.findLast((p) => {
+      const jump = Math.abs(run.fromUs - p.runs[p.runs.length - 1].toUs);
+      return p.mediaId === run.mediaId && jump <= PASSAGE_JUMP_US + framesToSourceSpanUs(run.startFrame - p.endFrame, fps);
+    });
+    if (on) {
+      on.runs.push(run);
+      on.endFrame = run.endFrame;
+      recent = [...recent.filter((p) => p !== on), on];
     } else {
-      passages.push({ startFrame: run.startFrame, endFrame: run.endFrame, mediaId: run.mediaId, clipId: run.clipId, runs: [run] });
+      const passage = { startFrame: run.startFrame, endFrame: run.endFrame, mediaId: run.mediaId, clipId: run.clipId, runs: [run] };
+      passages.push(passage);
+      recent.push(passage);
     }
   }
   return passages;

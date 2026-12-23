@@ -63,7 +63,7 @@ export interface StartChoices {
   /** False leaves the brand's Video Playbook out of this video (#512). */
   playbook?: boolean;
   /** The balance shown for a video from footage (`balanceFor`, #514), or why its typed numbers are not one. */
-  balance?: { ok: true; mix: PlaybookMix } | { ok: false; error: string };
+  balance?: { ok: true; mix: PlaybookMix | null } | { ok: false; error: string };
   /** A video from footage: the collection, its media and those chosen. */
   source: { collectionId: string; mediaIds: readonly string[]; chosen: readonly string[] } | null;
 }
@@ -114,7 +114,7 @@ export function buildStartRequest(c: StartChoices): BuiltStart {
   // A video from footage is never sent without its collection: without one the server would research the web (#498).
   if (c.direction.kind === "source" && !c.source) return { ok: false, message: "Your footage is not chosen: go back to Footage and choose it." };
   if (c.source && c.source.chosen.length === 0) return { ok: false, message: "Choose the footage the video is made from." };
-  // The balance is always sent, the brand's own included (#514), so the video keeps the one shown here even when the brand
+  // A balance in numbers is always sent, the brand's own included (#514), so the video keeps the one shown here even when the brand
   // was changed in another tab meanwhile. A topic video has no footage to divide its time with.
   const balance = c.source ? c.balance : undefined;
   if (balance && !balance.ok) return { ok: false, message: `The balance for this video: ${balance.error}.` };
@@ -135,7 +135,7 @@ export function buildStartRequest(c: StartChoices): BuiltStart {
       ...(scoped ? { mediaIds: scoped } : {}),
       ...(title ? { title } : {}),
       ...(c.playbook === false ? { playbook: false as const } : {}),
-      ...(balance ? { mix: balance.mix } : {}),
+      ...(balance?.mix ? { mix: balance.mix } : {}),
     },
   };
 }

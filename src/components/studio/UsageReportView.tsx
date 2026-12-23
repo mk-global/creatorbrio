@@ -33,6 +33,7 @@ const PICTURE: ReadonlyArray<{ key: PictureUseKey; label: string; tone: string }
 const NOTES: Record<UsageNoteKind, (names: string) => string> = {
   no_transcript: (names) => `There is no transcript of ${names}, so any words there are counted as other sound from the film.`,
   subtitle_times: (names) => `The words of ${names} are timed from subtitles, which show a line a little longer than it is said.`,
+  own_sound: (names) => `Words are not looked for in ${names}, so anything said there counts as without speech.`,
   see_through: (names) => `${names} may be partly transparent, so the film under it is still counted.`,
   unknown_origin: (names) => `Nothing recorded says where ${names} came from.`,
 };
