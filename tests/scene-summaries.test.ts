@@ -8,7 +8,7 @@ import { spawnSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { analyserKey, SHOTS, SUBTITLES } from "@/lib/video/library/analysers";
 import { FAILURES_IN_A_ROW, MAX_CALLS, SceneSummaries, type CallOutcome, type ScenesCaller, type SceneSummariesOptions } from "@/lib/video/library/scene-run";
@@ -18,6 +18,7 @@ import { callCapUsd, NO_DIALOGUE, SCENES_EFFORT, scenesIdentity } from "@/lib/vi
 import { readStoredLibrarySnapshot } from "@/lib/video/library/snapshot";
 import { createSourceLibrary } from "@/lib/video/library/source-library";
 import { readCollectionLibrary } from "@/lib/video/autopilot/controller";
+import { CollectionStore } from "@/lib/video/media/collections";
 import { MediaRegistry } from "@/lib/video/media/registry";
 import { currentProcess } from "@/lib/video/process-owner";
 import type { Shot } from "@/types/source-library";
@@ -146,6 +147,24 @@ describe("scene summaries written by themselves", () => {
     expect([scenes.of(a).state, calls.length]).toEqual(["summarised", 3]);
   });
 
+  it("remember a changed transcript when the look that would have read it did not complete", async () => {
+    const [a] = await films(1);
+    const { caller, calls } = stub();
+    const scenes = server(caller);
+    await look(scenes);
+    await rename(path.join(objectDir(a), "analysis", encodeURIComponent(analyserKey(SUBTITLES))), path.join(objectDir(a), "analysis", encodeURIComponent(`${SUBTITLES.id}@2`)));
+    const list = vi.spyOn(CollectionStore.prototype, "list").mockRejectedValueOnce(new Error("not now"));
+    try {
+      scenes.wake(a);
+      await scenes.idle();
+      expect(calls).toHaveLength(1);
+      await look(scenes);
+      expect([scenes.of(a).state, calls.length]).toEqual(["summarised", 2]);
+    } finally {
+      list.mockRestore();
+    }
+  });
+
   it("have no total they stop at, and let a longer video cost more", async () => {
     const [a] = await films(1);
     await seedLedger([{ at: AT, collectionId: "film", mediaId: id(9), costUsd: 500, counted: "reported", outcome: "summarised" }]);
@@ -227,17 +246,82 @@ describe("what goes wrong", () => {
     expect([next.of(bad).state, after.calls.length]).toEqual(["attention", MAX_CALLS]);
   });
 
-  it("keeps a video whose stored analysis is malformed from holding up the others", async () => {
-    const [bad, ...rest] = await films(3);
-    const shots = path.join(objectDir(bad), "analysis", encodeURIComponent(analyserKey(SHOTS)), "shots.json");
-    await writeFile(shots, JSON.stringify({ shots: [null] }));
+  it("leaves a video whose stored analysis cannot be read for the person, without a call or a pause, however many there are", async () => {
+    const [one, two, silent, good] = [id(1), id(2), id(3), id(4)];
+    await analysedFilm(one, SHOTS_A);
+    await analysedFilm(two, SHOTS_A);
+    await analysedFilm(silent, SHOTS_A, []);
+    await analysedFilm(good, SHOTS_A);
+    await collection([one, two, silent, good]);
+    const shots = (mediaId: string) => path.join(objectDir(mediaId), "analysis", encodeURIComponent(analyserKey(SHOTS)), "shots.json");
+    const sound = await readFile(shots(one), "utf-8");
+    await writeFile(shots(one), JSON.stringify({ shots: [null] }));
+    await writeFile(shots(two), JSON.stringify({ shots: [null] }));
+    // A video with no words makes no call, and what is wrong with its shots is told the same way.
+    await writeFile(shots(silent), JSON.stringify({ shots: [] }));
     const { caller, calls } = stub();
-    const scenes = server(caller);
+    const scenes = server(caller, { backoff: () => 3_600_000 });
     await look(scenes, 3);
-    expect(scenes.ready).toBe(true);
-    expect(rest.map((m) => scenes.of(m).state)).toEqual(["summarised", "summarised"]);
-    expect(scenes.of(bad).state).not.toBe("summarised");
-    expect(calls).toHaveLength(2);
+    const unreadable = { state: "attention", code: "unreadable", message: "its stored transcript or shots cannot be read" };
+    expect([one, two, silent].map((m) => scenes.of(m))).toEqual([unreadable, unreadable, unreadable]);
+    expect([scenes.of(good).state, scenes.trouble(), calls.length]).toEqual(["summarised", null, 1]);
+
+    // It is looked at again when the person asks, and when its analysis changes.
+    scenes.retry([one]);
+    await scenes.idle();
+    expect(scenes.of(one)).toEqual(unreadable);
+    await writeFile(shots(one), sound);
+    scenes.wake(one);
+    await scenes.idle();
+    expect([scenes.of(one).state, calls.length]).toEqual(["summarised", 2]);
+  });
+
+  it("makes only the video that keeps failing wait, and calls one that becomes ready at once", async () => {
+    const [bad, late] = await films(2);
+    const shots = path.join(objectDir(late), "analysis", encodeURIComponent(analyserKey(SHOTS)));
+    await rename(shots, `${work}/shots`);
+    const called: string[] = [];
+    const caller: ScenesCaller = async () => {
+      called.push((await ledger().entries()).find((e) => e.outcome === "reserved")!.mediaId);
+      return called.at(-1) === bad ? FREE : GOOD;
+    };
+    let wait = 0;
+    const scenes = server(caller, { backoff: () => wait });
+    await look(scenes, 2);
+    wait = 3_600_000;
+    await look(scenes, 3);
+    expect([called, scenes.of(bad).state]).toEqual([[bad, bad, bad], "pending"]);
+    expect(scenes.trouble()!.message).toMatch(/signed in and has usage left/);
+
+    await rename(`${work}/shots`, shots);
+    scenes.wake(late);
+    await scenes.idle();
+    // The new one is called inside the other's wait; its success ends that wait, so the other is tried once more.
+    expect([scenes.of(late).state, called]).toEqual(["summarised", [bad, bad, bad, late, bad]]);
+    expect(scenes.trouble()).not.toBeNull();
+  });
+
+  it("calls a lone failing video once for each wait, whatever else is paused with its folder", async () => {
+    const [bad, held] = await films(2);
+    const waits: number[] = [];
+    const { caller, calls } = stub(() => FREE);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const scenes = server(caller, { paused: async () => new Set([held]), backoff: (pauses) => (waits.push(pauses), 60_000) });
+    try {
+      await look(scenes, 10);
+      expect([calls.length, scenes.of(bad).state]).toEqual([1, "pending"]);
+      await vi.advanceTimersByTimeAsync(59_000);
+      await scenes.idle();
+      expect(calls).toHaveLength(1);
+      // The server's own timer ends the wait.
+      await vi.advanceTimersByTimeAsync(1_000);
+      await scenes.idle();
+      await look(scenes, 10);
+      expect([calls.length, waits]).toEqual([2, [1, 2]]);
+    } finally {
+      scenes.stop();
+      vi.useRealTimers();
+    }
   });
 
   it("stops calling after three failures in a row, then makes one call at a time until one succeeds", async () => {
@@ -249,7 +333,7 @@ describe("what goes wrong", () => {
     await look(scenes, 5);
     expect(calls).toHaveLength(FAILURES_IN_A_ROW);
     expect(scenes.trouble()).toMatchObject({ message: expect.stringMatching(/could not be used/) });
-    // The person's retry ends the wait: one call fails, and the next wait is longer.
+    // The person's retry ends the wait and starts the count of failed videos over.
     wait = 0;
     scenes.retry([]);
     await scenes.idle();
@@ -302,16 +386,49 @@ describe("what goes wrong", () => {
     expect([scenes.of(a).state, calls.length]).toEqual(["attention", MAX_CALLS]);
   });
 
-  it("counts a call of unknown cost at its cap, and against its video for a day only", async () => {
+  it("takes up, a day later, a video held only by calls made for its earlier inputs", async () => {
     const [a] = await films(1);
     let now = AT;
-    const { caller, calls } = stub((n) => (n <= MAX_CALLS ? UNKNOWN : GOOD));
+    const { caller, calls } = stub();
     const scenes = server(caller, { now: () => now });
-    await look(scenes, 6);
-    expect([scenes.of(a).state, calls.length, await scenes.spentUsd()]).toEqual(["attention", MAX_CALLS, MAX_CALLS]);
+    await look(scenes);
+    const at = (v: number) => path.join(objectDir(a), "analysis", encodeURIComponent(`${SUBTITLES.id}@${v}`));
+    for (let version = 2; version <= MAX_CALLS + 1; version++) {
+      await rename(at(version - 1), at(version));
+      scenes.wake(a);
+      await scenes.idle();
+    }
+    expect([scenes.of(a).state, calls.length]).toEqual(["attention", MAX_CALLS]);
     now = "2026-12-24T00:00:01.000Z";
     await look(scenes);
-    expect(scenes.of(a).state).toBe("summarised");
+    expect([scenes.of(a).state, calls.length]).toEqual(["summarised", MAX_CALLS + 1]);
+  });
+
+  it.each([false, true])("buys a video whose calls never report a cost three times in all, over many days (a new server each day: %s)", async (restarts) => {
+    const [a] = await films(1);
+    let now = AT;
+    const day = (n: number) => new Date(Date.parse(AT) + n * 86_400_000).toISOString();
+    const { caller, calls } = stub(() => UNKNOWN);
+    let scenes = server(caller, { now: () => now });
+    for (let n = 0; n < 30; n++) {
+      now = day(n);
+      if (restarts) {
+        scenes.stop();
+        scenes = server(caller, { now: () => now });
+      }
+      await look(scenes, 5);
+    }
+    expect([scenes.of(a).state, calls.length, await scenes.spentUsd()]).toEqual(["attention", MAX_CALLS, MAX_CALLS]);
+
+    // The person's retry allows as many again, and no more.
+    now = day(30);
+    scenes.retry([a]);
+    await scenes.idle();
+    for (let n = 31; n < 40; n++) {
+      await look(scenes, 5);
+      now = day(n);
+    }
+    expect([scenes.of(a).state, calls.length]).toEqual(["attention", 2 * MAX_CALLS]);
   });
 
   it("goes on by itself after a server stopped in mid-call, that call still counted at its cap", async () => {
@@ -339,20 +456,46 @@ describe("what goes wrong", () => {
     expect(await outcomes()).toEqual([[a, "stopped", "cap", 1]]);
   });
 
-  it("makes no call while another process holds the lock, or a lock that cannot be read is there", async () => {
+  it("makes no call while the lock is another's or cannot be read, says so, and takes it at once when it is free", async () => {
     await films(1);
     await mkdir(stateDir(), { recursive: true });
     const { caller, calls } = stub();
-    const scenes = server(caller);
+    const waits: number[] = [];
+    const scenes = server(caller, { backoff: (pauses) => (waits.push(pauses), 3_600_000) });
     for (const held of [JSON.stringify({ ...currentProcess(), instance: "another-server" }), JSON.stringify({ pid: deadPid(), host: `${hostname()}-elsewhere`, instance: "x" }), "not a lock"]) {
       await writeFile(lockFile(), held);
-      await look(scenes);
+      const before = Date.now();
+      await look(scenes, 3);
       expect(await readFile(lockFile(), "utf-8")).toBe(held);
+      expect(scenes.trouble()!.message).toBe("another CreatorBrio is writing summaries for this library, or stopped and left its lock behind");
+      const next = Date.parse(scenes.trouble()!.nextAttemptAt);
+      expect(next).toBeGreaterThanOrEqual(before + 10 * 60_000);
+      expect(next).toBeLessThanOrEqual(Date.now() + 10 * 60_000);
     }
-    expect(calls).toHaveLength(0);
+    // A lock held by another is no failure: nothing is counted, and no wait is added to.
+    expect([calls.length, waits]).toEqual([0, []]);
     await rm(lockFile());
     await look(scenes);
-    expect(calls).toHaveLength(1);
+    expect([calls.length, scenes.trouble()]).toEqual([1, null]);
+  });
+
+  it("looks again by itself when its first look did not complete", async () => {
+    const [a] = await films(1);
+    const { caller, calls } = stub();
+    const list = vi.spyOn(CollectionStore.prototype, "list").mockRejectedValueOnce(new Error("the collections could not be listed"));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const scenes = server(caller);
+    try {
+      await look(scenes);
+      expect([scenes.ready, calls.length]).toEqual([false, 0]);
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      await scenes.idle();
+      expect([scenes.ready, scenes.of(a).state, calls.length]).toEqual([true, "summarised", 1]);
+    } finally {
+      scenes.stop();
+      vi.useRealTimers();
+      list.mockRestore();
+    }
   });
 
   it("makes no call while the ledger cannot be read, says so, and goes on once it can", async () => {

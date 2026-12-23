@@ -52,7 +52,7 @@ The screens for making a video and the editor keep their own headers and do not 
 - **Indexing** goes on in the server when the page is left.
   Each folder shows how many videos are ready, the one in hand and its step, why it paused, those that failed and why, where the originals are and where their index is, with **Pause**, **Resume**, or **Rescan** once it is done, which finds new videos and tries the failed ones again without repeating any that are ready.
 - **Scene summaries** are part of indexing: they are written by themselves once a video is ready, and the page asks for no budget and has no button to start them (#519).
-  The panel says how many ready videos are summarised, the one in hand, why none is written for now and when it goes on, the videos that need attention with **Try now**, and what they have cost (`scene-summaries.ts`).
+  The panel says how many ready videos are summarised, the one in hand, why any are waiting and when they go on, the videos that need attention with **Try now**, and what they have cost (`scene-summaries.ts`).
   A collection is ready while its scenes are still being summarised, and its card and folders say how far they are; the [worker](video-source-library.md#scene-summaries) decides everything else.
 - **Make a video from it** opens the footage step with that collection.
 

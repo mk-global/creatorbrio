@@ -10,13 +10,16 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { StructuredCliOutcome } from "@/lib/structured-claude";
 import { restartApi } from "./helpers/api-contexts";
 
-const cli = vi.hoisted(() => ({ calls: [] as { args: string[]; input: string; env: NodeJS.ProcessEnv }[], cost: 0.07, usable: true }));
+const cli = vi.hoisted(() => ({ calls: [] as { args: string[]; input: string; env: NodeJS.ProcessEnv; timeoutMs: number }[], cost: 0.07, usable: true, ends: null as null | Record<string, unknown> }));
 vi.mock("@/lib/structured-claude", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/structured-claude")>();
-  const runStructuredClaude: typeof actual.runStructuredClaude = async (args, _cwd, input, _timeout, _signal, env) => {
-    cli.calls.push({ args, input, env: env ?? process.env });
+  const runStructuredClaude: typeof actual.runStructuredClaude = async (args, _cwd, input, timeoutMs, signal, env) => {
+    cli.calls.push({ args, input, env: env ?? process.env, timeoutMs });
+    // A test says how the process ended; as the real launch does, one whose signal is aborted ends cancelled.
+    if (cli.ends) return { exitCode: 0, stdout: "", timedOut: false, startError: false, ...cli.ends, cancelled: !!signal?.aborted };
     const structured_output = { scenes: !cli.usable ? [] : [{ firstShot: 1, summary: "Thom and Celia argue.", characters: ["Thom", "Celia"] }] };
     return { exitCode: 0, stdout: JSON.stringify({ structured_output, total_cost_usd: cli.cost, is_error: false }), timedOut: false, cancelled: false, startError: false };
   };
@@ -60,6 +63,7 @@ beforeEach(async () => {
   await rm(path.join(dataDir, "video-media"), { recursive: true, force: true });
   cli.calls.length = 0;
   cli.usable = true;
+  cli.ends = null;
 });
 
 function call(handler: Handler, collectionId: string | null, body?: unknown, human = true, token?: string) {
@@ -134,9 +138,18 @@ describe("scene summaries over HTTP", () => {
     cli.usable = false;
     await filmInCollection();
     const { apiContext } = await import("@/lib/video/production/api/handlers");
-    for (let i = 0; i < 4; i++) {
-      apiContext().scenes.wake();
-      await idle();
+    await idle();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      for (const made of [1, 2, 3]) {
+        apiContext().scenes.wake();
+        await idle();
+        // The first look comes inside the wait after the first call, so it makes none; each later one comes after a wait.
+        expect(cli.calls).toHaveLength(made);
+        vi.setSystemTime(Date.now() + 3_600_000);
+      }
+    } finally {
+      vi.useRealTimers();
     }
     expect((await call(scenes.GET, "film")).body.media).toEqual([{ mediaId: FILM, state: "attention", scenes: null, message: expect.stringMatching(/asked 3 times/) }]);
     expect(cli.calls).toHaveLength(3);
@@ -161,5 +174,32 @@ describe("scene summaries over HTTP", () => {
     expect((await call(scenes.POST, "film", { action: "start" })).status).toBe(400);
     expect((await call(scenes.POST, "film", { capUsd: 2 })).status).toBe(400);
     expect(cli.calls).toHaveLength(1);
+  });
+});
+
+describe("what the scenes' caller makes of how the CLI ended", () => {
+  /** An answer with a cost and a result, which only how the process ended should keep from being used. */
+  const ANSWER = { is_error: false, total_cost_usd: 0.05, structured_output: { scenes: [] } };
+  const ends: [string, Partial<StructuredCliOutcome>, object | null, { status: string; costUsd: number | null; message: string }][] = [
+    ["signed out", { exitCode: 1 }, { is_error: true, total_cost_usd: 0 }, { status: "failed", costUsd: 0, message: "the model call did not return a usable answer" }],
+    ["out of its budget", { exitCode: 1 }, { is_error: true, subtype: "error_max_budget_usd", total_cost_usd: 1.03 }, { status: "failed", costUsd: 1.03, message: "the call reached its spending cap" }],
+    ["without a cost", {}, { is_error: false, structured_output: { scenes: [] } }, { status: "uncertain", costUsd: null, message: "the Claude CLI reported no cost" }],
+    ["past its deadline", { timedOut: true }, ANSWER, { status: "uncertain", costUsd: null, message: "the model call timed out" }],
+    ["never started", { exitCode: null, startError: true }, null, { status: "failed", costUsd: 0, message: "the Claude CLI could not be started" }],
+  ];
+
+  it.each(ends)("%s", async (_name, ended, result, expected) => {
+    const { claudeScenesCaller } = await import("@/lib/video/library/scene-run");
+    cli.ends = { ...ended, stdout: result ? JSON.stringify(result) : "" };
+    expect(await claudeScenesCaller()("dialogue", 1, new AbortController().signal)).toEqual(expected);
+    expect(cli.calls[0].timeoutMs).toBe(15 * 60_000);
+  });
+
+  it("stopped with the server", async () => {
+    const { claudeScenesCaller } = await import("@/lib/video/library/scene-run");
+    const stopped = new AbortController();
+    stopped.abort();
+    cli.ends = { stdout: JSON.stringify(ANSWER) };
+    expect(await claudeScenesCaller()("dialogue", 1, stopped.signal)).toEqual({ status: "cancelled", costUsd: null, message: "stopped" });
   });
 });

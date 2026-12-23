@@ -81,6 +81,27 @@ describe("finding videos", () => {
   });
 });
 
+describe("the videos whose summaries wait", () => {
+  it("are those of a folder the person paused, not of one that paused by itself, is running or has finished", async () => {
+    const s = await setup();
+    const dir = path.join(s.registry.root, "folders");
+    await mkdir(dir, { recursive: true });
+    const seed = async (id: string, state: FolderIndex["state"], message?: string) => {
+      const files: FolderIndex["files"] = [
+        { path: "e1.mkv", size: 1, mtimeMs: 1, state: "ready", mediaId: `${id}-one` },
+        { path: "e2.mkv", size: 1, mtimeMs: 1, state: "pending" },
+      ];
+      const folder: FolderIndex = { version: 1, id, collectionId: "series", path: `/drive/${id}`, workDir: `/drive/${id} - CreatorBrio index`, state, ...(message ? { message } : {}), updatedAt: "2026-12-23T00:00:00.000Z", files };
+      await writeFile(path.join(dir, `${id}.json`), JSON.stringify(folder));
+    };
+    await seed("by-person", "paused");
+    await seed("by-itself", "paused", "the folder cannot be reached");
+    await seed("running", "running");
+    await seed("finished", "finished");
+    expect([...(await s.indexer.pausedMedia())]).toEqual(["by-person-one"]);
+  });
+});
+
 describe.skipIf(FFMPEG_MISSING)(`indexing a folder${FFMPEG_MISSING ? ` (skipped: ${FFMPEG_MISSING})` : ""}`, () => {
   it("reads originals where they are, keeps what it makes beside them, and never does a ready video twice", async () => {
     const made: string[] = [];

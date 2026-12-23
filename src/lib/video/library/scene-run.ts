@@ -16,19 +16,26 @@
  * What it can spend is bounded by what goes wrong, not by a total:
  * - a call may spend `callCapUsd`, several times what one normally costs, and
  *   more for a longer video;
- * - a video is called for at most `MAX_CALLS` times for the same inputs, and
- *   as often in a day whatever its inputs, counted in the durable ledger, so
- *   neither a restart nor inputs that keep changing buy it without end. Then
- *   it is left for the person, whose `retry` allows as many again;
- * - after `FAILURES_IN_A_ROW` calls in a row without a summary it waits, a
- *   minute at first and up to an hour, and then makes one call at a time until
- *   one succeeds: a fault that every video would meet costs one call an hour.
+ * - a video is called for at most `MAX_CALLS` times for the same inputs,
+ *   whether or not a call's cost was reported, and as often in a day whatever
+ *   its inputs, counted in the durable ledger, so neither a restart nor inputs
+ *   that keep changing buy it without end. Then it is left for the person,
+ *   whose `retry` allows as many again;
+ * - once `FAILURES_IN_A_ROW` different videos got no summary, with none
+ *   succeeding between, it waits and then makes one call at a time until one
+ *   succeeds: a fault that every video would meet costs one call an hour;
+ * - while fewer have failed and no other video can be called, only those that
+ *   failed wait: one that becomes ready is called at once.
+ * Each wait since a summary is twice the one before, from a minute to an hour.
  * A call that cost nothing (Claude signed out, out of usage, or offline) is
- * never held against its video: it is tried again after the same wait.
+ * never held against its video: it is tried again after the wait. A stored
+ * analysis that cannot be read is no failure of Claude's: that video alone is
+ * left for the person.
  *
  * Every call is reserved in the ledger, counted at its cap, before it is made,
  * and settled after; when that cannot be written no call is made.
- * `scene-run-lock.ts` keeps two processes from working at once.
+ * `scene-run-lock.ts` keeps two processes from working at once; while the lock
+ * is another's, that is said and it is tried again.
  */
 import { mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -62,12 +69,12 @@ import {
 
 /** The calls that may be charged for one video and the same inputs, and for one video in a day. */
 export const MAX_CALLS = 3;
-/** After this many calls in a row without a summary, whatever the video, no call is made for a while. */
+/** After this many different videos got no summary, with none succeeding between, no call is made for a while. */
 export const FAILURES_IN_A_ROW = 3;
 const DAY_MS = 24 * 60 * 60_000;
 /** How often what is left is looked at again when nothing else asks for it, such as after a drive came back. */
 const RECHECK_MS = 10 * 60_000;
-/** The wait after the nth pause in a row: 1, 2, 4 minutes and so on, at most an hour. */
+/** The wait after the nth pause since a success: 1, 2, 4 minutes and so on, at most an hour. */
 const defaultBackoff = (pauses: number) => Math.min(60, 2 ** (pauses - 1)) * 60_000;
 
 export type CallOutcome =
@@ -81,7 +88,8 @@ export type ScenesCaller = (input: string, capUsd: number, signal: AbortSignal) 
 /**
  * `waiting`: its transcript or shots are not there yet, or its drive is away;
  * `pending`: it will be summarised by itself; `attention`: it will not be
- * until the person tries again or its transcript changes.
+ * until the person tries again or its transcript or shots change (one held by
+ * calls made for earlier inputs is taken up once they are a day old).
  */
 export type SceneState = "waiting" | "pending" | "running" | "summarised" | "attention";
 
@@ -90,13 +98,13 @@ export interface MediaScenes {
   /** How many scenes it has, once summarised. */
   scenes?: number;
   /** Why it needs attention. */
-  code?: "tries_used" | "too_long";
+  code?: "tries_used" | "too_long" | "unreadable";
   message?: string;
   /** The inputs' version its tries were counted for. */
   analyser?: string;
 }
 
-/** Why no call is made for now, and when one is tried again. */
+/** Why calls are waited for, all or some videos', and when one is tried again. */
 export interface ScenesTrouble {
   message: string;
   nextAttemptAt: string;
@@ -150,8 +158,8 @@ const SCRATCH = ".scenes-";
 const CLAUDE_AWAY = "Claude did not answer; check that Claude Code is signed in and has usage left";
 const LEDGER_AWAY = "the record of what summaries cost cannot be read or written, so none is made until it can";
 const FOLDER_AWAY = "a video's index folder cannot be written; check its drive and free space";
-
-const ANALYSIS_BROKEN = "a video's stored transcript or shots cannot be read";
+const UNREADABLE = "its stored transcript or shots cannot be read";
+const LOCKED_OUT = "another CreatorBrio is writing summaries for this library, or stopped and left its lock behind";
 
 /** The scene summaries of one installation. */
 export class SceneSummaries {
@@ -173,8 +181,14 @@ export class SceneSummaries {
   /** When the person asked for a media again: only calls after it count against it. */
   private readonly retriedAt = new Map<string, string>();
   private surveyed = false;
-  private inARow = 0;
-  private pause: { message: string; until: number } | null = null;
+  /** The videos that got no summary since one last succeeded. */
+  private readonly streak = new Set<string>();
+  /** The pauses since then; each wait is longer than the one before. */
+  private pauses = 0;
+  /** No call is made until `until`: for the videos in `only`, or for any when it is null. */
+  private pause: { message: string; until: number; only: ReadonlySet<string> | null } | null = null;
+  /** When the lock, last found to be another's, is tried again by itself. */
+  private lockedUntil: number | null = null;
   private working: Promise<void> | null = null;
   private again = false;
   private timer: NodeJS.Timeout | null = null;
@@ -209,9 +223,10 @@ export class SceneSummaries {
     return this.media.get(mediaId) ?? { state: "waiting" };
   }
 
-  /** Why no call is made for now; null while calls are made. */
+  /** Why calls are waited for; null when none is. */
   trouble(): ScenesTrouble | null {
-    return this.pause && { message: this.pause.message, nextAttemptAt: new Date(this.pause.until).toISOString() };
+    const why = this.lockedUntil === null ? this.pause : { message: LOCKED_OUT, until: this.lockedUntil };
+    return why && { message: why.message, nextAttemptAt: new Date(why.until).toISOString() };
   }
 
   /** Looks for media to summarise, now or once the call under way is done. `changedId` names one whose analyses changed. */
@@ -236,8 +251,7 @@ export class SceneSummaries {
       this.failures.delete(mediaId);
       this.changed.add(mediaId);
     }
-    this.inARow = 0;
-    this.pause = null;
+    this.startOver();
     this.wake();
   }
 
@@ -254,9 +268,13 @@ export class SceneSummaries {
 
   private checkLater(): void {
     if (this.controller.signal.aborted) return;
-    const left = [...this.media.values()].some((m) => m.state === "waiting" || (m.state === "pending" && this.enabled) || m.code === "tries_used");
+    // A first look that did not complete is made again by itself.
+    const left = !this.surveyed || [...this.media.values()].some((m) => m.state === "waiting" || (m.state === "pending" && this.enabled) || m.code === "tries_used");
     if (!left) return;
-    this.timer = setTimeout(() => this.wake(), this.pausedNow() ? this.pause!.until - Date.now() : RECHECK_MS);
+    const rest = this.pause ? this.pause.until - Date.now() : 0;
+    // A wait for every video is slept out; one for some of them puts off no look at the others.
+    const delay = rest <= 0 ? RECHECK_MS : this.pause!.only ? Math.min(rest, RECHECK_MS) : rest;
+    this.timer = setTimeout(() => this.wake(), delay);
     this.timer.unref?.();
   }
 
@@ -275,17 +293,17 @@ export class SceneSummaries {
 
   /** Reads what each collected media has, without asking again about those already known. */
   private async survey(): Promise<void> {
-    const changed = [...this.changed];
-    this.changed.clear();
     const collected = (await new CollectionStore(this.registry).list()).flatMap((c) => c.mediaIds);
     for (const mediaId of collected) {
       if (this.controller.signal.aborted) return;
       const known = this.media.get(mediaId);
-      if (known && known.state !== "waiting" && !changed.includes(mediaId)) {
-        // Calls whose cost is unknown stop counting after a day, so a video they held is taken up again.
+      if (known && known.state !== "waiting" && !this.changed.has(mediaId)) {
+        // Calls for other inputs stop counting after a day, so a video held only by those is taken up again.
         if (known.code === "tries_used" && !(await this.triesUsed(mediaId, known.analyser!))) this.media.set(mediaId, { state: "pending" });
         continue;
       }
+      // Dropped only as it is read, so a look that does not complete forgets no change.
+      this.changed.delete(mediaId);
       const analysis = await readAnalysis(this.registry, mediaId).catch(() => null);
       if (!analysis) this.media.set(mediaId, { state: "waiting" });
       else this.media.set(mediaId, analysis.analysers.scenes ? { state: "summarised", scenes: analysis.scenes.length } : { state: "pending" });
@@ -293,28 +311,41 @@ export class SceneSummaries {
     this.surveyed = true;
   }
 
+  private pending(): string[] {
+    return [...this.media].filter(([, m]) => m.state === "pending").map(([mediaId]) => mediaId);
+  }
+
   /** Summarises what is pending, those that never failed first, until something new asks to be looked at. */
   private async summariseAll(): Promise<void> {
-    const pending = [...this.media].filter(([, m]) => m.state === "pending").map(([mediaId]) => mediaId);
-    const next = pending.sort((a, b) => (this.failures.get(a) ?? 0) - (this.failures.get(b) ?? 0));
-    if (this.pausedNow()) return;
-    if (next.length === 0) return void (this.pause = null);
+    const next = this.pending().sort((a, b) => (this.failures.get(a) ?? 0) - (this.failures.get(b) ?? 0));
+    if (next.length === 0) {
+      this.pause = null;
+      this.lockedUntil = null;
+      return;
+    }
+    if (this.waits()) return;
     const taken = await this.lock.acquire().catch(() => "failed" as const);
     if (taken === "failed") return this.hold(LEDGER_AWAY);
-    // Another CreatorBrio on this data folder is writing them; what it leaves is looked at later.
-    if (taken === "held") return this.log("scenes_lock_held", {});
+    if (taken === "held") {
+      // Another CreatorBrio on this data folder is writing them, or left its lock: it is never broken, only tried again.
+      this.lockedUntil = Date.now() + RECHECK_MS;
+      return this.log("scenes_lock_held", {});
+    }
+    this.lockedUntil = null;
     try {
       // Only the process holding the lock reserves, so a reservation found now belongs to a server that stopped mid-call.
       for (const left of await this.ledger.recoverUnsettled(this.now())) this.log("scenes_call_unsettled", { collectionId: left.collectionId, mediaId: left.mediaId, costUsd: left.costUsd });
       for (const mediaId of next) {
-        if (this.controller.signal.aborted || this.pausedNow()) return;
-        if ((await this.paused()).has(mediaId)) continue;
-        await this.summarise(mediaId).catch((error: unknown) => {
+        if (this.controller.signal.aborted || this.waits()) return;
+        if (this.waits(mediaId) || (await this.paused()).has(mediaId)) continue;
+        const why = await this.summarise(mediaId).catch((error: unknown) => {
           if (isLedgerError(error)) throw error;
-          // Its stored analysis is not what it should be: the others go on without it.
+          // Its stored analysis is not what it should be: no call can be made of it, and the others go on.
           this.log("scenes_media_error", { mediaId, error: (error as Error)?.name ?? "Error" });
-          this.failed(mediaId, ANALYSIS_BROKEN);
+          this.media.set(mediaId, { state: "attention", code: "unreadable", message: UNREADABLE });
+          return undefined;
         });
+        if (why) await this.failed(mediaId, why);
         // A video that just finished indexing is counted, and a new pause heeded, before the next call.
         if (this.again) return;
       }
@@ -323,31 +354,41 @@ export class SceneSummaries {
     }
   }
 
-  private pausedNow(): boolean {
-    return this.pause !== null && Date.now() < this.pause.until;
+  /** Whether a wait is on for this video; asked of none, whether one is on for every video. */
+  private waits(mediaId?: string): boolean {
+    if (!this.pause || Date.now() >= this.pause.until) return false;
+    return !this.pause.only || (mediaId !== undefined && this.pause.only.has(mediaId));
   }
 
-  /** Makes no call for a while, longer each time in a row. */
-  private hold(message: string): void {
-    this.inARow = Math.max(this.inARow + 1, FAILURES_IN_A_ROW);
-    const wait = this.backoff(this.inARow - FAILURES_IN_A_ROW + 1);
-    this.pause = { message, until: Date.now() + wait };
-    this.log("scenes_paused", { inARow: this.inARow, waitMs: wait });
+  /** Makes no call for a while, longer each time: for the videos in `only`, or for every one. */
+  private hold(message: string, only: ReadonlySet<string> | null = null): void {
+    const wait = this.backoff(++this.pauses);
+    this.pause = { message, until: Date.now() + wait, only };
+    this.lockedUntil = null;
+    this.log("scenes_paused", { videos: only?.size ?? "all", pauses: this.pauses, waitMs: wait });
+  }
+
+  /** After a summary, or the person's retry: nothing waits, and what failed is counted afresh. */
+  private startOver(): void {
+    this.streak.clear();
+    this.pauses = 0;
+    this.pause = null;
   }
 
   /**
    * Whether a video may not be called for again: as many calls as allowed were made for these inputs or, whatever the
-   * inputs, in the last day. A call whose cost was reported counts for good for its inputs; one whose cost is not known
-   * (a timeout, a server that stopped) counts for a day; one that cost nothing never does.
+   * inputs, in the last day. A call that may have been charged counts for good for its inputs, whether its cost was
+   * reported or not (a timeout, a server that stopped); one that cost nothing never counts.
    */
   private async triesUsed(mediaId: string, analyser: string): Promise<boolean> {
     const since = this.retriedAt.get(mediaId) ?? "";
     const dayAgo = new Date(Date.parse(this.now()) - DAY_MS).toISOString();
-    const calls = (await this.ledger.entries()).filter((e) => e.mediaId === mediaId && e.costUsd > 0 && e.at >= since && (e.at > dayAgo || (e.analyser === analyser && e.counted === "reported")));
+    const calls = (await this.ledger.entries()).filter((e) => e.mediaId === mediaId && e.costUsd > 0 && e.at >= since && (e.analyser === analyser || e.at > dayAgo));
     return calls.length >= MAX_CALLS;
   }
 
-  private async summarise(mediaId: string): Promise<void> {
+  /** Summarises one video; resolves with why, when it was tried and got no summary. */
+  private async summarise(mediaId: string): Promise<string | undefined> {
     const record = await this.registry.get(mediaId);
     const analysis = await readAnalysis(this.registry, mediaId);
     if (!record || !analysis) return void this.media.set(mediaId, { state: "waiting" });
@@ -355,25 +396,25 @@ export class SceneSummaries {
     const inputs = { transcript: analysis.analysers.transcript, shots: analysis.analysers.shots };
     const analyser = analyserKey(scenesIdentity(inputs.transcript, inputs.shots));
     const base = { promptVersion: SCENES_PROMPT_VERSION, model: SCENES_MODEL, effort: SCENES_EFFORT, inputs };
-    const silent = analysis.transcript.words.length === 0;
-    const input = silent ? "" : scenesInput(analysis.durationUs, analysis.shots, analysis.transcript);
+    // Made before anything is written, so shots that cannot be read are told as that and not as a folder that cannot be written.
+    const quiet = analysis.transcript.words.length === 0 ? silentScenes(analysis.shots) : null;
+    const input = quiet ? "" : scenesInput(analysis.durationUs, analysis.shots, analysis.transcript);
     if (input.length > MAX_SCENES_INPUT_CHARS) {
       return void this.media.set(mediaId, { state: "attention", code: "too_long", message: "its dialogue and shots are more than one summary can read" });
     }
-    if (!silent && (await this.triesUsed(mediaId, analyser))) return this.usedUp(mediaId, analyser);
+    if (!quiet && (await this.triesUsed(mediaId, analyser))) return void this.usedUp(mediaId, analyser);
 
     // Where the summaries go is made before anything is paid for, so a drive that is full or read-only costs nothing.
     let scratch: string;
     try {
       scratch = await this.scratch(record);
     } catch {
-      return this.failed(mediaId, FOLDER_AWAY);
+      return FOLDER_AWAY;
     }
     try {
-      if (silent) {
-        const scenes = silentScenes(analysis.shots);
-        await this.publish(record, analyser, scratch, { ...base, writtenAt: this.now(), costUsd: 0, droppedCharacters: 0, scenes });
-        return void this.media.set(mediaId, { state: "summarised", scenes: scenes.length });
+      if (quiet) {
+        await this.publish(record, analyser, scratch, { ...base, writtenAt: this.now(), costUsd: 0, droppedCharacters: 0, scenes: quiet });
+        return void this.media.set(mediaId, { state: "summarised", scenes: quiet.length });
       }
       const capUsd = callCapUsd(analysis.durationUs);
       const reservation = await this.ledger.reserve({ at: this.now(), collectionId: record.collection?.id ?? "", mediaId, analyser, capUsd });
@@ -400,13 +441,11 @@ export class SceneSummaries {
         await settle(outcome.status === "uncertain" ? "uncertain" : "failed");
         this.log("scenes_media_failed", { collectionId: record.collection?.id, mediaId, code, costUsd });
         if (costUsd > 0 && (await this.triesUsed(mediaId, analyser))) this.usedUp(mediaId, analyser);
-        const said = costUsd === 0 ? CLAUDE_AWAY : code === "publish_failed" ? FOLDER_AWAY : "the last summaries Claude was asked for could not be used";
-        return this.failed(mediaId, said);
+        return costUsd === 0 ? CLAUDE_AWAY : code === "publish_failed" ? FOLDER_AWAY : "the last summaries Claude was asked for could not be used";
       }
       this.media.set(mediaId, { state: "summarised", scenes: made.scenes.length });
       this.failures.delete(mediaId);
-      this.inARow = 0;
-      this.pause = null;
+      this.startOver();
       await settle("summarised");
       this.log("scenes_media_summarised", { collectionId: record.collection?.id, mediaId, scenes: made.scenes.length, droppedCharacters: made.droppedCharacters, costUsd });
     } catch (error) {
@@ -414,7 +453,7 @@ export class SceneSummaries {
       if (this.media.get(mediaId)?.state === "running") this.media.set(mediaId, { state: "pending" });
       if (isLedgerError(error)) throw error;
       this.log("scenes_media_error", { mediaId, error: (error as Error)?.name ?? "Error" });
-      this.failed(mediaId, FOLDER_AWAY);
+      return FOLDER_AWAY;
     } finally {
       await rm(scratch, { recursive: true, force: true }).catch(() => undefined);
     }
@@ -425,12 +464,20 @@ export class SceneSummaries {
     this.log("scenes_media_held", { mediaId });
   }
 
-  /** A video got no summary: the others go first, and after several in a row nothing is called for a while. */
-  private failed(mediaId: string, message: string): void {
+  /**
+   * A video got no summary, so the others go first. Once `FAILURES_IN_A_ROW` different videos did and none has
+   * succeeded since, nothing is called for a while; before that, when every video that could be called is one
+   * that failed, those alone wait. A video whose folder the person paused cannot be called.
+   */
+  private async failed(mediaId: string, message: string): Promise<void> {
     if (this.media.get(mediaId)?.state !== "attention") this.media.set(mediaId, { state: "pending" });
     this.failures.set(mediaId, (this.failures.get(mediaId) ?? 0) + 1);
-    if (this.inARow + 1 >= FAILURES_IN_A_ROW) this.hold(message);
-    else this.inARow++;
+    this.streak.add(mediaId);
+    if (this.streak.size >= FAILURES_IN_A_ROW) return this.hold(message);
+    const held = await this.paused();
+    const callable = this.pending().filter((id) => !held.has(id));
+    if (callable.length === 0) this.pause = null;
+    else if (callable.every((id) => this.streak.has(id))) this.hold(message, new Set(this.streak));
   }
 
   /** One call; a caller that throws is a call whose outcome is not known, which counts at its cap. */

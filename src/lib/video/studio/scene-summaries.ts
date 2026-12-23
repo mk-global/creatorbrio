@@ -31,7 +31,7 @@ export function scenesStatus(view: CollectionScenesView, nameOf: (mediaId: strin
   return attention > 0 ? "Finished, except the videos listed below." : "Every ready video is summarised.";
 }
 
-/** Why none is written for now and when it goes on, or null. */
+/** Why summaries are waited for and when they go on, or null. */
 export function scenesTrouble(view: CollectionScenesView, now: number = Date.now()): string | null {
   if (!view.trouble || !view.enabled || sceneCounts(view).left === 0) return null;
   const at = Date.parse(view.trouble.nextAttemptAt);

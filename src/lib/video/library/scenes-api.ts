@@ -28,7 +28,7 @@ async function collectionOf(media: MediaRegistry, rawId: string): Promise<Source
   return collection;
 }
 
-/** Each media's summaries, why none is written for now, and what all summaries have cost. */
+/** Each media's summaries, why any are waited for, and what all summaries have cost. */
 export function getCollectionScenes(request: Request, rawId: string): Promise<Response> {
   return run(async () => {
     const { ctx } = await authorize(request, null, { human: true });

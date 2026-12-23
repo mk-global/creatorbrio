@@ -40,7 +40,8 @@ export const SCENES_EFFORT = "low";
 /** What one call may spend for each hour of video it reads, an hour at least: an episode of 44 minutes cost US$0.13. */
 export const SCENES_CAP_USD_PER_HOUR = 1;
 export const callCapUsd = (durationUs: number): number => SCENES_CAP_USD_PER_HOUR * Math.max(1, Math.ceil(durationUs / 3_600_000_000));
-export const SCENES_TIMEOUT_MS = 300_000;
+/** A call's deadline. A call may read five times the dialogue it first could, so a long video's has room: a 44-minute episode took about 11 seconds. */
+export const SCENES_TIMEOUT_MS = 900_000;
 /** The largest input one call reads, well inside the model's context: about 1,250 characters a minute, so some twelve hours of video. */
 export const MAX_SCENES_INPUT_CHARS = 1_000_000;
 export const MAX_SUMMARY_CHARS = 600;

@@ -385,7 +385,7 @@ export const APPROVAL_ROUTES: { method: string; path: RegExp }[] = [
   { method: "PUT", path: /^\/api\/video\/productions\/[^/]+\/autopilot\/budget$/ },
   // "Try once more" sends a narration the provider already charged for once more, charged again (#366).
   { method: "POST", path: /^\/api\/video\/productions\/[^/]+\/autopilot\/retry-narration$/ },
-  // Starting scene summaries authorises spending the person's model budget, up to the cap they give (#419).
+  // Having failed scene summaries tried again can spend the person's Claude usage (#419).
   { method: "POST", path: /^\/api\/video\/library\/collections\/[^/]+\/scenes$/ },
   // Preparing a voice sample spends the person's narration characters, agreed to in the request (#512).
   { method: "POST", path: /^\/api\/video\/narration\/auditions$/ },

@@ -63,7 +63,7 @@ export function collectionErrorMessage(error: ApiErrorLike): string {
   }
 }
 
-/** Why scene summaries did not start (#507): nothing was spent by the refused request. */
+/** Why the failed scene summaries were not tried again (#507): nothing was spent by the refused request. */
 export function scenesErrorMessage(error: ApiErrorLike): string {
   switch (error.code) {
     case "network_error":
