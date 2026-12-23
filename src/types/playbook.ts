@@ -14,12 +14,16 @@ export interface PlaybookMix {
   breathingSeconds: number;
 }
 
-/** Something the creator chose to keep from one video for the brand's next ones. */
-export interface PlaybookLesson {
-  id: string;
+/** What a lesson says, without the record of when it was kept. */
+export interface LessonNote {
   text: string;
   /** Words that show it done well. */
   example?: string;
+}
+
+/** Something the creator chose to keep from one video for the brand's next ones. */
+export interface PlaybookLesson extends LessonNote {
+  id: string;
   at: string;
 }
 

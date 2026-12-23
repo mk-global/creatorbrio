@@ -55,6 +55,7 @@ In the editor's Story tab, **Keep a lesson** saves a note, and a line that got i
 The brand's next videos carry it; the video it came from does not change.
 Lessons are listed and removed on the Brands screen (`DELETE /api/brands/[id]/lessons/[lessonId]`).
 Saving the brand form never changes them, so a form opened before a lesson was kept cannot lose it.
+The one exception is a save that follows an import: it sends `lessons`, which replaces them all (#522, [brand-file.md](brand-file.md)).
 
 ## Setting up an entertainment brand
 

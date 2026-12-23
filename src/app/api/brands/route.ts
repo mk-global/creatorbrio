@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { listBrands, createBrand } from "@/lib/brand";
 import { dataErrorResponse } from "@/lib/api-errors";
 import { pickBrandNarration, pickBrandUpdate } from "@/lib/api-input";
-import { pickBrandPlaybook } from "@/lib/video-playbook";
+import { pickBrandLessons, pickBrandPlaybook } from "@/lib/video-playbook";
 
 export async function GET() {
   try {
@@ -26,6 +26,9 @@ export async function POST(request: Request) {
     const playbook = pickBrandPlaybook(body);
     if (!playbook.ok) return NextResponse.json({ error: playbook.error }, { status: 400 });
     if (playbook.playbook !== undefined) fields.playbook = playbook.playbook;
+    const lessons = pickBrandLessons(body);
+    if (!lessons.ok) return NextResponse.json({ error: lessons.error }, { status: 400 });
+    if (lessons.lessons !== undefined) fields.lessons = lessons.lessons;
     if (!fields.name?.trim()) {
       return NextResponse.json({ error: "Name is required" }, { status: 400 });
     }
