@@ -1,19 +1,26 @@
 import { cn } from "@/lib/utils";
 import { storyNotes, storyOf } from "@/lib/video/studio/story";
 import type { AutopilotRunView } from "@/lib/video/studio/types";
-import type { Production } from "@/types/production";
+import type { Production, ScenePicture } from "@/types/production";
 
 const LINK = { opening: "Opens on", cause: "Because of that", contrast: "But", discovery: "Then we learn" } as const;
+
+/** The pictures chosen for lines the script still has (#513). */
+function chosenPictures(production: Production): ScenePicture[] {
+  const lines = new Set((production.script?.sections ?? []).flatMap((s) => s.lines.map((l) => l.id)));
+  return (production.storyboard?.scenes ?? []).flatMap((s) => s.visual.pictures ?? []).filter((p) => lines.has(p.lineId));
+}
 
 /**
  * What the video's story is (#515): the question it raises, how it sees it,
  * why it opens as it does, its beats and its answer, as planned when the
- * script was written, and what the review of the whole story still advises.
+ * script was written, the pictures chosen for its lines (#513), and what the review of the whole story still advises.
  * Nothing here asks for a decision. Empty for a video with neither.
  */
 export function StoryAngle({ production, report }: { production: Production; report: AutopilotRunView["report"] }) {
   const story = storyOf(production);
   const notes = storyNotes(report);
+  const pictures = chosenPictures(production);
   if (!story && notes.length === 0) return null;
   return (
     <section aria-label="The story" className="mb-4 rounded-lg border border-border p-3 text-[13px]">
@@ -52,6 +59,16 @@ export function StoryAngle({ production, report }: { production: Production; rep
                   {story.plan.pictures.map((p, i) => (
                     <dd key={i} className="text-muted-foreground">
                       {p.kind === "still" ? "A still" : "An illustration"}: {p.shows}
+                    </dd>
+                  ))}
+                </div>
+              )}
+              {pictures.length > 0 && (
+                <div>
+                  <dt className="font-semibold">Pictures chosen for its lines</dt>
+                  {pictures.map((p) => (
+                    <dd key={p.lineId} className="text-muted-foreground">
+                      {p.kind === "hold" ? `A held frame: ${p.purpose}` : `A card: “${p.text}”`}
                     </dd>
                   ))}
                 </div>

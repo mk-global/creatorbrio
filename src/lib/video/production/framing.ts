@@ -47,14 +47,20 @@ export function stretchFraming(frames: readonly Keyframe<Rect>[], from: number, 
   return moved.filter((k, i) => i === moved.length - 1 || k.frame < moved[i + 1].frame);
 }
 
-/** A still's framing cut at `at` frames from its start: each half begins and ends with the crop shown at the cut, so the move runs on across it. */
+/**
+ * A still's framing cut at `at` frames from its start: a move under way at
+ * the cut ends the first half and begins the second with the crop shown
+ * there, so it runs on across the cut. A move finished before the cut leaves
+ * the first half as it was.
+ */
 export function splitFraming(frames: readonly Keyframe<Rect>[], at: number): { left: Keyframe<Rect>[]; right: Keyframe<Rect>[] } {
   if (frames.length === 0) return { left: [], right: [] };
   const cut = rectAt(frames, at);
-  const next = frames.find((k) => k.frame > at);
   const before = frames.filter((k) => k.frame < at);
+  // The keyframe the crop is travelling to at the cut, or has just reached there: its ease is that segment's.
+  const to = frames.find((k) => k.frame >= at);
   return {
-    left: [...before, { frame: at, value: cut, ...(next?.ease && before.length > 0 ? { ease: next.ease } : {}) }],
+    left: to ? [...before, { frame: at, value: cut, ...(to.ease && before.length > 0 ? { ease: to.ease } : {}) }] : before,
     right: [{ frame: 0, value: cut }, ...frames.filter((k) => k.frame > at).map((k) => ({ ...k, frame: k.frame - at }))],
   };
 }

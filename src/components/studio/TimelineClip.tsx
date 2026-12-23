@@ -8,12 +8,14 @@
  * instead of also activating the clip. Its keys are handled by the timeline.
  */
 import type { KeyboardEvent } from "react";
+import { Pause } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import type { ClipTone, LaneClipView } from "@/lib/video/studio/timeline-view";
 
 const TONES: Record<ClipTone, string> = {
   video: "border-sky-300 bg-sky-100 text-sky-950",
+  held: "border-indigo-300 bg-indigo-100 text-indigo-950",
   image: "border-pink-300 bg-pink-100 text-pink-950",
   audio: "border-emerald-300 bg-emerald-100 text-emerald-950",
   title: "border-violet-300 bg-violet-100 text-violet-950",
@@ -34,7 +36,7 @@ export function TimelineClip({ view, selected, onKeyDown }: TimelineClipProps) {
       tabIndex={0}
       aria-label={view.name}
       aria-pressed={selected}
-      aria-keyshortcuts="ArrowLeft ArrowRight [ ] , . S Delete Enter Escape"
+      aria-keyshortcuts="ArrowLeft ArrowRight [ ] , . S F Delete Enter Escape"
       data-clip-id={view.clip.id}
       title={view.label}
       onKeyDown={(event) => onKeyDown(view.clip.id, event)}
@@ -45,6 +47,7 @@ export function TimelineClip({ view, selected, onKeyDown }: TimelineClipProps) {
         selected && "border-crop shadow-[inset_0_0_0_1px_var(--color-crop)]"
       )}
     >
+      {view.tone === "held" && <Pause className="mr-1 h-3 w-3 shrink-0" aria-hidden />}
       <span className="truncate">{view.label}</span>
     </div>
   );

@@ -74,6 +74,15 @@ describe("the Studio timeline's view", () => {
     ]);
   });
 
+  it("calls a still that shows a video frame a held frame, never an image (#513)", () => {
+    const p = production();
+    const held: Clip = { id: "h1", kind: "still", start: 120, duration: 30, mediaId: MEDIA_V, frameUs: 1_000_000, provenance: prov };
+    (p.timeline.tracks.find((t) => t.id === STUDIO_TRACKS.images)!.clips as Clip[]).push(held);
+    expect(clipTone(held)).toBe("held");
+    const images = laneViews(p, library).find((l) => l.label === "Images")!;
+    expect(images.clips.map((c) => c.name)).toEqual(["Image: still.png, 00:00:00:00 to 00:00:01:00, Images track", "Held frame: Interview take 2, 00:00:04:00 to 00:00:05:00, Images track"]);
+  });
+
   it("labels a captions clip by what the preview shows of it when the preview is of this revision (#348)", () => {
     const p = production();
     const c1 = p.timeline.tracks.find((t) => t.id === STUDIO_TRACKS.captions)!.clips[0] as GraphicsClip;

@@ -228,6 +228,20 @@ function sceneContent(scene: Scene): string {
   return canonicalJson(rest.realization ? { ...rest, realization: { ...rest.realization, diverged: undefined } } : rest);
 }
 
+/**
+ * A clip automatic production made is the person's to delete (#513): the scene
+ * that listed it lists it no longer. Its fingerprint stays, so the scene is
+ * one edited by hand and is never realized over. A realization recorded in the
+ * same change set is judged as it was sent.
+ */
+function unlistRemovedClips(draft: Production, recorded: Iterable<string>): void {
+  const judged = new Set(recorded);
+  const clips = new Set(draft.timeline.tracks.flatMap((t) => (t.clips as Clip[]).map((c) => c.id)));
+  for (const scene of draft.storyboard?.scenes ?? []) {
+    if (scene.realization && !judged.has(scene.id)) scene.realization.clipIds = scene.realization.clipIds.filter((id) => clips.has(id));
+  }
+}
+
 function actorIssues(ops: ProductionOp[], by: Actor): ChangeIssue[] {
   const issues: ChangeIssue[] = [];
   ops.forEach((op, i) => {
@@ -343,6 +357,8 @@ export function applyChangeSet(production: Production, input: unknown, options: 
     const scene = state.draft.storyboard?.scenes.find((s) => s.id === sceneId);
     if (scene?.realization) scene.realization.fingerprint = realizationDigest(state.draft, sceneId);
   }
+
+  if (cs.by !== "system") unlistRemovedClips(state.draft, state.realized ?? []);
 
   const guard = [
     ...(cs.by === "system" ? heldClipIssues(production, state.draft) : []),

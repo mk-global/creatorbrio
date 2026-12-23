@@ -3,10 +3,11 @@
 /**
  * One media in the library (#150): its thumbnail once the poster or image
  * proxy exists, name, kind, length, preview state with Retry when it failed,
- * whether this production already uses it, and "Add to timeline".
+ * whether this production already uses it, "Add to timeline" and, for a video,
+ * "Use a frame" (#513).
  */
 import Image from "next/image";
-import { AlertTriangle, Check, Loader2, Music, Plus, RotateCw } from "lucide-react";
+import { AlertTriangle, Check, Images, Loader2, Music, Plus, RotateCw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { mediaFileUrl } from "@/lib/video/studio/api";
@@ -22,6 +23,8 @@ export interface MediaBinItemProps {
   busy: boolean;
   retrying: boolean;
   onAdd(): void;
+  /** Opens the frame picker for a video. */
+  onUseFrame(): void;
   onRetry(): void;
 }
 
@@ -42,7 +45,7 @@ function Thumbnail({ media }: { media: MediaView }) {
   );
 }
 
-export function MediaBinItem({ media, fps, inProduction, busy, retrying, onAdd, onRetry }: MediaBinItemProps) {
+export function MediaBinItem({ media, fps, inProduction, busy, retrying, onAdd, onUseFrame, onRetry }: MediaBinItemProps) {
   const state = previewState(media);
   const detail = mediaDetail(media, fps);
   const name = mediaName(media);
@@ -80,11 +83,25 @@ export function MediaBinItem({ media, fps, inProduction, busy, retrying, onAdd, 
             </span>
           )}
         </div>
-        <div className="mt-1.5 flex gap-1.5">
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
           <Button variant="outline" size="sm" className="h-7 gap-1 px-2 text-[11px]" disabled={busy} onClick={onAdd} aria-label={`Add ${spoken} to the timeline`}>
             <Plus className="h-3 w-3" aria-hidden />
             Add to timeline
           </Button>
+          {media.kind === "video" && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 gap-1 px-2 text-[11px]"
+              disabled={busy || state !== "ready"}
+              title={state === "ready" ? "Hold one of its frames at the playhead" : "Ready once its preview is"}
+              onClick={onUseFrame}
+              aria-label={`Use a frame of ${spoken} at the playhead`}
+            >
+              <Images className="h-3 w-3" aria-hidden />
+              Use a frame
+            </Button>
+          )}
           {state === "failed" && (
             <Button variant="ghost" size="sm" className="h-7 gap-1 px-2 text-[11px]" disabled={retrying} onClick={onRetry} aria-label={`Retry the preview of ${spoken}`}>
               <RotateCw className={retrying ? "h-3 w-3 animate-spin" : "h-3 w-3"} aria-hidden />

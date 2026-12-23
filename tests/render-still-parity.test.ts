@@ -208,6 +208,83 @@ describe.skipIf(MISSING)(`a held frame and its motion are the same in the previe
     expect(plan.inputs.map((i) => i.mediaId)).toEqual([record.mediaId]);
   });
 
+  it("finds the frame on screen in a turned phone source with gaps and after its picture ends, and pans an image, on a tall canvas", { timeout: 120_000 }, async () => {
+    // A phone's picture: stored on its side with a rotation, one frame on screen for two seconds, and sound that runs on after the picture.
+    // Red moves 10 px a frame, so frame 9 (on screen until frame 70) and the last frame, 89, are far apart.
+    const upright = { width: 1080, height: 1920 };
+    const [turned, phone, wide] = ["turned.mp4", "phone.mp4", "wide.png"].map((f) => path.join(root, f));
+    const box = (colour: string, size: number) => ["-f", "lavfi", "-i", `color=c=${colour}:s=${size}x${size}:r=${FPS}`];
+    const [red, green] = [{ x: 60, y: 600 }, { x: 500, y: 1200 }];
+    await ffmpeg([
+      "-f", "lavfi", "-i", `color=c=gray:s=1080x1920:r=${FPS}:d=3`, ...box("0xff0000", SIZE), ...box("0x00ff00", SIZE), "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=4.5",
+      "-filter_complex", `[0]format=yuv444p[b];[b][1]overlay=x='${red.x}+${10 * FPS}*t':y=${red.y}:format=yuv444:shortest=1[r];[r][2]overlay=x=${green.x}:y=${green.y}:format=yuv444:shortest=1,select='lt(n,10)+gte(n,70)',transpose=cclock,format=rgb24,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[v]`,
+      "-map", "[v]", "-map", "3:a", "-fps_mode", "vfr", "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-c:a", "aac", turned,
+    ]);
+    await ffmpeg(["-display_rotation", "-90", "-i", turned, "-c", "copy", phone]);
+    // A wide image with two markers near its middle.
+    const spots = { green: { x: 1500, y: 500 }, blue: { x: 1300, y: 900 } };
+    await ffmpeg(["-f", "lavfi", "-i", "color=c=gray:s=3000x1400", ...box("0x00ff00", SIZE), ...box("0x0000ff", SIZE), "-filter_complex", `[0]format=rgb24[b];[b][1]overlay=x=${spots.green.x}:y=${spots.green.y}:format=gbrp[g];[g][2]overlay=x=${spots.blue.x}:y=${spots.blue.y}:format=gbrp,format=rgb24`, "-frames:v", "1", "-update", "1", wide]);
+    const film = (await registry.importPath(phone)).record;
+    const image = (await registry.importPath(wide)).record;
+    await jobs.enqueue(film.mediaId);
+    await jobs.idle();
+    expect(film.facts.video).toMatchObject({ width: 1920, height: 1080 });
+    expect([90, 270]).toContain(film.facts.video!.rotation);
+
+    const doc = production(undefined);
+    const format = { ...upright, fps: FPS as 30, maxDurationMs: 90_000, platform: "instagram-reel" as const };
+    const pan = framingFor({ move: "pan-right", closeness: "gentle", focus: { x: 0.47, y: 0.5 } }, { width: 3000, height: 1400 }, upright, 20);
+    const us = (frames: number) => Math.round((frames * 1e6) / FPS);
+    const holds = [{ id: "gap", at: us(60), source: 9 }, { id: "after", at: us(125), source: 89 }];
+    const { plan, video } = await exportOf(
+      {
+        ...doc,
+        format,
+        deliverables: [{ id: "deliv-tall", label: "Reel", format }],
+        media: [{ mediaId: film.mediaId, role: "b-roll", label: "Phone" }, { mediaId: image.mediaId, role: "image", label: "Wide" }],
+        timeline: {
+          ...doc.timeline,
+          tracks: [{
+            id: "track-picture", kind: "video", role: "b-roll", hidden: false,
+            clips: [
+              ...holds.map((h, i) => ({ kind: "still" as const, id: h.id, start: i * 10, duration: 10, mediaId: film.mediaId, frameUs: h.at, provenance: PROVENANCE })),
+              { kind: "still", id: "pan", start: 20, duration: 20, mediaId: image.mediaId, framing: pan, provenance: PROVENANCE },
+              { kind: "video", id: "moving", start: 40, duration: 5, source: { mediaId: film.mediaId, inUs: 0, outUs: us(5) }, provenance: PROVENANCE },
+            ],
+          }],
+        },
+      },
+      "tall"
+    );
+    const far = (a: Spot | undefined, b: Spot) => (a ? Math.hypot(a.x - b.x, a.y - b.y) : Infinity);
+    const centre = (m: Spot) => ({ x: m.x + SIZE / 2, y: m.y + SIZE / 2 });
+    const redAt = (source: number) => centre({ x: red.x + 10 * source, y: red.y });
+    const errors: Record<string, number> = {};
+    for (const [i, hold] of holds.entries()) {
+      for (const frame of [i * 10, i * 10 + 9]) {
+        const seen = await measure(video, upright, `trim=start_frame=${frame},`);
+        errors[`${hold.id} ${frame}`] = Math.max(far(seen.red, redAt(hold.source)), far(seen.green, centre(green)));
+      }
+      // The preview's own file shows the same source frame at the time it waits at.
+      const element = previewElements(plan).find((e) => e.clipId === hold.id)!;
+      const picture = path.join(root, `proxy-${hold.id}.png`);
+      await ffmpeg(["-i", registry.derivedPath(film, "proxy.mp4"), "-vf", `select='lte(t,${targetMediaSeconds(element, 0, FPS).toFixed(6)})',scale=w=1080:h=1920:in_color_matrix=bt709:in_range=tv:out_range=pc,format=rgb24`, "-fps_mode", "passthrough", "-update", "1", picture]);
+      errors[`${hold.id} preview`] = far((await measure(picture, upright)).red, redAt(hold.source));
+    }
+    const layer = plan.video.find((l) => l.clipId === "pan")!;
+    const enlarged = layer.placement.scaledHeight / 1400;
+    for (const frame of [0, 10, 19]) {
+      const w = windowAt(layer.framing!, frame);
+      const seen = await measure(video, upright, `trim=start_frame=${20 + frame},`);
+      const at = (m: Spot) => ({ x: ((m.x + SIZE / 2) * enlarged - w.x) * (upright.width / w.width), y: ((m.y + SIZE / 2) * enlarged - w.y) * (upright.height / w.height) });
+      errors[`pan ${frame}`] = Math.max(far(seen.green, at(spots.green)), far(seen.blue, at(spots.blue)));
+    }
+    // What follows a hold on its track starts on its own frame.
+    errors["moving 42"] = far((await measure(video, upright, "trim=start_frame=42,")).red, redAt(2));
+    console.info("[still parity] tall canvas, max centroid error in canvas px", errors);
+    for (const [name, error] of Object.entries(errors)) expect(error, name).toBeLessThanOrEqual(BOUND_PX);
+  });
+
   it("holds without motion exactly as the moving clip is placed", { timeout: 240_000 }, async () => {
     const { plan, video } = await exportOf(production(undefined), "steady");
     for (const frame of [30, 60, 74]) expect(worst(await measure(video, PICTURE, `trim=start_frame=${frame},`), predict(plan, frame, HELD)), `frame ${frame}`).toBeLessThanOrEqual(BOUND_PX);

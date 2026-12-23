@@ -41,10 +41,11 @@ describe("the timeline's keys", () => {
     expect(keyCommand(press(".", "Period"))).toEqual({ kind: "trim", edge: "out", direction: 1, by: "frame" });
   });
 
-  it("reorders with Alt and the arrows, splits with S, deletes, selects and deselects", () => {
+  it("reorders with Alt and the arrows, splits with S, freezes with F, deletes, selects and deselects", () => {
     expect(keyCommand(press("ArrowLeft", "ArrowLeft", { altKey: true }))).toEqual({ kind: "reorder", direction: "earlier" });
     expect(keyCommand(press("ArrowRight", "ArrowRight", { altKey: true }))).toEqual({ kind: "reorder", direction: "later" });
     expect(keyCommand(press("s", "KeyS"))).toEqual({ kind: "split" });
+    expect(keyCommand(press("f", "KeyF"))).toEqual({ kind: "freeze" });
     expect(keyCommand(press("Delete", "Delete"))).toEqual({ kind: "delete" });
     expect(keyCommand(press("Backspace", "Backspace"))).toEqual({ kind: "delete" });
     expect(keyCommand(press("Enter", "Enter"))).toEqual({ kind: "select" });
@@ -60,6 +61,8 @@ describe("the timeline's keys", () => {
     expect(keyCommand(press("ArrowLeft", "ArrowLeft", { metaKey: true }))).toBeNull();
     expect(keyCommand(press("s", "KeyS", { metaKey: true }))).toBeNull();
     expect(keyCommand(press("S", "KeyS", { shiftKey: true }))).toBeNull();
+    expect(keyCommand(press("f", "KeyF", { metaKey: true }))).toBeNull();
+    expect(keyCommand(press("F", "KeyF", { shiftKey: true }))).toBeNull();
     expect(keyCommand(press("[", "BracketLeft", { altKey: true }))).toBeNull();
   });
 
@@ -83,6 +86,6 @@ describe("the timeline's keys", () => {
 
   it("lists every key it answers to in the help", () => {
     const listed = KEYBOARD_HELP.flatMap((row) => row.keys).join(" ");
-    for (const k of ["←", "→", "[", "]", ",", ".", "S", "Delete", "Enter", "Esc", "Alt", "Shift", "Space"]) expect(listed).toContain(k);
+    for (const k of ["←", "→", "[", "]", ",", ".", "S", "F", "Delete", "Enter", "Esc", "Alt", "Shift", "Space"]) expect(listed).toContain(k);
   });
 });

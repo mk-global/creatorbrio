@@ -122,6 +122,27 @@ describe("targetMediaSeconds and elementTarget", () => {
     expect(elementTarget(a2, 120, 4, 30)).toBeCloseTo(1.5, 9);
   });
 
+  it("keeps a held frame at its own moment, waiting or shown, whatever the playhead says (#513)", () => {
+    const [held] = previewElements({ inputs, video: [layer("h", 0, 90, 600, { kind: "still", sourceInUs: 500_000 })], audio: [sound("h", "m-footage", 90, 600)] });
+    // The video's own proxy, with no sound even if a plan named one.
+    expect(held).toMatchObject({ tag: "video", file: "proxy.mp4", held: true, sound: null });
+    expect(mountedAt([held], 29, 30)).toEqual([]);
+    expect(mountedAt([held], 30, 30)).toEqual([held]);
+    for (const frame of [30, 90, 91, 689]) expect(elementTarget(held, frame, frame / 30, 30)).toBeCloseTo(0.5001, 9);
+    // Told that nothing plays, the element is seeked once and then left alone.
+    const waiting = { targetSeconds: 0.5001, active: true, playing: false, elementPaused: true, elementRate: 1, startsSoon: false, startLeadSeconds: 0.08, settling: false };
+    expect(syncAction({ ...waiting, elementSeconds: 0 })).toEqual({ seekTo: 0.5001, rate: 1, play: false, pause: false });
+    expect(syncAction({ ...waiting, elementSeconds: 0.5001 })).toEqual({ seekTo: null, rate: 1, play: false, pause: false });
+  });
+
+  it("never asks a held frame past the end of its file, where a player stops short and would be seeked for ever (#513)", () => {
+    const [held] = previewElements({ inputs, video: [layer("h", 0, 0, 30, { kind: "still", sourceInUs: 1_999_990 })], audio: [] });
+    expect(elementTarget(held, 0, 0, 30, 1.98)).toBe(1.98);
+    expect(elementTarget(held, 60, 2, 30, 1.98)).toBe(1.98);
+    // A moving clip is as it was.
+    expect(elementTarget(a2, 120, 4, 30, 1)).toBeCloseTo(1.5, 9);
+  });
+
   it("gives stills no media time", () => {
     const [still] = previewElements({ inputs, video: [layer("s", 1, 0, 30, { kind: "still", mediaId: "m-still", sourceInUs: undefined })], audio: [] });
     expect(targetMediaSeconds(still, 0.5, 30)).toBe(0);

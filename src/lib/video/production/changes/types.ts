@@ -75,7 +75,7 @@ export interface ScenePatch {
   purpose?: Scene["purpose"];
   scriptLineIds?: string[];
   durationTargetMs?: { min: number; max: number };
-  visual?: { mode: Scene["visual"]["mode"]; description: string; layers: LayerPlan[]; camera?: Scene["visual"]["camera"]; framing?: Scene["visual"]["framing"] };
+  visual?: { mode: Scene["visual"]["mode"]; description: string; layers: LayerPlan[]; camera?: Scene["visual"]["camera"]; framing?: Scene["visual"]["framing"]; pictures?: Scene["visual"]["pictures"] };
   audio?: AudioPlan;
   captions?: Scene["captions"];
   transitionIn?: TransitionRef | null;

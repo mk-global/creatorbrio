@@ -59,7 +59,7 @@ The screens for making a video and the editor keep their own headers and do not 
 ## Making a video
 
 Each screen is in the address (`?create=library`, then `&step=direction`; `?create=topic`; `?create=blank`), so Back and Forward move between them, and what the person entered is kept for the browser tab (`creation-prefs.ts`) until the video starts, so going back loses nothing.
-Choices that are a preference (platform, length, brand, narration, dialogue) are remembered on this computer for the next video, but never over what the brand says now ([video-playbook.md](video-playbook.md#what-comes-first)) (#512).
+Choices that are a preference (platform, length, brand, narration, balance) are remembered on this computer for the next video, but never over what the brand says now ([video-playbook.md](video-playbook.md#what-comes-first)) (#512).
 
 1. **Footage** (from the library only).
    The source library's collections are listed newest first, each with a frame, its number of videos and whether its rights keep it internal.
@@ -75,8 +75,8 @@ Choices that are a preference (platform, length, brand, narration, dialogue) are
    The kind of video is a preset: Episode recap, Character analysis, Scene breakdown, Video essay, Compilation with commentary or Custom from footage; Explainer, Documentary, Educational, Storytelling or Custom from a topic (`creative-presets.ts`).
    A preset is a sentence of direction written into the instruction after the person's own words, saying that their direction wins where the two differ, so the engine, its prompts and its fingerprints are unchanged, and topic research, which searches the web from the instruction's opening words, searches for what the person asked about.
    The person writes a working title (the production's name; without one the page names it from the person's own direction, never the preset's sentence, by the server's rule, `nameFromText()`), the creative direction and optional additional instructions, up to 10,000 characters in all with line breaks kept, counted as the server stores them.
-   The panel beside it shows what the video is made from and only what changes the video: platform, length, brand, narration on or off with the voice it would use, how much of the original dialogue to use (from footage), and how captions are made.
-   It also shows the brand's [Video Playbook](video-playbook.md), readable in place, with a switch that leaves it out of this video (#512); a brand's mix is where the dialogue choice starts, as **Playbook**, with its seconds for the chosen length.
+   The panel beside it shows what the video is made from and only what changes the video: platform, length, brand, narration on or off with the voice it would use, the balance of narration and footage (from footage), and how captions are made.
+   It also shows the brand's [Video Playbook](video-playbook.md), readable in place, with a switch that leaves it out of this video (#512); a brand's mix is where the **Balance** starts, as **Playbook**, with its seconds for the chosen length and its picture shares; a simple alternative or typed numbers change this video only ([video-playbook.md](video-playbook.md#the-balance-of-one-video), #514).
    Nothing has to be confirmed, and a brand without a playbook is offered a link to set one up.
    The brand starts on the last video's, or on one chosen for new work since that video (#515); with neither known, on the one chosen for new work when its own voice can narrate here, else the first whose own voice can, else, when this computer offers local voices, the one chosen for new work when it has no voice of its own, else the first brand with none, before any brand whose voice needs an engine not set up here (#502).
    The voice is the brand's own when it can narrate here, as the server resolves it (`narration-choice.ts`).
@@ -164,6 +164,7 @@ All three stay mounted, so an unsaved draft and a scroll position are kept; the 
   That time is read from the clip on the timeline (`lineVoice` in `src/lib/video/studio/story.ts`): the production does not hold the film's transcript, so it is where the passage begins, never where one word is.
   The mark also describes the line's field, so it is heard on it.
 - **Media** is the media bin: the person's own files first, then the narration takes and backgrounds CreatorBrio made, named for what they are.
+  A video there also has **Use a frame** ([Held frames](#held-frames)).
 - **Properties** is the Inspector: the selected clip's properties, or what can be added.
 
 A video with a script or an automatic run opens on Story, any other on Media.
@@ -174,9 +175,34 @@ Selecting a clip opens Properties, except when placing media selects it, so seve
 `@xzdarcy/react-timeline-editor` draws the lanes and handles pointer gestures only; positions are rounded to whole frames before anything is sent.
 A gesture commits once, when it ends.
 A drag stops flush against a neighbour, trims stop at one frame and at the ends of the source, and snapping is to the same lane's clip edges and the playhead.
-Every clip is focusable and can be selected, moved and trimmed by one frame or one second, split, swapped and deleted from the keyboard; Space and anything with Cmd or Ctrl are left to the workspace.
+Every clip is focusable and can be selected, moved and trimmed by one frame or one second, split, frozen, swapped and deleted from the keyboard; Space and anything with Cmd or Ctrl are left to the workspace.
 Trimming or splitting a caption clip moves its cues in the same change set, because cues are relative to their clip.
+Trimming or splitting footage keeps the level it had at the cut in the same change set (`keepGain` in `edits.ts`, #513): the engine drops the keyframes before a cut, and without it the second half of a muted clip would be heard.
 A captions clip is labelled with the first words the preview shows of it while the preview is of the current revision, which in a narrated scene are what its take says, and with its stored first cue otherwise (`captionLabels` in `timeline-view.ts`, #348).
+
+### Held frames
+
+A held frame is a still clip that shows one frame of a video (`frameUs`), silent, for as long as it lasts (#513).
+The timeline and the Inspector call it **Held frame**, with its source and the moment, and never an image.
+Every action below is one change set and one undo, planned in `src/lib/video/studio/hold-edits.ts`; the page only draws the choice and says beforehand what will move.
+
+- **Freeze frame** is in the timeline's toolbar, in the Inspector of a moving clip and on the F key; with nothing selected, the first and last act on the clip on screen.
+  On a silent clip (at or below -60 dB throughout, or a video without sound) it holds the frame in place for 3 seconds and motion carries on from that same frame, its end cut shorter, so the narration, captions and every other clip stay where they are.
+  Where less than half a second of motion would be left, the hold runs to the clip's end.
+  On a clip that is heard it adds the hold and moves everything that starts at or after the playhead later by its length, on every track, so no speech is lost.
+  A clip on another track that spans the playhead stays where it is; a caption that spans it is made longer, and its later cues move with the speech they belong to.
+  It is refused, with the reason, while narration or another clip's speech plays across the playhead, because that would fall out of step.
+- **Length** trades frames with the silent footage that carries on after the hold, whose end stays put.
+  In heard footage everything after the hold moves with its end, and any other still is bounded by the free space after it.
+- **Motion** is a named move, how close it gets and one of nine points to look at, and is offered on images too.
+  The document holds only the crops (`framing`), so the page reads the choice back from them (`motionOf` in `src/lib/video/still-motion.ts`); crops no named motion makes are shown as **Custom** and kept until the person picks another.
+- **The moment** steps by the video's own frames, not the timeline's, and **Choose another moment** opens the frame picker (`FramePicker.tsx`) on the video's preview copy; the hold keeps its place, length, motion and scene.
+- **Use a frame**, on a video in Media, opens the same picker and holds the chosen frame for 4 seconds at the playhead on the images track, over only what is under it there; a clip that spans it carries on afterwards as if it had kept running.
+- **Return to motion** joins the two parts of the clip the hold came from and puts the timeline back as it was, moving later clips back when the hold had moved them.
+  Where the clip does not carry on around the hold, it plays the source from the held moment instead, without its sound.
+
+These edits, and deleting any clip, work on what automatic production made as on anything else: the engine takes a clip a person removes off its scene's list (`unlistRemovedClips` in `src/lib/video/production/changes/engine.ts`).
+The scene then counts as edited by hand, and automatic production leaves it alone.
 
 ### Inspector
 
@@ -299,6 +325,7 @@ On the development Mac (Apple Silicon, 18 cores, with other workloads running), 
 - `tests/studio-production-session.test.ts`: the session against the real routes, including refusals, conflicts, undo and redo, and React's development remount.
 - `tests/studio-playhead.test.ts`, `tests/studio-preview-plan.test.ts`, `tests/studio-preview-layout.test.ts`, `tests/studio-preview-route.test.ts`: the clock, the sync decisions and the preview endpoint.
 - `tests/studio-edits*.test.ts`, `tests/studio-timeline-*.test.ts`: every edit builder accepted by the real store, undo restoring the timeline, and the key map.
+- `tests/studio-hold-edits.test.ts`, `tests/studio-hold-controls.test.ts`: every held frame edit applied by the engine, admitted, compiled and undone in one step, freezing and returning to motion restoring the timeline exactly, and the controls with their reasons as the server renders them (#513).
 - `tests/studio-inspector-routes.test.ts`, `tests/studio-capability-forms.test.ts`, `tests/studio-render-*.test.ts`: forms, issue mapping, render status and downloads, including that a download without the Studio header is still refused.
 - `tests/autopilot-api.test.ts`: the automatic-production routes, their authority and validation, and that an edit through `changes` makes the run reconcile once, while recovering a damaged production tells the run as a history change.
 - `tests/studio-autopilot-status.test.ts`, `tests/studio-session-load-order.test.ts`: the panel's wording rules, the report rendered with its decisions before its steps, made steps worded as what they did, no note repeating a decision, a changed line's finding not counted as a decision and a damaged record of a line read as none (#368), the voice link and Try once more among them, an earlier pass's report named as such and its Try once more not pressable, and that overlapping loads keep the newest revision.
@@ -317,10 +344,10 @@ On the development Mac (Apple Silicon, 18 cores, with other workloads running), 
 ## Not built yet
 
 - A voice preview, and captions that can be turned off: captions are always made.
-- Choosing original dialogue beyond the preference written into the direction.
+- Choosing which lines of original dialogue are heard: the balance says how much, and the writer chooses them.
 
 - A rights basis for footage a person made themselves: a collection is used under an open licence or a copyright exception.
 - Changing a collection's name, rights or credits, deleting one, or taking a video out of one: the source library has no such routes (#420).
 - Browser upload of media ([#141](https://github.com/mk-global/creatorbrio/issues/141)); import is by path.
 - Muting a clip's own sound ([#146](https://github.com/mk-global/creatorbrio/issues/146)) and deleting renders ([#147](https://github.com/mk-global/creatorbrio/issues/147)).
-- Transcript editing, a storyboard view beyond the Outline's titles and captions, a canvas inspector for transforms, ripple editing and keyframes.
+- Transcript editing, a storyboard view beyond the Outline's titles and captions, a canvas inspector for transforms, ripple editing other than around a held frame, and keyframes other than a still's named motions.

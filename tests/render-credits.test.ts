@@ -287,6 +287,25 @@ describe("the render pipeline's export package (#430)", () => {
     expect(await readFile(path.join(workDir, "credits.txt"), "utf-8")).not.toContain("INTERNAL");
   });
 
+  it("credits a film used only as one held frame, and keeps it internal (#513)", async () => {
+    await library();
+    const collections = new CollectionStore(new MediaRegistry({ dataDir }));
+    const HELD = hex("a film under an internal-only licence");
+    await imported(HELD, "video");
+    await collections.addMedia("soundtrack", HELD);
+    const doc = production(false, false);
+    doc.media.push({ mediaId: HELD, role: "b-roll", label: "Held" });
+    (doc.timeline.tracks[0].clips as unknown[]).push({ kind: "still", id: "held", start: 30, duration: 45, mediaId: HELD, frameUs: 4_000_000, framing: [{ frame: 0, value: { x: 270, y: 480, width: 540, height: 960 } }], provenance: system });
+    const { result, workDir } = await run(doc);
+    const { manifest } = result as { manifest: ReturnType<typeof buildManifest> };
+    expect(manifest.collections.map((c) => [c.id, c.use])).toEqual([["soundtrack", "internal-only"]]);
+    expect(manifest.internalOnly).toBe(true);
+    expect(manifest.inputs.map((i) => i.mediaId)).toContain(HELD);
+    const text = await readFile(path.join(workDir, "credits.txt"), "utf-8");
+    expect(text.startsWith(INTERNAL_NOTICE)).toBe(true);
+    for (const line of INTERNAL.credits) expect(text).toContain(line);
+  });
+
   it("leaves a render of no collection's media without credits and otherwise as before", async () => {
     await imported(OWN, "video");
     const { result, workDir } = await run(production(false, false));

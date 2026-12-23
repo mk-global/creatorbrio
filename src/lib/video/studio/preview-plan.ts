@@ -118,11 +118,13 @@ export function targetMediaSeconds(element: Pick<PreviewElement, "sourceInUs" | 
 /**
  * Where an element should be at the playhead's frame and seconds: its
  * target media time while its clip is active, and otherwise its clip's first
- * source frame, where a preloaded element waits for the cut.
+ * source frame, where a preloaded element waits for the cut. A held frame is
+ * never asked for past `mediaSeconds`, the length of the element's file: the
+ * player would stop at the file's end and be seeked again on every tick.
  */
-export function elementTarget(element: PreviewElement, frame: number, seconds: number, fps: number): number {
-  if (activeAt(element, frame)) return targetMediaSeconds(element, seconds, fps);
-  return element.held ? targetMediaSeconds(element, seconds, fps) : (element.sourceInUs ?? 0) / 1e6;
+export function elementTarget(element: PreviewElement, frame: number, seconds: number, fps: number, mediaSeconds = Infinity): number {
+  if (element.held) return Math.min(targetMediaSeconds(element, seconds, fps), mediaSeconds);
+  return activeAt(element, frame) ? targetMediaSeconds(element, seconds, fps) : (element.sourceInUs ?? 0) / 1e6;
 }
 
 /** True when the clip is not on the playhead yet but its first frame comes within `leadSeconds` of `seconds`. */

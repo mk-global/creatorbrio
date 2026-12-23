@@ -191,6 +191,20 @@ describe("autopilot transitions and the automatic-advance record", () => {
     for (const ops of routes) refused(applyChangeSet(edited, svc(edited, ops), scope), "operations", "forbidden");
   });
 
+  it("lets a person delete a clip automatic production made, and then leaves the scene to them (#513)", () => {
+    const doc = hybridProduction();
+    const before = sceneOf(doc, "scene-h2").realization!;
+    const removed = before.clipIds[0];
+    const edited = applied(applyChangeSet(doc, person(doc, [{ op: "removeClip", clipId: removed, ripple: false }])));
+    const after = sceneOf(edited, "scene-h2").realization!;
+    expect(after.clipIds).toEqual(before.clipIds.slice(1));
+    expect(after.fingerprint).toBe(before.fingerprint);
+    expect(after.diverged).toBe(true);
+    refused(applyChangeSet(edited, svc(edited, [{ op: "setSceneRealization", sceneId: "scene-h2", realization: { clipIds: after.clipIds } }]), scopedTo("scene-h2")), "operations", "forbidden");
+    // Automatic production's own records are still judged as they are: it cannot leave a list naming a clip that is gone.
+    refused(applyChangeSet(doc, svc(doc, [{ op: "removeClip", clipId: removed, ripple: false }]), scopedTo("scene-h2")), "admission", "dangling_reference");
+  });
+
   it("never changes or advances a hand-edited scene through its clips or its status", () => {
     const doc = hybridProduction();
     const edited = applied(applyChangeSet(doc, person(doc, [{ op: "setGraphicParams", clipId: "hx-diagram", params: { style: "bold" } }])));

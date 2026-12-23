@@ -8,7 +8,7 @@
 import { describe, expect, it } from "vitest";
 
 import { layerBox, type CompileIssue } from "@/lib/video/render/plan";
-import { fitCanvas, scaledLayerBox } from "@/lib/video/studio/preview-layout";
+import { fitCanvas, framingTransform, scaledLayerBox } from "@/lib/video/studio/preview-layout";
 import { overlayFrameToLoad, overlayVisible } from "@/lib/video/studio/preview-overlay";
 import { describeIssues, mediaReadiness } from "@/lib/video/studio/preview-status";
 import type { MediaView } from "@/lib/video/studio/types";
@@ -42,6 +42,35 @@ describe("scaledLayerBox", () => {
     const box = layerBox(placement);
     expect(scaledLayerBox(placement, 0.5)).toEqual({ left: box.left * 0.5, top: 0, width: box.width * 0.5, height: 960 });
     expect(scaledLayerBox(placement, 0.5)).toEqual({ left: -583, top: 0, width: 1706.5, height: 960 });
+  });
+});
+
+describe("framingTransform (#513)", () => {
+  const canvas = { width: 1080, height: 1920 };
+  const placement = { scaledWidth: 3413, scaledHeight: 1920, offsetX: 1166, offsetY: 0 };
+  const windows = [{ frame: 0, x: 1166, y: 0, width: 1080, height: 1920 }, { frame: 60, x: 1400, y: 300, width: 540, height: 960 }];
+  /** Where a point of the scaled picture lands in the canvas's box. */
+  const land = (x: number, y: number, scale: number, frame: number) => {
+    const box = scaledLayerBox(placement, scale);
+    const [, tx, ty, zoom] = /translate\((.+)px, (.+)px\) scale\((.+)\)/.exec(framingTransform(windows, placement, canvas, scale, frame))!.map(Number);
+    return [box.left + tx + x * scale * zoom, box.top + ty + y * scale * zoom];
+  };
+
+  it("does nothing while the window is the placement's own", () => {
+    expect(framingTransform(windows, placement, canvas, 0.5, 0)).toBe("translate(0px, 0px) scale(1)");
+  });
+
+  it("puts the window's corners on the canvas's corners at every frame and size", () => {
+    for (const scale of [1, 0.37]) {
+      for (const [frame, w] of [[30, { x: 1283, y: 150, width: 810, height: 1440 }], [60, windows[1]], [90, windows[1]]] as const) {
+        const [left, top] = land(w.x, w.y, scale, frame);
+        const [right, bottom] = land(w.x + w.width, w.y + w.height, scale, frame);
+        expect(left).toBeCloseTo(0, 6);
+        expect(top).toBeCloseTo(0, 6);
+        expect(right).toBeCloseTo(canvas.width * scale, 6);
+        expect(bottom).toBeCloseTo(canvas.height * scale, 6);
+      }
+    }
   });
 });
 

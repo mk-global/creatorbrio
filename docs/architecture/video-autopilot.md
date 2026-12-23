@@ -34,7 +34,7 @@ Research (#343) runs first in a `narrated` run, and within a narration budget th
 | `narrate` (per scene, narrated runs with a narration budget only) | narration engine | the scene's text, the engine and its adapter version, model, voice, delivery and the pronunciations the text uses | the take, registered as generated media with its word timings beside the production, the narration track and the take's media added by the service; see [Narration](#narration) |
 | `outline` (walking-skeleton runs only) | model (`director.outline`) | the instruction, format and brand name | script lines (the captions) and storyboard scenes with titles, in one change set |
 | `background` | deterministic | brand colours, canvas | a gradient PNG registered as generated media and added to the production; colours set back to earlier ones name the earlier background the background again |
-| `realize` (per scene) | deterministic | the scene's title, its script lines, its length, the background, canvas, capability versions, and its take when it is narrated | the scene's background still, title card and caption clips, and its take on the narration track when it is narrated, its realization and its automatic advance to `realized`; a narrated scene is as long as its take and 400 ms and its captions are timed from the take's words, and a silent scene's caption longer than one cue's 120 characters is split into phrases of at most 84 that never cross a sentence, each shown for its share of the words; when the scene's length changes, every later clip moves by the same amount in the same change set (the one uniform ripple a scene's scope allows) |
+| `realize` (per scene) | deterministic | the scene's title, its script lines, its length, the background, canvas, capability versions, its take when it is narrated, and in a run made from a source collection its footage and [pictures](#pictures) | the scene's background still, title card and caption clips, and its take on the narration track when it is narrated, its realization and its automatic advance to `realized`; a narrated scene is as long as its take and 400 ms and its captions are timed from the take's words, and a silent scene's caption longer than one cue's 120 characters is split into phrases of at most 84 that never cross a sentence, each shown for its share of the words; when the scene's length changes, every later clip moves by the same amount in the same change set (the one uniform ripple a scene's scope allows) |
 | `layout` | deterministic | scene order and lengths | whole scenes moved so they follow one another from frame 0 |
 | `check-scene` (per scene) | verification | the scene, its clips relative to the scene's first frame, the validator, policy, profile and usage intent | findings; a ripple that only moves the scene keeps this evidence |
 | `check-narration` (per narrated scene) | verification | the take, the scene's text, the check's version, the transcriber and the threshold | a finding when whisper.cpp hears words that differ by more than a fifth; not run, never passed, where whisper.cpp cannot run |
@@ -397,7 +397,40 @@ The step's fingerprint gains the source prompt version and each evidence quote w
 A collection change that leaves those passages where they were buys no new script and lets a script recorded as committing be committed without a model call; one that moves or rewrites a passage is a new input, so a script recorded for the old passages is never committed with stale anchors.
 While a script is due, a pass whose library cannot be read, or no longer holds the collection, stops with a reason the person sees before any model call; a script present never reads the library.
 A dialogue scene is then realized as the film saying its words, and the render waits while one lacks its film clip or while the pass reports one it cannot realize (`dialogue_not_realized`, for example without the source library, or a scene that also holds narrator lines; [Narration](#narration), #483, #489).
+A narrator line may also carry a picture (source script prompt version 4, [Pictures](#pictures)).
 Beat scenes in a source script come next under #398.
+
+### Pictures
+
+The writer of a source script may choose what is on screen while a narrator line is said (#513): a frame of the footage held still, or a card with a few original words.
+Without a choice the line has moving footage, as before, and that is the normal case.
+The prompt gives reasons to hold (a reaction to weigh, two moments to compare, a detail) and no quota, and follows the brief's playbook where the story allows.
+The writer has read words, not seen pictures, so a hold's purpose says what the viewer is weighing, never what the frame shows.
+
+**What is kept.**
+A hold names a claim, the words said at the moment and a gentle move; the server finds the words inside a passage of that claim, or takes the claim's first passage when they are not there.
+A card holds at most 60 characters and no number: nothing checks its words against evidence, and a number on screen reads as a fact.
+A picture that cannot be used is left out and its line keeps moving footage: it never refuses a script, holds the video or buys a call.
+The chosen pictures are stored in the scene's plan (`visual.pictures`) by line id, so a picture stays with its line through later revisions, and one whose line is gone or not narrated is not shown.
+
+**Which frame** (`held-frames.ts`).
+The frame is taken as the cited words end or just after, inside the shot they end in and 0.3 s away from its cuts where the shot allows.
+Before the script is committed, up to five such moments are measured with FFmpeg's `blurdetect` on the footage's preview file, and the clearest is held.
+The choice is written to the script's step record first (`outputs.frames`), so a restart commits the same frame and measures nothing again.
+Without FFmpeg, a preview file or its drive, or after 4 seconds, the default moment stands.
+Sharpness is all that is measured: nothing looks at what the frame shows, so the person should check that a hold shows what its line needs.
+
+**How a scene is laid out** (`picture-layout.ts`, deterministic).
+A picture is shown when its line is said, by the take's word timings, or in proportion to the lines' words when there are none.
+A hold lasts about its line, 3 to 6 seconds, and a card 2.5 to 5 seconds, always inside the scene.
+The held shot plays up to the held frame and on from it, as far as the shot, the scene and the spoken part of the film allow, so motion stops and resumes without a jump.
+No piece of motion is shorter than 0.8 s: the picture beside it lasts longer instead.
+The rest of the scene is footage chosen as in any other scene, and what the hold shows is not offered again.
+A picture that would start before the last one ends is left out.
+When the rest of the scene cannot be filled, the scene is realized as one without pictures.
+The clips are `<scene>-shot-<n>`: muted b-roll, a silent held still of the source video, or the brand background under a title card.
+Narration and captions are the same as without pictures, and a scene without pictures has the same clips and the same evidence as before.
+The person can change, move or remove any of them, and a scene edited by hand is never laid out again.
 
 ### The story as a whole
 
@@ -661,6 +694,7 @@ A scene is a script section, so its take is its section's narration; the engines
   A scene that also holds narrator lines is not realized: it is held with the material finding `dialogue_not_realized` naming the reason, so its take and captions stay as they are, and narration waits for it (#489).
   A narrator scene shows the film's footage near the evidence of the first observation it cites (`footageCandidates`) on the b-roll track, in pieces of at most 6 s, muted at -96 dB, under its narration and captions, and keeps the brand background and title card when no footage is found.
   Narrator footage comes only from the stretch of each film between its first and last spoken words, so opening titles and end credits are not shown under narration (#485).
+  Lines with a picture chosen for them show a held frame or a card there instead ([Pictures](#pictures), #513).
   Footage media the production does not use yet are registered as b-roll first.
   The render waits while a dialogue scene lacks its film clip, or while the pass reports one it cannot realize (the material finding `dialogue_not_realized`, for example without the source library), even when an earlier pass left its clip; the narrator's scenes are still narrated unless a mixed scene holds narration.
   A quoted line is never one of an editorial review's lines to judge and its section stays fixed for chapter repair, because automatic production may never revise it (`automaticMayRevise`); claim-driven revision leaves it as it is.

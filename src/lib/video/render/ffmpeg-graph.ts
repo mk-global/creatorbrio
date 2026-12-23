@@ -16,9 +16,10 @@
  * latest one starting at or before it, within `SELECT_TOLERANCE_US`); a source
  * that ends early holds its last frame. It is then scaled to the cover size
  * and cropped at the placement offsets. Stills loop for their clip. A frame of
- * a video held still (#513) is chosen exactly as a moving clip's frame 0 at that
- * source time, then repeated, so the cut from motion to still and back shows
- * the same frame; a still that moves is resampled per frame (`motion`). SDR
+ * a video held still (#513) is chosen by the same rule as a moving clip's
+ * frame 0 at that source time, then repeated, so the cut from motion to still
+ * and back shows the same frame; a still that moves is resampled per frame
+ * (`motion`). SDR
  * sources are turned upright by FFmpeg's autorotation; HLG and PQ sources go
  * through the VideoToolbox conversion the preview proxies use (`hdrToSdr`).
  * Tracks are composited bottom to top, then the overlay, whose RGBA PNG
@@ -101,21 +102,32 @@ export interface VideoSourceFile {
 const BT709 = "out_color_matrix=bt709:out_range=tv";
 const SCALE_FLAGS = "flags=lanczos+accurate_rnd+full_chroma_int";
 
-/** A window's number as an expression of the clip's frame, by the rule `windowAt` applies. `perspective` counts its frames (`on`) from 1. */
+/**
+ * A window's number as an expression of the clip's frame, by the rule
+ * `windowAt` applies. `perspective` counts its frames (`on`) from 1. The
+ * pieces are chosen by halving, because FFmpeg refuses an expression nested
+ * about a hundred deep and a clip may hold far more keyframes than that.
+ */
 function travel(windows: readonly FrameWindow[], of: (w: FrameWindow) => number): string {
-  const last = windows[windows.length - 1];
-  let expression = num(of(last), 6);
-  for (let i = windows.length - 1; i > 0; i--) {
+  const pieces: { before: number; value: string }[] = [];
+  // Before the first window the picture waits on it.
+  if (windows[0].frame > 0 && windows.length > 1) pieces.push({ before: windows[0].frame, value: num(of(windows[0]), 6) });
+  for (let i = 1; i < windows.length; i++) {
     const a = windows[i - 1];
     const b = windows[i];
     const u = `((on-${a.frame + 1})/${b.frame - a.frame})`;
     const eased = { linear: u, "ease-in": `(${u}*${u})`, "ease-out": `(1-(1-${u})*(1-${u}))`, "ease-in-out": `(${u}*${u}*(3-2*${u}))`, hold: "0" }[b.ease ?? "linear"];
     const from = num(of(a), 6);
     const delta = num(of(b) - of(a), 6);
-    expression = `if(lt(on,${b.frame + 1}),${delta === "0" ? from : `${from}+(${delta})*${eased}`},${expression})`;
+    pieces.push({ before: b.frame, value: delta === "0" ? from : `${from}+(${delta})*${eased}` });
   }
-  // Before the first window the picture waits on it.
-  return windows[0].frame > 0 && windows.length > 1 ? `if(lt(on,${windows[0].frame + 1}),${num(of(windows[0]), 6)},${expression})` : expression;
+  pieces.push({ before: Infinity, value: num(of(windows[windows.length - 1]), 6) });
+  const choose = (from: number, to: number): string => {
+    if (to - from === 1) return pieces[from].value;
+    const middle = (from + to) >> 1;
+    return `if(lt(on,${pieces[middle - 1].before + 1}),${choose(from, middle)},${choose(middle, to)})`;
+  };
+  return choose(0, pieces.length);
 }
 
 /**
@@ -196,10 +208,15 @@ function layerChain(plan: RenderPlan, layer: VideoLayer, index: number, input: P
     options.push(...hdr.input);
     steps.push(hdr.filter);
   }
-  if (openAt > 0) options.push("-ss", seconds(openAt));
+  // A held frame is opened from the keyframe before, so the frame on screen is found however long ago it began (#513).
+  if (openAt > 0) options.push(...(heldFrame ? ["-noaccurate_seek"] : []), "-ss", seconds(openAt));
   // Shifted so the tolerance-adjusted source time is 0; rounding timestamps up then keeps, for each
   // output frame, the latest source frame that starts at or before its time.
-  steps.push(`setpts=PTS-${seconds(shiftUs)}/TB`, `fps=fps=${fps}:start_time=0:round=up`);
+  steps.push(`setpts=PTS-${seconds(shiftUs)}/TB`);
+  // A held moment can be after the picture's last frame, where only the sound goes on: the last frame is then repeated up to it,
+  // because a layer of no frames would move everything after it on its track.
+  if (heldFrame) steps.push(`fps=fps=${fps}:round=up`, "tpad=stop_mode=clone:stop=-1", "trim=start=0");
+  else steps.push(`fps=fps=${fps}:start_time=0:round=up`);
   return { options, chain: [`[${index}:v:0]${steps.join(",")}`, ...place].join(",") };
 }
 
