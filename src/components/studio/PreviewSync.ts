@@ -60,7 +60,7 @@ export function usePreviewSync(playhead: Playhead, elements: readonly PreviewEle
         // A seek in flight reports the time it is going to; correcting again would only queue more seeks.
         if (el.seeking) continue;
         const active = activeAt(element, frame);
-        const target = elementTarget(element, frame, seconds, fps);
+        const target = elementTarget(element, frame, seconds, fps, Number.isFinite(el.duration) ? el.duration : Infinity);
         const startedAt = starting.get(el);
         const settling = startedAt !== undefined && performance.now() - startedAt < START_SETTLE_MS;
         if (startedAt !== undefined && (!playing || el.paused)) starting.delete(el);

@@ -53,9 +53,10 @@
  *   clip shows what the takes play instead of the script rule (`remadeFrom`).
  * - Features with no export semantics yet are refused with
  *   `unsupported_feature` naming the clip, never ignored: `transitionIn`,
- *   clips on an `overlay` video track, non-empty `framing`, `speed` other
- *   than 1, `behind-subject` graphics, non-empty `effects`, and audio
- *   `processing` with any field set.
+ *   clips on an `overlay` video track, non-empty `framing` of a moving clip,
+ *   a still's `framing` that leaves its picture or is closer than
+ *   `MAX_FRAMING_ZOOM` (#513), `speed` other than 1, `behind-subject`
+ *   graphics, non-empty `effects`, and audio `processing` with any field set.
  * - Not rendered, by design: `sceneId` and `provenance` (beyond the
  *   narration rule above), `renderCacheKey`,
  *   `Timeline.markers` and `Timeline.captions.presetId` (caption styling is

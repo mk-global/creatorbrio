@@ -77,6 +77,8 @@ export interface ClipFacts {
   length: number;
   /** For video and audio clips: the source range in frames at the production's rate. */
   source: { mediaId: string; inFrame: number; outFrame: number } | null;
+  /** For a held frame: the source time it shows, in microseconds (#513). */
+  heldUs: number | null;
   /** For media clips: the media's label in the production, if it has one. */
   mediaLabel: string | null;
 }
@@ -91,7 +93,7 @@ export function clipFacts(production: Production, clipId: string): ClipFacts | n
     const source = clip.kind === "video" || clip.kind === "audio" ? { mediaId: clip.source.mediaId, inFrame: usToFrame(clip.source.inUs), outFrame: usToFrame(clip.source.outUs) } : null;
     const mediaId = clip.kind === "still" ? clip.mediaId : source?.mediaId;
     const mediaLabel = mediaId ? (production.media.find((m) => m.mediaId === mediaId)?.label ?? null) : null;
-    return { clip, track, kindLabel: kindLabel(clip), start: clip.start, end: clip.start + clip.duration, length: clip.duration, source, mediaLabel };
+    return { clip, track, kindLabel: kindLabel(clip), start: clip.start, end: clip.start + clip.duration, length: clip.duration, source, heldUs: clip.kind === "still" ? (clip.frameUs ?? null) : null, mediaLabel };
   }
   return null;
 }
@@ -101,7 +103,7 @@ function kindLabel(clip: Clip): string {
     case "video":
       return "Video";
     case "still":
-      return "Still image";
+      return clip.frameUs === undefined ? "Still image" : "Held frame";
     case "audio":
       return "Audio";
     case "graphics":

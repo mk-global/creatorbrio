@@ -32,15 +32,16 @@ Timeline positions are integer frames at the canvas frame rate, source positions
 | `empty_timeline` | Nothing to render |
 | `profile_mismatch` | The canvas (`/format`) or frame rate (`/format/fps`) is not one the profile accepts |
 | `duration_exceeds_profile` | The output is longer than `format.maxDurationMs`; exactly at the limit is accepted |
-| `unsupported_feature` | A feature this renderer does not draw yet (below) |
+| `unsupported_feature` | A feature this renderer does not draw yet, or a still's framing it cannot draw (below) |
 | `capability_unavailable` | A graphics clip names a capability or version this server does not have, or a captions capability without cues |
 | `invalid_capability_params` | The capability refused the clip's parameters; the pointer continues into `params` |
 | `media_not_registered` | A clip names media the registry does not have |
-| `media_kind_mismatch` | A video clip on media without a picture, a still on media that is not an image, or picture facts missing |
+| `media_kind_mismatch` | A video clip on media without a picture, a still on media that is not an image, a held frame on media that is not a video, or picture facts missing |
 | `no_audio_stream` | An audio clip on media without sound |
 
-**Not drawn yet, and refused rather than ignored:** transitions, clips on overlay tracks, non-empty `framing`, `speed` other than 1, `behind-subject` graphics, non-empty `effects` and audio `processing`.
+**Not drawn yet, and refused rather than ignored:** transitions, clips on overlay tracks, non-empty `framing` of a moving clip, `speed` other than 1, `behind-subject` graphics, non-empty `effects` and audio `processing`.
 An empty `framing` or `effects`, `speed: 1` and `processing: {}` are accepted.
+A still's `framing` is drawn ([Held frames and still motion](#held-frames-and-still-motion)), and refused with the same code when a crop leaves the picture by more than half a source pixel or is closer than 8 times (`MAX_FRAMING_ZOOM`).
 `renderCacheKey`, `markers` and `Timeline.captions.presetId` do not affect the output, and `sceneId`, for a captions clip `provenance`, and for an audio clip whether its media is a narration take, do only as the next paragraph says.
 
 **Narration (#345, #348).**
@@ -75,7 +76,7 @@ A scene realized with every line held has no captions clip, so a line released t
 In a decided or hand-edited scene a released line has no caption until the person reopens the scene or adds one.
 The production is not changed.
 The snapshot a render queued is compiled again when the render runs, with the same rule.
-Because this changes the plan compiled from some productions, `COMPILER_VERSION` is 2.
+Because this changed the plan compiled from some productions, `COMPILER_VERSION` became 2; it is 3 since stills can hold a video's frame and move (#513).
 
 **Visibility.**
 - The output lasts until the end of the last clip on any track, hidden and muted tracks included.
@@ -86,6 +87,24 @@ Because this changes the plan compiled from some productions, `COMPILER_VERSION`
 Each layer is placed cover-fit in upright pixels: the source is turned upright, scaled to cover the canvas, and the canvas-sized window at the placement's offset is shown; when the crop is odd by one pixel, the extra pixel is cut from the right or bottom.
 The export expresses the placement as scale and crop in FFmpeg, and the preview sizes and offsets the proxy element by the same numbers (`layerBox()`).
 `tests/render-preview-parity.test.ts` checks that both put the same source features on the same canvas pixels.
+
+### Held frames and still motion
+
+A still clip shows an image, or, with `frameUs`, one frame of a video held for the whole clip (#513).
+- **A held frame is the video itself.** The clip names the source video and the moment in source microseconds, and no picture is extracted or registered.
+  Its rights, credits, internal-only marking, collection and offline handling are therefore the video's own, and `credits.txt` and the manifest treat it as any other use of that video.
+- **It is silent.** A still has no sound, so what plays under it is whatever else is on the timeline.
+- **It shows the frame on screen at that moment,** by the rule a moving clip's first frame follows, so the picture does not jump when a clip stops on a frame, holds it and plays on.
+  The export opens the source from the keyframe before, so a frame that has been on screen for a long time, as in a screen recording, is found; a moment after the picture's last frame, where only the sound goes on, shows that last frame.
+- **In the preview** it is the video's preview file, paused at that moment and never played (`held` in `preview-plan.ts`).
+
+A still, image or held frame, may move: its `framing` is a list of crops in upright source pixels at frames of the clip.
+The compiler turns each crop into a window on the scaled picture (`framing` on the plan's layer, `framingWindows()` in `placement.ts`): the largest part of the crop with the canvas's shape, centred in it.
+Between two windows each number travels by the later one's `ease`, and before the first and after the last the window is constant.
+`windowAt()` is that rule for the preview, which applies it as a CSS transform, and the export writes the same rule as FFmpeg expressions for `perspective`, which samples between pixels so that a slow push does not step.
+The export keeps the picture at up to twice the canvas's scale when the source has the detail; a picture smaller than that is enlarged, not sharpened.
+`src/lib/video/still-motion.ts` names the simple motions (a push-in, a pull-out, a pan either way and a steady detail) and makes their crops, and reads the name back from a clip's framing.
+`tests/render-still-parity.test.ts` checks that preview and export show the same source frame through the same window on both sides of a cut into and out of a hold.
 
 **Sound.** Every sound is an `AudioSource` with its whole gain automation as a piecewise-linear envelope in timeline time, so the mix is plan data rather than a filter's hidden behaviour.
 - An a-roll video clip's own sound and unmuted voice tracks are `voice`; a b-roll clip's sound is `b-roll` and is never ducked.
@@ -152,7 +171,7 @@ Frames outside the plan's active graphics ranges are known to be transparent and
 Frames are captured in chunks of 15, each on a freshly loaded document with the page's animation timeline paused, and written in order; the output is byte-identical at any worker count and across runs.
 The pause was needed because Chromium otherwise advanced animations while a document sat loaded, and it is measured behaviour rather than a documented Chromium guarantee, so it must be checked again whenever Chromium is upgraded.
 
-**Picture and sound.** One FFmpeg graph cuts, rotates, scales and crops the originals, converts HLG and PQ to BT.709, composites at 4:4:4 with the overlay converted explicitly to BT.709, and subsamples once to 4:2:0.
+**Picture and sound.** One FFmpeg graph cuts, rotates, scales and crops the originals, holds and moves over stills, converts HLG and PQ to BT.709, composites at 4:4:4 with the overlay converted explicitly to BT.709, and subsamples once to 4:2:0.
 It encodes with libx264 at the profile's settings, bitexact flags and fixed threads, so the same plan encodes identically.
 A track made of several clips, or with gaps, is put back on the frame grid after its pieces are joined, because joining them leaves microsecond timestamps that made the track end a frame early.
 The final pass must deliver exactly the plan's frame count.
@@ -293,6 +312,6 @@ The preview compiles with it, and a render request without a `profile` uses it; 
 ## Not built yet
 
 - Deleting renders, a bound on their disk use, and sweeping `.staging/` after a crash: [#147](https://github.com/mk-global/creatorbrio/issues/147).
-- Transitions, reframing, speed changes, effects, overlay tracks and behind-subject graphics.
+- Transitions, reframing of moving clips, speed changes, effects, overlay tracks and behind-subject graphics.
 - Export profiles other than Instagram and YouTube 16:9.
 - FFmpeg 6.x paths are written but tested only on 9.0.2.

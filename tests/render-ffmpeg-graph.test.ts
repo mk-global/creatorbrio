@@ -529,6 +529,59 @@ describe("video run", () => {
     expect(run.graph).toContain("[2:v:0]setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop=45,trim=end_frame=45,");
   });
 
+  // The whole chain of an ordinary clip, as it was before #513: nothing about them changes when stills can hold and move.
+  const COVER = "scale=w=360:h=640:flags=lanczos+accurate_rnd+full_chroma_int:out_color_matrix=bt709:out_range=tv,format=yuva444p,crop=w=360:h=640:x=0:y=0:exact=1,setsar=1";
+  const chainOf = (over: Partial<VideoLayer>, from: PlanInput) => {
+    const run = videoRun(plan({ video: [layer({ mediaId: from.mediaId, ...over })], inputs: [from] }), INSTAGRAM_PROFILE, videoFiles(from), "/w/a.wav", "/w/r.mp4");
+    return { inputs: run.inputs.slice(10), chain: run.graph.split("[l0];")[0] };
+  };
+
+  it("builds an ordinary moving clip and image still exactly as before held frames", () => {
+    expect(chainOf({ sourceInUs: 2_500_000 }, sdr)).toEqual({
+      inputs: ["-ss", "1.5", "-i", "file:/media/m1.mov"],
+      chain: `[2:v:0]setpts=PTS-1.0001/TB,fps=fps=30:start_time=0:round=up,tpad=stop_mode=clone:stop=30,trim=end_frame=30,setpts=PTS-STARTPTS,${COVER}`,
+    });
+    expect(chainOf({ kind: "still", sourceInUs: undefined }, still)).toEqual({
+      inputs: ["-loop", "1", "-framerate", "30", "-t", "1.033333", "-i", "file:/media/m2.mov"],
+      chain: `[2:v:0]setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop=30,trim=end_frame=30,setpts=PTS-STARTPTS,${COVER}`,
+    });
+  });
+
+  it("holds one frame of a video for the clip, found however long ago it began and even after the picture ends (#513)", () => {
+    const held = `tpad=stop_mode=clone:stop=-1,trim=start=0,trim=end_frame=1,${COVER},tpad=stop_mode=clone:stop=30,trim=end_frame=30,setpts=PTS-STARTPTS`;
+    expect(chainOf({ kind: "still", sourceInUs: 2_500_000 }, sdr)).toEqual({
+      inputs: ["-noaccurate_seek", "-ss", "1.5", "-i", "file:/media/m1.mov"],
+      chain: `[2:v:0]setpts=PTS-1.0001/TB,fps=fps=30:round=up,${held}`,
+    });
+    // At the source's first moment there is nothing to seek to.
+    expect(chainOf({ kind: "still", sourceInUs: 0 }, sdr)).toEqual({ inputs: ["-i", "file:/media/m1.mov"], chain: `[2:v:0]setpts=PTS-0.0001/TB,fps=fps=30:round=up,${held}` });
+  });
+
+  it("scales a moving still once, then samples each frame from its own window (#513)", () => {
+    const framing = [{ frame: 0, x: 0, y: 0, width: 360, height: 640 }, { frame: 30, x: 45, y: 80, width: 270, height: 480 }];
+    const { chain } = chainOf({ kind: "still", sourceInUs: undefined, framing }, { ...still, display: { width: 1440, height: 2560 } });
+    // The picture has the detail, so it is kept at 4/3 of the canvas's scale, which is the closest view at one pixel to one.
+    expect(chain).toBe(
+      "[2:v:0]setpts=PTS-STARTPTS,trim=end_frame=1,scale=w=480:h=853:flags=lanczos+accurate_rnd+full_chroma_int:out_color_matrix=bt709:out_range=tv,format=yuva444p," +
+        "crop=w=480:h=853:x=0:y=0:exact=1,tpad=stop_mode=clone:stop=30,trim=end_frame=30,setpts=PTS-STARTPTS," +
+        "perspective=" +
+        "x0='if(lt(on,31),0+(60)*((on-1)/30),60)':y0='if(lt(on,31),0+(106.625)*((on-1)/30),106.625)':" +
+        "x1='if(lt(on,31),480+(-60)*((on-1)/30),420)':y1='if(lt(on,31),0+(106.625)*((on-1)/30),106.625)':" +
+        "x2='if(lt(on,31),0+(60)*((on-1)/30),60)':y2='if(lt(on,31),853+(-106.625)*((on-1)/30),746.375)':" +
+        "x3='if(lt(on,31),480+(-60)*((on-1)/30),420)':y3='if(lt(on,31),853+(-106.625)*((on-1)/30),746.375)':" +
+        "interpolation=cubic:sense=source:eval=frame,scale=w=360:h=640:flags=lanczos+accurate_rnd+full_chroma_int,setsar=1"
+    );
+    // A picture with no more detail than the canvas is not enlarged first.
+    expect(chainOf({ kind: "still", sourceInUs: undefined, framing }, still).chain).toContain("trim=end_frame=1,scale=w=360:h=640:");
+  });
+
+  it("refuses windows that leave the picture or are out of order (#513)", () => {
+    const at = (frame: number, x = 0) => ({ frame, x, y: 0, width: 270, height: 480 });
+    for (const framing of [[at(0, 91)], [at(0, -1)], [at(5), at(5)], [at(0.5)], [{ ...at(0), width: 0 }]]) {
+      expect(() => chainOf({ kind: "still", sourceInUs: 0, framing }, sdr)).toThrow(GraphError);
+    }
+  });
+
   it("converts HLG and PQ sources on VideoToolbox, turning them upright", () => {
     const hdr = input({ mediaId: "m3", dynamicRange: "hlg", rotation: 90, display: { width: 720, height: 1280 } });
     const run = videoRun(plan({ video: [layer({ mediaId: "m3", sourceInUs: 0 })], inputs: [hdr] }), INSTAGRAM_PROFILE, videoFiles(hdr), "/w/a.wav", "/w/r.mp4");

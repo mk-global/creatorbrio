@@ -2,20 +2,25 @@
 
 /**
  * The timeline's toolbar (#150): commands on the selected clip (split at the
- * playhead, swap with a neighbour, delete), zoom, the keyboard help and a
- * quiet sign while a command is in flight. The buttons commit the same edits
+ * playhead, freeze the frame there, swap with a neighbour, delete), zoom, the
+ * keyboard help and a quiet sign while a command is in flight. The buttons commit the same edits
  * as the keys; each is one change set.
  */
-import { ArrowLeftToLine, ArrowRightToLine, Loader2, Scissors, Trash2, ZoomIn, ZoomOut } from "lucide-react";
+import { ArrowLeftToLine, ArrowRightToLine, Loader2, Pause, Scissors, Trash2, ZoomIn, ZoomOut } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import type { TimelineCommand } from "@/lib/video/studio/timeline-keys";
 import { TimelineKeyboardHelp } from "./TimelineKeyboardHelp";
 
 export interface TimelineToolbarProps {
   /** Which commands the selected clip allows; all false with nothing selected. */
   can: { split: boolean; earlier: boolean; later: boolean; delete: boolean };
+  /** Freeze frame (#513): what it would do here, or why it cannot; its button says so either way. */
+  freeze: { ok: boolean; hint: string };
+  /** Why the last command did nothing, shown in place of the selection; null otherwise. */
+  notice: string | null;
   busy: boolean;
   /** The selected clip's label, or null. */
   selectedLabel: string | null;
@@ -31,7 +36,7 @@ function ToolButton({ label, disabled, onClick, children }: { label: string; dis
   );
 }
 
-export function TimelineToolbar({ can, busy, selectedLabel, onCommand, zoom }: TimelineToolbarProps) {
+export function TimelineToolbar({ can, freeze, notice, busy, selectedLabel, onCommand, zoom }: TimelineToolbarProps) {
   return (
     <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border px-2">
       <h2 className="px-1 text-xs font-semibold text-foreground">Timeline</h2>
@@ -39,6 +44,19 @@ export function TimelineToolbar({ can, busy, selectedLabel, onCommand, zoom }: T
       <ToolButton label="Split at the playhead" disabled={busy || !can.split} onClick={() => onCommand({ kind: "split" })}>
         <Scissors className="h-3.5 w-3.5" aria-hidden />
       </ToolButton>
+      {/* Not disabled when it cannot be done: pressing it then says why. */}
+      <Button
+        variant="ghost"
+        size="sm"
+        className={cn("h-7 shrink-0 gap-1.5 px-2", !freeze.ok && "text-muted-foreground opacity-60")}
+        aria-disabled={!freeze.ok || undefined}
+        title={freeze.hint}
+        disabled={busy}
+        onClick={() => onCommand({ kind: "freeze" })}
+      >
+        <Pause className="h-3.5 w-3.5" aria-hidden />
+        Freeze frame
+      </Button>
       <ToolButton label="Swap with the clip before" disabled={busy || !can.earlier} onClick={() => onCommand({ kind: "reorder", direction: "earlier" })}>
         <ArrowLeftToLine className="h-3.5 w-3.5" aria-hidden />
       </ToolButton>
@@ -48,8 +66,8 @@ export function TimelineToolbar({ can, busy, selectedLabel, onCommand, zoom }: T
       <ToolButton label="Delete clip" disabled={busy || !can.delete} onClick={() => onCommand({ kind: "delete" })}>
         <Trash2 className="h-3.5 w-3.5" aria-hidden />
       </ToolButton>
-      <span className="ml-1 min-w-0 truncate text-xs text-muted-foreground" aria-live="polite">
-        {selectedLabel ? `Selected: ${selectedLabel}` : "Select a clip to edit it"}
+      <span className="ml-1 min-w-0 truncate text-xs text-muted-foreground" aria-live="polite" title={notice ?? undefined}>
+        {notice ?? (selectedLabel ? `Selected: ${selectedLabel}` : "Select a clip to edit it")}
       </span>
       <div className="ml-auto flex shrink-0 items-center gap-1">
         <span className="flex w-16 items-center justify-end gap-1 text-xs text-muted-foreground" role="status" aria-live="polite">

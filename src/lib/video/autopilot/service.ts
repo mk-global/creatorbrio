@@ -13,6 +13,8 @@
  * - store and read the text of research sources (#343), content-addressed;
  * - store and read the word timings of narration takes (#348), by media id,
  *   and find a registered take's original to check it;
+ * - read a registered video's picture size and find its preview file, to
+ *   choose and frame a held frame (#513);
  * - compile a preview, request a render of a production document it loaded,
  *   and read or cancel a render by id. Render records do not say who asked
  *   for them, so callers pass only the ids of renders they requested.
@@ -23,10 +25,12 @@
  * and admission, so this object adds no authority the engine does not grant.
  */
 import { randomUUID } from "node:crypto";
+import { access } from "node:fs/promises";
 
 import { compile } from "@/lib/video/render/compile";
 import type { CompileResult } from "@/lib/video/render/plan";
 import { DEFAULT_CATALOG } from "@/lib/video/capabilities/catalog";
+import { displaySize, type Size } from "@/lib/video/render/placement";
 import { profileFor } from "@/lib/video/render/profile";
 import type { RenderJobs } from "@/lib/video/render/jobs";
 import type { RenderJob } from "@/lib/video/render/render-record";
@@ -162,6 +166,20 @@ export class ProductionService {
   async mediaFile(mediaId: string): Promise<string | null> {
     const record = await this.#media.get(mediaId);
     return record ? this.#media.originalPath(record) : null;
+  }
+
+  /** A registered video's preview file once it is made, to measure its frames (#513); null while it is not there or its drive is away. */
+  async previewFile(mediaId: string): Promise<string | null> {
+    const record = await this.#media.get(mediaId);
+    if (record?.kind !== "video") return null;
+    const file = this.#media.derivedPath(record, "proxy.mp4");
+    return access(file).then(() => file, () => null);
+  }
+
+  /** The upright size of a registered video's picture, which a held frame is framed in (#513); null when it has none on record. */
+  async pictureSize(mediaId: string): Promise<Size | null> {
+    const record = await this.#media.get(mediaId);
+    return record?.kind === "video" && record.facts.video ? displaySize(record.facts.video) : null;
   }
 
   registerGenerated(file: string, origin: GeneratedOrigin): Promise<ImportResult> {

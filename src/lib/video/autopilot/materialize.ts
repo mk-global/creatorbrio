@@ -17,7 +17,9 @@
  * from the film (`SceneFootage`): a dialogue scene is then the film itself, one
  * a-roll clip with its own sound and nothing over it, and a narrator scene shows
  * the film on the b-roll track in place of the background and title card, its
- * sound at -96 dB under the narration and captions.
+ * sound at -96 dB under the narration and captions. A narrator scene with
+ * pictures chosen for its lines (#513) shows them there too, among the footage:
+ * frames held, and cards as a title over the background.
  */
 import { randomUUID } from "node:crypto";
 import { writeFile, mkdir, rename, rm } from "node:fs/promises";
@@ -35,6 +37,7 @@ import { playedWords, sceneCaption, sceneLines, wordCues } from "@/lib/video/pro
 import { framesToSourceSpanUs, MICROSECONDS_PER_SECOND } from "@/lib/video/production/time";
 import { clipSlice, digest } from "./fingerprint";
 import { DIALOGUE_MIXED, DIALOGUE_NOT_REALIZED, hasQuotedLine, isNarratorLine, NARRATION_TAIL_MS, type SceneNarration } from "./narration";
+import type { SceneShot } from "./picture-layout";
 import type { Finding } from "./types";
 
 export const BACKGROUND_GENERATOR = { generator: "creatorbrio.brand-background", generatorVersion: "1" } as const;
@@ -90,9 +93,10 @@ export const framesFor = (doc: Production, ms: number) => Math.max(1, Math.round
 
 /**
  * Film footage a scene of a run made from a source collection is realized with (#483): the dialogue it quotes, or the
- * pieces of footage shown one after another under its narration (`footagePieces` gives their lengths).
+ * pieces of footage shown one after another under its narration (`footagePieces` gives their lengths), or, when pictures
+ * were chosen for its lines (#513), the shots `layoutPictures` made of footage and pictures, as long as the scene.
  */
-export type SceneFootage = { kind: "dialogue"; source: SourceRange } | { kind: "footage"; pieces: SourceRange[] };
+export type SceneFootage = { kind: "dialogue"; source: SourceRange } | { kind: "footage"; pieces: SourceRange[] } | { kind: "shots"; shots: SceneShot[] };
 
 /** Muted, for footage shown under narration: its own sound is not heard. */
 export const FOOTAGE_GAIN_DB = -96;
@@ -118,6 +122,22 @@ export function sceneMs(scene: Scene, narration: SceneNarration | null, footage:
 function filmClip(doc: Production, scene: Scene, id: string, range: SourceRange, start: number, duration: number, muted: boolean): Omit<VideoClip, "provenance"> {
   const source = { mediaId: range.mediaId, inUs: range.inUs, outUs: range.inUs + framesToSourceSpanUs(duration, doc.format.fps) };
   return { kind: "video", id, start, duration, source, ...(muted ? { audio: { gainDb: [{ frame: 0, value: FOOTAGE_GAIN_DB }] } } : {}), sceneId: scene.id };
+}
+
+/** A scene's shots as clips one after another from `start` (#513): footage muted, held frames, and each card as its words over the brand background. */
+function shotClips(doc: Production, scene: Scene, shots: readonly SceneShot[], backgroundId: string, start: number): Array<{ trackId: string; clip: DesiredClip }> {
+  let at = start;
+  return shots.flatMap((shot, i): Array<{ trackId: string; clip: DesiredClip }> => {
+    const id = `${scene.id}-shot-${i + 1}`;
+    const place = { start: at, duration: shot.frames, sceneId: scene.id };
+    at += shot.frames;
+    if (shot.kind === "film") return [{ trackId: STUDIO_TRACKS.images, clip: filmClip(doc, scene, id, shot.source, place.start, shot.frames, true) }];
+    if (shot.kind === "hold") return [{ trackId: STUDIO_TRACKS.images, clip: { kind: "still", id, ...place, mediaId: shot.mediaId, frameUs: shot.frameUs, ...(shot.framing ? { framing: shot.framing } : {}) } }];
+    return [
+      { trackId: STUDIO_TRACKS.images, clip: { kind: "still", id, ...place, mediaId: backgroundId } },
+      { trackId: STUDIO_TRACKS.titles, clip: { kind: "graphics", id: `${id}-card`, ...place, capability: { ...TITLE_CARD, params: { title: shot.text, align: "center", scrim: false } }, layer: "front" } },
+    ];
+  });
 }
 
 /** A narrated scene's take as a clip from `start`: the whole take, its frames the source span's to the nearest frame. */
@@ -187,8 +207,11 @@ export function desiredClips(doc: Production, scene: Scene, backgroundId: string
   const cues = narration ? narratedCues(doc, scene, narration, start, duration) : cuesOfText(caption, duration);
   const lengths = footagePieces(doc, duration);
   const film = footage?.kind === "footage" && footage.pieces.length === lengths.length ? footage.pieces : null;
+  const shots = footage?.kind === "shots" && footage.shots.reduce((sum, s) => sum + s.frames, 0) === duration ? footage.shots : null;
   let at = start;
-  const clips: ReturnType<typeof desiredClips> = film
+  const clips: ReturnType<typeof desiredClips> = shots
+    ? shotClips(doc, scene, shots, backgroundId, start)
+    : film
     ? film.map((range, i) => {
         const clip = filmClip(doc, scene, `${scene.id}-footage-${i + 1}`, range, at, lengths[i], true);
         at += lengths[i];

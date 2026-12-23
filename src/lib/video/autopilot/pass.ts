@@ -24,14 +24,19 @@ import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 
 import { AUTO_LABEL_PREFIX, heldBy, type ProductionOp, type ScopeTarget } from "@/lib/video/production/changes";
-import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, sceneMs, writeBackground, footagePieces, framesFor, type SceneFootage } from "./materialize";
+import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, sceneMs, writeBackground, FOOTAGE_PIECE_MS, footagePieces, framesFor, type SceneFootage } from "./materialize";
 import { playbookFacts, withPlaybookJudgeRule, withPlaybookRule } from "@/lib/video-playbook";
 import { footageCandidates, snapRange } from "@/lib/video/library/composition";
+import { DEFAULT_FOCUS, framingFor, type PictureSize } from "@/lib/video/still-motion";
+import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
+import { FORBIDDEN_TEXT, textLength } from "@/lib/video/capabilities/params";
+import { clearestMoment, measureBlur, momentsOf, stretchAround, type FrameMeasurer } from "./held-frames";
+import { layoutPictures, lineTimes, shotRanges, type SceneShot, type ShownPicture } from "./picture-layout";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import { CHECK_POLICY, checkRender, checkScene, RENDER_VALIDATOR, SCENE_VALIDATOR, type RenderEvidence } from "./checks";
 import { changedInputs, clipSlice, digest, fingerprint, productionSlice, sceneSlice } from "./fingerprint";
 import { remainingNarrationCharacters, remainingUsd, type KeptTake, type Ledger } from "./ledger";
-import { expectedCharacters, hasQuotedLine, isNarratorLine, earlierNarrateInputs, joinTailMs, narrateInputs, narrationFile, narrationLabel, narrationText, NARRATION_GENERATOR, sectionDirection, takeTranscript, textSent, voiceToFix, writeNarration, type SceneNarration } from "./narration";
+import { expectedCharacters, hasQuotedLine, isNarratorLine, earlierNarrateInputs, joinTailMs, narrateInputs, narrationFile, narrationLabel, narrationText, NARRATION_GENERATOR, sectionDirection, spokenLines, takeTranscript, textSent, voiceToFix, writeNarration, type SceneNarration } from "./narration";
 import { expectedLengthFinding, expectedNarratedMs, lengthFinding } from "./narration-length";
 import { MAX_WORD_DIFFERENCE, NARRATION_CHECK, wordDifference, type Transcriber } from "./narration-check";
 import { DEFAULT_NARRATION_MODELS, defaultEngine, LOCAL_ENGINE_ENV, NARRATION_ENGINE_CHARGES, requestChanges, voiceSnapshot, type NarrationInstallation } from "@/lib/video/narration/config";
@@ -51,7 +56,7 @@ import { findSourceLinks, retrieveLinks, withoutSourceLinks, type SourceOutcome 
 import { claimBasis, currentVerification, lineNarratable, narratableClaimIds, needsVerification } from "@/lib/video/production/claims";
 import { isCaptionsClip } from "@/lib/video/capabilities/catalog";
 import { sceneCaption, sceneCaptionSource } from "@/lib/video/production/narration";
-import { isLineRevision, isScriptProposal, lineDigest, narratableClaims, parseScript, proposedLines, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, scriptBudget, scriptInput, scriptOps, type NarratableClaim, type ScriptBudget, type ScriptProposal } from "./script";
+import { isLineRevision, isScriptProposal, lineDigest, narratableClaims, parseScript, proposedLines, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, scriptBudget, scriptInput, scriptOps, type LinePicture, type NarratableClaim, type ScriptBudget, type ScriptLineProposal, type ScriptProposal } from "./script";
 import { parseSourceScript, resolveEvidence, sourceOffer, sourceScriptInput, sourceScriptInputs, SOURCE_SCRIPT_PROMPT_VERSION, SOURCE_SCRIPT_SCHEMA, SOURCE_SCRIPT_SYSTEM_PROMPT, type SourceOffer } from "./source-script";
 import { isStoryNotes, materialNotes, parseStoryNotes, STORY_REVIEW_SCHEMA, STORY_REVIEW_VERSION, STORY_REWRITE_VERSION, storyEditorPrompt, storyReviewInput, storyRewriteInput, storyRewritePrompt, storySeconds, type StoryNote } from "./story-review";
 import { expectedSceneMs, speechMs } from "./scene-length";
@@ -90,6 +95,8 @@ const EARLIER_BACKGROUND_LABEL = "Brand background (earlier)";
 export const AUTO_LABELS_RETAINED = 10;
 const OUTLINE_PROMPT_VERSION = 1;
 const RENDER_POLL_MS = 500;
+/** How many held pictures are measured at once (#513). */
+const FRAME_CONCURRENCY = 3;
 /** Held lines a finding quotes; the Outline marks every one. */
 const HELD_LINES_NAMED = 5;
 /** What the run says when a research attempt limit is reached, naming the part that failed. */
@@ -131,6 +138,8 @@ export interface PassDeps {
   narration?: { installation: NarrationInstallation; engine: (name: NarrationEngineName) => NarrationEngine; transcriber: Transcriber };
   /** The source library (C1 of #403) a run made from a source collection researches (#407); a run without a collection never reads it. */
   library?: SourceLibrary;
+  /** Measures how blurred a preview file's frames are, to hold a clear one (#513); FFmpeg's unless a test replaces it. */
+  measureFrames?: FrameMeasurer;
 }
 
 const NO_ENGINES: NarrationInstallation = { elevenlabs: { configured: false }, local: { configured: false } };
@@ -1185,6 +1194,7 @@ export class Pass {
     if (!isScriptProposal(record!.proposal, this.knownClaimIds())) throw new Stop("failed", STORED_SCRIPT_INVALID);
     // The whole story is read, and rewritten at most once, while the script is still a draft (#515): a record that names its review is never reviewed again.
     if (source && record!.status === "committing" && record!.outputs.story === undefined) record = await this.settleStory(record!, claims, source, collectionId!, budget);
+    if (source && record!.status === "committing" && record!.outputs.frames === undefined) record = await this.settleFrames(record!, source.library);
     const proposal = record!.proposal as ScriptProposal;
     const outputs = this.lineOutputsOf(record!, this.knownClaimIds());
     if (claims.length === 0) this.findings.push({ code: "no_narratable_claims", severity: "info", message: "no claim was assessed as supported by its sources, so the script states no facts" });
@@ -1193,7 +1203,7 @@ export class Pass {
     await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs: { ...outputs, scenes: digest(this.sceneIds()) }, at: this.deps.now() });
     if (source) {
       const { total, dialogue } = storySeconds(proposal, rate.wpm, this.doc.format.fps);
-      why = `${why}; about ${total} seconds, ${dialogue} of them the footage's own words`;
+      why = `${why}; about ${total} seconds, ${dialogue} of them the footage's own words${picturesChosen(proposal)}`;
       await this.reportStoryNotes(record!);
     }
     this.report("script", unit, "ran", why, started, cost, model);
@@ -1222,6 +1232,33 @@ export class Pass {
       }
     }
     const settled: StepRecord = { ...record, proposal: kept.proposal, outputs: { ...this.writtenOutputs(proposedLines(kept.proposal)), story: kept.review } };
+    await this.deps.ledger.writeStep(settled);
+    return settled;
+  }
+
+  /**
+   * Settles the frame each held picture shows (#513): the clearest of a few moments around its words, measured on the
+   * footage's preview file. The choice is written to the script's record before the commit, so a restart measures nothing
+   * again and commits the same frames. Where nothing can be measured the moment the script was parsed with stands.
+   */
+  private async settleFrames(record: StepRecord, library: SourceLibrary): Promise<StepRecord> {
+    const proposal = record.proposal as ScriptProposal;
+    const held = scriptLinesOf(proposal).flatMap((line) => (line.picture?.kind === "hold" ? [line.picture] : []));
+    if (held.length === 0) return record;
+    const chosen = new Map<LinePicture, number>();
+    await eachLimited(held, FRAME_CONCURRENCY, async (picture) => {
+      const analysis = library.analysis(picture.source.mediaId);
+      if (!analysis) return;
+      chosen.set(picture, await clearestMoment(momentsOf(analysis, picture.source), await this.deps.service.previewFile(picture.source.mediaId), this.deps.measureFrames ?? measureBlur, this.deps.signal));
+    });
+    // A stop cuts the measuring short: what it left is not the choice.
+    this.checkAbort();
+    const settledLine = (line: ScriptLineProposal): ScriptLineProposal => {
+      const frameUs = line.picture && chosen.get(line.picture);
+      return line.picture?.kind === "hold" && frameUs !== undefined ? { ...line, picture: { ...line.picture, frameUs } } : line;
+    };
+    const chapters = proposal.chapters.map((c) => ({ ...c, sections: c.sections.map((s) => ({ ...s, lines: s.lines.map(settledLine) })) }));
+    const settled: StepRecord = { ...record, proposal: { ...proposal, chapters }, outputs: { ...record.outputs, frames: String(held.length) } };
     await this.deps.ledger.writeStep(settled);
     return settled;
   }
@@ -2697,8 +2734,10 @@ export class Pass {
    * a narrator scene's footage near the evidence of the first observation it cites (a scene citing none uses the nearest
    * scene's), as long as the scene, from whole shots where it can be. Footage placed is not offered again. Empty in a run
    * made from the web or without the library; a scene whose footage cannot be found keeps the brand background.
+   * A narrator scene with pictures chosen for its lines (#513) is laid out around them (`pictureShots`), and as any other
+   * when they cannot be shown. `held` is the videos pictures are held from, with their picture sizes (`heldVideos`).
    */
-  private sceneFootage(): Map<string, SceneFootage> {
+  private sceneFootage(held: ReadonlyMap<string, PictureSize | null>): Map<string, SceneFootage> {
     const out = new Map<string, SceneFootage>();
     const collectionId = this.run.source?.collectionId ?? null;
     const library = this.deps.library;
@@ -2754,15 +2793,23 @@ export class Pass {
           return;
         }
         const near = filled[i];
+        /** The nearest footage of a length to some evidence not shown yet, and failing that not in this scene, and failing that any. */
+        const nearest = (to: SourceRange, frames: number, own: readonly SourceRange[]): SourceRange | null =>
+          [[...placed, ...own], own, []].flatMap((exclude) => footageCandidates(library, to, { durationUs: framesToSourceSpanUs(frames, this.doc.format.fps), exclude: [...exclude, ...outsideSpeech(to.mediaId)], limit: 1 }))[0]?.range ?? null;
+        const shots = this.pictureShots(scene, near, library, held, nearest);
+        if (shots) {
+          out.set(scene.id, { kind: "shots", shots });
+          placed.push(...shotRanges(shots));
+          return;
+        }
         if (!near) return;
         // Pieces of at most a few seconds, each the nearest footage to the evidence not shown yet; when the film near it is used up, the nearest not in this scene, then the nearest at all, which still leaves out the stretches before the film's first and after its last spoken word (#485).
         const pieces: SourceRange[] = [];
         for (const frames of footagePieces(this.doc, framesFor(this.doc, sceneMs(scene, this.narration.get(scene.id) ?? null)))) {
-          const durationUs = framesToSourceSpanUs(frames, this.doc.format.fps);
-          const [best] = [placed, pieces, []].flatMap((exclude) => footageCandidates(library, near, { durationUs, exclude: [...exclude, ...outsideSpeech(near.mediaId)], limit: 1 }));
+          const best = nearest(near, frames, pieces);
           if (!best) return;
-          pieces.push(best.range);
-          placed.push(best.range);
+          pieces.push(best);
+          placed.push(best);
         }
         out.set(scene.id, { kind: "footage", pieces });
       } catch {
@@ -2772,6 +2819,52 @@ export class Pass {
     return out;
   }
 
+  /** The pictures a narrator scene can show (#513), each with when its line is said: those whose line it narrates now, as they can be drawn. */
+  private scenePictures(scene: Scene, library: SourceLibrary, held: ReadonlyMap<string, PictureSize | null>, frames: number) {
+    const chosen = new Map((scene.visual.pictures ?? []).map((p) => [p.lineId, p]));
+    if (chosen.size === 0) return [];
+    const lines = spokenLines(this.doc, scene, this.narratableIds());
+    const times = lineTimes(lines.map((l) => l.text), this.narration.get(scene.id)?.words ?? null, frames, this.doc.format.fps);
+    return lines.flatMap((line, i) => {
+      const picture = chosen.get(line.id);
+      let shows: ShownPicture | null = null;
+      if (picture?.kind === "card" && !FORBIDDEN_TEXT.test(picture.text) && textLength(picture.text) <= TITLE_CARD_LIMITS.title) shows = { kind: "card", text: picture.text };
+      if (picture?.kind === "hold") {
+        const { mediaId, frameUs, move } = picture;
+        const analysis = library.analysis(mediaId);
+        const size = held.get(mediaId);
+        if (analysis && size !== undefined && frameUs < analysis.durationUs) {
+          const framing = (length: number) => (size ? framingFor({ move, closeness: "gentle", focus: DEFAULT_FOCUS }, size, this.doc.format, length) : []);
+          shows = { kind: "hold", mediaId, frameUs, stretch: stretchAround(analysis, frameUs), framing };
+        }
+      }
+      return shows ? [{ ...times[i], shows }] : [];
+    });
+  }
+
+  /** A narrator scene laid out around its pictures (#513), or null when it has none to show or the rest of it cannot be filled: it is then realized as a scene without pictures. */
+  private pictureShots(scene: Scene, near: SourceRange | null, library: SourceLibrary, held: ReadonlyMap<string, PictureSize | null>, nearest: (to: SourceRange, frames: number, own: readonly SourceRange[]) => SourceRange | null): SceneShot[] | null {
+    const frames = framesFor(this.doc, sceneMs(scene, this.narration.get(scene.id) ?? null));
+    const pictures = this.scenePictures(scene, library, held, frames);
+    // A scene near no evidence is filled from around the first frame it holds.
+    const hold = pictures.flatMap(({ shows }) => (shows.kind === "hold" ? [{ mediaId: shows.mediaId, inUs: shows.frameUs, outUs: shows.frameUs + 1 }] : []))[0];
+    const to = near ?? hold ?? null;
+    if (pictures.length === 0) return null;
+    try {
+      return layoutPictures({ fps: this.doc.format.fps, frames, pictures, longest: framesFor(this.doc, FOOTAGE_PIECE_MS), pieces: (n) => footagePieces(this.doc, n), film: (n, own) => (to ? nearest(to, n, own) : null) });
+    } catch {
+      return null;
+    }
+  }
+
+  /** The videos the scenes' pictures are held from (#513), each with its upright picture size when that is known; a media the registry does not hold as video is left out. */
+  private async heldVideos(): Promise<Map<string, PictureSize | null>> {
+    if (!this.run.source || !this.deps.library) return new Map();
+    const ids = [...new Set((this.doc.storyboard?.scenes ?? []).flatMap((s) => (s.visual.pictures ?? []).flatMap((p) => (p.kind === "hold" ? [p.mediaId] : []))))];
+    const sizes = await Promise.all(ids.map(async (id) => ((await this.deps.service.mediaKind(id)) === "video" ? [[id, await this.deps.service.pictureSize(id)] as const] : [])));
+    return new Map(sizes.flat());
+  }
+
   /**
    * Registers, as b-roll, the film media the scenes' footage is taken from that the production does not use yet (#483): a
    * narrator scene shows the film near its evidence, which no quoted line need anchor to, so the script step did not
@@ -2779,7 +2872,7 @@ export class Pass {
    * the scenes whose film the media registry does not hold as video, which are realized as they would be without footage.
    */
   private async registerFootage(footageOf: Map<string, SceneFootage>): Promise<Map<string, SceneFootage>> {
-    const rangesOf = (footage: SceneFootage) => (footage.kind === "dialogue" ? [footage.source] : footage.pieces);
+    const rangesOf = (footage: SceneFootage) => (footage.kind === "dialogue" ? [footage.source] : footage.kind === "shots" ? shotRanges(footage.shots) : footage.pieces);
     const mediaIds = [...new Set([...footageOf.values()].flatMap((footage) => rangesOf(footage).map((range) => range.mediaId)))];
     const kinds = new Map(await Promise.all(mediaIds.map(async (id) => [id, await this.deps.service.mediaKind(id)] as const)));
     const usable = new Map([...footageOf].filter(([, footage]) => rangesOf(footage).every((range) => kinds.get(range.mediaId) === "video")));
@@ -2805,7 +2898,7 @@ export class Pass {
     if (!backgroundId || scenes.length === 0) return;
     const batches: Array<{ id: string; ops: ProductionOp[]; scope: { sceneIds: string[] } }> = [];
     const pending: Array<{ sceneId: string; changeSetId: string; fp: ReturnType<Pass["realizeFingerprint"]>; started: number; why: string }> = [];
-    const footageOf = await this.registerFootage(this.sceneFootage());
+    const footageOf = await this.registerFootage(this.sceneFootage(await this.heldVideos()));
     // Each scene is realized against the document as the earlier scenes' changes leave it.
     let working = this.doc;
     for (const scene of scenes) {
@@ -3059,6 +3152,19 @@ function provisional(doc: Production, ops: ProductionOp[]): Production {
     }
   }
   return { ...doc, timeline: { ...doc.timeline, tracks: tracks as Production["timeline"]["tracks"] } };
+}
+
+const scriptLinesOf = (proposal: ScriptProposal): ScriptLineProposal[] => proposal.chapters.flatMap((c) => c.sections).flatMap((s) => s.lines);
+
+/** What the script step's report says of the pictures its writer chose (#513); nothing when there are none. */
+function picturesChosen(proposal: ScriptProposal): string {
+  const kinds = scriptLinesOf(proposal).flatMap((l) => (l.picture ? [l.picture.kind] : []));
+  const count = (kind: LinePicture["kind"], one: string, many: string) => {
+    const n = kinds.filter((k) => k === kind).length;
+    return n === 0 ? [] : [`${n} ${n === 1 ? one : many}`];
+  };
+  const parts = [...count("hold", "held frame", "held frames"), ...count("card", "text card", "text cards")];
+  return parts.length === 0 ? "" : `, with ${parts.join(" and ")}`;
 }
 
 /** How a finding names the person's "Try once more" (#366); the Studio's button resumes the run as it sends that request. */

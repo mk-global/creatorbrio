@@ -20,13 +20,13 @@ import type { VideoPlaybook } from "@/types/playbook";
 import type { Production } from "@/types/production";
 import { isRecord, UNTRUSTED_RULE, usable } from "./editorial";
 import { speechMs } from "./scene-length";
-import { expectedSectionMs, scriptFacts, untrustedBlock, type NarratableClaim, type ScriptBudget, type ScriptProposal } from "./script";
+import { expectedSectionMs, scriptFacts, untrustedBlock, type LinePicture, type NarratableClaim, type ScriptBudget, type ScriptProposal } from "./script";
 import { SOURCE_SCRIPT_SYSTEM_PROMPT } from "./source-script";
 
 /** Raised when the review's items, prompt or layout change. A committed script is not reviewed again for it. */
 export const STORY_REVIEW_VERSION = 1;
 /** Raised when what the writer is told for a rewrite changes. */
-export const STORY_REWRITE_VERSION = 1;
+export const STORY_REWRITE_VERSION = 2;
 
 const MAX_NOTES = 10;
 const NOTE_TEXT = 300;
@@ -111,8 +111,15 @@ export function storySeconds(draft: ScriptProposal, wpm: number, fps: number): {
   return { total: whole(total), dialogue: whole(dialogue) };
 }
 
-/** The draft as both models read it: the plan, then every line in order under its label, with when it is heard and who says it. */
-function draftPart(draft: ScriptProposal, claims: readonly NarratableClaim[], wpm: number, fps: number): string[] {
+/** The picture the writer chose for a line (#513), so a rewrite can keep it: the reviewer judges the story by what is said, and is not shown it. */
+function pictureNote(picture: LinePicture): string[] {
+  if (picture.kind === "card") return ["While it is said, a card shows:", untrustedBlock(picture.text)];
+  const at = (us: number) => (us / 1_000_000).toFixed(1);
+  return [`While it is said, a frame is held from the end of the words at ${at(picture.source.inUs)} s to ${at(picture.source.outUs)} s (move: ${picture.move}), for the viewer to weigh:`, untrustedBlock(picture.purpose)];
+}
+
+/** The draft as both models read it: the plan, then every line in order under its label, with when it is heard and who says it; for its writer, with the pictures chosen too. */
+function draftPart(draft: ScriptProposal, claims: readonly NarratableClaim[], wpm: number, fps: number, pictures = false): string[] {
   const ref = new Map(claims.map((c) => [c.id, c.ref]));
   const { total, dialogue } = storySeconds(draft, wpm, fps);
   const out = [
@@ -127,7 +134,7 @@ function draftPart(draft: ScriptProposal, claims: readonly NarratableClaim[], wp
       let line = at;
       for (const l of section.lines) {
         const cites = l.claimIds.map((id) => ref.get(id)).filter(Boolean).join(", ") || "nothing";
-        out.push("", `Label: ${label(n)}`, `At about ${whole(line)} seconds, ${l.quote ? `the footage plays, quoting ${cites}` : `the narrator says${l.tone ? `, sounding ${l.tone}` : ""}, citing ${cites}`}:`, untrustedBlock(l.text));
+        out.push("", `Label: ${label(n)}`, `At about ${whole(line)} seconds, ${l.quote ? `the footage plays, quoting ${cites}` : `the narrator says${l.tone ? `, sounding ${l.tone}` : ""}, citing ${cites}`}:`, untrustedBlock(l.text), ...(pictures && l.picture ? pictureNote(l.picture) : []));
         line += l.quote ? (l.quote.range.outUs - l.quote.range.inUs) / 1000 : speechMs(l.text, wpm);
         n += 1;
       }
@@ -184,7 +191,7 @@ export function storyRewriteInput(input: string, claims: readonly NarratableClai
   return [
     input,
     "",
-    ...draftPart(draft, claims, wpm, fps),
+    ...draftPart(draft, claims, wpm, fps, true),
     "",
     `What the editor found (${notes.length}):`,
     ...notes.flatMap((n) => ["", `About: ${n.line === null ? "the whole story" : label(n.line)}`, `Item: ${n.item}`, "Problem:", untrustedBlock(n.problem), "Suggested fix:", untrustedBlock(n.fix)]),
