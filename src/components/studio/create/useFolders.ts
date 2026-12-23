@@ -15,7 +15,8 @@ const POLL_MS = 3000;
 /** What changes when the library has something new to show: a video registered, or one ready. */
 const shown = (list: readonly FolderIndexView[]) => list.map((f) => `${f.id}:${f.ready}:${f.failed.length}:${f.current && f.current.step !== "reading" ? f.current.name : ""}`).join("|");
 
-export function useFolders(onReady: () => void) {
+/** `added` changes when footage was added from a dialog closed meanwhile, so the folders are read again. */
+export function useFolders(onReady: () => void, added = 0) {
   const api = useStudioApi();
   const [list, setList] = useState<FolderIndexView[]>([]);
   const last = useRef<string | null>(null);
@@ -39,7 +40,7 @@ export function useFolders(onReady: () => void) {
       clearTimeout(first);
       if (timer) clearInterval(timer);
     };
-  }, [refresh, running]);
+  }, [refresh, running, added]);
 
   return { list, refresh: useCallback(() => void refresh(), [refresh]) };
 }

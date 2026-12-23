@@ -16,7 +16,7 @@ import { SeasonGroups } from "../create/SeasonGroups";
 import type { MediaReadiness } from "../create/useLibrary";
 import { SectionPage } from "../StudioNav";
 import { EpisodeCard } from "./EpisodeCard";
-import { FolderProgress } from "./FolderProgress";
+import { FolderProgress, rescanRetries } from "./FolderProgress";
 import { Modal } from "./Modal";
 import { PlayMedia } from "./PlayMedia";
 import { ScenesPanel } from "./ScenesPanel";
@@ -117,7 +117,7 @@ export function CollectionPage({
                 </div>
               )}
               <SeasonGroups items={items} nameOf={nameOf} isReady={isReady}>
-                {(season) => <SeasonVideos items={season.items} media={media} readiness={readiness} onPlay={setPlaying} onRetried={onChanged} />}
+                {(season) => <SeasonVideos items={season.items} folders={folders} media={media} readiness={readiness} onPlay={setPlaying} onRetried={onChanged} />}
               </SeasonGroups>
             </>
           )}
@@ -138,7 +138,7 @@ function titleOf(name: string): string {
 }
 
 /** A season's videos: those in the library as cards, then the names of those still waiting. */
-function SeasonVideos({ items, media, readiness, onPlay, onRetried }: { items: readonly Item[]; media: ReadonlyMap<string, MediaView>; readiness: ReadonlyMap<string, MediaReadiness>; onPlay: (mediaId: string) => void; onRetried: () => void }) {
+function SeasonVideos({ items, folders, media, readiness, onPlay, onRetried }: { items: readonly Item[]; folders: readonly FolderIndexView[]; media: ReadonlyMap<string, MediaView>; readiness: ReadonlyMap<string, MediaReadiness>; onPlay: (mediaId: string) => void; onRetried: () => void }) {
   const here = items.filter((i) => "mediaId" in i);
   const waiting = items.filter((i) => "waiting" in i);
   return (
@@ -146,7 +146,7 @@ function SeasonVideos({ items, media, readiness, onPlay, onRetried }: { items: r
       {here.length > 0 && (
         <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-x-6 gap-y-7">
           {here.map(({ mediaId }) => (
-            <EpisodeCard key={mediaId} mediaId={mediaId} media={media.get(mediaId)} readiness={readiness.get(mediaId)} onPlay={() => onPlay(mediaId)} onRetried={onRetried} />
+            <EpisodeCard key={mediaId} mediaId={mediaId} media={media.get(mediaId)} readiness={readiness.get(mediaId)} withFolder={media.get(mediaId)?.inPlace === true && rescanRetries(media.get(mediaId)!.originalName, folders)} onPlay={() => onPlay(mediaId)} onRetried={onRetried} />
           ))}
         </div>
       )}

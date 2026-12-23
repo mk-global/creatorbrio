@@ -10,7 +10,7 @@ import { MediaCaption, MediaPicture, useSeen } from "../create/LibraryMediaCard"
 import type { MediaReadiness } from "../create/useLibrary";
 import { useStudioApi } from "../workspace";
 
-export function EpisodeCard({ mediaId, media, readiness, onPlay, onRetried }: { mediaId: string; media: MediaView | undefined; readiness: MediaReadiness | undefined; onPlay: () => void; onRetried: () => void }) {
+export function EpisodeCard({ mediaId, media, readiness, withFolder, onPlay, onRetried }: { mediaId: string; media: MediaView | undefined; readiness: MediaReadiness | undefined; withFolder: boolean; onPlay: () => void; onRetried: () => void }) {
   const api = useStudioApi();
   const { ref, seen } = useSeen<HTMLDivElement>();
   const [retrying, setRetrying] = useState(false);
@@ -42,8 +42,8 @@ export function EpisodeCard({ mediaId, media, readiness, onPlay, onRetried }: { 
         </MediaPicture>
       </button>
       <MediaCaption mediaId={mediaId} media={media} readiness={readiness} />
-      {/* A video of a folder is tried again with its folder, by Rescan. */}
-      {failed && !media?.inPlace && (
+      {/* `withFolder`: tried again with its folder, by Rescan or Resume. */}
+      {failed && !withFolder && (
         <button type="button" className="btn btn-quiet btn-sm mt-2 self-start" disabled={retrying} onClick={() => void retry()}>
           Try again
         </button>

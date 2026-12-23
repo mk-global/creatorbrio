@@ -178,6 +178,7 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
     let finishCopy: ((refuse?: boolean) => void) | null = null;
     let kind = "video";
     const paid: unknown[] = [];
+    let joined = false;
     let away = false;
     let failedReads = 0;
     const [id, other] = ["a", "b"].map((c) => c.repeat(64));
@@ -197,8 +198,11 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
         paid.push([pathname, JSON.parse(r.postData()!)]);
         json(paid.length === 1 ? { error: { code: "run_in_progress", message: "a run is going" } } : { run: null, spentUsd: 0.1234 }, paid.length === 1 ? 409 : 202);
       }
-      else if (r.method() === "POST") json({ status: "added", mediaId: other, collection: { id: "dawn", at } });
-      else if (pathname === "/api/video/library/collections") json({ collections: [{ id: "dawn", title: "Dawn clips", rights: { basis: "open-licence", licence: "CC BY 4.0", credits: ["Dawn"], use: "publishable", note: null }, createdAt: at, mediaIds: [id] }, { id: "dusk", title: "Dusk clips", rights: { basis: "open-licence", licence: "CC BY 4.0", credits: ["Dusk"], use: "publishable", note: null }, createdAt: at, mediaIds: [other] }] });
+      else if (r.method() === "POST") {
+        joined = true;
+        json({ status: "added", mediaId: other, collection: { id: "dawn", at } });
+      }
+      else if (pathname === "/api/video/library/collections") json({ collections: [{ id: "dawn", title: "Dawn clips", rights: { basis: "open-licence", licence: "CC BY 4.0", credits: ["Dawn"], use: "publishable", note: null }, createdAt: at, mediaIds: [id] }, { id: "dusk", title: "Dusk clips", rights: { basis: "open-licence", licence: "CC BY 4.0", credits: ["Dusk"], use: "publishable", note: null }, createdAt: at, mediaIds: [other] }, { id: "late", title: "Late clips", rights: { basis: "open-licence", licence: "CC BY 4.0", credits: ["Late"], use: "publishable", note: null }, createdAt: at, mediaIds: joined ? [other] : [] }] });
       else if (pathname === "/api/video/library/collections/dusk/scenes") json({ collectionId: "dusk", media: [{ mediaId: other, analysed: true, scenes: null, callUnsettled: false }], run: null, spentUsd: 0.1234 });
       else if (pathname === `/api/video/library/media/${other}`) json({ mediaId: other, analyses: [["subtitles", { words: 9 }], ["shots", { shots: 2 }]].map(([a, counts]) => ({ analyser: `creatorbrio.${a}@1`, state: "succeeded", attempts: 1, updatedAt: at, counts })) });
       else if (pathname === "/api/video/media") json({ media: [media(id), { ...media(other), derived: { state: "succeeded", attempts: 1, files: [] } }] });
@@ -226,6 +230,24 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
     await added;
     await new Promise((r) => setTimeout(r, 500));
     expect(new URL(tab.url()).search).toBe("?section=videos");
+
+    // Back in the library before a second copy ends: the page open by then shows what it brought.
+    joined = false;
+    await click("Media Library", "link");
+    await click("Open Late clips");
+    await click("Add footage to Late clips");
+    await click("One video");
+    await tab.type("#add-footage-path", "/films/late.mkv");
+    finishCopy = null;
+    await click("Add video");
+    await expect.poll(() => finishCopy !== null).toBe(true);
+    await (await tab.waitForSelector('[role="dialog"] form ::-p-text(Close)'))!.click();
+    await click("My Videos", "link");
+    await said("No videos yet");
+    await tab.goBack();
+    await said("Add the first footage");
+    finishCopy!();
+    await said("Season 1");
 
     // A copy refused after its dialog was closed is told where the person is; what is not a video never joins a collection.
     const addOne = async () => {

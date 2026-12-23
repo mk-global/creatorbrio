@@ -45,11 +45,12 @@ export type Loaded<T> = { status: "loading" } | { status: "ready"; value: T } | 
 /** How often a collection is read again while one of its videos is being prepared, or its scenes are being summarised. */
 const POLL_MS = 5000;
 
-/** `singles`: with no collection open, the videos added on their own are read too, so each collection can say whether it is ready. */
+/** `singles`: with no collection open, the videos added on their own are read too, so each collection can say whether it is ready; `added` changes when
+ * footage was added from a dialog closed meanwhile, so everything is read again. */
 /** A read that failed leaves what is shown; only a first read has nothing to leave. */
 const kept = <T,>(shown: Loaded<T>): Loaded<T> => (shown.status === "ready" ? shown : { status: "error" });
 
-export function useLibrary(collectionId: string | null, { singles = false }: { singles?: boolean } = {}) {
+export function useLibrary(collectionId: string | null, { singles = false, added = 0 }: { singles?: boolean; added?: number } = {}) {
   const api = useStudioApi();
   const [collections, setCollections] = useState<Loaded<SourceCollectionView[]>>({ status: "loading" });
   const [media, setMedia] = useState<Loaded<Map<string, MediaView>>>({ status: "loading" });
@@ -73,7 +74,7 @@ export function useLibrary(collectionId: string | null, { singles = false }: { s
     return () => {
       current = false;
     };
-  }, [api, round]);
+  }, [api, round, added]);
 
   const known = media.status === "ready" ? media.value : null;
   const ids =
@@ -84,7 +85,9 @@ export function useLibrary(collectionId: string | null, { singles = false }: { s
         : singles && known
           ? collections.value.flatMap((c) => c.mediaIds.filter((id) => known.get(id)?.inPlace === false))
           : [];
-  const key = `${collectionId}|${ids.join(",")}|${round}`;
+  // A sound or a still in a collection is never analysed, so there is nothing of it to wait for.
+  const soundOrStill = (id: string) => (known?.get(id)?.kind ?? "video") !== "video";
+  const key = `${collectionId}|${ids.join(",")}|${round}|${added}|${known !== null}`;
   useEffect(() => {
     if (ids.length === 0) return;
     let current = true;
@@ -93,6 +96,7 @@ export function useLibrary(collectionId: string | null, { singles = false }: { s
         ids.map(async (id) => {
           const done = settled.current.get(id);
           if (done) return [id, done] as const;
+          if (soundOrStill(id)) return [id, { state: "no-speech", words: null, shots: null, scenes: null }] as const;
           const now = readinessOf(await api.mediaAnalyses(id).catch(() => [] as MediaAnalysisView[]), null);
           if (now.state === "ready") settled.current.set(id, now);
           return [id, now] as const;

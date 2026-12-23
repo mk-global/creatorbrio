@@ -29,7 +29,7 @@ const NEW = "";
 
 const failed = (e: unknown) => (e instanceof StudioApiError ? e : new StudioApiError(0, "unexpected_error", "something went wrong in the page"));
 
-export function AddFootage({ collections, into, onClose, onChanged, onAdded, onNotAdded }: { collections: readonly SourceCollectionView[]; into: string | null; onClose: () => void; onChanged: () => void; onAdded: (collectionId: string) => void; onNotAdded: (message: string) => void }) {
+export function AddFootage({ collections, into, onClose, onChanged, onAdded, onNotAdded, onAddedAway }: { collections: readonly SourceCollectionView[]; into: string | null; onClose: () => void; onChanged: () => void; onAdded: (collectionId: string) => void; onNotAdded: (message: string) => void; onAddedAway: () => void }) {
   const api = useStudioApi();
   const [target, setTarget] = useState(into ?? NEW);
   const [form, setForm] = useState(EMPTY_COLLECTION);
@@ -72,7 +72,7 @@ export function AddFootage({ collections, into, onClose, onChanged, onAdded, onN
         await api.addToCollection(id, media.mediaId);
       }
       if (open.current) onAdded(id);
-      else onChanged();
+      else onAddedAway();
     } catch (e) {
       if (!open.current) return onNotAdded(message(failed(e)));
       setError(message(failed(e)));

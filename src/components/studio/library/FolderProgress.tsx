@@ -24,6 +24,11 @@ const nameOf = (file: string) => {
   return label.episode && label.episode !== label.title ? `${label.episode} ${label.title}` : label.title;
 };
 
+/** Whether a failed video of these folders is tried again by Rescan or Resume; one its folder has finished with is tried again by itself. */
+export function rescanRetries(file: string, folders: readonly FolderIndexView[]): boolean {
+  return folders.some((f) => f.state !== "finished" || f.failed.some((x) => x.name === file));
+}
+
 /** The line under the title: what is happening now, or why nothing is. */
 export function folderStatus(folder: FolderIndexView): string {
   if (folder.state === "finished") return folder.failed.length === 0 ? "Every video is ready." : "Finished, except the videos listed below.";

@@ -42,9 +42,12 @@ type Place = Record<string, string>;
 export function StudioApp() {
   // Footage still being added when its dialog was closed: a refusal is told wherever in the Studio the person is by then.
   const [notAdded, setNotAdded] = useState<string | null>(null);
+  // And when it was added, whichever library page is open by then reads again.
+  const [added, setAdded] = useState(0);
+  const onAddedAway = useCallback(() => setAdded((n) => n + 1), []);
   return (
     <>
-      <Screens onNotAdded={setNotAdded} />
+      <Screens onNotAdded={setNotAdded} added={added} onAddedAway={onAddedAway} />
       {notAdded && (
         <div role="alert" className="fixed inset-x-4 bottom-20 z-[70] mx-auto flex max-w-[560px] items-start gap-3 rounded-[12px] bg-sheet p-4 text-[14px] text-ink shadow-[0_24px_60px_-20px_color-mix(in_srgb,var(--color-ink)_50%,transparent),inset_0_0_0_1px_var(--color-rule-strong)] md:bottom-6">
           <TriangleAlert className="mt-0.5 size-4 shrink-0 text-alert" aria-hidden />
@@ -61,7 +64,7 @@ export function StudioApp() {
   );
 }
 
-function Screens({ onNotAdded }: { onNotAdded: (message: string) => void }) {
+function Screens({ onNotAdded, added, onAddedAway }: { onNotAdded: (message: string) => void; added: number; onAddedAway: () => void }) {
   const params = useSearchParams();
   const productionId = params.get("production");
   const view = params.get("view");
@@ -112,7 +115,7 @@ function Screens({ onNotAdded }: { onNotAdded: (message: string) => void }) {
       <StudioNav current={section} onSection={openSection} onCreate={make} />
       {section === "overview" && <StudioHome onCreate={make} onOpen={(id) => openProduction(id)} onViewAll={() => openSection("videos")} />}
       {section === "videos" && <MyVideos onOpen={(id) => openProduction(id)} />}
-      {section === "library" && <MediaLibrary collectionId={params.get("collection")} onOpen={openLibrary} onMakeVideo={makeFrom} onNotAdded={onNotAdded} />}
+      {section === "library" && <MediaLibrary collectionId={params.get("collection")} onOpen={openLibrary} onMakeVideo={makeFrom} onNotAdded={onNotAdded} added={added} onAddedAway={onAddedAway} />}
     </>
   );
 }

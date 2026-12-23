@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { folderStatus } from "@/components/studio/library/FolderProgress";
+import { folderStatus, rescanRetries } from "@/components/studio/library/FolderProgress";
 import { analysed, analyserKey, SHOTS, shotsAnalyser, subtitlesAnalyser } from "@/lib/video/library/analysers";
 import { findVideos, FolderIndexer, workFolderFor, type FolderIndex } from "@/lib/video/library/folder-index";
 import { CollectionStore } from "@/lib/video/media/collections";
@@ -382,6 +382,23 @@ describe("the folder routes", () => {
     const { folders: list } = (await (await folders.GET(request("/folders", person()))).json()) as { folders: FolderIndexView[] };
     expect(list).toEqual([{ id: expect.any(String), collectionId: "series", path: path.join(workdir, "shows"), indexPath: path.join(workdir, "shows - CreatorBrio index"), state: "finished", message: null, total: 1, ready: 0, failed: [{ name: "broken.mkv", message: expect.any(String) }], waiting: [], current: null }]);
   });
+
+  it.skipIf(FFMPEG_MISSING)("names the videos a folder has still to bring in, and says which media are read where they are (#507)", async () => {
+    const { apiContext } = await import("@/lib/video/production/api/handlers");
+    const ctx = apiContext();
+    ctx.folders.stop();
+    const at = path.join(workdir, "more");
+    const [, second] = [await episode(path.join(at, "e1.mp4"), "1"), await episode(path.join(at, "e2.mp4"), "2")];
+    const res = await folders.POST(request("/folders", person(), { collectionId: "series", path: at }));
+    expect(((await res.json()) as { folder: FolderIndexView }).folder).toMatchObject({ state: "running", total: 2, ready: 0, waiting: ["e1.mp4", "e2.mp4"], current: null });
+
+    const own = (await ctx.media.importPath(second)).record.mediaId;
+    const inPlace = (await ctx.media.referencePath(path.join(at, "e1.mp4"), path.join(workdir, "more - CreatorBrio index"))).record.mediaId;
+    const media = (await import("@/app/api/video/media/route")) as unknown as Record<string, Handler>;
+    const { media: views } = (await (await media.GET(new Request("http://127.0.0.1:3000/api/video/media", { headers: { host: "127.0.0.1:3000", ...person() } }))).json()) as { media: Array<{ mediaId: string; inPlace: boolean }> };
+    expect(Object.fromEntries(views.map((m) => [m.mediaId, m.inPlace]))).toMatchObject({ [own]: false, [inPlace]: true });
+    expect(JSON.stringify(views)).not.toContain(workdir);
+  });
 });
 
 describe("the folder's status line", () => {
@@ -391,6 +408,9 @@ describe("the folder's status line", () => {
     expect(folderStatus(view({ state: "paused", message: "connect its drive" }))).toBe("Paused: connect its drive.");
     expect(folderStatus(view({ state: "paused", current: { name: "Show - S01E02 - Second.mkv", step: "shots" } }))).toBe("Paused. S01E02 Second is finished first.");
     expect(folderStatus(view({ state: "paused" }))).toBe("Paused.");
+    // A failure the folder does not know of, as a later analysis that failed, is tried again on the video itself.
+    const finished = view({ state: "finished", failed: [{ name: "a.mkv", message: "damaged" }] });
+    expect([rescanRetries("a.mkv", [finished]), rescanRetries("b.mkv", [finished]), rescanRetries("b.mkv", [view({ state: "paused" })])]).toEqual([true, false, true]);
     expect(folderStatus(view({ state: "finished" }))).toBe("Every video is ready.");
   });
 });

@@ -18,9 +18,9 @@ import { CollectionCard } from "./CollectionCard";
 import { CollectionPage } from "./CollectionPage";
 import { NewCollection } from "./NewCollection";
 
-export function MediaLibrary({ collectionId, onOpen, onMakeVideo, onNotAdded }: { collectionId: string | null; onOpen: (collectionId: string | null) => void; onMakeVideo: (collectionId: string) => void; onNotAdded: (message: string) => void }) {
-  const { collections, media, readiness, scenes, reload, reloadScenes } = useLibrary(collectionId, { singles: true });
-  const folders = useFolders(reload);
+export function MediaLibrary({ collectionId, onOpen, onMakeVideo, onNotAdded, added, onAddedAway }: { collectionId: string | null; onOpen: (collectionId: string | null) => void; onMakeVideo: (collectionId: string) => void; onNotAdded: (message: string) => void; added: number; onAddedAway: () => void }) {
+  const { collections, media, readiness, scenes, reload, reloadScenes } = useLibrary(collectionId, { singles: true, added });
+  const folders = useFolders(reload, added);
   const [asked, setDialog] = useState<{ kind: "new" | "add"; on: string | null } | null>(null);
   // A dialog belongs to the page it was opened on: going Back closes it instead of pointing it at another collection.
   if (asked && asked.on !== collectionId) setDialog(null);
@@ -47,7 +47,7 @@ export function MediaLibrary({ collectionId, onOpen, onMakeVideo, onNotAdded }: 
   const dialogs = (
     <>
       {dialog === "new" && <NewCollection collections={list} onClose={() => setDialog(null)} onCreated={arrive} />}
-      {dialog === "add" && <AddFootage collections={list} into={open?.id ?? null} onClose={() => setDialog(null)} onChanged={changed} onAdded={arrive} onNotAdded={onNotAdded} />}
+      {dialog === "add" && <AddFootage collections={list} into={open?.id ?? null} onClose={() => setDialog(null)} onChanged={changed} onAddedAway={onAddedAway} onAdded={arrive} onNotAdded={onNotAdded} />}
     </>
   );
 
