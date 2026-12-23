@@ -51,6 +51,7 @@ describe("a collection's seasons", () => {
 
   it("reads 1x05 as an episode code and a frame size or shape as none", () => {
     expect(mediaLabel("Show 1x05 The Door.mkv")).toEqual({ series: "Show", episode: "S01E05", title: "The Door" });
+    for (const name of ["Show S02E01E02 Both.mkv", "Show.S02E01-E02.Both.mkv", "Show S02E01v2 Both.mkv"]) expect(mediaLabel(name), name).toEqual({ series: "Show", episode: "S02E01", title: "Both" });
     for (const name of ["Clip 1920x1080.mkv", "promo_9x16.mp4", "Launch teaser 9x16 v2.mov", "16x10 test.mp4", "Movie.2004.DD5.1x264.mkv", "Film.AAC2.0x265.mkv"]) expect(mediaLabel(name).episode, name).toBeNull();
   });
 });

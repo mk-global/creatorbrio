@@ -30,10 +30,10 @@ export function readCap(typed: string, spentUsd: number): { cap: number } | { pr
   const cap = Number(text);
   if (text === "" || !Number.isFinite(cap) || cap <= 0) return { problem: "Enter the most scene summaries may ever spend, in US dollars." };
   if (cap > MAX_CAP_USD) return { problem: `The highest limit is ${dollars(MAX_CAP_USD)}.` };
-  // The server starts a call only while the cap leaves room for the most one can cost.
+  // The server starts a call only while the cap leaves room for what one is planned at; one can cost more, since its budget is checked only between turns.
   // What is spent has fractions of a cent, so the least that works is named rounded up.
   const least = Math.ceil((spentUsd + CALL_CAP_USD) * 100 - 1e-6) / 100;
-  if (cap < spentUsd + CALL_CAP_USD) return { problem: `Enter at least ${dollars(least)}: ${dollars(spentUsd)} is spent already, and one video may cost up to ${dollars(CALL_CAP_USD)}.` };
+  if (cap < spentUsd + CALL_CAP_USD) return { problem: `Enter at least ${dollars(least)}: ${dollars(spentUsd)} is spent already, and a video starts only with ${dollars(CALL_CAP_USD)} left.` };
   return { cap };
 }
 

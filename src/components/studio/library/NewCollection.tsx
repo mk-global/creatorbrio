@@ -12,7 +12,7 @@ import { useStudioApi } from "../workspace";
 import { CollectionFields } from "./CollectionFields";
 import { Modal, ModalFooter } from "./Modal";
 
-export function NewCollection({ collections, onClose, onCreated }: { collections: readonly SourceCollectionView[]; onClose: () => void; onCreated: (id: string) => void }) {
+export function NewCollection({ collections, onClose, onCreated, onAddedAway }: { collections: readonly SourceCollectionView[]; onClose: () => void; onCreated: (id: string) => void; onAddedAway: () => void }) {
   const api = useStudioApi();
   const [form, setForm] = useState(EMPTY_COLLECTION);
   const [sending, setSending] = useState(false);
@@ -35,6 +35,8 @@ export function NewCollection({ collections, onClose, onCreated }: { collections
     try {
       const { id } = await api.createCollection(collectionRequest(form, new Set(collections.map((c) => c.id))));
       if (open.current) onCreated(id);
+      // Closed while it was sent, it was created all the same, so the list has to show it.
+      else onAddedAway();
     } catch (e) {
       setError(collectionErrorMessage(e instanceof StudioApiError ? e : new StudioApiError(0, "unexpected_error", "something went wrong in the page")));
       setSending(false);

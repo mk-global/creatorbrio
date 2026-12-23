@@ -106,7 +106,7 @@ function Screens({ onNotAdded, added, onAddedAway }: { onNotAdded: (message: str
     return <ChooseView key={productionId} productionId={productionId} onChosen={chooseView} />;
   }
 
-  if (create === "library" || create === "topic") return <Creation key={create} kind={create === "library" ? "source" : "topic"} step={step} go={go} onManage={openLibrary} onStarted={(id) => openProduction(id, "progress")} />;
+  if (create === "library" || create === "topic") return <Creation key={create} kind={create === "library" ? "source" : "topic"} step={step} added={added} go={go} onManage={openLibrary} onStarted={(id) => openProduction(id, "progress")} />;
   if (create === "blank") return <BlankScreen onBack={home} onCreated={(id) => openProduction(id, "edit")} />;
 
   const make = (route: CreationRoute) => go({ create: route });
@@ -121,7 +121,7 @@ function Screens({ onNotAdded, added, onAddedAway }: { onNotAdded: (message: str
 }
 
 /** Making a video from footage or a topic: the draft kept for the tab, and its screens in order. */
-function Creation({ kind, step, go, onManage, onStarted }: { kind: "source" | "topic"; step: string | null; go: (place: Place, replace?: boolean) => void; onManage: (collectionId: string | null) => void; onStarted: (id: string) => void }) {
+function Creation({ kind, step, added, go, onManage, onStarted }: { kind: "source" | "topic"; step: string | null; added: number; go: (place: Place, replace?: boolean) => void; onManage: (collectionId: string | null) => void; onStarted: (id: string) => void }) {
   // The page renders only in the browser (it reads the address under a Suspense boundary), so the tab's draft is read at once.
   const [draft, setDraft] = useState<CreationDraft>(() => readDraft(kind));
   const change = useCallback((next: CreationDraft) => {
@@ -129,7 +129,7 @@ function Creation({ kind, step, go, onManage, onStarted }: { kind: "source" | "t
     writeDraft(next);
   }, []);
   if (kind === "source" && step !== "direction") {
-    return <LibraryScreen draft={draft} onChange={change} onBack={() => go({})} onContinue={() => go({ create: "library", step: "direction" })} onManage={onManage} />;
+    return <LibraryScreen added={added} draft={draft} onChange={change} onBack={() => go({})} onContinue={() => go({ create: "library", step: "direction" })} onManage={onManage} />;
   }
   return (
     <DirectionScreen

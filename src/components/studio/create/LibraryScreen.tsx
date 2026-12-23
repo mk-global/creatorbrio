@@ -26,9 +26,9 @@ import { useLibrary } from "./useLibrary";
 
 export const SOURCE_STEPS = ["Footage", "Story", "Generate"] as const;
 
-export function LibraryScreen({ draft, onChange, onBack, onContinue, onManage }: { draft: CreationDraft; onChange: (next: CreationDraft) => void; onBack: () => void; onContinue: () => void; onManage: (collectionId: string | null) => void }) {
-  const { collections, media, readiness, reload } = useLibrary(draft.collectionId);
-  const folders = useFolders(reload);
+export function LibraryScreen({ added, draft, onChange, onBack, onContinue, onManage }: { added: number; draft: CreationDraft; onChange: (next: CreationDraft) => void; onBack: () => void; onContinue: () => void; onManage: (collectionId: string | null) => void }) {
+  const { collections, media, readiness, reload } = useLibrary(draft.collectionId, { added });
+  const folders = useFolders(reload, added);
   // Newest first: the collection a person imported last is the one they are most likely making a video from.
   const list = useMemo(() => (collections.status === "ready" ? [...collections.value].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.title.localeCompare(b.title)) : []), [collections]);
   const chosen = list.find((c) => c.id === draft.collectionId) ?? null;

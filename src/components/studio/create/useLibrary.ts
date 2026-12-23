@@ -45,11 +45,13 @@ export type Loaded<T> = { status: "loading" } | { status: "ready"; value: T } | 
 /** How often a collection is read again while one of its videos is being prepared, or its scenes are being summarised. */
 const POLL_MS = 5000;
 
-/** `singles`: with no collection open, the videos added on their own are read too, so each collection can say whether it is ready; `added` changes when
- * footage was added from a dialog closed meanwhile, so everything is read again. */
 /** A read that failed leaves what is shown; only a first read has nothing to leave. */
 const kept = <T,>(shown: Loaded<T>): Loaded<T> => (shown.status === "ready" ? shown : { status: "error" });
 
+/**
+ * `singles`: with no collection open, the videos added on their own are read too, so each collection can say whether it
+ * is ready. `added` changes when footage was added from a dialog closed meanwhile, so everything is read again.
+ */
 export function useLibrary(collectionId: string | null, { singles = false, added = 0 }: { singles?: boolean; added?: number } = {}) {
   const api = useStudioApi();
   const [collections, setCollections] = useState<Loaded<SourceCollectionView[]>>({ status: "loading" });

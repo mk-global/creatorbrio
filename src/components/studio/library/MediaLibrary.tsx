@@ -46,7 +46,7 @@ export function MediaLibrary({ collectionId, onOpen, onMakeVideo, onNotAdded, ad
   };
   const dialogs = (
     <>
-      {dialog === "new" && <NewCollection collections={list} onClose={() => setDialog(null)} onCreated={arrive} />}
+      {dialog === "new" && <NewCollection collections={list} onClose={() => setDialog(null)} onCreated={arrive} onAddedAway={onAddedAway} />}
       {dialog === "add" && <AddFootage collections={list} into={open?.id ?? null} onClose={() => setDialog(null)} onChanged={changed} onAddedAway={onAddedAway} onAdded={arrive} onNotAdded={onNotAdded} />}
     </>
   );

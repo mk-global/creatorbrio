@@ -52,7 +52,7 @@ The screens for making a video and the editor keep their own headers and do not 
 - **Indexing** goes on in the server when the page is left.
   Each folder shows how many videos are ready, the one in hand and its step, why it paused, those that failed and why, where the originals are and where their index is, with **Pause**, **Resume**, or **Rescan** once it is done, which finds new videos and tries the failed ones again without repeating any that are ready.
 - **AI scene summaries** are the library's one paid step.
-  They start only with a spending limit the person types and then confirms; the panel says what has been spent, that the limit covers every summary ever made on this computer, and what one video may cost at most (`scene-summaries.ts`).
+  They start only with a spending limit the person types and then confirms; the panel says what has been spent, that the limit covers every summary ever made on this computer, what each video is planned at, and that one can cost more, so the total can end past the limit (`scene-summaries.ts`).
   A call cut short by a stopped server is said, since it may have been charged; the next start clears it and the one after can make it again, as the [ledger](video-source-library.md#scene-summaries) decides.
 - **Make a video from it** opens the footage step with that collection.
 

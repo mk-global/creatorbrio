@@ -179,11 +179,17 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
     let kind = "video";
     const paid: unknown[] = [];
     let joined = false;
+    let finishCreate: (() => void) | null = null;
+    let made = false;
+    let folderState: "running" | "paused" | null = null;
+    let broken = false;
+    const pressed: unknown[] = [];
     let away = false;
     let failedReads = 0;
     const [id, other] = ["a", "b"].map((c) => c.repeat(64));
     const at = "2026-12-23T00:00:00.000Z";
     const media = (mediaId: string) => ({ mediaId, kind: "video", originalName: "Signal.Shorts.S01E01.Dawn.mkv", sizeBytes: 1, importedAt: at, facts: { durationUs: 4_000_000 }, derived: { state: "running", attempts: 1, files: [] }, inPlace: false });
+    const folder = () => ({ id: "f1", collectionId: "dusk", path: "/films/dusk", indexPath: "/films/dusk - CreatorBrio index", state: folderState, message: null, total: 1, ready: 0, failed: [], waiting: [], current: null });
     await tab.setRequestInterception(true);
     tab.on("request", (r) => {
       const { pathname } = new URL(r.url());
@@ -198,16 +204,34 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
         paid.push([pathname, JSON.parse(r.postData()!)]);
         json(paid.length === 1 ? { error: { code: "run_in_progress", message: "a run is going" } } : { run: null, spentUsd: 0.1234 }, paid.length === 1 ? 409 : 202);
       }
+      else if (r.method() === "POST" && pathname === "/api/video/library/collections") {
+        finishCreate = () => {
+          made = true;
+          json({ collection: { id: "made" } }, 201);
+        };
+      }
+      else if (r.method() === "POST" && pathname === "/api/video/library/folders/f1") {
+        const { action } = JSON.parse(r.postData()!);
+        pressed.push(action);
+        folderState = action === "pause" ? "paused" : "running";
+        json({ folder: folder() });
+      }
+      else if (r.method() === "POST" && pathname === `/api/video/library/media/${other}/retry`) {
+        pressed.push(JSON.parse(r.postData()!));
+        broken = false;
+        json({ status: "queued" }, 202);
+      }
       else if (r.method() === "POST") {
         joined = true;
         json({ status: "added", mediaId: other, collection: { id: "dawn", at } });
       }
-      else if (pathname === "/api/video/library/collections") json({ collections: [{ id: "dawn", title: "Dawn clips", rights: { basis: "open-licence", licence: "CC BY 4.0", credits: ["Dawn"], use: "publishable", note: null }, createdAt: at, mediaIds: [id] }, { id: "dusk", title: "Dusk clips", rights: { basis: "open-licence", licence: "CC BY 4.0", credits: ["Dusk"], use: "publishable", note: null }, createdAt: at, mediaIds: [other] }, { id: "late", title: "Late clips", rights: { basis: "open-licence", licence: "CC BY 4.0", credits: ["Late"], use: "publishable", note: null }, createdAt: at, mediaIds: joined ? [other] : [] }] });
+      else if (pathname === "/api/video/library/collections") json({ collections: [{ id: "dawn", title: "Dawn clips", rights: { basis: "open-licence", licence: "CC BY 4.0", credits: ["Dawn"], use: "publishable", note: null }, createdAt: at, mediaIds: [id] }, { id: "dusk", title: "Dusk clips", rights: { basis: "open-licence", licence: "CC BY 4.0", credits: ["Dusk"], use: "publishable", note: null }, createdAt: at, mediaIds: [other] }, { id: "late", title: "Late clips", rights: { basis: "open-licence", licence: "CC BY 4.0", credits: ["Late"], use: "publishable", note: null }, createdAt: at, mediaIds: joined ? [other] : [] }, ...(made ? [{ id: "made", title: "Made clips", rights: { basis: "open-licence", licence: "CC BY 4.0", credits: ["Made"], use: "publishable", note: null }, createdAt: at, mediaIds: [] }] : [])] });
+      else if (pathname === "/api/video/library/browse") json(new URL(r.url()).searchParams.get("path") ? { path: "/films", parent: null, folders: [{ name: "Dusk", path: "/films/dusk" }], videos: [] } : { path: null, parent: null, folders: [{ name: "Films", path: "/films" }], videos: [] });
       else if (pathname === "/api/video/library/collections/dusk/scenes") json({ collectionId: "dusk", media: [{ mediaId: other, analysed: true, scenes: null, callUnsettled: false }], run: null, spentUsd: 0.1234 });
-      else if (pathname === `/api/video/library/media/${other}`) json({ mediaId: other, analyses: [["subtitles", { words: 9 }], ["shots", { shots: 2 }]].map(([a, counts]) => ({ analyser: `creatorbrio.${a}@1`, state: "succeeded", attempts: 1, updatedAt: at, counts })) });
+      else if (pathname === `/api/video/library/media/${other}`) json({ mediaId: other, analyses: [["subtitles", { words: 9 }], ["shots", { shots: 2 }]].map(([a, counts]) => ({ analyser: `creatorbrio.${a}@1`, state: broken && a === "subtitles" ? "failed" : "succeeded", attempts: 1, updatedAt: at, counts: broken && a === "subtitles" ? null : counts })) });
       else if (pathname === "/api/video/media") json({ media: [media(id), { ...media(other), derived: { state: "succeeded", attempts: 1, files: [] } }] });
       else if (pathname === `/api/video/library/media/${id}`) json({ mediaId: id, analyses: [] });
-      else if (pathname === "/api/video/library/folders") json({ folders: [] });
+      else if (pathname === "/api/video/library/folders") json({ folders: folderState ? [folder()] : [] });
       else if (pathname === "/api/video/productions") json({ productions: [] });
       else void r.continue();
     });
@@ -248,6 +272,39 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
     await said("Add the first footage");
     finishCopy!();
     await said("Season 1");
+
+    // And so does the footage step of a new video.
+    joined = false;
+    await tab.goto(`${app.url}/studio?section=library&collection=late`, { waitUntil: "domcontentloaded" });
+    await click("Add footage to Late clips");
+    await click("One video");
+    await tab.type("#add-footage-path", "/films/late.mkv");
+    finishCopy = null;
+    await click("Add video");
+    await expect.poll(() => finishCopy !== null).toBe(true);
+    await (await tab.waitForSelector('[role="dialog"] form ::-p-text(Close)'))!.click();
+    await tab.evaluate(() => window.history.pushState(null, "", "/studio?create=library"));
+    await said("Your collections");
+    await said("No videos yet");
+    finishCopy!();
+    await tab.waitForFunction(() => !document.body.innerText.includes("No videos yet"), { timeout: 30_000 });
+    await tab.goto(`${app.url}/studio?section=library`, { waitUntil: "domcontentloaded" });
+
+    // A collection cancelled while it was being created exists all the same, and is shown.
+    await click("New collection");
+    await (await tab.waitForSelector('::-p-aria([name="Name"][role="textbox"])', { timeout: 30_000 }))!.type("Made clips");
+    for (const choice of ["Copyright exception", "No, internal only"]) await (await tab.waitForSelector(`[role="dialog"] ::-p-text(${choice})`, { timeout: 30_000 }))!.click();
+    await click("Create collection");
+    await expect.poll(() => finishCreate !== null).toBe(true);
+    await click("Cancel");
+    finishCreate!();
+    await click("Open Made clips");
+
+    // Opening a folder keeps a keyboard in the listing.
+    await click("Add footage to Made clips");
+    await click("Films");
+    await tab.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Back to the drives", { timeout: 30_000 });
+    await click("Cancel");
 
     // A copy refused after its dialog was closed is told where the person is; what is not a video never joins a collection.
     const addOne = async () => {
@@ -294,6 +351,18 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
     await click("Start and spend");
     await expect.poll(() => paid.length).toBe(2);
     expect(paid).toEqual([1, 2].map(() => ["/api/video/library/collections/dusk/scenes", { capUsd: 1.13 }]));
+
+    // Pause, Resume and a failed video's Try again each ask for what they say.
+    broken = true;
+    folderState = "running";
+    await tab.goto(`${app.url}/studio?section=library&collection=dusk`, { waitUntil: "domcontentloaded" });
+    await click("Pause");
+    await said("Paused.");
+    await click("Resume");
+    await tab.waitForSelector('::-p-aria([name="Pause"][role="button"])', { timeout: 30_000 });
+    await click("Try again");
+    await tab.waitForFunction(() => !document.body.innerText.includes("Try again"), { timeout: 30_000 });
+    expect(pressed).toEqual(["pause", "resume", { analyser: "creatorbrio.subtitles@1" }]);
 
     // The server goes away while a video is being prepared: what was read stays on screen.
     await tab.goto(`${app.url}/studio?section=library&collection=dawn`, { waitUntil: "domcontentloaded" });

@@ -6,7 +6,7 @@
  * folder opened. A page cannot learn a path from the browser's own picker, so
  * the app lists them.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, FileVideo, Folder, HardDrive, Loader2 } from "lucide-react";
 
 import { StudioApiError } from "@/lib/video/studio/api";
@@ -37,6 +37,13 @@ export function FolderChooser({ kind, chosen, onChoose }: { kind: "folder" | "fi
     };
   }, [api, asked]);
 
+  // Opening a folder takes away the button that had the focus: it goes to the new listing's first button, before the
+  // dialog around it would send a keyboard back to its top.
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (listing && document.activeElement === document.body) box.current?.querySelector("button")?.focus();
+  }, [listing]);
+
   const open = (path: string | null) => {
     setAsked({ path });
     // Back at the drives nothing is chosen; opening a folder to look for a video chooses nothing either.
@@ -44,7 +51,7 @@ export function FolderChooser({ kind, chosen, onChoose }: { kind: "folder" | "fi
   };
 
   return (
-    <div className="rounded-[10px] bg-sheet shadow-[inset_0_0_0_1px_var(--color-rule-strong)]">
+    <div ref={box} className="rounded-[10px] bg-sheet shadow-[inset_0_0_0_1px_var(--color-rule-strong)]">
       <div className="flex min-h-11 items-center gap-2 border-b border-rule px-2">
         {listing && listing.path !== null && (
           <button type="button" className="btn btn-ghost btn-sm btn-icon" onClick={() => open(listing.parent)} aria-label={listing.parent === null ? "Back to the drives" : "Up one folder"}>

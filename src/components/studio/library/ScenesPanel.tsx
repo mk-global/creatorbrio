@@ -85,7 +85,7 @@ export function ScenesPanel({ collectionId, ready, scenes, onStarted }: { collec
                 </button>
               </div>
               <p id="scenes-cap-hint" className="mt-2 text-[13px] text-graphite">
-                {dollars(spent)} spent so far. The limit covers every scene summary ever made on this computer, that amount included. One video costs at most {dollars(CALL_CAP_USD)}.
+                {dollars(spent)} spent so far. The limit covers every scene summary ever made on this computer, that amount included. Each video is planned at up to {dollars(CALL_CAP_USD)}, but one can cost more, so the total can end a little past the limit.
               </p>
             </form>
           )}
@@ -100,7 +100,7 @@ export function ScenesPanel({ collectionId, ready, scenes, onStarted }: { collec
         open={asking !== null}
         onOpenChange={(open) => !open && setAsking(null)}
         title="Start paid scene summaries?"
-        description={`${counts?.left === 1 ? "1 video has" : `${counts?.left ?? 0} videos have`} no summary yet. Up to ${dollars(Math.max(0, (asking ?? 0) - (spent ?? 0)))} more may be spent on your Claude account; videos past the limit are left out.`}
+        description={`${counts?.left === 1 ? "1 video has" : `${counts?.left ?? 0} videos have`} no summary yet. The limit leaves ${dollars(Math.max(0, (asking ?? 0) - (spent ?? 0)))} to spend on your Claude account, and the last video can go past it. Videos the limit has no room for are left out.`}
         confirmLabel="Start and spend"
         onConfirm={() => asking !== null && void start(asking)}
       />
