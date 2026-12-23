@@ -22,6 +22,8 @@ export function importErrorMessage(error: ApiErrorLike): string {
       return "That file is inside CreatorBrio's own data folder. Choose the original file instead.";
     case "too_large":
       return "That file is larger than CreatorBrio can import (32 GiB).";
+    case "not_a_video":
+      return "That file is not a video, so it was not added to the collection.";
     case "unsupported_media":
       return "That file is not a video, sound or still image CreatorBrio can read.";
     case "tool_missing":

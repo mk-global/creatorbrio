@@ -172,10 +172,12 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
     expect(problems).toEqual([]);
   });
 
-  it("leaves the person where they are when a slow copy ends after its dialog was closed, and keeps a collection on screen while reads fail", { timeout: 120_000 }, async () => {
+  it("leaves the person where they are when a slow copy ends after its dialog was closed, sends only a confirmed limit, and keeps a collection on screen while reads fail", { timeout: 120_000 }, async () => {
     const tab = await browser.newPage();
     await tab.setViewport({ width: 1440, height: 900 });
-    let finishCopy: (() => void) | null = null;
+    let finishCopy: ((refuse?: boolean) => void) | null = null;
+    let kind = "video";
+    const paid: unknown[] = [];
     let away = false;
     let failedReads = 0;
     const [id, other] = ["a", "b"].map((c) => c.repeat(64));
@@ -190,10 +192,16 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
         failedReads++;
         return void r.abort();
       }
-      if (r.method() === "POST" && pathname === "/api/video/media") finishCopy = () => json({ media: media(other), status: "registered" }, 201);
+      if (r.method() === "POST" && pathname === "/api/video/media") finishCopy = (refuse) => (refuse ? json({ error: { code: "too_large", message: "too large" } }, 413) : json({ media: { ...media(other), kind }, status: "created" }, 201));
+      else if (r.method() === "POST" && pathname.endsWith("/scenes")) {
+        paid.push([pathname, JSON.parse(r.postData()!)]);
+        json(paid.length === 1 ? { error: { code: "run_in_progress", message: "a run is going" } } : { run: null, spentUsd: 0.1234 }, paid.length === 1 ? 409 : 202);
+      }
       else if (r.method() === "POST") json({ status: "added", mediaId: other, collection: { id: "dawn", at } });
-      else if (pathname === "/api/video/library/collections") json({ collections: [{ id: "dawn", title: "Dawn clips", rights: { basis: "open-licence", licence: "CC BY 4.0", credits: ["Dawn"], use: "publishable", note: null }, createdAt: at, mediaIds: [id] }] });
-      else if (pathname === "/api/video/media") json({ media: [media(id)] });
+      else if (pathname === "/api/video/library/collections") json({ collections: [{ id: "dawn", title: "Dawn clips", rights: { basis: "open-licence", licence: "CC BY 4.0", credits: ["Dawn"], use: "publishable", note: null }, createdAt: at, mediaIds: [id] }, { id: "dusk", title: "Dusk clips", rights: { basis: "open-licence", licence: "CC BY 4.0", credits: ["Dusk"], use: "publishable", note: null }, createdAt: at, mediaIds: [other] }] });
+      else if (pathname === "/api/video/library/collections/dusk/scenes") json({ collectionId: "dusk", media: [{ mediaId: other, analysed: true, scenes: null, callUnsettled: false }], run: null, spentUsd: 0.1234 });
+      else if (pathname === `/api/video/library/media/${other}`) json({ mediaId: other, analyses: [["subtitles", { words: 9 }], ["shots", { shots: 2 }]].map(([a, counts]) => ({ analyser: `creatorbrio.${a}@1`, state: "succeeded", attempts: 1, updatedAt: at, counts })) });
+      else if (pathname === "/api/video/media") json({ media: [media(id), { ...media(other), derived: { state: "succeeded", attempts: 1, files: [] } }] });
       else if (pathname === `/api/video/library/media/${id}`) json({ mediaId: id, analyses: [] });
       else if (pathname === "/api/video/library/folders") json({ folders: [] });
       else if (pathname === "/api/video/productions") json({ productions: [] });
@@ -218,6 +226,52 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
     await added;
     await new Promise((r) => setTimeout(r, 500));
     expect(new URL(tab.url()).search).toBe("?section=videos");
+
+    // A copy refused after its dialog was closed is told where the person is; what is not a video never joins a collection.
+    const addOne = async () => {
+      finishCopy = null;
+      await click("Media Library", "link");
+      await click("Add footage");
+      await tab.select("#add-footage-target", "dawn");
+      await click("One video");
+      await tab.type("#add-footage-path", "/films/long.mkv");
+      await click("Add video");
+      await expect.poll(() => finishCopy !== null).toBe(true);
+    };
+    await addOne();
+    await (await tab.waitForSelector('[role="dialog"] form ::-p-text(Close)'))!.click();
+    await click("My Videos", "link");
+    finishCopy!(true);
+    await said("The footage was not added");
+    await said("larger than CreatorBrio can import");
+    await click("Dismiss");
+    kind = "audio";
+    await addOne();
+    finishCopy!();
+    await said("That file is not a video, so it was not added");
+    await click("Cancel");
+
+    // A dialog left with Back stays closed when its collection is opened again.
+    await click("Open Dusk clips");
+    await click("Add footage");
+    await tab.waitForSelector("#add-footage-target");
+    await tab.goBack();
+    await tab.waitForFunction(() => !document.querySelector('[role="dialog"]'), { timeout: 30_000 });
+    await click("Open Dusk clips");
+    await said("The limit covers every scene summary");
+    expect(await tab.$('[role="dialog"]')).toBeNull();
+
+    // Paid summaries: only the confirmed limit is sent, once per confirmation, and a refusal is said.
+    await tab.type("#scenes-cap", "1.13");
+    await click("Start");
+    await said("Start paid scene summaries?");
+    expect(paid).toEqual([]);
+    await click("Start and spend");
+    await said("Scene summaries are being written already.");
+    await click("Start");
+    await click("Start and spend");
+    await expect.poll(() => paid.length).toBe(2);
+    expect(paid).toEqual([1, 2].map(() => ["/api/video/library/collections/dusk/scenes", { capUsd: 1.13 }]));
 
     // The server goes away while a video is being prepared: what was read stays on screen.
     await tab.goto(`${app.url}/studio?section=library&collection=dawn`, { waitUntil: "domcontentloaded" });

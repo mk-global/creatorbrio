@@ -29,7 +29,7 @@ const NEW = "";
 
 const failed = (e: unknown) => (e instanceof StudioApiError ? e : new StudioApiError(0, "unexpected_error", "something went wrong in the page"));
 
-export function AddFootage({ collections, into, onClose, onChanged, onAdded }: { collections: readonly SourceCollectionView[]; into: string | null; onClose: () => void; onChanged: () => void; onAdded: (collectionId: string) => void }) {
+export function AddFootage({ collections, into, onClose, onChanged, onAdded, onNotAdded }: { collections: readonly SourceCollectionView[]; into: string | null; onClose: () => void; onChanged: () => void; onAdded: (collectionId: string) => void; onNotAdded: (message: string) => void }) {
   const api = useStudioApi();
   const [target, setTarget] = useState(into ?? NEW);
   const [form, setForm] = useState(EMPTY_COLLECTION);
@@ -65,10 +65,16 @@ export function AddFootage({ collections, into, onClose, onChanged, onAdded }: {
       }
       message = kind === "folder" ? folderErrorMessage : importErrorMessage;
       if (kind === "folder") await api.indexFolder(id, chosen);
-      else await api.addToCollection(id, (await api.importMedia(chosen)).media.mediaId);
+      else {
+        const { media } = await api.importMedia(chosen);
+        // The import also takes sounds and stills, which a collection of footage has no use for and could never let go of.
+        if (media.kind !== "video") throw new StudioApiError(0, "not_a_video", "that file is not a video");
+        await api.addToCollection(id, media.mediaId);
+      }
       if (open.current) onAdded(id);
       else onChanged();
     } catch (e) {
+      if (!open.current) return onNotAdded(message(failed(e)));
       setError(message(failed(e)));
       setSending(false);
     }
@@ -128,7 +134,7 @@ export function AddFootage({ collections, into, onClose, onChanged, onAdded }: {
         <input id="add-footage-path" value={path} onChange={(e) => setPath(e.target.value)} placeholder={kind === "folder" ? "/Volumes/Your drive/Series" : "/Volumes/Your drive/episode.mkv"} autoComplete="off" spellCheck={false} className="field meta" />
         {sending && (
           <p role="status" className="mt-4 rounded-[10px] bg-ground px-4 py-3 text-[14px] text-graphite">
-            {kind === "folder" ? "Looking for videos in the folder. You can close this: indexing starts by itself." : "Copying the video, which can take minutes for a long one. You can close this: it goes on, and the video appears in the collection once it is copied."}
+            {kind === "folder" ? "Looking for videos in the folder. You can close this and go on in the Studio: indexing starts by itself." : "Copying the video, which can take minutes for a long one. You can close this and go on in the Studio, but keep this page open until the video is in the collection."}
           </p>
         )}
         <ModalFooter error={error} cancelLabel={sending ? "Close" : "Cancel"} onCancel={onClose}>

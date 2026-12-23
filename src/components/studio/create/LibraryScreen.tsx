@@ -71,7 +71,7 @@ export function LibraryScreen({ draft, onChange, onBack, onContinue, onManage }:
               Reading…
             </p>
           )}
-          {collections.status === "error" && (
+          {(collections.status === "error" || media.status === "error") && (
             <div role="alert" className="mt-3 px-2 text-[14px] text-alert">
               <p>The source library could not be read.</p>
               <button type="button" className="btn btn-quiet btn-sm mt-2" onClick={reload}>
@@ -151,7 +151,7 @@ export function LibraryScreen({ draft, onChange, onBack, onContinue, onManage }:
               <div className="mt-8">
                 {chosen.mediaIds.length === 0 ? (
                   <p className="text-[15px] text-graphite">This collection has no videos yet. Add footage to it in Media Library.</p>
-                ) : (
+                ) : media.status === "ready" && (
                   <SeasonGroups key={chosen.id} items={chosen.mediaIds} nameOf={(id) => mediaMap.get(id)?.originalName ?? id} isReady={(id) => readiness.get(id)?.state === "ready"}>
                     {(season) => (
                       <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-x-8 gap-y-8">

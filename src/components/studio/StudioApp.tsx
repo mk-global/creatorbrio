@@ -21,7 +21,7 @@
  */
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { useSearchParams } from "next/navigation";
-import { Loader2, MonitorSmartphone } from "lucide-react";
+import { Loader2, MonitorSmartphone, TriangleAlert } from "lucide-react";
 
 import { clearDraft, readDraft, writeDraft, type CreationDraft } from "@/lib/video/studio/creation-prefs";
 import { draftRendered } from "@/lib/video/studio/generation-stages";
@@ -40,6 +40,28 @@ import { useStudioApi } from "./workspace";
 type Place = Record<string, string>;
 
 export function StudioApp() {
+  // Footage still being added when its dialog was closed: a refusal is told wherever in the Studio the person is by then.
+  const [notAdded, setNotAdded] = useState<string | null>(null);
+  return (
+    <>
+      <Screens onNotAdded={setNotAdded} />
+      {notAdded && (
+        <div role="alert" className="fixed inset-x-4 bottom-20 z-[70] mx-auto flex max-w-[560px] items-start gap-3 rounded-[12px] bg-sheet p-4 text-[14px] text-ink shadow-[0_24px_60px_-20px_color-mix(in_srgb,var(--color-ink)_50%,transparent),inset_0_0_0_1px_var(--color-rule-strong)] md:bottom-6">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-alert" aria-hidden />
+          <span className="min-w-0 flex-1">
+            <span className="block font-semibold">The footage was not added</span>
+            {notAdded}
+          </span>
+          <button type="button" className="btn btn-quiet btn-sm shrink-0" onClick={() => setNotAdded(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+function Screens({ onNotAdded }: { onNotAdded: (message: string) => void }) {
   const params = useSearchParams();
   const productionId = params.get("production");
   const view = params.get("view");
@@ -59,11 +81,11 @@ export function StudioApp() {
 
   const openSection = useCallback((id: StudioSection) => go(id === "overview" ? {} : { section: id }), [go]);
   const openLibrary = useCallback((collectionId: string | null) => go(collectionId ? { section: "library", collection: collectionId } : { section: "library" }), [go]);
-  // The collection a person was managing is the one its footage step opens on; the films already chosen in it are kept.
+  // The collection a person was managing is the one its footage step opens on; the videos the person chose in it are kept.
   const makeFrom = useCallback(
     (collectionId: string) => {
       const draft = readDraft("source");
-      if (draft.collectionId !== collectionId) writeDraft({ ...draft, collectionId, mediaIds: [], picked: false });
+      if (draft.collectionId !== collectionId || !draft.picked) writeDraft({ ...draft, collectionId, mediaIds: [], picked: false });
       go({ create: "library" });
     },
     [go]
@@ -90,7 +112,7 @@ export function StudioApp() {
       <StudioNav current={section} onSection={openSection} onCreate={make} />
       {section === "overview" && <StudioHome onCreate={make} onOpen={(id) => openProduction(id)} onViewAll={() => openSection("videos")} />}
       {section === "videos" && <MyVideos onOpen={(id) => openProduction(id)} />}
-      {section === "library" && <MediaLibrary collectionId={params.get("collection")} onOpen={openLibrary} onMakeVideo={makeFrom} />}
+      {section === "library" && <MediaLibrary collectionId={params.get("collection")} onOpen={openLibrary} onMakeVideo={makeFrom} onNotAdded={onNotAdded} />}
     </>
   );
 }

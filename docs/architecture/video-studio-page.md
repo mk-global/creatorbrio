@@ -43,7 +43,7 @@ The screens for making a video and the editor keep their own headers and do not 
 - **Add footage** takes a whole folder or one video, into a collection chosen there or a new one made in the same step.
   A folder is chosen from the drives and folders the server lists, because a browser never tells a page where a folder is, or by its path; each folder says how many videos are directly in it, and its videos are [indexed in place](video-source-library.md#indexing-a-folder-in-place).
   One video is imported by its path, which copies it into CreatorBrio's own library, and the dialog says so.
-  A long copy goes on in the server when the dialog is closed.
+  A long copy goes on when the dialog is closed, as long as the Studio stays open; a refusal is then told on whatever Studio screen is open.
   When a new collection was made and its footage was then refused, the collection stays and a second try uses it.
 - **A collection's card** says whether it is ready, being prepared or indexed, paused, or needs attention, and how many videos could not be indexed.
 - **A collection** shows its videos by season, from the episode codes in their file names (`seasons.ts`): a frame, the running time, and what each is ready for or why it is not.
