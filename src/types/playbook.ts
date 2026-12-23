@@ -1,0 +1,37 @@
+/**
+ * A brand's Video Playbook (#512, under #509): how a channel tells its
+ * stories, kept with the brand and copied into each video's brief when the
+ * video is made. Its rules are in `src/lib/video-playbook.ts`.
+ */
+
+/** The playbook's written parts, in the order they are shown and read. */
+export const PLAYBOOK_KEYS = ["audience", "personality", "language", "structure", "tone", "hooks", "humor", "ending", "dialogue", "pacing", "visuals", "captions", "avoid", "examples"] as const;
+export type PlaybookKey = (typeof PLAYBOOK_KEYS)[number];
+
+/** How a five-minute video divides its time, as a preference: the rest is narration. Scaled to a video's own length. */
+export interface PlaybookMix {
+  dialogueSeconds: number;
+  breathingSeconds: number;
+}
+
+/** Something the creator chose to keep from one video for the brand's next ones. */
+export interface PlaybookLesson {
+  id: string;
+  text: string;
+  /** Words that show it done well. */
+  example?: string;
+  at: string;
+}
+
+/** What a video is made with: a copy taken when it is created, so changing the brand never changes it. */
+export type VideoPlaybook = Partial<Record<PlaybookKey, string>> & {
+  mix?: PlaybookMix;
+  lessons?: PlaybookLesson[];
+};
+
+/** What the brand keeps: the playbook, and the channel it is for. */
+export type BrandPlaybook = VideoPlaybook & {
+  /** The channel's public name, when it is not the brand's. */
+  channelName?: string;
+  channelUrl?: string;
+};

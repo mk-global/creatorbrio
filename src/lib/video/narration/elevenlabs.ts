@@ -17,7 +17,7 @@ import { createHash } from "node:crypto";
 import type { UsageIntent } from "@/types/production";
 import { cuedText, DIALOGUE_CONTEXT_CHARS, DIALOGUE_MAX_CHARS, timingsWithoutCues, tonesOf, withoutBrackets } from "./dialogue";
 import { neverConnected, readBounded } from "./http";
-import { NarrationError, type NarrationCapabilities, type NarrationEngine, type NarrationRequest, type NarrationTake, type SectionDirection } from "./types";
+import { NarrationError, type NarrationCapabilities, type NarrationEngine, type NarrationRequest, type NarrationTake, type SectionDirection, type WordTiming } from "./types";
 import { readWav } from "./wav";
 import { normalizedText, spokenContext, spokenText, wordTimings } from "./words";
 import { ELEVENLABS_DEFAULT_MODEL, usesDialogue } from "./models";
@@ -91,6 +91,16 @@ const stopped = (possiblyCharged = false) => new NarrationError("cancelled", "ca
 /** A narration that may have reached ElevenLabs with no answer of its own: whether it was charged is unknown (#348). */
 const noAnswer = (requestId: string | null) =>
   new NarrationError("transient", "no_answer", "ElevenLabs gave no answer of its own to this narration, so CreatorBrio cannot tell whether it was made and charged; it is not asked for again automatically", 0, { possiblyCharged: true, requestId });
+
+/** The most of a voice list that is read. */
+const VOICES_BYTES = 4 * 1024 * 1024;
+
+/** A voice of the person's account, as they choose it: its id, its name and what ElevenLabs says of it. */
+export interface ElevenLabsVoice {
+  id: string;
+  name: string;
+  about: string;
+}
 
 /** A gateway's answer: the provider behind it may still have made the narration. */
 const GATEWAY_STATUSES: ReadonlySet<number> = new Set([502, 504]);
@@ -196,6 +206,7 @@ export function classify(status: number, code: string | null): NarrationError {
   if (status === 401) return new NarrationError("configuration", "key_refused", `ElevenLabs refused the API key. Check ${ELEVENLABS_KEY_ENV} in .env.local and restart CreatorBrio`);
   if (status === 402) return new NarrationError("user-correctable", "insufficient_credits", "Your ElevenLabs account does not have enough credits for this narration. Add credits or raise the plan, then resume");
   if (status === 403) return new NarrationError("configuration", "not_permitted", "ElevenLabs does not allow this request for your account or key. Check the key's permissions");
+  if (status === 404 && code === "model_not_found") return new NarrationError("user-correctable", "model_not_found", "ElevenLabs does not know this model. Choose another model for the brand's voice");
   if (status === 404) return new NarrationError("user-correctable", "voice_not_found", "ElevenLabs does not know this voice. Choose another voice for the brand or the production");
   if (status === 429) return new NarrationError("transient", code === "concurrent_limit_exceeded" ? "busy" : "rate_limited", "ElevenLabs asked CreatorBrio to slow down; narration is retried later");
   if (status >= 500) return new NarrationError("transient", "provider_unavailable", "ElevenLabs is unavailable at the moment; narration is retried later");
@@ -380,6 +391,19 @@ export class ElevenLabsEngine implements NarrationEngine {
     return { plan: tier };
   }
 
+  /** The account's voices, the first hundred by name (#512): reading them is not charged. */
+  async voices(signal?: AbortSignal): Promise<ElevenLabsVoice[]> {
+    const { body } = await this.send("/v2/voices?page_size=100&sort=name&sort_direction=asc", { method: "GET", headers: { accept: "application/json" } }, signal, { maxBytes: VOICES_BYTES });
+    const answer = parseJson(body) as { voices?: unknown } | null;
+    if (!Array.isArray(answer?.voices)) throw new NarrationError("permanent", "unexpected_answer", "ElevenLabs answered without a list of voices");
+    const line = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim().slice(0, max) : "");
+    return answer.voices.flatMap((v: Record<string, unknown> | null) => {
+      if (typeof v?.voice_id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(v.voice_id)) return [];
+      const labels = typeof v.labels === "object" && v.labels !== null ? Object.values(v.labels).map((l) => line(l, 40)).filter(Boolean) : [];
+      return [{ id: v.voice_id, name: line(v.name, 80) || v.voice_id, about: line([...labels, line(v.description, 200)].filter(Boolean).join(", "), 200) }];
+    });
+  }
+
   async narrate(request: NarrationRequest): Promise<NarrationTake> {
     const model = request.model ?? ELEVENLABS_DEFAULT_MODEL;
     // In NFC, so the timings the provider returns cover exactly what was sent (#348).
@@ -442,21 +466,30 @@ export class ElevenLabsEngine implements NarrationEngine {
       const { response, body: answer } = await ask(withContext).catch((error: unknown) => {
         // The neighbouring text is documented for Text to Dialogue as "not supported by every model", without saying which (#510).
         // A refusal made nothing and charged nothing, so a refused v4 request is asked once more without it, and the take says so.
-        const refused = error instanceof NarrationError && error.code === "request_refused" && error.charactersCharged === 0 && !error.possiblyCharged;
+        // `unsupported_model` may be how that is said, so it is only believed once the request without it is refused too.
+        const refused = error instanceof NarrationError && (error.code === "request_refused" || error.code === "unsupported_model") && error.charactersCharged === 0 && !error.possiblyCharged;
         if (!dialogue || !withContext || !refused) throw error;
         withContext = false;
         return ask(false);
       });
       const json = parseJson(answer) as { audio_base64?: unknown; alignment?: { characters?: unknown; character_start_times_seconds?: unknown; character_end_times_seconds?: unknown } | null } | null;
       if (typeof json?.audio_base64 !== "string" || json.audio_base64.length > (MAX_AUDIO_BYTES * 4) / 3 + 4) throw new NarrationError("permanent", "unexpected_answer", "ElevenLabs answered without usable audio");
-      const a = json.alignment;
-      if (!a || !Array.isArray(a.characters) || !Array.isArray(a.character_start_times_seconds) || !Array.isArray(a.character_end_times_seconds)) {
-        throw new NarrationError("permanent", "no_timings", "ElevenLabs answered without timings for the narration");
-      }
       const wav = Buffer.from(json.audio_base64, "base64");
       const facts = readWav(wav);
-      const given = { characters: a.characters as string[], startsSeconds: a.character_start_times_seconds as number[], endsSeconds: a.character_end_times_seconds as number[] };
-      const words = wordTimings(spoken, dialogue ? timingsWithoutCues(spoken, tones, given) : given, facts.durationMs);
+      const timed = () => {
+        const a = json.alignment;
+        if (!a || !Array.isArray(a.characters) || !Array.isArray(a.character_start_times_seconds) || !Array.isArray(a.character_end_times_seconds)) {
+          throw new NarrationError("permanent", "no_timings", "ElevenLabs answered without timings for the narration");
+        }
+        const given = { characters: a.characters as string[], startsSeconds: a.character_start_times_seconds as number[], endsSeconds: a.character_end_times_seconds as number[] };
+        return wordTimings(spoken, dialogue ? timingsWithoutCues(spoken, tones, given) : given, facts.durationMs);
+      };
+      let words: WordTiming[] = [];
+      try {
+        words = timed();
+      } catch (error) {
+        if (request.timings !== "optional" || !(error instanceof NarrationError)) throw error;
+      }
       const notApplied = [
         ...(request.direction.pitchShift ? ["pitch shift"] : []),
         ...(request.direction.pausesMs?.length ? ["pauses"] : []),

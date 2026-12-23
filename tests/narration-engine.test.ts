@@ -453,6 +453,8 @@ describe("the ElevenLabs engine", () => {
     expect(classify(429, "concurrent_limit_exceeded")).toMatchObject({ failure: "transient", code: "busy" });
     expect(classify(429, "rate_limit_exceeded")).toMatchObject({ failure: "transient", code: "rate_limited" });
     expect(classify(503, "maintenance")).toMatchObject({ failure: "transient", code: "provider_unavailable" });
+    expect(classify(404, "model_not_found")).toMatchObject({ failure: "user-correctable", code: "model_not_found", message: expect.stringContaining("does not know this model") });
+    expect(classify(404, "voice_not_found")).toMatchObject({ code: "voice_not_found" });
     expect(classify(400, "unsupported_model")).toMatchObject({ failure: "user-correctable", code: "unsupported_model" });
     expect(classify(400, "something_new")).toMatchObject({ failure: "permanent", code: "request_refused", message: expect.stringContaining('(ElevenLabs error code "something_new")') });
   });

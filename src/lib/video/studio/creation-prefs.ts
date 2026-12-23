@@ -5,6 +5,7 @@
  * video being set up, kept for the tab, so Back and a reload lose nothing.
  * Storage that cannot be read or written is treated as empty.
  */
+import type { Brand } from "@/types/brand";
 import type { CreationKind, DialoguePreference } from "./creative-presets";
 
 export type VideoFormat = "youtube" | "instagram-reel";
@@ -17,6 +18,8 @@ export interface CreationPrefs {
   dialogue: DialoguePreference;
   /** The local voice last chosen for a video whose brand voice cannot narrate here (#502). */
   localVoice: string | null;
+  /** When they were remembered, so a choice older than the brand's last change is not put over it (#512). */
+  savedAt?: string;
 }
 
 export interface CreationDraft {
@@ -67,11 +70,25 @@ export function readPrefs(storage: () => Storage = () => window.localStorage): C
     narration: typeof v.narration === "boolean" ? v.narration : true,
     dialogue: v.dialogue === "more" || v.dialogue === "less" ? v.dialogue : "balanced",
     localVoice: typeof v.localVoice === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(v.localVoice) ? v.localVoice : null,
+    ...(typeof v.savedAt === "string" ? { savedAt: v.savedAt } : {}),
   };
 }
 
 export function writePrefs(prefs: CreationPrefs, storage: () => Storage = () => window.localStorage): void {
   write(storage, PREFS_KEY, prefs);
+}
+
+/**
+ * What a new video with `brand` starts with (#512). The brand comes first: its playbook's mix is how much dialogue the
+ * video plays, whatever was last chosen, and narration turned off earlier stays off only for the brand it was turned
+ * off with, while that brand has not changed since. A browser's memory never quietly overrides what a brand says now.
+ */
+export function startingChoices(prefs: CreationPrefs, brand: Pick<Brand, "id" | "updatedAt" | "playbook"> | null, usePlaybook: boolean): Pick<CreationPrefs, "narration" | "dialogue"> {
+  const current = brand !== null && prefs.brandId === brand.id && prefs.savedAt !== undefined && prefs.savedAt >= brand.updatedAt;
+  return {
+    narration: current ? prefs.narration : true,
+    dialogue: usePlaybook && brand?.playbook?.mix ? "brand" : prefs.dialogue === "brand" ? "balanced" : prefs.dialogue,
+  };
 }
 
 export function emptyDraft(kind: CreationKind): CreationDraft {

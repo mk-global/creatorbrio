@@ -8,6 +8,7 @@
  * Tracks are listed bottom to top, which is the order the render plan draws
  * picture layers and graphics in.
  */
+import type { VideoPlaybook } from "@/types/playbook";
 import { PRODUCTION_SCHEMA_VERSION, type Production, type VoiceSettings } from "@/types/production";
 
 /** The tracks of a new production, by role; the Studio places media and graphics on them. */
@@ -111,6 +112,8 @@ export interface NewAutopilotProductionInput extends NewProductionInput {
   durationSeconds?: number;
   /** The brand's narration default, snapshotted as the production's voice (#347); none when the brand has none. */
   voice?: VoiceSettings | null;
+  /** The brand's Video Playbook, copied into the brief (#512); none when the brand has none or the person left it out. */
+  playbook?: VideoPlaybook | null;
   /**
    * Whether the run is made from a source collection (#471): its production is
    * then a `hybrid` production, which may hold quoted lines anchored to the
@@ -151,6 +154,7 @@ export function newAutopilotProduction(input: NewAutopilotProductionInput): Prod
     brief: {
       ...base.brief,
       objective: { value: input.instruction, source: "explicit", at: input.at },
+      ...(input.playbook ? { playbook: input.playbook } : {}),
       ...(input.durationSeconds === undefined ? {} : { targetDurationMs: targetForDuration(input.format ?? "instagram-reel", input.durationSeconds) }),
     },
     voice: input.voice ?? null,

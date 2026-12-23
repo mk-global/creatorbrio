@@ -182,7 +182,7 @@ export function textSent(text: string, direction: NarrationDirection): string {
 }
 
 /** The characters a take of `text` is expected to cost: the text sent, respellings applied, as providers count it, with Eleven v4's cues (#510), which may be charged too. */
-export function expectedCharacters(text: string, direction: SectionDirection, engine: NarrationEngineName = "local", model?: string | null): number {
+export function expectedCharacters(text: string, direction: SectionDirection, engine: NarrationEngineName, model: string | null | undefined): number {
   const normalized = normalizedText(text, direction.pronunciations);
   return [...sentWithCues(engine, model, spokenText(normalized.text, normalized.pronunciations), direction)].length;
 }

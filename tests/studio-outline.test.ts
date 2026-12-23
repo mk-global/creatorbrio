@@ -49,6 +49,9 @@ vi.mock("@/components/studio/workspace", () => ({
   }),
 }));
 
+// The app's brands, which the lesson form and the video's voice read (#512).
+vi.mock("@/components/app/AppContext", () => ({ useApp: () => ({ brands: [], reload: async () => undefined, toast: () => undefined }) }));
+
 // The automatic run the panel reads, as `useAutopilotRun` last read it: none for a production made by hand.
 const autopilot = vi.hoisted(() => ({ run: null as unknown }));
 

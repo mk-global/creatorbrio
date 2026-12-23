@@ -16,7 +16,10 @@ import type { VideoFormat } from "@/lib/video/studio/creation-prefs";
 import type { VoiceChoice } from "@/lib/video/studio/narration-choice";
 import { LENGTHS, PLATFORMS, STUDIO_BUDGET_USD, lengthFor } from "@/lib/video/studio/video-start";
 import type { Brand } from "@/types/brand";
+import { mixFor } from "@/lib/video-playbook";
 import { cn } from "@/lib/utils";
+import { PlaybookRow } from "./PlaybookRow";
+import { Row, Switch } from "./SummaryParts";
 
 export interface SummaryValues {
   format: VideoFormat;
@@ -28,6 +31,8 @@ export interface SummaryValues {
   localVoice: string | null;
   budgetUsd: string;
   narrationCharacters: string;
+  /** Whether the video starts from the brand's Video Playbook (#512). */
+  playbook?: boolean;
 }
 
 /** What a video from footage is made from: read, still being read, or not found (`null` for a video from a topic). */
@@ -52,15 +57,6 @@ function Segmented<T extends string>({ name, options, value, onChange }: { name:
           {o.detail && <span className="meta mt-0.5 block text-[11px] text-graphite">{o.detail}</span>}
         </button>
       ))}
-    </div>
-  );
-}
-
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="border-t border-rule px-5 py-4 first:border-t-0">
-      <p className="mb-2 text-[12.5px] font-semibold text-graphite">{label}</p>
-      {children}
     </div>
   );
 }
@@ -94,6 +90,8 @@ export function DirectionSummary({
 }) {
   const seconds = lengthFor(values.format, values.seconds);
   const narrated = values.narration && voice.available;
+  const brand = brands.find((b) => b.id === values.brandId) ?? null;
+  const mix = values.playbook && brand?.playbook?.mix ? mixFor(brand.playbook.mix, seconds) : null;
   // The most narration may bill: the allowance typed under Advanced settings, else the one derived from the length.
   const typed = Number(values.narrationCharacters.replace(/[,\s]/g, ""));
   const ceiling = values.narrationCharacters.trim() !== "" && Number.isSafeInteger(typed) && typed > 0 ? typed : defaultNarrationCharacters(seconds);
@@ -155,16 +153,14 @@ export function DirectionSummary({
           ))}
         </select>
       </Row>
+      <PlaybookRow brand={brand} on={values.playbook === true} onChange={(playbook) => onChange({ playbook })} />
       <Row label="Narration">
         <label className="flex cursor-pointer items-center justify-between gap-3">
           <span className="min-w-0">
             <span className="block text-[15px] font-semibold text-ink">{narrated ? "Narrated" : "No narration"}</span>
             <span className="block truncate text-[13px] text-graphite">{voice.label}</span>
           </span>
-          <input type="checkbox" role="switch" checked={narrated} disabled={!voice.available} onChange={(e) => onChange({ narration: e.target.checked })} className="peer sr-only" />
-          <span aria-hidden className={cn("relative h-6 w-11 shrink-0 rounded-full transition-colors peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2", narrated ? "bg-ink" : "bg-rule-strong", !voice.available && "opacity-50")}>
-            <span className={cn("absolute top-0.5 size-5 rounded-full bg-sheet shadow transition-transform", narrated ? "translate-x-[22px]" : "translate-x-0.5")} />
-          </span>
+          <Switch checked={narrated} disabled={!voice.available} onChange={(narration) => onChange({ narration })} />
         </label>
         {voice.reason && <p className="mt-2 text-[13px] text-alert">{voice.reason}</p>}
         {voice.localVoice !== null && (
@@ -190,7 +186,12 @@ export function DirectionSummary({
       </Row>
       {footage && (
         <Row label="Original dialogue">
-          <Segmented name="Original dialogue" options={DIALOGUE_PREFERENCES} value={values.dialogue} onChange={(dialogue) => onChange({ dialogue })} />
+          <Segmented<DialoguePreference> name="Original dialogue" options={mix ? [{ id: "brand", label: "Playbook" }, ...DIALOGUE_PREFERENCES] : DIALOGUE_PREFERENCES} value={values.dialogue} onChange={(dialogue) => onChange({ dialogue })} />
+          {mix && values.dialogue === "brand" && (
+            <p className="mt-2 text-[13px] text-graphite">
+              About {mix.dialogue} s of dialogue, {mix.breathing} s of breathing room and {mix.narration} s of narration, as this brand prefers.
+            </p>
+          )}
         </Row>
       )}
       <Row label="Captions">

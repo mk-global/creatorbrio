@@ -9,6 +9,7 @@ import {
   listBrands,
   createBrand,
   getBrand,
+  getBrandById,
   updateBrand,
   resolveBrandForCarousel,
 } from "@/lib/brand";
@@ -18,6 +19,8 @@ import { buildSystemPrompt, type PromptCarousel } from "@/lib/chat-system-prompt
 import { resolveReferenceImages } from "@/lib/reference-images";
 import { GET as getBrandsRoute, POST as postBrandsRoute } from "@/app/api/brands/route";
 import { GET as getBrandRoute, PUT as putBrandRoute } from "@/app/api/brands/[id]/route";
+import { POST as keepLessonRoute } from "@/app/api/brands/[id]/lessons/route";
+import { DELETE as removeLessonRoute } from "@/app/api/brands/[id]/lessons/[lessonId]/route";
 import { GET as listCarouselsRoute, POST as postCarouselRoute } from "@/app/api/carousels/route";
 import { PUT as putCarouselRoute } from "@/app/api/carousels/[id]/route";
 import { GET as listTemplatesRoute, POST as saveTemplateRoute } from "@/app/api/templates/route";
@@ -648,5 +651,66 @@ describe("brand-specific templates", () => {
 
     expect(fromNorth.brandId).toBe(north.id);
     expect(fromLegacy.brandId).toBe(defaultBrandId);
+  });
+});
+
+describe("a brand's Video Playbook (#512)", () => {
+  const params = <P extends Record<string, string>>(p: P) => ({ params: Promise.resolve(p) });
+  const put = (id: string, body: unknown) => putBrandRoute(new Request("http://127.0.0.1:3000/x", { method: "PUT", body: JSON.stringify(body) }), params({ id }));
+  const keep = (id: string, body: unknown) => keepLessonRoute(new Request("http://127.0.0.1:3000/x", { method: "POST", body: JSON.stringify(body) }), params({ id }));
+
+  it("is stored per brand, keeps its lessons through a form saved from before them, and is removed without them", async () => {
+    const post = await postBrandsRoute(new Request("http://127.0.0.1:3000/x", { method: "POST", body: JSON.stringify({ name: "Second Look", playbook: { tone: "Dry", mix: { dialogueSeconds: 30, breathingSeconds: 15 } } }) }));
+    expect(post.status).toBe(201);
+    const { id } = await post.json();
+    const other = await createBrand({ name: "Quiet Hour", playbook: { tone: "Tender" } });
+
+    const kept = await keep(id, { text: " Name the person first. ", example: "" });
+    expect(kept.status).toBe(201);
+    const lesson = await kept.json();
+    expect(lesson).toMatchObject({ text: "Name the person first." });
+    expect(lesson).not.toHaveProperty("example");
+    // Pressed twice, it is one lesson.
+    expect((await (await keep(id, { text: "Name the person first." })).json()).id).toBe(lesson.id);
+
+    expect((await put(id, { name: "Second Look", playbook: { tone: "Deadpan" } })).status).toBe(200);
+    expect((await getBrandById(id))!.playbook).toEqual({ tone: "Deadpan", lessons: [lesson] });
+    // A save that does not mention the playbook, as an older client's, leaves it.
+    expect((await put(id, { name: "Second Look 2" })).status).toBe(200);
+    expect((await getBrandById(id))!.playbook).toEqual({ tone: "Deadpan", lessons: [lesson] });
+    expect((await getBrandById(other.id))!.playbook).toEqual({ tone: "Tender" });
+    // What is on disk is what a restarted server reads.
+    const stored = JSON.parse(await readFile(dataFile("brands.json"), "utf-8"));
+    expect(stored.brands.find((b: { id: string }) => b.id === id).playbook).toEqual({ tone: "Deadpan", lessons: [lesson] });
+
+    const remove = (lessonId: string) => removeLessonRoute(new Request("http://127.0.0.1:3000/x", { method: "DELETE" }), params({ id, lessonId }));
+    expect((await remove("nope")).status).toBe(404);
+    expect((await remove(lesson.id)).status).toBe(200);
+    expect((await put(id, { playbook: null })).status).toBe(200);
+    expect(await getBrandById(id)).not.toHaveProperty("playbook");
+  });
+
+  it("refuses a malformed playbook or lesson with the reason and stores nothing of it", async () => {
+    const before = JSON.stringify(await getBrandById("default"));
+    const refused = await put("default", { name: "Changed", playbook: { mix: { dialogueSeconds: 300, breathingSeconds: 0 } } });
+    expect(refused.status).toBe(400);
+    expect((await refused.json()).error).toContain("narration");
+    for (const body of [{}, { text: "" }, { text: "x".repeat(401) }, { text: "ok", example: "x".repeat(601) }, null]) expect((await keep("default", body)).status).toBe(400);
+    expect((await keep("no-such-brand", { text: "ok" })).status).toBe(404);
+    expect(JSON.stringify(await getBrandById("default"))).toBe(before);
+    for (let i = 0; i < 30; i++) expect((await keep("default", { text: `Lesson ${i}` })).status).toBe(201);
+    expect((await keep("default", { text: "One more" })).status).toBe(409);
+  });
+
+  it("never reaches the carousel design agent, and a brand's voice keeps the name it was given", async () => {
+    await put("default", { playbook: { tone: "PLAYBOOK-ONLY-WORDS" }, narration: { engine: "elevenlabs", voiceId: "v1", voiceName: " June, warm ", model: "eleven_v4" } });
+    const brand = (await getBrandById("default"))!;
+    expect(brand.narration).toEqual({ engine: "elevenlabs", voiceId: "v1", voiceName: "June, warm", model: "eleven_v4" });
+    expect(narrationFromForm(voiceFormOf(brand.narration), brand.narration)).toEqual({ ok: true, narration: brand.narration });
+    // The name is the creator's label: a production's voice is what the engine is sent.
+    expect(JSON.stringify(voiceSnapshot(brand.narration!))).not.toContain("June");
+    const carousel = await createCarousel("Deck", "4:5");
+    expect(buildSystemPrompt({ baseUrl: "http://localhost:3000", brand, carousel: { ...carousel, referenceImages: [] } as PromptCarousel })).not.toContain("PLAYBOOK-ONLY-WORDS");
+    expect((await put("default", { narration: { engine: "local", voiceId: "a", voiceName: "two\nlines" } })).status).toBe(400);
   });
 });

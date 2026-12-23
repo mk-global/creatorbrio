@@ -13,6 +13,7 @@
  */
 
 import type { AssetRelationship, BriefItem, BriefValue } from "./creative-brief";
+import type { VideoPlaybook } from "./playbook";
 import type { ResearchDossier } from "./research";
 
 // ---------------------------------------------------------------------------
@@ -23,10 +24,11 @@ import type { ResearchDossier } from "./research";
  * `Scene.advance`); version 4 (#342) adds claim evidence and verification,
  * script chapters and the narration engine of the voice; version 5 (#380)
  * adds a script line's authorship stamp (`ScriptLine.author`); version 6
- * (#510) adds a narration direction's `tone`. Older documents migrate
- * unchanged.
+ * (#510) adds a narration direction's `tone`; version 7 (#512) adds the
+ * brief's copy of the brand's Video Playbook (`brief.playbook`). Older
+ * documents migrate unchanged.
  */
-export const PRODUCTION_SCHEMA_VERSION = 6 as const;
+export const PRODUCTION_SCHEMA_VERSION = 7 as const;
 
 export const WORKFLOWS = ["footage", "script", "hybrid"] as const;
 export type Workflow = (typeof WORKFLOWS)[number];
@@ -173,6 +175,8 @@ export interface ProductionBrief {
   mustInclude: BriefItem[];
   mustAvoid: BriefItem[];
   audienceKnowledge: (typeof AUDIENCE_KNOWLEDGE)[number];
+  /** The brand's Video Playbook as it was when the video was made (#512); absent when it had none, or the creator left it out. Never changed after. */
+  playbook?: VideoPlaybook;
   updatedAt: string;
 }
 

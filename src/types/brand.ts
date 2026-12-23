@@ -1,3 +1,4 @@
+import type { BrandPlaybook } from "./playbook";
 import type { NarrationEngineName, NarrationTone } from "./production";
 
 export interface BrandColors {
@@ -29,6 +30,8 @@ export interface BrandNarration {
   engine: NarrationEngineName;
   /** The engine's own voice identifier. */
   voiceId: string;
+  /** What the creator calls the voice (#512); shown, never sent to an engine. */
+  voiceName?: string;
   model?: string;
   /** Word to respelling or phonemes, applied wherever the word is narrated. */
   pronunciations?: Record<string, string>;
@@ -58,6 +61,8 @@ export interface BrandConfig {
   logoPath: string | null;
   styleKeywords: string[];
   narration?: BrandNarration;
+  /** How the channel's videos tell their stories (#512), copied into each video when it is made. */
+  playbook?: BrandPlaybook;
   createdAt: string;
   updatedAt: string;
 }

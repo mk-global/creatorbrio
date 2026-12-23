@@ -17,6 +17,7 @@
 import { createHash } from "node:crypto";
 
 import { isBoundedText } from "@/lib/creative-brief";
+import { playbookFacts } from "@/lib/video-playbook";
 import { untrustedPageContent } from "@/lib/source-text";
 import { FORBIDDEN_TEXT, textLength } from "@/lib/video/capabilities/params";
 import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
@@ -279,6 +280,7 @@ export function scriptFacts(doc: Production, brandName: string, budget: ScriptBu
     mustInclude: brief.mustInclude.map((i) => i.text),
     mustAvoid: brief.mustAvoid.map((i) => i.text),
     brand: brandName,
+    playbook: playbookFacts(brief.playbook, brief.targetDurationMs),
     platform: doc.format.platform,
     targetSeconds: {
       min: Math.round(brief.targetDurationMs.min / 1000),

@@ -25,6 +25,7 @@ import { readFile } from "node:fs/promises";
 
 import { AUTO_LABEL_PREFIX, heldBy, type ProductionOp, type ScopeTarget } from "@/lib/video/production/changes";
 import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, sceneMs, writeBackground, footagePieces, framesFor, type SceneFootage } from "./materialize";
+import { withPlaybookRule } from "@/lib/video-playbook";
 import { footageCandidates, snapRange } from "@/lib/video/library/composition";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import { CHECK_POLICY, checkRender, checkScene, RENDER_VALIDATOR, SCENE_VALIDATOR, type RenderEvidence } from "./checks";
@@ -1160,7 +1161,7 @@ export class Pass {
         step: { kind: "script", unit, started },
         what: "the script",
         exhausted: `the script was attempted ${MAX_ATTEMPTS} times without being kept; ${SCRIPT_RETRY}`,
-        systemPrompt: source ? SOURCE_SCRIPT_SYSTEM_PROMPT : SCRIPT_SYSTEM_PROMPT,
+        systemPrompt: withPlaybookRule(source ? SOURCE_SCRIPT_SYSTEM_PROMPT : SCRIPT_SYSTEM_PROMPT, brief.playbook),
         schema: source ? SOURCE_SCRIPT_SCHEMA : SCRIPT_SCHEMA,
         input: source ? sourceScriptInput(this.doc, this.deps.brand.name, claims, source.offer, budget) : scriptInput(this.doc, this.deps.brand.name, claims, budget),
       });
@@ -1277,7 +1278,7 @@ export class Pass {
   /** The brief as the script reads it. */
   private briefInput(): unknown[] {
     const brief = this.doc.brief;
-    return [brief.objective?.value ?? "", brief.audience?.value ?? "", brief.centralMessage?.value ?? "", brief.callToAction?.value ?? "", brief.tone, brief.mustInclude.map((i) => i.text), brief.mustAvoid.map((i) => i.text)];
+    return [brief.objective?.value ?? "", brief.audience?.value ?? "", brief.centralMessage?.value ?? "", brief.callToAction?.value ?? "", brief.tone, brief.mustInclude.map((i) => i.text), brief.mustAvoid.map((i) => i.text), ...(brief.playbook ? [brief.playbook] : [])];
   }
 
   /**

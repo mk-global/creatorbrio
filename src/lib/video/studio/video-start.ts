@@ -59,6 +59,8 @@ export interface StartChoices {
   /** Advanced settings, as typed; empty means the default. */
   budgetUsd: string;
   narrationCharacters: string;
+  /** False leaves the brand's Video Playbook out of this video (#512). */
+  playbook?: boolean;
   /** A video from footage: the collection, its media and those chosen. */
   source: { collectionId: string; mediaIds: readonly string[]; chosen: readonly string[] } | null;
 }
@@ -75,6 +77,7 @@ export interface StartRequest {
   mediaIds?: string[];
   title?: string;
   voice?: { engine: "local"; voiceId: string };
+  playbook?: false;
 }
 
 export type BuiltStart = { ok: true; request: StartRequest } | { ok: false; message: string };
@@ -123,6 +126,7 @@ export function buildStartRequest(c: StartChoices): BuiltStart {
       ...(c.source ? { collectionId: c.source.collectionId } : {}),
       ...(scoped ? { mediaIds: scoped } : {}),
       ...(title ? { title } : {}),
+      ...(c.playbook === false ? { playbook: false as const } : {}),
     },
   };
 }

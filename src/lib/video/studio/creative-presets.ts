@@ -98,7 +98,8 @@ export const DIALOGUE_PREFERENCES = [
   { id: "more", label: "More dialogue", direction: "Original dialogue: let the characters' own lines carry as much of the video as possible, with narration only to link and explain them." },
   { id: "less", label: "Mostly narration", direction: "Original dialogue: use only a few short lines from the footage, at the moments that matter most; narration carries the rest." },
 ] as const;
-export type DialoguePreference = (typeof DIALOGUE_PREFERENCES)[number]["id"];
+/** `brand`: the mix in the brand's playbook (#512), which the brief already holds, so nothing is added to the instruction. */
+export type DialoguePreference = (typeof DIALOGUE_PREFERENCES)[number]["id"] | "brand";
 
 export interface CreativeDirection {
   kind: CreationKind;

@@ -50,7 +50,7 @@ function brandVoice(brand: Pick<Brand, "narration"> | null, engines: NarrationEn
   const configured = engines[engine].configured;
   return {
     engine,
-    label: `${ENGINE_NAME[engine]} · ${own.voiceId}`,
+    label: `${ENGINE_NAME[engine]} · ${own.voiceName ?? own.voiceId}`,
     available: configured,
     paid: engine === "elevenlabs",
     reason: configured ? null : `This brand's voice uses ${engine === "local" ? "the local voice" : "ElevenLabs"}, which is not set up on this computer. Choose another brand, or the video will be silent.`,

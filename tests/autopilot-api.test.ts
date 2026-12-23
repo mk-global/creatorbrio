@@ -915,3 +915,32 @@ describe("a decision on automatic production's own run", () => {
     expect(kept.body.token).toBeUndefined();
   });
 });
+
+describe("a video starts from its brand's playbook (#512)", () => {
+  it("copies the brand's playbook when it is made, keeps that copy when the brand changes, and gives the next video the new one", { timeout: 60_000 }, async () => {
+    const { createBrand, updateBrandById, addBrandLesson } = await import("@/lib/brand");
+    await writeFile(path.join(fakeDir, "scenario"), "hang");
+    const first = await createBrand({ name: "Second Look", playbook: { tone: "Dry", channelName: "Second Look" } });
+    const second = await createBrand({ name: "Quiet Hour", playbook: { tone: "Tender" } });
+    const none = await createBrand({ name: "Plain" });
+    const briefOf = async (id: string) => (await human("production", of(id))).body.production.brief as Production["brief"];
+    const begin = async (brandId: string, over: Record<string, unknown> = {}) => {
+      const id = await start({ instruction: "Why June lies", format: "youtube", brandId, narration: false, ...over });
+      await human("stop", { ...of(id), body: {} });
+      return id;
+    };
+    const one = await begin(first.id);
+    expect((await briefOf(one)).playbook).toEqual({ tone: "Dry" });
+    // The creator's words stay the creator's words.
+    expect((await briefOf(one)).objective?.value).toBe("Why June lies");
+    expect((await briefOf(await begin(second.id))).playbook).toEqual({ tone: "Tender" });
+    expect(await briefOf(await begin(none.id))).not.toHaveProperty("playbook");
+    expect(await briefOf(await begin(first.id, { playbook: false }))).not.toHaveProperty("playbook");
+
+    const lesson = await addBrandLesson(first.id, { text: "Name the person first." });
+    await updateBrandById(first.id, { playbook: { tone: "Deadpan" } });
+    expect((await briefOf(one)).playbook).toEqual({ tone: "Dry" });
+    expect((await briefOf(await begin(first.id))).playbook).toEqual({ tone: "Deadpan", lessons: [lesson] });
+    expect((await human("start", { body: { instruction: "x", format: "youtube", playbook: "yes" } })).body.error.code).toBe("invalid_field");
+  });
+});

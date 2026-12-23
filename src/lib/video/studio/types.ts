@@ -4,6 +4,7 @@
  * bundle stays free of server code and a change on the server side breaks
  * the page at typecheck rather than at run time.
  */
+import type { Audition, AuditionPlan } from "@/lib/video/narration/auditions";
 import type { ChangeIssue, ProductionOp } from "@/lib/video/production/changes/types";
 import type { AdmissionIssue } from "@/lib/video/production/primitives";
 import type { HeldLine } from "@/lib/video/production/claims";
@@ -183,4 +184,15 @@ export interface AutopilotRunView {
   source?: { collectionId: string; mediaIds: string[] | null } | null;
   /** While a pass runs: when it started, the steps it has run so far, in order, and the phase under way, named by its kind of step (#498). */
   progress?: { startedAt: string; steps: Pick<ReportStep, "kind" | "unit" | "outcome">[]; current?: StepKind | null } | null;
+}
+
+/** A prepared voice sample (#512), as `/api/video/narration/auditions` answers it. */
+export type AuditionView = Audition;
+export type AuditionPlanView = AuditionPlan;
+export interface NarrationVoicesView {
+  /** The local server's voices; null when it is not set up. */
+  local: string[] | null;
+  /** The person's ElevenLabs voices; null without a key. */
+  elevenlabs: Array<{ id: string; name: string; about: string }> | null;
+  elevenlabsProblem: string | null;
 }
