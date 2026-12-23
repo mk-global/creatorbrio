@@ -26,6 +26,14 @@ const MISSING = FFMPEG_MISSING ?? (CHROMIUM ? null : "Chromium is not installed"
 
 const print = async (file: string) => `${createHash("sha256").update(await readFile(file)).digest("hex")} ${(await stat(file)).mtimeMs}`;
 
+/** Waits until the page says `text`; a failure tells what it says instead. */
+const sees = (page: Page, text: string, timeout = 30_000) =>
+  page
+    .waitForFunction((t) => document.body.innerText.includes(t), { timeout }, text)
+    .catch(async () => {
+      throw new Error(`"${text}" was not shown; the page says: ${await page.evaluate(() => document.body.innerText)}`);
+    });
+
 describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: ${MISSING})` : ""}`, () => {
   let app: BuiltApp;
   let browser: Browser;
@@ -36,7 +44,7 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
   const named = (name: string, role = "button") => page.waitForSelector(`::-p-aria([name="${name}"][role="${role}"])`, { timeout: 30_000 }) as Promise<ElementHandle<Element>>;
   // A locator finds the button again when the page redraws between finding and pressing it.
   const press = (name: string, role = "button") => page.locator(`::-p-aria([name="${name}"][role="${role}"])`).setTimeout(30_000).click();
-  const shows = (text: string, timeout = 30_000) => page.waitForFunction((t) => document.body.innerText.includes(t), { timeout }, text);
+  const shows = (text: string, timeout?: number) => sees(page, text, timeout);
   const text = () => page.evaluate(() => document.body.innerText);
   const query = () => new URL(page.url()).search;
   const chosen = () => page.$$eval('input[type="checkbox"]', (boxes) => boxes.filter((b) => (b as HTMLInputElement).checked).length);
@@ -130,6 +138,8 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
     await press("Play S01E02 The Door");
     await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>('[role="dialog"] video')?.readyState ?? 0) >= 2, { timeout: 30_000 });
     await press("Close");
+    // Closing the player gives the keyboard back to the episode, a moment later; what is typed before that is lost.
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Play S01E02 The Door", { timeout: 30_000 });
 
     // Paid summaries need a limit and a confirmation; cancelled, nothing is asked of the server.
     await page.type("#scenes-cap", "0.5");
@@ -237,7 +247,7 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
       else void r.continue();
     });
     const click = (name: string, role = "button") => tab.locator(`::-p-aria([name="${name}"][role="${role}"])`).setTimeout(30_000).click();
-    const said = (t: string) => tab.waitForFunction((x) => document.body.innerText.includes(x), { timeout: 30_000 }, t);
+    const said = (t: string) => sees(tab, t);
 
     await tab.goto(`${app.url}/studio?section=library`, { waitUntil: "domcontentloaded" });
     await click("Add footage");
