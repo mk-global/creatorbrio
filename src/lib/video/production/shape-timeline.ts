@@ -127,7 +127,7 @@ const rectValue = (issues: Issues) => (v: unknown, p: string) => checkRect(issue
 const CLIP_BASE = ["kind", "id", "start", "duration", "provenance"] as const;
 const CLIP_FIELDS = {
   video: { required: [...CLIP_BASE, "source"], optional: ["sceneId", "speed", "framing", "effects", "audio", "transitionIn"] },
-  still: { required: [...CLIP_BASE, "mediaId"], optional: ["sceneId", "framing", "effects", "transitionIn"] },
+  still: { required: [...CLIP_BASE, "mediaId"], optional: ["sceneId", "frameUs", "framing", "effects", "transitionIn"] },
   graphics: { required: [...CLIP_BASE, "capability", "layer"], optional: ["sceneId", "renderCacheKey", "transitionIn"] },
   audio: {
     required: [...CLIP_BASE, "source", "gainDb"],
@@ -183,6 +183,7 @@ function checkClip(issues: Issues, value: unknown, path: string, trackKind: (typ
     }
     case "still": {
       sha256(issues, o.mediaId, at(path, "mediaId"));
+      if (has(o, "frameUs")) int(issues, o.frameUs, at(path, "frameUs"), 0, MAX_SOURCE_US);
       if (has(o, "framing")) checkKeyframes(issues, o.framing, at(path, "framing"), duration, rectValue(issues));
       if (has(o, "effects")) checkEffects(issues, o.effects, at(path, "effects"));
       break;

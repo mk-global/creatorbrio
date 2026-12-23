@@ -70,6 +70,8 @@ export function PreviewStage({ plan, overlay, playhead, playheadState, media }: 
               element={element}
               readiness={mediaReadiness(media, element.mediaId, element.file)}
               scale={fit.scale}
+              canvas={canvas}
+              clipFrame={element.layer?.framing ? Math.max(0, frame - element.startFrame) : 0}
               visible={activeAt(element, frame)}
               register={register}
             />

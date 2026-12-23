@@ -41,7 +41,7 @@ import {
 } from "./primitives";
 import { checkNarrationDirection } from "./shape-narration";
 import { checkCapabilityCall, checkProvenance, checkTransition } from "./shape-timeline";
-import { MAX_PRODUCTION_DURATION_MS } from "./time";
+import { MAX_PRODUCTION_DURATION_MS, MAX_SOURCE_US } from "./time";
 
 const T = LIMITS.text;
 const C = LIMITS.count;
@@ -199,7 +199,7 @@ const LAYER_FIELDS: Record<string, { required: readonly string[]; optional: read
 };
 
 function checkVisual(issues: Issues, value: unknown, path: string, slotIds: Set<string>): void {
-  const o = shape(issues, value, path, ["mode", "description", "layers"], ["camera", "framing"]);
+  const o = shape(issues, value, path, ["mode", "description", "layers"], ["camera", "framing", "pictures"]);
   if (!o) return;
   oneOf(issues, o.mode, at(path, "mode"), VISUAL_MODES);
   text(issues, o.description, at(path, "description"), T.description);
@@ -244,6 +244,32 @@ function checkVisual(issues: Issues, value: unknown, path: string, slotIds: Set<
     }
   }
   if (has(o, "framing")) oneOf(issues, o.framing, at(path, "framing"), SUBJECT_FRAMINGS);
+  if (has(o, "pictures")) array(issues, o.pictures, at(path, "pictures"), C.pictures)?.forEach((p, i) => checkPicture(issues, p, at(at(path, "pictures"), i)));
+}
+
+const PICTURE_FIELDS: Record<string, readonly string[]> = {
+  hold: ["kind", "lineId", "mediaId", "frameUs", "move", "purpose"],
+  card: ["kind", "lineId", "text"],
+};
+
+/** A picture chosen for a line (#513). The line is not checked to exist: a picture outlives an edit that removes its line, and is then not shown. */
+function checkPicture(issues: Issues, value: unknown, path: string): void {
+  if (!isPlainObject(value)) {
+    issues.add(path, "not_object", "expected an object");
+    return;
+  }
+  if (!oneOf(issues, value.kind, at(path, "kind"), Object.keys(PICTURE_FIELDS))) return;
+  const p = shape(issues, value, path, PICTURE_FIELDS[value.kind as string]);
+  if (!p) return;
+  id(issues, p.lineId, at(path, "lineId"));
+  if (p.kind === "card") {
+    text(issues, p.text, at(path, "text"), T.short);
+    return;
+  }
+  sha256(issues, p.mediaId, at(path, "mediaId"));
+  int(issues, p.frameUs, at(path, "frameUs"), 0, MAX_SOURCE_US);
+  oneOf(issues, p.move, at(path, "move"), ["none", "push-in", "pull-out"]);
+  text(issues, p.purpose, at(path, "purpose"), T.reason);
 }
 
 function checkAudioPlan(issues: Issues, value: unknown, path: string, slotIds: Set<string>): void {

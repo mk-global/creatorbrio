@@ -46,6 +46,7 @@
  * 0.08 dB of change. A piece is never shorter than 1 µs.
  */
 import type { DuckingPolicy, FrameRate, Keyframe } from "@/types/production";
+import { easeAt } from "@/lib/video/production/framing";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import type { GainPoint } from "./plan";
 
@@ -126,21 +127,6 @@ export function buildEnvelope(spec: EnvelopeSpec): GainPoint[] {
 const round6 = (x: number) => Math.round(x * 1e6) / 1e6;
 
 type Ease = NonNullable<Keyframe<number>["ease"]>;
-
-function ease(kind: Ease, u: number): number {
-  switch (kind) {
-    case "linear":
-      return u;
-    case "ease-in":
-      return u * u;
-    case "ease-out":
-      return 1 - (1 - u) * (1 - u);
-    case "ease-in-out":
-      return u * u * (3 - 2 * u);
-    case "hold":
-      return 0;
-  }
-}
 
 /** The steepest slope and the largest |second derivative| of each ease over u in [0, 1]. */
 const EASE_BOUNDS: Record<Ease, { slope: number; curvature: number }> = {
@@ -322,7 +308,7 @@ class GainCurve {
     if (k === keys.length) return keys[k - 1].db;
     const from = keys[k - 1];
     const to = keys[k];
-    return from.db + (to.db - from.db) * ease(to.ease, (t - from.atUs) / (to.atUs - from.atUs));
+    return from.db + (to.db - from.db) * easeAt(to.ease, (t - from.atUs) / (to.atUs - from.atUs));
   }
 
   private fade(t: number): number {

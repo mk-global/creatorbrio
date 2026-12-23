@@ -11,7 +11,7 @@ import Image from "next/image";
 import { ImageOff, LoaderCircle } from "lucide-react";
 
 import { mediaFileUrl } from "@/lib/video/studio/api";
-import { scaledLayerBox } from "@/lib/video/studio/preview-layout";
+import { framingTransform, scaledLayerBox, type Size } from "@/lib/video/studio/preview-layout";
 import type { PreviewElement } from "@/lib/video/studio/preview-plan";
 import type { MediaReadiness } from "@/lib/video/studio/preview-status";
 import type { RegisterMedia } from "./PreviewSync";
@@ -20,12 +20,15 @@ interface Props {
   element: PreviewElement;
   readiness: MediaReadiness;
   scale: number;
+  canvas: Size;
+  /** The frame of the clip on the playhead, for a still that moves; 0 for every other clip, which then redraws only when it changes. */
+  clipFrame: number;
   /** The clip is on the playhead's frame; otherwise it waits, hidden, for its cut. */
   visible: boolean;
   register: RegisterMedia;
 }
 
-export const PreviewMedia = memo(function PreviewMedia({ element, readiness, scale, visible, register }: Props) {
+export const PreviewMedia = memo(function PreviewMedia({ element, readiness, scale, canvas, clipFrame, visible, register }: Props) {
   const { clipId, mediaId, tag, file, layer } = element;
   const ref = useCallback((node: HTMLMediaElement | null) => register(clipId, node), [register, clipId]);
   const common = { "data-studio-media": "", "data-clip-id": clipId } as const;
@@ -37,7 +40,7 @@ export const PreviewMedia = memo(function PreviewMedia({ element, readiness, sca
   }
 
   const box = scaledLayerBox(layer.placement, scale);
-  const style = { left: box.left, top: box.top, width: box.width, height: box.height, zIndex: layer.trackIndex, visibility: visible ? "visible" : "hidden" } as const;
+  const style = { left: box.left, top: box.top, width: box.width, height: box.height, zIndex: layer.trackIndex, visibility: visible ? "visible" : "hidden", ...(layer.framing ? { transform: framingTransform(layer.framing, layer.placement, canvas, scale, clipFrame), transformOrigin: "0 0" } : {}) } as const;
 
   if (readiness.state !== "ready") {
     const failed = readiness.state === "failed";

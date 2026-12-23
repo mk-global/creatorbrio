@@ -378,9 +378,11 @@ function checkTimeline(
   });
 }
 
-const ROLES_FOR: Record<"video" | "still" | "audio", readonly MediaKind[]> = {
+const ROLES_FOR: Record<"video" | "still" | "held" | "audio", readonly MediaKind[]> = {
   video: ["video"],
   still: ["image"],
+  // A frame of a video held still (#513).
+  held: ["video"],
   audio: ["video", "audio"],
 };
 
@@ -400,10 +402,17 @@ function checkClipMedia(
     issues.add(idPath, "dangling_reference", "refers to media this production does not use");
     return;
   }
-  if (!ROLES_FOR[clip.kind].includes(MEDIA_ROLE_KIND[role])) {
-    issues.add(idPath, "inconsistent", `a ${clip.kind} clip cannot use ${role} media`);
+  const held = clip.kind === "still" && clip.frameUs !== undefined;
+  if (!ROLES_FOR[held ? "held" : clip.kind].includes(MEDIA_ROLE_KIND[role])) {
+    issues.add(idPath, "inconsistent", `a ${held ? "held frame" : `${clip.kind} clip`} cannot use ${role} media`);
   }
-  if (clip.kind === "still") return;
+  const known = context.ledger?.get(mediaId);
+  if (clip.kind === "still") {
+    if (clip.frameUs !== undefined && known?.durationUs !== undefined && clip.frameUs >= known.durationUs) {
+      issues.add(at(path, "frameUs"), "out_of_range", "the held frame is after the media ends");
+    }
+    return;
+  }
 
   const { inUs, outUs } = clip.source;
   const speed = clip.speed ?? 1;
@@ -419,7 +428,6 @@ function checkClipMedia(
   if ((fadeIn ?? 0) + (fadeOut ?? 0) > clip.duration) {
     issues.add(path, "out_of_range", "fades together may not be longer than the clip");
   }
-  const known = context.ledger?.get(mediaId);
   if (known?.durationUs !== undefined && outUs > known.durationUs) {
     issues.add(at(at(path, "source"), "outUs"), "out_of_range", "the source range ends after the media does");
   }

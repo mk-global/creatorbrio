@@ -64,6 +64,24 @@ export interface CoverPlacement {
   offsetY: number;
 }
 
+/**
+ * The part of the scaled picture shown at a frame of a moving still (#513), in
+ * the pixels of `CoverPlacement`: it always has the canvas's shape, lies inside
+ * the scaled picture and fills the canvas, so a window smaller than the canvas
+ * is a closer view. Between two windows each number travels as the later one's
+ * ease says; `windowAt` (`placement.ts`) is that rule, and the export writes
+ * the same rule as filter expressions.
+ */
+export interface FrameWindow {
+  /** Frames from the clip's start. */
+  frame: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  ease?: "linear" | "ease-in" | "ease-out" | "ease-in-out" | "hold";
+}
+
 export interface VideoLayer {
   clipId: string;
   trackId: string;
@@ -73,9 +91,14 @@ export interface VideoLayer {
   mediaId: string;
   startFrame: number;
   durationFrames: number;
-  /** Video layers: the source time shown at the clip's first frame. Frame k shows `sourceInUs + round(k * 1e6 / fps)`. */
+  /**
+   * Video layers: the source time shown at the clip's first frame. Frame k shows `sourceInUs + round(k * 1e6 / fps)`.
+   * Still layers of a video (#513): the source time of the one frame held for the whole clip; absent for an image.
+   */
   sourceInUs?: number;
   placement: CoverPlacement;
+  /** A still that moves: its windows, in frame order. Absent when the placement alone says what is shown. */
+  framing?: FrameWindow[];
 }
 
 /** One point of a piecewise-linear gain envelope; gain is linear amplitude (1 = unchanged). */
