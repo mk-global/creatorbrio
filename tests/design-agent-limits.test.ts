@@ -78,7 +78,7 @@ const s = JSON.parse(readFileSync(path.join(dir, "scenario.json"), "utf8"));
 // Options are parsed like the real CLI's: anything before "--" that starts
 // with "-" must be a known option, or the CLI refuses it before running.
 const VALUED = new Set(["--output-format", "--append-system-prompt", "--allowedTools", "--max-budget-usd", "--name", "--resume"]);
-const FLAGS = new Set(["-p", "--include-partial-messages", "--verbose"]);
+const FLAGS = new Set(["-p", "--include-partial-messages", "--verbose", "--strict-mcp-config"]);
 const args = process.argv.slice(2);
 for (let i = 0; i < args.length && args[i] !== "--"; i++) {
   if (VALUED.has(args[i])) i++;

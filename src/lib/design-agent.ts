@@ -150,6 +150,9 @@ export function designAgentArgs(options: {
     "WebFetch",
     "--allowedTools",
     "Read",
+    // None of the person's MCP servers and connectors: CreatorBrio allows the
+    // agent none of their tools, and with TOOLS_LOADED_AT_START every one would be in each request.
+    "--strict-mcp-config",
     ...(options.budgetUsd === null ? [] : ["--max-budget-usd", String(options.budgetUsd)]),
     "--name",
     "creatorbrio-chat",
