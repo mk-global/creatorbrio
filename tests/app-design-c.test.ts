@@ -12,7 +12,6 @@ import { ENVIRONMENT_FILE_LIST } from "@/lib/provider-secrets";
 // is ever run: every request is recorded and none may reach /api/chat, the one
 // route that starts a paid Claude run.
 
-const PORT = 3191;
 const MISSING = appBrowserTestMissing();
 // In CI the test must run; a missing build or browser fails it there instead of skipping.
 const SKIP = MISSING !== null && !inCi;
@@ -84,7 +83,7 @@ describe.skipIf(SKIP)("the Design C app in a browser", () => {
   beforeAll(async () => {
     if (MISSING) throw new Error(`The Design C browser test cannot run in CI: ${MISSING}`);
     const chromium = appBrowser()!;
-    app = await startBuiltApp(PORT, { chromium, claudeStub: true });
+    app = await startBuiltApp({ chromium, claudeStub: true });
     browser = await puppeteer.launch({ executablePath: chromium, headless: true, args: ["--no-sandbox"] });
 
     // Two brands, the first set up as the default.

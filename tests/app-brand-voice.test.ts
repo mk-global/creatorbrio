@@ -15,7 +15,6 @@ import { writeWav } from "@/lib/video/narration/wav";
 import { appBrowser, appBrowserTestMissing, inCi } from "./helpers/app-browser";
 import { startBuiltApp, type BuiltApp } from "./helpers/studio-app";
 
-const PORT = 3194;
 const MISSING = appBrowserTestMissing();
 /** Where to keep pictures of the screens, when they are wanted. */
 const SHOTS = process.env.CREATORBRIO_TEST_SCREENSHOTS;
@@ -79,7 +78,7 @@ describe.skipIf(MISSING !== null && !inCi)(`a brand's voice and playbook in the 
   };
 
   beforeAll(async () => {
-    app = await startBuiltApp(PORT, { claudeStub: true });
+    app = await startBuiltApp({ claudeStub: true });
     browser = await puppeteer.launch({ executablePath: appBrowser()!, headless: true, args: ["--no-sandbox", "--autoplay-policy=no-user-gesture-required"] });
     page = await browser.newPage();
     await page.setViewport({ width: 1440, height: 1000 });
