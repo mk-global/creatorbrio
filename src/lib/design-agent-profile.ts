@@ -2,9 +2,9 @@
  * The Design Agent's execution profiles (#156, #186, #227).
  *
  * `legacy` is the agent as it ran before M1: the arguments in
- * `designAgentArgs`, the person's own Claude Code configuration, the full
- * process environment and the repository as its working folder. It stays the
- * default (FD-K).
+ * `designAgentArgs`, the person's own Claude Code configuration but none
+ * of their MCP servers and connectors (#540), the full process environment and
+ * the repository as its working folder. It stays the default (FD-K).
  *
  * `contained` is the controlled, versioned profile. Everything that decides
  * what the agent can load, use, read, write and reach is a pure function of

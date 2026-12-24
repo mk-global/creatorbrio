@@ -34,6 +34,7 @@ By the founder's decision of 2026-11-23 (FD-K in the decision register), its qua
 
 The agent runs `claude` with `--allowedTools Bash WebFetch Read`, from the CreatorBrio folder, with your Claude Code sign-in and configuration.
 Unlike the Visual Director, which is started with no setting sources, it loads your Claude Code settings and instructions and the repository's `CLAUDE.md`, so they apply to its replies.
+It starts none of your MCP servers and connectors (#540).
 `WebFetch` lets it research a topic while designing, and `Read` lets it open your reference images.
 It curls the app's own API at the origin the request arrived on.
 

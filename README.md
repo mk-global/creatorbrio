@@ -234,7 +234,7 @@ flowchart LR
 The **Visual Director** is a separate Claude CLI call that can only read copies of the carousel's own images; it returns a plan the server validates in full (slide count, each slide's treatment, which images go where, and any to generate).
 The plan's intent is stored on the carousel as its **Creative Brief**.
 The **design agent** then receives your message and the plan, and saves each slide by calling the app's own API.
-Today it runs with `--allowedTools Bash WebFetch Read` and your own Claude Code configuration, under local trust: it acts with your own permissions on your own computer ([design-agent.md](docs/architecture/design-agent.md#legacy)).
+Today it runs with `--allowedTools Bash WebFetch Read` and your own Claude Code configuration without its MCP servers, under local trust: it acts with your own permissions on your own computer ([design-agent.md](docs/architecture/design-agent.md#legacy)).
 A contained profile, which runs it inside Claude Code's sandbox with access to only its own carousel, is off by default, opt-in and not qualified (`CREATORBRIO_DESIGN_AGENT_PROFILE`, see [design-agent.md](docs/architecture/design-agent.md#profiles)).
 While a provider key is set, the default profile is refused and only the contained one runs ([design-agent.md](docs/architecture/design-agent.md#provider-keys-and-the-legacy-profile)).
 After it finishes, the server compares the slides with the plan and reports any differences without changing them.
