@@ -25,7 +25,7 @@ import { OVERRIDE_VARIABLES } from "@/lib/video/autopilot/runtime";
 import type { CapabilityIssue } from "@/lib/video/capabilities/types";
 import type { Brand } from "@/types/brand";
 import { brandStyle } from "./brand";
-import { readMotionDesign, shownDesign, withoutImages, withPicturesOf } from "./design";
+import { labelledAlone, readMotionDesign, shownDesign, withoutImages, withPicturesOf } from "./design";
 import { contactSheet } from "./document";
 import { undrawable } from "./capability";
 import { layOut, type LayoutWarning } from "./layout";
@@ -77,7 +77,7 @@ export class MotionFailure extends Error {
 
 const REFUSED = {
   no_subscription: "Motion graphics use your Claude subscription and nothing billed separately. Sign in to Claude Code with your Claude account, then try again.",
-  paid_usage: "Your Claude plan is at or near its limit and paid extra usage is on for your account. Motion graphics stop there rather than use it. Turn extra usage off in your claude.ai settings and try again in an hour, or wait until your plan resets.",
+  paid_usage: "Your Claude plan is at or near its limit and paid extra usage is on for your account. Motion graphics stop there rather than use it, until your plan resets at the latest. If you turn extra usage off in your claude.ai settings, they may work again within the hour.",
   unavailable: "Claude Code could not be started. Check that it is installed and signed in.",
   cancelled: "Stopped.",
 } as const;
@@ -248,7 +248,9 @@ export function drawable(value: unknown, pictures: readonly ImageValue[] = []): 
   const strict = readMotionDesign(read.value);
   if (!strict.ok) return { ok: false, problems: strict.issues.slice(0, 40).map(saidOf) };
   const refused = undrawable(graphicOf(strict.value));
-  return refused.length > 0 ? { ok: false, problems: refused.map(saidOf) } : { ok: true, ...withoutImages(strict.value) };
+  if (refused.length > 0) return { ok: false, problems: refused.map(saidOf) };
+  const made = withoutImages(strict.value);
+  return { ok: true, design: made.design, values: { ...made.values, ...labelledAlone(value, made.design, pictures) } };
 }
 
 const saidOf = (issue: CapabilityIssue) => `- ${issue.path || "/"}: ${issue.message}`;
@@ -300,7 +302,7 @@ export function brief({ kind, instruction, brand, from }: MotionRequest): string
     const now = { ...(shownDesign(design, values).design as MotionDesign), style: { palette: { ...design.style.palette, ...style.palette }, fonts: { ...design.style.fonts, ...style.fonts } } };
     parts.push(`THE EXISTING GRAPHIC, "${from.name}":\n${JSON.stringify(now)}`);
     if (speed !== 1) parts.push(`ITS PACE: it is played at ${speed} times the pace of its design, so it lasts ${Math.round((design.duration / speed) * 10) / 10} seconds. That stays, so for a length asked for in seconds give a duration ${speed} times as long.`);
-    const words = "Its defaults are what it says now, in the person's own words: copy every one of them exactly, items of lists included, except where the request asks for other words, which you then write as the default. When items get a new field, fill it with what the request says or with what is already in the item, and leave it empty where neither tells you. A picture stands in an item as a label such as \"picture-1\": leave each with the item it belongs to, wherever that goes and whatever else you change in it, and give a new item none (null).";
+    const words = "Its defaults are what it says now, in the person's own words: copy every one of them exactly, items of lists included, except where the request asks for other words, which you then write as the default. When items get a new field, fill it with what the request says or with what is already in the item, and leave it empty where neither tells you. A chosen picture stands as a label such as \"picture-1\", in an item or as the default of an image input: leave each with the item or the name it belongs to, wherever that goes and whatever else you change, and give a new item none (null).";
     parts.push(
       kind === "change"
         ? `Change what the request asks and keep everything else as it is: the same ids of inputs and of the fields of their items for the same content, the same composition. ${words} A request about pace changes times throughout, including duration, intro and outro. Keep its name unless the change makes it wrong. Return the whole graphic.`

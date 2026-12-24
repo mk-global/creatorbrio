@@ -10,7 +10,7 @@ import { brandStyle, contrast } from "@/lib/video/motion/brand";
 import { MOTION } from "@/lib/video/motion/capability";
 import { coverage } from "@/lib/video/motion/coverage";
 import { refreshed } from "@/lib/video/studio/motion-library";
-import { carryContent, contentOf, keepValues, NO_PLACEMENT, readMotionDesign, rebaseEdits, readMotionGraphic, shownDesign, withoutImages } from "@/lib/video/motion/design";
+import { carryContent, contentOf, keepValues, NO_PLACEMENT, readMotionDesign, rebaseEdits, labelledAlone, readMotionGraphic, shownDesign, withoutImages } from "@/lib/video/motion/design";
 import { emitMotion } from "@/lib/video/motion/emit";
 import { closestFont } from "@/lib/video/motion/fonts";
 import { layOut } from "@/lib/video/motion/layout";
@@ -199,6 +199,7 @@ describe("what a changed design carries over", () => {
   type Item = Record<string, unknown>;
   const photo = { mediaId: "a".repeat(64) };
   const [a, b, c] = ["a", "b", "c"].map((x) => ({ mediaId: x.repeat(64) }));
+  const [a1, b1] = ["1", "2"].map((x) => ({ mediaId: x.repeat(64) }));
   const from = { design: design("character-intro"), values: { name: "Meera", role: "Pilot", photo }, style: { palette: { accent: "#112233" as const } }, speed: 1 };
   type Answer = Parameters<typeof carryContent>[0];
   /** What the graphic says in the end, whichever of design and values holds it. */
@@ -209,13 +210,14 @@ describe("what a changed design carries over", () => {
     change(shown);
     const read = readMotionDesign(shown, { lenient: true, pictures });
     if (!read.ok) throw new Error(JSON.stringify(read.issues));
-    return withoutImages(read.value);
+    const made = withoutImages(read.value);
+    return { design: made.design, values: { ...made.values, ...labelledAlone(shown, made.design, pictures) } };
   };
   const rename = (d: MotionDesign) => void ((d.inputs.find((i) => i.id === "name") as { default: string }).default = "Ravi");
 
   it("shows the designer the person's words in place of the samples, and never a picture", () => {
     const { design: shown } = shownDesign(from.design, from.values);
-    expect(contentOf(shown as MotionDesign, {})).toMatchObject({ name: "Meera", role: "Pilot", photo: null });
+    expect(contentOf(shown as MotionDesign, {})).toMatchObject({ name: "Meera", role: "Pilot", photo: "picture-1" });
     expect(JSON.stringify(shown)).not.toContain(photo.mediaId);
   });
   it("takes the words the designer was asked for over those set before, and keeps the rest", () => {
@@ -236,6 +238,33 @@ describe("what a changed design carries over", () => {
     const now = { ...from, style: {} };
     const made = answered(from, (d) => void (d.style.palette.accent = "#112233"));
     expect(carryContent(made, from, now).style.palette?.accent).toBe(from.design.style.palette.accent);
+  });
+
+  it("moves a photograph that stands alone with its person: into a list, out of one, or to the other side", () => {
+    type Input = { id: string; type: string; default?: unknown };
+    const inputs = (d: MotionDesign) => d.inputs as unknown as Input[];
+    const by = (d: MotionDesign, id: string) => inputs(d).find((i) => i.id === id)!;
+    const more = (d: MotionDesign, ...add: Input[]) => {
+      const read = readMotionDesign({ ...d, inputs: [...d.inputs, ...add] });
+      if (!read.ok) throw new Error(JSON.stringify(read.issues));
+      return read.value;
+    };
+    const base = design("quote");
+    const slot = (id: string) => ({ id, type: "image", label: id });
+    const text = (id: string) => ({ id, type: "text", label: id, max: 40, default: "" });
+    const two = { design: more(base, text("left"), slot("leftPhoto"), text("right"), slot("rightPhoto")), values: { left: "Ann", leftPhoto: a1, right: "Bob", rightPhoto: b1 }, style: {}, speed: 1 };
+    const swapped = answered(two, (d) => {
+      [by(d, "left").default, by(d, "right").default] = ["Bob", "Ann"];
+      [by(d, "leftPhoto").default, by(d, "rightPhoto").default] = [by(d, "rightPhoto").default, by(d, "leftPhoto").default];
+    });
+    expect(says(swapped, two)).toMatchObject({ left: "Bob", leftPhoto: b1, right: "Ann", rightPhoto: a1 });
+    const listed = answered(two, (d) => {
+      const people = [["left", "leftPhoto"], ["right", "rightPhoto"]].map(([n, f]) => ({ who: by(d, n).default, face: by(d, f).default }));
+      inputs(d).splice(base.inputs.length, 4, { id: "people", type: "list", label: "People", min: 1, max: 4, item: [text("who"), slot("face")], default: people } as Input);
+    });
+    expect(says(listed, two).people).toEqual([{ who: "Ann", face: a1 }, { who: "Bob", face: b1 }]);
+    // Without a label it stays where it was.
+    expect(says(answered(two, (d) => void delete by(d, "leftPhoto").default), two)).toMatchObject({ leftPhoto: a1, rightPhoto: b1 });
   });
 
   describe("in a list", () => {
@@ -316,6 +345,37 @@ describe("what a changed design carries over", () => {
       }
       const added = { ...was, values: { people: [...mine, { who: "Eve", age: 5, face: null }] } };
       expect(after((l) => void (l.default[1].who = "Robert"), added)).toEqual(added.values.people);
+    });
+    it("gives what a change says of someone to nobody else when items were replaced, moved or added meanwhile", () => {
+      const dee = { who: "Dee", age: 9, face: null };
+      const years = (l: ReturnType<typeof list>) => {
+        l.item.push(place);
+        l.default = l.default.map((p, i) => ({ ...p, place: ["Oslo", "Lima", "Rome"][i] }));
+      };
+      const [ann, bob, cy] = mine.map((p, i) => ({ ...p, place: ["Oslo", "Lima", "Rome"][i] }));
+      const cases: [Item[], Item[]][] = [
+        [[mine[1], mine[2], dee], [bob, cy, { ...dee, place: "" }]],
+        [[mine[0], mine[1], dee], [ann, bob, { ...dee, place: "" }]],
+        [[mine[1], { ...mine[0], who: "Anna" }, mine[2]], [bob, { ...ann, who: "Anna" }, cy]],
+        [[...mine, dee], [ann, bob, cy, { ...dee, place: "" }]],
+      ];
+      for (const [people, want] of cases) {
+        const now = { ...was, values: { people } } as Parameters<typeof carryContent>[2];
+        expect(after(years, now)).toEqual(want);
+        const changed = carryContent(answered(was, (d) => years(list(d))), was, was);
+        expect(contentOf(changed.design, rebaseEdits(changed, was, now).values).people).toEqual(want);
+      }
+    });
+    it("tells items without words apart by their pictures, and never guesses", () => {
+      const blank = (face: unknown, name = "") => ({ who: name, face });
+      const gallery = { design: withList([who, face], [{ who: "S" }]), values: { people: [blank(a), blank(b), blank(c)] }, style: {}, speed: 1 } as typeof was;
+      const d = { mediaId: "d".repeat(64) };
+      const change = (edit: (l: ReturnType<typeof list>) => void, people: Item[]) => says(answered(gallery, (x) => edit(list(x))), gallery, { ...gallery, values: { people } } as typeof was).people;
+      expect(change((l) => void l.default.unshift(l.default.pop()!), [blank(a), blank(d), blank(c)])).toEqual([blank(c), blank(a), blank(d)]);
+      expect(change((l) => void l.default.shift(), [blank(a), blank(b), blank(c, "Cy")])).toEqual([blank(b), blank(c, "Cy")]);
+      const only = { design: withList([face], [{}, {}]), values: { people: [{ face: a }, { face: null }, { face: c }] }, style: {}, speed: 1 } as unknown as typeof was;
+      const set = [{ face: a }, { face: d }, { face: c }];
+      expect(says(answered(only, (x) => void list(x).default.unshift({})), only, { ...only, values: { people: set } } as typeof was).people).toEqual(set);
     });
     it("keeps each picture with its own item when one is taken out, added, moved or put in other words", () => {
       expect(after((l) => void l.default.shift())).toEqual(mine.slice(1));

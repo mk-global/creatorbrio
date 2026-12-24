@@ -61,7 +61,7 @@ export function onSubscription(env: NodeJS.ProcessEnv): Promise<boolean | null> 
 }
 
 interface Limit {
-  /** Paid extra usage could follow the plan's limit: anything but a plain no. */
+  /** Paid extra usage would follow the plan's limit. A warning may not say (CLI 2.1.233); then only its use counts, which stops a call at once. */
   extra: boolean;
   using: boolean;
   near: boolean;
@@ -75,7 +75,7 @@ interface Limit {
 function limitOf(message: Record<string, unknown>): Limit | null {
   if (message.type !== "rate_limit_event") return null;
   const info = (message.rate_limit_info ?? {}) as Record<string, unknown>;
-  return { extra: info.overageStatus !== "rejected", using: info.isUsingOverage === true || info.overageInUse === true, at: Date.now(), near: info.status !== "allowed", out: info.status === "rejected", resetsAt: typeof info.resetsAt === "number" ? info.resetsAt * 1000 : Date.now() + HOLD_MS };
+  return { extra: typeof info.overageStatus === "string" && info.overageStatus !== "rejected", using: info.isUsingOverage === true || info.overageInUse === true, at: Date.now(), near: info.status !== "allowed", out: info.status === "rejected", resetsAt: typeof info.resetsAt === "number" ? info.resetsAt * 1000 : Date.now() + HOLD_MS };
 }
 
 /** What the last call said of the plan's limit. */

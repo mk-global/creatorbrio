@@ -75,10 +75,10 @@ A request that fails says why and stops nothing else, and one whose server stopp
 A correction never replaces what the person saved in the meantime, and a change keeps what they set by hand while it was being made.
 What they set and have not saved yet is laid over the change when it arrives, only where they touched it (`rebaseEdits`).
 The designer is shown a graphic with what it says now in place of the design's own words (`shownDesign`), as with its colours, so its answer is what the graphic should say and nothing has to be guessed.
-A picture of a list stands there as a label such as `picture-1`, never as the picture or its media id: the designer leaves each label with the item it belongs to, and only labels it was shown are read back.
+A chosen picture stands there as a label such as `picture-1`, never as the picture or its media id: the designer leaves each label with the item or the name it belongs to, and only labels it was shown are read back.
 Its corrections of how a graphic looks never take a picture away (`withPicturesOf`), because every picture is drawn as a stand-in there and it could take a chosen one for one that is missing.
-A picture that stands alone stays where it is (`carryContent`).
-What the person set in a list meanwhile is laid over the changed list field by field; when they added, removed or moved items meanwhile, or an item they set can no longer be found, the list is theirs as a whole.
+A picture that stands alone and comes back without its label stays where it was (`carryContent`).
+What the person set meanwhile in items of a list, where they stand, is laid over the changed list field by field; when they added, removed, replaced or moved items, or an item they set is not known for certain among the changed ones, the list is theirs as a whole.
 A video that takes the library's version keeps its own items when their fields differ: a field that is gone is left out, and a new one is taken from an item that says the same or is empty (`keepValues`).
 A change keeps the description the person sees in About.
 Words that no longer fit their field are cut to it.
@@ -95,6 +95,7 @@ It covers graphics and changes a person asks for, one request at a time: nothing
 - Before a call, `claude auth status` must say that the CLI is signed in to claude.ai with a plan.
 - The CLI's first message says whether an API key is in use, for example one an old Console sign-in saved. The call is stopped before it answers.
 - A rate limit message says whether paid extra usage is in use. The call is stopped at once, and while extra usage is available and the plan is near its limit no further call is made for an hour (until the reset once it was used), also not one that was about to start.
+  A warning that does not say whether extra usage is on holds nothing back; its use would still stop the call.
 - When the plan is used up, the person is told so.
 
 The first request that would use paid extra usage is only known by its first answer, so the account's own switch for extra usage (claude.ai, Settings, Usage) is what keeps it at nothing.

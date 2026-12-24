@@ -156,6 +156,12 @@ describe("a call on the subscription", () => {
     }
   });
 
+  it("goes on after a warning that does not say extra usage is on, as the CLI gives without it", async () => {
+    await play(PLAN, [INIT, limit({ status: "allowed_warning", overageStatus: undefined, resetsAt: Date.now() / 1000 + 6 * 86_400 }), DONE]);
+    await ask();
+    await expect(ask()).resolves.toEqual({ said: "yes" });
+  });
+
   it("stops when either sign of paid extra usage is given", async () => {
     await play(PLAN, [INIT, limit({ overageStatus: "allowed", overageInUse: true })], true);
     await expect(ask()).rejects.toMatchObject({ code: "paid_usage" });
