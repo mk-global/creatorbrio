@@ -87,6 +87,8 @@ Every frame is exactly one of these, by the frontmost picture:
 
 - Captions, lower thirds and title cards over film leave it counted as film.
 - A cropped or moving still is still a still of the film.
+- A motion graphic whose ground hides the film ([video-motion-graphics.md](video-motion-graphics.md)) is an original drawing, unless it shows a frame or a picture that belongs to the film: then it is a still of the film.
+  One that leaves the film in view, such as a label, changes nothing.
 - A picture that may be partly transparent, such as a logo, does not hide the film under it, and the numbers then say they are estimates.
   The background CreatorBrio draws always fills the frame, so it does hide the film.
 - Where clips overlap, only the one in front is counted.

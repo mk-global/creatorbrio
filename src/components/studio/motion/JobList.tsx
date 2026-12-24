@@ -1,0 +1,55 @@
+"use client";
+
+/** Requests being worked on, and those that could not be made with why and a way to try again (#528). */
+import { Loader2, TriangleAlert } from "lucide-react";
+
+import type { MotionJob } from "@/lib/video/motion/library-types";
+import { jobStage } from "@/lib/video/studio/motion-library";
+import { cn } from "@/lib/utils";
+
+const KIND: Record<MotionJob["kind"], string> = { create: "New graphic", change: "Change", variation: "Variation" };
+
+export function JobList({ jobs, onCancel, onDismiss, onAgain, onOpen }: { jobs: readonly MotionJob[]; onCancel: (job: MotionJob) => void; onDismiss: (job: MotionJob) => void; onAgain: (job: MotionJob) => void; onOpen?: (graphicId: string) => void }) {
+  if (jobs.length === 0) return null;
+  return (
+    <ul className="space-y-2" aria-label="Being made">
+      {jobs.map((job) => {
+        const failed = job.status === "failed";
+        return (
+          <li key={job.id} className={cn("flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[12px] px-4 py-3 text-[14px]", failed ? "bg-alert-bg" : "bg-sheet shadow-[inset_0_0_0_1px_var(--color-rule)]")}>
+            {failed ? <TriangleAlert className="size-4 shrink-0 text-alert" aria-hidden /> : <Loader2 className="size-4 shrink-0 animate-spin text-create" aria-hidden />}
+            <span className="min-w-0 flex-1 basis-[260px]">
+              <span role={failed ? "alert" : "status"} className="block font-semibold text-ink">
+                {failed ? (job.error?.message ?? "It could not be made.") : `${jobStage(job)}…`}
+              </span>
+              <span className="mt-0.5 line-clamp-2 block text-graphite">
+                {KIND[job.kind]}: {job.instruction}
+              </span>
+            </span>
+            {failed ? (
+              <>
+                <button type="button" className="btn btn-quiet btn-sm" onClick={() => onAgain(job)}>
+                  Try again
+                </button>
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => onDismiss(job)}>
+                  Dismiss
+                </button>
+              </>
+            ) : (
+              <>
+                {job.resultId && onOpen && (
+                  <button type="button" className="btn btn-quiet btn-sm" onClick={() => onOpen(job.resultId!)}>
+                    Open it
+                  </button>
+                )}
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => onCancel(job)}>
+                  {job.resultId ? "Keep it as it is" : "Stop"}
+                </button>
+              </>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}

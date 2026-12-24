@@ -160,9 +160,23 @@ export function measure(plan: PlanSlice, media: ReadonlyMap<string, UsageMedia>)
     if (DEFAULT_CATALOG.get(g.capability.id, g.capability.version)?.kind === "captions") continue;
     graphicAt.fill(1, Math.max(0, g.startFrame), Math.min(total, g.startFrame + g.durationFrames));
   }
+  // Motion graphics, from the front (#528): one that hides the picture under it is the picture, and one that shows a still of the film counts as that still.
+  const covered = new Int32Array(total).fill(-1);
+  const showing = new Int32Array(total).fill(-1);
+  plan.graphics.forEach((g, index) => {
+    if (g.covers) covered.fill(index, Math.max(0, g.covers.startFrame), Math.min(total, g.covers.endFrame));
+    if (g.pictures?.some((p) => of(p.mediaId).origin === "source")) showing.fill(index, Math.max(0, g.startFrame), Math.min(total, g.startFrame + g.durationFrames));
+    for (const p of g.pictures ?? []) if (of(p.mediaId).origin === "unknown") unknown.add(p.mediaId);
+  });
+  // A still that a graphic in front of it hides is not seen.
+  const shownAt = (f: number) => (showing[f] !== -1 && showing[f] >= covered[f] ? showing[f] : -1);
   const picture: PictureUseKey[] = new Array(total);
   for (let f = 0; f < total; f++) {
     const layer = front[f] === -1 ? null : layers[front[f]];
+    if (covered[f] !== -1 || (shownAt(f) !== -1 && !isSource(front[f]))) {
+      picture[f] = shownAt(f) !== -1 ? "stills" : "graphics";
+      continue;
+    }
     if (!layer) {
       picture[f] = graphicAt[f] ? "graphics" : "black";
       continue;
@@ -179,7 +193,7 @@ export function measure(plan: PlanSlice, media: ReadonlyMap<string, UsageMedia>)
   // Whether moving film is saying its words is only as sure as the words are.
   if (estimatedSound.has("dialogue")) estimatedPicture.add("dialogue").add("moving");
 
-  const sourceRuns = runs(total, (f) => (isSource(front[f]) ? front[f] : -1), (index) => layers[index], us);
+  const sourceRuns = [...runs(total, (f) => (isSource(front[f]) && covered[f] === -1 ? front[f] : -1), (index) => layers[index], us), ...stillsIn(plan, shownAt, (id) => of(id).origin === "source", total)].sort((a, b) => a.startFrame - b.startFrame);
   const quoteRuns = runs(total, (f) => (sound[f] === "dialogue" ? speaking[f] : -1), (index) => plan.audio[index], us);
   return {
     sound,
@@ -192,7 +206,7 @@ export function measure(plan: PlanSlice, media: ReadonlyMap<string, UsageMedia>)
     graphicAt,
     overlaidAt,
     ownSound,
-    pictureClip: (f) => layers[front[f] ?? -1]?.clipId ?? null,
+    pictureClip: (f) => (covered[f] === -1 ? layers[front[f] ?? -1] : plan.graphics[covered[f]])?.clipId ?? null,
     soundClip: (f) => plan.audio[speaking[f] ?? -1]?.clipId ?? null,
     noTranscript,
     subtitleTimes,
@@ -204,6 +218,21 @@ export function measure(plan: PlanSlice, media: ReadonlyMap<string, UsageMedia>)
 /** The kind of picture a media that is not film is. A narration take has no picture. */
 function kindOf(origin: UsageMedia["origin"]): PictureUseKey {
   return origin === "graphic" ? "graphics" : origin === "unknown" ? "unknown" : "other";
+}
+
+/** The stills of the film shown inside graphics (#528), as passages of no length: one for each still while its graphic is shown. */
+function stillsIn(plan: PlanSlice, shownAt: (frame: number) => number, isSource: (mediaId: string) => boolean, total: number): Run[] {
+  return plan.graphics.flatMap((g, index) => {
+    const pictures = (g.pictures ?? []).filter((p) => isSource(p.mediaId));
+    if (pictures.length === 0) return [];
+    let [from, to] = [-1, -1];
+    for (let f = Math.max(0, g.startFrame); f < Math.min(total, g.startFrame + g.durationFrames); f++) {
+      if (shownAt(f) !== index) continue;
+      if (from === -1) from = f;
+      to = f + 1;
+    }
+    return from === -1 ? [] : pictures.map((p) => ({ startFrame: from, endFrame: to, mediaId: p.mediaId, clipId: g.clipId, fromUs: p.frameUs ?? 0, toUs: p.frameUs ?? 0 }));
+  });
 }
 
 /** Consecutive frames that show, or let speak, the same clip. */

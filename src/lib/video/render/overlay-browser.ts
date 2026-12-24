@@ -11,11 +11,12 @@
  * - A browser-wide `Fetch` interceptor is the single choke point for every
  *   request from every context and page: it serves the document once per
  *   load at `OVERLAY_ORIGIN` + `OVERLAY_PATH` with the `EXPORT_OVERLAY_CSP`
- *   header and each bundled font at its `urlPath`, all from memory, and fails
+ *   header, each bundled font at its `urlPath` and each picture of a motion
+ *   graphic at its hash (#528), all from memory, and fails
  *   everything else, `data:` URLs included. A page-level observer also sees
  *   requests the CSP stops before they reach the interceptor.
  * - Page JavaScript is off before the document loads. Any request the
- *   document makes beyond its fonts fails the render (`overlay_request_blocked`);
+ *   document makes beyond its fonts and pictures fails the render (`overlay_request_blocked`);
  *   a document request the renderer did not make, a main-frame navigation
  *   after load, a frame or a new page fails it as `overlay_navigation`; a
  *   font that does not load fails it as `overlay_font_failed`.
@@ -42,7 +43,7 @@ import puppeteer, { type Browser, type CDPSession, type HTTPRequest, type Page, 
 
 import { OVERLAY_CHROME_ARGS, sandboxDisablingFlags } from "./chrome";
 import { RenderFailure, type FontAsset, type OverlayDocument } from "./execute-types";
-import { EXPORT_OVERLAY_CSP, OVERLAY_ORIGIN, OVERLAY_PATH, overlayTimeSeconds } from "./overlay";
+import { EXPORT_OVERLAY_CSP, EXPORT_PICTURES_CSP, OVERLAY_ORIGIN, OVERLAY_PATH, overlayTimeSeconds, picturePath } from "./overlay";
 import { PngShapeError } from "./overlay-png";
 
 /** How long one frame's seek and screenshot may take. */
@@ -136,7 +137,7 @@ export function servedFiles(overlay: OverlayDocument, fonts: readonly FontAsset[
     resourceType: "Document",
     headers: [
       { name: "content-type", value: "text/html; charset=utf-8" },
-      { name: "content-security-policy", value: EXPORT_OVERLAY_CSP },
+      { name: "content-security-policy", value: overlay.pictures ? EXPORT_PICTURES_CSP : EXPORT_OVERLAY_CSP },
       { name: "x-content-type-options", value: "nosniff" },
       { name: "cache-control", value: "no-store" },
     ],
@@ -153,6 +154,17 @@ export function servedFiles(overlay: OverlayDocument, fonts: readonly FontAsset[
         { name: "x-content-type-options", value: "nosniff" },
       ],
       body: font.bytes.toString("base64"),
+    });
+  }
+  for (const picture of overlay.pictures ?? []) {
+    if (createHash("sha256").update(picture.bytes).digest("hex") !== picture.sha256) throw new RenderFailure("permanent", "internal_error", "a motion graphic's picture does not match its hash");
+    served.set(`${OVERLAY_ORIGIN}${picturePath(picture)}`, {
+      resourceType: "Image",
+      headers: [
+        { name: "content-type", value: picture.type },
+        { name: "x-content-type-options", value: "nosniff" },
+      ],
+      body: picture.bytes.toString("base64"),
     });
   }
   return served;
@@ -369,11 +381,13 @@ export class OverlayBrowser {
       const faces = Array.from(document.fonts);
       await Promise.all(faces.map((face) => face.load().catch(() => null)));
       await document.fonts.ready;
-      return { status: document.fonts.status, total: faces.length, failed: faces.filter((face) => face.status !== "loaded").length };
+      const pictures = await Promise.all(Array.from(document.images, (image) => image.decode().then(() => true, () => false)));
+      return { pictures: pictures.filter((drawn) => !drawn).length, status: document.fonts.status, total: faces.length, failed: faces.filter((face) => face.status !== "loaded").length };
     });
     if (state.failed > 0 || state.status !== "loaded") {
       throw new RenderFailure("permanent", "overlay_font_failed", `${state.failed} of ${state.total} overlay fonts did not load`);
     }
+    if (state.pictures > 0) throw new RenderFailure("permanent", "overlay_picture_failed", "a motion graphic's picture could not be drawn");
   }
 
   /** Seeks the document to a frame and captures it, under the frame deadline. */

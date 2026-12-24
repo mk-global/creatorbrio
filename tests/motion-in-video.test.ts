@@ -1,0 +1,205 @@
+/**
+ * Motion graphics in a video (#528): where one is placed, that the store
+ * accepts what the Studio sends, that the video keeps its own copy, how one
+ * counts in the usage report, and that preview and export draw the same
+ * pixels, pictures included.
+ */
+import { createHash } from "node:crypto";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import puppeteer from "puppeteer";
+import sharp from "sharp";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { DEFAULT_CATALOG } from "@/lib/video/capabilities/catalog";
+import { graphicDocument } from "@/lib/video/motion/document";
+import { NO_PLACEMENT } from "@/lib/video/motion/design";
+import type { MotionContent } from "@/lib/video/motion/library-types";
+import { STARTERS } from "@/lib/video/motion/starters";
+import { REFERENCE, type MotionGraphic } from "@/lib/video/motion/types";
+import { applyChangeSet } from "@/lib/video/production/changes";
+import { newEditProduction } from "@/lib/video/production/new-production";
+import { chromeExecutable } from "@/lib/video/render/chrome";
+import { compile } from "@/lib/video/render/compile";
+import type { OverlayPicture } from "@/lib/video/render/execute-types";
+import { buildOverlay, EXPORT_OVERLAY_CSP, previewOverlayAt } from "@/lib/video/render/overlay";
+import { OverlayBrowser, servedFiles } from "@/lib/video/render/overlay-browser";
+import { bundledFonts } from "@/lib/video/render/fonts";
+import { profileFor } from "@/lib/video/render/profile";
+import { fullestFrame, lengthRange, motionOf, placeGraphic, refreshed, setGraphicOps } from "@/lib/video/studio/motion-library";
+import type { MediaRecord } from "@/lib/video/media/registry";
+import type { ProductionOp } from "@/lib/video/studio/types";
+import { usageReport } from "@/lib/video/usage/report";
+import type { GraphicsClip, Production } from "@/types/production";
+
+const contentOf = (id: string): MotionContent => ({ design: structuredClone(STARTERS.find((s) => s.id === `starter-${id}`)!.design), values: {}, style: {}, speed: 1 });
+const PHOTO = "a".repeat(64);
+const AT = "2026-12-24T00:00:00.000Z";
+const video = (format: "youtube" | "instagram-reel" = "youtube"): Production => newEditProduction({ id: "prod-motion", name: "Motion", at: AT, format });
+
+const apply = (production: Production, ops: ProductionOp[]): Production => {
+  const result = applyChangeSet(production, { id: "cs-motion", baseRevision: production.revision, at: AT, by: "user", summary: "Test", ops });
+  if (result.status !== "applied") throw new Error(`not applied: ${JSON.stringify(result).slice(0, 400)}`);
+  return result.production;
+};
+const place = (production: Production, content: MotionContent, frame: number, clipId: string) => {
+  const plan = placeGraphic(production, { id: "starter-x", name: "A graphic" }, content, frame, clipId, []);
+  if (!plan.ok) throw new Error(plan.reason);
+  return apply(production, plan.ops);
+};
+const clipOf = (production: Production, id: string) => {
+  for (const track of production.timeline.tracks) for (const clip of track.clips) if (clip.id === id) return { track, clip: clip as GraphicsClip };
+  throw new Error(`no clip ${id}`);
+};
+const facts = (kind: "image" | "video") => ({ width: 1920, height: 1080, codedWidth: 1920, codedHeight: 1080, rotation: 0, frameRate: 30, codec: "h264", variableFrameRate: false, pixelFormat: "yuv420p", bitDepth: 8, color: {}, dynamicRange: "sdr", ...(kind === "image" ? { frameRate: null } : {}) });
+const record = (mediaId: string, kind: "image" | "video"): MediaRecord =>
+  ({ version: 2, mediaId, kind, originalName: kind === "image" ? "photo.jpg" : "film.mp4", extension: kind === "image" ? ".jpg" : ".mp4", sizeBytes: 1, importedAt: AT, facts: { kind, container: "x", durationUs: kind === "video" ? 60_000_000 : null, video: facts(kind), audio: null }, provenance: { origin: { kind: "local-file" }, rights: { status: "usable", basis: "own", licence: null, attribution: null, decidedBy: "person" } } }) as unknown as MediaRecord;
+const compiled = (production: Production, records: MediaRecord[] = []) => {
+  const result = compile(production, new Map(records.map((r) => [r.mediaId, r])), { profile: profileFor(production.format), catalog: DEFAULT_CATALOG });
+  if (!result.ok) throw new Error(JSON.stringify(result.issues));
+  return result.plan;
+};
+
+describe("placing one in a video", () => {
+  it("puts it exactly where the person chose, on a track of its own when the titles are taken", () => {
+    let production = place(video(), contentOf("quote"), 30, "clip-one");
+    production = place(production, contentOf("lower-third"), 60, "clip-two");
+    production = place(production, contentOf("lower-third"), 600, "clip-three");
+    const [one, two, three] = ["clip-one", "clip-two", "clip-three"].map((id) => clipOf(production, id));
+    expect([one.clip.start, two.clip.start, three.clip.start]).toEqual([30, 60, 600]);
+    expect(two.track.id).not.toBe(one.track.id);
+    expect(three.track.id).toBe(one.track.id);
+    const ids = production.timeline.tracks.map((t) => t.id);
+    expect(ids.indexOf(two.track.id)).toBeGreaterThan(ids.indexOf(one.track.id));
+    expect(ids.indexOf(two.track.id)).toBeLessThan(ids.indexOf("t-captions"));
+  });
+
+  it("gives the video a copy of its own, to be said again with other words, and takes the library's newer design only when asked", () => {
+    const content = contentOf("lower-third");
+    let production = place(video("instagram-reel"), content, 0, "clip-one");
+    content.design.layers.pop();
+    const held = motionOf(clipOf(production, "clip-one").clip)!;
+    expect(held.design.layers.length).toBe(content.design.layers.length + 1);
+    production = apply(production, setGraphicOps(production, "clip-one", { ...held, values: { name: "Ada Finch" }, place: { x: 10, y: -20, scale: 0.8 } }, []));
+    const set = motionOf(clipOf(production, "clip-one").clip)!;
+    expect(set).toMatchObject({ values: { name: "Ada Finch" }, place: { x: 10, y: -20, scale: 0.8 }, from: { id: "starter-x" } });
+    expect(refreshed(set, content)).toMatchObject({ values: { name: "Ada Finch" }, place: { x: 10 }, design: { layers: content.design.layers } });
+    expect(compiled(production).graphics[0].capability.params).toMatchObject({ values: { name: "Ada Finch" } });
+  });
+
+  it("lists its pictures in the video, and knows how long it may be and where it is at its fullest", () => {
+    const content = { ...contentOf("character-intro"), values: { photo: { mediaId: PHOTO, frameUs: 2_000_000 } } };
+    let production = place(video(), content, 90, "clip-one");
+    expect(production.media).toEqual([expect.objectContaining({ mediaId: PHOTO, role: "b-roll" })]);
+    production = place(production, contentOf("quote"), 600, "clip-two");
+    const { clip } = clipOf(production, "clip-one");
+    expect(lengthRange(production, clip).max).toBe(510);
+    const frame = fullestFrame(production, "clip-one")!;
+    expect(frame).toBeGreaterThan(90);
+    expect(frame).toBeLessThan(90 + clip.duration);
+    expect(fullestFrame(production, "nobody")).toBeNull();
+  });
+
+  it("cannot be drawn when its parameters were tampered with", () => {
+    const production = place(video(), contentOf("quote"), 0, "clip-one");
+    const held = motionOf(clipOf(production, "clip-one").clip)!;
+    const bad = { ...held, style: { palette: { accent: "url(https://example.com)" } } } as unknown as MotionGraphic;
+    const tampered = applyChangeSet(production, { id: "cs-bad", baseRevision: production.revision, at: AT, by: "user", summary: "x", ops: setGraphicOps(production, "clip-one", bad, []) });
+    if (tampered.status === "applied") expect(compile(tampered.production, new Map(), { profile: profileFor(production.format), catalog: DEFAULT_CATALOG }).ok).toBe(false);
+  });
+});
+
+describe("in the usage report", () => {
+  const use = (values: MotionContent["values"], records: MediaRecord[], origin: "source" | "own" = "source") => {
+    const production = place(video(), { ...contentOf("character-intro"), values }, 0, "clip-one");
+    const plan = compiled(production, records);
+    return { plan, report: usageReport(plan, new Map(records.map((r) => [r.mediaId, { origin, label: "x" }]))) };
+  };
+  it("counts one of our own drawing as original, and one that shows a frame of the film as the film", () => {
+    expect(use({}, []).report.picture.graphics.frames).toBeGreaterThan(0);
+    expect(use({}, []).report.sourcePicture.frames).toBe(0);
+    const own = use({ photo: { mediaId: PHOTO } }, [record(PHOTO, "image")], "own").report;
+    expect(own.sourcePicture.frames).toBe(0);
+    const { plan, report } = use({ photo: { mediaId: PHOTO, frameUs: 2_000_000 } }, [record(PHOTO, "video")]);
+    expect(plan.graphics[0].pictures).toEqual([{ mediaId: PHOTO, frameUs: 2_000_000 }]);
+    expect(plan.inputs.map((i) => i.mediaId)).toContain(PHOTO);
+    expect(report.picture.stills.frames).toBeGreaterThan(0);
+    expect(report.picture.graphics.frames).toBe(0);
+    expect(report.sourcePicture.frames).toBeGreaterThan(0);
+  });
+  it("cannot be exported while it names a media the library does not have", () => {
+    const production = place(video(), { ...contentOf("character-intro"), values: { photo: { mediaId: PHOTO } } }, 0, "clip-one");
+    expect(compile(production, new Map(), { profile: profileFor(production.format), catalog: DEFAULT_CATALOG }).ok).toBe(false);
+  });
+});
+
+it("leaves the document of a video without motion graphics as it was", async () => {
+  const fonts = await bundledFonts();
+  const plan = { canvas: { width: 1080, height: 1920, fps: 30 }, durationFrames: 60, graphics: [{ clipId: "c", trackId: "t", trackIndex: 0, capability: { id: "graphics.title-card", version: "1.0.0", params: { title: "Hello", align: "center", scrim: true } }, startFrame: 0, durationFrames: 60 }] };
+  const document = buildOverlay(plan as never, { catalog: DEFAULT_CATALOG, fonts, target: "export" });
+  expect(document.pictures).toBeUndefined();
+  expect(document.html).not.toMatch(/<img|Oswald|Playfair/);
+  const policy = servedFiles(document, fonts).values().next().value!.headers.find((h) => h.name === "content-security-policy")!.value;
+  expect(policy).toBe(EXPORT_OVERLAY_CSP);
+});
+
+const CHROME = chromeExecutable();
+describe.skipIf(!CHROME)("preview and export", () => {
+  let root: string;
+  beforeAll(async () => void (root = await realpath(await mkdtemp(path.join(tmpdir(), "cb-motion-parity-")))));
+  afterAll(() => rm(root, { recursive: true, force: true }));
+
+  // Pixels compared as they look over a mid grey.
+  const pixels = async (png: Buffer | Uint8Array) => (await sharp(png).flatten({ background: "#808080" }).raw().toBuffer({ resolveWithObject: true })).data;
+
+  it("draw the same picture, words and motion at moments of the entrance, the hold and the exit", { timeout: 90_000 }, async () => {
+    const bytes = await sharp({ create: { width: 900, height: 1100, channels: 3, background: "#3377aa" } }).composite([{ input: { create: { width: 300, height: 300, channels: 3, background: "#ffcc66" } }, left: 300, top: 400 }]).jpeg({ quality: 95 }).toBuffer();
+    const picture: OverlayPicture = { mediaId: PHOTO, type: "image/jpeg", bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
+    const cases = [
+      { id: "character-intro", layout: "wide", values: { photo: { mediaId: PHOTO }, name: "Tomas Wren" }, pictures: [picture] },
+      { id: "breathing", layout: "tall", values: {}, pictures: [] },
+      { id: "statistic", layout: "wide", values: {}, pictures: [] },
+    ] as const;
+    const page = await puppeteer.launch({ executablePath: CHROME!, headless: true, userDataDir: path.join(root, "preview") });
+    try {
+      await Promise.all(
+        cases.map(async (c, index) => {
+          const canvas = REFERENCE[c.layout];
+          const graphic: MotionGraphic = { ...contentOf(c.id), values: c.values as MotionGraphic["values"], place: NO_PLACEMENT };
+          const [exported, preview] = await Promise.all((["export", "preview"] as const).map((target) => graphicDocument(graphic, { layout: c.layout, target, pictures: c.pictures })));
+          const browser = await OverlayBrowser.launch(index, { signal: AbortSignal.timeout(80_000), executablePath: CHROME!, profileDir: path.join(root, c.id), canvas, fps: 30, frameDeadlineMs: 15_000, loadDeadlineMs: 30_000, served: servedFiles(exported.overlay, exported.fonts) });
+          const tab = await page.newPage();
+          await tab.setViewport({ ...canvas, deviceScaleFactor: 1 });
+          try {
+            const shots = new Map<number, Buffer>();
+            for (const share of [0.1, 0.22, 0.5, 0.95]) {
+              const frame = Math.round(exported.frames * share);
+              const srcdoc = previewOverlayAt(preview.overlay, frame, 30).replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+              await tab.setContent(`<body style="margin:0"><iframe sandbox="" style="display:block;border:0;width:${canvas.width}px;height:${canvas.height}px" srcdoc="${srcdoc}"></iframe>`, { waitUntil: "load" });
+              await tab.frames().find((f) => f !== tab.mainFrame())!.evaluate(async () => void (await Promise.all([document.fonts.ready, ...Array.from(document.images, (i) => i.decode())])));
+              const [a, b] = await Promise.all([pixels(await tab.screenshot({ omitBackground: true })), pixels(await browser.capture(frame))]);
+              expect(a.length).toBe(b.length);
+              let [sum, far] = [0, 0];
+              for (let i = 0; i < a.length; i++) {
+                const d = Math.abs(a[i] - b[i]);
+                sum += d;
+                if (d > 64) far++;
+              }
+              expect(sum / a.length, `${c.id} at ${share}: mean difference`).toBeLessThan(1);
+              expect(far / a.length, `${c.id} at ${share}: pixels far apart`).toBeLessThan(0.002);
+              shots.set(share, b);
+            }
+            // Not vacuous: the moments are not all the same picture.
+            expect(shots.get(0.1)!.equals(shots.get(0.5)!)).toBe(false);
+          } finally {
+            await tab.close();
+            await browser.close();
+          }
+        })
+      );
+    } finally {
+      await page.close();
+    }
+  });
+});

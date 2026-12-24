@@ -70,6 +70,8 @@ export function clipKindName(clip: Clip): string {
       return "Title card";
     case "graphics.lower-third":
       return "Lower third";
+    case "graphics.motion":
+      return "Motion graphic";
     default:
       return "Graphic";
   }
@@ -117,6 +119,8 @@ export function clipLabel(clip: Clip, production: Production, media: readonly Me
     const first = Array.isArray(cues) ? param(cues[0], "text") : undefined;
     return typeof first === "string" && first.trim() ? first.trim() : "No captions yet";
   }
+  const made = param(param(params, "from"), "name");
+  if (clip.capability.id === "graphics.motion") return typeof made === "string" && made.trim() ? made.trim() : "Motion graphic";
   const title = param(params, "title");
   if (typeof title === "string" && title.trim()) return title.trim();
   return clip.capability.id;

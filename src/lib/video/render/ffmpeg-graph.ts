@@ -170,6 +170,33 @@ function motion(layer: VideoLayer, windows: readonly FrameWindow[], display: { w
 /** One frame repeated for the clip's whole length. */
 const held = (frames: number) => [`tpad=stop_mode=clone:stop=${frames}`, `trim=end_frame=${frames}`, "setpts=PTS-STARTPTS"];
 
+/** The input options and first filters that open a video at a source time as SDR: its frames from there, or, `held`, the one frame on screen then. */
+function sourceInput(input: Pick<PlanInput, "dynamicRange" | "display" | "rotation">, sourceInUs: number, fps: number, held: boolean): { options: string[]; steps: string[] } {
+  const openAt = Math.max(0, sourceInUs - PREROLL_US);
+  const shiftUs = sourceInUs - openAt + SELECT_TOLERANCE_US;
+  const options: string[] = [];
+  const steps: string[] = [];
+  if (input.dynamicRange !== "sdr") {
+    if (!input.display) throw new GraphError("an HDR layer's media has no picture size");
+    const hdr = hdrToSdr({ w: input.display.width, h: input.display.height }, input.rotation);
+    options.push(...hdr.input);
+    steps.push(hdr.filter);
+  }
+  // A held frame is opened from the keyframe before, so the frame on screen is found however long ago it began (#513).
+  if (openAt > 0) options.push(...(held ? ["-noaccurate_seek"] : []), "-ss", seconds(openAt));
+  // Shifted so the tolerance-adjusted source time is 0; rounding timestamps up then keeps, for each
+  // output frame, the latest source frame that starts at or before its time.
+  steps.push(`setpts=PTS-${seconds(shiftUs)}/TB`);
+  // A held moment can be after the picture's last frame, where only the sound goes on: the last frame is then repeated up to it,
+  // because a layer of no frames would move everything after it on its track.
+  if (held) steps.push(`fps=fps=${fps}:round=up`, "tpad=stop_mode=clone:stop=-1", "trim=start=0");
+  else steps.push(`fps=fps=${fps}:start_time=0:round=up`);
+  return { options, steps };
+}
+
+/** The same for one moment of a video outside a timeline: a picture a motion graphic shows (#528). */
+export const momentInput = (input: Pick<PlanInput, "dynamicRange" | "display" | "rotation">, atUs: number, fps: number) => sourceInput(input, atUs, fps, true);
+
 /** The filters that turn one layer's input into exactly its clip's frames, placed on the canvas, as yuva444p BT.709. */
 function layerChain(plan: RenderPlan, layer: VideoLayer, index: number, input: PlanInput): { options: string[]; chain: string } {
   const { width, height, fps } = plan.canvas;
@@ -198,25 +225,7 @@ function layerChain(plan: RenderPlan, layer: VideoLayer, index: number, input: P
   }
   const sourceInUs = layer.sourceInUs;
   if (sourceInUs === undefined || !Number.isSafeInteger(sourceInUs) || sourceInUs < 0) throw new GraphError("a video layer has no valid source time");
-  const openAt = Math.max(0, sourceInUs - PREROLL_US);
-  const shiftUs = sourceInUs - openAt + SELECT_TOLERANCE_US;
-  const options: string[] = [];
-  const steps: string[] = [];
-  if (input.dynamicRange !== "sdr") {
-    if (!input.display) throw new GraphError("an HDR layer's media has no picture size");
-    const hdr = hdrToSdr({ w: input.display.width, h: input.display.height }, input.rotation);
-    options.push(...hdr.input);
-    steps.push(hdr.filter);
-  }
-  // A held frame is opened from the keyframe before, so the frame on screen is found however long ago it began (#513).
-  if (openAt > 0) options.push(...(heldFrame ? ["-noaccurate_seek"] : []), "-ss", seconds(openAt));
-  // Shifted so the tolerance-adjusted source time is 0; rounding timestamps up then keeps, for each
-  // output frame, the latest source frame that starts at or before its time.
-  steps.push(`setpts=PTS-${seconds(shiftUs)}/TB`);
-  // A held moment can be after the picture's last frame, where only the sound goes on: the last frame is then repeated up to it,
-  // because a layer of no frames would move everything after it on its track.
-  if (heldFrame) steps.push(`fps=fps=${fps}:round=up`, "tpad=stop_mode=clone:stop=-1", "trim=start=0");
-  else steps.push(`fps=fps=${fps}:start_time=0:round=up`);
+  const { options, steps } = sourceInput(input, sourceInUs, fps, heldFrame);
   return { options, chain: [`[${index}:v:0]${steps.join(",")}`, ...place].join(",") };
 }
 

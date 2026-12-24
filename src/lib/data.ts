@@ -1,4 +1,4 @@
-import { readFile, writeFile, rename, mkdir } from "fs/promises";
+import { readdir, readFile, writeFile, rename, rm, mkdir } from "fs/promises";
 import path from "path";
 import { Mutex } from "async-mutex";
 
@@ -52,9 +52,6 @@ export class DataFileCorruptError extends Error {
 
 const MISSING = Symbol("data-file-missing");
 
-async function ensureDataDir(): Promise<void> {
-  await mkdir(dataDir(), { recursive: true });
-}
 
 /** Reads and parses a data file. Does not take the lock. */
 async function readParsed<T>(filename: string): Promise<T | typeof MISSING> {
@@ -77,8 +74,8 @@ async function readParsed<T>(filename: string): Promise<T | typeof MISSING> {
 
 /** Atomically replaces a data file. Does not take the lock. */
 async function writeParsed<T>(filename: string, data: T): Promise<void> {
-  await ensureDataDir();
   const filePath = filePathFor(filename);
+  await mkdir(path.dirname(filePath), { recursive: true });
   const tmpPath = `${filePath}.tmp`;
   await writeFile(tmpPath, JSON.stringify(data, null, 2), "utf-8");
   await rename(tmpPath, filePath);
@@ -121,5 +118,28 @@ export async function mutateData<T, R>(
     const result = await mutate(data);
     await writeParsed(filename, data);
     return result;
+  });
+}
+
+/** The data files of one folder of `data/`, as names for the functions above; none when the folder is not there. */
+export async function listData(folder: string): Promise<string[]> {
+  try {
+    return (await readdir(filePathFor(folder))).filter((name) => name.endsWith(".json")).map((name) => `${folder}/${name}`);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw err;
+  }
+}
+
+/** Removes a data file while holding its lock; false when it was not there. */
+export async function removeData(filename: string): Promise<boolean> {
+  return getMutex(filename).runExclusive(async () => {
+    try {
+      await rm(filePathFor(filename));
+      return true;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+      throw err;
+    }
   });
 }

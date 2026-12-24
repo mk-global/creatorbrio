@@ -1,0 +1,121 @@
+"use client";
+
+/** What the Motion Graphics section reads (#528): the library, the requests being worked on, and documents to show. */
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import { useApp } from "@/components/app/AppContext";
+import type { GraphicSummary, MotionByHand, MotionJob, MotionPreviewView } from "@/lib/video/motion/library-types";
+import type { CanvasLayout } from "@/lib/video/motion/types";
+import { StudioApiError, type StudioApi } from "@/lib/video/studio/api";
+import { useStudioApi } from "../workspace";
+
+/** How often requests being worked on are asked about. */
+const POLL_MS = 1500;
+
+export const problemOf = (error: unknown): string => (error instanceof StudioApiError && error.message ? error.message : "Something went wrong in the page. Try again.");
+
+export interface MotionLibraryState {
+  graphics: GraphicSummary[] | null;
+  jobs: MotionJob[];
+  unreadable: number;
+  error: string | null;
+  reload(): Promise<void>;
+  setJobs(jobs: MotionJob[]): void;
+}
+
+/** The library, read again whenever a request saves something. */
+export function useMotionLibrary(): MotionLibraryState {
+  const api = useStudioApi();
+  const { toast } = useApp();
+  const [state, setState] = useState<{ graphics: GraphicSummary[] | null; unreadable: number; error: string | null }>({ graphics: null, unreadable: 0, error: null });
+  const [jobs, setJobs] = useState<MotionJob[]>([]);
+
+  const working = useRef(new Set<string>());
+
+  const reload = useCallback(async () => {
+    try {
+      const read = await api.motionLibrary();
+      // One that ended since it was last read is told wherever in the section the person is.
+      for (const job of read.jobs) {
+        if (job.status === "running") working.current.add(job.id);
+        else if (working.current.delete(job.id) && job.status === "done") {
+          const name = read.graphics.find((g) => g.id === job.resultId)?.name;
+          if (name) toast(`${name} is ready.`);
+        }
+      }
+      setState({ graphics: read.graphics, unreadable: read.unreadable, error: null });
+      setJobs(read.jobs);
+    } catch (error) {
+      setState((s) => ({ ...s, error: problemOf(error) }));
+    }
+  }, [api, toast]);
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  const running = jobs.some((j) => j.status === "running");
+  // A saved draft, a better one in its place and an end each change what the library holds.
+  const seen = useRef("");
+  useEffect(() => {
+    if (!running) return;
+    for (const j of jobs) if (j.status === "running") working.current.add(j.id);
+    const timer = setInterval(() => {
+      api.motionJobs().then(
+        (next) => {
+          const now = next.map((j) => `${j.id}${j.status}${j.resultId}${j.note}`).join();
+          if (now !== seen.current && seen.current !== "") void reload();
+          else setJobs(next);
+          seen.current = now;
+        },
+        () => undefined
+      );
+    }, POLL_MS);
+    return () => clearInterval(timer);
+    // The jobs themselves change with every answer; only whether one is running matters to the clock.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, running, reload]);
+
+  return { ...state, jobs, reload, setJobs };
+}
+
+const shown = new Map<string, Promise<MotionPreviewView>>();
+/** A stored graphic's document, kept for the page by what identifies its state. */
+export function storedPreview(api: StudioApi, id: string, state: string, layout: CanvasLayout): Promise<MotionPreviewView> {
+  const key = `${id}@${state}@${layout}`;
+  let preview = shown.get(key);
+  if (!preview) {
+    preview = api.motionPreview(id, layout);
+    shown.set(key, preview);
+    preview.catch(() => shown.delete(key));
+    if (shown.size > 80) shown.delete(shown.keys().next().value!);
+  }
+  return preview;
+}
+
+/** The document of a graphic as it is being set: read a moment after the last change, the newest answer only. */
+export function useDraftPreview(id: string, state: string, layout: CanvasLayout, draft: MotionByHand | null): { preview: MotionPreviewView | null; error: string | null; busy: boolean } {
+  const api = useStudioApi();
+  const [result, setResult] = useState<{ key: string; preview: MotionPreviewView | null; error: string | null }>({ key: "", preview: null, error: null });
+  const key = `${id}@${state}@${layout}@${draft ? JSON.stringify(draft) : ""}`;
+  useEffect(() => {
+    let current = true;
+    const timer = setTimeout(
+      () => {
+        (draft ? api.motionPreview(id, layout, draft) : storedPreview(api, id, state, layout)).then(
+          (preview) => current && setResult({ key, preview, error: null }),
+          // What was shown stays while something is half typed.
+          (error) => current && setResult((r) => ({ key, preview: r.key.startsWith(`${id}@`) && r.key.includes(`@${layout}@`) ? r.preview : null, error: problemOf(error) }))
+        );
+      },
+      draft ? 250 : 0
+    );
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+    // `key` stands for everything read here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, key]);
+  const sameShape = result.key.startsWith(`${id}@`) && result.key.includes(`@${layout}@`);
+  return { preview: sameShape ? result.preview : null, error: result.key === key ? result.error : null, busy: result.key !== key };
+}

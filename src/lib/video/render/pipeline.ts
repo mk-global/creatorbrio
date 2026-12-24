@@ -42,9 +42,9 @@ import { compile, COMPILER_VERSION } from "./compile";
 import { creditsFor, creditsText } from "./credits";
 import { executeRender } from "./execute";
 import { RenderFailure, type ExecuteOptions } from "./execute-types";
-import { bundledFonts } from "./fonts";
 import { buildManifest, type RenderOutput } from "./manifest";
-import { buildOverlay } from "./overlay";
+import { buildOverlay, overlayFonts } from "./overlay";
+import { loadPictures, picturesOf } from "./pictures";
 import { EXPORT_PROFILES } from "./profile";
 import { CREDITS_FILE, PIPELINE_FILES, type RenderPipeline } from "./render-record";
 import { toSrt, toVtt } from "./sidecars";
@@ -118,8 +118,8 @@ export function createRenderPipeline(options: PipelineOptions): RenderPipeline {
       // The store is opened only when a media names a collection, so a render of no collection's media reads nothing more.
       let collections: CollectionStore | null = null;
       const credits = await creditsFor(plan, records, (id) => (collections ??= new CollectionStore(options.media)).read(id));
-      const fonts = await bundledFonts();
-      const overlay = buildOverlay(plan, { catalog, fonts, target: "export" });
+      const fonts = await overlayFonts(plan, catalog);
+      const overlay = buildOverlay(plan, { catalog, fonts, target: "export", pictures: await loadPictures(options.media, records, picturesOf(plan), "export", signal) });
       const media: ExecuteOptions["media"] = new Map(
         plan.inputs.map((input) => {
           const record = records.get(input.mediaId);

@@ -16,10 +16,11 @@ import { createHash } from "node:crypto";
 
 import type { CapabilityCatalog, ClipFrame, Emitted } from "@/lib/video/capabilities/types";
 import { safeZoneFor } from "@/lib/video/capabilities/safe-zone";
-import type { FontAsset, OverlayDocument } from "./execute-types";
+import { MOTION_FONTS, type MotionFontId } from "@/lib/video/motion/fonts";
+import type { FontAsset, OverlayDocument, OverlayPicture } from "./execute-types";
 import { RenderFailure } from "./execute-types";
-import { bundledFace, BUNDLED_FACES, OVERLAY_FONT_CSS, OVERLAY_FONT_FAMILY } from "./fonts";
-import { PREVIEW_META, TIME_RULE } from "./overlay-time";
+import { bundledFace, BUNDLED_FACES, bundledFonts, familyFaces, graphicFonts, OVERLAY_FONT_CSS } from "./fonts";
+import { PREVIEW_META, PREVIEW_PICTURES_META, TIME_RULE } from "./overlay-time";
 import type { GraphicPlacement, RenderPlan } from "./plan";
 
 export { overlayTimeSeconds, PREVIEW_OVERLAY_CSP, previewOverlayAt } from "./overlay-time";
@@ -29,12 +30,46 @@ export const OVERLAY_ORIGIN = "https://overlay.creatorbrio.invalid";
 export const OVERLAY_PATH = "/overlay.html";
 /** The Content-Security-Policy header the export renderer sends with the document: inline styles and same-origin fonts only. */
 export const EXPORT_OVERLAY_CSP = "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'";
+/**
+ * The same for a document whose motion graphics show pictures (#528), which come from memory.
+ * Only their own folder: with the whole origin allowed, the browser also asks for a site icon.
+ */
+export const EXPORT_PICTURES_CSP = `${EXPORT_OVERLAY_CSP}; img-src ${OVERLAY_ORIGIN}/pictures/`;
+
+const pictureKey = (ref: { mediaId: string; frameUs?: number }) => `${ref.mediaId}@${ref.frameUs ?? ""}`;
+/** Where an export document finds a picture: its own hash, so nothing else can stand in for it. */
+export const picturePath = (picture: Pick<OverlayPicture, "sha256" | "type">) => `/pictures/${picture.sha256}.${picture.type === "image/png" ? "png" : "jpg"}`;
 
 export interface OverlayOptions {
   catalog: CapabilityCatalog;
-  /** Every bundled face (`bundledFonts()`), each once. */
+  /** The overlay's own font (`bundledFonts()`) and the families its graphics use, each face once (`overlayFonts()`). */
   fonts: readonly FontAsset[];
   target: "export" | "preview";
+  /** The pictures its motion graphics show (#528). One that is missing is drawn as the graphic's own stand-in in a preview, and refused in an export. */
+  pictures?: readonly OverlayPicture[];
+  /** A document of motion graphics alone, which carries only the fonts they use: the library's previews. */
+  graphicsOnly?: boolean;
+}
+
+/** The families a plan's graphics use beside the overlay's own font (#528). */
+function familiesOf(plan: Pick<RenderPlan, "graphics" | "canvas">, catalog: CapabilityCatalog): Set<MotionFontId> {
+  const families = new Set<MotionFontId>();
+  for (const g of plan.graphics) {
+    const def = catalog.get(g.capability.id, g.capability.version);
+    if (!def?.fonts) continue;
+    const parsed = def.parse(g.capability.params, { durationFrames: g.durationFrames, fps: plan.canvas.fps, canvas: plan.canvas });
+    if (parsed.ok) for (const id of def.fonts(parsed.value)) families.add(id);
+  }
+  return families;
+}
+
+/** The fonts a plan's document needs: the overlay's own, always, and what its motion graphics use. */
+export async function overlayFonts(plan: Pick<RenderPlan, "graphics" | "canvas">, catalog: CapabilityCatalog, graphicsOnly = false): Promise<readonly FontAsset[]> {
+  const families = familiesOf(plan, catalog);
+  if (graphicsOnly) return graphicFonts(families);
+  families.delete("sans");
+  const own = await bundledFonts();
+  return families.size === 0 ? own : [...own, ...(await graphicFonts(families))];
 }
 
 const internal = (message: string) => new RenderFailure("permanent", "internal_error", message);
@@ -46,11 +81,27 @@ const internal = (message: string) => new RenderFailure("permanent", "internal_e
  * capability emits CSS or markup outside the safe subset, or when `fonts` is
  * not exactly the bundled set.
  */
-export function buildOverlay(plan: RenderPlan, options: OverlayOptions): OverlayDocument {
+export function buildOverlay(plan: Pick<RenderPlan, "canvas" | "graphics" | "durationFrames">, options: OverlayOptions): OverlayDocument {
   const { width, height, fps } = plan.canvas;
   if (![width, height, fps].every((n) => Number.isSafeInteger(n) && n > 0)) throw internal("the plan's canvas is malformed");
   const canvas = { width, height };
   const safeZone = safeZoneFor(canvas);
+  const { target } = options;
+  const pictures = new Map((options.pictures ?? []).map((p) => [pictureKey(p), p]));
+  const shown = new Map<string, OverlayPicture>();
+  /** Only an address handed out here may appear in the document. */
+  const sources = new Set<string>();
+  const imageSrc = (ref: { mediaId: string; frameUs?: number }): string | undefined => {
+    const picture = pictures.get(pictureKey(ref));
+    if (!picture) {
+      if (target === "export") throw internal("a motion graphic's picture was not prepared");
+      return undefined;
+    }
+    const src = target === "export" ? picturePath(picture) : `data:${picture.type};base64,${picture.bytes.toString("base64")}`;
+    shown.set(picturePath(picture), picture);
+    sources.add(src);
+    return src;
+  };
 
   const clips = plan.graphics.map((g, index) => {
     if (!Number.isSafeInteger(g.startFrame) || g.startFrame < 0 || !Number.isSafeInteger(g.durationFrames) || g.durationFrames < 1) {
@@ -63,10 +114,10 @@ export function buildOverlay(plan: RenderPlan, options: OverlayOptions): Overlay
     const parsed = def.parse(params, frame);
     if (!parsed.ok) throw internal(`graphic ${g.clipId} has parameters its capability refuses`);
     const prefix = `c${index}`;
-    const emitted = def.emit(parsed.value, { ...frame, prefix, startFrame: g.startFrame, safeZone, fontFamily: OVERLAY_FONT_CSS });
+    const emitted = def.emit(parsed.value, { ...frame, prefix, startFrame: g.startFrame, safeZone, fontFamily: OVERLAY_FONT_CSS, imageSrc });
     try {
       assertSafeCss(emitted.css, prefix);
-      assertSafeHtml(emitted.html, prefix);
+      assertSafeHtml(emitted.html, prefix, sources);
     } catch (error) {
       if (error instanceof UnsafeEmission) throw internal(`capability ${id}@${version} emitted unsafe ${error.part} for graphic ${g.clipId}`);
       throw error;
@@ -74,11 +125,17 @@ export function buildOverlay(plan: RenderPlan, options: OverlayOptions): Overlay
     return emitted;
   });
 
-  const html = assemble(canvas, fontFaces(options.fonts, options.target), clips, options.target);
-  return { html, activeRanges: activeRanges(plan.graphics), sha256: createHash("sha256").update(html).digest("hex") };
+  const fonts = fontFaces(options.fonts, target, familiesOf(plan, options.catalog), options.graphicsOnly === true);
+  const html = assemble(canvas, fonts, clips, target, shown.size > 0);
+  return {
+    html,
+    activeRanges: activeRanges(plan.graphics),
+    sha256: createHash("sha256").update(html).digest("hex"),
+    ...(target === "export" && shown.size > 0 ? { pictures: [...shown.values()] } : {}),
+  };
 }
 
-function assemble(canvas: { width: number; height: number }, fonts: string[], clips: Emitted[], target: OverlayOptions["target"]): string {
+function assemble(canvas: { width: number; height: number }, fonts: string[], clips: Emitted[], target: OverlayOptions["target"], pictures: boolean): string {
   const css = [
     TIME_RULE,
     `html, body { margin: 0; padding: 0; width: ${canvas.width}px; height: ${canvas.height}px; overflow: hidden; background: transparent }`,
@@ -86,23 +143,24 @@ function assemble(canvas: { width: number; height: number }, fonts: string[], cl
     ...fonts,
     ...clips.map((c) => c.css),
   ].join("\n");
-  const meta = target === "preview" ? PREVIEW_META : "";
+  const meta = target === "preview" ? (pictures ? PREVIEW_PICTURES_META : PREVIEW_META) : "";
   return `<!doctype html>\n<html><head><meta charset="utf-8">${meta}<style>\n${css}\n</style></head><body>${clips.map((c) => c.html).join("")}</body></html>\n`;
 }
 
 /** `@font-face` rules for the bundled faces: same-origin URLs for export, `data:` URLs of the bundled bytes for preview. */
-function fontFaces(fonts: readonly FontAsset[], target: OverlayOptions["target"]): string[] {
+function fontFaces(fonts: readonly FontAsset[], target: OverlayOptions["target"], families: ReadonlySet<MotionFontId>, graphicsOnly: boolean): string[] {
   const seen = new Set<string>();
   const rules = fonts.map((font) => {
     const face = bundledFace(font.urlPath);
-    if (!face || font.family !== OVERLAY_FONT_FAMILY || font.weight !== face.weight || seen.has(face.urlPath)) {
+    if (!face || font.family !== face.family || font.weight !== face.weight || seen.has(face.urlPath)) {
       throw internal("the overlay was given a font that is not one of the bundled faces");
     }
     seen.add(face.urlPath);
     const src = target === "export" ? face.urlPath : `data:font/woff2;base64,${font.bytes.toString("base64")}`;
-    return `@font-face { font-family: ${OVERLAY_FONT_CSS}; font-style: normal; font-weight: ${face.weight}; font-display: block; src: url(${src}) format("woff2"); unicode-range: ${face.unicodeRange} }`;
+    return `@font-face { font-family: "${face.family}"; font-style: normal; font-weight: ${face.weight}; font-display: block; src: url(${src}) format("woff2"); ${face.metrics ? `ascent-override: ${face.metrics.ascent}%; descent-override: ${face.metrics.descent}%; line-gap-override: 0%; ` : ""}unicode-range: ${face.unicodeRange} }`;
   });
-  if (seen.size !== BUNDLED_FACES.length) throw internal("the overlay needs every bundled font face");
+  const needed = [...(graphicsOnly ? [] : BUNDLED_FACES), ...[...families].flatMap((id) => familyFaces(id))];
+  if (needed.some((face) => !seen.has(face.urlPath))) throw internal("the overlay needs every bundled font face");
   return rules;
 }
 
@@ -132,14 +190,17 @@ class UnsafeEmission extends Error {
 /** Substrings no capability CSS may contain: loads, imports, fonts, markup, legacy script hooks, escapes, quotes and anything that could fight the preview's pause. */
 const FORBIDDEN_CSS = ["url(", "@import", "@font-face", "@namespace", "</", "<", ">", "expression(", "javascript:", "\\", "'", '"', "!important", "animation-play-state"];
 
+/** The bundled families' names, the only quoted strings a capability may write. */
+const FONT_NAMES = Object.values(MOTION_FONTS).map((f) => f.css);
+
 /**
- * Capability CSS: none of `FORBIDDEN_CSS` (the bundled family name is the one
- * quoted string allowed), and every top-level rule is either
+ * Capability CSS: none of `FORBIDDEN_CSS` (the bundled family names are the
+ * only quoted strings allowed), and every top-level rule is either
  * `@keyframes <prefix>[-name]` or a list of single-class selectors
  * `.<prefix>[-name]`, so a capability can style only its own elements.
  */
 export function assertSafeCss(css: string, prefix: string): void {
-  const lower = css.split(OVERLAY_FONT_CSS).join("").toLowerCase();
+  const lower = FONT_NAMES.reduce((rest, name) => rest.split(name).join(""), css).toLowerCase();
   if (FORBIDDEN_CSS.some((token) => lower.includes(token))) throw new UnsafeEmission("CSS");
   const name = `${prefix}(?:-[a-z0-9]+)?`;
   const keyframes = new RegExp(`^@keyframes ${name}$`);
@@ -166,20 +227,31 @@ export function assertSafeCss(css: string, prefix: string): void {
 /**
  * Capability markup: only balanced `<div>` and `<span>` elements whose only
  * attribute is `class` naming the capability's own classes, and text with no
- * raw `<` or `>` (user text is escaped). That excludes every tag that loads,
- * navigates or runs anything (`script`, `link`, `meta`, `base`, `iframe`,
- * `object`, `embed`, `img`, `svg`, `style`, `form`, `input`) and any
- * `http-equiv`, `style` or event attribute.
+ * raw `<` or `>` (user text is escaped). A motion graphic (#528) may also
+ * draw: an `<svg>` with a `viewBox`, a `<path>` in it with path data and
+ * nothing else, and an `<img>` whose address is one of `sources`, which the
+ * document itself handed out. That excludes every tag that loads anything
+ * else, navigates or runs anything (`script`, `link`, `meta`, `base`,
+ * `iframe`, `object`, `embed`, `style`, `form`, `input`, and in an `<svg>`
+ * `use`, `image`, `a`, `foreignObject` and `animate`) and any `http-equiv`,
+ * `href`, `style` or event attribute.
  */
-export function assertSafeHtml(html: string, prefix: string): void {
+export function assertSafeHtml(html: string, prefix: string, sources: ReadonlySet<string> = new Set()): void {
   const cls = `${prefix}(?:-[a-z0-9]+)?`;
-  const open = new RegExp(`^<(div|span) class="${cls}(?: ${cls})*">$`);
-  const close = /^<\/(div|span)>$/;
+  const classes = `class="${cls}(?: ${cls})*"`;
+  const open = new RegExp(`^<(?:(div|span) ${classes}|(svg) ${classes} viewBox="0 0 [0-9.]+ [0-9.]+"|(path) ${classes} d="[MmLlHhVvCcSsQqTtAaZz0-9eE ,.+-]+" pathLength="1")>$`);
+  const image = new RegExp(`^<img ${classes} src="([^"]+)" alt="">$`);
+  const close = /^<\/(div|span|svg|path)>$/;
   const stack: string[] = [];
   const text = html.replace(/<[^<>]*>/g, (tag) => {
+    const i = image.exec(tag);
+    if (i && sources.has(i[1])) return "";
     const o = open.exec(tag);
     if (o) {
-      stack.push(o[1]);
+      const name = o[1] ?? o[2] ?? o[3];
+      // A path is only drawing inside an svg, and an svg holds nothing else.
+      if ((name === "path") !== (stack.at(-1) === "svg")) throw new UnsafeEmission("markup");
+      stack.push(name);
       return "";
     }
     const c = close.exec(tag);

@@ -1,0 +1,104 @@
+/** What the Motion Graphics Library keeps of a graphic, and what the page and the server exchange about it (#528). */
+import type { LayoutWarning } from "./layout";
+import type { MotionDesign, MotionValues, StyleOverride } from "./types";
+
+export const CATEGORIES = ["character", "title", "lower-third", "timeline", "comparison", "statistic", "quote", "list", "explainer", "wellness", "transition", "other"] as const;
+export type MotionCategory = (typeof CATEGORIES)[number];
+
+/** What a graphic is for, in words an editor, a person or later an automatic one, can choose by. */
+export interface MotionEditorial {
+  /** What it does for the viewer. */
+  purpose: string;
+  /** When it is the right choice. */
+  useWhen: string;
+  /** When it is not. */
+  avoidWhen: string;
+  mood: string[];
+  energy: "calm" | "medium" | "high";
+}
+
+/** Everything about how a graphic looks and what it says by default; what a version keeps. */
+export interface MotionContent {
+  design: MotionDesign;
+  values: MotionValues;
+  style: StyleOverride;
+  speed: number;
+}
+
+export interface MotionVersion {
+  revision: number;
+  /** What was asked for, or what was done, in words. */
+  note: string;
+  by: "starter" | "assistant" | "person";
+  at: string;
+  content: MotionContent;
+}
+
+export interface LibraryGraphic {
+  format: 1;
+  id: string;
+  name: string;
+  description: string;
+  category: MotionCategory;
+  tags: string[];
+  editorial: MotionEditorial;
+  /** A name the person groups graphics under. */
+  collection: string | null;
+  favourite: boolean;
+  /** The brand it was made for; null for every brand. */
+  brandId: string | null;
+  /** The graphic it is a variation of. */
+  parentId: string | null;
+  origin: "starter" | "created" | "variation";
+  revision: number;
+  content: MotionContent;
+  /** How the current state came to be; absent for a graphic's first. */
+  latest?: { note: string; by: MotionVersion["by"] };
+  /** How often the current state was put right after it was first shown, so a page that shows it knows to draw it again. */
+  polished?: number;
+  /** Earlier states, the oldest first; bounded. */
+  versions: MotionVersion[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** A graphic as the library's cards need it. */
+export type GraphicSummary = Pick<LibraryGraphic, "id" | "name" | "description" | "category" | "tags" | "collection" | "favourite" | "brandId" | "parentId" | "origin" | "revision" | "updatedAt"> & { durationSeconds: number };
+
+/** A graphic as its own page needs it: its versions without their content. */
+export type GraphicView = Omit<LibraryGraphic, "versions"> & { versions: Omit<MotionVersion, "content">[] };
+
+/** What a person may change of how a graphic is filed. */
+export type GraphicDetails = Partial<Pick<LibraryGraphic, "name" | "description" | "category" | "tags" | "collection" | "favourite" | "brandId">>;
+/** What a person may set of a graphic by hand. */
+export type MotionByHand = Partial<Pick<MotionContent, "values" | "style" | "speed">>;
+
+/** A graphic as a document to show in a sandboxed frame. */
+export interface MotionPreviewView {
+  html: string;
+  frames: number;
+  fps: number;
+  posterFrame: number;
+  /** What does not fit, as the layout found it. */
+  warnings: LayoutWarning[];
+}
+
+export type JobKind = "create" | "change" | "variation";
+export type JobStage = "waiting" | "designing" | "checking" | "looking" | "saving";
+export interface MotionJob {
+  id: string;
+  kind: JobKind;
+  instruction: string;
+  brandId: string | null;
+  /** The graphic it changes or varies. */
+  graphicId: string | null;
+  status: "running" | "done" | "failed" | "cancelled";
+  stage: JobStage;
+  /** The graphic it made or changed, once saved: before its last look, so it can already be used. */
+  resultId: string | null;
+  error: { code: string; message: string } | null;
+  /** What the maker says about it, for the person. */
+  note: string | null;
+  createdAt: string;
+  updatedAt: string;
+}

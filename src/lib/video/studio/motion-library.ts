@@ -1,0 +1,158 @@
+/**
+ * What the Studio's Motion Graphics section and the editor work out about a
+ * graphic (#528): its words for people, which ones a search shows, and the one
+ * change set that puts one in a video. Pure; the store and the capability stay
+ * the judges.
+ */
+import type { LayoutWarning } from "@/lib/video/motion/layout";
+import { keepValues, imagesOf, NO_PLACEMENT } from "@/lib/video/motion/design";
+import type { GraphicSummary, JobStage, MotionCategory, MotionContent, MotionJob } from "@/lib/video/motion/library-types";
+import { MOTION_LIMITS, type MotionGraphic, type MotionValues } from "@/lib/video/motion/types";
+import { TimeMap } from "@/lib/video/motion/timing";
+import { LIMITS } from "@/lib/video/production/limits";
+import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
+import type { Clip, GraphicsClip, JsonValue, Production, Track } from "@/types/production";
+import { mediaLabel, mediaName } from "./media-placement";
+import type { MediaView, ProductionOp } from "./types";
+
+export const MOTION = { id: "graphics.motion", version: "1.0.0" } as const;
+export const isMotionClip = (clip: Clip): boolean => clip.kind === "graphics" && clip.capability.id === MOTION.id;
+
+export const CATEGORY_LABELS: Record<MotionCategory, string> = {
+  character: "Characters", title: "Titles", "lower-third": "Lower thirds", timeline: "Timelines", comparison: "Comparisons", statistic: "Numbers",
+  quote: "Quotes", list: "Lists", explainer: "Explainers", wellness: "Wellness", transition: "Transitions", other: "Other",
+};
+
+const STAGES: Record<JobStage, string> = {
+  waiting: "Waiting for the one before it",
+  designing: "Designing the animation",
+  checking: "Checking that it draws",
+  looking: "Watching it back and putting right what is off",
+  saving: "Saving",
+};
+/** What is happening with a request now. Once something is saved it says that it can already be used. */
+export const jobStage = (job: Pick<MotionJob, "stage" | "resultId">): string => (job.resultId ? "Ready to use. Taking one more look at it" : STAGES[job.stage]);
+
+export interface LibraryFilter {
+  query: string;
+  category: MotionCategory | null;
+  collection: string | null;
+  favourites: boolean;
+  brandId: string | null;
+}
+export const NO_FILTER: LibraryFilter = { query: "", category: null, collection: null, favourites: false, brandId: null };
+
+/** Every word of the search must be somewhere in the graphic's own words. A brand shows its graphics and those for every brand. */
+export function matching(graphics: readonly GraphicSummary[], filter: LibraryFilter): GraphicSummary[] {
+  const words = filter.query.toLowerCase().split(/\s+/).filter(Boolean);
+  return graphics.filter((g) => {
+    if (filter.category && g.category !== filter.category) return false;
+    if (filter.collection && g.collection !== filter.collection) return false;
+    if (filter.favourites && !g.favourite) return false;
+    if (filter.brandId && g.brandId !== null && g.brandId !== filter.brandId) return false;
+    const text = [g.name, g.description, CATEGORY_LABELS[g.category], g.collection ?? "", ...g.tags].join(" ").toLowerCase();
+    return words.every((w) => text.includes(w));
+  });
+}
+
+export const collectionsOf = (graphics: readonly GraphicSummary[]): string[] => [...new Set(graphics.flatMap((g) => (g.collection ? [g.collection] : [])))].sort((a, b) => a.localeCompare(b));
+
+const PROBLEMS: Record<LayoutWarning["problem"], string> = {
+  cut: "has more words than fit, so some are cut",
+  small: "is very small, because its words are long",
+  outside: "reaches outside the picture",
+  crowded: "does not have room for everything in it",
+};
+/** What does not fit, in words. */
+export const warningText = ({ layer, problem }: LayoutWarning): string => `\u201c${layer}\u201d ${PROBLEMS[problem]}.`;
+
+export const secondsLabel = (seconds: number): string => `${Math.round(seconds * 10) / 10} s`;
+
+// -- in a video -----------------------------------------------------------------
+
+const EXTRA_TRACK = "t-graphics";
+const free = (track: Track, start: number, duration: number) => track.clips.every((c) => c.start >= start + duration || c.start + c.duration <= start);
+
+/** The operations that list the pictures a graphic shows in the production, when it does not list them yet. */
+export function pictureOps(production: Production, graphic: Pick<MotionGraphic, "design" | "values">, media: readonly MediaView[]): ProductionOp[] {
+  const listed = new Set(production.media.map((m) => m.mediaId));
+  const ops: ProductionOp[] = [];
+  for (const { mediaId, frameUs } of imagesOf(graphic)) {
+    if (listed.has(mediaId)) continue;
+    listed.add(mediaId);
+    const view = media.find((m) => m.mediaId === mediaId);
+    ops.push({ op: "addMedia", media: { mediaId, role: frameUs === undefined ? "image" : "b-roll", label: view ? mediaLabel(mediaName(view)) : "Picture in a graphic" } });
+  }
+  return ops;
+}
+
+export type GraphicPlan = { ok: true; summary: string; clipId: string; ops: ProductionOp[] } | { ok: false; reason: string };
+
+/**
+ * Puts a graphic on the timeline at a frame, exactly there: on the titles track
+ * when it has room, else on a graphics track of its own above it, so it never
+ * lands somewhere else than the person chose.
+ */
+export function placeGraphic(production: Production, from: { id: string; name: string }, content: MotionContent, frame: number, clipId: string, media: readonly MediaView[]): GraphicPlan {
+  const { tracks } = production.timeline;
+  const start = Math.max(0, Math.floor(frame));
+  const duration = Math.max(1, Math.round((content.design.duration / content.speed) * production.format.fps));
+  const graphic: MotionGraphic = { ...content, place: NO_PLACEMENT, from: { id: from.id, name: from.name } };
+  const own = (t: Track) => t.kind === "graphics" && (t.id === STUDIO_TRACKS.titles || t.id.startsWith(EXTRA_TRACK));
+  const ops = pictureOps(production, graphic, media);
+  let trackId = tracks.find((t) => own(t) && !(t.kind === "graphics" && t.hidden) && free(t, start, duration))?.id;
+  if (!trackId) {
+    if (tracks.length >= LIMITS.count.tracks) return { ok: false, reason: "This video has as many tracks as it can hold. Move something out of the way on the titles track first." };
+    const taken = new Set(tracks.map((t) => t.id));
+    for (let n = 1; !trackId; n++) if (!taken.has(n === 1 ? EXTRA_TRACK : `${EXTRA_TRACK}-${n}`)) trackId = n === 1 ? EXTRA_TRACK : `${EXTRA_TRACK}-${n}`;
+    // Above everything but the captions, which stay readable over it.
+    const captions = tracks.findIndex((t) => t.id === STUDIO_TRACKS.captions);
+    ops.push({ op: "addTrack", index: captions === -1 ? tracks.length : captions, track: { id: trackId, kind: "graphics", hidden: false, clips: [] } });
+  }
+  ops.push({ op: "insertClip", trackId, clip: { kind: "graphics", id: clipId, start, duration, layer: "front", capability: { ...MOTION, params: graphic as unknown as JsonValue } } });
+  return { ok: true, summary: `Add ${short(from.name)}`, clipId, ops };
+}
+
+const short = (name: string) => (Array.from(name).length > 50 ? `${Array.from(name).slice(0, 49).join("")}…` : name);
+
+/** The graphic a clip holds, or null when its parameters are not one. */
+export function motionOf(clip: GraphicsClip): MotionGraphic | null {
+  const params = clip.capability.params as unknown as Partial<MotionGraphic> | null;
+  if (clip.capability.id !== MOTION.id || clip.capability.version !== MOTION.version || !params?.design?.inputs) return null;
+  return { design: params.design, values: params.values ?? {}, style: params.style ?? {}, speed: params.speed ?? 1, place: { ...NO_PLACEMENT, ...params.place }, ...(params.from ? { from: params.from } : {}) };
+}
+
+/** The frame that shows a placed graphic at its fullest, or null when the clip holds none. */
+export function fullestFrame(production: Production, clipId: string): number | null {
+  const clip = production.timeline.tracks.flatMap((t): Clip[] => t.clips).find((c) => c.id === clipId);
+  const graphic = clip?.kind === "graphics" ? motionOf(clip) : null;
+  if (!clip || !graphic) return null;
+  const { fps } = production.format;
+  const seconds = new TimeMap(graphic.design, clip.duration / fps, graphic.speed).at(graphic.design.poster);
+  return clip.start + Math.min(clip.duration - 1, Math.floor(seconds * fps));
+}
+
+/** Saves what the person set in a clip, listing any picture that is new to the video. */
+export const setGraphicOps = (production: Production, clipId: string, graphic: MotionGraphic, media: readonly MediaView[]): ProductionOp[] => [
+  ...pictureOps(production, graphic, media),
+  { op: "setGraphicParams", clipId, params: graphic as unknown as JsonValue },
+];
+
+/** The library's current design in the place of a clip's, with what the video says and shows kept. */
+export const refreshed = (graphic: MotionGraphic, latest: MotionContent): MotionGraphic => ({ ...graphic, design: latest.design, values: { ...latest.values, ...keepValues(latest.design, graphic.values) } });
+
+/** How long a clip on its track may be, in frames: up to the clip after it. */
+export function lengthRange(production: Production, clip: GraphicsClip): { min: number; max: number } {
+  const { fps } = production.format;
+  const track = production.timeline.tracks.find((t) => (t.clips as { id: string }[]).some((c) => c.id === clip.id));
+  const next = Math.min(...(track?.clips ?? []).filter((c) => c.start >= clip.start + clip.duration).map((c) => c.start), Infinity);
+  return { min: Math.round(MOTION_LIMITS.duration.min * fps), max: next === Infinity ? 600 * fps : next - clip.start };
+}
+
+/** Values with one input changed; back to the design's own when `value` is undefined. */
+export function withValue(values: MotionValues, id: string, value: MotionValues[string] | undefined): MotionValues {
+  const next = { ...values };
+  if (value === undefined) delete next[id];
+  else next[id] = value;
+  return next;
+}
