@@ -819,6 +819,7 @@ A scene is a script section, so its take is its section's narration; the engines
   A scene that also holds narrator lines is not realized: it is held with the material finding `dialogue_not_realized` naming the reason, so its take and captions stay as they are, and narration waits for it (#489).
   A narrator scene shows the film's footage near the evidence of the first observation it cites (`footageCandidates`) on the b-roll track, in pieces of at most 6 s, muted at -96 dB, under its narration and captions, and keeps the brand background and title card when no footage is found; where footage was chosen for its lines it shows that instead ([Footage under narration](#footage-under-narration), #536).
   Narrator footage comes only from the stretch of each film between its first and last spoken words, so opening titles and end credits are not shown under narration (#485).
+  Evidence that itself lies before the first word or after the last, as something only seen can (#537), is shown from there; titles known from the viewing stay out.
   Lines with a picture chosen for them show a held frame or a card there instead ([Pictures](#pictures), #513).
   Footage media the production does not use yet are registered as b-roll first.
   The render waits while a dialogue scene lacks its film clip, or while the pass reports one it cannot realize (the material finding `dialogue_not_realized`, for example without the source library), even when an earlier pass left its clip; the narrator's scenes are still narrated unless a mixed scene holds narration.

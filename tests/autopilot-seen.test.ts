@@ -192,6 +192,25 @@ describe("a video researched from what is seen", { timeout: 120_000 }, () => {
     expect(more.report.findings.some((f) => f.code === "source_collection_changed")).toBe(true);
   });
 
+  it("shows the silent ending a claim was seen in, which film near what is said keeps clear of", async () => {
+    const snapshot = fixtureSnapshot();
+    const signal = snapshot.analyses.find((a) => a.mediaId === CLIP)!;
+    const spoken = signal.transcript.words.at(-1)!.endUs;
+    for (let i = signal.shots.length; i < 16; i++) signal.shots.push({ id: `shot${String(i + 1).padStart(3, "0")}`, startUs: i * 4_000_000, endUs: (i + 1) * 4_000_000 });
+    signal.scenes.push({ id: "scene004", startUs: 24_000_000, endUs: 64_000_000, shotIds: signal.shots.slice(6).map((s) => s.id), characters: [], summary: "Nobody speaks on the quay." });
+    signal.durationUs = 64_000_000;
+    const ending = storedMoment(signal.shots, 2, 12, 15, { seen: LETTER });
+    const section = (at: number) => SCRIPT.chapters[at].sections[0];
+    await answer("director", { ...SCRIPT, chapters: SCRIPT.chapters.map((c, i) => ({ ...c, sections: [{ ...section(i), lines: section(i).lines.map((l) => ({ ...l, picture: null })) }] })) });
+    const library = createSourceLibrary(snapshot);
+    await registerMedia(ws.workdir, [film(CLIP, library)]);
+    const { run } = await pass(library, { seen: moments({ ...SEEN, shots: signal.shots, moments: [SEEN.moments[0], ending] }) });
+    expect(run.state, run.reason ?? "").toBe("idle");
+    const shown = (await doc()).timeline.tracks.flatMap((t) => t.clips as Clip[]).flatMap((c) => (c.kind === "video" && c.source.mediaId === CLIP ? [c.source.inUs] : []));
+    expect(shown.length).toBeGreaterThan(0);
+    expect(shown.every((at) => at > spoken)).toBe(true);
+  });
+
   it("finds the scenes to read in a collection too long to read whole, once", async () => {
     const { run, report } = await pass(long);
     expect(run.state, run.reason ?? "").toBe("idle");

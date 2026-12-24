@@ -3262,9 +3262,11 @@ export class Pass {
         const nearest = (to: SourceRange, frames: number, own: readonly SourceRange[]): SourceRange | null => {
           const shown = [...placed, ...own, ...stands];
           const aside = asides(to.mediaId).filter((r) => r.outUs <= to.inUs || to.outUs <= r.inUs);
+          // Unless the evidence is in one: a claim can rest on something seen before the first word or after the last (#537).
+          const silent = outsideSpeech(to.mediaId).filter((r) => r.outUs <= to.inUs || to.outUs <= r.inUs);
           const unshown = [[...shown, ...chosenMoments], [...shown, ...picturesOf(chosenMoments)], shown];
           for (const exclude of [...unshown.map((e) => [...e, ...aside]), ...unshown, [...placed, ...own], own, []]) {
-            const [found] = footageCandidates(library, to, { durationUs: framesToSourceSpanUs(frames, this.doc.format.fps), exclude: [...exclude, ...outsideSpeech(to.mediaId), ...never(to.mediaId)], limit: 1 });
+            const [found] = footageCandidates(library, to, { durationUs: framesToSourceSpanUs(frames, this.doc.format.fps), exclude: [...exclude, ...silent, ...never(to.mediaId)], limit: 1 });
             if (found) return found.range;
           }
           return null;
