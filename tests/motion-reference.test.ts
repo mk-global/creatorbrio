@@ -8,7 +8,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink
 import { tmpdir } from "node:os";
 import path from "node:path";
 import sharp from "sharp";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { claudeMotionCaller, MotionFailure, type MotionCall } from "@/lib/video/motion/assistant";
 import type { GraphicView, MotionJob } from "@/lib/video/motion/library-types";
@@ -92,7 +92,7 @@ const correct = (id: string, a: ReferenceAnimation, change: Record<string, unkno
 /** A clip of the test's own, so nothing another test did to one matters. */
 let copies = 0;
 const own = async () => {
-  const to = path.join(clips, `own-${++copies}.mp4`);
+  const to = path.join(clips, `Secret Channel, copy ${++copies}.mp4`);
   await writeFile(to, await readFile(clip));
   return to;
 };
@@ -136,6 +136,12 @@ beforeEach(async () => {
   calls.length = 0;
   answers = { study: studied, find: () => ({ sheets: [], found: [] }), design: () => designed(), look: () => ({ good: true }) };
   await fresh();
+});
+
+// Whatever is asked of Claude, it is never told what the video is called or where it is.
+afterEach(() => {
+  const told = calls.map((c) => c.input + c.system + [...c.files.keys()].join()).join();
+  for (const secret of ["Secret Channel", "Somebody Private", workdir]) expect(told).not.toContain(secret);
 });
 
 describe.skipIf(FFMPEG_MISSING)("choosing a video", () => {
@@ -388,6 +394,26 @@ describe.skipIf(FFMPEG_MISSING)("making a graphic from it", () => {
     expect(JSON.stringify((await graphic((await settled())[0].resultId!)).content)).toContain("Deepfield");
   });
 
+  it("counts only what the person wrote as theirs: a name that stayed in small letters does not excuse itself", async () => {
+    answers.study = async (c) => ({ sheets: await codes(c), verdict: "graphic", why: "A mark.", technique: { ...TECHNIQUE, summary: "The deepfield wordmark grows." } });
+    const { id, animation } = await study();
+    expect(animation.technique!.summary).toContain("deepfield");
+    const design = structuredClone(DESIGN);
+    (design.inputs.find((i) => "default" in i && typeof i.default === "string")! as { default: string }).default = "Deepfield";
+    let first = true;
+    answers.design = () => (first ? ((first = false), designed({ design })) : designed());
+    // Correcting another line does not make this one theirs.
+    const corrected = await correct(id, animation, { steps: ["0.0 s: It grows from the middle."] });
+    await make(id, animation);
+    expect(JSON.stringify((await graphic((await settled())[0].resultId!)).content)).not.toMatch(/deepfield/i);
+    expect(made("design")).toHaveLength(2);
+    // Written by them, it is.
+    await correct(id, corrected.body.reference.animations[0], { summary: "Our own Deepfield wordmark grows." });
+    answers.design = () => designed({ design });
+    await make(id, animation);
+    expect(JSON.stringify((await graphic((await settled())[0].resultId!)).content)).toContain("Deepfield");
+  });
+
   it("uses the description as it was when asked, whatever is corrected or forgotten meanwhile", async () => {
     const { id, animation } = await study();
     let go = () => {};
@@ -451,7 +477,7 @@ describe.skipIf(FFMPEG_MISSING)("finding the best graphics of a whole video", ()
     long = await makeReferenceClip(clips, "long.mp4", { seconds: 40, at: [6, 18, 30] });
   }, 60_000);
   const longOne = async () => {
-    const to = path.join(clips, `long-${++copies}.mp4`);
+    const to = path.join(clips, `Secret Channel, long ${++copies}.mp4`);
     await writeFile(to, await readFile(long));
     return add(to);
   };

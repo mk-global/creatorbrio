@@ -5,7 +5,7 @@ import { brandStyle } from "@/lib/video/motion/brand";
 import type { MotionJob } from "@/lib/video/motion/library-types";
 import { lookEvery } from "@/lib/video/motion/reference";
 import { mostCalls } from "@/lib/video/motion/reference-types";
-import { copiedFrom, readTechnique, shownOf, techniqueBrief } from "@/lib/video/motion/technique";
+import { copiedFrom, readTechnique, shownOf, stretchAround, techniqueBrief } from "@/lib/video/motion/technique";
 import { againOf, clock, inBrandOf, jobStage, momentOf, refreshed, stretchAt } from "@/lib/video/studio/motion-library";
 import { STARTERS } from "@/lib/video/motion/starters";
 import { DEFAULT_BRAND, type Brand } from "@/types/brand";
@@ -30,6 +30,13 @@ describe("moments", () => {
 it("looks often in a short video, every two seconds in most, and less often only when there would be too many", () => {
   expect([20, 60, 180, 1_200, 2_160, 7_200].map((s) => Number(lookEvery(s * S).toFixed(2)))).toEqual([0.5, 0.5, 1.5, 2, 2, 6.67]);
   expect(mostCalls(5)).toBe(32);
+});
+
+it("studies a graphic from before it was seen, and always has some of what was seen", () => {
+  expect(stretchAround({ first: 10, last: 11 }, 2, 60 * S)).toEqual({ startUs: 8 * S, endUs: 13 * S });
+  expect(stretchAround({ first: 0.5, last: 59 }, 2, 60 * S)).toEqual({ startUs: 0, endUs: 8 * S });
+  // One picture every ten seconds, as in three hours of video.
+  expect(stretchAround({ first: 3_000, last: 3_000 }, 10, 10_800 * S)).toEqual({ startUs: 2_996 * S, endUs: 3_004 * S });
 });
 
 it("asks once more for the same thing, and for the rest of a search rather than all of it", () => {
@@ -75,10 +82,19 @@ describe("a reference's own words", () => {
     expect(told(`A ${word} line grows.`, { words: [word], marks: [] })).toBe(`A ${word} line grows.`);
   });
 
+  it("are never figures or small words, which would take the times out of the description", () => {
+    const leftOut = { words: ["0.5", "1.5", "10 000", "in the", "the first", "of the"], marks: ["24", "5%"] };
+    const what = "The bars grow over about 1.5 seconds, 0.5 seconds apart, the first in the middle of the line, 24 pixels high.";
+    expect(readTechnique({ summary: "s", steps: [{ at: 0, what }], leftOut }, 9)!.technique.steps).toEqual([`0.0 s: ${what}`]);
+    expect(copiedFrom(leftOut, ["24 of the first in the 0.5 to 1.5 range"], "")).toEqual([]);
+    // A title that is a year still is one.
+    expect(copiedFrom({ words: [], marks: ["1917"] }, ["1917"], "")).toEqual(["1917"]);
+  });
+
   it("are said to be the person's correction only when it was one", () => {
     const { technique } = readTechnique({ summary: "s", steps: [{ at: 0, what: "It grows." }] }, 3)!;
     expect(techniqueBrief(technique)).not.toContain("put right by them");
-    expect(techniqueBrief({ ...technique, corrected: true })).toContain("put right by them");
+    expect(techniqueBrief({ ...technique, corrected: [] })).toContain("put right by them");
   });
 
   it("are taken out of every sentence of the description", () => {

@@ -267,8 +267,8 @@ const COMPARED = `ONE PICTURE FILE IS NOT YOUR WORK: "reference.jpg" is the vide
 /** What an answer took from the reference that is not its to use, as problems to put right. */
 function copiedBy(answer: Record<string, unknown>, { reference, instruction, from, brand }: MotionRequest): string[] {
   if (!reference) return [];
-  // What the description says of names is the person's: those read in the video were taken out of it.
-  const own = [instruction, brand?.name ?? "", reference.technique.summary, ...reference.technique.steps, ...(from ? [from.name, ...wordsOf({ design: from.content.design }), JSON.stringify(from.content.values)] : [])].join("\n");
+  // Of the description only what the person wrote is theirs: a name in small letters may have stayed in the rest.
+  const own = [instruction, brand?.name ?? "", ...(reference.technique.corrected ?? []), ...(from ? [from.name, ...wordsOf({ design: from.content.design }), JSON.stringify(from.content.values)] : [])].join("\n");
   return copiedFrom(reference.leftOut, wordsOf(answer), own, shownOf(answer)).map((phrase) => `- the words "${phrase}" come from the video that was studied: use others of your own`);
 }
 

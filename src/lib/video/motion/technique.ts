@@ -232,15 +232,23 @@ export async function findGraphics(file: ReferenceFile, { count, ask, looked = [
   const kept: (Seen & Found)[] = [];
   const kinds = new Set<string>();
   for (const f of found.sort((a, b) => b.worth - a.worth)) {
-    // It came some time after the picture before it, and left some time before the one after.
-    const startUs = Math.round(Math.max(0, f.first - every) * 1e6);
-    const endUs = Math.min(file.durationUs, startUs + REFERENCE_LIMITS.stretchUs, Math.round((f.last + every) * 1e6));
+    const { startUs, endUs } = stretchAround(f, every, file.durationUs);
     if (endUs - startUs < REFERENCE_LIMITS.shortestUs || kinds.has(f.kind.toLowerCase()) || kept.some((k) => together(k, f))) continue;
     kinds.add(f.kind.toLowerCase());
     kept.push({ ...f, startUs, endUs });
     if (kept.length === count) break;
   }
   return kept.map(({ startUs, endUs, why }) => ({ startUs, endUs, why }));
+}
+
+/**
+ * What to study of a graphic that was seen. It came some time after the picture
+ * before it, and left some time before the one after; where those are far apart,
+ * in a very long video, half of the study is kept for what was seen.
+ */
+export function stretchAround({ first, last }: Pick<Seen, "first" | "last">, every: number, durationUs: number): { startUs: number; endUs: number } {
+  const startUs = Math.round(Math.max(0, first - Math.min(every, REFERENCE_LIMITS.stretchUs / 2e6)) * 1e6);
+  return { startUs, endUs: Math.min(durationUs, startUs + REFERENCE_LIMITS.stretchUs, Math.round((last + every) * 1e6)) };
 }
 
 /** Whether two graphics were seen at the same time, so that one look at them would show both. One that only follows the other is another graphic. */
@@ -254,16 +262,22 @@ function together(a: Seen, b: Seen): boolean {
 /** Words as they compare: small letters and digits with one space between them. */
 const bare = (text: string): string => ` ${text.replace(/[\u2120\u2122\u00a9\u00ae]/g, " ").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim()} `;
 
-/** What of the reference counts as copied: any name or mark, and a phrase of two words or more. Single ordinary words are nobody's. */
-function phrasesOf({ words, marks }: LeftOut): string[] {
-  return [...marks.map(bare).filter((m) => m.trim().length > 1 && !SMALL.has(m.trim())), ...words.map(bare).filter((w) => w.trim().includes(" "))];
+const lettersIn = (text: string): string[] => [...new Set(bare(text).trim().split(" "))].filter((word) => /\p{L}/u.test(word) && !SMALL.has(word));
+/**
+ * What of the reference counts as copied: a name or mark, and a phrase with two
+ * words that say something. An ordinary word alone, small words together and
+ * figures are nobody's: a time in the description is not one read on a chart.
+ */
+function theirsOf({ words, marks }: LeftOut): string[] {
+  const named = (mark: string) => (lettersIn(mark).length > 0 && bare(mark).trim().length > 1) || /^\d{3,}$/.test(bare(mark).trim());
+  return [...marks.filter(named), ...words.filter((phrase) => lettersIn(phrase).length > 1)];
 }
 
 /** Words too small to stand for a name they are part of. */
 const SMALL = new Set("a an and at by de do for from go he if in is it la le me my no of on or our she so the to up us we who with you your".split(" "));
 /** The words of a name of several, each of which gives it away; none for a name of one word, which counts as a whole. */
 function partsOf(mark: string): string[] {
-  const parts = [...new Set(bare(mark).trim().split(" "))].filter((part) => part.length > 1 && !SMALL.has(part));
+  const parts = lettersIn(mark).filter((part) => part.length > 1);
   return parts.length > 1 ? parts : [];
 }
 const wordsIn = (part: string) => new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${part}(?![\\p{L}\\p{M}\\p{N}])`, "giu");
@@ -281,7 +295,7 @@ export function copiedFrom(leftOut: LeftOut, held: readonly string[], asked: str
   const own = bare(asked);
   const all = held.map(bare);
   const viewed = shown.join("\n");
-  const whole = phrasesOf(leftOut).filter((phrase) => !own.includes(phrase) && all.some((text) => text.includes(phrase)));
+  const whole = theirsOf(leftOut).map(bare).filter((phrase) => !own.includes(phrase) && all.some((text) => text.includes(phrase)));
   const split = leftOut.marks.filter((mark) => inParts(partsOf(mark), viewed) && !partsOf(mark).every((part) => own.includes(` ${part} `))).map(bare);
   return [...new Set([...whole, ...split])].map((phrase) => phrase.trim());
 }
@@ -294,9 +308,8 @@ export function copiedFrom(leftOut: LeftOut, held: readonly string[], asked: str
  */
 function withoutCopied(text: string, leftOut: LeftOut, whole: string): string {
   let out = text;
-  for (const phrase of [...leftOut.marks, ...leftOut.words.filter((w) => bare(w).trim().includes(" "))].sort((a, b) => b.length - a.length)) {
+  for (const phrase of theirsOf(leftOut).sort((a, b) => b.length - a.length)) {
     const parts = bare(phrase).trim().split(" ").filter(Boolean);
-    if (parts.length === 0 || parts.join("").length < 2 || (parts.length === 1 && SMALL.has(parts[0]))) continue;
     out = out.replace(new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${parts.join("[^\\p{L}\\p{M}\\p{N}]+")}(?![\\p{L}\\p{M}\\p{N}])`, "giu"), (found) => (parts.length === 1 && !capital(found) ? found : "\u2026"));
   }
   for (const parts of leftOut.marks.map(partsOf)) {

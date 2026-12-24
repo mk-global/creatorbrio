@@ -62,7 +62,9 @@ export function correctReference(request: Request, id: string): Promise<Response
     await changeAnimation(id, f.animationId, (animation) => {
       if (!animation.technique) throw new NotStudied();
       if (animation.revision !== f.revision) throw new ReferenceConflict();
-      animation.technique = { ...animation.technique, summary, steps, corrected: true };
+      const before = animation.technique;
+      const read = [before.summary, ...before.steps].filter((line) => !before.corrected?.includes(line));
+      animation.technique = { ...before, summary, steps, corrected: [summary, ...steps].filter((line) => !read.includes(line)) };
       animation.revision += 1;
     });
     return okResponse({ reference: referenceView(await getReference(id)) });

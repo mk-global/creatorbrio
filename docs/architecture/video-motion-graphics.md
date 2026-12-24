@@ -138,9 +138,9 @@ The person can see and correct what was understood, and the designer never sees 
 
 **Against copying.** The description is kept apart from what belongs to the video (`LeftOut`: phrases, names, titles, marks), which is taken out of every sentence.
 A longer name is also recognised in parts: a word of it written as a name leaves the description, and a design whose texts together show every word of it counts as holding it.
-A title that is only a small word such as "It" is nobody's.
-A design that holds a name or mark, or a phrase of two words or more, is sent back; a correction that does is dropped.
-Words the person asks for are theirs to use.
+A title that is only a small word such as "It", and figures, are nobody's.
+A design that holds a name or mark, or a phrase with two words that say something, is sent back; a correction that does is dropped.
+Words the person asks for, or wrote into the description, are theirs to use.
 This compares words. That no picture, logo or artwork is imitated rests on the designer not being shown any it could recognise.
 
 **Against guessing.** Every sheet of pictures has a code printed on it that the answer must give back, and a call in which Claude was not allowed to open a picture fails. An answer about pictures that were not seen is worse than none.
@@ -212,7 +212,7 @@ None of that exists yet, and nothing here is a stub for it.
 - A graphic is changed as a whole, in words or by its properties; there is no layer or keyframe editor.
 - Movement is read from pictures up to thirty times a second, so a time is right to about a tenth of a second and how a movement settles is an estimate. A softly settling movement looks finished about halfway through its time, so the designer is told to give it longer than was read.
   The person's corrections win over it.
-- A search sees one picture every half second to two seconds: a graphic that is there for less can be missed. Going to its moment finds it.
+- A search sees one picture every half second to two seconds, and fewer in a video over 36 minutes: a graphic that is there for less can be missed. Going to its moment finds it.
 - A graphic longer than eight seconds is studied in its first eight.
 - What the format cannot do, such as one shape turning into another or a camera moving through a scene, is replaced by something that feels alike, and the description says so.
 - An export of full-screen graphics takes a few seconds for each second of video.

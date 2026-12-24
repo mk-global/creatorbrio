@@ -64,6 +64,7 @@ async function eachPicture(file: ReferenceFile, frames: Frames, take: (picture: 
   const { width, height, rate, count } = frames;
   const { dynamicRange, rotation } = file.video;
   const { options, steps } = stretchInput({ dynamicRange, rotation, display: displaySize(file.video) }, frames.fromUs, rate);
+  const unread = frames.coarse ? "This video could not be read through. Go to a moment of it and study that instead." : "These seconds of the video could not be read. Choose others.";
   const size = width * height * 3;
   let held: Buffer[] = [];
   let bytes = 0;
@@ -90,9 +91,9 @@ async function eachPicture(file: ReferenceFile, frames: Frames, take: (picture: 
     if (!(error instanceof ToolError) || error.reason === "aborted") throw error;
     if (error.reason === "missing") throw new ReferenceFailure("tool_missing", "FFmpeg is not installed, so videos cannot be read.");
     await sameFile(file);
-    throw new ReferenceFailure("unreadable_stretch", "These seconds of the video could not be read. Choose others.");
+    throw new ReferenceFailure("unreadable_stretch", unread);
   }
-  if (given === 0) throw new ReferenceFailure("unreadable_stretch", "These seconds of the video could not be read. Choose others.");
+  if (given === 0) throw new ReferenceFailure("unreadable_stretch", unread);
   return given;
 }
 

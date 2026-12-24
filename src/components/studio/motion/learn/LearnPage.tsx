@@ -47,8 +47,8 @@ function Studied({ id, library, onLibrary, onLearn, onOpen }: Props) {
   const { toast } = useApp();
   const { reference, setReference, error, reload, jobs } = useReference(id, library.jobs);
   const { ask, again, cancel, dismiss } = useMotionRequests(library);
-  const [sending, setSending] = useState<"search" | "study" | null>(null);
-  const [problem, setProblem] = useState<{ at: "search" | "study"; message: string } | null>(null);
+  const [sending, setSending] = useState<"search" | "study" | "resume" | null>(null);
+  const [problem, setProblem] = useState<{ at: "search" | "study" | "resume"; message: string } | null>(null);
   // The person's choice, or the newest there is.
   const [chosen, setChosen] = useState<string | null | undefined>(undefined);
   const [forgetting, setForgetting] = useState(false);
@@ -91,7 +91,7 @@ function Studied({ id, library, onLibrary, onLearn, onOpen }: Props) {
   const told = [...jobs, ...changing.filter((j) => !jobs.includes(j))].filter((j) => j.status === "running" || j.status === "failed");
   const shown = chosen === undefined ? (animations.find((a) => a.technique || a.graphicId)?.id ?? animations[0]?.id ?? null) : chosen;
 
-  const request = async (at: "search" | "study", body: Omit<MotionAsk, "referenceId">) => {
+  const request = async (at: "search" | "study" | "resume", body: Omit<MotionAsk, "referenceId">) => {
     setSending(at);
     setProblem(null);
     try {
@@ -125,9 +125,14 @@ function Studied({ id, library, onLibrary, onLearn, onOpen }: Props) {
         {stopped && (
           <div className="flex flex-wrap items-center gap-3 rounded-[12px] bg-early-bg px-4 py-3 text-[14px] text-ink">
             <span className="min-w-0 flex-1 basis-[240px]">{search.looked ? `${left.length === 1 ? "One graphic that was found is" : `${left.length} graphics that were found are`} not made yet.` : "Looking through this video stopped before it was done."} What is done already is not done again.</span>
-            <button type="button" className="btn btn-quiet btn-sm" disabled={sending !== null} onClick={() => void request("search", { kind: "search", instruction: "", resume: true })}>
+            <button type="button" className="btn btn-quiet btn-sm" disabled={sending !== null} onClick={() => void request("resume", { kind: "search", instruction: "", resume: true })}>
               Go on
             </button>
+            {problem?.at === "resume" && (
+              <p role="alert" className="basis-full text-alert">
+                {problem.message}
+              </p>
+            )}
           </div>
         )}
         {nothing && (

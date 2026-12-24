@@ -82,7 +82,7 @@ export function AnimationCard({ reference, animation, graphic, working, waiting,
       setSaying("");
     });
 
-  const name = technique?.name ?? (problem ? "Nothing to learn from here" : working ? "Being studied" : waiting ? "Next to be studied" : "Not studied");
+  const name = technique?.name ?? (problem ? (problem.code === "no_graphic" ? "Nothing to learn from here" : "Could not be studied") : working ? "Being studied" : waiting ? "Next to be studied" : "Not studied");
   return (
     <li className="panel">
       <h3>

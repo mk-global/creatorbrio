@@ -37,8 +37,8 @@ export interface Technique {
   /** It was already there when the stretch began, or still there when it ended, so that arrival or exit was not seen. */
   startsBefore: boolean;
   endsAfter: boolean;
-  /** The person put it into their own words. */
-  corrected?: true;
+  /** The lines of it the person wrote; there once they corrected anything. */
+  corrected?: string[];
 }
 
 /** What belongs to the reference and must not appear in a graphic: phrases read in it, and names, titles and marks. */
