@@ -61,6 +61,8 @@ export interface PictureLayout {
   /** The longest piece of moving footage, in frames, and the lengths a stretch of it is cut into. */
   longest: number;
   pieces: (frames: number) => number[];
+  /** What the film beside a held frame must not show of its video: it stops there. The frame itself is shown all the same. */
+  avoid: (mediaId: string) => readonly SourceRange[];
   /** What else is shown for a length, given what the scene shows already and how many frames into the scene it starts; null when there is nothing. */
   film: (frames: number, used: readonly SourceRange[], at: number) => SceneShot | null;
 }
@@ -83,12 +85,12 @@ function windowsOf({ fps, frames, pictures }: PictureLayout, least: number): Win
   return windows;
 }
 
-/** The frames of its own shot that can play after a held frame, or before it, up to what the scene shows already. */
-function playable(window: Window | undefined, way: "after" | "before", used: readonly SourceRange[], { fps, longest }: PictureLayout): number {
+/** The frames of its own shot that can play after a held frame, or before it, up to what the scene shows already or must not show. */
+function playable(window: Window | undefined, way: "after" | "before", used: readonly SourceRange[], { fps, longest, avoid }: PictureLayout): number {
   if (window?.shows.kind !== "hold") return 0;
   const { mediaId, frameUs, stretch } = window.shows;
   let { inUs, outUs } = stretch;
-  for (const r of used) {
+  for (const r of [...used, ...avoid(mediaId)]) {
     if (r.mediaId !== mediaId) continue;
     if (r.outUs <= frameUs) inUs = Math.max(inUs, r.outUs);
     else if (r.inUs >= frameUs) outUs = Math.min(outUs, r.inUs);

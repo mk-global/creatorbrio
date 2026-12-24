@@ -367,6 +367,9 @@ export function aroundPicture(library: SourceLibrary, m: ChosenMoment, durationU
 /** The instants of chosen pictures, to leave out of footage shown for anything else. */
 export const picturesOf = (moments: readonly ChosenMoment[]): SourceRange[] => moments.map((m) => ({ mediaId: m.mediaId, inUs: m.atUs, outUs: m.atUs + 1 }));
 
+/** The shots around chosen pictures, which play while their lines are said. */
+export const shotsAround = (moments: readonly ChosenMoment[], shotsOf: ShotsOf): SourceRange[] => moments.flatMap((m) => rangesIn(m.mediaId, [aroundUs(shotsOf(m.mediaId), m.atUs)]));
+
 const holdsPicture = (r: SourceRange, m: ChosenMoment): boolean => r.mediaId === m.mediaId && r.inUs <= m.atUs && m.atUs < r.outUs;
 
 export interface FilmRules {

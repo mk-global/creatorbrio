@@ -51,8 +51,8 @@ const SHOTS = library.analysis(CLIP)!.shots;
 const TITLED = 6;
 
 /** What the library holds when these are all the moments it has seen in the film. */
-const seeing = (moments: MediaUnderstanding["moments"]): { moments: PassDeps["moments"] } => {
-  const seen = { ...SEEN, moments };
+const seeing = (moments: MediaUnderstanding["moments"], shots = SHOTS): { moments: PassDeps["moments"] } => {
+  const seen = { ...SEEN, moments, shots };
   return { moments: { holds: async () => ({ watched: [seen], index: new MomentIndex(findablesOf(seen, "Signal", false)) }) } };
 };
 
@@ -141,6 +141,8 @@ async function doc(): Promise<Production> {
 const film = (d: Production, sceneId: string) => (d.timeline.tracks.find((t) => t.id === "t-images")!.clips as Clip[]).filter((c): c is VideoClip => c.sceneId === sceneId && c.kind === "video").sort((a, b) => a.start - b.start);
 /** Whether the two narrator scenes show any of the same film. */
 const repeated = (d: Production) => film(d, "scene-2").some(({ source: a }) => film(d, "scene-3").some(({ source: b }) => a.inUs < b.outUs && b.inUs < a.outUs));
+/** The clips that show film an earlier one shows. */
+const twice = (clips: VideoClip[]) => clips.filter(({ source: a }, i) => clips.slice(0, i).some(({ source: b }) => a.mediaId === b.mediaId && a.inUs < b.outUs && b.inUs < a.outUs)).map((c) => [c.id, c.source.inUs / S, c.source.outUs / S]);
 const shows = (clip: VideoClip, momentAt: number) => clip.source.inUs <= momentAt * S && momentAt * S < clip.source.outUs;
 const bought = (role: ModelRole) => calls.filter((c) => c.role === role).length;
 const codes = (report: { findings: Array<{ code: string }> }) => report.findings.map((f) => f.code);
@@ -425,6 +427,78 @@ describe("footage chosen for what the narration means", { timeout: 120_000 }, ()
     expect(film(after, "scene-3").length).toBeGreaterThan(0);
     expect(film(after, "scene-3").some((c) => showsShot(c, at))).toBe(false);
     expect((await pass(titled)).report.committedChangeSets).toBe(0);
+  });
+
+  it.each([
+    ["nothing is chosen", { nothing: true }],
+    ["a picture is chosen for each line", CHOICE],
+  ])("shows no film twice in a film told as a memory throughout, when %s", async (_, answered) => {
+    await answer("footage-editor", answered);
+    const remembered = SHOTS.map((s, i) => ({ ...(SEEN.moments.find((m) => m.firstShotId === s.id) ?? storedMoment(SHOTS, 20 + i, i, i)), told: "remembered" as const }));
+    await pass(seeing(remembered));
+    const made = await doc();
+    const shown = made.storyboard!.scenes.flatMap((s) => film(made, s.id));
+    expect(shown.length).toBeGreaterThan(4);
+    expect(twice(shown)).toEqual([]);
+  });
+
+  describe("around a frame the person holds", () => {
+    /** Holds a frame for one of the second scene's two lines (after the first its shot plays on, before the second it runs up), and returns the video once it is laid out. */
+    const holding = async (line: 0 | 1, frameS: number, options: Parameters<typeof pass>[0]) => {
+      const { id: sceneId, visual, scriptLineIds } = (await doc()).storyboard!.scenes[1];
+      await edit([{ op: "editScene", sceneId, patch: { visual: { ...visual, pictures: [{ kind: "hold", lineId: scriptLineIds[line], mediaId: CLIP, frameUs: frameS * S, move: "push-in", purpose: "Who is meant." }] } } }]);
+      await pass(options);
+      const d = await doc();
+      expect(d.timeline.tracks.find((t) => t.id === "t-images")!.clips).toContainEqual(expect.objectContaining({ sceneId, kind: "still", frameUs: frameS * S }));
+      return d;
+    };
+    /** The library's shot from 32 to 36 s, which the viewing cut in two, with a name printed over the second. */
+    const CUT = SHOTS.flatMap((s, i) => (i === 8 ? [{ ...s, endUs: 34 * S }, { ...s, id: "shot009b", startUs: 34 * S }] : [s]));
+    const cut = (moment: MediaUnderstanding["moments"][number]) => seeing([moment], CUT);
+    const named = cut(storedMoment(CUT, 1, 8, 9, { printed: [{ startUs: 34 * S, endUs: 36 * S, words: "A name" }] }));
+    const over = (clips: VideoClip[], from: number, to: number) => clips.filter(({ source }) => source.inUs < to * S && from * S < source.outUs);
+
+    it("plays no film with words printed over it, and keeps a frame that has them", async () => {
+      await answer("footage-editor", { nothing: true });
+      await pass(named);
+      const beside = film(await holding(0, 33, named), "scene-2");
+      expect(beside.length).toBeGreaterThan(0);
+      expect(over(beside, 34, 36)).toEqual([]);
+      expect(over(film(await holding(1, 35, named), "scene-2"), 34, 36)).toEqual([]);
+      expect((await pass(named)).report.committedChangeSets).toBe(0);
+    });
+
+    it("plays no film another scene shows", async () => {
+      await pass();
+      // The dialogue scene plays 16 to 19.3 s, and the third scene shows the letter at 34 s.
+      for (const [line, at] of [[1, 19.7], [0, 33]] as const) {
+        const d = await holding(line, at, {});
+        expect(twice(d.storyboard!.scenes.flatMap((s) => film(d, s.id)))).toEqual([]);
+        expect(film(d, "scene-3").some((c) => shows(c, 34))).toBe(true);
+      }
+    });
+
+    it("leaves a picture just chosen for another scene to it", async () => {
+      const face = cut(storedMoment(CUT, 1, 9, 9, { seen: "Someone hears about the letter", pictures: [{ atUs: 35 * S, shows: "a face", use: [], means: "" }] }));
+      await answer("footage-editor", { nothing: true });
+      await pass(face);
+      expect(over(film(await holding(0, 33, face), "scene-2"), 35, 35.1).length).toBe(1);
+      await answer("footage-editor", { lines: [{ line: "L3", shots: [shot(1)], why: "Who hears it." }] });
+      await pass(face);
+      expect([over(film(await doc(), "scene-2"), 35, 35.1).length, over(film(await doc(), "scene-3"), 35, 35.1).length]).toEqual([0, 1]);
+      expect((await pass(face)).report.committedChangeSets).toBe(0);
+    });
+
+    it("moves nothing in a scene made before its footage was watched, or in a run started before", async () => {
+      await pass({ moments: watchedNone });
+      const unwatched = await holding(0, 33, { moments: watchedNone });
+      expect(over(film(unwatched, "scene-2"), 34, 36).length).toBeGreaterThan(0);
+      expect((await pass(named)).report.committedChangeSets).toBe(0);
+
+      await ledger().updateRun((r) => ({ ...r!, source: { collectionId: COLLECTION } }));
+      const before = await holding(1, 19.7, {});
+      expect(over(film(before, "scene-2"), 16, 19).length).toBeGreaterThan(0);
+    });
   });
 
   it("lays a scene made by nearness out again when its own line or picture changes", async () => {

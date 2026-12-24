@@ -429,6 +429,7 @@ Sharpness is all that is measured: nothing looks at what the frame shows, so the
 A picture is shown when its line is said, by the take's word timings, or in proportion to the lines' words when there are none.
 A hold lasts about its line, 3 to 6 seconds, and a card 2.5 to 5 seconds, always inside the scene.
 The held shot plays up to the held frame and on from it, as far as the shot, the scene and the spoken part of the film allow, so motion stops and resumes without a jump.
+In a run that chooses footage for its lines ([Footage under narration](#footage-under-narration)) it also stops at titles and printed words, at film another scene shows and at the shot of a picture chosen for a line; the held frame itself stays.
 No piece of motion is shorter than 0.8 s: the picture beside it lasts longer instead.
 The rest of the scene is footage chosen as in any other scene, and what the hold shows is not offered again.
 A picture that would start before the last one ends is left out.
@@ -460,8 +461,9 @@ A scene cuts where its lines begin, by the take's word timings, and once for eac
 A piece shows the shot around its picture, as the viewing cut the film, with what is beside it on whole shots when the shot is shorter, and never a title or a shot with words printed over it.
 The picture itself is held instead, with the gentle push-in of any held frame, when the editor asks for that, or when no stretch around it is long enough without printed words or film on screen already.
 When a picture is on screen already, the footage beside it is used, then the footage near the scene's evidence as before.
-That footage first keeps clear of everything the video shows and of the whole of every chosen moment, then only of the chosen pictures, and repeats film only when nothing else is near.
-It comes from a dream, a memory or a recap only when the evidence itself does, or when there is nothing else.
+That footage first keeps clear of everything the video shows and of the whole of every chosen moment, then only of the chosen pictures, then only of what is shown.
+It comes from a dream, a memory or a recap only when the evidence itself does, or when all other film near is shown already.
+It repeats film only when every kind of film near has been shown.
 Held frames and cards ([Pictures](#pictures)) keep their places, with chosen footage around them.
 
 **What is kept.**

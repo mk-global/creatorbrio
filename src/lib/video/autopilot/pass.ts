@@ -31,9 +31,9 @@ import { DEFAULT_FOCUS, framingFor, type PictureSize, type StillMove } from "@/l
 import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
 import { FORBIDDEN_TEXT, textLength } from "@/lib/video/capabilities/params";
 import { clearestMoment, measureBlur, momentsOf, stretchAround, type FrameMeasurer } from "./held-frames";
-import { aroundEvidence, asideRanges, candidatesPerLine, chosenFilm, editorCandidates, FOOTAGE_CHOICE_VERSION, FOOTAGE_EDITOR_SCHEMA, FOOTAGE_EDITOR_SYSTEM_PROMPT, FOOTAGE_SEARCH_SCHEMA, FOOTAGE_SEARCH_SYSTEM_PROMPT, footageCuts, footageEditorInput, footageSearchInput, inTurn, isFootageWords, isLineFootage, offeredPictures, parseFootageChoice, parseFootageSearch, picturesOf, roomForNotes, titleRanges, type FootageScene, type LineFootage } from "./footage-choice";
+import { aroundEvidence, asideRanges, candidatesPerLine, chosenFilm, editorCandidates, FOOTAGE_CHOICE_VERSION, FOOTAGE_EDITOR_SCHEMA, FOOTAGE_EDITOR_SYSTEM_PROMPT, FOOTAGE_SEARCH_SCHEMA, FOOTAGE_SEARCH_SYSTEM_PROMPT, footageCuts, footageEditorInput, footageSearchInput, inTurn, isFootageWords, isLineFootage, offeredPictures, parseFootageChoice, parseFootageSearch, picturesOf, roomForNotes, shotsAround, titleRanges, type FootageScene, type LineFootage } from "./footage-choice";
 import type { MomentFinder } from "@/lib/video/library/understanding/find";
-import { layoutPictures, lineTimes, shotRanges, type SceneShot, type ShownPicture } from "./picture-layout";
+import { layoutPictures, lineTimes, shotRanges, type PictureLayout, type SceneShot, type ShownPicture } from "./picture-layout";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import { CHECK_POLICY, checkRender, checkScene, RENDER_VALIDATOR, SCENE_VALIDATOR, type RenderEvidence } from "./checks";
 import { changedInputs, clipSlice, digest, fingerprint, productionSlice, sceneSlice } from "./fingerprint";
@@ -3055,13 +3055,14 @@ export class Pass {
         const asides = (mediaId: string) => (this.madeUnwatched.has(scene.id) ? [] : (this.watched.get(mediaId)?.asides ?? []));
         /**
          * The nearest footage of a length to some evidence: clear of all that is shown and of the moments chosen for lines,
-         * then of their pictures only, then not shown yet, then not shown by an earlier scene, then not in this scene, none of
-         * it from a dream, a memory or a recap the evidence is not in; then any.
+         * then of their pictures only, then not shown yet, first without a dream, a memory or a recap the evidence is not in,
+         * then with them. Only then film shown already: by a later scene, then by an earlier one, then in this one.
          */
         const nearest = (to: SourceRange, frames: number, own: readonly SourceRange[]): SourceRange | null => {
           const shown = [...placed, ...own, ...stands];
           const aside = asides(to.mediaId).filter((r) => r.outUs <= to.inUs || to.outUs <= r.inUs);
-          for (const exclude of [...[[...shown, ...chosenMoments], [...shown, ...picturesOf(chosenMoments)], shown, [...placed, ...own], own].map((e) => [...e, ...aside]), []]) {
+          const unshown = [[...shown, ...chosenMoments], [...shown, ...picturesOf(chosenMoments)], shown];
+          for (const exclude of [...unshown.map((e) => [...e, ...aside]), ...unshown, [...placed, ...own], own, []]) {
             const [found] = footageCandidates(library, to, { durationUs: framesToSourceSpanUs(frames, this.doc.format.fps), exclude: [...exclude, ...outsideSpeech(to.mediaId), ...never(to.mediaId)], limit: 1 });
             if (found) return found.range;
           }
@@ -3077,7 +3078,9 @@ export class Pass {
           const source = to && nearest(to, frames, own);
           return source && { kind: "film", frames, source };
         };
-        const shots = this.pictureShots(scene, near, library, held, film) ?? (choice && this.chosenShots(said, choice, (frames, own, at) => film(frames, own, at, near ?? choice.flatMap((l) => l.moments)[0])));
+        // What the film beside a held frame keeps clear of; a run started before (#536) lays its scenes out as it did.
+        const avoid = (mediaId: string) => (this.run.source?.choosesFootage ? [...never(mediaId), ...placed, ...stands, ...shotsAround(chosenMoments, this.shotsIn(library))] : []);
+        const shots = this.pictureShots(scene, near, library, held, avoid, film) ?? (choice && this.chosenShots(said, choice, (frames, own, at) => film(frames, own, at, near ?? choice.flatMap((l) => l.moments)[0])));
         if (shots) {
           out.set(scene.id, { kind: "shots", shots });
           placed.push(...shotRanges(shots));
@@ -3181,7 +3184,7 @@ export class Pass {
   }
 
   /** A narrator scene laid out around its pictures (#513), or null when it has none to show or the rest of it cannot be filled: it is then realized as a scene without pictures. */
-  private pictureShots(scene: Scene, near: SourceRange | null, library: SourceLibrary, held: ReadonlyMap<string, PictureSize | null>, film: (frames: number, own: readonly SourceRange[], at: number, to: SourceRange | null) => SceneShot | null): SceneShot[] | null {
+  private pictureShots(scene: Scene, near: SourceRange | null, library: SourceLibrary, held: ReadonlyMap<string, PictureSize | null>, avoid: PictureLayout["avoid"], film: (frames: number, own: readonly SourceRange[], at: number, to: SourceRange | null) => SceneShot | null): SceneShot[] | null {
     const { frames } = this.saidLines(scene);
     const pictures = this.scenePictures(scene, library, held);
     // A scene near no evidence is filled from around the first frame it holds.
@@ -3189,7 +3192,7 @@ export class Pass {
     const to = near ?? hold ?? null;
     if (pictures.length === 0) return null;
     try {
-      return layoutPictures({ fps: this.doc.format.fps, frames, pictures, longest: framesFor(this.doc, FOOTAGE_PIECE_MS), pieces: (n) => footagePieces(this.doc, n), film: (n, own, at) => film(n, own, at, to) });
+      return layoutPictures({ fps: this.doc.format.fps, frames, pictures, longest: framesFor(this.doc, FOOTAGE_PIECE_MS), pieces: (n) => footagePieces(this.doc, n), avoid, film: (n, own, at) => film(n, own, at, to) });
     } catch {
       return null;
     }
