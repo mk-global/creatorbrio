@@ -23,7 +23,7 @@
 import { open } from "node:fs/promises";
 
 import type { MediaKind } from "@/types/production";
-import { fileUrl, runTool, ToolError } from "./tools";
+import { ffmpegDecodesSound, fileUrl, runTool, ToolError } from "./tools";
 
 export type DynamicRange = "sdr" | "hlg" | "pq";
 
@@ -202,7 +202,7 @@ const ASIDE_TITLE = /[ck]omm?ent|audio.?des[ck]ri|descripti(ve|on)|described|\bD
 /**
  * The film's own sound among a file's audio streams (#544), since a file can
  * hold a commentary first. Each rule only narrows what the one before it left:
- * not a track marked or titled as a commentary or an audio description; the
+ * one the installed FFmpeg can decode; not a track marked or titled as a commentary or an audio description; the
  * language of the track the file would play by itself (its default, else its
  * first), an unnamed language being one of its own; the most channels; the
  * default; the first.
@@ -222,6 +222,7 @@ function filmSound(streams: Json[]): AudioFacts | undefined {
     const kept = left.filter(test);
     if (kept.length > 0) left = kept;
   };
+  if (left.length > 1) prefer((t) => ffmpegDecodesSound(t.facts.codec));
   prefer((t) => !aside(t.stream));
   prefer((t) => language(t.stream) === language(played));
   const channels = Math.max(...left.map((t) => t.facts.channels));

@@ -21,6 +21,10 @@
  * Nothing resumes after a restart: a run whose record says `running` but has
  * no pass in this process reads as `interrupted` until the person resumes it,
  * so a restart never starts unattended spend.
+ *
+ * A run whose footage's own sound is still being heard (#544) waits and goes
+ * on by itself: this process looks again until it can, and forgets it at a
+ * restart, after which the person resumes it like any other.
  */
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -37,6 +41,8 @@ import type { RenderJobs } from "@/lib/video/render/jobs";
 import { CollectionStore } from "@/lib/video/media/collections";
 import { readLibrarySnapshot } from "@/lib/video/library/snapshot";
 import { createSourceLibrary } from "@/lib/video/library/source-library";
+import { hearsFilm } from "@/lib/video/library/analysers";
+import { filmSoundOf, type FilmSound } from "@/lib/video/library/film-sound";
 import { scopeLibrary } from "@/lib/video/library/scoped";
 import type { Production } from "@/types/production";
 import type { SourceLibrary } from "@/types/source-library";
@@ -60,6 +66,13 @@ export const NOTIFY_MAX_WAIT_MS = 12_000;
 const MAX_RETRIES = 3;
 /** Why a run waits when footage it draws on is referenced on a drive that is away (#505). */
 const FOOTAGE_AWAY = "footage this video is made from cannot be reached; connect its drive and check that CreatorBrio may read it, then Resume";
+/** Why a run waits while the film's own sound of footage it draws on is still being transcribed (#544). */
+const SOUND_HEARING = "CreatorBrio is still transcribing the film's own sound of footage this video is made from; the video goes on by itself when that is done, or press Resume if CreatorBrio was restarted since";
+/** Why it waits when that sound cannot be read, or its speech could not be transcribed: only a person can help. */
+const SOUND_UNREADABLE = (name: string) => `the sound of "${name}" cannot be read; check that the file plays and that CreatorBrio may read it, then Resume, or start a new video without it`;
+const SOUND_UNHEARD = (name: string) => `the speech in "${name}" could not be transcribed; press Try again on its card in the Media Library, then Resume, or start a new video without it`;
+/** How often a run that waits for its footage's sound looks again. */
+const SOUND_POLL_MS = 30_000;
 
 /** States in which a forward edit schedules a pass. */
 const LISTENING = new Set<RunRecord["state"]>(["idle", "waiting", "paused_for_history", "running"]);
@@ -94,6 +107,8 @@ export interface ControllerOptions {
   debounceMs?: number;
   maxWaitMs?: number;
   pollMs?: number;
+  /** Milliseconds between looks at the footage a run waits for (#544). */
+  soundPollMs?: number;
   /** Replaces the FFmpeg probe of rendered files (tests without FFmpeg). */
   checkRender?: PassDeps["checkRender"];
   /** The web searches research tries; defaults to the configured providers (Brave with a key, then Claude's). */
@@ -176,21 +191,27 @@ export class AutopilotController {
   private readonly reading = new Map<string, number>();
   /** Set by `shutdown()`: from then on nothing schedules a pass. */
   private closed = false;
+  /** The runs waiting for their footage's sound, by production, each with its next look (#544). */
+  private readonly listening = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly now: () => string;
   private readonly brand: (brandId: string) => Promise<BrandFacts | null>;
   private readonly routes: NonNullable<ControllerOptions["routes"]>;
 
   // Only what the controller needs, in true private fields: it never keeps the
   // store itself, so the store's history commands are not reachable through it.
-  readonly #tuning: Pick<ControllerOptions, "debounceMs" | "maxWaitMs" | "pollMs" | "checkRender" | "search" | "retrieve" | "narration">;
+  readonly #tuning: Pick<ControllerOptions, "debounceMs" | "maxWaitMs" | "pollMs" | "soundPollMs" | "checkRender" | "search" | "retrieve" | "narration">;
   readonly #library: (collectionId: string, startedAt?: string) => Promise<SourceLibrary | null>;
   readonly #unreachable: (mediaIds: readonly string[]) => Promise<Set<string>>;
+  readonly #media: Pick<MediaRegistry, "get">;
+  readonly #filmSound: (mediaId: string, signal?: AbortSignal) => Promise<FilmSound>;
 
   constructor(options: ControllerOptions) {
-    this.#tuning = { debounceMs: options.debounceMs, maxWaitMs: options.maxWaitMs, pollMs: options.pollMs, checkRender: options.checkRender, search: options.search, retrieve: options.retrieve, narration: options.narration };
+    this.#tuning = { debounceMs: options.debounceMs, maxWaitMs: options.maxWaitMs, pollMs: options.pollMs, soundPollMs: options.soundPollMs, checkRender: options.checkRender, search: options.search, retrieve: options.retrieve, narration: options.narration };
     this.now = options.now ?? (() => new Date().toISOString());
     this.#library = options.library ?? ((collectionId, startedAt) => readCollectionLibrary(options.media, collectionId, startedAt));
     this.#unreachable = (mediaIds) => options.media.unreachable(mediaIds);
+    this.#media = options.media;
+    this.#filmSound = (mediaId, signal) => filmSoundOf(options.media, mediaId, signal);
     this.service = new ProductionService(options.store, options.media, options.renders, this.now);
     this.brand =
       options.brand ??
@@ -315,6 +336,7 @@ export class AutopilotController {
     this.cancelPending(e);
     e.abort?.abort();
     if (e.running) await e.running;
+    this.stopListening(productionId);
     await ledger.updateRun((latest) => (latest!.state === "stopped" ? latest! : { ...latest!, state: "stopped", reason: null, updatedAt: this.now() }));
     return true;
   }
@@ -453,6 +475,7 @@ export class AutopilotController {
       e.abort?.abort();
     }
     await Promise.all([...this.entries.values()].map((e) => e.running));
+    for (const productionId of [...this.listening.keys()]) this.stopListening(productionId);
     this.entries.clear();
   }
 
@@ -527,6 +550,21 @@ export class AutopilotController {
   }
 
   /**
+   * The media the production draws on. `needed`: its own media and, while it cannot be told which transcripts it uses
+   * (its sources are not there yet, or one's text is in no transcript now), everything research would read. `read`: the
+   * media whose transcripts its sources were read from.
+   */
+  private drawnOn(source: NonNullable<RunRecord["source"]>, library: SourceLibrary, production: Production): { needed: string[]; read: string[] } {
+    const own = production.media.map((m) => m.mediaId);
+    const sources = (production.research?.sources ?? []).filter(isTranscriptSource);
+    const chunks = chunksByBlob(library, source.collectionId);
+    const read = sources.flatMap((s) => chunks.get(s.blob)?.mediaId ?? []);
+    const known = sources.length > 0 && read.length === sources.length;
+    const collection = source.mediaIds ?? library.collection(source.collectionId)?.mediaIds ?? [];
+    return { needed: [...new Set(known ? own : [...collection, ...own])], read: [...new Set(read)] };
+  }
+
+  /**
    * Whether footage the production draws on is on a drive that is away (#505).
    * Its analyses are away with it, and to a pass that looks like a transcript
    * that no longer says what was quoted: claims would lose their support,
@@ -537,15 +575,52 @@ export class AutopilotController {
    * everything research would read.
    */
   private async footageAway(source: NonNullable<RunRecord["source"]>, library: SourceLibrary, production: Production): Promise<boolean> {
-    const collection = source.mediaIds ?? library.collection(source.collectionId)?.mediaIds ?? [];
-    const own = production.media.map((m) => m.mediaId);
-    const away = await this.#unreachable([...new Set([...collection, ...own])]);
-    if (away.size === 0) return false;
-    if (own.some((mediaId) => away.has(mediaId))) return true;
-    const read = (production.research?.sources ?? []).filter(isTranscriptSource);
-    if (read.length === 0) return true;
-    const chunks = chunksByBlob(library, source.collectionId);
-    return read.some((s) => !chunks.has(s.blob));
+    return (await this.#unreachable(this.drawnOn(source, library, production).needed)).size > 0;
+  }
+
+  /**
+   * Why the run must wait for the sound of footage it draws on (#544), or null. Until the film's own sound is chosen and
+   * heard, the library may hold the words of a commentary, which research would pay to read, or none, which would cost
+   * claims their support. What a person must do is said before what only takes time.
+   */
+  private async soundHold(mediaIds: readonly string[], library: SourceLibrary | null, signal?: AbortSignal): Promise<string | null> {
+    let hearing = false;
+    for (const mediaId of mediaIds) {
+      if (signal?.aborted) return null;
+      const sound = await this.#filmSound(mediaId, signal);
+      const record = await this.#media.get(mediaId);
+      if (sound === "unreadable") return SOUND_UNREADABLE(record?.originalName ?? "a video");
+      if (sound === "unheard") return SOUND_UNHEARD(record?.originalName ?? "a video");
+      // The library in hand can have been read just before the sound was chosen or its transcript was there.
+      const held = library?.analysis(mediaId);
+      const stale = library !== null && !!record?.facts.audio?.track && !(held && hearsFilm(held.analysers.transcript, record));
+      hearing ||= sound === "hearing" || stale;
+    }
+    return hearing ? SOUND_HEARING : null;
+  }
+
+  /** Looks at the footage a run waits for until what it waits for changes, then asks for a pass, which goes on or says what is wrong now. */
+  private listen(productionId: string, mediaIds: readonly string[], reason: string): void {
+    this.stopListening(productionId);
+    if (this.closed) return;
+    const timer = setTimeout(() => {
+      void this.soundHold(mediaIds, null)
+        .catch(() => reason)
+        .then((now) => {
+          // Stopped, resumed or passed over since.
+          if (this.listening.get(productionId) !== timer) return;
+          if (now === reason) return this.listen(productionId, mediaIds, reason);
+          this.stopListening(productionId);
+          this.schedule(productionId, "footage_sound", 0);
+        });
+    }, this.#tuning.soundPollMs ?? SOUND_POLL_MS);
+    timer.unref?.();
+    this.listening.set(productionId, timer);
+  }
+
+  private stopListening(productionId: string): void {
+    clearTimeout(this.listening.get(productionId));
+    this.listening.delete(productionId);
   }
 
   /** Runs passes until one ends without a concurrent change, holding the production's lease. */
@@ -555,6 +630,7 @@ export class AutopilotController {
       log("lease_held", { productionId });
       return;
     }
+    this.stopListening(productionId);
     try {
       for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
         const onDisk = await ledger.readRun();
@@ -578,6 +654,19 @@ export class AutopilotController {
           log("footage_away", { productionId, collectionId: run.source.collectionId });
           await ledger.updateRun((r) => (r!.state === "stopped" ? r! : { ...r!, state: "waiting", reason: FOOTAGE_AWAY, updatedAt: this.now() }));
           return;
+        }
+        if (run.source && library && loaded.status === "ok") {
+          const { needed, read: cited } = this.drawnOn(run.source, library, loaded.state.history.current);
+          // Only the collection's transcripts are read, so other media the production uses hold nothing here.
+          const inCollection = new Set(library.collection(run.source.collectionId)?.mediaIds ?? []);
+          const mediaIds = [...new Set([...needed, ...cited])].filter((mediaId) => inCollection.has(mediaId));
+          const hold = await this.soundHold(mediaIds, library, signal);
+          if (hold !== null && !signal.aborted) {
+            log("footage_sound_waits", { productionId, collectionId: run.source.collectionId });
+            await ledger.updateRun((r) => (r!.state === "stopped" ? r! : { ...r!, state: "waiting", reason: hold, updatedAt: this.now() }));
+            this.listen(productionId, mediaIds, hold);
+            return;
+          }
         }
         const pass = new Pass(
           {

@@ -6,7 +6,9 @@
  * hear. The export's mix is in render-execute.test.ts.
  */
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
+import { promisify } from "node:util";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -23,11 +25,13 @@ import { parseProbe, soundStream } from "@/lib/video/media/facts";
 import { MediaJobs, PREVIEW, type JobKind, type JobOptions } from "@/lib/video/media/jobs";
 import { buildDerived } from "@/lib/video/media/proxy";
 import { MediaRegistry, soundChosen, type MediaRecord } from "@/lib/video/media/registry";
+import { ffmpegDecodesSound, toolPath } from "@/lib/video/media/tools";
 import { WHISPER_MODEL_ENV } from "@/lib/video/narration/whisper";
 import { FFMPEG_MISSING } from "./helpers/media-fixtures";
 import { transcript } from "./helpers/scene-fixtures";
 import { COMMENTARY_HZ, FILM_HZ, toneOf, twoTrackFilm } from "./helpers/two-track-film";
 
+const run = promisify(execFile);
 type Track = { channels?: number; language?: string; title?: string; handler?: string; flags?: string[]; codec?: string | null };
 
 /** What ffprobe says of a film with these sound tracks, as far as the facts read it. */
@@ -78,6 +82,13 @@ describe("which sound track is the film's", () => {
     expect(chosen({}, { language: "und", channels: 6 })).toBe(1);
     // The played track is the commentary, and only another language is left.
     expect(chosen({ language: "eng", flags: ["default", "comment"] }, { language: "jpn" })).toBe(1);
+  });
+
+  it.skipIf(FFMPEG_MISSING)("is never one the installed FFmpeg cannot decode while there is another", () => {
+    expect(chosen({ language: "eng", flags: DEFAULT }, { language: "eng", channels: 6, codec: "nosuchcodec" })).toBe(0);
+    expect(chosen({ title: "Commentary" }, { channels: 6, codec: "nosuchcodec" })).toBe(0);
+    expect(chosen({ codec: "nosuchcodec" })).toBe(0);
+    expect(chosen({ codec: "nosuchcodec" }, { codec: "nosuchcodec", channels: 6 })).toBe(1);
   });
 
   it("is the default among tracks that are otherwise equal, and never one that cannot be read", () => {
@@ -368,6 +379,83 @@ describe.skipIf(FFMPEG_MISSING)(`the film's sound in real files${FFMPEG_MISSING 
     await rename(`${drive} away`, drive);
     await vi.waitFor(async () => expect((await jobs.read(mediaId, analyserKey(SPEECH_LATER_TRACK)))!.state).toBe("succeeded"), { timeout: 30_000, interval: 50 });
     expect(previews).toEqual(["a:1"]);
+  });
+
+  it("keeps a preview still to be made queued while the drive of a video whose sound is not chosen is away", { timeout: 60_000 }, async () => {
+    const { root, registry } = await setup();
+    const drive = path.join(root, "drive");
+    await mkdir(drive);
+    const { record } = await registry.referencePath(await twoTrackFilm(drive, "episode.mkv", "commentary"), path.join(drive, "index"));
+    const { mediaId } = record;
+    await before(registry, record);
+    const file = path.join(registry.objectDir(mediaId), "job.json");
+    await writeFile(file, JSON.stringify({ version: 1, mediaId, state: "queued", attempts: 0, updatedAt: "2026-12-01T00:00:00.000Z", history: [] }));
+    await rename(drive, `${drive} away`);
+
+    const { jobs, previews } = runner(new MediaRegistry({ dataDir: registry.dataDir }), { lookAgainMs: 200 });
+    await finish(jobs);
+    expect(await jobs.read(mediaId)).toMatchObject({ state: "queued", attempts: 0 });
+    await rename(`${drive} away`, drive);
+    await vi.waitFor(async () => expect((await jobs.read(mediaId))!.state).toBe("succeeded"), { timeout: 30_000, interval: 50 });
+    expect(previews).toEqual(["a:1"]);
+  });
+
+  it.skipIf(process.getuid?.() === 0)("waits in the same way for a drive that answers and refuses its files, or its working folder", { timeout: 60_000 }, async () => {
+    for (const refused of ["episode.mkv", path.join("index", "tmp")]) {
+      const { root, registry } = await setup();
+      const drive = path.join(root, "drive");
+      await mkdir(path.join(drive, "index", "tmp"), { recursive: true });
+      const { record } = await registry.referencePath(await twoTrackFilm(drive, "episode.mkv", "commentary"), path.join(drive, "index"));
+      const { mediaId } = record;
+      await registry.chooseSound(await before(registry, record));
+      const withheld = path.join(drive, refused);
+      const { mode } = await stat(withheld);
+      await chmod(withheld, 0);
+      const { jobs, previews } = runner(registry, { lookAgainMs: 200 });
+      try {
+        await finish(jobs);
+        for (const key of [PREVIEW, analyserKey(SPEECH_LATER_TRACK)]) expect(await jobs.read(mediaId, key), refused).toMatchObject({ state: "queued", attempts: 0 });
+      } finally {
+        await chmod(withheld, mode);
+      }
+      await vi.waitFor(async () => expect((await jobs.read(mediaId, analyserKey(SPEECH_LATER_TRACK)))!.state).toBe("succeeded"), { timeout: 30_000, interval: 50 });
+      expect(previews).toEqual(["a:1"]);
+    }
+  });
+
+  it("tells the summaries and the watching of a video whose sound something else chose meanwhile", { timeout: 60_000 }, async () => {
+    const { root, registry } = await setup();
+    const drive = path.join(root, "drive");
+    await mkdir(drive);
+    const { record } = await registry.referencePath(await twoTrackFilm(drive, "episode.mkv", "film"), path.join(drive, "index"));
+    const old = await before(registry, record);
+    await rename(drive, `${drive} away`);
+    const { jobs } = runner(registry, { lookAgainMs: 200 });
+    const made: string[] = [];
+    jobs.onMade = (id) => void made.push(id);
+    await finish(jobs);
+    expect(made).toEqual([]);
+    await rename(`${drive} away`, drive);
+    // As a render or a run does before it reads the video.
+    await registry.chooseSound(old);
+    await vi.waitFor(() => expect(made).toEqual([record.mediaId]), { timeout: 10_000, interval: 50 });
+  });
+
+  it.skipIf(ffmpegDecodesSound("ac4"))("makes the preview of a film whose larger track this FFmpeg cannot decode from the one it can", { timeout: 60_000 }, async () => {
+    const { root, registry } = await setup();
+    // An AC-3 track whose sample description says AC-4, which FFmpeg knows and has no decoder for.
+    const made = path.join(root, "ac3.mp4");
+    await run(toolPath("ffmpeg")!, ["-v", "error", "-i", await twoTrackFilm(root, "film.mkv", "commentary"), "-map", "0", "-c", "copy", "-c:a:1", "ac3", made]);
+    const bytes = await readFile(made);
+    bytes.write("ac-4", bytes.indexOf("ac-3"), "latin1");
+    const film = path.join(root, "ac4.mp4");
+    await writeFile(film, bytes);
+    const { record } = await registry.importPath(film);
+    expect(record.facts.audio).toMatchObject({ track: 0, codec: "aac" });
+    const { jobs } = runner(registry, { builder: buildDerived, analysers: [] });
+    await finish(jobs);
+    expect((await jobs.read(record.mediaId))!.state).toBe("succeeded");
+    expect(near(await toneOf(registry.derivedPath(record, "proxy.mp4")), COMMENTARY_HZ)).toBe(true);
   });
 
   it("pays for no summary and no watching of a video before its sound was looked at", { timeout: 60_000 }, async () => {

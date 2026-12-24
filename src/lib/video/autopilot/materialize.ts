@@ -36,7 +36,7 @@ import { canonicalJson } from "@/lib/video/production/changes";
 import { playedWords, sceneCaption, sceneLines, wordCues } from "@/lib/video/production/narration";
 import { framesToSourceSpanUs, MICROSECONDS_PER_SECOND } from "@/lib/video/production/time";
 import { clipSlice, digest } from "./fingerprint";
-import { DIALOGUE_MIXED, DIALOGUE_NOT_REALIZED, hasQuotedLine, isNarratorLine, NARRATION_TAIL_MS, type SceneNarration } from "./narration";
+import { DIALOGUE_MIXED, DIALOGUE_MOVED, DIALOGUE_NOT_REALIZED, hasQuotedLine, isNarratorLine, NARRATION_TAIL_MS, type SceneNarration } from "./narration";
 import type { SceneShot } from "./picture-layout";
 import type { Finding } from "./types";
 
@@ -162,8 +162,8 @@ function timelineEnd(doc: Production): number {
   return Math.max(0, ...doc.timeline.tracks.flatMap((t) => (t.clips as Clip[]).map((c) => c.start + c.duration)));
 }
 
-/** What would stop a scene from being realized, as findings. */
-export function realizeBlockers(doc: Production, scene: Scene, narration: SceneNarration | null = null, footage: SceneFootage | null = null): Finding[] {
+/** What would stop a scene from being realized, as findings. `moved`: the words it quotes are not where they were in its footage's transcript (#544). */
+export function realizeBlockers(doc: Production, scene: Scene, narration: SceneNarration | null = null, footage: SceneFootage | null = null, moved = false): Finding[] {
   const findings: Finding[] = [];
   // A dialogue scene is never realized as a title card: it is the film, or it waits until the film can be read (#476, #483).
   if (hasQuotedLine(doc, scene)) {
@@ -171,7 +171,7 @@ export function realizeBlockers(doc: Production, scene: Scene, narration: SceneN
     const lines = new Map((doc.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
     const mixed = scene.scriptLineIds.some((id) => { const line = lines.get(id); return line !== undefined && isNarratorLine(line); });
     if (mixed) return [{ code: "dialogue_not_realized", severity: "material", sceneId: scene.id, message: DIALOGUE_MIXED }];
-    return footage?.kind === "dialogue" ? [] : [{ code: "dialogue_not_realized", severity: "material", sceneId: scene.id, message: DIALOGUE_NOT_REALIZED }];
+    return footage?.kind === "dialogue" ? [] : [{ code: "dialogue_not_realized", severity: "material", sceneId: scene.id, message: moved ? DIALOGUE_MOVED : DIALOGUE_NOT_REALIZED }];
   }
   const { shown, held } = sceneLines(doc, scene);
   const caption = shown.join(" ");

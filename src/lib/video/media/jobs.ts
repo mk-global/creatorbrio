@@ -28,6 +28,7 @@
  *   made again. One that cannot be read now, as when its drive is away, stays
  *   as it is and is looked at again later. The record alone says what is left
  *   to do, so a stop at any point loses nothing.
+ *   A job of one that fails for want of its drive waits in the same way.
  * - `retry()` is the operator's recovery for a failed job; it is refused while
  *   a job is queued or running and once it has succeeded.
  * - A job file keeps the last attempts' outcomes for investigation, and is
@@ -107,6 +108,8 @@ export interface JobOptions {
 
 export type RetryResult<Output = DerivedOutput> = { ok: true; job: MediaJob<Output> } | { ok: false; code: "not_found" | "not_failed"; job?: MediaJob<Output> };
 
+/** What the system answers when a file or folder may not be read or written. */
+const REFUSED = new Set(["EACCES", "EPERM"]);
 const STATES = new Set<JobState>(["queued", "running", "succeeded", "failed"]);
 
 /** Classifies an error from building derived files. */
@@ -147,6 +150,24 @@ export function kindFileName(key: string): string {
   return `${encodeURIComponent(key)}.json`;
 }
 
+function jobFile(registry: MediaRegistry, mediaId: string, kind: string): string {
+  const dir = registry.objectDir(mediaId);
+  if (kind === PREVIEW) return path.join(/*turbopackIgnore: true*/ dir, "job.json");
+  return path.join(/*turbopackIgnore: true*/ dir, "analysis-jobs", kindFileName(kind));
+}
+
+/** A media's job of one kind as its file says, or null when it has none. */
+export async function readJob(registry: MediaRegistry, mediaId: string, kind: string): Promise<MediaJob<unknown> | null> {
+  try {
+    const job = JSON.parse(await readFile(jobFile(registry, mediaId, kind), "utf-8")) as MediaJob<unknown>;
+    if (job.version !== JOB_VERSION || job.mediaId !== mediaId || !STATES.has(job.state) || !Array.isArray(job.history)) return null;
+    if ((job.kind ?? PREVIEW) !== kind) return null;
+    return job;
+  } catch {
+    return null;
+  }
+}
+
 export class MediaJobs {
   readonly instance = randomUUID();
   private readonly registry: MediaRegistry;
@@ -176,12 +197,6 @@ export class MediaJobs {
     this.log = options.log ?? ((event, fields) => console.info(`[video media] ${event}`, fields));
   }
 
-  private jobFile(mediaId: string, kind: string): string {
-    const dir = this.registry.objectDir(mediaId);
-    if (kind === PREVIEW) return path.join(/*turbopackIgnore: true*/ dir, "job.json");
-    return path.join(/*turbopackIgnore: true*/ dir, "analysis-jobs", kindFileName(kind));
-  }
-
   private lockFile(mediaId: string): string {
     return path.join(/*turbopackIgnore: true*/ this.registry.objectDir(mediaId), "job.lock");
   }
@@ -200,20 +215,12 @@ export class MediaJobs {
   async read(mediaId: string): Promise<MediaJob | null>;
   async read(mediaId: string, kind: string): Promise<MediaJob<unknown> | null>;
   async read(mediaId: string, kind: string = PREVIEW): Promise<MediaJob<unknown> | null> {
-    if (!this.kinds.has(kind)) return null;
-    try {
-      const job = JSON.parse(await readFile(this.jobFile(mediaId, kind), "utf-8")) as MediaJob<unknown>;
-      if (job.version !== JOB_VERSION || job.mediaId !== mediaId || !STATES.has(job.state) || !Array.isArray(job.history)) return null;
-      if ((job.kind ?? PREVIEW) !== kind) return null;
-      return job;
-    } catch {
-      return null;
-    }
+    return this.kinds.has(kind) ? readJob(this.registry, mediaId, kind) : null;
   }
 
   private async write(job: MediaJob<unknown>): Promise<void> {
     job.history = job.history.slice(-HISTORY_KEPT);
-    const file = this.jobFile(job.mediaId, job.kind ?? PREVIEW);
+    const file = jobFile(this.registry, job.mediaId, job.kind ?? PREVIEW);
     await mkdir(path.dirname(file), { recursive: true });
     const tmp = `${file}.${randomUUID()}.tmp`;
     await writeFile(tmp, JSON.stringify(job, null, 2) + "\n", { mode: 0o644 });
@@ -305,7 +312,10 @@ export class MediaJobs {
       try {
         const record = await this.registry.get(mediaId);
         const chosen = record && (await this.withSound(record));
-        if (chosen && soundChosen(chosen)) await this.queueJobs(chosen);
+        if (!chosen || !soundChosen(chosen)) continue;
+        // A render or a run may have chosen it since, which tells no one.
+        if (chosen === record) this.onMade?.(mediaId);
+        await this.queueJobs(chosen);
       } catch (error) {
         this.log("job_error", { mediaId, name: (error as Error)?.name, code: (error as NodeJS.ErrnoException)?.code });
       }
@@ -451,8 +461,8 @@ export class MediaJobs {
           return;
         }
         const failure = outcome.failure;
-        if (failure.code === "source_unavailable" && (record.facts.audio?.track ?? 0) > 0) {
-          // What a later sound track asks for is made again by itself (#544), so it waits for its drive and not for a person.
+        if (failure.code === "source_unavailable" && (!soundChosen(record) || (record.facts.audio?.track ?? 0) > 0)) {
+          // What a choice of sound asks for is made again by itself (#544), so it waits for its drive and not for a person.
           job.state = "queued";
           job.attempts = 0;
           job.history.push({ at: job.updatedAt, event: "interrupted", code: failure.code });
@@ -497,7 +507,10 @@ export class MediaJobs {
     } catch (error) {
       // A tool that failed because the drive went away mid-job says only that it could not read the file, so the original is checked again.
       const gone = await this.registry.assertOriginal(record).then(() => null, (e: unknown) => (e instanceof SourceUnavailable ? e : null));
-      if (gone) return { ok: false, failure: { failureClass: "configuration", code: gone.code, message: gone.message } };
+      // A drive can also answer and refuse its files, in the working folder too.
+      const refused = record.source && REFUSED.has((error as NodeJS.ErrnoException)?.code ?? "") ? new SourceUnavailable() : null;
+      const away = gone ?? refused;
+      if (away) return { ok: false, failure: { failureClass: "configuration", code: away.code, message: away.message } };
       return { ok: false, failure: kind.classify(error) };
     } finally {
       if (scratch) await rm(scratch, { recursive: true, force: true }).catch(() => undefined);

@@ -22,11 +22,12 @@ Export renders from them (see the [ADR](adr-creatorbrio-video-studio.md), decisi
 A file can hold several sound tracks, and a commentary by a film's makers can come first and be the default.
 One rule chooses the film's own sound when the facts are read (`filmSound` in `facts.ts`, #544), each step only narrowing what the one before it left:
 
-1. not a track marked (`comment`, `visual_impaired` or `descriptions`) or titled as a commentary or an audio description;
-2. the language of the track the file would play by itself, which is its default or else its first; a track that names no language matches only another that names none;
-3. the most channels;
-4. the default;
-5. the first.
+1. one the installed FFmpeg can decode: some codecs, such as AC-4, it only recognises;
+2. not a track marked (`comment`, `visual_impaired` or `descriptions`) or titled as a commentary or an audio description;
+3. the language of the track the file would play by itself, which is its default or else its first; a track that names no language matches only another that names none;
+4. the most channels;
+5. the default;
+6. the first.
 
 A step that would leave no track is passed over, so a file whose only track is a commentary keeps it.
 `facts.audio` holds that track's facts, with its place among the file's sound tracks, from 0, as `track`.
@@ -36,12 +37,12 @@ The number of channels is a sign, not proof: a file whose commentary has more ch
 **Records from before.**
 A record without `track` holds the facts of its file's first track, whichever that is.
 The media jobs look at each such file once, at a start or before a job of it runs: ffprobe reads its header, and the choice is written into the record (`chooseSound`).
-A render looks first too, so it never mixes a track that was not chosen.
+A render looks first too, so it never mixes a track that was not chosen, and so does [automatic production](video-autopilot.md#research-over-a-source-collection) before it reads a video's words.
 Where the choice is the first track nothing else changes.
 Where it is not, the preview and its waveform are made again, because their job recorded another track than the record names, and so is the transcript ([the source library](video-source-library.md#which-sound-is-heard)).
 The record alone says what is left to do, so a stop at any point loses nothing and nothing is done twice.
 A file that cannot be read now, as when its drive is away, stays as it is and fails nothing; it is looked at again every ten minutes and at every start.
-The jobs of a media whose sound is a later track wait for their drive in the same way, queued, instead of failing as `source_unavailable` for a person to retry.
+The jobs of a media whose sound is not chosen yet or is a later track wait for their drive in the same way, queued, instead of failing as `source_unavailable` for a person to retry.
 Generated media has one track and is never looked at.
 
 ## Layout
@@ -89,7 +90,8 @@ The record then carries `source: { path, workDir }`, and only a referenced media
 - The record, the collection claim and the job files stay in `data/video-media/`, because the claims need hard links, which drives formatted for other systems do not have; they are a few kilobytes a video.
 - The same bytes imported before keep their record and their files.
   A referenced media whose original has gone from its path is given the new path when it is found again, as when a drive comes back under another name.
-- `assertOriginal` checks that the original is there and has the recorded size before a job or a render reads it.
+- `assertOriginal` checks that the original is there, has the recorded size and may be opened before a job or a render reads it.
+  A drive that answers but refuses its files, as macOS can make one do, counts as away, and so does one that refuses its working folder to a job.
   One that is not fails with the configuration code `source_unavailable`: connect the drive, then retry.
 - A run made from a source collection waits, with nothing changed or bought, while footage it draws on cannot be reached ([automatic production](video-autopilot.md)), and a video cannot be started from footage that is away.
 - A referenced file replaced by another of exactly the same size is not noticed; adding or resuming its folder notices a changed size or time.

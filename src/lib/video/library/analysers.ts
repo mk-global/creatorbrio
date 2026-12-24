@@ -74,9 +74,14 @@ export function analysed(record: MediaRecord): boolean {
   return record.kind === "video" && record.provenance.origin.kind === "local-file" && Number.isInteger(record.facts.durationUs) && (record.facts.durationUs ?? 0) > 0;
 }
 
+/** Whether an analyser version is speech heard from another track than the file's first (#544). */
+export function heardLaterTrack(by: AnalyserIdentity): boolean {
+  return by.id === SPEECH.id && by.version.endsWith(LATER_TRACK);
+}
+
 /** Whether an analyser version reads the film's sound in this media: speech was heard either from the first track or from a later one, and the rest hear nothing. */
 export function hearsFilm(by: AnalyserIdentity, record: MediaRecord): boolean {
-  return by.id !== SPEECH.id || by.version.endsWith(LATER_TRACK) === (record.facts.audio?.track ?? 0) > 0;
+  return by.id !== SPEECH.id || heardLaterTrack(by) === (record.facts.audio?.track ?? 0) > 0;
 }
 
 /** A failure the analysers classify themselves. */

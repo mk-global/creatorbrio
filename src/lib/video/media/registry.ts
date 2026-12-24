@@ -30,7 +30,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
-import { chmod, copyFile, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { Mutex } from "async-mutex";
@@ -267,7 +267,10 @@ export class MediaRegistry {
   private readonly now: () => string;
   private readonly maxImportBytes: number;
   private cache: { mtimeMs: number; records: Map<string, MediaRecord> } | null = null;
-  /** Held from reading a record to replacing it, so no change to it is lost to another. */
+  /**
+   * Held from reading a record to replacing it, so no change made through this registry is lost to another made through
+   * it. It holds off no other process: of two that change one record in the same moment, the later write stands.
+   */
   private readonly rewriting = new Mutex();
   /** Called after a new media is published, e.g. to queue its derived files. */
   onPublished: ((record: MediaRecord) => void) | null = null;
@@ -299,11 +302,18 @@ export class MediaRegistry {
     return path.join(/*turbopackIgnore: true*/ this.filesDir(record), file);
   }
 
-  /** Throws `SourceUnavailable` when a referenced original is not there as it was indexed; the registry's own copies always are. */
+  /**
+   * Throws `SourceUnavailable` when a referenced original is not there as it was indexed, or may not be read, as when macOS
+   * withholds a connected drive's files; the registry's own copies always are there.
+   */
   async assertOriginal(record: MediaRecord): Promise<void> {
     if (!record.source) return;
     const info = await stat(record.source.path).catch(() => null);
     if (!info?.isFile() || info.size !== record.sizeBytes) throw new SourceUnavailable();
+    // Its size can be told even then, so only opening it says whether it may be read.
+    const file = await open(record.source.path, "r").catch(() => null);
+    if (!file) throw new SourceUnavailable();
+    await file.close();
   }
 
   /** Which of these media are referenced on a drive that is away: their original or its working folder cannot be reached, or the folder cannot be read, as when macOS withholds a connected drive (#505). */
