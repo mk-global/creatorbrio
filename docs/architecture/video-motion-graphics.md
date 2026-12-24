@@ -74,10 +74,12 @@ There is no total and no budget for a person to set.
 A request that fails says why and stops nothing else, and one whose server stopped is told as that and never sent again by itself.
 A correction never replaces what the person saved in the meantime, and a change keeps what they set by hand while it was being made.
 What they set and have not saved yet is laid over the change when it arrives, only where they touched it (`rebaseEdits`).
-The designer is shown a graphic with what it says now in place of the design's own words (`wordedDesign`), as with its colours, so its answer is what the graphic should say and nothing has to be guessed.
-Pictures are never shown to it: they are put back afterwards, those of a list with the items that say the same as before (`carryContent`).
-When an item was put in other words it is found by its place, unless items were added or taken out at the same time; then it has no picture rather than another item's.
-Content laid over a design that changed, such as a video's own over the library's version, keeps its items when their fields differ: one that is gone is left out, and a new one is taken from an item that says the same or is empty (`keepValues`).
+The designer is shown a graphic with what it says now in place of the design's own words (`shownDesign`), as with its colours, so its answer is what the graphic should say and nothing has to be guessed.
+A picture of a list stands there as a label such as `picture-1`, never as the picture or its media id: the designer leaves each label with the item it belongs to, and only labels it was shown are read back.
+A picture that stands alone stays where it is (`carryContent`).
+What the person set in a list meanwhile is laid over the changed list field by field; when they added, removed or moved items meanwhile, or an item they set can no longer be found, the list is theirs as a whole.
+A video that takes the library's version keeps its own items when their fields differ: a field that is gone is left out, and a new one is taken from an item that says the same or is empty (`keepValues`).
+A change keeps the description the person sees in About.
 Words that no longer fit their field are cut to it.
 
 Claude is sent the request, the brand's name, colours, fonts and style words, the graphic it starts from with its words, and pictures of the graphic with a stand-in for every photograph.

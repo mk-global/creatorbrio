@@ -10,7 +10,7 @@ import sharp from "sharp";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { drawable, type MotionCall } from "@/lib/video/motion/assistant";
-import { contentOf, wordedDesign } from "@/lib/video/motion/design";
+import { contentOf, shownDesign } from "@/lib/video/motion/design";
 import type { GraphicSummary, GraphicView, MotionJob, MotionPreviewView } from "@/lib/video/motion/library-types";
 import { STARTERS } from "@/lib/video/motion/starters";
 import { FFMPEG_MISSING } from "./helpers/media-fixtures";
@@ -274,7 +274,7 @@ describe("asking the designer", () => {
     if (!read.ok) throw new Error(read.problems.join("\n"));
     from.content = { ...from.content, design: read.design, values: { people: Array.from({ length: 12 }, () => ({ who: "abcd ".repeat(38).trim() })) } };
     // The designer is shown the graphic with these words in it, so its answer holds them.
-    expect(drawable(wordedDesign(read.design, from.content.values as never))).toMatchObject({ ok: false, problems: [expect.stringContaining("by word instead of by letter")] });
+    expect(drawable(shownDesign(read.design, from.content.values as never).design)).toMatchObject({ ok: false, problems: [expect.stringContaining("by word instead of by letter")] });
     // The page says the same while it is being filled in, not that something broke.
     const { design: drawn, values } = from.content;
     const shown = await call<{ message: string }>("preview", "POST", { body: { graphic: { design: drawn, values }, layout: "wide", seconds: 5 } });
@@ -299,7 +299,7 @@ describe("asking the designer", () => {
   it("changes words that were set by hand when that is what was asked", async () => {
     const id = "starter-lower-third";
     const now = await graphic(id);
-    await call("graphic", "PUT", { id, body: { content: { values: { name: "Meera", role: "Kept" } }, basedOn: now.revision } });
+    await call("graphic", "PUT", { id, body: { details: { description: "My own words about it" }, content: { values: { name: "Meera", role: "Kept" } }, basedOn: now.revision } });
     script = [
       (c) => {
         const design = shownIn(c.input);
@@ -310,8 +310,9 @@ describe("asking the designer", () => {
     ];
     await ask({ kind: "change", graphicId: id, instruction: "Change the name to Ravi" });
     await settled();
-    const { content } = await graphic(id);
+    const { content, description } = await graphic(id);
     expect(contentOf(content.design, content.values)).toMatchObject({ name: "Ravi", role: "Kept" });
+    expect(description).toBe("My own words about it");
   });
 
   it("makes two changes to one graphic one after the other, and keeps what the person saves while one is made", async () => {

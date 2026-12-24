@@ -24,13 +24,16 @@ const COLOR = new RegExp(`^(?:\\$(?:${PALETTE_ROLES.join("|")})|#[0-9a-f]{6})(?:
 const PATH_DATA = /^[MmLlHhVvCcSsQqTtAaZz0-9eE\s,.+-]+$/;
 const INPUT_ID = /^[a-z][a-zA-Z0-9]{0,31}$/;
 const MEDIA_ID = /^[0-9a-f]{64}$/;
+/** How a picture stands in what the designer is shown. */
+const LABEL = /^picture-(\d{1,4})$/;
 const BINDING = /\{\{\s*([a-zA-Z0-9.]+)\s*\}\}/g;
 const FAR = 8_000;
 
 const has = (o: Obj, key: string) => Object.prototype.hasOwnProperty.call(o, key) && o[key] !== null;
 
 class DesignReader extends Reader {
-  constructor(readonly lenient: boolean) {
+  /** `pictures`: what the labels a designer was shown stand for (`shownDesign`). */
+  constructor(readonly lenient: boolean, readonly pictures: readonly ImageValue[] = []) {
     super();
   }
 
@@ -61,7 +64,7 @@ class DesignReader extends Reader {
   }
 
   words(value: JsonValue | undefined, path: string, min: number, max: number): string {
-    const cut = this.lenient && typeof value === "string" ? Array.from(value.replace(/\s+/g, " ")).slice(0, max).join("") : value;
+    const cut = this.lenient && typeof value === "string" ? Array.from(value.replace(/\s*[\t\n\v\f\r\u2028\u2029]\s*/g, " ")).slice(0, max).join("") : value;
     return this.text(cut, path, min, max) ?? "";
   }
 
@@ -145,6 +148,8 @@ class DesignParser {
         const min = has(o, "min") ? r.whole(o.min, pointer(at, "min"), 0, max) : 1;
         const input: MotionInput = { ...this.head(o, at), type: "list", item, min, max, default: [] };
         input.default = this.items(o.default ?? [], pointer(at, "default"), input);
+        // A list that was asked to be shorter than it was made for: what it holds is what counts.
+        if (r.lenient && input.default.length < min) input.min = input.default.length;
         return [input];
       }
       const field = this.field(v, at);
@@ -204,8 +209,8 @@ class DesignParser {
     if (input.type === "text") return value === null ? "" : r.words(value, path, 0, input.max);
     if (input.type === "number") return r.num(value, path, input.min, input.max);
     if (value === null || value === "" || value === undefined) return null;
-    // A designer has no media to name: a picture is the person's to choose.
-    if (r.lenient) return null;
+    // A designer has no media to name: a picture is the person's to choose, and it can only hand back one it was shown.
+    if (r.lenient) return (typeof value === "string" && r.pictures[Number(LABEL.exec(value)?.[1]) - 1]) || null;
     const o = r.object(value, path, ["mediaId"], ["frameUs", "focus"]);
     if (!o) return null;
     if (typeof o.mediaId !== "string" || !MEDIA_ID.test(o.mediaId)) r.add(pointer(path, "mediaId"), "expected a media id");
@@ -522,8 +527,8 @@ export function emptyValue(input: FieldInput): MotionFieldValue {
 type Reading<T> = ParseResult<T>;
 const reading = <T>(r: Reader, value: T | null): Reading<T> => (r.ok && value !== null ? { ok: true, value } : { ok: false, issues: r.issues as CapabilityIssue[] });
 
-export function readMotionDesign(value: unknown, options: { lenient?: boolean } = {}): Reading<MotionDesign> {
-  const r = new DesignReader(options.lenient === true);
+export function readMotionDesign(value: unknown, options: { lenient?: boolean; pictures?: readonly ImageValue[] } = {}): Reading<MotionDesign> {
+  const r = new DesignReader(options.lenient === true, options.pictures);
   return reading(r, new DesignParser(r).design(value as JsonValue, ""));
 }
 
@@ -657,65 +662,94 @@ const sameValue = (a: unknown, b: unknown): boolean => {
 };
 
 /**
- * The design with what one use of it says as its own words, which is how the
- * designer sees a graphic: its answer then says what the graphic should say.
- * Pictures are the person's and are not in it.
+ * A graphic as the designer is shown it: what it says is in place of the
+ * design's own words, so its answer is what the graphic should say. A picture
+ * of a list stands there as a label only, which the designer leaves with the
+ * item it belongs to; `pictures` is what the labels stand for.
  */
-export function wordedDesign(design: MotionDesign, given: MotionValues): MotionDesign {
+export function shownDesign(design: MotionDesign, given: MotionValues): { design: unknown; pictures: ImageValue[] } {
   const content = contentOf(design, given);
-  return {
-    ...design,
-    inputs: design.inputs.map((input): MotionInput => {
-      if (input.type === "image") return input;
-      if (input.type !== "list") return { ...input, default: content[input.id] } as MotionInput;
-      const pictures = Object.fromEntries(input.item.filter((f) => f.type === "image").map((f) => [f.id, null]));
-      return { ...input, default: (content[input.id] as Item[]).map((item) => ({ ...item, ...pictures })) };
-    }),
-  };
+  const pictures: ImageValue[] = [];
+  const shown = (value: MotionFieldValue) => (typeof value === "object" && value !== null ? `picture-${pictures.push(value)}` : value);
+  const inputs = design.inputs.map((input) => {
+    if (input.type === "image") return input;
+    const says = content[input.id];
+    return { ...input, default: Array.isArray(says) ? says.map((item) => Object.fromEntries(Object.entries(item).map(([id, value]) => [id, shown(value)]))) : says };
+  });
+  return { design: { ...design, inputs }, pictures };
 }
 
-/** The pictures of a graphic on the design the designer made of it: those of a list go with the items that say the same as before. */
-function carryPictures(design: MotionDesign, before: MotionValues): MotionValues {
-  const kept: MotionValues = {};
-  for (const input of design.inputs) {
-    const had = before[input.id];
-    if (input.type === "image") {
-      const value = Object.hasOwn(before, input.id) && !Array.isArray(had) ? fitted(had, input) : undefined;
-      if (value) kept[input.id] = value;
-      continue;
-    }
-    if (input.type !== "list" || !Array.isArray(had)) continue;
-    const pictures = input.item.filter((f) => f.type === "image");
-    const left = [...had];
-    const found = input.default.map((item) => {
-      const at = sameItem(item, left, input.item);
-      return at === -1 ? undefined : left.splice(at, 1)[0];
-    });
-    // Items that were put in other words are the ones left over, in their order. With one more or one fewer nobody can tell.
-    const reworded = had.length === input.default.length;
-    const items = input.default.map((item, i) => {
-      const old = found[i] ?? (reworded ? left.shift() : undefined);
-      return { ...item, ...Object.fromEntries(pictures.map((f) => [f.id, (old && Object.hasOwn(old, f.id) ? fitted(old[f.id], f) : undefined) ?? null])) };
-    });
-    if (items.some((item) => pictures.some((f) => item[f.id] !== null))) kept[input.id] = items;
-  }
-  return kept;
+/** A design the designer answered with, and apart from it the lists that hold pictures: a design itself names none. */
+export function withoutImages(design: MotionDesign): { design: MotionDesign; values: MotionValues } {
+  const values: MotionValues = {};
+  const inputs = design.inputs.map((input): MotionInput => {
+    if (input.type !== "list" || imagesOf({ design: { ...design, inputs: [input] }, values: {} }).length === 0) return input;
+    values[input.id] = input.default;
+    return { ...input, default: input.default.map((item) => Object.fromEntries(Object.entries(item).map(([id, value]) => [id, typeof value === "object" ? null : value]))) };
+  });
+  return { design: { ...design, inputs }, values };
 }
 
 /**
- * The content of a design the designer made from `from`, which it was shown
- * with its words in place (`wordedDesign`): what its answer says, with the
- * pictures. `now` is what the graphic holds since; what the person set
- * meanwhile is theirs, whatever the designer wrote.
+ * The items of a changed list with what the person set in them meanwhile, field
+ * by field; null when they added, removed or moved items, or one they set
+ * cannot be told among the changed ones. Then the list is theirs as a whole.
  */
-export function carryContent(design: MotionDesign, from: Content, now: Content): Content {
-  const since = Object.fromEntries(Object.entries(now.values).filter(([id, value]) => !sameValue(value, from.values[id])));
-  const pictures = carryPictures(design, from.values);
-  // The designer was shown the look with what was set by hand, so only what was set since is still to be laid over it.
-  const changed = <T extends object>(a: T | undefined, b: T | undefined) => Object.fromEntries(Object.entries(a ?? {}).filter(([k, v]) => v !== (b as Record<string, unknown> | undefined)?.[k]));
-  const [palette, fonts] = [changed(now.style.palette, from.style.palette), changed(now.style.fonts, from.style.fonts)];
-  const style = { ...(Object.keys(palette).length > 0 ? { palette } : {}), ...(Object.keys(fonts).length > 0 ? { fonts } : {}) };
-  return { design, values: { ...pictures, ...keepValues(design, since, pictures) }, style, speed: now.speed };
+function mergedItems(input: ListInput, was: readonly Item[], is: readonly Item[], made: readonly Item[]): Item[] | null {
+  if (was.length !== is.length || is.every((item) => was.some((old) => sameValue(old, item)))) return null;
+  const images = input.item.filter((f) => f.type === "image");
+  const place = (i: number): number => {
+    if (made[i] && sameItem(was[i], [made[i]], input.item) === 0) return i;
+    const said = sameItem(was[i], made, input.item);
+    if (said !== -1) return said;
+    const pictured = made.findIndex((item) => images.some((f) => was[i][f.id] && sameValue(was[i][f.id], item[f.id])));
+    if (pictured !== -1) return pictured;
+    const counted = made.length === was.length ? sameItem(made[i], was, input.item) === -1 : images.length === input.item.length;
+    return counted && i < made.length ? i : -1;
+  };
+  const items = made.map((item) => ({ ...item }));
+  for (const [i, item] of is.entries()) {
+    if (sameValue(was[i], item)) continue;
+    const at = place(i);
+    if (at === -1) return null;
+    for (const field of input.item) {
+      const value = Object.hasOwn(item, field.id) && !sameValue(was[i][field.id], item[field.id]) ? fitted(item[field.id], field) : undefined;
+      if (value !== undefined) items[at][field.id] = value;
+    }
+  }
+  return items;
+}
+
+/** `onto`, with what differs between `was` and `is` laid over it: what the person set while something else changed the graphic. */
+function layOver(onto: Omit<Content, "speed">, was: Omit<Content, "speed">, is: Omit<Content, "speed">): Omit<Content, "design" | "speed"> {
+  const [before, after, made] = [was, is, onto].map((c) => contentOf(c.design, c.values));
+  const values = { ...onto.values };
+  for (const input of onto.design.inputs) {
+    const { id } = input;
+    if (!Object.hasOwn(after, id) || sameValue(before[id], after[id])) continue;
+    const lists = [before[id], after[id], made[id]];
+    const merged = input.type === "list" && lists.every(Array.isArray) ? mergedItems(input, ...(lists as [Item[], Item[], Item[]])) : null;
+    const value = merged ?? keepValues(onto.design, { [id]: after[id] }, onto.values)[id];
+    if (value !== undefined) values[id] = value;
+  }
+  const style: StyleOverride = {};
+  for (const part of ["palette", "fonts"] as const) {
+    const [a, b] = [was, is].map((c) => ({ ...c.design.style[part], ...c.style[part] }) as Record<string, string>);
+    const set = { ...onto.style[part], ...Object.fromEntries(Object.entries(b).filter(([key, value]) => value !== a[key])) };
+    if (Object.keys(set).length > 0) Object.assign(style, { [part]: set });
+  }
+  return { values, style };
+}
+
+/**
+ * The content of a design the designer made from `from`, as it was shown it
+ * (`shownDesign`): what its answer says, `values` holding its lists with
+ * pictures, and the pictures that stand alone. `now` is what the graphic holds
+ * since; what the person set meanwhile is theirs, whatever the designer wrote.
+ */
+export function carryContent({ design, values }: Pick<Content, "design" | "values">, from: Content, now: Content): Content {
+  const alone = Object.fromEntries(design.inputs.filter((i) => i.type === "image" && from.values[i.id] && from.design.inputs.some((o) => o.id === i.id && o.type === "image")).map((i) => [i.id, from.values[i.id]]));
+  return { design, ...layOver({ design, values: { ...alone, ...values }, style: {} }, from, now), speed: now.speed };
 }
 type Content = Pick<MotionGraphic, "design" | "values" | "style" | "speed">;
 
@@ -725,21 +759,7 @@ type Content = Pick<MotionGraphic, "design" | "values" | "style" | "speed">;
  * meanwhile stays.
  */
 export function rebaseEdits(now: Content, from: Content, set: Omit<Content, "design">): Omit<Content, "design"> {
-  const over = <T extends object>(onto: T, was: T, is: T): T => {
-    const [next, a, b] = [{ ...onto }, was, is] as unknown as Record<string, unknown>[];
-    for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
-      if (sameValue(a[key], b[key])) continue;
-      if (key in b) next[key] = b[key];
-      else delete next[key];
-    }
-    return next as T;
-  };
-  const [palette, fonts] = [over(now.style.palette ?? {}, from.style.palette ?? {}, set.style.palette ?? {}), over(now.style.fonts ?? {}, from.style.fonts ?? {}, set.style.fonts ?? {})];
-  return {
-    values: keepValues(now.design, over(now.values, from.values, set.values), now.values),
-    style: { ...(Object.keys(palette).length > 0 ? { palette } : {}), ...(Object.keys(fonts).length > 0 ? { fonts } : {}) },
-    speed: set.speed === from.speed ? now.speed : set.speed,
-  };
+  return { ...layOver(now, from, { ...set, design: from.design }), speed: set.speed === from.speed ? now.speed : set.speed };
 }
 
 /** A design's own content under what one use gives it. */

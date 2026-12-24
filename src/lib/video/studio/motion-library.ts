@@ -148,7 +148,7 @@ export const setGraphicOps = (production: Production, clipId: string, graphic: M
 /** The library's current design in the place of a clip's, with what the video says and shows kept wherever the design still has a place for it. */
 export function refreshed(graphic: MotionGraphic, latest: MotionContent): MotionGraphic {
   // All it says, also what it never had to set because its design said so already.
-  const says = Object.fromEntries(Object.entries(contentOf(graphic.design, graphic.values)).filter(([, value]) => value !== null));
+  const says = Object.fromEntries(Object.entries(contentOf(graphic.design, graphic.values)).filter(([id, value]) => value !== null || Object.hasOwn(graphic.values, id)));
   return { ...graphic, design: latest.design, values: { ...latest.values, ...keepValues(latest.design, says, latest.values) } };
 }
 

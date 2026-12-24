@@ -210,17 +210,17 @@ export class MotionJobs {
 
   /** The first draft makes the graphic, or its new version; a later one takes the draft's place. */
   private async save(job: StoredJob, draft: MotionResult, saved: Saved): Promise<void> {
-    const { design, name, description, category, tags, editorial } = draft;
+    const { name, description, category, tags, editorial } = draft;
     const from = saved.from?.content;
     const over = (now: MotionContent): MotionContent => {
       saved.now = now;
-      return carryContent(design, from!, now);
+      return carryContent(draft, from!, now);
     };
-    const content: MotionContent = from ? carryContent(design, from, saved.now ?? from) : { design, values: {}, style: {}, speed: 1 };
+    const content: MotionContent = from ? carryContent(draft, from, saved.now ?? from) : { design: draft.design, values: {}, style: {}, speed: 1 };
     if (saved.graphic) {
       saved.graphic = (await polishContent(saved.graphic.id, saved.graphic.revision, content)) ?? saved.graphic;
     } else if (job.kind === "change" && saved.from) {
-      saved.graphic = await saveContent(saved.from.id, over, { note: job.instruction, by: "assistant" }, undefined, { description, editorial });
+      saved.graphic = await saveContent(saved.from.id, over, { note: job.instruction, by: "assistant" }, undefined, { editorial });
     } else {
       saved.graphic = await createGraphic({
         name, description, category, tags, editorial, content, brandId: job.brandId,
