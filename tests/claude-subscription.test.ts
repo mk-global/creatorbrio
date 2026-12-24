@@ -81,7 +81,7 @@ describe("a call on the subscription", () => {
   });
 
   it("carries nothing that chooses another account, provider or address", async () => {
-    const others = { ANTHROPIC_API_KEY: "k", ANTHROPIC_AUTH_TOKEN: "t", ANTHROPIC_BASE_URL: "http://127.0.0.1:9", ANTHROPIC_PROFILE: "p", ANTHROPIC_CUSTOM_HEADERS: "h", CLAUDE_CODE_USE_BEDROCK: "1", CLAUDE_CODE_USE_VERTEX: "1", CLAUDE_CODE_USE_FOUNDRY: "1", CLAUDE_CODE_OAUTH_TOKEN: "o", AWS_BEARER_TOKEN_BEDROCK: "b" };
+    const others = { ANTHROPIC_API_KEY: "k", ANTHROPIC_AUTH_TOKEN: "t", ANTHROPIC_BASE_URL: "http://127.0.0.1:9", ANTHROPIC_PROFILE: "p", ANTHROPIC_CUSTOM_HEADERS: "h", CLAUDE_CODE_USE_BEDROCK: "1", CLAUDE_CODE_USE_VERTEX: "1", CLAUDE_CODE_USE_FOUNDRY: "1", CLAUDE_CODE_OAUTH_TOKEN: "o", AWS_BEARER_TOKEN_BEDROCK: "b", CLAUDE_CONFIG_DIR: "/another/sign-in", CLAUDE_SECURESTORAGE_CONFIG_DIR: "/another/sign-in" };
     for (const [name, value] of Object.entries(others)) vi.stubEnv(name, value);
     try {
       await play(PLAN, [INIT, DONE]);
@@ -89,7 +89,7 @@ describe("a call on the subscription", () => {
       const all = await started();
       expect(all).toHaveLength(2);
       for (const { env } of all) for (const name of Object.keys(others)) expect(env, name).not.toHaveProperty(name);
-      expect(subscriptionEnv({ PATH: "/bin", HOME: "/h", ANTHROPIC_ANYTHING_NEW: "x" } as never)).toEqual({ PATH: "/bin", HOME: "/h" });
+      expect(subscriptionEnv({ PATH: "/bin", HOME: "/h", ANTHROPIC_ANYTHING_NEW: "x", CLAUDE_ANYTHING_NEW: "x", claude_config_dir: "x", CLAUDE_CODE_MAX_OUTPUT_TOKENS: "9" } as never)).toEqual({ PATH: "/bin", HOME: "/h", CLAUDE_CODE_MAX_OUTPUT_TOKENS: "9" });
     } finally {
       for (const name of Object.keys(others)) vi.stubEnv(name, undefined as never);
     }

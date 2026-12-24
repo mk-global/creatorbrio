@@ -86,6 +86,8 @@ beforeEach(async () => {
   });
 });
 const fine = () => ({ good: true });
+/** A graphic of the test's own, so no test depends on what another left. */
+const copyOf = async (id: string) => (await call<{ graphic: GraphicView }>("graphics", "POST", { body: { copyOf: id } })).body.graphic;
 /** An answer that never comes, given up when it is stopped, also before it was asked. */
 const never = (c: MotionCall) =>
   new Promise((_, reject) => {
@@ -96,17 +98,18 @@ const never = (c: MotionCall) =>
 
 describe("the library", () => {
   it("starts with the starters, keeps a deleted one away, and hides only the graphic whose file is damaged", async () => {
-    expect((await library()).graphics.map((g) => g.id).sort()).toEqual(STARTERS.map((s) => s.id).sort());
+    const { graphics } = await library();
+    expect(graphics.map((g) => g.id).filter((id) => id.startsWith("starter-")).sort()).toEqual(STARTERS.map((s) => s.id).sort());
     expect((await call("graphic", "DELETE", { id: "starter-statistic" })).status).toBe(200);
     expect((await call("graphic", "GET", { id: "starter-statistic" })).status).toBe(404);
     await writeFile(path.join(workdir, "data/motion-graphics/graphic-broken.json"), "{ not json");
     const after = await library();
     expect(after.unreadable).toBe(1);
-    expect(after.graphics).toHaveLength(STARTERS.length - 1);
+    expect(after.graphics).toHaveLength(graphics.length - 1);
     // One that is JSON but no graphic is as damaged, and damaged records beside the graphics close nothing.
     await writeFile(path.join(workdir, "data/motion-graphics/graphic-broken.json"), "{}");
     await writeFile(path.join(workdir, "data/motion-jobs.json"), "{ not json");
-    expect(await library()).toMatchObject({ unreadable: 1, graphics: { length: STARTERS.length - 1 } });
+    expect(await library()).toMatchObject({ unreadable: 1, graphics: { length: graphics.length - 1 } });
     expect((await call("graphic", "GET", { id: "graphic-broken" })).status).toBe(404);
     // Nor do they stop the next request; the damaged record is kept beside the new one.
     script = [() => answer("quote"), fine];
@@ -122,7 +125,7 @@ describe("the library", () => {
   });
 
   it("saves what a person sets as a version, refuses a save on an older one, and goes back", async () => {
-    const id = "starter-quote";
+    const { id } = await copyOf("starter-quote");
     const saved = await call<{ graphic: GraphicView }>("graphic", "PUT", { id, body: { content: { values: { quote: "Slow is smooth." }, speed: 0.8 }, basedOn: 1, details: { collection: "Calm", favourite: true } } });
     expect(saved.status).toBe(200);
     expect(saved.body.graphic).toMatchObject({ revision: 2, collection: "Calm", favourite: true, content: { values: { quote: "Slow is smooth." }, speed: 0.8 } });
@@ -134,10 +137,10 @@ describe("the library", () => {
   });
 
   it("never takes a design from a request, nor values the design does not have", async () => {
-    const id = "starter-quote";
-    expect((await call("graphic", "PUT", { id, body: { content: { design: {} }, basedOn: 3 } })).status).toBe(400);
-    expect((await call("graphic", "PUT", { id, body: { content: { values: { nobody: "x" } }, basedOn: 3 } })).status).toBe(422);
-    expect((await graphic(id)).revision).toBe(3);
+    const { id, revision } = await copyOf("starter-quote");
+    expect((await call("graphic", "PUT", { id, body: { content: { design: {} }, basedOn: revision } })).status).toBe(400);
+    expect((await call("graphic", "PUT", { id, body: { content: { values: { nobody: "x" } }, basedOn: revision } })).status).toBe(422);
+    expect((await graphic(id)).revision).toBe(revision);
   });
 
   it("makes a brand's variation at once and leaves the original and the brand as they were", async () => {
@@ -221,7 +224,7 @@ describe("asking the designer", () => {
   });
 
   it("changes a graphic as a new version with its words kept, and never over what the person saved meanwhile", async () => {
-    const id = "starter-lower-third";
+    const { id } = await copyOf("starter-lower-third");
     await call("graphic", "PUT", { id, body: { content: { values: { name: "Ada Finch" }, speed: 1.5 }, basedOn: 1 } });
     const slower = answer("lower-third");
     slower.design.duration = 8;

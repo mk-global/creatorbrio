@@ -168,12 +168,12 @@ export function measure(plan: PlanSlice, media: ReadonlyMap<string, UsageMedia>)
     if (g.pictures?.some((p) => of(p.mediaId).origin === "source")) showing.fill(index, Math.max(0, g.startFrame), Math.min(total, g.startFrame + g.durationFrames));
     for (const p of g.pictures ?? []) if (of(p.mediaId).origin === "unknown") unknown.add(p.mediaId);
   });
-  // A still that a graphic in front of it hides is not seen.
-  const shownAt = (f: number) => (showing[f] !== -1 && showing[f] >= covered[f] ? showing[f] : -1);
+  // The graphic whose still is the picture: not one that a graphic in front hides, nor one with the film itself seen around it.
+  const shownAt = (f: number) => (showing[f] !== -1 && showing[f] >= covered[f] && (covered[f] !== -1 || !isSource(front[f])) ? showing[f] : -1);
   const picture: PictureUseKey[] = new Array(total);
   for (let f = 0; f < total; f++) {
     const layer = front[f] === -1 ? null : layers[front[f]];
-    if (covered[f] !== -1 || (shownAt(f) !== -1 && !isSource(front[f]))) {
+    if (covered[f] !== -1 || shownAt(f) !== -1) {
       picture[f] = shownAt(f) !== -1 ? "stills" : "graphics";
       continue;
     }
@@ -206,7 +206,7 @@ export function measure(plan: PlanSlice, media: ReadonlyMap<string, UsageMedia>)
     graphicAt,
     overlaidAt,
     ownSound,
-    pictureClip: (f) => (covered[f] === -1 ? layers[front[f] ?? -1] : plan.graphics[covered[f]])?.clipId ?? null,
+    pictureClip: (f) => (plan.graphics[shownAt(f)] ?? plan.graphics[covered[f]] ?? layers[front[f] ?? -1])?.clipId ?? null,
     soundClip: (f) => plan.audio[speaking[f] ?? -1]?.clipId ?? null,
     noTranscript,
     subtitleTimes,

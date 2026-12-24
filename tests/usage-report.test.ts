@@ -174,6 +174,21 @@ describe("picture", () => {
     expect(report.sourcePicture.frames).toBe(9 * FPS);
   });
 
+  it("counts a frame of the film inside a graphic once, and not where the film itself is seen around it (#528)", () => {
+    const framed = (covers: boolean): GraphicPlacement => ({ ...graphic("graphics.motion", 2, 6), pictures: [{ mediaId: "film", frameUs: 90 * S }], ...(covers ? { covers: { startFrame: 2 * FPS, endFrame: 6 * FPS } } : {}) });
+    const facts = media({ film: {} });
+    const video = [moving("f", "film", 0, 10)];
+    const plain = usageReport(plan(10, { video }), facts);
+    const over = usageReport(plan(10, { video, graphics: [framed(false)] }), facts);
+    expect(secondsOf(over).picture).toEqual({ moving: 10 });
+    expect(over.excerpts).toEqual(plain.excerpts);
+    // One that hides the film, or stands on its own, is the still.
+    const hides = usageReport(plan(10, { video, graphics: [framed(true)] }), facts);
+    expect(secondsOf(hides).picture).toEqual({ moving: 6, stills: 4 });
+    expect(hides.excerpts.count).toBeGreaterThan(plain.excerpts.count);
+    expect(secondsOf(usageReport(plan(6, { graphics: [framed(false)] }), facts)).picture).toEqual({ black: 2, stills: 4 });
+  });
+
   it("is never erased by captions, lower thirds, title cards or a see-through picture over film", () => {
     const facts = media({ film: {}, logo: { origin: "own", seeThrough: true, label: "logo" }, photo: { origin: "own" } });
     const video = [moving("f", "film", 0, 10)];

@@ -94,7 +94,8 @@ The person's own photographs and frames of their footage are never sent.
 Calls run on the person's Claude subscription and nothing else (`src/lib/claude-subscription.ts`; the founder's decision of 2026-12-24).
 It covers graphics and changes a person asks for, one request at a time: nothing asks by itself, and nothing falls back to another provider.
 
-- The CLI gets an environment without any variable that chooses another account, provider or address.
+- The CLI gets an environment without any variable that chooses another account, provider or address, or another configuration folder (`CLAUDE_CONFIG_DIR`), which would hold another sign-in. Of its own variables only those known to be harmless pass.
+  Someone whose Claude Code sign-in is only in such a folder is told to sign in the ordinary way.
 - Before a call, `claude auth status` must say that the CLI is signed in to claude.ai with a plan.
 - The CLI's first message says whether an API key is in use, for example one an old Console sign-in saved. The call is stopped before it answers.
 - A rate limit message says whether paid extra usage is in use. The call is stopped at once, and while extra usage is available and the plan is near its limit no further call is made for an hour (until the reset once it was used), also not one that was about to start.

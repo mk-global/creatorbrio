@@ -29,9 +29,17 @@ const STATUS_WAIT_MS = 15_000;
 /** How long a warning holds, after which one call may ask again: the person may have turned extra usage off. Also how long use of it holds when no reset time is given. */
 const HOLD_MS = 3_600_000;
 
-/** `env` without what would replace the stored sign-in: every `ANTHROPIC_` variable, provider switches and tokens. */
+/** The CLI's own variables that say nothing of an account: how long an answer may be, and where Git's shell is on Windows. */
+const HARMLESS = new Set(["CLAUDE_CODE_MAX_OUTPUT_TOKENS", "CLAUDE_CODE_GIT_BASH_PATH"]);
+
+/**
+ * `env` without what could replace the person's stored sign-in: a key, a token,
+ * another provider or address, or another configuration folder, which holds a
+ * sign-in of its own (`CLAUDE_CONFIG_DIR`). None of the CLI's variables passes
+ * unless it is known to be harmless, so one it adds later does not either.
+ */
 export function subscriptionEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return Object.fromEntries(Object.entries(env).filter(([name]) => !/^(ANTHROPIC_|CLAUDE_CODE_USE_|CLAUDE_CODE_SKIP_\w*AUTH|CLAUDE_CODE_OAUTH_|CLAUDE_CODE_API_KEY|AWS_BEARER_TOKEN)/i.test(name))) as NodeJS.ProcessEnv;
+  return Object.fromEntries(Object.entries(env).filter(([name]) => HARMLESS.has(name) || !/^(ANTHROPIC|CLAUDE|AWS_BEARER_TOKEN)/i.test(name))) as NodeJS.ProcessEnv;
 }
 
 /** Whether the CLI, in this environment, is signed in with a claude.ai plan; null when it could not be run or read. */
