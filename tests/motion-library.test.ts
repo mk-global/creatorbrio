@@ -287,6 +287,32 @@ describe("asking the designer", () => {
     expect(contentOf(content.design, content.values).events).toEqual([person("1920", "Dee", null), person("1911", "Cy", c3), person("1907", "Bob", b)]);
   });
 
+  it("saves a correction that takes out the empty place of a photograph the request took out", async () => {
+    const { id } = (await call<{ graphic: GraphicView }>("graphics", "POST", { body: { copyOf: "starter-character-intro" } })).body.graphic;
+    const { revision } = await graphic(id);
+    await call("graphic", "PUT", { id, body: { content: { values: { photo: { mediaId: "a".repeat(64) } } }, basedOn: revision } });
+    type Node = { type: string; input?: string; children?: Node[] };
+    const without = (layers: Node[]): Node[] => layers.filter((l) => l.input !== "photo").map((l) => (l.children ? { ...l, children: without(l.children) } : l));
+    script = [
+      (c) => {
+        const design = shownIn(c.input);
+        (design.inputs.find((i) => i.id === "photo") as { default?: null }).default = null;
+        return { ...answer("character-intro"), design };
+      },
+      (c) => {
+        const design = JSON.parse(/YOUR DESIGN:\n(.*)/.exec(c.input)![1]);
+        return { good: false, design: { ...design, inputs: design.inputs.filter((i: { id: string }) => i.id !== "photo"), layers: without(design.layers) } };
+      },
+      fine,
+    ];
+    await ask({ kind: "change", graphicId: id, instruction: "Take the photograph out" });
+    expect((await settled())[0]).toMatchObject({ status: "done", resultId: id });
+    expect(calls).toHaveLength(3);
+    const { content } = await graphic(id);
+    expect(content.design.inputs.map((i) => i.id)).not.toContain("photo");
+    expect(JSON.stringify(content)).not.toContain('"photo"');
+  });
+
   it("keeps the person's own list when a change gives its items another field, and tells the designer the pace", async () => {
     const { id } = (await call<{ graphic: GraphicView }>("graphics", "POST", { body: { copyOf: "starter-timeline" } })).body.graphic;
     const before = await graphic(id);

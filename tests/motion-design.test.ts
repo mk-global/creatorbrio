@@ -257,6 +257,10 @@ describe("what a changed design carries over", () => {
     expect(says(out, from).photo).toBeNull();
     const looked = withPicturesOf(out, { design: out.design, values: {} });
     expect(says(looked, from).photo).toBeNull();
+    // The correction may take its empty place out as well, which must still be a graphic that can be saved.
+    const gone = structuredClone(out.design);
+    gone.inputs = gone.inputs.filter((i) => i.id !== "photo");
+    expect(withPicturesOf(out, { design: gone, values: {} }).values).toEqual({});
     // In a correction the same null means nothing: only stand-ins are seen there.
     const kept = answered(from);
     expect(says(withPicturesOf(kept, { design: kept.design, values: { photo: null } }), from).photo).toEqual(photo);
@@ -348,6 +352,15 @@ describe("what a changed design carries over", () => {
       const spaced = { ...was, values: { people: [mine[0], { who: "Cy  Hale\u00a0Jr", age: 1, face: c }] } };
       expect(says(answered(spaced, (d) => void list(d).default.shift()), spaced).people).toEqual([spaced.values.people[1]]);
     });
+    it("takes a new number that nobody told for empty", () => {
+      const year = { id: "year", type: "number", label: "Year", min: 0, max: 3000 };
+      for (const none of [null, ""]) {
+        expect(after((l) => {
+          l.item.push(year);
+          l.default.forEach((p) => (p.year = none));
+        })).toEqual(mine.map((p) => ({ ...p, year: 0 })));
+      }
+    });
     it("lets a list be shorter than it was made for when that is asked", () => {
       const three = { ...was, design: withList([who, age, face], [1, 2, 3].map((n) => ({ who: `S${n}`, age: n })), { min: 3 }) };
       const made = answered(three, (d) => void list(d).default.pop());
@@ -434,7 +447,12 @@ describe("what a changed design carries over", () => {
       expect(says(split, start).people).toEqual([{ first: "Ann", last: "Hale", role: "Pilot", face: a }, { first: "Cy", last: "Moss", role: "Cook", face: c }]);
       const want = [{ first: "Ann", last: "Hale", role: "Pilot", face: a }, { first: "", last: "", role: "Cook", face: b }];
       expect(says(split, start, { ...start, values: { people: [people[0], dee] } } as unknown as typeof was).people).toEqual(want);
+      // Also for someone who has everything else in common, put there meanwhile or in a video.
+      const twin = { ...people[1], name: "Dee Park" };
+      const blank = [want[0], { first: "", last: "", role: "Cook", face: c }];
+      expect(says(split, start, { ...start, values: { people: [people[0], twin] } } as unknown as typeof was).people).toEqual(blank);
       const done = carryContent(split, start, start);
+      expect(contentOf(done.design, refreshed({ ...graphic(start.design), values: { people: [people[0], twin] } } as unknown as MotionGraphic, done as Parameters<typeof refreshed>[1]).values).people).toEqual(blank);
       expect(contentOf(done.design, refreshed({ ...graphic(start.design), values: { people: [people[0], dee] } } as unknown as MotionGraphic, done as Parameters<typeof refreshed>[1]).values).people).toEqual(want);
     });
     it("tells items without words apart by their pictures, and never guesses", () => {

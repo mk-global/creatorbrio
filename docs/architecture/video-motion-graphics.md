@@ -152,5 +152,7 @@ None of that exists yet, and nothing here is a stub for it.
 - An outline that draws itself has no fill when that fill is a gradient or a pattern.
 - Typefaces are the eight bundled families in latin and latin-ext; a brand's font is matched to the closest.
 - A graphic has no sound.
+- After a change to a list, the number of items it held then is what its pace was made for, so items added later share that time and arrive faster.
+- When a design's single name field is split or renamed, a video that takes that version shows the library's words in the new fields until they are filled in, which its preview shows before it is saved.
 - A graphic is changed as a whole, in words or by its properties; there is no layer or keyframe editor.
 - An export of full-screen graphics takes a few seconds for each second of video.

@@ -207,6 +207,7 @@ class DesignParser {
   fieldValue(value: JsonValue | undefined, path: string, input: FieldInput): MotionFieldValue {
     const { r } = this;
     if (input.type === "text") return value === null ? "" : r.words(value, path, 0, input.max);
+    if (input.type === "number" && r.lenient && (value === null || value === "")) return emptyValue(input);
     if (input.type === "number") return r.num(value, path, input.min, input.max);
     if (value === null || value === "" || value === undefined) return null;
     // A designer has no media to name: a picture is the person's to choose, and it can only hand back one it was shown.
@@ -668,9 +669,10 @@ export function keepValues(design: MotionDesign, before: MotionValues, filled: M
       if (Object.keys(own).length > 0) shared = true;
       const now = content[input.id] as Item[];
       const same = now[sameItem(own, now, input.item)];
-      // Words in a field that is gone may have said who it is: then one thing in common is not enough.
-      const lost = Object.entries(item).some(([id, value]) => typeof value !== "object" && value !== "" && !input.item.some((f) => f.id === id));
-      return { ...emptyItem(input), ...(same && lost && alike(own, same, input.item) < 2 ? {} : same), ...own };
+      // Words in a field that is gone may have said who it is, as a name that was split: then the other must say them too.
+      const lost = Object.entries(item).flatMap(([id, value]) => (typeof value === "string" && !input.item.some((f) => f.id === id) ? wordsIn(value) : []));
+      const said = same ? Object.values(same).flatMap((value) => (typeof value === "string" ? wordsIn(value) : [])) : [];
+      return { ...emptyItem(input), ...(lost.every((word) => said.includes(word)) ? same : {}), ...own };
     });
     while (items.length < input.min) items.push(emptyItem(input));
     // Items that share nothing with the old ones are another list.
@@ -678,6 +680,8 @@ export function keepValues(design: MotionDesign, before: MotionValues, filled: M
   }
   return kept;
 }
+
+const wordsIn = (text: string): string[] => text.toLowerCase().split(/\s+/).filter(Boolean);
 
 const emptyItem = (input: ListInput): Item => Object.fromEntries(input.item.map((field) => [field.id, emptyValue(field)]));
 
@@ -768,7 +772,7 @@ export function withoutImages(design: MotionDesign): { design: MotionDesign; val
  */
 export function withPicturesOf(before: Pick<Content, "design" | "values">, after: Pick<Content, "design" | "values">): Pick<Content, "design" | "values"> {
   // What the change took out stays out.
-  const out = Object.entries(before.values).filter(([, value]) => value === null);
+  const out = Object.entries(before.values).filter(([id, value]) => value === null && after.design.inputs.some((i) => i.id === id && i.type === "image"));
   const values = withAlone(before, { design: after.design, values: { ...Object.fromEntries(out), ...Object.fromEntries(Object.entries(after.values).filter(([, value]) => value !== null)) } });
   const [had, has] = [before, after].map((c) => contentOf(c.design, c.values));
   for (const input of after.design.inputs) {
@@ -802,6 +806,8 @@ function mergedItems(input: ListInput, had: readonly FieldInput[], was: readonly
   const items = made.map((item) => ({ ...item }));
   for (const [i, item] of is.entries()) {
     if (sameValue(was[i], item)) continue;
+    // What they set has no field any more, as when a name was split: what the change made of the old one is not theirs.
+    if (had.some((f) => !sameValue(was[i][f.id], item[f.id]) && !input.item.some((now) => now.id === f.id))) return null;
     const at = keptItem(was, i, made, input.item);
     if (at === -1) return null;
     for (const field of input.item) {
