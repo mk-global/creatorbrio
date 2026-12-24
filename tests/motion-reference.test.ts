@@ -326,6 +326,7 @@ describe.skipIf(FFMPEG_MISSING)("making a graphic from it", () => {
     await ask({ kind: "change", instruction: "Slower", graphicId: first.id });
     await settled();
     expect(made("design")[1].input).toContain("THE TECHNIQUE");
+    expect(made("design")[1].input).toContain("counted until it looked still");
     expect(await graphic(first.id)).toMatchObject({ revision: 2, learnedFrom: from });
     await call("restore", "POST", { id: first.id, body: { version: 1 } });
     expect(await graphic(first.id)).toMatchObject({ revision: 3, learnedFrom: from });

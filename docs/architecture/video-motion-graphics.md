@@ -205,7 +205,8 @@ None of that exists yet, and nothing here is a stub for it.
 - When a field of a list was taken out and another put in, a video that takes that version has the new field empty, because what the old one said may have told who an item is.
 - When a design's single name field is split or renamed, a video that takes that version shows the library's words in the new fields until they are filled in, which its preview shows before it is saved.
 - A graphic is changed as a whole, in words or by its properties; there is no layer or keyframe editor.
-- Movement is read from pictures up to thirty times a second, so a time is right to about a tenth of a second and how a movement settles is an estimate. The person's corrections win over it.
+- Movement is read from pictures up to thirty times a second, so a time is right to about a tenth of a second and how a movement settles is an estimate. A softly settling movement looks finished about halfway through its time, so the designer is told to give it longer than was read.
+  The person's corrections win over it.
 - A search sees one picture every half second to two seconds: a graphic that is there for less can be missed. Going to its moment finds it.
 - A graphic longer than eight seconds is studied in its first eight.
 - What the format cannot do, such as one shape turning into another or a camera moving through a scene, is replaced by something that feels alike, and the description says so.

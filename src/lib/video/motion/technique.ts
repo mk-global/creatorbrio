@@ -279,6 +279,8 @@ export function techniqueBrief({ summary, steps, look, over, notes, fromUs, toUs
     "THE TECHNIQUE, read from a video the person chose and corrected by them. Make an original graphic that moves this way; where the request differs, the request wins.",
     summary,
     `WHAT HAPPENS, in order, in seconds from its start:\n${steps.map((s) => `- ${s}`).join("\n")}`,
+    // Read from pictures, a movement ends where it looks still, well before its curve does: "out" is there after two thirds of its time, "out-strong" after half.
+    'The seconds of a movement were counted until it looked still. One that settles softly goes on a little after that, so give its keyframes, or its "duration", about 1.5 times as long with "out" and twice as long with "out-strong"; even ones and ones that speed up are as long as they say. Starts stay where they are, and the next thing need not wait for the end.',
     `HOW IT IS ARRANGED: ${look || "not said"} It ${over === "full" ? "fills the picture" : "sits over the footage, so draw no ground that hides it"}. It was on screen for about ${((toUs - fromUs) / 1e6).toFixed(1)} seconds.`,
     ...(startsBefore ? ["How it arrives was not seen: choose an entrance that suits it."] : []),
     ...(endsAfter ? ["How it leaves was not seen: choose an exit that suits it, and a length that leaves time to read."] : []),
