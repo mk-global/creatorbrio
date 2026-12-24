@@ -110,6 +110,15 @@ describe.skipIf(FFMPEG_MISSING)(`frames of a preview copy${FFMPEG_MISSING ? ` (s
     expect(viewingShots(stored, await findCuts(file, 6 * S, signal)).map((s) => [s.startUs, s.endUs])).toEqual([[0, 2 * S], [2 * S, 4 * S], [4 * S, 6 * S]]);
   });
 
+  it("finds the cut in a steady movement whose every fifth frame repeats, and takes none of its frames for one", async () => {
+    const file = path.join(dir, "repeats.mp4");
+    // Dark stripes that move sideways at 24 frames a second, shown at 30, and from 3 s on lighter ones that lie down and move too.
+    const stripes = (at: string) => `20+16*mod(floor((${at})/16),2)`;
+    await run(toolPath("ffmpeg")!, ["-v", "error", "-f", "lavfi", "-i", `color=black:s=320x180:r=24:d=6,format=yuv420p,geq=lum='if(lt(T,3),${stripes("X+6*N")},30+${stripes("Y+6*N")})':cb=128:cr=128,fps=30`, "-c:v", "libx264", "-qp", "4", "-pix_fmt", "yuv420p", file]);
+    const whole = [{ id: "t00001", startUs: 0, endUs: 6 * S }];
+    expect(viewingShots(whole, await findCuts(file, 6 * S, signal)).map((s) => s.startUs)).toEqual([0, 3 * S]);
+  });
+
   it("fails when there is no frame at all, rather than going on without pictures", async () => {
     await expect(extractFrames(clip, [60 * S], 160, path.join(dir, "none"), signal, 60 * S)).rejects.toThrow();
   });
@@ -125,9 +134,18 @@ describe("the cuts the stored shots miss", () => {
 
   it("takes a frame that differs far more than those around it, also at the very start and end", () => {
     expect(cutsOf({ 0: 0.2, 50: 0.031, 100: 0.029, 199: 0.2 })).toEqual([0, 50, 199]);
-    // In still pictures the middle score counts as 0.004, in moving ones six times theirs is needed.
+    // Among moving pictures six times their middle score is needed.
     expect([cutsOf({ 50: 0.1 }, 0.015), cutsOf({ 50: 0.08 }, 0.015)]).toEqual([[50], []]);
     expect(cutsOf({}, 0.5)).toEqual([]);
+  });
+
+  it("takes none of three that stand out together, as where frames repeat or a light flickers", () => {
+    // Two that score over half as much leave it a cut, three do not; one of just half does not count, nor one 13 frames away.
+    const isCut = (others: Record<number, number>) => cutsOf({ 50: 0.1, ...others }).includes(50);
+    expect([isCut({ 40: 0.06, 57: 0.06, 62: 0.05, 63: 0.09 }), isCut({ 40: 0.06, 57: 0.06, 62: 0.06 })]).toEqual([true, false]);
+    // Every fifth frame of a whole video, but for its ends, where a cut is too close to be one.
+    const steady = cutsOf(Object.fromEntries(Array.from({ length: 40 }, (_, i) => [i * 5, 0.064 + (i % 5) / 300])));
+    expect(steady.filter((frame) => frame > 6 && frame < 193)).toEqual([]);
   });
 
   it("takes the highest within six frames either way, and the first of two as high", () => {

@@ -5,7 +5,8 @@
  * The answer only points: at numbered lines, at the moment's own people and,
  * where one line holds the words of two, at the words each begins with. What
  * is kept is the transcript's word ids and times, never the model's words. A
- * wrong or missing entry makes its own lines unsure and nothing else.
+ * wrong or missing entry makes its own lines unsure and nothing else, and one
+ * that cannot be read for certain never makes a line sure.
  */
 import type { Said } from "@/types/understanding";
 import { foldedWords } from "../names";
@@ -18,8 +19,12 @@ export type SaidLine = Said & { line: number };
 export type Line = Sentence & { n: number };
 
 const WHO = 120;
-/** The most lines one entry may name; more is a slip of the pen. */
-const RUN = 400;
+/** What sets the line numbers apart from who speaks, and what is a list of lines instead, which one entry cannot be. */
+const APART = /^[\s:.,;)\]|=]*/;
+const LIST = /^(?:&|and\b|[,;]\s*\d+(?!\d|\s*>))/i;
+/** A "?", with whatever stands in brackets with it. */
+const DOUBT = /\([^()]*\?[^()]*\)|\?/g;
+const doubted = (text: string) => /\?|\b(?:maybe|perhaps|probably|unsure|uncertain)\b/i.test(text);
 
 interface Entry {
   first: number;
@@ -36,25 +41,27 @@ interface Entry {
 function entryOf(value: unknown, listed: unknown, moment: number): Entry | null {
   if (typeof value !== "string") return null;
   const quoted = /["\u201c]([^"\u201d]*)["\u201d]/.exec(value);
-  const parts = /^\s*(?:lines?\s*)?(\d+)(?:\s*[-\u2013]\s*(\d+))?\s*(.*)$/i.exec(quoted ? value.replace(quoted[0], " ") : value);
+  const parts = /^\s*(?:lines?\s*)?(\d+)(?:\s*[-\u2013\u2014]\s*(\d+))?\s*(.*)$/i.exec(quoted ? value.replace(quoted[0], " ") : value);
   if (!parts) return null;
   const first = Number(parts[1]);
   const last = parts[2] ? Number(parts[2]) : first;
-  if (last < first || last - first > RUN || /^[,;&]/.test(parts[3])) return null;
-  // A "?" at the end is doubt about the whole; alone, or after ">", it stands for someone nobody could tell.
-  const doubt = /[^>\s]\s*\?\s*$/;
-  const [by, to] = parts[3].replace(doubt, (end) => end[0]).split(">");
-  const who = (text = ""): string | null => {
-    const name = text.trim();
-    if (name === "" || name === "?") return null;
+  if (last < first || LIST.test(parts[3])) return null;
+  const [by, to = "", ...more] = parts[3].replace(APART, "").split(">");
+  const who = (text: string): string | null => {
+    const name = text.replace(DOUBT, " ").trim();
     if (/^(all|viewer)$/i.test(name)) return name.toLowerCase();
-    if (!/^\d/.test(name)) return clean(name, WHO) || null;
+    // A name or a description begins with a letter; "P1" is the first person, as "1" is.
+    if (/^\p{L}/u.test(name) && !/^P\d/i.test(name)) return clean(name, WHO) || null;
     // One of the moment's people by number; several at once are nobody in particular.
-    const person = /^\d+$/.test(name) && Array.isArray(listed) ? listOf([listed[Number(name) - 1]])[0] : undefined;
+    const number = /^[P#]?(\d+)$/i.exec(name)?.[1];
+    const person = number && Array.isArray(listed) ? listOf([listed[Number(number) - 1]])[0] : undefined;
     return clean(person?.who, WHO) || null;
   };
-  const speaker = who(by.replace(doubt, (end) => end[0]));
-  return { first, last, by: speaker, to: who(to), sure: speaker !== null && !doubt.test(parts[3]) && !doubt.test(by), opening: quoted ? quoted[1] : null, moment };
+  const speaker = who(by);
+  // A "?" that stands alone for the listener says only that nobody could tell who that is; any other doubt is about the whole.
+  const alone = to.match(DOUBT)?.length === 1 && to.replace(DOUBT, "").trim() === "";
+  const sure = speaker !== null && more.length === 0 && !doubted(by) && (alone || !doubted(to));
+  return { first, last, by: speaker, to: who(to), sure, opening: quoted ? quoted[1] : null, moment };
 }
 
 const bare = (text: string) => foldedWords(text).join("");
@@ -83,20 +90,12 @@ function startsOf(openings: readonly string[], line: Line): number[] | null {
  */
 export function saidIn(moments: readonly { startUs: number; endUs: number }[], answers: readonly { said?: unknown; people?: unknown }[], shown: readonly Line[]): SaidLine[][] {
   const out: SaidLine[][] = moments.map(() => []);
-  const byLine = new Map<number, Entry[]>();
-  for (const [i, { said, people }] of answers.entries()) {
-    for (const value of Array.isArray(said) ? said : []) {
-      const entry = entryOf(value, people, i);
-      for (let n = entry?.first ?? 1; entry && n <= entry.last; n++) {
-        if (!byLine.has(n)) byLine.set(n, []);
-        byLine.get(n)!.push(entry);
-      }
-    }
-  }
+  // Asked of each line that was shown, never counted through: an entry may name any numbers.
+  const entries = answers.flatMap(({ said, people }, i) => (Array.isArray(said) ? said : []).flatMap((value) => entryOf(value, people, i) ?? []));
   for (const line of shown) {
     const heard = moments.flatMap((m, i) => (line.startUs < m.endUs && line.endUs > m.startUs ? [i] : []));
     const home = heard[0] ?? 0;
-    const given = (byLine.get(line.n) ?? []).filter((e) => e.moment >= home - 1 && e.moment <= (heard.at(-1) ?? 0) + 1);
+    const given = entries.filter((e) => e.first <= line.n && line.n <= e.last && e.moment >= home - 1 && e.moment <= (heard.at(-1) ?? 0) + 1);
     const piece = (from: number, to: number, entry: Omit<Entry, "first" | "last" | "opening" | "moment">): SaidLine => {
       const words = line.words.slice(from, to);
       return { line: line.n, wordIds: words.map((w) => w.id), startUs: words[0].startUs, endUs: words[words.length - 1].endUs, by: entry.by, to: entry.to, sure: entry.sure };
@@ -117,22 +116,26 @@ export function saidIn(moments: readonly { startUs: number; endUs: number }[], a
   return out;
 }
 
-/** A line that crosses the cut between two parts is answered in both: the surer answer stands. Everything said in a moment is then in order. */
+/** A line that crosses the cut between two parts is answered in both: the surer answer stands, and is no longer sure when both are and name different speakers. Everything said in a moment is then in order. */
 export function oneAnswerEach<M extends { said: SaidLine[] }>(moments: readonly M[]): M[] {
-  const best = new Map<number, { moment: M; score: number }>();
+  const best = new Map<number, { moment: M; score: number; by: string; disputed: boolean }>();
   for (const moment of moments) {
     for (const line of new Set(moment.said.map((s) => s.line))) {
       const pieces = moment.said.filter((s) => s.line === line);
       const score = pieces.some((s) => s.sure) ? 2 : pieces.some((s) => s.by !== null) ? 1 : 0;
-      if (score > (best.get(line)?.score ?? -1)) best.set(line, { moment, score });
+      const by = JSON.stringify(pieces.map((s) => s.by));
+      const other = best.get(line);
+      if (score > (other?.score ?? -1)) best.set(line, { moment, score, by, disputed: false });
+      else if (other && score === 2 && by !== other.by) other.disputed = true;
     }
   }
-  return moments.map((m) => ({ ...m, said: m.said.filter((s) => best.get(s.line)!.moment === m).sort((a, b) => a.startUs - b.startUs) }));
+  const kept = (m: M) => m.said.filter((s) => best.get(s.line)!.moment === m).map((s) => ({ ...s, sure: s.sure && !best.get(s.line)!.disputed }));
+  return moments.map((m) => ({ ...m, said: kept(m).sort((a, b) => a.startUs - b.startUs) }));
 }
 
-/** Reads said words out of a transcript, as corrected: by their ids when they are this transcript's, else by when they are heard. */
+/** Reads said words out of a transcript, as corrected: by their ids when they are this transcript's, else those whose middle is heard in its time: another transcript's times are never quite the same. */
 export function wordsSaid(sentences: readonly Sentence[], sameTranscript: boolean): (said: Said) => string {
   const words = sentences.flatMap((s) => s.words);
   const byId = new Map(words.map((w) => [w.id, w.text]));
-  return ({ wordIds, startUs, endUs }) => (sameTranscript ? wordIds.flatMap((id) => byId.get(id) ?? []) : words.filter((w) => w.startUs >= startUs && w.endUs <= endUs).map((w) => w.text)).join(" ");
+  return ({ wordIds, startUs, endUs }) => (sameTranscript ? wordIds.flatMap((id) => byId.get(id) ?? []) : words.filter((w) => w.startUs + w.endUs >= 2 * startUs && w.startUs + w.endUs <= 2 * endUs).map((w) => w.text)).join(" ");
 }

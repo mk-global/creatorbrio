@@ -62,7 +62,7 @@ async function understanding(transcript: typeof SUBTITLES): Promise<void> {
   const dir = path.join(objectDir(dataDir, FILM), "analysis", encodeURIComponent(analyserKey(understandingIdentity(inputs))));
   await mkdir(path.join(dir, "pictures"), { recursive: true });
   await writeFile(path.join(dir, "understanding.json"), JSON.stringify({ method: METHOD_VERSION, model: UNDERSTANDING_MODEL, effort: UNDERSTANDING_EFFORT, inputs, writtenAt: "2026-12-24T00:00:00.000Z", costUsd: 1, told: [], shots: SHOTS_A, moments: [moment("m0001", 0, 1), moment("m0002", 2, 3)], story: STORY }));
-  for (const name of ["m0001-1", "p1"]) await writeFile(path.join(dir, "pictures", `${name}.jpg`), "a picture");
+  for (const name of ["m0001-1", "p1", "p12"]) await writeFile(path.join(dir, "pictures", `${name}.jpg`), "a picture");
 }
 
 function call(handler: Handler, params: Record<string, string>, { body, headers = { "x-creatorbrio-human-key": humanKey } }: { body?: unknown; headers?: Record<string, string> } = {}) {
@@ -111,7 +111,7 @@ describe("understanding over HTTP", () => {
     expect(got.moments[0].said).toEqual([{ startUs: 5_000_000, by: "Thom", to: "Celia", sure: true, words: "Look Celia," }]);
     const picture = await call(pictures.GET, { id: FILM, name: "m0001-1" });
     expect([picture.status, picture.headers.get("content-type"), picture.headers.get("cache-control"), await picture.text()]).toEqual([200, "image/jpeg", "no-store", "a picture"]);
-    expect((await call(pictures.GET, { id: FILM, name: "p1" })).status).toBe(200);
+    for (const name of ["p1", "p12"]) expect((await call(pictures.GET, { id: FILM, name })).status).toBe(200);
     // A page's own image asks without the Studio header.
     expect((await call(pictures.GET, { id: FILM, name: "m0001-1" }, { headers: { "sec-fetch-site": "same-origin", "sec-fetch-dest": "image" } })).status).toBe(200);
     expect((await call(pictures.GET, { id: FILM, name: "m0002-1" })).status).toBe(404);

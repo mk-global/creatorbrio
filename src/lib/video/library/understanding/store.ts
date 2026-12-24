@@ -4,6 +4,7 @@
  *   <files folder>/analysis/creatorbrio.understanding@<version>/understanding.json
  *   <files folder>/analysis/creatorbrio.understanding@<version>/pictures/<moment id>-<n>.jpg, p<n>.jpg for the face of the story's nth person
  *   <files folder>/analysis/creatorbrio.understanding@<version>/part-<first shot>.json and .txt   each part, and its answer as it was given
+ *   <files folder>/analysis/creatorbrio.understanding@<version>/part-<first shot>.refused-<n>.txt, whole.refused-<n>.txt   answers that could not be used, never read again by the server
  *   <files folder>/analysis/.understanding-<version>/   the same folder while it is made
  *
  * The version is the method's version and a hash of the models, the effort and

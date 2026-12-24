@@ -86,6 +86,9 @@ describe("a part of a video", () => {
     const pictures = [1, 2, 3].map((shot) => ({ shot, shows: `shot ${shot}` }));
     const shownOf = (...shots: number[]) => momentsOf({ pictures, printed: shots.map((shot) => ({ shot, words: "credits" })) })[0].pictures.map((p) => p.shows);
     expect([shownOf(1), shownOf(1, 2, 3)]).toEqual([["shot 2", "shot 3"], ["shot 1"]]);
+    // Where the answer names no picture that can be used, too: the middle of the others, or of all when every shot has words.
+    const chosenOf = (...shots: number[]) => momentsOf({ pictures: [], printed: shots })[0].pictures[0].atUs / S;
+    expect([chosenOf(), chosenOf(2), chosenOf(1, 2), chosenOf(1, 2, 3)]).toEqual([3, 1, 5, 3]);
   });
 
   it("keeps how a moment is told, and takes what it does not know for now", () => {
@@ -96,8 +99,64 @@ describe("a part of a video", () => {
   it("lays an answer's moments end to end over its shots, whatever gaps and overlaps it holds", () => {
     const shots = numbered(10);
     const { moments, next } = read({ moments: [moment(2, 3), moment(3, 5), moment(8, 9)], people: [] }, shots);
-    expect(moments.map((m) => [m.firstShot, m.lastShot])).toEqual([[0, 2], [3, 6], [7, 9]]);
+    expect(moments.map((m) => [m.firstShot, m.lastShot])).toEqual([[0, 1], [2, 6], [7, 9]]);
     expect(next).toBe(10);
+    // Shots that two moments claim, or none does, go to the one that names more of them, else to the one before.
+    const namingShots = (...named: number[]) => ({ pictures: named.map((shot) => ({ shot, shows: `shot ${shot}` })) });
+    const borderOf = (a: Record<string, unknown>, b: Record<string, unknown>) => read({ moments: [a, b] }, shots).moments[1].firstShot + 1;
+    expect([borderOf(moment(1, 6, namingShots(1)), moment(4, 10, namingShots(9))), borderOf(moment(1, 6, namingShots(5)), moment(4, 10, namingShots(9))), borderOf(moment(1, 6, namingShots(1)), moment(4, 10, namingShots(4)))]).toEqual([7, 7, 4]);
+    expect([borderOf(moment(1, 3, namingShots(1)), moment(7, 10, namingShots(9))), borderOf(moment(1, 3, namingShots(1)), moment(7, 10, namingShots(5)))]).toEqual([7, 4]);
+    // One given twice is one, and moments out of order are put in order.
+    expect(read({ moments: [moment(1, 3), moment(1, 3), moment(4, 10)] }, shots).moments.map((m) => [m.firstShot, m.lastShot])).toEqual([[0, 2], [3, 9]]);
+    expect(read({ moments: [moment(1, 3), moment(7, 10), moment(4, 6)] }, shots).moments.map((m) => m.seen)).toEqual(["Shots 1 to 3.", "Shots 4 to 6.", "Shots 7 to 10."]);
+  });
+
+  it("loses at most its own moment to a wrong shot number, whichever it is and however wrong", () => {
+    let seed = 539;
+    const random = (n: number) => (seed = (seed * 48_271) % 2_147_483_647) % n;
+    for (let round = 0; round < 3_000; round++) {
+      const moments: ReturnType<typeof moment>[] = [];
+      let at = 0;
+      for (let i = 0; i < 5 + random(20); i++) {
+        const [first, last] = [at + 1, (at += 1 + random(9))];
+        // Some name no picture, and so say nothing more about where they are.
+        const named = random(3) === 0 ? [] : [first, first + random(last - first + 1), last];
+        moments.push(moment(first, last, { seen: `Moment ${i}.`, pictures: named.map((shot) => ({ shot, shows: `shot ${shot}` })) }));
+      }
+      if (at < 40) continue;
+      const shots = numbered(at + 20);
+      const own = random(moments.length);
+      const field = (["firstShot", "lastShot"] as const)[random(2)];
+      const right = moments[own][field];
+      const wrong = [null, "x", 0, -4, right * 10, right + 20, right - 20, right + 1, right - 1, right + 0.5, random(at + 40), moments[random(moments.length)].firstShot, moments[random(moments.length)].lastShot][random(13)];
+      const slipped = moments.map((m, i) => (i === own ? { ...m, [field]: wrong } : m));
+      // As the last part of a video, and as one before others.
+      for (const video of [shots.slice(0, at), shots]) {
+        const [clean, got] = [moments, slipped].map((given) => read({ moments: given }, video, 0, at));
+        const others = (part: typeof got) => part.moments.filter((m) => m.seen !== `Moment ${own}.`).map((m) => [m.seen, m.pictures.filter((p) => p.shows)]);
+        // The last moment of a part before others is watched again, and so is one whose end is not known.
+        const again = got.next < clean.next ? [] : others(clean).slice(others(got).length);
+        const what = `${field} of moment ${own} of ${moments.length}, ${right}, given as ${wrong}`;
+        expect(others(got), what).toEqual(others(clean).slice(0, others(clean).length - again.length));
+        expect([again.length, got.moments[0].firstShot, got.moments.at(-1)!.lastShot + 1], what).toEqual([0, 0, got.next]);
+        expect(got.moments.every((m, i) => i === 0 || m.firstShot === got.moments[i - 1].lastShot + 1), what).toBe(true);
+      }
+    }
+  });
+
+  it("leaves to the next part what an answer left out after its last moment, in a video's last part too", () => {
+    const upTo = (last: number, end: number, shots = numbered(130)) => read({ moments: [moment(1, 40), moment(41, last)] }, shots, 0, end);
+    expect(upTo(75, 130)).toMatchObject({ next: 75, moments: [{ lastShot: 39 }, { lastShot: 74 }] });
+    expect(upTo(75, 120).next).toBe(75);
+    // A few pictures are a miscount: five shots here, but one long one is more than that.
+    expect([upTo(125, 130).next, upTo(124, 130).next]).toEqual([130, 124]);
+    const longLast = [...numbered(129), ...shotsOf(12).map((s) => ({ ...s, startUs: 258 * S, endUs: 270 * S }))];
+    expect(upTo(129, 130, longLast).next).toBe(129);
+    // Where the last moment ends is not known: it is watched again whole.
+    expect(read({ moments: [moment(1, 70), moment(71, 7)] }, numbered(130))).toMatchObject({ next: 70, moments: [{ lastShot: 69 }] });
+    // And a line said after the last moment is the next part's.
+    const said = partFromAnswer({ moments: [moment(1, 6), moment(7, 12)] }, numbered(20), 0, 20, linesOf("m", [{ at: 1 * S, words: ["Here."] }, { at: 30 * S, words: ["Later."] }]));
+    expect([said.next, said.moments.map((m) => m.said.length)]).toEqual([12, [1, 0]]);
   });
 
   it("leaves the last moment of a part to the next one, which may see it whole", () => {
@@ -116,11 +175,14 @@ describe("a part of a video", () => {
     expect(partInput(shots, 0, partEnd(shots, 0), [], [], []).filter((i) => "frameUs" in i)).toHaveLength(PART_FRAMES);
   });
 
-  it("refuses only an answer with no moment to use or that stops before half, and loses nothing else but what is wrong", () => {
+  it("refuses only an answer with no moment to use or that covers less than half, and loses nothing else but what is wrong", () => {
     const shots = numbered(20);
     expect(() => read({ moments: [] }, shots)).toThrow("no moments");
     expect(() => read({ moments: [moment(1, 20, { seen: " " })] }, shots)).toThrow("no moments");
-    expect(() => read({ moments: [moment(1, 4)] }, shots)).toThrow("before half");
+    expect(() => read({ moments: [moment(1, null as never)] }, shots)).toThrow("no moments");
+    // It stops too early, starts too late, or both.
+    for (const [first, last] of [[1, 9], [12, 20], [6, 14]]) expect(() => read({ moments: [moment(first, last)] }, shots)).toThrow("less than half");
+    expect(read({ moments: [moment(11, 20)] }, shots).moments).toHaveLength(1);
     // One that does not say what is seen leaves its shots to the one before it.
     expect(read({ moments: [moment(1, 4), moment(5, 9, { seen: "" }), moment(10, 20)] }, shots).moments.map((m) => [m.firstShot, m.lastShot])).toEqual([[0, 8], [9, 19]]);
     const [m] = read({ moments: [moment(1, 20, { kinds: ["reveal", "nonsense"], worth: 9, people: [{ who: "Thom", basis: "sure" }], pictures: [{ shot: 99 }], said: "x" })] }, shots).moments;
@@ -134,6 +196,8 @@ describe("a part of a video", () => {
       peopleOf({ who: "Thom", self: false, look: "a red scarf", known: "called Thom", face: { shot: 2, picture: 2 } }, { who: "a potter", self: true, look: "grey hair", known: "", face: null }),
       peopleOf({ who: "Thom", self: "yes", look: "a coat", known: "", face: { shot: 9, picture: 1 } }),
     ];
+    // Whoever appeared as themselves once does, whatever a later part says.
+    expect(peopleMet([...parts, peopleOf({ who: "a potter", self: false })]).map((p) => [p.who, p.self])).toEqual([["Thom", false], ["a potter", true]]);
     const met = peopleMet(parts);
     expect(met).toEqual([
       { who: "a potter", self: true, look: "grey hair", known: "not named", faceUs: null },
@@ -221,12 +285,24 @@ describe("the whole video", () => {
     expect(story.people.map((p) => [p.name, p.self, p.faceUs])).toEqual([["Thom", false, 9 * S], ["Celia", false, null], ["a guard", false, null]]);
     // Someone with a description that appears as themselves does.
     expect(tell({ people: [{ name: "Rune", named: true, notes: [2] }] }).story.people[0]).toMatchObject({ self: true, faceUs: 3 * S });
+    // Any of their descriptions will do, the one met first or last.
+    for (const order of [met, met.toReversed()]) expect(storyFromAnswer({ ...answer, people: [{ name: "Rune", named: true, notes: [1, 2] }] }, SHOTS_A, watched, order).story.people[0].self).toBe(true);
   });
 
   it("corrects how a moment is told to a known way only, and makes a doubtful line unsure without giving it to another", () => {
     const { moments } = tell({ corrections: [{ moment: 1, field: "told", right: "remembered" }, { moment: 2, field: "told", right: "asleep" }], doubtful: [2, "x", 99] });
     expect(moments.map((m) => m.told)).toEqual(["remembered", "dreamed"]);
     expect(moments[0].said.map((s) => [s.by, s.sure])).toEqual([["Celia", true], ["Thom", false]]);
+    const sureWith = (doubtful: unknown) => tell({ doubtful }).moments[0].said.map((s) => s.sure);
+    expect([["1-2"], "1-2", ["L2"], 2, [], null, ["2-1"], ["1-99999999999999999999"]].map(sureWith)).toEqual([[false, false], [false, false], [true, false], [true, false], [true, true], [true, true], [true, true], [false, false]]);
+  });
+
+  it("makes a line unsure when the one who says it and the one spoken to turn out to be one person", () => {
+    const { moments } = tell({ people: [{ name: "Thom", named: true, notes: [1, 3] }] });
+    expect(moments[0].said.map((s) => [s.by, s.to, s.sure])).toEqual([["Thom", "Thom", false], ["Thom", "a pilot", true]]);
+    // Someone who was said to talk to themselves still does.
+    const alone = partFromAnswer({ moments: [moment(1, 4, { people: [{ who: "a pilot" }], said: ["1 1>1"] })] }, SHOTS_A, 0, 4, LINES).moments;
+    expect(storyFromAnswer({ ...answer, people: [{ name: "Thom", named: true, notes: [1] }] }, SHOTS_A, alone, []).moments[0].said[0]).toMatchObject({ by: "Thom", to: "Thom", sure: true });
   });
 
   it("keeps statements over the words of their lines, and marks one that rests on a line in doubt or on another's", () => {
@@ -237,6 +313,9 @@ describe("the whole video", () => {
     ]);
     expect(kept([statement([2], "Thom"), statement([3], "Thom"), statement([2, 3], "Thom"), statement([1], "Thom")]).map((s) => [s.sure, s.moments])).toEqual([[true, ["m0001"]], [false, ["m0002"]], [false, ["m0001", "m0002"]], [false, ["m0001"]]]);
     expect(kept([statement([2], "Thom")], { doubtful: [2] })[0].sure).toBe(false);
+    // A run of lines is all of them.
+    expect(kept([statement(["1-2"], "Thom")])).toEqual(kept([statement([1, 2], "Thom")]));
+    expect(kept([statement(["1-2"], "Thom")])[0].lines).toHaveLength(2);
     // One without a line, a speaker, a kind or anything stated loses only itself.
     expect(kept([statement([], "Thom"), statement([99], "Thom"), statement([1], ""), statement([1], "Thom", { kind: "joke" }), statement([1], "Thom", { says: "" }), null, statement([1], "Celia")])).toHaveLength(1);
     expect(kept(Array.from({ length: 30 }, () => statement([1], "Celia")))).toHaveLength(20);
@@ -265,6 +344,10 @@ describe("the whole video", () => {
     expect(told).toEqual([...regulars.slice(0, 6), "newcomer 4", "newcomer 3"]);
     // Nobody new, and the regulars have those places too.
     expect(names(series.slice(0, 5), 8)).toEqual(regulars.slice(0, 8));
+    // The last few are three videos, and a quarter of twelve places is three.
+    const old = series.slice(0, 5);
+    expect(names([...old, naming("too early"), naming("newcomer"), naming(), naming()], 8)).toEqual([...regulars.slice(0, 6), "newcomer", "regular 7"]);
+    expect(names([...old, naming(), naming(), naming("a", "b", "c", "d")], 12)).toEqual([...regulars.slice(0, 9), "a", "b", "c"]);
   });
 });
 
@@ -352,7 +435,7 @@ const frames: UnderstandingOptions["frames"] = async (_file, times, _width, dir)
 };
 
 function server(caller: UnderstandingOptions["caller"], options: UnderstandingOptions = {}): Understandings {
-  const u = new Understandings(registry(), { caller, frames, cuts: async () => [], log: () => undefined, enabled: true, backoff: () => 0, ...options });
+  const u = new Understandings(registry(), { caller, frames, cuts: async () => [], log: () => undefined, enabled: true, backoff: () => 0, leastMs: 0, ...options });
   open.push(u);
   return u;
 }
@@ -584,8 +667,11 @@ describe("what one viewing keeps (#539)", () => {
     const people = [{ who: "a pilot", basis: "unknown" }];
     const pictures = [2, 1].map((shot) => ({ shot, shows: `shot ${shot}`, use: ["cutaway"] }));
     const answer = `Here it is:\n${JSON.stringify({ moments: [moment(1, 2, { people, pictures, said: ["1-2 1"] }), moment(3, 4)], people: [{ who: "a pilot", self: false, look: "", known: "", face: { shot: 4, picture: 2 } }] })}`;
+    const times: number[][] = [];
     const { caller } = model((call) => (call === 1 ? { status: "succeeded", output: answer, costUsd: 0.4 } : ok({ ...STORY, people: [{ name: "a stranger", named: false, notes: [] }, { ...STORY.people[0], notes: [1] }], statements: [{ lines: [2], who: "Thom", to: "", kind: "decision", serious: true, says: "They must go." }] })));
-    await look(server(caller));
+    await look(server(caller, { frames: async (...args) => (args[2] === 640 && times.push([...args[1]]), frames!(...args)) }));
+    // Frames are read in one pass, so their times are given in order, though pictures are kept best first.
+    expect(times).toEqual([[1, 5, 9, 15].map((s) => s * S)]);
     const got = (await understood(a))!;
     expect(got.moments[0].said.map((s) => [s.by, s.sure, s.wordIds.length])).toEqual([["Thom", true, 4], ["Thom", true, 6]]);
     expect(got.story.statements).toMatchObject([{ who: "Thom", to: null, sure: true, moments: ["m0001"] }]);
@@ -594,6 +680,61 @@ describe("what one viewing keeps (#539)", () => {
     expect((await readdir(path.join(dir, "pictures"))).sort()).toEqual(["m0001-1.jpg", "m0001-2.jpg", "m0002-1.jpg", "p2.jpg"]);
     const at = (name: string) => readFile(path.join(dir, "pictures", `${name}.jpg`), "utf-8");
     expect([await at("m0001-1"), await at("m0001-2"), await at("p2")]).toEqual([5, 1, 15].map((s) => `frame at ${s * S}`));
+  });
+
+  it("asks in the next part for what an answer left out, so that nothing is unwatched, in a bounded number of parts", async () => {
+    const shots = numbered(600);
+    const [a] = await films(shots, 1);
+    // Every answer stops just past half of what it was shown.
+    const { caller, calls } = model((_, request) => {
+      const part = /shots (\d+) to (\d+)\./.exec(textOf(request));
+      if (!part) return null;
+      const [from, to] = [Number(part[1]), Number(part[2])];
+      return ok({ moments: [moment(from, from + Math.ceil((to - from + 1) / 2) - 1)] });
+    });
+    await look(server(caller));
+    const asked = calls.flatMap((c) => [...c.matchAll(/shots (\d+) to (\d+)\./g)].map((m) => [Number(m[1]), Number(m[2])]));
+    expect(asked.slice(0, 3)).toEqual([[1, 240], [121, 360], [241, 480]]);
+    // Two full parts of 240 and one of 120, each behind after at most nine.
+    expect(asked.length).toBeLessThanOrEqual(3 * 9);
+    // Each moment is what an answer said of those very shots, but for a few at the very end.
+    const { moments } = (await understood(a))!;
+    expect(moments.slice(0, -1).map((m) => m.seen)).toEqual(moments.slice(0, -1).map((m) => `Shots ${m.startUs / (2 * S) + 1} to ${m.endUs / (2 * S)}.`));
+    expect(moments.at(-1)!.endUs).toBe(1_200 * S);
+  });
+
+  it("keeps the text of answers that could not be used, a few and no more of each than one can hold, and never takes one for a part", async () => {
+    const [a] = await films(SHOTS_A, 1);
+    let calls = 0;
+    let bad = true;
+    const { caller } = model(() => (bad ? { status: "succeeded", output: `answer ${++calls} ${"x".repeat(300 * 1024)}`, costUsd: 0.4 } : null));
+    const u = server(caller);
+    await look(u, 5);
+    const refused = async () => (await readdir(partsOf(a))).filter((n) => n.includes("refused")).sort();
+    const texts = async () => Promise.all((await refused()).map(async (n) => (await readFile(path.join(partsOf(a), n), "utf-8")).slice(0, 8)));
+    expect([calls, await refused(), await texts()]).toEqual([MAX_CALLS, [1, 2, 3].map((n) => `part-0.refused-${n}.txt`), ["answer 1", "answer 2", "answer 3"]]);
+    expect((await readFile(path.join(partsOf(a), "part-0.refused-1.txt"))).length).toBe(256 * 1024);
+    // Asked for again by the person: the newest take the place of the oldest.
+    u.retry([a]);
+    await u.idle();
+    expect([calls, await refused(), await texts()]).toEqual([2 * MAX_CALLS, [1, 2, 3].map((n) => `part-0.refused-${n}.txt`), ["answer 4", "answer 5", "answer 6"]]);
+    bad = false;
+    u.retry([a]);
+    await u.idle();
+    // They stay beside the understanding.
+    expect(u.of(a).state).toBe("understood");
+    expect((await readdir(path.dirname(finishedFile(a)))).filter((n) => n.includes("refused"))).toHaveLength(3);
+  });
+
+  it("asks again only for the part that is damaged, and not for the whole ones after it", async () => {
+    const [a] = await films(numbered(600), 1);
+    await look(server(model((_, request) => (/shots \d+ to/.test(textOf(request)) ? null : FREE)).caller, waits));
+    const kept = (await readdir(partsOf(a))).filter((n) => n.endsWith(".json") && n !== "shots.json");
+    expect(kept.length).toBeGreaterThan(2);
+    await writeFile(path.join(partsOf(a), "part-0.json"), "damaged");
+    const { caller, calls } = model();
+    await look(server(caller));
+    expect([calls.length, calls[0].includes("shots 1 to 240."), (await understood(a))!.moments.at(-1)!.endUs]).toEqual([2, true, 1_200 * S]);
   });
 
   it("keeps one answer, the surer, for a line that crosses the cut between two parts", async () => {
@@ -648,7 +789,7 @@ describe("the order videos are watched in (#539)", () => {
     });
   }
 
-  it("goes by season and episode, then by name, and tells an episode only of characters from episodes", async () => {
+  it("goes by season and episode, then by name, and tells any video only of characters from episodes", async () => {
     const ids = await series("Making Of 10.mkv", "Harbour S02E01 Ebb.mkv", "Making Of 2.mkv", "Harbour 1x02 Tide.mkv", "Harbour.S01E10.Fog.mkv", "Harbour s01e01.mkv");
     const { caller, calls } = crew();
     const u = server(caller, { lanes: 1 });
@@ -657,11 +798,18 @@ describe("the order videos are watched in (#539)", () => {
     const parts = calls.filter(isPart);
     expect(parts.map(reel)).toEqual([5, 3, 4, 1, 2, 0]);
     // The nearest first, and nobody who appears as themselves.
-    expect(parts.map(toldIn)).toEqual([[], ["Person 5"], ["Person 3", "Person 5"], ["Person 4", "Person 3", "Person 5"], ["Person 1", "Person 4", "Person 3", "Person 5"], ["Person 2", "Person 1", "Person 4", "Person 3", "Person 5"]]);
+    expect(parts.map(toldIn)).toEqual([[], ["Person 5"], ["Person 3", "Person 5"], ["Person 4", "Person 3", "Person 5"], ["Person 1", "Person 4", "Person 3", "Person 5"], ["Person 1", "Person 4", "Person 3", "Person 5"]]);
+  });
+
+  it("tells a video of a collection without episodes of the ones before it", async () => {
+    await series("Making Of 1.mkv", "Making Of 2.mkv", "Making Of 3.mkv");
+    const { caller, calls } = crew();
+    await look(server(caller, { lanes: 1 }));
+    expect(calls.filter(isPart).map(toldIn)).toEqual([[], ["Person 0"], ["Person 1", "Person 0"]]);
   });
 
   it("tells an episode added late of the episodes around it, the one before it first, and never of the other films", async () => {
-    const ids = await series("Harbour S01E02.mkv", "Making Of.mkv", "Harbour S01E01.mkv", "Harbour S01E03.mkv");
+    const ids = await series("Harbour S01E02.mkv", "Making Of.mkv", "Harbour S01E01.mkv", "Harbour S01E03.mkv", "Harbour S01E04.mkv");
     // The second episode has no preview copy yet.
     const proxy = path.join(objectDir(dataDir, ids[0]), "proxy.mp4");
     await rm(proxy);
@@ -672,7 +820,7 @@ describe("the order videos are watched in (#539)", () => {
     u.wake(ids[0]);
     await u.idle();
     const last = calls.filter(isPart).at(-1)!;
-    expect([reel(last), toldIn(last)]).toEqual([0, ["Person 2", "Person 3"]]);
+    expect([reel(last), toldIn(last)]).toEqual([0, ["Person 2", "Person 3", "Person 4"]]);
   });
 
   it("watches the first three episodes one by one, or all of fewer, and then two videos at once", async () => {
@@ -1087,6 +1235,34 @@ describe("what goes wrong around a paid call", () => {
     // At most the one look as the wait ends, and a wait that ran out is not reported.
     expect(looks).toBeLessThanOrEqual(1);
     expect(u!.trouble()).toBeNull();
+  });
+
+  it.each(["its collections cannot be listed", "its video's analyses are gone"])("does not look again and again after a wait when %s", async (why) => {
+    const [a] = await films(SHOTS_A, 1);
+    const u = server(model().caller, { backoff: () => 50, frames: async () => Promise.reject(new Error("no FFmpeg")) });
+    await look(u);
+    const reads = vi.spyOn(CollectionStore.prototype, "list");
+    if (why.startsWith("its collections")) reads.mockRejectedValue(new Error("too many open files"));
+    else {
+      await rename(path.join(objectDir(dataDir, a), "analysis", encodeURIComponent(analyserKey(SUBTITLES))), path.join(work, "away"));
+      u.wake(a);
+    }
+    await new Promise((r) => setTimeout(r, 400));
+    const looks = reads.mock.calls.length;
+    reads.mockRestore();
+    // When it is woken, and as the wait ends, once more if the timer was a little early.
+    expect(looks).toBeLessThanOrEqual(3);
+  });
+
+  it("never looks again by itself within a second, however short a wait is", async () => {
+    await films(SHOTS_A, 1);
+    const u = server(model(() => FREE).caller, { backoff: () => 100, leastMs: undefined });
+    const reads = vi.spyOn(CollectionStore.prototype, "list");
+    await look(u);
+    const since = Date.now();
+    await vi.waitFor(() => expect(reads.mock.calls.length).toBeGreaterThan(1), { timeout: 10_000, interval: 5 });
+    reads.mockRestore();
+    expect(Date.now() - since).toBeGreaterThanOrEqual(950);
   });
 
   it("makes no call while another server holds the library's lock", async () => {

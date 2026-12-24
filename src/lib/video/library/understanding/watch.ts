@@ -11,10 +11,16 @@
  *   its collection, and what happened just before, so names and stories carry
  *   over. The last moment of a part may be cut by the part's end: it is left
  *   to the next part, which starts at its first shot, unless what is left
- *   without it is less than half of the part.
+ *   without it is less than half of the part. So is what an answer left out
+ *   after its last moment.
  * - The model names shots, pictures and lines, never times. An answer's
  *   moments are laid end to end over the part's shots, so they tile the video
- *   whatever it says, and any other fault in it loses only its own entry.
+ *   whatever it says, and any fault in it loses only its own entry: a wrong
+ *   shot number no more than its own moment.
+ * - Every part moves on by at least half of the shots it shows, and one shows at
+ *   most `LAST_FRAMES` of them. So the shots of one full part are behind after
+ *   at most nine parts, whatever the answers leave out, and after one or two as
+ *   a rule. What a part may cost is bounded in `run.ts`.
  */
 import type { Shot } from "@/types/source-library";
 import { MOMENT_KINDS, PERSON_BASES, PICTURE_USES, TOLD, type Moment, type MomentPerson, type MomentPicture } from "@/types/understanding";
@@ -27,6 +33,8 @@ export const PART_FRAMES = 240;
 export const LAST_FRAMES = 285;
 /** One picture for about this much of a shot. */
 const FRAME_EVERY_US = 2_000_000;
+/** More pictures than this after an answer's last moment, about ten seconds, were left out rather than counted short, and are shown again. */
+const LEFT_OUT = 5;
 /** The width pictures are shown at: about 180 tokens each. */
 export const FRAME_WIDTH = 504;
 
@@ -158,11 +166,14 @@ function peopleOf(value: unknown): MomentPerson[] {
   return out;
 }
 
+/** A shot by index from its number in an answer; NaN when that is no whole number. */
+const shotOf = (value: unknown): number => (Number.isInteger(Number(value)) ? Number(value) - 1 : NaN);
+
 /** The shot, by index, and the time of a picture an answer names; null unless it is one of the shots first to last. */
 function pictureAt(value: unknown, shots: readonly Shot[], first: number, last: number): { shot: number; atUs: number } | null {
   const named = listOf([value])[0];
-  const shot = Number(named?.shot) - 1;
-  if (!Number.isInteger(shot) || shot < first || shot > last) return null;
+  const shot = shotOf(named?.shot);
+  if (!(shot >= first && shot <= last)) return null;
   const atUs = frameTimes(shots[shot])[Number(named.picture ?? 1) - 1];
   return atUs === undefined ? null : { shot, atUs };
 }
@@ -172,13 +183,13 @@ function printedOf(value: unknown, first: number, last: number): Map<number, str
   const words = new Map<number, string>();
   for (const p of Array.isArray(value) ? value : []) {
     const given: Record<string, unknown> = typeof p === "object" && p !== null ? p : { shot: p };
-    const shot = Number(given.shot) - 1;
-    if (Number.isInteger(shot) && shot >= first && shot <= last) words.set(shot, words.get(shot) || clean(given.words, TEXT.words));
+    const shot = shotOf(given.shot);
+    if (shot >= first && shot <= last) words.set(shot, words.get(shot) || clean(given.words, TEXT.words));
   }
   return words;
 }
 
-/** A moment's pictures, best first: those without printed words when there are any, and the middle of the moment when none can be used. */
+/** A moment's pictures, best first: those without printed words when there are any, and when none can be used the middle of its shots, of those without printed words when there are any. */
 function picturesOf(value: unknown, shots: readonly Shot[], first: number, last: number, printed: ReadonlyMap<number, string>): MomentPicture[] {
   const found: { shot: number; picture: MomentPicture }[] = [];
   for (const p of listOf(value)) {
@@ -191,38 +202,79 @@ function picturesOf(value: unknown, shots: readonly Shot[], first: number, last:
   const plain = found.filter(({ shot }) => !printed.has(shot));
   const pictures = (plain.length > 0 ? plain.slice(0, MAX_PICTURES) : found.slice(0, 1)).map((f) => f.picture);
   if (pictures.length > 0) return pictures;
-  const times = frameTimes(shots[Math.floor((first + last) / 2)]);
+  const all = Array.from({ length: last - first + 1 }, (_, i) => first + i);
+  const bare = all.filter((shot) => !printed.has(shot));
+  const from = bare.length > 0 ? bare : all;
+  const times = frameTimes(shots[from[(from.length - 1) >> 1]]);
   return [{ atUs: times[times.length >> 1], shows: "", use: [], means: "" }];
 }
 
+/** A moment of an answer: the shots it says it runs from and to, by index, those it names pictures or printed words of, and where it is taken to start. */
+interface Stated {
+  m: Record<string, unknown>;
+  seen: string;
+  first: number;
+  last: number;
+  names: number[];
+  start: number;
+}
+
 /**
- * A part's answer as moments over the shots [from, end). Each moment starts
- * after the one before it, so a gap or an overlap in the answer never leaves a
- * shot out or counts one twice. Refused only when no moment of it can be used
- * or it reaches less than half of the part. Whatever else is wrong loses its
- * own entry: a moment that does not say what is seen, a picture or a line that
- * was not shown, a value that is not known.
+ * An answer's moments with where each starts in the shots [from, end); each
+ * ends where the next one starts. An answer gives every border twice, as one
+ * moment's last shot and the next one's first, so a wrong number is known by
+ * its neighbours: it cannot be a border when it is not after the start of the
+ * moment before, or lies past both this moment's end and the next one's start.
+ * Where both can, the shots between them go to the moment that names more of
+ * them, else to the one before. Only a moment without any border is left out.
+ */
+function laidOut(answer: Record<string, unknown>, from: number, end: number): Stated[] {
+  const inside = (shot: number) => shot >= from && shot < end;
+  const stated = listOf(answer.moments)
+    .map((m): Stated => ({ m, seen: clean(m.seen, TEXT.seen), first: shotOf(m.firstShot), last: shotOf(m.lastShot), names: [...listOf(m.pictures), ...listOf(m.printed)].map((p) => shotOf(p.shot)), start: from }))
+    .filter(({ first, last, seen }) => seen !== "" && (inside(first) || inside(last) || (first < from && last >= end)));
+  // Moments given out of order are put in order only when their numbers fit together, so that a wrong one moves nothing.
+  const sorted = stated.toSorted((a, b) => a.first - b.first);
+  const given = sorted.every((g, i) => g.first <= g.last && (i === 0 || sorted[i - 1].last < g.first)) ? sorted : stated;
+  const laid = given.slice(0, 1);
+  for (const [i, g] of given.entries()) {
+    if (i === 0) continue;
+    const before = laid[laid.length - 1];
+    const next = i + 1 < given.length ? given[i + 1].first : end;
+    const [low, high] = [g.first, before.last + 1].filter((shot) => inside(shot) && shot > before.start && (shot <= g.last || shot < next)).sort((a, b) => a - b);
+    if (low === undefined) continue;
+    const named = ({ names }: Stated) => names.filter((shot) => shot >= low && shot < high).length;
+    laid.push({ ...g, start: high === undefined || named(g) > named(before) ? low : high });
+  }
+  return laid;
+}
+
+/**
+ * A part's answer as moments over the shots [from, end), which they tile as
+ * far as the answer goes: shots it left out at the end are the next part's.
+ * Refused only when no moment of it can be used or it covers less than half of
+ * the part. Whatever else is wrong loses its own entry: a moment that does not
+ * say what is seen or where it is, a picture or a line that was not shown, a
+ * value that is not known.
  */
 export function partFromAnswer(answer: Record<string, unknown>, shots: readonly Shot[], from: number, end: number, lines: readonly Line[]): WatchedPart {
-  const given = listOf(answer.moments)
-    .map((m) => ({ m, first: Number(m.firstShot) - 1, last: Number(m.lastShot) - 1, seen: clean(m.seen, TEXT.seen) }))
-    .filter(({ first, last, seen }) => Number.isInteger(first) && Number.isInteger(last) && last >= first && last >= from && first < end && seen !== "")
-    .sort((a, b) => a.first - b.first || a.last - b.last);
-  if (given.length === 0) throw new AnswerRefused("the answer holds no moments of this part");
-  if (given[given.length - 1].last + 1 < from + (end - from) / 2) throw new AnswerRefused("the answer stops before half of this part");
-  const answers: Record<string, unknown>[] = [];
-  const moments: WatchedMoment[] = [];
-  let at = from;
-  given.forEach(({ m, last, seen }, i) => {
-    // A gap is given to the moment before it; the first moment takes one at the start, the last one at the end.
-    const stop = i + 1 < given.length ? Math.max(Math.min(last, end - 1), Math.min(given[i + 1].first - 1, end - 1)) : end - 1;
-    if (stop < at) return;
+  const laid = laidOut(answer, from, end);
+  const [opening] = laid;
+  if (!opening || (laid.length === 1 && !(opening.first <= opening.last))) throw new AnswerRefused("the answer holds no moments of this part");
+  const final = laid[laid.length - 1];
+  /** Whether the last moment says where it ends; one whose last shot is wrong is taken to reach the part's end. */
+  const ends = final.last >= final.start;
+  const reach = ends ? Math.min(final.last + 1, end) : end;
+  const half = (end - from) / 2;
+  if (reach - (opening.first <= opening.last ? Math.max(opening.first, from) : from) < half) throw new AnswerRefused("the answer covers less than half of this part");
+  const stop = shots.slice(reach, end).reduce((n, shot) => n + frameTimes(shot).length, 0) > LEFT_OUT ? reach : end;
+  const moments = laid.map(({ m, seen, start: at }, i): WatchedMoment => {
+    const last = (laid[i + 1]?.start ?? stop) - 1;
     const worth = Number(m.worth);
-    const printed = printedOf(m.printed, at, stop);
-    answers.push(m);
-    moments.push({
+    const printed = printedOf(m.printed, at, last);
+    return {
       firstShot: at,
-      lastShot: stop,
+      lastShot: last,
       newScene: m.newScene === true,
       place: clean(m.place, TEXT.place),
       told: oneOf(TOLD, m.told) ?? "now",
@@ -232,39 +284,38 @@ export function partFromAnswer(answer: Record<string, unknown>, shots: readonly 
       kinds: [...new Set((Array.isArray(m.kinds) ? m.kinds : []).flatMap((k) => oneOf(MOMENT_KINDS, k) ?? []))],
       reading: clean(m.reading, TEXT.reading),
       feeling: clean(m.feeling, TEXT.feeling),
-      pictures: picturesOf(m.pictures, shots, at, stop, printed),
+      pictures: picturesOf(m.pictures, shots, at, last, printed),
       printed: [...printed].sort(([a], [b]) => a - b).map(([shot, words]) => ({ startUs: shots[shot].startUs, endUs: shots[shot].endUs, words })),
       worth: worth === 1 || worth === 2 || worth === 3 ? worth : 0,
-    });
-    at = stop + 1;
+    };
   });
   const times = moments.map((m) => ({ startUs: shots[m.firstShot].startUs, endUs: shots[m.lastShot].endUs }));
-  const shown = linesIn(lines, shots, from, end);
-  saidIn(times, answers, shown).forEach((said, i) => (moments[i].said = said));
+  const shown = linesIn(lines, shots, from, stop);
+  saidIn(times, laid.map(({ m }) => m), shown).forEach((said, i) => (moments[i].said = said));
   const people = listOf(answer.people).flatMap((p) => {
     const who = clean(p.who, TEXT.who);
     return who ? [{ who, look: clean(p.look, TEXT.look), known: clean(p.known, TEXT.known) || "not named", self: p.self === true, faceUs: pictureAt(p.face, shots, from, end - 1)?.atUs ?? null }] : [];
   });
-  if (end >= shots.length || moments.length === 1) return { next: end, moments, people };
-  // The part's end may have cut its last moment: the next part watches it whole. Only while what stays still
-  // covers half of the part, so a video takes no more than about twice its parts in calls.
+  if (stop < end || moments.length === 1 || (end >= shots.length && ends)) return { next: stop, moments, people };
+  // The part's end may have cut its last moment, or where that ends is not known: the next part watches it whole.
+  // Only while what stays still covers half of the part, so that every part moves on by at least that.
   const kept = moments.slice(0, -1);
   const last = kept[kept.length - 1];
   const next = last.lastShot + 1;
-  if (next - from < (end - from) / 2) return { next: end, moments, people };
+  if (next - from < half) return { next: end, moments, people };
   // Talk that ended before the cut to that moment is not shown again, even when it was said to belong to it.
   const over = new Set(shown.filter((l) => l.endUs <= shots[next].startUs).map((l) => l.n));
   last.said.push(...moments[moments.length - 1].said.filter((s) => over.has(s.line)));
   return { next, moments: kept, people };
 }
 
-/** Everyone met so far with the newest description of each and the newest picture of their face, the latest met last. */
+/** Everyone met so far with the newest description of each and the newest picture of their face, the latest met last. Whoever appeared as themselves in any part does. */
 export function peopleMet(parts: readonly WatchedPart[]): MetPerson[] {
   const met = new Map<string, MetPerson>();
   for (const p of parts.flatMap((part) => part.people)) {
     const before = met.get(p.who);
     met.delete(p.who);
-    met.set(p.who, { ...p, faceUs: p.faceUs ?? before?.faceUs ?? null });
+    met.set(p.who, { ...p, self: p.self || before?.self === true, faceUs: p.faceUs ?? before?.faceUs ?? null });
   }
   return [...met.values()];
 }

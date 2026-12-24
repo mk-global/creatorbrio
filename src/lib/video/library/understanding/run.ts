@@ -8,11 +8,13 @@
  *   and never in their way. In a collection those with a season and an episode
  *   number go first, in that order, then the rest by name. Its first
  *   `FOUNDING` episodes, or videos when it has none, go one by one, because a
- *   video is told of the people the ones before it established. An episode is
- *   told only what episodes established, and never a film about them.
+ *   video is told of the people the ones before it established. Where there
+ *   are episodes, only those say who that is, and never a film about them.
  * - The cuts and every finished part, with its answer as it was given, are
- *   kept as they are made, so a stop, a crash or a pause
- *   loses at most the calls in hand, and nothing kept is asked for again.
+ *   kept as they are made, so a stop, a crash or a pause loses at most the
+ *   calls in hand, and nothing kept is asked for again: a damaged part is, but
+ *   not those after it that still follow on. The text of an answer that could
+ *   not be used is kept too, for a person to read.
  * - A video that has an understanding is never watched again by itself. One
  *   whose understanding cannot be read waits for its drive, and a damaged one
  *   is made again only when the person asks.
@@ -23,7 +25,9 @@
  * What it can spend is bounded by what goes wrong, not by a total: a cap on
  * each call, and at most `MAX_CALLS` paid calls for the same part of a video,
  * whether or not their answers could be used and kept, counted in the durable
- * ledger, after which that video is left for the person. Every call is
+ * ledger, after which that video is left for the person. A video is asked about
+ * as a whole and in parts, one or two as a rule and at most nine for each full
+ * part of it, whatever its answers leave out (`watch.ts`). Every call is
  * reserved in the ledger at its cap before it is made and settled after its
  * answer is kept; when the ledger or the video's parts folder cannot be written
  * no call is made. One process at a time works on a library
@@ -40,6 +44,7 @@
  *   for as long as it takes; from the `SHOWN_AFTER`th time it is also shown as
  *   needing attention, until it succeeds.
  * - Videos that never failed go first, then the one that failed longest ago.
+ * - Whatever goes wrong, it never looks again by itself within `LEAST_MS`.
  */
 import { mkdir, mkdtemp, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -76,7 +81,10 @@ export const CALL_CAP_USD = 3;
 const PICTURE_WIDTH = 640;
 /** The shots a video is watched by, in its parts folder. */
 const SHOTS_KEPT = "shots.json";
+/** The most of an unusable answer that is kept, in characters: about what one can hold. */
+const REFUSED_CHARS = 256 * 1024;
 const RECHECK_MS = 10 * 60_000;
+const LEAST_MS = 1_000;
 /** A video is shown as needing attention from this many failures of its own. */
 const SHOWN_AFTER = 3;
 const defaultBackoff = (pauses: number) => Math.min(60, 2 ** (pauses - 1)) * 60_000;
@@ -109,6 +117,8 @@ export interface UnderstandingOptions {
   lanes?: number;
   /** How long until it looks again when nothing else says when. */
   recheckMs?: number;
+  /** The least time until it looks again by itself. */
+  leastMs?: number;
 }
 
 /** Whether videos are understood by themselves on this server: always, unless `CREATORBRIO_UNDERSTANDING=off`, as for tests and development over real footage. */
@@ -185,7 +195,8 @@ export class Understandings {
   private readonly backoff: (pauses: number) => number;
   private readonly lanes: number;
   private readonly recheckMs: number;
-  /** When it was last looked at which video could go on. */
+  private readonly leastMs: number;
+  /** When it last began to look at which video could go on, whether or not it got that far. */
   private lookedAt = 0;
   private readonly pauseFile: string;
 
@@ -225,6 +236,7 @@ export class Understandings {
     this.backoff = options.backoff ?? defaultBackoff;
     this.lanes = options.lanes ?? LANES;
     this.recheckMs = options.recheckMs ?? RECHECK_MS;
+    this.leastMs = options.leastMs ?? LEAST_MS;
   }
 
   spentUsd(): Promise<number> {
@@ -315,7 +327,7 @@ export class Understandings {
     // not go on then, being paused say, would be looked at for ever.
     const own = [...this.failures.values()].filter((f) => f.until > this.lookedAt).map((f) => f.until - now);
     const wait = this.wait && this.wait.until > this.lookedAt ? this.wait.until - now : Math.min(this.recheckMs, ...own);
-    this.timer = setTimeout(() => this.wake(), Math.max(0, wait));
+    this.timer = setTimeout(() => this.wake(), Math.max(this.leastMs, wait));
     this.timer.unref?.();
   }
 
@@ -342,6 +354,7 @@ export class Understandings {
   private async work(): Promise<void> {
     while (this.again && !this.stopped) {
       this.again = false;
+      this.lookedAt = Date.now();
       try {
         const collections = await this.survey();
         if (this.enabled) await this.workThrough(collections);
@@ -511,13 +524,17 @@ export class Understandings {
     await mkdir(kept, { recursive: true });
     if (told && told !== "damaged") return this.publish(record, analysis, told, kept);
     const shots = await this.shotsFor(record, analysis, kept);
-    const parts = await readParts(kept, shots);
+    const parts: KeptPart[] = [];
     const known = knownPeople(await this.storiesFor(mediaId, series));
     const lines = sentencesOf(analysis.transcript).map((s, i): Line => ({ ...s, n: i + 1 }));
     const scratch = await mkdtemp(path.join(tmpdir(), "creatorbrio-frames-"));
     try {
-      while ((parts.at(-1)?.next ?? 0) < shots.length) {
-        const from = parts.at(-1)?.next ?? 0;
+      for (let from = 0; from < shots.length; from = parts[parts.length - 1].next) {
+        const there = await keptPart(kept, shots, from);
+        if (there) {
+          parts.push(there);
+          continue;
+        }
         this.media.set(mediaId, { state: "running", watched: from / shots.length });
         const end = partEnd(shots, from);
         const met = peopleMet(parts);
@@ -599,15 +616,15 @@ export class Understandings {
   }
 
   /**
-   * The stories that say who a video may be told of, the one just before it last: for an episode those of the other
-   * episodes, for another video those of every other one. Those that come after it, when they were understood first, are
-   * the furthest from it.
+   * The stories that say who a video may be told of, the one just before it last: those of the other episodes, whatever
+   * the video is, or of every other video of a collection without any. Those that come after it, when they were understood
+   * first, are the furthest from it.
    */
   private async storiesFor(mediaId: string, { mediaIds, episodes }: Series): Promise<VideoStory[]> {
     const at = mediaIds.indexOf(mediaId);
-    const after = mediaIds.slice(at + 1, at < episodes ? episodes : undefined);
+    const telling = episodes > 0 ? mediaIds.slice(0, episodes) : mediaIds;
     const stories: VideoStory[] = [];
-    for (const id of [...after.reverse(), ...mediaIds.slice(0, at)]) {
+    for (const id of [...telling.slice(at + 1).reverse(), ...telling.slice(0, at)]) {
       if (this.of(id).state !== "understood") continue;
       const record = await this.registry.get(id);
       const analysis = record && (await readAnalysis(this.registry, id).catch(() => null));
@@ -689,6 +706,9 @@ export class Understandings {
       } catch (error) {
         // Whatever is wrong with an answer, it was paid for and is settled below.
         this.log("understanding_answer_refused", { mediaId: record.mediaId, what, reason: error instanceof AnswerRefused ? error.message : "internal_error" });
+        // Its text is the only thing it left. One for each of the calls a part may take, the newest in place of an older one.
+        const file = path.join(/*turbopackIgnore: true*/ dir, `${what}.refused-${paid.length + 1}.txt`);
+        await writeSynced(file, text.slice(0, REFUSED_CHARS)).catch(() => undefined);
       }
     }
     const keeping = answer === null ? null : keep(answer, costUsd ?? input.capUsd, text);
@@ -738,24 +758,15 @@ function parsed(raw: string): unknown {
   }
 }
 
-/** The parts already watched, in order, as far as they follow one another over these shots. */
-async function readParts(dir: string, shots: readonly Shot[]): Promise<KeptPart[]> {
-  const files = new Map<number, string>();
-  for (const name of await readdir(dir)) {
-    const from = /^part-(\d+)\.json$/.exec(name)?.[1];
-    if (from !== undefined) files.set(Number(from), name);
-  }
-  const parts: KeptPart[] = [];
-  for (let at = 0; at < shots.length; ) {
-    const name = files.get(at);
-    // A part that cannot be read is thrown and waited for; only a damaged one is asked for again.
-    const part = name ? (parsed(await readFile(path.join(/*turbopackIgnore: true*/ dir, name), "utf-8")) as KeptPart | null) : null;
-    if (!part || part.from !== at || !(part.next > at) || part.next > shots.length || !Array.isArray(part.moments) || !Array.isArray(part.people)) break;
-    if (part.startUs !== shots[at].startUs || part.endUs !== shots[part.next - 1].endUs) break;
-    parts.push(part);
-    at = part.next;
-  }
-  return parts;
+/** The part already watched that starts at this shot, or null: one that is not of these shots, or is damaged, is asked for again. One that cannot be read is thrown and waited for. */
+async function keptPart(dir: string, shots: readonly Shot[], from: number): Promise<KeptPart | null> {
+  const raw = await readFile(path.join(/*turbopackIgnore: true*/ dir, `part-${from}.json`), "utf-8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return "null";
+    throw error;
+  });
+  const part = parsed(raw) as KeptPart | null;
+  if (!part || part.from !== from || !(part.next > from) || part.next > shots.length || !Array.isArray(part.moments) || !Array.isArray(part.people)) return null;
+  return part.startUs === shots[from].startUs && part.endUs === shots[part.next - 1].endUs ? part : null;
 }
 
 /** Writes a file and syncs it, in place of any by this name. */

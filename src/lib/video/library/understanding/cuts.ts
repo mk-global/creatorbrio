@@ -4,19 +4,22 @@
  *
  * The stored shots take a frame that differs much from the one before
  * (`SCENE_THRESHOLD`). Here a frame starts a shot when it differs far more
- * than its neighbours do. Every stored cut stays a cut, and the stored shots
+ * than its neighbours do, and hardly any of them half as much: where frames
+ * repeat, every few frames of a movement stand out, and so do those of a
+ * flickering light. Every stored cut stays a cut, and the stored shots
  * and the scenes made from them are left as they are.
  */
 import type { Shot } from "@/types/source-library";
 import { fileUrl, runTool } from "../../media/tools";
 
-/** The least scene score of a cut, and how many times the middle score around it that has to be; the middle is taken as at least `FLOOR`. */
+/** The least scene score of a cut, and how many times the middle score around it that has to be. */
 const LEAST = 0.03;
 const TIMES = 6;
-const FLOOR = 0.004;
 /** The frames either side its neighbours' middle score is of, and those among which it is the highest. */
 const AROUND = 12;
 const PEAK = 6;
+/** So many of its neighbours with over half its score make it one of many, and no cut. */
+const MANY = 3;
 /** A cut closer than this to another is that one. */
 const SAME_US = 200_000;
 
@@ -45,7 +48,7 @@ export class CutFinder {
       const after = frames.slice(at + 1, at + 1 + AROUND).map((f) => f.score);
       const sorted = [...before, ...after].sort((a, b) => a - b);
       const middle = sorted.length === 0 ? 0 : (sorted[(sorted.length - 1) >> 1] + sorted[sorted.length >> 1]) / 2;
-      if (score > TIMES * Math.max(middle, FLOOR) && before.slice(-PEAK).every((s) => s < score) && after.slice(0, PEAK).every((s) => s <= score)) this.cuts.push(us);
+      if (score > TIMES * middle && sorted.filter((s) => s > score / 2).length < MANY && before.slice(-PEAK).every((s) => s < score) && after.slice(0, PEAK).every((s) => s <= score)) this.cuts.push(us);
     }
     if (at < AROUND) this.at++;
     else frames.shift();

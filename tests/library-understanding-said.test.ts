@@ -48,7 +48,30 @@ describe("who says a line", () => {
     ["1 Dr. Vale ?", "Dr. Vale > null ?"],
     ["1 7>2", "null > a woman in a grey coat ?"],
     ["1 1,2>2", "null > a woman in a grey coat ?"],
+    // Written a little differently.
+    ["1 1>2 (?)", "Thom > a woman in a grey coat ?"],
+    ["1 1>2 (maybe?)", "Thom > a woman in a grey coat ?"],
+    ["1 (?)1>2", "Thom > a woman in a grey coat ?"],
+    ["1 1>2 ?!", "Thom > null ?"],
+    ["1 1>? ?", "Thom > null ?"],
+    ["1 1>(?)", "Thom > null"],
+    ["1: 1>2", "Thom > a woman in a grey coat"],
+    ["1, 1>2", "Thom > a woman in a grey coat"],
+    ["1. P1>p2", "Thom > a woman in a grey coat"],
+    ["1 #1>#2", "Thom > a woman in a grey coat"],
+    ["1 P1,P2>all", "null > all ?"],
+    ["1/2 1>2", "null > a woman in a grey coat ?"],
+    ["1 and 2 1>2", "null > null ?"],
+    ["1 perhaps Thom>2", "perhaps Thom > a woman in a grey coat ?"],
+    // Two answers in one say nothing for certain.
+    ["1 1>2 2>1", "Thom > null ?"],
   ])("keeps doubt as doubt, and a number that is nobody as nobody: %s", (said, expected) => expect(first(said)).toBe(expected));
+
+  it("takes a run of any length, and a number of any size, without counting through it", () => {
+    const talk = sentencesOf(transcript("m", Array.from({ length: 450 }, (_, i) => ({ at: i * S, words: ["Aye."] })))).map((s, i) => ({ ...s, n: i + 1 }));
+    const said = saidIn([{ startUs: 0, endUs: 450 * S }], [{ people, said: ["100000000000000000 1>2", "100000000000000000-100000000000000000000000 2>1", "1-450 1>2"] }], talk)[0];
+    expect([said.length, said.every((s) => s.by === "Thom" && s.sure)]).toEqual([450, true]);
+  });
 
   it("splits a line only where both openings are its own words, in order", () => {
     const second = (...said: string[]) => heard(said)[0].filter((s) => s.startsWith("2 "));
@@ -84,6 +107,12 @@ describe("a line in two parts", () => {
     expect(oneAnswerEach([{ said: [piece(3, "Thom", true, 9), piece(2, "Thom", true, 1)] }])[0].said.map((s) => s.line)).toEqual([2, 3]);
   });
 
+  it("is not sure of a line that both give to different speakers, each being sure", () => {
+    const both = (...by: string[]) => oneAnswerEach(by.map((who) => ({ said: [piece(1, who, true), piece(who === "Celia" ? 2 : 3, who, true)] }))).flatMap((m) => m.said.map((s) => [s.line, s.by, s.sure]));
+    expect(both("Thom", "Celia")).toEqual([[1, "Thom", false], [3, "Thom", true], [2, "Celia", true]]);
+    expect(both("Thom", "Thom")[0]).toEqual([1, "Thom", true]);
+  });
+
   it("keeps what was said before the cut to a moment that is left to the next part", () => {
     const moment = (firstShot: number, lastShot: number, said: string[]) => ({ firstShot, lastShot, seen: "They talk.", people, said });
     // The third moment is watched again, by a part that is not shown line 3, which ended before it.
@@ -95,4 +124,7 @@ describe("a line in two parts", () => {
 it("reads what was said by its words, or by when it was heard once the transcript is another", () => {
   const said = { ...saidIn(TIMES, [], LINES)[2][0], wordIds: ["w000001"] };
   expect([wordsSaid(SENTENCES, true)(said), wordsSaid(SENTENCES, false)(said)]).toEqual(["Hand", "We sail at dawn."]);
+  // Another transcript hears the same words a little earlier or later.
+  const heardAt = (shiftUs: number) => wordsSaid(SENTENCES.map((s) => ({ ...s, words: s.words.map((w) => ({ ...w, startUs: w.startUs + shiftUs, endUs: w.endUs + shiftUs })) })), false)(said);
+  expect([heardAt(-80_000), heardAt(80_000)]).toEqual(["We sail at dawn.", "We sail at dawn."]);
 });
