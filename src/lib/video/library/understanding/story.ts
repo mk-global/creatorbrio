@@ -125,10 +125,15 @@ function statementOf(value: Record<string, unknown>, byLine: ReadonlyMap<number,
   };
 }
 
-/** The video's moments and story from the watched moments and the story call's answer. Refused without a synopsis or people. */
+/** The sections every story has, empty where a film has nothing of the kind. */
+const SECTIONS = ["people", "threads", "links", "relationships", "themes", "statements"] as const;
+
+/** The video's moments and story from the watched moments and the story call's answer. Refused without a synopsis, or a section: the model closed it early. */
 export function storyFromAnswer(answer: Record<string, unknown>, shots: readonly Shot[], watched: readonly WatchedMoment[], met: readonly MetPerson[]): { moments: Moment[]; story: VideoStory; corrected: number } {
   const synopsis = clean(answer.synopsis, 4_000);
   if (!synopsis) throw new AnswerRefused("the answer holds no synopsis");
+  const missing = SECTIONS.filter((section) => !Array.isArray(answer[section]));
+  if (missing.length > 0) throw new AnswerRefused(`the answer holds no ${missing.join(", ")}`);
   /** The moments a list names, in order; numbers that name none are left out. */
   const named = (value: unknown): string[] =>
     [...new Set(numbers(value).filter((n) => n >= 1 && n <= watched.length))]

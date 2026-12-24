@@ -322,6 +322,7 @@ The types are in `src/types/understanding.ts`, everything else in `src/lib/video
   Paid extra usage is off in a Claude account unless the person turns it on, and that switch is what keeps its cost at nothing: with it on, a call that is found to use it is stopped at once, so the calls in hand may use a little.
   None follows until the plan resets, or until CreatorBrio restarts, after which one or two more, one for each video watched at a time, may be started and stopped the same way.
   At the plan's limit everything waits, and goes on by itself within an hour of the reset; Media Library says why it waits.
+  A story that lacks one of its sections, as when the model closes its answer early, is refused and asked for again; a section that is there and empty is kept.
   The answer is plain JSON the server reads as untrusted text: the CLI's structured output takes a second turn that sends every picture again and cost about a third more.
   Three whole episodes of 44 minutes, measured on 2026-12-25, took 15 to 17 minutes each and what would cost US$3.86 to 4.04 at API prices.
 - **It is an investment and is kept.**
