@@ -17,7 +17,6 @@ import type { CarouselResearch } from "@/types/research";
 // stores. The one design request the journey makes is recorded and refused
 // by the stub.
 
-const PORT = 3192;
 /** The one button that confirms the direction; Enter in a field never does. */
 const CONFIRM = 'form[aria-labelledby="direction"] button.btn-create';
 const MISSING = appBrowserTestMissing();
@@ -158,7 +157,7 @@ describe.skipIf(SKIP)("research in a browser", () => {
   beforeAll(async () => {
     if (MISSING) throw new Error(`The research browser test cannot run in CI: ${MISSING}`);
     const chromium = appBrowser()!;
-    app = await startBuiltApp(PORT, { chromium, claudeStub: true });
+    app = await startBuiltApp({ chromium, claudeStub: true });
     browser = await puppeteer.launch({ executablePath: chromium, headless: true, args: ["--no-sandbox"] });
     expect((await api(`/api/brands/default`, { method: "PUT", body: JSON.stringify({ name: "Northlight", colors: { primary: "#12355b", secondary: "#2f6690", accent: "#ff7f50", background: "#ffffff", surface: "#e8f1f8" }, fonts: { heading: "Inter", body: "Inter" }, styleKeywords: [] }) })).status).toBe(200);
   }, 180_000);

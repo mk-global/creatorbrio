@@ -18,7 +18,6 @@ import { FFMPEG_MISSING } from "./helpers/media-fixtures";
 import { chromiumPath } from "./helpers/native-pdf";
 import { builtAppMissing, startBuiltApp, type BuiltApp } from "./helpers/studio-app";
 
-const PORT = 3196;
 const CHROMIUM = chromiumPath();
 const MISSING = FFMPEG_MISSING ?? (CHROMIUM ? null : "Chromium is not installed") ?? builtAppMissing();
 
@@ -71,7 +70,7 @@ describe.skipIf(MISSING)(`Motion Graphics in the built app${MISSING ? ` (skipped
   const stored = async (file: string) => JSON.parse(await readFile(path.join(app.dataDir, file), "utf8"));
 
   beforeAll(async () => {
-    app = await startBuiltApp(PORT, { chromium: CHROMIUM!, claudeScript: CLAUDE });
+    app = await startBuiltApp({ chromium: CHROMIUM!, claudeScript: CLAUDE });
     browser = await puppeteer.launch({ executablePath: CHROMIUM!, headless: true });
     page = await browser.newPage();
     // Newer browsers answer a scroll with a promise, which an effect must not hand to React.

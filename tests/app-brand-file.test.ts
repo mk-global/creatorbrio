@@ -13,7 +13,6 @@ import type { Brand } from "@/types/brand";
 import { appBrowser, appBrowserTestMissing, inCi } from "./helpers/app-browser";
 import { startBuiltApp, type BuiltApp } from "./helpers/studio-app";
 
-const PORT = 3197;
 const MISSING = appBrowserTestMissing();
 /** Where to keep pictures of the screens, when they are wanted. */
 const SHOTS = process.env.CREATORBRIO_TEST_SCREENSHOTS;
@@ -66,7 +65,7 @@ describe.skipIf(MISSING !== null && !inCi)(`a brand file in the built app${MISSI
 
   beforeAll(async () => {
     files = await mkdtemp(path.join(tmpdir(), "brand-file-e2e-"));
-    app = await startBuiltApp(PORT, { claudeStub: true });
+    app = await startBuiltApp({ claudeStub: true });
     browser = await puppeteer.launch({ executablePath: appBrowser()!, headless: true, args: ["--no-sandbox"] });
     page = await browser.newPage();
     await page.setViewport({ width: 1440, height: 1000 });

@@ -83,10 +83,10 @@ A screen reads a handoff while rendering and clears it once mounted, because Rea
 
 ## Tests
 
-- `tests/app-design-c.test.ts` runs the production build in Chromium over an empty data folder on port 3191, seeded through the API.
+- `tests/app-design-c.test.ts` runs the production build in Chromium over an empty data folder, seeded through the API.
   It checks Home's formats and navigation, no horizontal overflow on twelve screens at 1440, 1280, 768, 390 and 320 px, keyboard focus order and visible focus, brand switching and persistence, each format's sizes, Reel cover creation with the prefilled message and the refused second slide, the single PNG and PDF exports, starting from a template, the Studio, Home's Video Studio panel and Settings opening with no pairing wording and without a single 401 response (#493), the Studio and every other page sending `frame-ancestors 'self'` (#493), the brand identity as rendered (the brand's icons, Deep Coral creation, the outlined delete, the type roles and Geist Mono metadata, #189), and an empty console.
   The server gets a Claude CLI stub that refuses every call, and the test fails if any request reaches `/api/chat`.
-- `tests/app-research.test.ts` runs the same build on port 3192 with no search key and the same refusing Claude stub.
+- `tests/app-research.test.ts` runs the same build with no search key and the same refusing Claude stub.
   It checks starting research from New project and the refusal of an unreadable link, a real run started offline from a link that is refused when read (its progress view with Stop, the server's failure and Try again), an interrupted run with its recovery, the Settings link for the failures that need it, a topic over the limit refused before a project is made, the findings, quotes, sources and edited direction of a seeded ready run with nothing called verified, that the design request waits for the Claude check and is sent exactly once after confirming, and that a reload sends none, that Enter in a field never confirms, that a design-start key left for another confirmation or a screen left before its answer sends nothing, and no horizontal overflow on a phone for long project names.
   Claude is only the stub, so no model is ever called; the test records every request to `/api/chat` and asserts exactly which ones each journey makes.
 - In CI, `tests/global-setup.ts` builds the app before the suite and the test uses the runner's Chrome; it fails rather than skips when either is missing.

@@ -44,7 +44,6 @@ import { FFMPEG_MISSING } from "./helpers/media-fixtures";
 import { chromiumPath } from "./helpers/native-pdf";
 import { builtAppMissing, startBuiltApp, type BuiltApp } from "./helpers/studio-app";
 
-const PORT = 3191;
 const CHROMIUM = chromiumPath();
 const MISSING = FFMPEG_MISSING ?? (CHROMIUM ? null : "Chromium is not installed") ?? builtAppMissing();
 
@@ -107,7 +106,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
   const byName = (name: string) => page.waitForSelector(`::-p-aria(${name})`, { timeout: 30_000 }) as Promise<ElementHandle<Element>>;
 
   beforeAll(async () => {
-    app = await startBuiltApp(PORT, { chromium: CHROMIUM!, claudeScript: STAND_IN });
+    app = await startBuiltApp({ chromium: CHROMIUM!, claudeScript: STAND_IN });
     // The server creates its human key on first use, before it answers; any other answer is reported, not read as a missing file.
     const first = await fetch(`${app.url}/api/video/productions`, { headers: { "x-creatorbrio-human-key": "unknown" } });
     expect(first.status, `the first Production API request answered ${first.status}: ${(await first.text()).slice(0, 200)}`).toBe(401);
