@@ -320,7 +320,7 @@ The types are in `src/types/understanding.ts`, everything else in `src/lib/video
   It runs on the person's Claude subscription or not at all (`src/lib/claude-subscription.ts`): never on an API key, another provider or paid extra usage.
   At the plan's limit everything waits, and goes on by itself within an hour of the reset.
   The answer is plain JSON the server reads as untrusted text: the CLI's structured output takes a second turn that sends every picture again and cost about a third more.
-  An episode of 44 minutes is estimated to take about 15 minutes and US$3.50 to 4, from stretches of about nine minutes; no whole one has been measured yet.
+  Three whole episodes of 44 minutes, measured on 2026-12-25, took 15 to 17 minutes each and what would cost US$3.86 to 4.04 at API prices.
 - **It is an investment and is kept.**
   An understanding is `creatorbrio.understanding@<method>.<hash>`, with `understanding.json`, a JPEG of every picture of a moment and of the face of every person of the story in `pictures/`, and each part with its raw answer (`part-<first shot>.json` and `.txt`), among the video's analyses, so for a folder indexed in place it is on that folder's drive.
   The raw answers are there so that what a viewing said can be read again another way without paying for it again.

@@ -24,8 +24,12 @@ import { builtAppMissing, startBuiltApp, type BuiltApp } from "./helpers/studio-
 const CHROMIUM = chromiumPath();
 const MISSING = FFMPEG_MISSING ?? (CHROMIUM ? null : "Chromium is not installed") ?? builtAppMissing();
 
-/** Stands in for the Claude CLI: every video is one scene and one moment. */
+/** Stands in for the Claude CLI, signed in with a subscription: every video is one scene and one moment. */
 const CLAUDE = `#!${process.execPath}
+if (process.argv[2] === "auth") {
+  console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty", subscriptionType: "max" }));
+  process.exit(0);
+}
 let input = "";
 process.stdin.on("data", (d) => (input += d)).on("end", () => {
   if (process.argv.includes("claude-opus-5-6")) {
@@ -36,6 +40,7 @@ process.stdin.on("data", (d) => (input += d)).on("end", () => {
     const answer = part
       ? { moments: [{ firstShot: Number(part[1]), lastShot: Number(part[2]), newScene: true, place: "a grey room", seen: "Someone waits at a closed door.", people: [{ who: "a visitor", basis: "unknown" }], kinds: ["silence"], reading: "They may be afraid to go in.", feeling: "tense", told: "remembered", said: ["1 1>all"], pictures: [{ shot: Number(part[1]), picture: 1, shows: "a closed door, wide", use: ["symbol"], means: "nobody is coming" }], printed: [], worth: 3 }], people: [{ who: "a visitor", self: false, look: "a grey coat", known: "not named", face: { shot: Number(part[1]), picture: 1 } }] }
       : { synopsis: "A visitor asks for a door to be opened.", people: [{ name: "a visitor", named: false, notes: [1], evidence: "", look: "a grey coat", role: "waits to be let in", arc: "wants the door opened" }], threads: [{ title: "The locked door", story: "Nobody answers the knock.", moments: [1] }], links: [], relationships: [], themes: [], statements: [{ lines: [1], who: "a visitor", to: "all", kind: "belief", serious: true, says: "The door can be opened." }], corrections: [], doubtful: [] };
+    console.log(JSON.stringify({ type: "system", subtype: "init", apiKeySource: "none" }));
     process.stdout.write(JSON.stringify({ type: "result", is_error: !!part && !seen, total_cost_usd: 0.02, result: JSON.stringify(answer) }) + "\\n");
     return;
   }
