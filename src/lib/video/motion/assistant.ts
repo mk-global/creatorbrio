@@ -25,7 +25,7 @@ import { OVERRIDE_VARIABLES } from "@/lib/video/autopilot/runtime";
 import type { CapabilityIssue } from "@/lib/video/capabilities/types";
 import type { Brand } from "@/types/brand";
 import { brandStyle } from "./brand";
-import { readMotionDesign, shownDesign, withoutImages } from "./design";
+import { readMotionDesign, shownDesign, withoutImages, withPicturesOf } from "./design";
 import { contactSheet } from "./document";
 import { undrawable } from "./capability";
 import { layOut, type LayoutWarning } from "./layout";
@@ -175,7 +175,7 @@ export async function makeGraphic(request: MotionRequest, hooks: MakerHooks, opt
   for (let look = 0; look < LOOKS; look++) {
     try {
       hooks.onStage("looking");
-      const seen = await corrected(result, asked, request.from !== null, caller, options.sheet ?? contactSheet, signal);
+      const seen = await corrected(result, asked, pictures, request.from !== null, caller, options.sheet ?? contactSheet, signal);
       if (!seen) break;
       result = { ...result, ...seen };
       await hooks.onDraft(result);
@@ -204,8 +204,8 @@ function counted(caller: MotionCaller, hooks: MakerHooks): MotionCaller {
 }
 
 /** What the designer changed after seeing it, or null when it stands. */
-async function corrected({ design, values }: Made, asked: string, existing: boolean, caller: MotionCaller, sheet: typeof contactSheet, signal: AbortSignal): Promise<Made | null> {
-  const shown = shownDesign(design, values);
+async function corrected({ design, values }: Made, asked: string, pictures: readonly ImageValue[], existing: boolean, caller: MotionCaller, sheet: typeof contactSheet, signal: AbortSignal): Promise<Made | null> {
+  const shown = shownDesign(design, values, pictures);
   const graphic = graphicOf(design);
   const files = new Map<string, Buffer>();
   const moments = momentsOf(design);
@@ -228,7 +228,7 @@ async function corrected({ design, values }: Made, asked: string, existing: bool
     console.warn("[video motion] correction_refused", { problems: read.problems.length });
     return null;
   }
-  return { design: read.design, values: read.values };
+  return withPicturesOf({ design, values }, read);
 }
 
 /** Ten moments that show how it arrives, stands and leaves, as shares of its length. */

@@ -243,6 +243,50 @@ describe("asking the designer", () => {
     expect(calls[0].input).toContain("Ada Finch");
   });
 
+  it("keeps chosen photographs with their people through a change and its corrections, which only see stand-ins", async () => {
+    type Listed = { id: string; item: unknown[]; default: Record<string, unknown>[] };
+    const listOf = (design: unknown) => (design as { inputs: { type: string }[] }).inputs.find((i) => i.type === "list") as unknown as Listed;
+    const { id } = (await call<{ graphic: GraphicView }>("graphics", "POST", { body: { copyOf: "starter-timeline" } })).body.graphic;
+    script = [
+      (c) => {
+        const design = shownIn(c.input);
+        listOf(design).item.push({ id: "photo", type: "image", label: "Photograph" });
+        return { ...answer("timeline"), design };
+      },
+      fine,
+    ];
+    await ask({ kind: "change", graphicId: id, instruction: "Add a photograph to each" });
+    await settled();
+    const { revision } = await graphic(id);
+    const [a, b, c3] = ["a", "b", "c"].map((c) => ({ mediaId: c.repeat(64) }));
+    const person = (when: string, what: string, photo: unknown) => ({ when, what, detail: "", photo });
+    const people = [person("1901", "Ann", a), person("1907", "Bo", b), person("1911", "Cy", c3)];
+    expect((await call("graphic", "PUT", { id, body: { content: { values: { events: people } }, basedOn: revision } })).status).toBe(200);
+    const labels: unknown[] = [];
+    calls.length = 0;
+    script = [
+      (c) => {
+        const design = shownIn(c.input);
+        const [, bo, cy] = listOf(design).default;
+        listOf(design).default = [person("1920", "Dee", null), cy, { ...bo, what: "Bob" }];
+        return { ...answer("timeline"), design };
+      },
+      (c) => {
+        const design = JSON.parse(/YOUR DESIGN:\n(.*)/.exec(c.input)![1]);
+        labels.push(...listOf(design).default.map((p) => p.photo));
+        listOf(design).default.forEach((p) => (p.photo = null));
+        return { good: false, design };
+      },
+      fine,
+    ];
+    await ask({ kind: "change", graphicId: id, instruction: "Take out Ann, add Dee first, call Bo Bob and put Cy before him" });
+    await settled();
+    // The same labels as in the graphic it started from, which it is shown beside its design.
+    expect(labels).toEqual([null, "picture-3", "picture-2"]);
+    const { content } = await graphic(id);
+    expect(contentOf(content.design, content.values).events).toEqual([person("1920", "Dee", null), person("1911", "Cy", c3), person("1907", "Bob", b)]);
+  });
+
   it("keeps the person's own list when a change gives its items another field, and tells the designer the pace", async () => {
     const { id } = (await call<{ graphic: GraphicView }>("graphics", "POST", { body: { copyOf: "starter-timeline" } })).body.graphic;
     const before = await graphic(id);

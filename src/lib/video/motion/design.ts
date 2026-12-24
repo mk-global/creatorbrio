@@ -665,12 +665,17 @@ const sameValue = (a: unknown, b: unknown): boolean => {
  * A graphic as the designer is shown it: what it says is in place of the
  * design's own words, so its answer is what the graphic should say. A picture
  * of a list stands there as a label only, which the designer leaves with the
- * item it belongs to; `pictures` is what the labels stand for.
+ * item it belongs to; `pictures` is what the labels stand for. Pictures that
+ * were `labelled` before keep their label.
  */
-export function shownDesign(design: MotionDesign, given: MotionValues): { design: unknown; pictures: ImageValue[] } {
+export function shownDesign(design: MotionDesign, given: MotionValues, labelled: readonly ImageValue[] = []): { design: unknown; pictures: ImageValue[] } {
   const content = contentOf(design, given);
-  const pictures: ImageValue[] = [];
-  const shown = (value: MotionFieldValue) => (typeof value === "object" && value !== null ? `picture-${pictures.push(value)}` : value);
+  const pictures = [...labelled];
+  const shown = (value: MotionFieldValue) => {
+    if (typeof value !== "object" || value === null) return value;
+    const at = pictures.findIndex((p) => sameValue(p, value));
+    return `picture-${at === -1 ? pictures.push(value) : at + 1}`;
+  };
   const inputs = design.inputs.map((input) => {
     if (input.type === "image") return input;
     const says = content[input.id];
@@ -688,6 +693,28 @@ export function withoutImages(design: MotionDesign): { design: MotionDesign; val
     return { ...input, default: input.default.map((item) => Object.fromEntries(Object.entries(item).map(([id, value]) => [id, typeof value === "object" ? null : value]))) };
   });
   return { design: { ...design, inputs }, values };
+}
+
+/**
+ * A correction of how a graphic looks, with the pictures it had: an item that
+ * came back without its picture gets it again. The designer only sees
+ * stand-ins, so it has no reason to take one away.
+ */
+export function withPicturesOf(before: Pick<Content, "design" | "values">, after: Pick<Content, "design" | "values">): Pick<Content, "design" | "values"> {
+  const values = { ...after.values };
+  const [had, has] = [before, after].map((c) => contentOf(c.design, c.values));
+  for (const input of after.design.inputs) {
+    const [old, items] = [had[input.id], has[input.id]];
+    if (input.type !== "list" || !Array.isArray(old) || !Array.isArray(items)) continue;
+    const images = input.item.filter((f) => f.type === "image");
+    const next = items.map((item, i) => {
+      const same = old[i] && sameItem(item, [old[i]], input.item) === 0 ? i : sameItem(item, old, input.item);
+      const from = same !== -1 ? old[same] : old.length === items.length ? old[i] : undefined;
+      return { ...item, ...Object.fromEntries(images.flatMap((f) => (item[f.id] === null && from?.[f.id] ? [[f.id, from[f.id]]] : []))) };
+    });
+    if (next.some((item) => images.some((f) => item[f.id]))) values[input.id] = next;
+  }
+  return { design: after.design, values };
 }
 
 /**

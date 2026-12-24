@@ -115,7 +115,7 @@ export const DESIGN_SCHEMA = {
   required: ["name", "description", "category", "tags", "editorial", "note", "design"],
 };
 
-export const REVIEW_PROMPT = `You are the motion designer of a video studio, looking at your own graphic as it was drawn. You are given the request, your design, and pictures of it: moments in order, each with its time, on the wide canvas and on the tall one. A mid-grey behind it means it is see-through there. A plain portrait stands in for any picture the person has not chosen yet: that is expected.
+export const REVIEW_PROMPT = `You are the motion designer of a video studio, looking at your own graphic as it was drawn. You are given the request, your design, and pictures of it: moments in order, each with its time, on the wide canvas and on the tall one. A mid-grey behind it means it is see-through there. A plain portrait is drawn in place of every picture, also of those the person has chosen: that is expected. A chosen picture stands in your design as a label such as "picture-1"; keep each where it is.
 
 Read every picture file you are given before you answer. Look at each as the viewer would and ask:
 - Does it do what was asked, and is its idea clear?

@@ -76,6 +76,7 @@ A correction never replaces what the person saved in the meantime, and a change 
 What they set and have not saved yet is laid over the change when it arrives, only where they touched it (`rebaseEdits`).
 The designer is shown a graphic with what it says now in place of the design's own words (`shownDesign`), as with its colours, so its answer is what the graphic should say and nothing has to be guessed.
 A picture of a list stands there as a label such as `picture-1`, never as the picture or its media id: the designer leaves each label with the item it belongs to, and only labels it was shown are read back.
+Its corrections of how a graphic looks never take a picture away (`withPicturesOf`), because every picture is drawn as a stand-in there and it could take a chosen one for one that is missing.
 A picture that stands alone stays where it is (`carryContent`).
 What the person set in a list meanwhile is laid over the changed list field by field; when they added, removed or moved items meanwhile, or an item they set can no longer be found, the list is theirs as a whole.
 A video that takes the library's version keeps its own items when their fields differ: a field that is gone is left out, and a new one is taken from an item that says the same or is empty (`keepValues`).
