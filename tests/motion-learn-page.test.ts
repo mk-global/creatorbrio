@@ -1,0 +1,82 @@
+/** What the page of Learn from a video works out by itself, and the look a graphic starts with in a video (#529). */
+import { describe, expect, it } from "vitest";
+
+import { brandStyle } from "@/lib/video/motion/brand";
+import type { MotionJob } from "@/lib/video/motion/library-types";
+import { lookEvery } from "@/lib/video/motion/reference";
+import { mostCalls } from "@/lib/video/motion/reference-types";
+import { copiedFrom, readTechnique } from "@/lib/video/motion/technique";
+import { againOf, clock, inBrandOf, jobStage, momentOf, refreshed, stretchAt } from "@/lib/video/studio/motion-library";
+import { STARTERS } from "@/lib/video/motion/starters";
+import { DEFAULT_BRAND, type Brand } from "@/types/brand";
+
+const S = 1e6;
+
+describe("moments", () => {
+  it("are written and read as people write them", () => {
+    expect([0, 1.25 * S, 59.96 * S, 83.4 * S, 3_723 * S].map(clock)).toEqual(["0:00.0", "0:01.3", "1:00.0", "1:23.4", "1:02:03.0"]);
+    expect(["12", "1:23.4", "1:02:03", " 0:05 "].map(momentOf)).toEqual([12 * S, 83.4 * S, 3_723 * S, 5 * S]);
+    expect(["", "soon", "1:2:3:4", "-3", "1e9", "1:"].map(momentOf)).toEqual([null, null, null, null, null, null]);
+  });
+
+  it("become a stretch that begins before them and stays in the video", () => {
+    expect(stretchAt(60 * S, 100 * S)).toEqual({ startUs: 58.5 * S, endUs: 66.5 * S });
+    expect(stretchAt(0, 100 * S)).toEqual({ startUs: 0, endUs: 8 * S });
+    expect(stretchAt(100 * S, 100 * S)).toEqual({ startUs: 98.5 * S, endUs: 100 * S });
+    expect(stretchAt(0.4 * S, 0.5 * S)).toEqual({ startUs: 0, endUs: 0.5 * S });
+  });
+});
+
+it("looks often in a short video, every two seconds in most, and less often only when there would be too many", () => {
+  expect([20, 60, 180, 1_200, 2_160, 7_200].map((s) => Number(lookEvery(s * S).toFixed(2)))).toEqual([0.5, 0.5, 1.5, 2, 2, 6.67]);
+  expect(mostCalls(5)).toBe(32);
+});
+
+it("asks once more for the same thing, and for the rest of a search rather than all of it", () => {
+  const job = { id: "job-1", kind: "study", instruction: "the title", brandId: null, graphicId: null, reference: { id: "reference-1", animationId: "animation-1" }, stage: "studying", resultId: null } as unknown as MotionJob;
+  expect(againOf(job)).toEqual({ kind: "study", instruction: "the title", brandId: null, referenceId: "reference-1", animationId: "animation-1" });
+  expect(againOf({ ...job, kind: "search", reference: { id: "reference-1", animationId: null } })).toEqual({ kind: "search", instruction: "the title", brandId: null, referenceId: "reference-1", resume: true });
+  expect(againOf({ ...job, kind: "change", graphicId: "graphic-1", reference: undefined })).toEqual({ kind: "change", instruction: "the title", brandId: null, graphicId: "graphic-1" });
+  expect(jobStage({ stage: "designing", resultId: null, progress: { done: 1, total: 5 } })).toBe("Graphic 2 of 5. Designing the animation");
+});
+
+describe("a reference's own words", () => {
+  const leftOut = { words: ["It was never about money", "money"], marks: ["Deepfield", "A.B. Marlow"] };
+  it("are found however they are written, and an ordinary word alone is nobody's", () => {
+    expect(copiedFrom(leftOut, ["IT WAS NEVER, about money!"], "")).toEqual(["it was never about money"]);
+    expect(copiedFrom(leftOut, ["The Deepfield Files", "a b marlow"], "")).toEqual(["deepfield", "a b marlow"]);
+    expect(copiedFrom(leftOut, ["Where the money went", "Deepfields"], "")).toEqual([]);
+    expect(copiedFrom(leftOut, ["Deepfield"], "A title saying deepfield")).toEqual([]);
+  });
+
+  it("are taken out of every sentence of the description", () => {
+    const read = readTechnique({ name: "Title of DEEPFIELD", summary: "A.B. Marlow walks in. It was never about money.", first: 0, last: 2, steps: [{ at: 0, what: "Deepfield grows." }, { at: "x", what: "" }], look: "Under A. B. Marlow, a line.", over: "else", notes: ["Deepfield is blurred."], leftOut }, 3)!;
+    expect(JSON.stringify(read.technique)).not.toMatch(/deepfield|marlow|never about/i);
+    expect(read.technique).toMatchObject({ steps: ["0.0 s: \u2026 grows."], over: "footage", startsBefore: false });
+    // A sentence that is too long ends at a word.
+    const long = readTechnique({ summary: "s", steps: [{ at: 0, what: "It settles slowly ".repeat(30) }] }, 3)!.technique.steps[0];
+    expect(long.length).toBeLessThanOrEqual(300);
+    expect(long).toMatch(/ (It|settles|slowly)\u2026$/);
+    expect(readTechnique({ summary: "Nothing moves.", steps: [] }, 3)).toBeNull();
+  });
+});
+
+describe("the look a graphic starts with in a video", () => {
+  const content = { design: STARTERS[0].design, values: { any: "words" }, style: { palette: { accent: "#123456" } }, speed: 0.8 };
+  const brand = { colors: { primary: "#24483e", secondary: "#7fa99b", accent: "#d98e6a", background: "#f6f1e8", surface: "#e9efe6" }, fonts: { heading: "Cormorant Garamond", body: "Nunito" } } as Pick<Brand, "colors" | "fonts">;
+
+  it("is the video's brand's for a graphic of every brand, and its own for a graphic of one brand", () => {
+    expect(inBrandOf({ brandId: null, content }, brand)).toEqual({ ...content, style: brandStyle(brand) });
+    expect(inBrandOf({ brandId: "brand-1", content }, brand)).toBe(content);
+  });
+
+  it("is the graphic's own when the video has no brand, or one whose colours were never set", () => {
+    expect(inBrandOf({ brandId: null, content }, undefined)).toBe(content);
+    expect(inBrandOf({ brandId: null, content }, DEFAULT_BRAND)).toBe(content);
+  });
+
+  it("stays with the video when it takes the library's newer version", () => {
+    const inVideo = { ...content, style: { palette: { accent: "#ff0000" } }, place: { x: 0, y: 0, scale: 1 } } as Parameters<typeof refreshed>[0];
+    expect(refreshed(inVideo, { ...content, design: STARTERS[1].design, style: {} })).toMatchObject({ style: { palette: { accent: "#ff0000" } }, speed: 0.8, design: { layers: STARTERS[1].design.layers } });
+  });
+});

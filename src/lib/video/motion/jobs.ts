@@ -12,15 +12,23 @@
  *   one before left.
  * - The graphic is saved as soon as it can be drawn (`onDraft`) and put right
  *   in place afterwards, unless the person has changed it since.
+ * - A study (#529) reads one animation in a reference video. A search looks
+ *   through a whole video and then studies and makes each graphic it found, one
+ *   after the other, keeping what is done with the reference: asked again after
+ *   it stopped, it goes on and repeats no call whose result was kept.
  * - `data/motion-jobs.json` keeps the latest ones. One whose server stopped is
  *   told as that, and can be asked for again; nothing is sent again by itself.
  */
 import { randomUUID } from "node:crypto";
 import { getBrandById } from "@/lib/brand";
 import { DataFileCorruptError, mutateData, readDataSafe, setAsideData } from "@/lib/data";
-import { makeGraphic, MotionFailure, type CallUsage, type MakerOptions, type MotionResult } from "./assistant";
+import { claudeMotionCaller, makeGraphic, MotionFailure, type CallUsage, type MakerOptions, type MotionCaller, type MotionReferenceRequest, type MotionResult } from "./assistant";
 import { carryContent } from "./design";
-import type { JobKind, JobStage, LibraryGraphic, MonthUsage, MotionContent, MotionJob, MotionUsage } from "./library-types";
+import type { JobKind, JobStage, LibraryGraphic, MakeKind, MonthUsage, MotionContent, MotionJob, MotionUsage } from "./library-types";
+import { comparisonSheet, ReferenceFailure } from "./reference";
+import { addAnimations, animationOf, changeAnimation, changeReference, getReference, newAnimation, ReferenceNotFound, type StoredReference } from "./reference-store";
+import type { LearnedFrom, LeftOut, Technique } from "./reference-types";
+import { findGraphics, studyTechnique } from "./technique";
 import { createGraphic, getGraphic, GraphicNotFound, polishContent, saveContent } from "./store";
 
 const FILE = "motion-jobs.json";
@@ -30,7 +38,13 @@ const KEPT = 30;
 /** Longer than any job can take, waiting included: one still running then was left by a server that is gone, even when its process id is in use again. */
 const LOST_MS = 3 * 3_600_000;
 
-type StoredJob = MotionJob & { pid: number };
+/** The technique as it stood when a graphic was asked for: correcting it later, or forgetting the video, does not change what is being made. */
+interface Learning {
+  technique: Technique;
+  leftOut: LeftOut;
+  from: LearnedFrom;
+}
+type StoredJob = MotionJob & { pid: number; learning?: Learning };
 interface Stored {
   jobs: StoredJob[];
   /** Every month's sum, the oldest first; it outlives the jobs it counts. */
@@ -49,7 +63,11 @@ export interface JobRequest {
   instruction: string;
   brandId: string | null;
   graphicId: string | null;
+  reference?: MotionJob["reference"];
 }
+
+/** Failures that would meet every further call too: a search stops at them and can go on later. */
+const STOPS: readonly MotionFailure["code"][] = ["assistant_unavailable", "no_subscription", "paid_usage", "plan_limit", "pictures_refused", "cancelled"];
 
 export class MotionJobs {
   /** The jobs of this process, by id. */
@@ -116,7 +134,9 @@ export class MotionJobs {
     this.live.set(job.id, new AbortController());
     try {
       // Read now, so a graphic that is not there is refused rather than failing later.
-      if (request.graphicId) await getGraphic(request.graphicId);
+      const from = request.graphicId ? await getGraphic(request.graphicId) : null;
+      const learning = request.kind === "create" && request.reference?.animationId ? await learningOf(request.reference.id, request.reference.animationId) : from?.learnedFrom ? await learningOf(from.learnedFrom.referenceId, from.learnedFrom.animationId).catch(() => undefined) : undefined;
+      if (learning) job.learning = learning;
       await this.edit((stored) => {
         const running = stored.jobs.filter((j) => j.status === "running");
         stored.jobs = [...stored.jobs.filter((j) => j.status !== "running").slice(-KEPT), ...running, job];
@@ -151,6 +171,11 @@ export class MotionJobs {
     });
   }
 
+  /** Whether a search of this video is waiting or being worked on. */
+  async searching(referenceId: string): Promise<boolean> {
+    return (await this.list()).some((job) => job.kind === "search" && job.status === "running" && job.reference?.id === referenceId);
+  }
+
   /** Resolves when nothing is being made; for tests. */
   async idle(): Promise<void> {
     while (this.live.size > 0) await new Promise((resolve) => setTimeout(resolve, 5));
@@ -180,31 +205,137 @@ export class MotionJobs {
     const started = Date.now();
     console.info("[video motion] job_started", { jobId: id, kind: job.kind });
     const saved: Saved = { graphic: null, from: null, now: null };
+    const { reference } = job;
     try {
+      if (reference && (job.kind === "study" || job.kind === "search")) {
+        const note = job.kind === "study" ? await this.study(job, reference.id, reference.animationId!, signal) : await this.search(job, reference.id, signal);
+        await this.update(id, { status: "done", note });
+        console.info("[video motion] job_done", { jobId: id, kind: job.kind, ms: Date.now() - started });
+        return;
+      }
       const brand = job.brandId ? await getBrandById(job.brandId) : null;
       const from = job.graphicId ? await getGraphic(job.graphicId) : null;
       saved.from = from;
       const result = await makeGraphic(
-        { kind: job.kind, instruction: job.instruction, brand, from: from && { name: from.name, content: from.content } },
+        { kind: job.kind as MakeKind, instruction: job.instruction, brand, from: from && { name: from.name, content: from.content }, ...(job.learning ? { reference: await comparing(job.learning) } : {}) },
         {
           signal,
           onStage: (stage: JobStage) => void this.update(id, { stage }).catch(() => undefined),
           onDraft: async (draft) => {
             await this.save(job, draft, saved);
             await this.update(id, { resultId: saved.graphic!.id, note: draft.note || null });
+            if (job.kind === "create" && job.learning) await made(job.learning.from, saved.graphic!.id);
           },
-          // A record that cannot be written costs the count, never the graphic.
-          onCall: (usage) => this.record(id, usage).catch((error: unknown) => console.error("[video motion] usage_not_recorded", { jobId: id, name: (error as Error)?.name })),
+          onCall: (usage) => this.used(id, usage),
         },
         this.options
       );
       await this.update(id, { status: "done", note: result.note || null });
       console.info("[video motion] job_done", { jobId: id, kind: job.kind, graphicId: saved.graphic?.id, ms: Date.now() - started });
     } catch (error) {
-      const why = signal.aborted ? "cancelled" : error instanceof MotionFailure ? error.code : "internal_error";
+      const why = signal.aborted ? "cancelled" : error instanceof MotionFailure || error instanceof ReferenceFailure ? error.code : error instanceof ReferenceNotFound ? "reference_not_found" : "internal_error";
       console.warn("[video motion] job_failed", { jobId: id, kind: job.kind, code: why, name: (error as Error)?.name, ms: Date.now() - started });
-      const message = error instanceof MotionFailure ? error.message : error instanceof GraphicNotFound ? "The graphic was deleted while this was being made." : "Something went wrong while this was being made. Try again.";
+      const message = error instanceof MotionFailure || error instanceof ReferenceFailure ? error.message : error instanceof ReferenceNotFound ? "The video was removed from the ones studied while this was being done." : error instanceof GraphicNotFound ? "The graphic was deleted while this was being made." : "Something went wrong while this was being made. Try again.";
       await this.update(id, signal.aborted ? { status: saved.graphic ? "done" : "cancelled" } : settled({ ...job, resultId: saved.graphic?.id ?? null }, { code: why, message }));
+    }
+  }
+
+  /** A record that cannot be written costs the count, never the work. */
+  private used(id: string, usage: CallUsage): Promise<void> {
+    return this.record(id, usage).catch((error: unknown) => console.error("[video motion] usage_not_recorded", { jobId: id, name: (error as Error)?.name }));
+  }
+
+  /** The caller for looking at a video, with what each call used recorded. */
+  private looking(id: string): MotionCaller {
+    const caller = this.options.caller ?? claudeMotionCaller();
+    return async (call) => {
+      const said: CallUsage[] = [];
+      try {
+        return await caller({ ...call, used: (usage) => void said.push(usage) });
+      } finally {
+        for (const usage of said) await this.used(id, usage);
+      }
+    };
+  }
+
+  /** Studies one animation and keeps what was read; what it could not read is an answer too. */
+  private async study(job: StoredJob, referenceId: string, animationId: string, signal: AbortSignal): Promise<string | null> {
+    const { file, animations, search } = await getReference(referenceId);
+    const animation = animations.find((a) => a.id === animationId);
+    if (!animation) throw new ReferenceNotFound();
+    await this.update(job.id, { stage: "studying" });
+    const ask = job.kind === "search" ? (search?.ask || animation.why || "") : job.instruction;
+    const study = await studyTechnique(file, animation, ask, this.looking(job.id), signal);
+    await changeAnimation(referenceId, animationId, (a) => {
+      a.revision += 1;
+      a.problem = study.ok ? null : { code: study.code, message: study.message };
+      a.technique = study.ok ? study.technique : null;
+      if (study.ok) a.leftOut = study.leftOut;
+    });
+    return study.ok ? null : study.message;
+  }
+
+  /** Finds the best graphics of a whole video, then studies and makes each. What is done already is not done again. */
+  private async search(job: StoredJob, referenceId: string, signal: AbortSignal): Promise<string> {
+    let reference = await getReference(referenceId);
+    if (!reference.search) throw new ReferenceNotFound();
+    if (!reference.search.looked) {
+      await this.update(job.id, { stage: "finding" });
+      const found = await findGraphics(reference.file, reference.search, this.looking(job.id), signal);
+      reference = await changeReference(referenceId, (r) => {
+        const added = found.map((f) => newAnimation(f, f.why));
+        addAnimations(r, added);
+        r.search = { ...r.search!, looked: true, found: added.map((a) => a.id) };
+        return structuredClone(r);
+      });
+      console.info("[video motion] search_found", { jobId: job.id, count: found.length });
+    }
+    const { ask, found = [] } = reference.search!;
+    if (found.length === 0) return ask ? "I looked through the whole video and did not find what you described. Go to its moment and study that instead." : "I looked through the whole video and found no motion graphic worth learning from.";
+    let finished = 0;
+    let count = 0;
+    for (const animationId of found) {
+      await this.update(job.id, { progress: { done: finished, total: found.length } });
+      if (await this.learn(job, referenceId, animationId, signal)) count++;
+      finished++;
+    }
+    await this.update(job.id, { progress: { done: finished, total: found.length } });
+    return count === 0 ? "I found graphics, but none could be made. Each says why." : `${count === 1 ? "One graphic is" : `${count} graphics are`} ready${count < found.length ? `, and ${found.length - count === 1 ? "one" : found.length - count} could not be made` : ""}.`;
+  }
+
+  /** One graphic of a search: whether there is one in the end. A failure that is only its own is kept with it and stops nothing. */
+  private async learn(job: StoredJob, referenceId: string, animationId: string, signal: AbortSignal): Promise<boolean> {
+    try {
+      const before = (await getReference(referenceId)).animations.find((a) => a.id === animationId);
+      if (!before || before.problem) return false;
+      if (before.graphicId) return true;
+      if (!before.technique && (await this.study(job, referenceId, animationId, signal)) !== null) return false;
+      const learning = await learningOf(referenceId, animationId);
+      const one: StoredJob = { ...job, kind: "create", instruction: "Make a reusable graphic with this technique.", learning };
+      const saved: Saved = { graphic: null, from: null, now: null };
+      const brand = job.brandId ? await getBrandById(job.brandId) : null;
+      await makeGraphic(
+        { kind: "create", instruction: one.instruction, brand, from: null, reference: await comparing(learning) },
+        {
+          signal,
+          onStage: (stage) => void this.update(job.id, { stage }).catch(() => undefined),
+          onDraft: async (draft) => {
+            await this.save(one, draft, saved);
+            await made(learning.from, saved.graphic!.id);
+          },
+          onCall: (usage) => this.used(job.id, usage),
+        },
+        this.options
+      );
+      // Stopped while it was being looked at once more: it is there, and nothing further is begun.
+      if (signal.aborted) throw new MotionFailure("cancelled", "Stopped.");
+      return true;
+    } catch (error) {
+      if (signal.aborted || error instanceof ReferenceNotFound || (error instanceof ReferenceFailure && error.code !== "unreadable_stretch") || (error instanceof MotionFailure && STOPS.includes(error.code))) throw error;
+      const known = error instanceof MotionFailure || error instanceof ReferenceFailure;
+      console.warn("[video motion] find_failed", { jobId: job.id, code: known ? error.code : "internal_error", name: (error as Error)?.name });
+      await changeAnimation(referenceId, animationId, (a) => void (a.problem = { code: "failed", message: known ? error.message : "Something went wrong while this was being made. Try again." }));
+      return false;
     }
   }
 
@@ -225,6 +356,7 @@ export class MotionJobs {
       saved.graphic = await createGraphic({
         name, description, category, tags, editorial, content, brandId: job.brandId,
         parentId: job.kind === "variation" ? job.graphicId : null, origin: job.kind === "variation" ? "variation" : "created", collection: saved.from?.collection ?? null,
+        ...(job.kind === "create" && job.learning ? { learnedFrom: job.learning.from } : saved.from?.learnedFrom ? { learnedFrom: saved.from.learnedFrom } : {}),
       });
     }
     console.info("[video motion] draft_saved", { jobId: job.id, graphicId: saved.graphic.id, revision: saved.graphic.revision });
@@ -252,10 +384,35 @@ export class MotionJobs {
 }
 
 const viewOf = (job: StoredJob): MotionJob => {
-  const { pid, ...view } = job;
-  void pid;
+  const { pid, learning, ...view } = job;
+  void [pid, learning];
   return view;
 };
+
+/** The technique of an animation as it stands now, for one graphic. */
+async function learningOf(referenceId: string, animationId: string): Promise<Learning> {
+  const reference = await getReference(referenceId);
+  const { technique, leftOut, startUs, endUs } = animationOf(reference, animationId);
+  if (!technique) throw new NotStudied();
+  return { technique, leftOut, from: { referenceId, animationId, name: reference.file.name, startUs, endUs, technique: technique.name } };
+}
+export class NotStudied extends Error {
+  constructor() {
+    super("this animation has not been studied yet");
+  }
+}
+
+/** What the designer is given of a reference; without its video, the description alone. */
+async function comparing({ technique, leftOut, from }: Learning): Promise<MotionReferenceRequest> {
+  const reference: StoredReference | null = await getReference(from.referenceId).catch(() => null);
+  return { technique, leftOut, sheet: async (design, moments, signal) => reference && comparisonSheet(reference.file, from.startUs, technique, design, moments, signal) };
+}
+
+/** Notes the graphic with the animation it was learned from; a reference forgotten meanwhile is no reason to fail. */
+const made = (from: LearnedFrom, graphicId: string): Promise<unknown> =>
+  changeAnimation(from.referenceId, from.animationId, (a) => Object.assign(a, { graphicId, problem: null })).catch((error: unknown) => {
+    if (!(error instanceof ReferenceNotFound)) throw error;
+  });
 
 interface Saved {
   graphic: LibraryGraphic | null;

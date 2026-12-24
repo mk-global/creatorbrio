@@ -4,11 +4,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { Loader2, Plus, Search, Sparkles, X } from "lucide-react";
 
+import { useApp } from "@/components/app/AppContext";
 import { layoutFor } from "@/lib/video/motion/layout";
 import type { GraphicSummary } from "@/lib/video/motion/library-types";
 import { freshClipId } from "@/lib/video/studio/clip-placement";
 import { formatTimecode } from "@/lib/video/studio/frames";
-import { matching, NO_FILTER, placeGraphic } from "@/lib/video/studio/motion-library";
+import { inBrandOf, matching, NO_FILTER, placeGraphic } from "@/lib/video/studio/motion-library";
 import { Modal } from "../library/Modal";
 import { useWorkspace } from "../workspace";
 import { GraphicCard } from "./GraphicCard";
@@ -16,6 +17,7 @@ import { problemOf } from "./useMotion";
 
 export function PlaceGraphic() {
   const { api, session, state, playhead, playheadState, select, placing, donePlacing } = useWorkspace();
+  const { brands } = useApp();
   const production = state.view.production;
   const [choosing, setChoosing] = useState(false);
   const [brought, setBrought] = useState<string | null>(null);
@@ -39,7 +41,7 @@ export function PlaceGraphic() {
     playhead.pause();
     try {
       const [graphic, media] = await Promise.all([api.motionGraphic(id), api.listMedia()]);
-      const placed = placeGraphic(production, graphic, graphic.content, playhead.currentFrame(), freshClipId(production), media);
+      const placed = placeGraphic(production, graphic, inBrandOf(graphic, brands.find((b) => b.id === production.brandId)), playhead.currentFrame(), freshClipId(production), media);
       if (!placed.ok) return setProblem(placed.reason);
       if ((await session.apply(placed.summary, placed.ops)) !== "applied") return;
       setChoosing(false);
@@ -108,7 +110,7 @@ function Chooser({ layout, brandId, at, busy, problem, onChoose, onClose }: { la
   // This video's brand comes first; nothing is hidden.
   const found = useMemo(() => matching(graphics ?? [], { ...NO_FILTER, query }).sort((a, b) => Number(b.brandId === brandId) - Number(a.brandId === brandId) || Number(b.favourite) - Number(a.favourite)), [graphics, query, brandId]);
   return (
-    <Modal title="Choose a motion graphic" description={`It is added at the playhead, ${at}. You set its words and pictures afterwards.`} onClose={onClose} width={920}>
+    <Modal title="Choose a motion graphic" description={`It is added at the playhead, ${at}. One for every brand takes the look of this video's brand. You set its words and pictures afterwards.`} onClose={onClose} width={920}>
       <div className="relative mt-4">
         <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-graphite" aria-hidden />
         <input aria-label="Search your graphics" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search" className="field !h-10 !pl-9 !text-[14px]" />

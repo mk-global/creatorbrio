@@ -7,20 +7,20 @@
  * and holds nothing else back.
  */
 import { useMemo, useState } from "react";
-import { Loader2, RefreshCw, Search, Star } from "lucide-react";
+import { ChevronRight, Clapperboard, Loader2, RefreshCw, Search, Star } from "lucide-react";
 
 import { useApp } from "@/components/app/AppContext";
-import { CATEGORIES, type MotionJob } from "@/lib/video/motion/library-types";
+import { CATEGORIES } from "@/lib/video/motion/library-types";
 import { CATEGORY_LABELS, collectionsOf, matching, NO_FILTER, usageSaid } from "@/lib/video/studio/motion-library";
 import { cn } from "@/lib/utils";
 import { SectionPage } from "../StudioNav";
-import { useStudioApi } from "../workspace";
 import { AskBox } from "./AskBox";
 import { GraphicCard } from "./GraphicCard";
 import { GraphicPage } from "./GraphicPage";
 import { JobList } from "./JobList";
+import { LearnPage } from "./learn/LearnPage";
 import type { OpenVideo } from "./UseInVideo";
-import { problemOf, useMotionLibrary } from "./useMotion";
+import { problemOf, useMotionLibrary, useMotionRequests } from "./useMotion";
 
 const IDEAS: { label: string; words: string }[] = [
   { label: "Introduce a character", words: "Create a cinematic character introduction with an animated photograph, a name and a short description." },
@@ -29,13 +29,23 @@ const IDEAS: { label: string; words: string }[] = [
   { label: "A breathing pause", words: "Create a gentle breathing animation for a wellness video." },
 ];
 
-export function MotionLibrary({ graphicId, onOpen, onOpenVideo }: { graphicId: string | null; onOpen: (id: string | null) => void; onOpenVideo: OpenVideo }) {
+interface MotionLibraryProps {
+  graphicId: string | null;
+  /** The video being learned from; `new` to choose one. */
+  learnFrom: string | null;
+  onLearn: (referenceId: string, replace?: boolean) => void;
+  onOpen: (id: string | null) => void;
+  onOpenVideo: OpenVideo;
+}
+
+export function MotionLibrary({ graphicId, learnFrom, onLearn, onOpen, onOpenVideo }: MotionLibraryProps) {
   const library = useMotionLibrary();
   const [filter, setFilter] = useState(NO_FILTER);
   const [words, setWords] = useState("");
   const [brandId, setBrandId] = useState("");
-  if (graphicId) return <GraphicPage key={graphicId} id={graphicId} library={library} onLibrary={() => onOpen(null)} onOpen={onOpen} onOpenVideo={onOpenVideo} />;
-  return <Overview library={library} filter={filter} setFilter={setFilter} words={words} setWords={setWords} brandId={brandId} setBrandId={setBrandId} onOpen={onOpen} />;
+  if (graphicId) return <GraphicPage key={graphicId} id={graphicId} library={library} onLibrary={() => onOpen(null)} onOpen={onOpen} onOpenVideo={onOpenVideo} onLearn={onLearn} />;
+  if (learnFrom) return <LearnPage key={learnFrom} id={learnFrom} library={library} onLibrary={() => onOpen(null)} onLearn={onLearn} onOpen={onOpen} />;
+  return <Overview library={library} filter={filter} setFilter={setFilter} words={words} setWords={setWords} brandId={brandId} setBrandId={setBrandId} onOpen={onOpen} onLearn={onLearn} />;
 }
 
 interface OverviewProps {
@@ -47,11 +57,12 @@ interface OverviewProps {
   brandId: string;
   setBrandId: (id: string) => void;
   onOpen: (id: string) => void;
+  onLearn: (referenceId: string) => void;
 }
 
-function Overview({ library, filter, setFilter, words, setWords, brandId, setBrandId, onOpen }: OverviewProps) {
-  const api = useStudioApi();
-  const { brands, toast } = useApp();
+function Overview({ library, filter, setFilter, words, setWords, brandId, setBrandId, onOpen, onLearn }: OverviewProps) {
+  const { brands } = useApp();
+  const { ask, again, cancel, dismiss } = useMotionRequests(library);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { graphics, jobs } = library;
@@ -61,28 +72,16 @@ function Overview({ library, filter, setFilter, words, setWords, brandId, setBra
   const kinds = CATEGORIES.filter((c) => graphics?.some((g) => g.category === c));
   const brandNames = new Map(brands.map((b) => [b.id, b.name]));
 
-  const ask = async (request: Pick<MotionJob, "kind" | "instruction" | "graphicId" | "brandId">) => {
-    const job = await api.startMotionJob({ kind: request.kind, instruction: request.instruction, brandId: request.brandId, ...(request.graphicId ? { graphicId: request.graphicId } : {}) });
-    library.setJobs([job, ...library.jobs.filter((j) => j.id !== job.id)]);
-  };
   const create = async () => {
     setSending(true);
     setError(null);
     try {
-      await ask({ kind: "create", instruction: words, graphicId: null, brandId: brandId || null });
+      await ask({ kind: "create", instruction: words, brandId: brandId || null });
       setWords("");
     } catch (e) {
       setError(problemOf(e));
     } finally {
       setSending(false);
-    }
-  };
-  const again = async (job: MotionJob) => {
-    try {
-      await ask(job);
-      library.setJobs((await api.controlMotionJob(job.id, "dismiss")) ?? []);
-    } catch (e) {
-      toast(problemOf(e), { tone: "alert" });
     }
   };
 
@@ -114,14 +113,23 @@ function Overview({ library, filter, setFilter, words, setWords, brandId, setBra
           ))}
         </div>
       </div>
+      <button type="button" className="panel mt-3 flex w-full items-center gap-4 px-5 py-4 text-left hover:bg-hover sm:px-6" onClick={() => onLearn("new")}>
+        <Clapperboard className="size-5 shrink-0 text-create" aria-hidden />
+        <span className="min-w-0 flex-1">
+          <span className="block text-[15px] font-semibold text-ink">Learn from a video</span>
+          <span className="mt-0.5 block text-[14px] text-graphite">Choose a video whose graphics you like. CreatorBrio finds the best ones, or studies the one you point at, and makes original graphics that move the same way.</span>
+        </span>
+        <ChevronRight className="size-5 shrink-0 text-graphite" aria-hidden />
+      </button>
 
       <div className="mt-5">
         <JobList
           jobs={jobs.filter((j) => j.status === "running" || j.status === "failed")}
-          onCancel={(j) => void api.controlMotionJob(j.id, "cancel").then(library.reload, (e) => toast(problemOf(e), { tone: "alert" }))}
-          onDismiss={(j) => void api.controlMotionJob(j.id, "dismiss").then(library.setJobs, () => undefined)}
+          onCancel={cancel}
+          onDismiss={dismiss}
           onAgain={again}
           onOpen={onOpen}
+          onOpenVideo={onLearn}
         />
       </div>
 

@@ -10,6 +10,7 @@
  * | see a stored graphic, or one being edited        | `GET graphics/[id]/preview`, `POST preview` |
  * | add a photograph, see a chosen picture           | `POST`, `GET pictures`       |
  * | ask for a graphic, a change or a variation       | `POST jobs`                  |
+ * | study or search a reference video (#529)         | `POST jobs`; the videos themselves: `references-api.ts` |
  * | follow, stop, dismiss                            | `GET jobs`, `POST jobs/[id]` |
  *
  * A preview is the overlay document a video would draw the graphic with, for a
@@ -20,48 +21,23 @@ import os from "node:os";
 import path from "node:path";
 import sharp from "sharp";
 import { listBrands } from "@/lib/brand";
-import { authorize, run, type ApiContext } from "@/lib/video/production/api/handlers";
+import { authorize, type ApiContext } from "@/lib/video/production/api/handlers";
 import { errorResponse, HttpFailure, okResponse, readJsonObject, selectFields } from "@/lib/video/production/api/http";
 import { previewPictures } from "@/lib/video/render/pictures";
 import { brandStyle } from "./brand";
 import { undrawable } from "./capability";
 import { NO_PLACEMENT, imagesOf, readMotionGraphic } from "./design";
 import { graphicDocument, naturalFrames, PREVIEW_FPS } from "./document";
-import { motionJobs, TooManyJobs } from "./jobs";
-import { layOut, TooHeavy } from "./layout";
+import { motionJobs } from "./jobs";
+import { layOut } from "./layout";
 import { CATEGORIES, type GraphicDetails, type GraphicView, type LibraryGraphic, type MotionContent } from "./library-types";
-import { createGraphic, deleteGraphic, getGraphic, GraphicConflict, GraphicNotFound, InvalidGraphic, listGraphics, restoreVersion, saveContent, updateDetails } from "./store";
+import { referenceRequest } from "./references-api";
+import { REFERENCE_LIMITS } from "./reference-types";
+import { answering, refuse, words } from "./requests";
+import { createGraphic, deleteGraphic, getGraphic, InvalidGraphic, listGraphics, restoreVersion, saveContent, updateDetails } from "./store";
 import type { CanvasLayout, MotionGraphic } from "./types";
 
 export const MAX_INSTRUCTION = 2_000;
-
-/** Runs a handler with the library's own refusals as their stable HTTP form. */
-function answering(work: () => Promise<Response>): Promise<Response> {
-  return run(async () => {
-    try {
-      return await work();
-    } catch (error) {
-      if (error instanceof GraphicNotFound) return errorResponse(404, { code: "graphic_not_found", message: "This graphic is not in the library." });
-      if (error instanceof GraphicConflict) return errorResponse(409, { code: "graphic_changed", message: "This graphic was changed in the meantime. Look at it again before saving.", revision: error.revision });
-      if (error instanceof InvalidGraphic) return errorResponse(422, { code: "invalid_graphic", message: error.issues[0] ? `This cannot be drawn: ${error.issues[0].message}.` : "This cannot be drawn.", issues: error.issues.slice(0, 20) });
-      if (error instanceof TooHeavy) return errorResponse(422, { code: "invalid_graphic", message: "This has more in it than can be drawn." });
-      if (error instanceof TooManyJobs) return errorResponse(429, { code: "too_many_jobs", message: "Several graphics are already being made. Try again when one is done." });
-      throw error;
-    }
-  });
-}
-
-const refuse = (message: string) => new HttpFailure(errorResponse(400, { code: "invalid_field", message }));
-
-/** A line or a paragraph of a person's words: no control or invisible characters but, in a paragraph, line breaks. */
-function words(value: unknown, name: string, max: number, options: { empty?: boolean; lines?: boolean } = {}): string {
-  if (typeof value !== "string") throw refuse(`${name} must be text`);
-  const text = value.replace(/\r\n?/g, "\n").trim();
-  if (text === "" && !options.empty) throw refuse(`${name} may not be empty`);
-  if (Array.from(text).length > max) throw refuse(`${name} may be at most ${max} characters`);
-  if (/[\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(options.lines ? text.replace(/[\n\t]/g, "") : text)) throw refuse(`${name} holds a character that cannot be shown`);
-  return text;
-}
 
 async function brandId(value: unknown): Promise<string | null> {
   if (value === null || value === undefined) return null;
@@ -93,7 +69,7 @@ export function copyGraphic(request: Request): Promise<Response> {
     const { description, category, tags, editorial, collection } = from;
     const name = fields.name === undefined ? copyName(from.name, brand?.name) : words(fields.name, "the name", 80);
     const made = await createGraphic({
-      name, description, category, tags, editorial, collection, brandId: brand ? forBrand : from.brandId, parentId: from.id, origin: "variation",
+      name, description, category, tags, editorial, collection, brandId: brand ? forBrand : from.brandId, parentId: from.id, origin: "variation", ...(from.learnedFrom ? { learnedFrom: from.learnedFrom } : {}),
       content: brand ? { ...content, style: brandStyle(brand) } : content,
     });
     return okResponse({ graphic: viewOf(made) }, 201);
@@ -317,16 +293,24 @@ export function showPicture(request: Request): Promise<Response> {
 
 // -- the designer -----------------------------------------------------------------
 
-/** `{ kind, instruction, graphicId?, brandId? }`: asks for a new graphic, or a change or a variation of one. */
+/**
+ * `{ kind, instruction, graphicId?, brandId? }`: asks for a new graphic, or a
+ * change or a variation of one. With `referenceId`, about a reference video:
+ * `referenceRequest` says what each kind then takes.
+ */
 export function startJob(request: Request): Promise<Response> {
   return answering(async () => {
     await authorize(request, null, { human: true });
-    const f = selectFields(await readJsonObject(request), ["kind", "instruction"], ["graphicId", "brandId"]);
-    if (f.kind !== "create" && f.kind !== "change" && f.kind !== "variation") throw refuse("kind must be create, change or variation");
-    if ((f.kind === "create") !== (f.graphicId === undefined || f.graphicId === null)) throw refuse("a change or a variation names the graphic it starts from, and a new one names none");
+    const f = selectFields(await readJsonObject(request), ["kind", "instruction"], ["graphicId", "brandId", "referenceId", "animationId", "startUs", "endUs", "count", "resume"]);
+    const { kind } = f;
+    if (kind !== "create" && kind !== "change" && kind !== "variation" && kind !== "study" && kind !== "search") throw refuse("kind must be create, change, variation, study or search");
+    const looks = kind === "study" || kind === "search";
+    if ((kind === "create" || looks) !== (f.graphicId === undefined || f.graphicId === null)) throw refuse("a change or a variation names the graphic it starts from, and a new one names none");
     if (f.graphicId !== undefined && f.graphicId !== null && typeof f.graphicId !== "string") throw refuse("graphicId must be text");
-    const instruction = words(f.instruction, "the description", MAX_INSTRUCTION, { lines: true });
-    const job = await motionJobs().start({ kind: f.kind, instruction, brandId: await brandId(f.brandId), graphicId: (f.graphicId as string | undefined) ?? null });
+    const instruction = words(f.instruction, "the description", looks ? REFERENCE_LIMITS.ask : MAX_INSTRUCTION, { lines: true, empty: looks });
+    const brand = await brandId(f.brandId);
+    const about = looks || (f.referenceId !== undefined && kind === "create") ? await referenceRequest(kind, f, instruction) : { instruction };
+    const job = await motionJobs().start({ kind, brandId: brand, graphicId: (f.graphicId as string | undefined) ?? null, ...about });
     return okResponse({ job }, 202);
   });
 }

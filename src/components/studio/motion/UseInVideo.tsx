@@ -14,7 +14,7 @@ import type { GraphicView } from "@/lib/video/motion/library-types";
 import type { CanvasLayout } from "@/lib/video/motion/types";
 import { newEditProduction } from "@/lib/video/production/new-production";
 import { freshClipId } from "@/lib/video/studio/clip-placement";
-import { placeGraphic } from "@/lib/video/studio/motion-library";
+import { inBrandOf, placeGraphic } from "@/lib/video/studio/motion-library";
 import { cryptoRandom, newProductionId, sortProductions } from "@/lib/video/studio/production-ids";
 import type { ProductionSummary } from "@/lib/video/studio/types";
 import { Modal } from "../library/Modal";
@@ -28,7 +28,7 @@ type Readable = Extract<ProductionSummary, { status: "ok" }>;
 
 export function UseInVideo({ graphic, layout, beforeOpening, onClose, onOpenVideo }: { graphic: GraphicView; layout: CanvasLayout; beforeOpening: () => Promise<boolean>; onClose: () => void; onOpenVideo: OpenVideo }) {
   const api = useStudioApi();
-  const { selectedBrandId, defaultBrandId } = useApp();
+  const { brands, selectedBrandId, defaultBrandId } = useApp();
   const [videos, setVideos] = useState<Readable[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,7 +52,7 @@ export function UseInVideo({ graphic, layout, beforeOpening, onClose, onOpenVide
       if (!(await saved())) return;
       const latest = await api.motionGraphic(graphic.id);
       const production = newEditProduction({ id: newProductionId(Date.now(), cryptoRandom), name: graphic.name, at: new Date().toISOString(), format: shape === "wide" ? "youtube" : "instagram-reel", brandId: graphic.brandId ?? selectedBrandId ?? defaultBrandId ?? undefined });
-      const placed = placeGraphic(production, latest, latest.content, 0, freshClipId(production), await api.listMedia());
+      const placed = placeGraphic(production, latest, inBrandOf(latest, brands.find((b) => b.id === production.brandId)), 0, freshClipId(production), await api.listMedia());
       if (!placed.ok) return setError(placed.reason);
       const made = await api.createProduction(production);
       await api.change(made.productionId, { baseRevision: made.revision, summary: placed.summary, ops: placed.ops });
@@ -65,7 +65,7 @@ export function UseInVideo({ graphic, layout, beforeOpening, onClose, onOpenVide
   };
 
   return (
-    <Modal title="Use in a video" description="The video gets its own copy, so changing the graphic here later does not change the video." onClose={onClose} width={620}>
+    <Modal title="Use in a video" description="The video gets its own copy, so changing the graphic here later does not change the video. One for every brand takes the look of the video's brand." onClose={onClose} width={620}>
       {error && (
         <p role="alert" className="mt-4 text-[14px] text-alert">
           {error}

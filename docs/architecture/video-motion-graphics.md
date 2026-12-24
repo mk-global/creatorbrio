@@ -1,7 +1,7 @@
 # Motion Graphics
 
 The Video Studio's **Motion Graphics** section is a library of animated graphics a person makes by describing them (#528, the first of four assignments under #527).
-A graphic is described in ordinary words, watched, changed in words or by hand, and used in any number of videos with other content.
+A graphic is described in ordinary words or learned from a video (#529), watched, changed in words or by hand, and used in any number of videos with other content.
 
 ## What a person does
 
@@ -9,10 +9,20 @@ A graphic is described in ordinary words, watched, changed in words or by hand, 
 2. **Change** it in words, or set its words, pictures, colours, typefaces, pace and length of hold by hand. Every change is a version to go back to; the last 12 are kept.
 3. **Organise** it: a name, a kind, tags, a collection, a star, and a brand it belongs to, or every brand.
 4. **Make a variation**: at once in a brand's colours and type, or by saying what should differ.
-5. **Use it in a video**, a new one or one there is. The video gets a copy of its own, edited in the editor's Properties with its own words, pictures, length, look, place and size.
+5. **Learn** one from a video: have its best graphics found, or point at one, and get original graphics that move the same way ([below](#learning-from-a-video)).
+6. **Use it in a video**, a new one or one there is. The video gets a copy of its own, edited in the editor's Properties with its own words, pictures, length, look, place and size.
 
 Seven starters come with the app.
 They are ordinary graphics: they can be changed, varied and deleted, and one that was deleted does not come back.
+
+## One library for every brand
+
+The library is a set of reusable, editable designs, however each was made: by hand, in words, learned from a video, or found by research (the owner's principle of 2026-12-25).
+
+- **A graphic is for every brand unless it belongs to one.** What is made belongs to every brand unless the person says otherwise. A graphic of one brand is for a design that is that brand's own.
+- **A look is decided in this order: the video, then the brand, then the graphic.** A graphic for every brand starts in a video with the look of the video's brand (`inBrandOf`); a graphic of one brand keeps its own. What the person sets in the video wins over both. A brand whose colours were never set has no look to give, so the graphic's own stays.
+- **A video keeps what it has.** Its copy, with its look, is changed only by the person in that video. A newer version of the design that is taken from the library keeps the video's look.
+- What changes from use to use is an input or a setting of the use: words, pictures, colours, typefaces, pace, length, place and size. A second graphic is needed only for a different design, never for other content or another brand.
 
 ## The decisions that matter
 
@@ -52,6 +62,7 @@ The style is copied into the graphic or the clip: changing a brand changes nothi
 | One graphic by itself, for previews and contact sheets | `document.ts` |
 | The designer: its brief, its answers, its looks at the result | `prompt.ts`, `assistant.ts` |
 | Requests in the background | `jobs.ts` |
+| Learning from a video: its pictures, what Claude reads in them, what is kept, the API | `reference.ts`, `technique.ts`, `reference-store.ts`, `references-api.ts`; the page in `src/components/studio/motion/learn/` |
 | Storage, the starters and the API | `store.ts`, `starters/`, `api.ts` |
 | Pictures for the document | `src/lib/video/render/pictures.ts` |
 | Placing one in a video | `src/lib/video/studio/motion-library.ts` |
@@ -87,7 +98,7 @@ Where words became a number or a number words, a plain figure is kept (`1867`, `
 Words that no longer fit their field are cut to it.
 
 Claude is sent the request, the brand's name, colours, fonts and style words, the graphic it starts from with its words, and pictures of the graphic with a stand-in for every photograph.
-The person's own photographs and frames of their footage are never sent.
+The person's own photographs are never sent, and neither are frames of their footage, with one exception: small pictures of a video the person chose to learn from.
 
 ### What it may use
 
@@ -110,6 +121,39 @@ It is an estimate the CLI makes, not a bill.
 A call that was stopped says no cost and is counted as that, and one that was stopped because it did not run on the plan alone is named beside the sum.
 A call that a restart of the server cut off is not counted.
 
+## Learning from a video
+
+A person chooses a video on this computer and has CreatorBrio **find its best graphics**, or the ones they describe, in the whole of it, or goes to a moment and has **that one studied**.
+Each ends as an ordinary graphic of the library, beside the original on the page, to be compared, corrected and changed in words.
+
+What is learned is the technique, never the work: what moves, in which order, how it feels, and how it is arranged.
+The words, names, faces, marks and artwork of the video are its own.
+
+1. **Finding** (`findGraphics`, at most two calls): the video is looked through in pictures half a second to two seconds apart, up to 1,080 of them, further apart only in a video over 36 minutes. Claude says where the graphics worth having are, the best first and no two of a kind. A search makes at most eight, five unless the person says otherwise.
+2. **Studying** (`studyTechnique`, one call): at most eight seconds are looked at in up to 120 pictures, thirty a second for a short stretch. Eight seconds limit one examination, not the video: every graphic a search finds has its own. The answer is a description in plain sentences with times, which the person can correct, and what could not be seen for certain.
+3. **Making** (`makeGraphic`): the description is part of the designer's brief, as it stood when the graphic was asked for. When the designer looks at its own work it is also shown the original at the same moments, in grey and only 44 pixels on its longer side, so movement and arrangement can be compared and nothing can be read or recognised. A change asked for later is compared in the same way.
+
+An animation is described before it is made, instead of giving the designer the pictures, for two reasons.
+The person can see and correct what was understood, and the designer never sees the words and artwork it must not copy.
+
+**Against copying.** The description is kept apart from what belongs to the video (`LeftOut`: phrases, names, titles, marks), which is taken out of every sentence.
+A design that holds a name or mark, or a phrase of two words or more, is sent back; a correction that does is dropped.
+Words the person asks for are theirs to use.
+This compares words. That no picture, logo or artwork is imitated rests on the designer not being shown any it could recognise.
+
+**Against guessing.** Every sheet of pictures has a code printed on it that the answer must give back, and a call in which Claude was not allowed to open a picture fails. An answer about pictures that were not seen is worse than none.
+
+**The video** is read where it lies, by the rules of an import, and is never added to the media library.
+What is kept of it is its place, the descriptions and what was made; no picture of it is written under `data/`.
+Its place on this computer and its file name are never sent to Claude, and its place is never sent to the page.
+A video that was moved or changed is refused until it is chosen again.
+One the browser cannot play is shown as pictures and studied all the same.
+
+**What it may cost in calls.** A study is one call, a graphic at most five, so a search for five makes at most 32, which the page says before it starts.
+They run one after the other, on the subscription, under the rules above.
+What is done is kept as it is done: a search that was stopped, or whose server was, goes on when the person says so and repeats no call whose result was kept.
+A graphic that cannot be made is told with its reason and stops no other; a failure every further call would meet, such as a used-up plan, stops the search.
+
 ## Safety
 
 - A design, its content and its style are read field by field: colours, path data, input names and easing against strict patterns, every number in a range, every list bounded. Words are escaped. Nothing written in one can become a rule, an address or markup.
@@ -126,12 +170,16 @@ A call that a restart of the server cut off is not counted.
 | File | What it holds |
 |---|---|
 | `data/motion-graphics/<id>.json` | One graphic with its earlier versions. A damaged file hides that graphic only, and the page says so |
+| `data/motion-references/<id>.json` | One video that was studied: where it is, what was read from it and what was made. No picture of it |
 | `data/motion-library.json` | Which starters were put in the library |
 | `data/motion-jobs.json` | The latest requests, with what each used. A damaged file is set aside beside the new one when something is asked for next. Also what each month used, which then starts again |
 
 ## API
 
 Under `/api/video/motion`, documented in `api.ts`: `graphics` (list, copy), `graphics/[id]` (read, change by hand, delete), its `restore` and `preview`, `preview` (one being edited), `pictures` (add, see), `jobs` and `jobs/[id]` (ask, follow, stop, dismiss).
+Videos to learn from (`references-api.ts`): `references` (list, choose by path), `references/[id]` (read, correct a description, forget), its `video` (play it, in parts) and `pictures` (a stretch as one picture).
+Studying (`study`), looking through (`search`) and making from a description (`create` with `referenceId` and `animationId`) are requests like any other, sent to `jobs`.
+A correction names the reading it was made on and is refused with `description_changed` when there is a newer one.
 A save by hand names the version it was made on and is refused with `graphic_changed` when that is no longer the current one.
 
 ## In the usage report
@@ -142,9 +190,8 @@ The media a graphic shows are inputs of the render plan like any clip's, so thei
 
 ## What the next assignments build on
 
-- **Learning from a reference video (#529)** ends in a design, made through `makeGraphic()` with what was observed as part of its brief.
-- **Building a library from a domain (#530)** creates graphics through the same store, with collections, tags and `editorial` to file them by.
-- **Choosing graphics automatically (#531)** reads `editorial` (its purpose, when to use it and when not, mood and energy), its category and its typed inputs, and places one with `placeGraphic()`.
+- **Building a library from a domain (#530)** finds videos on the web and studies them as #529 studies a local one: a source of a reference video, not another way to learn. It creates graphics through the same store, with collections, tags and `editorial` to file them by.
+- **Choosing graphics automatically (#531)** reads `editorial` (its purpose, when to use it and when not, mood and energy), its category and its typed inputs, and places one with `placeGraphic()`. A brand's own preferences for pace and energy come between the video's settings and the graphic's there.
 
 None of that exists yet, and nothing here is a stub for it.
 
@@ -158,4 +205,8 @@ None of that exists yet, and nothing here is a stub for it.
 - When a field of a list was taken out and another put in, a video that takes that version has the new field empty, because what the old one said may have told who an item is.
 - When a design's single name field is split or renamed, a video that takes that version shows the library's words in the new fields until they are filled in, which its preview shows before it is saved.
 - A graphic is changed as a whole, in words or by its properties; there is no layer or keyframe editor.
+- Movement is read from pictures up to thirty times a second, so a time is right to about a tenth of a second and how a movement settles is an estimate. The person's corrections win over it.
+- A search sees one picture every half second to two seconds: a graphic that is there for less can be missed. Going to its moment finds it.
+- A graphic longer than eight seconds is studied in its first eight.
+- What the format cannot do, such as one shape turning into another or a camera moving through a scene, is replaced by something that feels alike, and the description says so.
 - An export of full-screen graphics takes a few seconds for each second of video.

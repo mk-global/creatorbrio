@@ -4,14 +4,18 @@
  * change set that puts one in a video. Pure; the store and the capability stay
  * the judges.
  */
+import { brandStyle } from "@/lib/video/motion/brand";
 import type { LayoutWarning } from "@/lib/video/motion/layout";
 import { contentOf, keepValues, imagesOf, NO_PLACEMENT } from "@/lib/video/motion/design";
-import type { GraphicSummary, JobStage, MonthUsage, MotionCategory, MotionContent, MotionJob } from "@/lib/video/motion/library-types";
+import type { GraphicSummary, GraphicView, JobStage, MonthUsage, MotionCategory, MotionContent, MotionJob } from "@/lib/video/motion/library-types";
+import { REFERENCE_LIMITS } from "@/lib/video/motion/reference-types";
 import { MOTION_LIMITS, type MotionGraphic, type MotionValues } from "@/lib/video/motion/types";
 import { TimeMap } from "@/lib/video/motion/timing";
 import { LIMITS } from "@/lib/video/production/limits";
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
+import { DEFAULT_BRAND, type Brand } from "@/types/brand";
 import type { Clip, GraphicsClip, JsonValue, Production, Track } from "@/types/production";
+import type { MotionAsk } from "./api";
 import { mediaLabel, mediaName } from "./media-placement";
 import type { MediaView, ProductionOp } from "./types";
 
@@ -25,13 +29,42 @@ export const CATEGORY_LABELS: Record<MotionCategory, string> = {
 
 const STAGES: Record<JobStage, string> = {
   waiting: "Waiting for the one before it",
+  finding: "Looking through the whole video",
+  studying: "Looking closely at how it moves",
   designing: "Designing the animation",
   checking: "Checking that it draws",
   looking: "Watching it back and putting right what is off",
   saving: "Saving",
 };
 /** What is happening with a request now. Once something is saved it says that it can already be used. */
-export const jobStage = (job: Pick<MotionJob, "stage" | "resultId">): string => (job.resultId ? "Ready to use. Taking one more look at it" : STAGES[job.stage]);
+export const jobStage = ({ stage, resultId, progress }: Pick<MotionJob, "stage" | "resultId" | "progress">): string =>
+  resultId ? "Ready to use. Taking one more look at it" : progress && progress.done < progress.total ? `Graphic ${progress.done + 1} of ${progress.total}. ${STAGES[stage]}` : STAGES[stage];
+
+/** The request that asks for a job once more: the same, or for a search the rest of it. */
+export function againOf({ kind, instruction, brandId, graphicId, reference }: MotionJob): MotionAsk {
+  return {
+    kind, instruction, brandId,
+    ...(graphicId ? { graphicId } : {}),
+    ...(reference ? { referenceId: reference.id, ...(reference.animationId ? { animationId: reference.animationId } : {}), ...(kind === "search" ? { resume: true as const } : {}) } : {}),
+  };
+}
+
+/** A moment of a video as people write it: 1:23.4 */
+export function clock(us: number): string {
+  const tenths = Math.round(us / 1e5);
+  const [h, m, s] = [Math.floor(tenths / 36_000), Math.floor(tenths / 600) % 60, (tenths % 600) / 10];
+  return `${h > 0 ? `${h}:${String(m).padStart(2, "0")}` : m}:${s.toFixed(1).padStart(4, "0")}`;
+}
+/** A moment as typed: seconds, 1:23 or 1:02:03.5; null when it is none. */
+export function momentOf(text: string): number | null {
+  if (!/^\s*(\d{1,3}:){0,2}\d{1,5}(\.\d{1,3})?\s*$/.test(text)) return null;
+  return Math.round(text.trim().split(":").reduce((sum, part) => sum * 60 + Number(part), 0) * 1e6);
+}
+/** The stretch around a chosen moment: a little before it, where something may begin, and as much after as one study takes. */
+export function stretchAt(atUs: number, durationUs: number): { startUs: number; endUs: number } {
+  const startUs = Math.max(0, Math.min(atUs - 1_500_000, durationUs - REFERENCE_LIMITS.shortestUs));
+  return { startUs, endUs: Math.min(durationUs, startUs + REFERENCE_LIMITS.stretchUs) };
+}
 
 /** What this month's requests used, in a sentence; null while nothing was asked for. */
 export function usageSaid({ requests, calls, estimatedUsd, unpriced, outside = 0 }: MonthUsage): string | null {
@@ -94,6 +127,16 @@ export function pictureOps(production: Production, graphic: Pick<MotionGraphic, 
 }
 
 export type GraphicPlan = { ok: true; summary: string; clipId: string; ops: ProductionOp[] } | { ok: false; reason: string };
+
+/**
+ * A graphic's content as a video starts with it (#529): one for every brand
+ * takes the look of the video's brand, and one made for a brand keeps its own.
+ * What the person then sets in the video wins over both. A brand whose colours
+ * were never set has no look to give.
+ */
+export function inBrandOf(graphic: Pick<GraphicView, "brandId" | "content">, brand: Pick<Brand, "colors" | "fonts"> | undefined): MotionContent {
+  return graphic.brandId === null && brand && JSON.stringify(brand.colors) !== JSON.stringify(DEFAULT_BRAND.colors) ? { ...graphic.content, style: brandStyle(brand) } : graphic.content;
+}
 
 /**
  * Puts a graphic on the timeline at a frame, exactly there: on the titles track

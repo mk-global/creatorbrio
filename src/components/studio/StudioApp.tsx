@@ -124,6 +124,8 @@ function Screens({ onNotAdded, added, onAddedAway }: { onNotAdded: (message: str
       {section === "motion" && (
         <MotionLibrary
           graphicId={params.get("graphic")}
+          learnFrom={params.get("learn")}
+          onLearn={(id, replace) => go({ section: "motion", learn: id }, replace)}
           onOpen={(id) => go(id ? { section: "motion", graphic: id } : { section: "motion" })}
           onOpenVideo={(id, on) => go({ production: id, view: "edit", ...on })}
         />

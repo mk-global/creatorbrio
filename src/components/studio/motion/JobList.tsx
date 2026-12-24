@@ -8,9 +8,9 @@ import type { MotionJob } from "@/lib/video/motion/library-types";
 import { jobStage } from "@/lib/video/studio/motion-library";
 import { cn } from "@/lib/utils";
 
-const KIND: Record<MotionJob["kind"], string> = { create: "New graphic", change: "Change", variation: "Variation" };
+const KIND: Record<MotionJob["kind"], string> = { create: "New graphic", change: "Change", variation: "Variation", study: "Study", search: "Look through a video" };
 
-export function JobList({ jobs, onCancel, onDismiss, onAgain, onOpen }: { jobs: readonly MotionJob[]; onCancel: (job: MotionJob) => void; onDismiss: (job: MotionJob) => void; onAgain: (job: MotionJob) => Promise<unknown>; onOpen?: (graphicId: string) => void }) {
+export function JobList({ jobs, onCancel, onDismiss, onAgain, onOpen, onOpenVideo }: { jobs: readonly MotionJob[]; onCancel: (job: MotionJob) => void; onDismiss: (job: MotionJob) => void; onAgain: (job: MotionJob) => Promise<unknown>; onOpen?: (graphicId: string) => void; onOpenVideo?: (referenceId: string) => void }) {
   // A second click while the first is on its way would ask, and use the plan, twice.
   const [asked, setAsked] = useState<string[]>([]);
   const again = (job: MotionJob) => {
@@ -30,13 +30,14 @@ export function JobList({ jobs, onCancel, onDismiss, onAgain, onOpen }: { jobs: 
                 {failed ? (job.error?.message ?? "It could not be made.") : `${jobStage(job)}…`}
               </span>
               <span className="mt-0.5 line-clamp-2 block text-graphite">
-                {KIND[job.kind]}: {job.instruction}
+                {KIND[job.kind]}
+                {job.instruction && `: ${job.instruction}`}
               </span>
             </span>
             {failed ? (
               <>
                 <button type="button" className="btn btn-quiet btn-sm" disabled={asked.includes(job.id)} onClick={() => again(job)}>
-                  Try again
+                  {job.kind === "search" ? "Go on" : "Try again"}
                 </button>
                 <button type="button" className="btn btn-ghost btn-sm" onClick={() => onDismiss(job)}>
                   Dismiss
@@ -47,6 +48,11 @@ export function JobList({ jobs, onCancel, onDismiss, onAgain, onOpen }: { jobs: 
                 {job.resultId && onOpen && (
                   <button type="button" className="btn btn-quiet btn-sm" onClick={() => onOpen(job.resultId!)}>
                     Open it
+                  </button>
+                )}
+                {job.reference && onOpenVideo && (
+                  <button type="button" className="btn btn-quiet btn-sm" onClick={() => onOpenVideo(job.reference!.id)}>
+                    Show the video
                   </button>
                 )}
                 <button type="button" className="btn btn-ghost btn-sm" onClick={() => onCancel(job)}>
