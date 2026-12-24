@@ -25,11 +25,12 @@ const value = <T>(result: ParseResult<unknown>): T => {
 const captions = (cues: unknown[], extra: Record<string, unknown> = {}) => ({ preset: "kinetic", position: "lower", cues, ...extra });
 
 describe("the catalog", () => {
-  it("lists the three first-party capabilities by id and exact version", () => {
+  it("lists the first-party capabilities by id and exact version", () => {
     expect(DEFAULT_CATALOG.list().map((d) => [d.id, d.version, d.kind])).toEqual([
       ["captions.timed", "1.0.0", "captions"],
       ["graphics.lower-third", "1.0.0", "graphic"],
       ["graphics.title-card", "1.0.0", "graphic"],
+      ["graphics.motion", "1.0.0", "graphic"],
     ]);
     expect(DEFAULT_CATALOG.get("captions.timed", "1.0.1")).toBeUndefined();
     expect(DEFAULT_CATALOG.get("captions.kinetic-pop", "1.0.0")).toBeUndefined();

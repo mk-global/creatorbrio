@@ -2,7 +2,7 @@
 
 The Studio page at `/studio` is where a person makes a video and edits it ([#150](https://github.com/mk-global/creatorbrio/issues/150), [#498](https://github.com/mk-global/creatorbrio/issues/498)).
 It opens without pairing or a key on this computer (#493).
-It is a workspace of three sections with its own navigation, **Overview**, **My Videos** and **Media Library** ([Sections](#sections), #507), so managing footage, making a video and working on an existing one do not depend on each other.
+It is a workspace of four sections with its own navigation, **Overview**, **My Videos**, **Media Library** and **Motion Graphics** ([Sections](#sections), #507, #528), so managing footage, making a video and working on an existing one do not depend on each other.
 A video is made from footage in the source library or from a topic, with a creative direction, and followed while it is generated; or started as a blank timeline.
 In the editor a person imports media by path, previews the production with its sound, captions and graphics, edits the timeline and the graphics, undoes and redoes, and exports a verified MP4.
 It is a client of the [Production API](video-production-api.md) and nothing else: it owns no production state, writes nothing itself, and holds no key.
@@ -57,6 +57,8 @@ The screens for making a video and the editor keep their own headers and do not 
   A second panel does the same for the videos [watched](video-source-library.md#understanding-moments-and-stories) (#534), and can pause it (`UnderstandingPanel.tsx`, `understanding-view.ts`).
   A watched video's player lists its moments under it, with what is seen, the reading of it and the connections between moments; choosing one plays it, and they can be narrowed to the strongest or to one kind (`MomentList.tsx`).
 - **Make a video from it** opens the footage step with that collection.
+
+**Motion Graphics** (`src/components/studio/motion/`) is the library of animated graphics made by describing them (#528); `?section=motion&graphic=<id>` is one of them ([video-motion-graphics.md](video-motion-graphics.md)).
 
 ## Making a video
 
@@ -226,6 +228,10 @@ Automatic production's own words are known after the journal is collected too, f
 When the server cannot say (the journal collected and the words not ones automatic production kept, or words that came with the production when it was made), the offer says so, says "if you typed these words", quotes what the preview shows instead, and Undo takes it back.
 Nothing is offered in a locked scene, on a hidden track, with captions hidden, or while the preview is of another revision.
 
+A motion graphic's form is made from the graphic's own inputs, with its look, length, pace, place and size (`InspectorMotion.tsx`).
+Its draft is drawn beside the form while it is edited, by the same renderer.
+Opening the editor at `&clip=<id>` selects that clip and shows a graphic at its fullest.
+
 ### Automatic production
 
 A production made from footage or a topic ([Making a video](#making-a-video)) shows the **Automatic production** panel under the header, and **Progress** in the header, shown only for a production with an automatic run, returns to its progress view; the progress address of a production with none is replaced by the editor's, so Back leaves it.
@@ -343,6 +349,8 @@ On the development Mac (Apple Silicon, 18 cores, with other workloads running), 
 - `tests/studio-inspector-note.test.ts`: the automatic captions note, and the offer to keep a caption's words, whose change set, applied by the engine, makes the compiler show them.
 - `tests/studio-autopilot-e2e.test.ts`: a topic video's creative direction and a length to a verified Reel through the progress view and into the editor in a browser against the production build with a stand-in Claude CLI (offline, research reads nothing and says so; the test adds the source and claims a person could, then resumes), then an Outline title edit that re-runs only that scene's work, and the Outline field itself: a field left as it was sends nothing, Enter sends once while every field is read-only, the same field takes a second edit, and a refused edit resets, then a scene edited by hand whose title changes, its finding whole and in the panel's view at 1440x900 without scrolling, with the fade shown while more lies below and gone at the end, that a pass's report is never drawn over the revision before it, and at 768x900 the whole timecode, the revision on one line, the production's name with its tooltip and a long Outline line read whole (#368); the editor's story beside the larger player, a scene and a line moving the player, and a selected clip opening its properties (#499); the footage path (#498); and, on brands shaped like a real installation's, the open collection clicked again keeping its films, and a brand without a working voice opening narrated with a local voice that the start sends (#502); skipped like the next.
 - `tests/usage-report.test.ts`, `tests/usage-api.test.ts`, `tests/usage-panel.test.ts`: what a video is made of (#514): the arithmetic on timings whose answer is known, the route, and the panel rendered.
+- `tests/motion-design.test.ts`, `tests/motion-library.test.ts`, `tests/motion-in-video.test.ts`: motion graphics (#528): the format against hostile and careless input, layout and time, the library, its requests with a stand-in designer, placement, usage, and preview and export drawing the same pixels.
+- `tests/motion-graphics-e2e.test.ts`: a graphic made from words, changed, reused in a video with other words and exported, in a browser against the production build with a stand-in Claude CLI.
 - `tests/studio-e2e.test.ts`: the whole flow in a browser against the production build, with no Claude CLI on the server's PATH, and a graphic further on never seen before its first frame (#499); skipped without FFmpeg, Chromium or an up-to-date build.
 
 ## Not built yet

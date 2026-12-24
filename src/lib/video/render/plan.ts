@@ -9,6 +9,7 @@
  * positions are integer microseconds; gain envelope times are integer
  * microseconds of timeline time; sizes are integer pixels.
  */
+import type { MediaPicture } from "@/lib/video/capabilities/types";
 import type { CapabilityCall, FrameRate } from "@/types/production";
 import type { ExportProfileId } from "./profile";
 
@@ -134,6 +135,10 @@ export interface GraphicPlacement {
   capability: CapabilityCall;
   startFrame: number;
   durationFrames: number;
+  /** The pictures it shows (#528), whose media are in `inputs`; absent when it shows none. */
+  pictures?: MediaPicture[];
+  /** The frames of the timeline, `[startFrame, endFrame)`, on which nothing under it can be seen (#528). */
+  covers?: { startFrame: number; endFrame: number };
 }
 
 export interface CaptionCue {

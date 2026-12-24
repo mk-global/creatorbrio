@@ -62,7 +62,7 @@
  *   `Timeline.markers` and `Timeline.captions.presetId` (caption styling is
  *   each captions capability's own parameters).
  */
-import type { CapabilityCatalog, CapabilityDefinition } from "@/lib/video/capabilities/types";
+import type { CapabilityCatalog, CapabilityDefinition, MediaPicture } from "@/lib/video/capabilities/types";
 import type { MediaRecord } from "@/lib/video/media/registry";
 import { captionShown, isAutomaticCaption, NARRATION_GENERATOR_ID, playedWords, sceneLines, takeSaysOnly, wordCues, type CaptionShown, type TakeWord, type TakeWords, type TimedWord } from "@/lib/video/production/narration";
 import { narratableClaimIds } from "@/lib/video/production/claims";
@@ -344,6 +344,9 @@ class Compilation {
       }
       this.cues(definition, value, clip, path);
     }
+    const pictures = this.pictures(definition.pictures?.(value) ?? [], clip.id, `${path}/capability/params`);
+    if (!pictures) return;
+    const covers = definition.covers?.(value, frame);
     this.graphics.push({
       clipId: clip.id,
       trackId,
@@ -351,7 +354,23 @@ class Compilation {
       capability: structuredClone(capability),
       startFrame: clip.start,
       durationFrames: clip.duration,
+      ...(pictures.length > 0 ? { pictures } : {}),
+      ...(covers ? { covers: { startFrame: clip.start + covers.fromFrame, endFrame: clip.start + covers.toFrame } } : {}),
     });
+  }
+
+  /** The pictures a graphic shows (#528), with their media read like any clip's; null when one cannot be. */
+  private pictures(pictures: MediaPicture[], clipId: string, path: string): MediaPicture[] | null {
+    let whole = true;
+    for (const { mediaId, frameUs } of pictures) {
+      const record = this.record(mediaId, path, clipId, [frameUs === undefined ? "image" : "video"]);
+      if (!record) whole = false;
+      else if (frameUs !== undefined && record.facts.durationUs !== undefined && frameUs > record.facts.durationUs) {
+        this.issue("invalid_capability_params", path, "a picture's moment is after the end of its video", clipId);
+        whole = false;
+      } else this.use(record);
+    }
+    return whole ? pictures : null;
   }
 
   /** What a captions clip shows (`captionShown`): as stored, or made again from its scene's text. */

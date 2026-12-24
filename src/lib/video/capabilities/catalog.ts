@@ -9,9 +9,11 @@
  *   - `captions.timed`        (captions) timed caption cues, kinetic or sentence
  *   - `graphics.lower-third`  (graphic)  a name and a second line, bottom left
  *   - `graphics.title-card`   (graphic)  a large title, centred or at the top
+ *   - `graphics.motion`       (graphic)  a motion graphic with its whole design (#528)
  */
 import { CAPABILITY_ID_PATTERN, VERSION_PATTERN } from "@/lib/video/production/primitives";
 import { TIMED_CAPTIONS } from "./captions";
+import { MOTION } from "@/lib/video/motion/capability";
 import { LOWER_THIRD } from "./lower-third";
 import { TITLE_CARD } from "./title-card";
 import type { CapabilityCatalog, CapabilityDefinition } from "./types";
@@ -43,6 +45,7 @@ export const DEFAULT_CATALOG: CapabilityCatalog = createCatalog([
   TIMED_CAPTIONS,
   LOWER_THIRD,
   TITLE_CARD,
+  MOTION,
 ]);
 
 /** Whether a graphics clip's capability is one of the catalog's captions capabilities, as the compiler decides it (#345). */

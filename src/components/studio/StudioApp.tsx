@@ -7,12 +7,15 @@
  * - `?section=`: one of the Studio's sections (#507), under its own navigation
  *   (`StudioNav.tsx`): the Overview without one, with its three ways to make a
  *   video and the recent productions; `videos`, every production; `library`,
- *   the Media Library, on one collection with `&collection=<id>`;
+ *   the Media Library, on one collection with `&collection=<id>`; `motion`,
+ *   Motion Graphics (#528), on one graphic with `&graphic=<id>`;
  * - `?create=library`, then `&step=direction`: a video from footage;
  *   `?create=topic`: a video from a topic; `?create=blank`: a blank timeline;
  * - `?production=<id>`: one production, on its progress (`&view=progress`) or
  *   in the editor (`&view=edit`). Without a view, a production whose automatic
- *   run is working or has no rendered draft opens on its progress.
+ *   run is working or has no rendered draft opens on its progress. In the
+ *   editor, `&place=<id>` brings a graphic to place in it,
+ *   and `&clip=<id>` opens it on a clip.
  *
  * What the person has entered while making a video is kept for the tab
  * (`creation-prefs.ts`), so going back loses nothing. It opens without
@@ -33,6 +36,7 @@ import { LibraryScreen } from "./create/LibraryScreen";
 import { MyVideos } from "./create/MyVideos";
 import { StudioHome } from "./create/StudioHome";
 import { MediaLibrary } from "./library/MediaLibrary";
+import { MotionLibrary } from "./motion/MotionLibrary";
 import { sectionOf, StudioNav, type StudioSection } from "./StudioNav";
 import { StudioWorkspace } from "./StudioWorkspace";
 import { useStudioApi } from "./workspace";
@@ -95,13 +99,14 @@ function Screens({ onNotAdded, added, onAddedAway }: { onNotAdded: (message: str
   );
 
   const wide = useWideScreen();
+  const placed = useCallback(() => productionId && go({ production: productionId, view: "edit" }, true), [go, productionId]);
   const chooseView = useCallback((as: "edit" | "progress") => productionId && go({ production: productionId, view: as }, true), [go, productionId]);
 
   if (productionId) {
     if (view === "progress") return <GenerationView key={productionId} productionId={productionId} onHome={home} onOpenEditor={() => openProduction(productionId, "edit")} onNoRun={() => chooseView("edit")} />;
     if (view === "edit") {
       if (!wide) return <NarrowNotice onHome={home} />;
-      return <StudioWorkspace key={productionId} productionId={productionId} onClose={home} onProgress={() => openProduction(productionId, "progress")} />;
+      return <StudioWorkspace key={productionId} productionId={productionId} onClose={home} placing={params.get("place")} clip={params.get("clip")} onPlaced={placed} onProgress={() => openProduction(productionId, "progress")} />;
     }
     return <ChooseView key={productionId} productionId={productionId} onChosen={chooseView} />;
   }
@@ -116,6 +121,13 @@ function Screens({ onNotAdded, added, onAddedAway }: { onNotAdded: (message: str
       {section === "overview" && <StudioHome onCreate={make} onOpen={(id) => openProduction(id)} onViewAll={() => openSection("videos")} />}
       {section === "videos" && <MyVideos onOpen={(id) => openProduction(id)} />}
       {section === "library" && <MediaLibrary collectionId={params.get("collection")} onOpen={openLibrary} onMakeVideo={makeFrom} onNotAdded={onNotAdded} added={added} onAddedAway={onAddedAway} />}
+      {section === "motion" && (
+        <MotionLibrary
+          graphicId={params.get("graphic")}
+          onOpen={(id) => go(id ? { section: "motion", graphic: id } : { section: "motion" })}
+          onOpenVideo={(id, on) => go({ production: id, view: "edit", ...on })}
+        />
+      )}
     </>
   );
 }

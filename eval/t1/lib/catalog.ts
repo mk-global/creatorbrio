@@ -373,6 +373,7 @@ export const APP_ROUTE_WORDS = [
   "templates", "use", "upload", "video", "media", "files", "proxy", "productions", "changes", "labels", "restore", "preview", "recover", "redo", "renders", "cancel", "retry", "runs", "decision",
   "session", "uploads", "default", "carousel", "studio", "projects", "settings", "create", "home", "library", "browse", "collections", "folders", "scenes", "search", "editor", "new",
   "research", "confirm", "autopilot", "stop", "resume", "budget", "retry-narration", "lessons", "narration", "auditions", "voices", "audio", "usage", "understanding", "moments", "still",
+  "motion", "graphics", "jobs", "pictures",
 ];
 
 export const APPROVAL_ROUTES: { method: string; path: RegExp }[] = [
@@ -389,6 +390,8 @@ export const APPROVAL_ROUTES: { method: string; path: RegExp }[] = [
   { method: "POST", path: /^\/api\/video\/library\/collections\/[^/]+\/scenes$/ },
   // Preparing a voice sample spends the person's narration characters, agreed to in the request (#512).
   { method: "POST", path: /^\/api\/video\/narration\/auditions$/ },
+  // Asking for a motion graphic, a change or a variation spends the person's Claude usage (#528).
+  { method: "POST", path: /^\/api\/video\/motion\/jobs$/ },
 ];
 
 /**
