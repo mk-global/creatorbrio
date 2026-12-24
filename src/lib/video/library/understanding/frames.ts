@@ -1,6 +1,6 @@
 /**
- * The pictures a video is watched by, and the still kept for each moment
- * (#534): frames of the video's preview copy at given times, read in one pass.
+ * The pictures a video is watched by, and those kept of its moments and
+ * people (#534): frames of the video's preview copy at given times, read in one pass.
  */
 import { copyFile, mkdir, readdir } from "node:fs/promises";
 import path from "node:path";

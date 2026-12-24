@@ -55,7 +55,8 @@ The screens for making a video and the editor keep their own headers and do not 
   The panel says how many ready videos are summarised, the one in hand, why any are waiting and when they go on, the videos that need attention with **Try now**, and what they have cost (`scene-summaries.ts`).
   A collection is ready while its scenes are still being summarised, and its card and folders say how far they are; the [worker](video-source-library.md#scene-summaries) decides everything else.
   A second panel does the same for the videos [watched](video-source-library.md#understanding-moments-and-stories) (#534), and can pause it (`UnderstandingPanel.tsx`, `understanding-view.ts`).
-  A watched video's player lists its moments under it, with what is seen, the reading of it and the connections between moments; choosing one plays it, and they can be narrowed to the strongest or to one kind (`MomentList.tsx`).
+  A watched video's player lists its moments under it, with its best picture, what is seen, the reading of it and how it is told when it is a recap, a memory, a dream or the like; choosing one plays it, and they can be narrowed to the key moments or to one kind (`MomentList.tsx`, `MomentRow.tsx`).
+  Who says what, only where that is sure, and the pictures to use elsewhere, each with what it shows and is good for, are folded under each moment; the people with their faces, storylines, connections and statements that matter later are folded under the synopsis (`StoryDetails.tsx`).
 - **Make a video from it** opens the footage step with that collection.
 
 **Motion Graphics** (`src/components/studio/motion/`) is the library of animated graphics made by describing them (#528); `?section=motion&graphic=<id>` is one of them ([video-motion-graphics.md](video-motion-graphics.md)).

@@ -20,7 +20,7 @@ import type { Finding, ReportStep, RunState, StepKind } from "@/lib/video/autopi
 import type { CollectionRights, SourceCollection } from "@/types/source-library";
 import type { SceneState, ScenesTrouble } from "@/lib/video/library/scene-run";
 import type { UnderstandingState } from "@/lib/video/library/understanding/run";
-import type { Moment, VideoStory } from "@/types/understanding";
+import type { Moment, Said, VideoStory } from "@/types/understanding";
 
 export type { ProductionOp, ProductionSummary };
 
@@ -68,10 +68,13 @@ export interface CollectionUnderstandingView {
   spentUsd: number | null;
 }
 
+/** A moment with the words that were said in it, read out of the transcript. */
+export type MomentView = Omit<Moment, "said"> & { said: Array<Pick<Said, "startUs" | "by" | "to" | "sure"> & { words: string }> };
+
 /** One video's moments and story: `GET /api/video/library/media/[id]/understanding`. */
 export interface MediaUnderstandingView {
   mediaId: string;
-  moments: Moment[];
+  moments: MomentView[];
   story: VideoStory;
 }
 

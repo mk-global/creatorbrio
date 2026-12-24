@@ -258,44 +258,83 @@ The log events are `[video library] scenes_media_summarised`, `scenes_media_fail
 ### Understanding: moments and stories
 
 Scene summaries are written from the dialogue alone, so what is only shown is not in them.
-Understanding watches each video with its dialogue, once, and keeps what an editor would want to find later (#534): its **moments**, and the **story** of the whole.
+Understanding watches each video with its dialogue, once, and keeps what an editor would want to find later (#534) and what only the pictures can tell (#539): its **moments**, and the **story** of the whole.
 It is made by itself for every video of every collection once its transcript and shots are there, beside scene summaries and never instead of them, and a video can be used before it is there.
 The types are in `src/types/understanding.ts`, everything else in `src/lib/video/library/understanding/`.
 
-- **A moment** is one thing happening over a run of whole shots, and moments tile the video.
+- **A moment** is one thing happening over a run of whole shots of the viewing's own, and moments tile the video.
   It keeps apart what is **seen** and said, an editor's **reading** of it, which is an interpretation, and how each person's name is known: `named` by the footage there, from `context` established elsewhere, or `unknown`, a description.
-  It also has a place, kinds (a reaction, a reveal, a silence, titles and so on), the feeling, its best still, what it could carry as footage, and its worth to an editor from 0 to 3.
-  The still is the very picture the model named: the pictures of a shot shown by several are numbered, because a long shot changes and a missed cut can leave two scenes in one.
-  The shots with credits, a title or a caption printed over the picture are kept as `printed`, because opening credits run over scenes that are otherwise worth using.
-- **The story** has a synopsis, the people with what names them, storylines, relationships, themes, and **links**: moments that mean more together, such as a set-up and its pay-off or a claim and the act that contradicts it.
+  It also has a place, kinds (a reaction, a reveal, a silence, titles and so on), the feeling, and `worth`, its weight in the story from 0 to 3 whatever its pictures are.
+- **How it is told** is `told`: `now` for what happens in the story as we watch it, else `recap`, `remembered`, `dreamed`, `imagined`, `shown` (on a screen, or as a clip in a documentary) or `performed`.
+- **Who says what** is `said`: every line of the transcript, once, with who says it (`by`), to whom (`to`; "all" is a group and "viewer" an interviewer or the camera) and whether that is `sure`.
+  Only the transcript's word ids and times are kept, never the model's words; the times matter because an understanding outlives its transcript, whose ids may then name other words.
+  Once the transcript is another, the words read are those whose middle lies in that time.
+  A line in doubt stays in doubt (`sure: false`), and is never to be quoted under a name.
+  A line that two parts give to different speakers is in doubt too, and so is one whose speaker and listener the story finds to be one person.
+  A line that holds the words of two people is split only where the answer's openings are the line's own words.
+- **Its pictures** are one to six shots that work alone, the best first, which stands for the moment: when each is, what it shows, its uses (`reaction`, `hook`, `symbol`, `cutaway`, `freeze`, `transition`, `establishing`) and, for the first three, what it could mean elsewhere.
+  Each is the very picture the model named: the pictures of a shot shown by several are numbered, because a long shot changes.
+  The shots with credits, a title or a caption printed over the picture are kept as `printed` with the words, because opening credits run over scenes that are otherwise worth using; a picture of such a shot is kept only when the answer names no other, or when every shot of the moment has such words.
+- **The story** has a synopsis, the people with what names them, the picture that shows each face best and whether they appear as themselves (`self`), storylines, relationships, themes, and **links**: moments that mean more together, such as a set-up and its pay-off or a claim and the act that contradicts it.
+  Its **statements**, at most 20, are what someone states that matters later: a belief, a promise, a refusal, a lie, an admission, a secret, a decision or a fact about their past, with the words, to whom, whether it was meant seriously, and `sure: false` when it rests on a line whose speaker is in doubt.
 - **None of it is evidence** for a narrated claim by itself, and none of it is part of `MediaAnalysis` or the library's version, so videos already in production are not changed by it.
   It is read with `readUnderstanding()`.
-- **How a video is watched** (`watch.ts`, `frames.ts`).
-  It is shown in parts of whole shots, about 190 frames each, 504 pixels wide, from the preview copy: one frame for about every four seconds of a shot and at least one for every shot, each after its shot's number, times and words.
-  A part near the video's end takes a short rest of it along, up to 285 frames, and no part holds more, because the CLI refuses a call of about 500 pictures.
-  No shot shows more than 190, so a very long one shows them further apart.
+- **The shots it is watched by** (`cuts.ts`).
+  The stored shots miss cuts between pictures of similar brightness, above all in dark scenes, and a moment cannot be shorter than a shot.
+  So FFmpeg scores every frame of the preview copy once, 256 pixels wide, before the first part, which takes about 20 seconds for an episode of 44 minutes and no model.
+  A frame starts a shot when its scene score is over 0.03, over 6 times the median score of the 12 frames before and the 12 after it, the highest within 6 frames either way, and at least twice that of all but at most two of those 24.
+  The last keeps out repeated frames, which make every few frames of a steady movement stand out, and flickering light.
+  These cuts and the stored ones together are the viewing's shots: every stored cut stays one, and a cut closer than 0.2 seconds to another or to an end of the video is that one.
+  They are kept with the understanding (`shots`), whose moments name them by id; the stored shots, their version and the scene summaries made from them do not change, so anything else goes by a moment's times.
+- **How a video is watched** (`watch.ts`, `said.ts`, `frames.ts`).
+  It is shown in parts of whole shots, at most 240 pictures each, 504 pixels wide, from the preview copy: one picture for about every two seconds of a shot and at least one for every shot, each after its shot's number, times and numbered lines.
+  Small acts fall between pictures further apart.
+  A part takes the rest of the video along when that makes at most 285 pictures in all, and no part holds more, because the CLI refuses a call of about 500 pictures.
+  No shot shows more than 240, so a very long one shows them further apart.
   Each frame is the picture on screen at its time, whatever the copy's frame rate.
   A part is told who was met so far and what happened just before.
-  Its last moment may be cut by its end, so the next part watches that one again whole, as long as what is kept still covers half of the part.
-  The server makes every id and time from the shots: gaps and overlaps in an answer are closed, and an answer that is empty, stops before half its part or does not say what is seen is refused.
-- **The whole** (`story.ts`) is one more call, over the moments' notes and all the dialogue, without pictures.
-  Every distinct description the notes use is numbered, and the model says which numbers are the same person: a description given to exactly one person takes that person's name everywhere, and one given to two is left as it is.
-  It also corrects notes that the rest of the video shows to be wrong.
-- **Across a collection** the people that finished videos name are told to the next ones, the most frequent first and at most 40.
-  The first three videos of a collection are watched one at a time, so that its cast is established; after that two are watched at once.
+  Its last moment may be cut by its end, or not say where it ends, so the next part watches that one again whole, as long as what is kept still covers half of the part.
+  What an answer leaves out after its last moment, when that is more than five pictures, is shown again in the next part, at the end of the video too.
+  Every part moves on by at least half of its shots, so the shots of a full part are behind after at most nine parts, and after one or two as a rule.
+  The server makes every id and time from the shots: gaps and overlaps in an answer are closed.
+  An answer gives each border between two moments twice, as the last shot of one and the first of the next, so a wrong shot number is known by its neighbours and loses at most its own moment.
+  An answer is refused only when no moment in it can be used or it covers less than half its part.
+  Anything else that is wrong loses only itself: a moment that does not say what is seen, a picture that was not shown, a line that is not there.
+  A model may start its answer over, so the last whole JSON object in it is the one read.
+- **The whole** (`story.ts`) is one more call, over the moments' notes and all the dialogue with who says each line, without pictures.
+  Every distinct description the notes use is numbered, and the model says which numbers are the same person: a description given to exactly one person takes that person's name everywhere, where they speak or are spoken to included, and one given to two is left as it is.
+  It also corrects notes that the rest of the video shows to be wrong, how a moment is told included, and names lines whose speaker does not fit the talk: such a line becomes unsure, and never another person's.
+  It is told not to take a recap, a dream or something shown for an event of the story.
+- **The order in a collection.**
+  Videos whose file name carries a season and an episode number (S01E02, 1x02), read as the Media Library reads them (`bySeason` in `src/lib/video/studio/seasons.ts`), go first, by season and number, with season 0, the specials, after the others.
+  The rest follow in the natural order of their names.
+  The first three episodes, or videos of a collection without any, are watched one at a time, so that its cast is established; after that two are watched at once.
+  A video whose predecessors are not ready or not understood yet does not wait for them.
+- **Across a collection** the characters that finished videos name are told to the next ones, at most 40: those in most videos first, and on equal counts those met last.
+  A quarter of the places is kept for the people of the three videos before it, so that someone new to a long series is not crowded out.
+  Where a collection has episodes, every video is told only of characters from episodes, so the makers in a film about a series do not become people of its story.
+  Nobody the story knows to appear as themselves is passed on either, and whoever does in one part does in the whole video.
+  In a collection without episodes that rests on the story call putting a description of them under their name.
 - **What it is made with.**
-  `claude-opus-5-6` at medium effort, through the Claude CLI and the person's sign-in with no tools, settings, memory or session (`caller.ts`).
+  `claude-opus-5-6` at medium effort, through the Claude CLI with no tools, settings, memory or session (`caller.ts`).
+  It runs on the person's Claude subscription or not at all (`src/lib/claude-subscription.ts`): never on an API key or another provider.
+  Paid extra usage is off in a Claude account unless the person turns it on, and that switch is what keeps its cost at nothing: with it on, a call that is found to use it is stopped at once, so the calls in hand may use a little.
+  None follows until the plan resets, or until CreatorBrio restarts, after which one or two more, one for each video watched at a time, may be started and stopped the same way.
+  At the plan's limit everything waits, and goes on by itself within an hour of the reset; Media Library says why it waits.
   The answer is plain JSON the server reads as untrusted text: the CLI's structured output takes a second turn that sends every picture again and cost about a third more.
-  An episode of 44 minutes takes about nine minutes and US$2.40.
+  Three whole episodes of 44 minutes, measured on 2026-12-25, took 15 to 17 minutes each and what would cost US$3.86 to 4.04 at API prices.
 - **It is an investment and is kept.**
-  An understanding is `creatorbrio.understanding@<method>.<hash>`, with `understanding.json` and one still per moment in `stills/`, among the video's analyses, so for a folder indexed in place it is on that folder's drive.
-  It is read as long as its moments are the video's shots, whichever method or transcript made it, and a video that has one is never watched again by itself.
+  An understanding is `creatorbrio.understanding@<method>.<hash>`, with `understanding.json`, a JPEG of every picture of a moment and of the face of every person of the story in `pictures/`, and each part with its raw answer (`part-<first shot>.json` and `.txt`), among the video's analyses, so for a folder indexed in place it is on that folder's drive.
+  The raw answers are there so that what a viewing said can be read again another way without paying for it again.
+  The text of an answer that could not be used is there too, for a person to read and never read by the server: `part-<first shot>.refused-<n>.txt` or `whole.refused-<n>.txt`, the newest three at most of each part and of the whole, each at most 256 K characters.
+  It is read as long as its own shots hold every stored cut and its moments tile them, whichever method or transcript made it, and a video that has one is never watched again by itself.
   Another prompt, model or effort is another `METHOD_VERSION` or identity for videos still to come, never a reason to redo those done.
 - **Interruptions.**
-  Each finished part is kept in `analysis/.understanding-<version>/` until the whole is published by one rename, so a stop or a crash loses at most the calls under way.
+  The cuts found and each finished part are kept in `analysis/.understanding-<version>/` until the whole is published by one rename, so a stop or a crash loses at most the calls under way.
   Every answer is written and synced before its call is settled, so a ledger that cannot be written then does not lose it.
-  The story is kept there before its stills are made, so a full drive costs no second call.
+  The story is kept there before its pictures are made, so a full drive costs no second call.
   A finished understanding or a kept part that cannot be read is waited for, never bought again, and a damaged finished one needs attention until the person's **Try now**.
+  A damaged part is asked for again by itself, and the parts after it are kept as long as they still follow on.
 - **What bounds the spending** is what goes wrong, as for scene summaries, and there is no total.
   A call may cost US$3.
   The same part is paid for at most three times, answers that could not be kept and calls of unknown cost included, then the video needs attention until the person's **Try now**.
@@ -311,6 +350,7 @@ The types are in `src/types/understanding.ts`, everything else in `src/lib/video
   It is tried again by itself for as long as it takes, so a drive that comes back, a full disk that is freed or FFmpeg repaired needs no one.
   From its third such failure it is also shown as needing attention, with why, while it waits; **Try now** starts its count and its wait over.
   Videos that never failed go first, then the one that failed longest ago, so none starves the rest.
+  Whatever goes wrong, it looks for something to do by itself no more often than once a second.
 - **Pausing.**
   A long series uses the person's Claude sign-in for hours, so Media Library can pause it, for every collection.
   The calls under way are finished and kept, no other is started, and the pause lasts through restarts (`paused` in the same folder, and one that cannot be read counts as paused).
@@ -321,8 +361,8 @@ The types are in `src/types/understanding.ts`, everything else in `src/lib/video
 |---|---|
 | `GET /api/video/library/collections/[id]/understanding` | each video's state (`waiting`, `pending`, `running` with the share watched, `understood` with its moments, `attention` with why, and `retrying` when it is still tried by itself), whether it is paused, what is in the way and the cost of all collections |
 | `POST /api/video/library/collections/[id]/understanding` | `{ action: "pause" \| "resume" \| "retry" }`; pausing and resuming are for every collection |
-| `GET /api/video/library/media/[id]/understanding` | the moments and story; 409 `not_ready` before there is one |
-| `GET /api/video/library/media/[id]/moments/[momentId]/still` | the moment's still, also for a page's image |
+| `GET /api/video/library/media/[id]/understanding` | the moments, with the words of what is said in them, and the story; 409 `not_ready` before there is one |
+| `GET /api/video/library/media/[id]/pictures/[name]` | a moment's picture (`m0001-1` is the first moment's best) or the face of the story's nth person (`p1`), also for a page's image |
 
 A person only; agents are refused.
 

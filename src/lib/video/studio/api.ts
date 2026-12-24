@@ -437,9 +437,14 @@ export function mediaFileUrl(mediaId: string, name: DerivedFileName): string {
   return `/api/video/media/${enc(mediaId)}/files/${enc(name)}`;
 }
 
-/** Where an image reads the still of a moment (#534). */
-export function momentStillUrl(mediaId: string, momentId: string): string {
-  return `/api/video/library/media/${enc(mediaId)}/moments/${enc(momentId)}/still`;
+/** Where an image reads a moment's picture, by its place from 0 (#534). */
+export function momentPictureUrl(mediaId: string, momentId: string, index: number): string {
+  return `/api/video/library/media/${enc(mediaId)}/pictures/${enc(`${momentId}-${index + 1}`)}`;
+}
+
+/** The same for the face of a story's person, by their place in it. */
+export function personFaceUrl(mediaId: string, index: number): string {
+  return `/api/video/library/media/${enc(mediaId)}/pictures/p${index + 1}`;
 }
 
 /** Where the page's `<img>` reads a picture chosen for a graphic (#528). */

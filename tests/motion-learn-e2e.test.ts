@@ -35,11 +35,13 @@ if (process.argv[2] === "auth") {
 console.log(JSON.stringify({ type: "system", subtype: "init", apiKeySource: "none" }));
 let input = "";
 process.stdin.on("data", (d) => (input += d)).on("end", async () => {
-  fs.appendFileSync(path.join(__dirname, "asked.jsonl"), JSON.stringify(input) + "\\n");
+  const log = path.join(__dirname, "asked.jsonl");
+  // Asked to take its time, it does the first time only.
+  const waits = input.includes("take your time") && !(fs.existsSync(log) && fs.readFileSync(log, "utf8").includes("take your time"));
+  fs.appendFileSync(log, JSON.stringify(input) + "\\n");
+  if (waits) return void setTimeout(() => {}, 600_000);
   const { codeOn } = await import(${JSON.stringify(path.resolve(__dirname, "helpers/sheet-code.mjs"))});
   const sheets = await Promise.all((input.match(/\\/\\S+\\/sheet-\\d+\\.jpg/g) ?? []).map((file) => codeOn(fs.readFileSync(file))));
-  const waited = path.join(__dirname, "waited");
-  if (input.includes("take your time") && !fs.existsSync(waited)) return fs.writeFileSync(waited, ""), void setTimeout(() => {}, 600_000);
   const design = ${JSON.stringify(STARTERS.find((s) => s.id === "starter-lower-third")!.design)};
   if (input.includes("faster")) design.duration = 3;
   const answer = input.includes("YOUR DESIGN:")

@@ -1,21 +1,16 @@
 "use client";
 
-/**
- * One video's moments and story, beside its player (#534). Choosing a moment
- * plays it. What is seen and what it may mean are shown apart, and a person
- * the footage does not name is described, never guessed at.
- */
+/** One video's moments and story, beside its player (#534). Choosing a moment plays it. */
 import { useEffect, useMemo, useState } from "react";
 
-import { momentStillUrl } from "@/lib/video/studio/api";
-import { runningTime } from "@/lib/video/studio/media-labels";
 import type { MediaUnderstandingView } from "@/lib/video/studio/types";
 import { KIND_LABELS, kindsIn, momentsShown } from "@/lib/video/studio/understanding-view";
-import type { Moment, MomentKind } from "@/types/understanding";
+import type { MomentKind } from "@/types/understanding";
 import { useStudioApi } from "../workspace";
+import { MomentRow } from "./MomentRow";
 import { StoryDetails } from "./StoryDetails";
 
-export function MomentList({ mediaId, onPlay }: { mediaId: string; onPlay: (moment: Moment) => void }) {
+export function MomentList({ mediaId, onPlay }: { mediaId: string; onPlay: (atUs: number) => void }) {
   const api = useStudioApi();
   const [view, setView] = useState<MediaUnderstandingView | "failed" | null>(null);
   const [strongest, setStrongest] = useState(false);
@@ -41,7 +36,7 @@ export function MomentList({ mediaId, onPlay }: { mediaId: string; onPlay: (mome
     <div className="mt-6 border-t border-rule pt-5">
       <h3 className="text-[15px] font-semibold text-ink">What happens</h3>
       <p className="mt-2 text-[14.5px] text-ink">{story.synopsis}</p>
-      <StoryDetails story={story} moments={moments} onPlay={onPlay} />
+      <StoryDetails mediaId={mediaId} story={story} moments={moments} onPlay={onPlay} />
       <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-[15px] font-semibold text-ink" role="status">
           {shown.length === moments.length ? "" : `${shown.length} of `}
@@ -50,7 +45,7 @@ export function MomentList({ mediaId, onPlay }: { mediaId: string; onPlay: (mome
         <div className="flex flex-wrap items-center gap-4 text-[14px]">
           <label className="flex items-center gap-2 text-ink">
             <input type="checkbox" checked={strongest} onChange={(e) => setStrongest(e.target.checked)} />
-            Strongest only
+            Key moments only
           </label>
           <select className="field w-auto py-1.5 text-[14px]" aria-label="Kind of moment" value={kind} onChange={(e) => setKind(e.target.value as MomentKind | "")}>
             <option value="">Every kind</option>
@@ -69,30 +64,5 @@ export function MomentList({ mediaId, onPlay }: { mediaId: string; onPlay: (mome
         ))}
       </ul>
     </div>
-  );
-}
-
-function MomentRow({ mediaId, moment: m, onPlay }: { mediaId: string; moment: Moment; onPlay: (moment: Moment) => void }) {
-  return (
-    <li className="grid grid-cols-[112px_minmax(0,1fr)] gap-4 py-4 sm:grid-cols-[176px_minmax(0,1fr)]">
-      <button type="button" className="paper relative block aspect-video w-full self-start bg-ink" aria-label={`Play ${runningTime(m.startUs)} to ${runningTime(m.endUs)}`} onClick={() => onPlay(m)}>
-        {/* eslint-disable-next-line @next/next/no-img-element -- a still served by the app itself, never cached */}
-        <img src={momentStillUrl(mediaId, m.id)} alt="" loading="lazy" className="h-full w-full object-contain" />
-        <span className="meta absolute right-1.5 bottom-1.5 rounded-[4px] bg-ink/80 px-1.5 py-0.5 text-sheet">{runningTime(m.startUs)}</span>
-      </button>
-      <div className="min-w-0 text-[14px]">
-        <p className="text-[13px] text-graphite">
-          {[m.place, ...m.kinds.map((k) => KIND_LABELS[k]), ...(m.worth === 3 ? ["Strong"] : [])].filter(Boolean).join(" \u00b7 ")}
-        </p>
-        <p className="mt-1 break-words text-ink">{m.seen}</p>
-        {m.reading && (
-          <p className="mt-1.5 break-words text-graphite">
-            <span className="font-semibold">Reading: </span>
-            {m.reading}
-          </p>
-        )}
-        {m.people.length > 0 && <p className="mt-1.5 text-[13px] break-words text-graphite">With {m.people.map((p) => p.who).join(", ")}</p>}
-      </div>
-    </li>
   );
 }
