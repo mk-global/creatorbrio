@@ -223,6 +223,10 @@ export default function SettingsPage() {
             their scenes and understand what happens. Media Library can pause the watching. Your video files and their sound are never uploaded.
           </p>
           <p>
+            When you describe or change a motion graphic, your words, the graphic, the look of the brand you chose and drawings of the graphic go to Claude through
+            Claude Code.
+          </p>
+          <p>
             Making a video automatically sends your instruction, your brand&apos;s name and Video Playbook, and the pages or transcripts it works from to Claude
             through Claude Code; for a video about a topic, the web is searched as it is for research. Narration text goes to ElevenLabs only when you choose an
             ElevenLabs voice, for a video or for a sample you prepare in Brands.

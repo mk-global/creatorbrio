@@ -1,14 +1,16 @@
 /**
  * One call of the understanding's model (#534): pictures and words in, JSON
- * text out, through the Claude CLI and the person's own sign-in, with nothing
- * of their settings, no tools, no memory and no session. Text is all it can
- * answer with, and the server reads it as untrusted.
+ * text out, through the Claude CLI and the person's Claude subscription or not
+ * at all (`claude-subscription.ts`), with nothing of their settings, no tools,
+ * no memory and no session. Text is all it can answer with, and the server
+ * reads it as untrusted.
  */
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { parseStructuredResult, runStructuredClaude } from "@/lib/structured-claude";
+import { runOnSubscription, type SubscriptionRefusal } from "@/lib/claude-subscription";
+import { parseStructuredResult } from "@/lib/structured-claude";
 import { OVERRIDE_VARIABLES } from "@/lib/video/autopilot/runtime";
 import type { CallOutcome } from "../scene-run";
 import { UNDERSTANDING_EFFORT, UNDERSTANDING_MODEL } from "./store";
@@ -34,6 +36,12 @@ export type UnderstandingCaller = (request: UnderstandingRequest, signal: AbortS
 const REFUSED_STATUS: readonly unknown[] = [400, 413, 422];
 /** An account out of credit, at its spending limit or switched off is answered as an invalid request too. */
 const ABOUT_THE_ACCOUNT = /credit balance|usage limit|spend(ing)? limit|organization/i;
+
+const NOT_MADE: Record<Exclude<SubscriptionRefusal, "cancelled">, string> = {
+  no_subscription: "Claude Code is not signed in with a Claude subscription, and nothing else may be used for this",
+  paid_usage: "your Claude plan is at or near its limit, and paid extra usage is never used for this",
+  unavailable: "the Claude CLI could not be asked about your sign-in",
+};
 
 /** The CLI's arguments for one call; the pictures arrive on standard input with the words. */
 export function understandingArgs(system: string, capUsd: number, model = UNDERSTANDING_MODEL, effort = UNDERSTANDING_EFFORT): string[] {
@@ -79,7 +87,11 @@ export function claudeUnderstandingCaller(): UnderstandingCaller {
       const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CODE_MAX_OUTPUT_TOKENS: MAX_OUTPUT_TOKENS, DISABLE_PROMPT_CACHING: "1" };
       for (const name of OVERRIDE_VARIABLES) delete env[name];
       const input = `${JSON.stringify({ type: "user", message: { role: "user", content } })}\n`;
-      const outcome = await runStructuredClaude(understandingArgs(system, capUsd), workDir, input, TIMEOUT_MS, signal, env);
+      const made = await runOnSubscription(understandingArgs(system, capUsd), workDir, input, TIMEOUT_MS, signal, env);
+      if (made.refused === "cancelled") return { status: "cancelled", costUsd: null, message: "stopped" };
+      // Stopped on its way, what it used is not known.
+      if (made.refused) return made.started ? { status: "uncertain", costUsd: null, message: NOT_MADE[made.refused] } : { status: "failed", costUsd: 0, message: NOT_MADE[made.refused] };
+      const { outcome } = made;
       if (outcome.startError) return { status: "failed", costUsd: 0, message: "the Claude CLI could not be started" };
       if (outcome.cancelled) return { status: "cancelled", costUsd: null, message: "stopped" };
       if (outcome.timedOut) return { status: "uncertain", costUsd: null, message: "the model call timed out" };
@@ -89,7 +101,7 @@ export function claudeUnderstandingCaller(): UnderstandingCaller {
       if (outcome.exitCode === 0 && !result.is_error && typeof result.result === "string") return { status: "succeeded", output: result.result, costUsd: cost };
       // `blocking_limit`: the CLI itself found the request too long and sent nothing.
       const refused = cost === 0 && (result.terminal_reason === "blocking_limit" || (REFUSED_STATUS.includes(result.api_error_status) && !ABOUT_THE_ACCOUNT.test(String(result.result))));
-      return { status: "failed", costUsd: cost, message: result.subtype === "error_max_budget_usd" ? "the call reached its spending cap" : "the model call did not return a usable answer", ...(refused && { refused }) };
+      return { status: "failed", costUsd: cost, message: made.atLimit ? "your Claude plan's usage limit is reached" : result.subtype === "error_max_budget_usd" ? "the call reached its spending cap" : "the model call did not return a usable answer", ...(refused && { refused }) };
     } finally {
       await rm(workDir, { recursive: true, force: true });
     }

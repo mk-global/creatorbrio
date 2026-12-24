@@ -316,7 +316,9 @@ The types are in `src/types/understanding.ts`, everything else in `src/lib/video
   Nobody the story knows to appear as themselves is passed on either, and whoever does in one part does in the whole video.
   In a collection without episodes that rests on the story call putting a description of them under their name.
 - **What it is made with.**
-  `claude-opus-5-6` at medium effort, through the Claude CLI and the person's sign-in with no tools, settings, memory or session (`caller.ts`).
+  `claude-opus-5-6` at medium effort, through the Claude CLI with no tools, settings, memory or session (`caller.ts`).
+  It runs on the person's Claude subscription or not at all (`src/lib/claude-subscription.ts`): never on an API key, another provider or paid extra usage.
+  At the plan's limit everything waits, and goes on by itself within an hour of the reset.
   The answer is plain JSON the server reads as untrusted text: the CLI's structured output takes a second turn that sends every picture again and cost about a third more.
   An episode of 44 minutes is estimated to take about 15 minutes and US$3.50 to 4, from stretches of about nine minutes; no whole one has been measured yet.
 - **It is an investment and is kept.**

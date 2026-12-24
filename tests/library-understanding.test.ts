@@ -17,6 +17,7 @@ import { SceneSpendLedger } from "@/lib/video/library/scene-spend";
 import { sentencesOf } from "@/lib/video/library/scenes";
 import { readAnalysis } from "@/lib/video/library/snapshot";
 import { clean, jsonObject } from "@/lib/video/library/understanding/answer";
+import { forgetPlan } from "@/lib/claude-subscription";
 import { claudeUnderstandingCaller, lastResult, understandingArgs, type UnderstandingOutcome, type UnderstandingRequest } from "@/lib/video/library/understanding/caller";
 import { Understandings, understandingEnabled, type UnderstandingOptions } from "@/lib/video/library/understanding/run";
 import { knownPeople, storyFromAnswer, storyInput } from "@/lib/video/library/understanding/story";
@@ -360,25 +361,78 @@ it("asks the CLI with no tools, settings, memory or session, and reads its last 
   expect([understandingEnabled({ NODE_ENV: "test" }), understandingEnabled({ NODE_ENV: "test", CREATORBRIO_UNDERSTANDING: "off" })]).toEqual([true, false]);
 });
 
-it("marks a request Claude would not take and did not charge for as refused, and nothing else", async () => {
-  const cli = path.join(work, "claude");
-  await writeFile(cli, `#!/bin/sh\ncat > /dev/null\nprintf '%s\\n' "$STUB_RESULT"\nexit 1\n`, { mode: 0o755 });
+/** A stand-in for the CLI, signed in with a plan, that says what `STUB_FIRST` and `STUB_RESULT` hold and writes down each call. */
+async function standInCli(first: object[] = []): Promise<() => Promise<string[]>> {
+  forgetPlan();
+  const [cli, calls] = [path.join(work, "claude"), path.join(work, "calls")];
+  await writeFile(calls, "");
+  const script = [
+    'if [ "$1" = auth ]; then printf \'%s\' "$STUB_PLAN"; exit 0; fi',
+    `echo "key:$ANTHROPIC_API_KEY folder:$CLAUDE_CONFIG_DIR attachments:$CLAUDE_CODE_DISABLE_ATTACHMENTS caching:$DISABLE_PROMPT_CACHING out:$CLAUDE_CODE_MAX_OUTPUT_TOKENS" >> '${calls}'`,
+    "cat > /dev/null",
+    'printf \'%s\\n\' "$STUB_FIRST" "$STUB_RESULT"',
+    'case "$STUB_RESULT" in *\'"is_error":true\'*) exit 1;; esac',
+  ];
+  await writeFile(cli, `#!/bin/sh\n${script.join("\n")}\n`, { mode: 0o755 });
   vi.stubEnv("CLAUDE_CLI_PATH", cli);
+  vi.stubEnv("STUB_PLAN", JSON.stringify({ loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty", subscriptionType: "max" }));
+  vi.stubEnv("STUB_FIRST", [{ type: "system", subtype: "init", apiKeySource: "none" }, ...first].map((m) => JSON.stringify(m)).join("\n"));
+  return async () => (await readFile(calls, "utf8")).split("\n").filter(Boolean);
+}
+const callOnce = () => claudeUnderstandingCaller()({ system: "prompt", content: [], capUsd: 3 }, new AbortController().signal);
+
+it("runs on the person's Claude subscription or not at all, and never on paid extra usage", async () => {
+  const limit = (info: object) => ({ type: "rate_limit_event", rate_limit_info: { status: "allowed", overageStatus: "rejected", isUsingOverage: false, resetsAt: Date.now() / 1000 + 3600, ...info } });
+  const answered = JSON.stringify({ type: "result", is_error: false, total_cost_usd: 0.5, result: "{}" });
+  vi.stubEnv("ANTHROPIC_API_KEY", "synthetic-key");
+  vi.stubEnv("CLAUDE_CONFIG_DIR", "/elsewhere");
+  // Close to the limit it goes on, as long as nothing paid would follow.
+  let calls = await standInCli([limit({ status: "allowed_warning" })]);
+  vi.stubEnv("STUB_RESULT", answered);
+  expect([await callOnce(), await callOnce()]).toEqual([{ status: "succeeded", output: "{}", costUsd: 0.5 }, { status: "succeeded", output: "{}", costUsd: 0.5 }]);
+  expect(await calls()).toEqual(Array(2).fill("key: folder: attachments:1 caching:1 out:64000"));
+  // At the limit nothing was used, so it is Claude's trouble and everything waits.
+  calls = await standInCli([limit({ status: "rejected" })]);
+  vi.stubEnv("STUB_RESULT", JSON.stringify({ type: "result", is_error: true, total_cost_usd: 0, api_error_status: 429, result: "limit" }));
+  expect(await callOnce()).toEqual({ status: "failed", costUsd: 0, message: "your Claude plan's usage limit is reached" });
+  // Paid extra usage would follow: this call is the last.
+  calls = await standInCli([limit({ status: "allowed_warning", overageStatus: "allowed" })]);
+  vi.stubEnv("STUB_RESULT", answered);
+  expect((await callOnce()).status).toBe("succeeded");
+  expect(await callOnce()).toMatchObject({ status: "failed", costUsd: 0, message: expect.stringContaining("paid extra usage is never used") });
+  expect(await calls()).toHaveLength(1);
+  // It is in use already: what the stopped call used is not known.
+  await standInCli([limit({ isUsingOverage: true })]);
+  vi.stubEnv("STUB_RESULT", answered);
+  expect(await callOnce()).toMatchObject({ status: "uncertain", costUsd: null });
+  // Signed in with something else, or not known: no call.
+  for (const [plan, said] of [['{"loggedIn":true,"authMethod":"api_key"}', "not signed in with a Claude subscription"], ["?", "could not be asked"]]) {
+    calls = await standInCli();
+    vi.stubEnv("STUB_PLAN", plan);
+    expect(await callOnce()).toMatchObject({ status: "failed", costUsd: 0, message: expect.stringContaining(said) });
+    expect(await calls()).toEqual([]);
+  }
+  vi.unstubAllEnvs();
+  forgetPlan();
+});
+
+it("marks a request Claude would not take and did not charge for as refused, and nothing else", async () => {
+  await standInCli();
   const refused: boolean[] = [];
   for (const [status, costUsd] of [[400, 0], [413, 0], [422, 0], [401, 0], [429, 0], [529, 0], [undefined, 0], [400, 0.2]] as const) {
     vi.stubEnv("STUB_RESULT", JSON.stringify({ type: "result", is_error: true, total_cost_usd: costUsd, api_error_status: status }));
-    const outcome = await claudeUnderstandingCaller()({ system: "prompt", content: [], capUsd: 3 }, new AbortController().signal);
+    const outcome = await callOnce();
     expect([outcome.status, outcome.costUsd]).toEqual(["failed", costUsd]);
     refused.push(outcome.refused === true);
   }
   // An account out of credit or at its limit is answered as an invalid request, and is no fault of the video.
   for (const result of ["Credit balance is too low", "You have reached your specified API usage limits.", "This organization has been disabled."]) {
     vi.stubEnv("STUB_RESULT", JSON.stringify({ type: "result", is_error: true, total_cost_usd: 0, api_error_status: 400, result }));
-    refused.push((await claudeUnderstandingCaller()({ system: "prompt", content: [], capUsd: 3 }, new AbortController().signal)).refused === true);
+    refused.push((await callOnce()).refused === true);
   }
   // Too long for the CLI itself, which sends nothing and gives no status.
   vi.stubEnv("STUB_RESULT", JSON.stringify({ type: "result", is_error: true, total_cost_usd: 0, terminal_reason: "blocking_limit", result: "Prompt is too long" }));
-  refused.push((await claudeUnderstandingCaller()({ system: "prompt", content: [], capUsd: 3 }, new AbortController().signal)).refused === true);
+  refused.push((await callOnce()).refused === true);
   vi.unstubAllEnvs();
   expect(refused).toEqual([true, true, true, false, false, false, false, false, false, false, false, true]);
 });
