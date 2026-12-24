@@ -106,13 +106,16 @@ function Field({ input, value, onChange }: { input: FieldInput; value: MotionFie
   return (
     <div>
       <Label htmlFor={id} input={input} />
-      <Tag id={id} value={text} maxLength={input.max} rows={long ? 2 : undefined} onChange={(e) => onChange(e.target.value)} aria-invalid={!input.optional && text.trim() === "" ? true : undefined} aria-describedby={`${id}-hint`} className={long ? `${INPUT} resize-y py-2 leading-snug` : `${INPUT} h-9`} />
+      <Tag id={id} value={text} maxLength={input.max} rows={long ? 2 : undefined} onChange={(e) => onChange(oneLine(e.target.value))} aria-invalid={!input.optional && text.trim() === "" ? true : undefined} aria-describedby={`${id}-hint`} className={long ? `${INPUT} resize-y py-2 leading-snug` : `${INPUT} h-9`} />
       <p id={`${id}-hint`} className={!input.optional && text.trim() === "" ? "mt-1 text-[12px] text-alert" : "sr-only"}>
         {!input.optional && text.trim() === "" ? "This needs some words." : (input.hint ?? `At most ${input.max} characters.`)}
       </p>
     </div>
   );
 }
+
+/** The words are one paragraph that the graphic breaks into lines itself, so a line break is a space. */
+const oneLine = (text: string) => text.replace(/\s*[\r\n\u2028\u2029]+\s*/g, " ");
 
 type Item = Record<string, MotionFieldValue>;
 

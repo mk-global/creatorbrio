@@ -203,9 +203,14 @@ describe.skipIf(MISSING)(`Motion Graphics in the built app${MISSING ? ` (skipped
     await page.waitForFunction(() => !document.body.innerText.includes("This one cannot be made"), { timeout: 30_000 });
   });
 
-  it("makes a brand's variation without asking anybody, and says so when a graphic is gone", { timeout: 60_000 }, async () => {
+  it("makes a brand's variation without asking anybody, and says so when a graphic is gone", { timeout: 120_000 }, async () => {
     const jobs = (await stored("motion-jobs.json")).jobs.length;
     await page.goto(`${app.url}/studio?section=motion&graphic=starter-quote`, { waitUntil: "networkidle0" });
+    // A quotation pasted in two lines is one paragraph, and can be saved.
+    await fill("Words", "Slow is smooth.\nSmooth is fast.");
+    await drawn("Smooth");
+    await press("Save");
+    await expect.poll(async () => (await stored("motion-graphics/starter-quote.json")).content.values.quote, { timeout: 30_000 }).toBe("Slow is smooth. Smooth is fast.");
     await press("Make a variation");
     await press("Make the variation");
     await page.waitForFunction(() => !location.search.includes("starter-quote"), { timeout: 30_000 });
