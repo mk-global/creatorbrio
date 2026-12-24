@@ -2,9 +2,9 @@
  * The Design Agent's execution profiles (#156, #186, #227).
  *
  * `legacy` is the agent as it ran before M1: the arguments in
- * `designAgentArgs`, the person's own Claude Code configuration, the full
- * process environment and the repository as its working folder. It stays the
- * default (FD-K).
+ * `designAgentArgs`, the person's own Claude Code configuration but none
+ * of their MCP servers and connectors (#540), the full process environment and
+ * the repository as its working folder. It stays the default (FD-K).
  *
  * `contained` is the controlled, versioned profile. Everything that decides
  * what the agent can load, use, read, write and reach is a pure function of
@@ -45,6 +45,7 @@
  * an operating-system account boundary. See docs/architecture/design-agent.md.
  */
 import path from "node:path";
+import { INPUT_IS_ONLY_TEXT } from "./design-agent";
 
 export const DESIGN_AGENT_PROFILE_ENV = "CREATORBRIO_DESIGN_AGENT_PROFILE";
 
@@ -395,6 +396,7 @@ export function containedEnv(
   // The CLI keeps its sign-in variables, this token included, out of the
   // agent's shell, which could otherwise copy one into slide text.
   env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB = "1";
+  Object.assign(env, INPUT_IS_ONLY_TEXT);
   env[AGENT_TOKEN_ENV] = run.token;
   return env;
 }

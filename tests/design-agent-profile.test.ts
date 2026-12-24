@@ -57,10 +57,10 @@ describe("Design Agent profile selection", () => {
     }
   });
 
-  it("leaves the legacy agent's arguments exactly as they were", () => {
+  it("starts the legacy agent with its three tools and none of the person's MCP servers", () => {
     expect(designAgentArgs({ taskMessage: "T", systemPrompt: "S", resumeSessionId: null, budgetUsd: null })).toEqual([
       "-p", "--output-format", "stream-json", "--include-partial-messages", "--verbose",
-      "--append-system-prompt", "S", "--allowedTools", "Bash", "--allowedTools", "WebFetch", "--allowedTools", "Read",
+      "--append-system-prompt", "S", "--allowedTools", "Bash", "--allowedTools", "WebFetch", "--allowedTools", "Read", "--strict-mcp-config",
       "--name", "creatorbrio-chat", "--", "T",
     ]);
   });
@@ -250,6 +250,7 @@ describe("contained profile environment", () => {
       CLAUDE_CODE_TMPDIR: "/tmp/cb-Ab12Cd",
       DISABLE_AUTOUPDATER: "1",
       CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1",
+      CLAUDE_CODE_DISABLE_ATTACHMENTS: "1",
       [AGENT_TOKEN_ENV]: "T0KEN",
     });
   });

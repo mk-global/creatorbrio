@@ -103,6 +103,21 @@ export function designAgentInactivity(
     : { ok: false };
 }
 
+/**
+ * The CLI attaches a file that its input names as "@path", before any tool
+ * runs and whatever the tools may read. The input holds linked pages and
+ * pasted text that other people wrote, so both profiles switch this off;
+ * reference images are read with the `Read` tool.
+ */
+export const INPUT_IS_ONLY_TEXT = { CLAUDE_CODE_DISABLE_ATTACHMENTS: "1" } as const;
+
+/**
+ * With attachments off, the CLI no longer tells the agent which tools it could
+ * load when it needs them, and `WebFetch`, which the legacy prompt asks for,
+ * is one of those. So the legacy profile has every tool loaded from the start.
+ */
+export const TOOLS_LOADED_AT_START = { ENABLE_TOOL_SEARCH: "false" } as const;
+
 /** The Design Agent's settings, read per request like the app's other `.env.local` settings. */
 export function designAgentSettings(env: Record<string, string | undefined> = process.env): DesignAgentSettings {
   const cap = parseSpendingCap(env[DESIGN_AGENT_BUDGET_ENV]);
@@ -135,6 +150,9 @@ export function designAgentArgs(options: {
     "WebFetch",
     "--allowedTools",
     "Read",
+    // None of the person's MCP servers and connectors: CreatorBrio allows the
+    // agent none of their tools, and with TOOLS_LOADED_AT_START every one would be in each request.
+    "--strict-mcp-config",
     ...(options.budgetUsd === null ? [] : ["--max-budget-usd", String(options.budgetUsd)]),
     "--name",
     "creatorbrio-chat",
