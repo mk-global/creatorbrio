@@ -118,14 +118,21 @@ const clock = (us: number) => {
   return `${m}:${s}`;
 };
 
-/** The transcript's sentences as they read: corrections applied, breaths left out, with their start times. */
-export function sentencesOf(transcript: Transcript): { startUs: number; text: string }[] {
+/** A sentence as it reads, from its first word's start to its last word's end. */
+export interface Sentence {
+  startUs: number;
+  endUs: number;
+  text: string;
+}
+
+/** The transcript's sentences as they read: corrections applied, breaths left out, with their times. */
+export function sentencesOf(transcript: Transcript): Sentence[] {
   const corrected = new Map(transcript.corrections.map((c) => [c.wordId, c.text]));
   const byId = new Map(transcript.words.map((w) => [w.id, w]));
   const inSentence = new Set(transcript.utterances.flatMap((u) => u.wordIds));
   const read = (ids: string[]) => {
     const words = ids.map((id) => byId.get(id)).filter((w): w is NonNullable<typeof w> => !!w && w.kind !== "breath");
-    return words.length === 0 ? null : { startUs: words[0].startUs, text: words.map((w) => corrected.get(w.id) ?? w.text).join(" ") };
+    return words.length === 0 ? null : { startUs: words[0].startUs, endUs: words[words.length - 1].endUs, text: words.map((w) => corrected.get(w.id) ?? w.text).join(" ") };
   };
   const sentences = [...transcript.utterances.map((u) => read(u.wordIds)), ...transcript.words.filter((w) => !inSentence.has(w.id)).map((w) => read([w.id]))];
   return sentences.filter((s): s is NonNullable<typeof s> => s !== null).sort((a, b) => a.startUs - b.startUs);

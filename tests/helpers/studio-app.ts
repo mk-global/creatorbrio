@@ -82,7 +82,7 @@ async function waitForReady(child: ChildProcess, log: () => string): Promise<str
  * Node script standing in for the CLI, which answers as the test decides and
  * also costs nothing.
  */
-export async function startBuiltApp(options: { chromium?: string; claudeStub?: boolean; claudeScript?: string; sceneSummaries?: boolean } = {}): Promise<BuiltApp> {
+export async function startBuiltApp(options: { chromium?: string; claudeStub?: boolean; claudeScript?: string; sceneSummaries?: boolean; understanding?: boolean } = {}): Promise<BuiltApp> {
   const workdir = await realpath(await mkdtemp(path.join(tmpdir(), "creatorbrio-studio-e2e-")));
   const appDir = path.join(workdir, "app");
   const scratch = path.join(workdir, "media");
@@ -100,7 +100,7 @@ export async function startBuiltApp(options: { chromium?: string; claudeStub?: b
   await symlink(process.execPath, path.join(bin, "node"));
   const home = path.join(workdir, "home");
   await mkdir(home);
-  const env: NodeJS.ProcessEnv = { PATH: bin, HOME: home, NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1", ...(options.sceneSummaries ? {} : { CREATORBRIO_SCENE_SUMMARIES: "off" }), ...(options.chromium ? { PUPPETEER_EXECUTABLE_PATH: options.chromium } : {}) };
+  const env: NodeJS.ProcessEnv = { PATH: bin, HOME: home, NODE_ENV: "production", NEXT_TELEMETRY_DISABLED: "1", ...(options.sceneSummaries ? {} : { CREATORBRIO_SCENE_SUMMARIES: "off" }), ...(options.understanding ? {} : { CREATORBRIO_UNDERSTANDING: "off" }), ...(options.chromium ? { PUPPETEER_EXECUTABLE_PATH: options.chromium } : {}) };
   // The server's export browser keeps its profile in the test run's folder, so
   // the run's census sees it and removes what the server's exit leaves (#204).
   if (process.env.CREATORBRIO_TEST_APP_BROWSER_DIR) env.PUPPETEER_TMP_DIR = process.env.CREATORBRIO_TEST_APP_BROWSER_DIR;

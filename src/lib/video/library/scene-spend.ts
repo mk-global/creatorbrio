@@ -51,14 +51,14 @@ interface Ledger {
 
 export class SpendLedgerUnreadable extends Error {
   constructor() {
-    super("the scene summaries' spending ledger cannot be read, so no call is made until it is repaired");
+    super("the spending ledger cannot be read, so no call is made until it is repaired");
     this.name = "SpendLedgerUnreadable";
   }
 }
 
 export class SpendLedgerUnwritable extends Error {
   constructor() {
-    super("the scene summaries' spending ledger cannot be written, so no call is made until it is repaired");
+    super("the spending ledger cannot be written, so no call is made until it is repaired");
     this.name = "SpendLedgerUnwritable";
   }
 }
@@ -89,8 +89,9 @@ export class SceneSpendLedger {
   readonly file: string;
   private queue: Promise<unknown> = Promise.resolve();
 
-  constructor(registry: MediaRegistry) {
-    this.file = path.join(/*turbopackIgnore: true*/ registry.root, "scene-summaries", "ledger.json");
+  /** `folder` names the work the ledger is for: each kind of work keeps its own (`understanding/run.ts`, #534). */
+  constructor(registry: MediaRegistry, folder = "scene-summaries") {
+    this.file = path.join(/*turbopackIgnore: true*/ registry.root, folder, "ledger.json");
   }
 
   /** Every entry; none before the first call. Throws `SpendLedgerUnreadable` for a damaged file. */

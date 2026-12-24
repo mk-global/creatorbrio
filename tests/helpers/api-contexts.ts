@@ -20,8 +20,9 @@ export async function restartApi(): Promise<void> {
     ctx.folders.stop();
     ctx.jobs.stop();
     ctx.scenes.stop();
+    ctx.understanding.stop();
     ctx.renders.stop();
-    await Promise.all([ctx.folders.idle(), ctx.jobs.idle(), ctx.scenes.idle(), ctx.renders.idle()]);
+    await Promise.all([ctx.folders.idle(), ctx.jobs.idle(), ctx.scenes.idle(), ctx.understanding.idle(), ctx.renders.idle()]);
   }
   contexts?.clear();
 }

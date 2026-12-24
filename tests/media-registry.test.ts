@@ -294,7 +294,7 @@ describe("job lifecycle", () => {
     expect(await readdir(registry.objectDir(mediaId))).toEqual(["original.png", "record.json"]);
   });
 
-  it("retries a transient failure and then succeeds", async () => {
+  it("retries a transient failure, then succeeds and says that the preview was made", async () => {
     const { registry, mediaId } = await oneMedia();
     let calls = 0;
     const builder: Builder = async (...args) => {
@@ -302,8 +302,11 @@ describe("job lifecycle", () => {
       return succeedWith(...args);
     };
     const jobs = new MediaJobs(registry, { builder, backoff: () => 1, log: quiet });
+    const made: string[] = [];
+    jobs.onMade = (id) => void made.push(id);
     await jobs.start();
     await jobs.idle();
+    expect(made).toEqual([mediaId]);
     const job = await jobOf(jobs, mediaId);
     expect(job).toMatchObject({ state: "succeeded", attempts: 2 });
     expect(job.history.map((h) => h.event)).toEqual(["queued", "started", "failed", "started", "succeeded"]);

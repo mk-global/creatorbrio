@@ -16,7 +16,9 @@ import { getClaudePath } from "./claude-path";
  * - no setting sources, a strict empty MCP configuration and automatic memory
  *   off, so no user-level instruction file, connector or memory reaches it;
  * - no session persistence and never `--resume`;
- * - its input arrives on stdin, never in the process arguments;
+ * - its input arrives on stdin, never in the process arguments, and is only
+ *   text: the CLI would otherwise read a file named in it as `@path`, tools or
+ *   no tools, and input holds subtitles and web pages other people wrote (#534);
  * - a mandatory timeout, and an optional spending cap.
  *
  * These are the CLI's permission rules, a policy boundary rather than
@@ -91,7 +93,7 @@ export function runStructuredClaude(
     let child: ChildProcess;
     try {
       // Whatever environment the caller passes, no provider secret reaches the CLI (#347).
-      child = crossSpawn(getClaudePath(), args, { cwd, stdio: ["pipe", "pipe", "pipe"], env: withoutProviderSecrets(env) });
+      child = crossSpawn(getClaudePath(), args, { cwd, stdio: ["pipe", "pipe", "pipe"], env: { ...withoutProviderSecrets(env), CLAUDE_CODE_DISABLE_ATTACHMENTS: "1" } });
     } catch {
       resolve({ exitCode: null, stdout: "", timedOut: false, cancelled: false, startError: true });
       return;
@@ -133,11 +135,13 @@ export function runStructuredClaude(
         onMessage!(message, stop);
       });
     };
-    if (onMessage) child.stdout?.setEncoding("utf8").on("data", take).on("end", () => take("\n"));
+    // Decoded as one stream: a letter of several bytes can be split between two chunks.
+    child.stdout?.setEncoding("utf8");
+    if (onMessage) child.stdout?.on("data", take).on("end", () => take("\n"));
     else
-      child.stdout?.on("data", (chunk: Buffer) => {
-        bytes += chunk.length;
-        if (bytes <= MAX_STDOUT_BYTES) stdout += chunk.toString("utf8");
+      child.stdout?.on("data", (chunk: string) => {
+        bytes += Buffer.byteLength(chunk);
+        if (bytes <= MAX_STDOUT_BYTES) stdout += chunk;
       });
     child.stderr?.on("data", () => {});
     child.stdin?.on("error", () => {});
