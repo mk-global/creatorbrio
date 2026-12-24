@@ -8,7 +8,7 @@ import { brandStyle } from "@/lib/video/motion/brand";
 import type { LayoutWarning } from "@/lib/video/motion/layout";
 import { contentOf, keepValues, imagesOf, NO_PLACEMENT } from "@/lib/video/motion/design";
 import type { GraphicSummary, GraphicView, JobStage, MonthUsage, MotionCategory, MotionContent, MotionJob } from "@/lib/video/motion/library-types";
-import { REFERENCE_LIMITS } from "@/lib/video/motion/reference-types";
+import { clock, REFERENCE_LIMITS } from "@/lib/video/motion/reference-types";
 import { MOTION_LIMITS, type MotionGraphic, type MotionValues } from "@/lib/video/motion/types";
 import { TimeMap } from "@/lib/video/motion/timing";
 import { LIMITS } from "@/lib/video/production/limits";
@@ -49,12 +49,7 @@ export function againOf({ kind, instruction, brandId, graphicId, reference }: Mo
   };
 }
 
-/** A moment of a video as people write it: 1:23.4 */
-export function clock(us: number): string {
-  const tenths = Math.round(us / 1e5);
-  const [h, m, s] = [Math.floor(tenths / 36_000), Math.floor(tenths / 600) % 60, (tenths % 600) / 10];
-  return `${h > 0 ? `${h}:${String(m).padStart(2, "0")}` : m}:${s.toFixed(1).padStart(4, "0")}`;
-}
+export { clock };
 /** A moment as typed: seconds, 1:23 or 1:02:03.5; null when it is none. */
 export function momentOf(text: string): number | null {
   if (!/^\s*(\d{1,3}:){0,2}\d{1,5}(\.\d{1,3})?\s*$/.test(text)) return null;

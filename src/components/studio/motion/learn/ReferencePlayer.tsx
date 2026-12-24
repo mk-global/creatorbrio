@@ -18,11 +18,24 @@ interface Props {
   loop?: boolean;
   player?: RefObject<HTMLVideoElement | null>;
   onTime?: (us: number) => void;
+  onPlaying?: (playing: boolean) => void;
+  onUnplayable?: () => void;
   label: string;
   className?: string;
 }
 
-export function ReferencePlayer({ reference, stretch, loop = false, player, onTime, label, className }: Props) {
+/** The stretch as pictures, read from the video once the person rests on it and not at every step of a drag. */
+function StretchPictures({ id, startUs, endUs, label }: { id: string; startUs: number; endUs: number; label: string }) {
+  const [shown, setShown] = useState({ startUs, endUs });
+  useEffect(() => {
+    const timer = setTimeout(() => setShown({ startUs, endUs }), 350);
+    return () => clearTimeout(timer);
+  }, [startUs, endUs]);
+  // eslint-disable-next-line @next/next/no-img-element -- a picture made on request, never cached
+  return <img src={referencePicturesUrl(id, shown)} alt={`${label}, as pictures in order`} className="w-full rounded-[10px] shadow-[inset_0_0_0_1px_var(--color-rule)]" />;
+}
+
+export function ReferencePlayer({ reference, stretch, loop = false, player, onTime, onPlaying, onUnplayable, label, className }: Props) {
   const own = useRef<HTMLVideoElement>(null);
   const video = player ?? own;
   const [unplayable, setUnplayable] = useState(false);
@@ -55,8 +68,7 @@ export function ReferencePlayer({ reference, stretch, loop = false, player, onTi
   if (unplayable) {
     return (
       <figure className={className}>
-        {/* eslint-disable-next-line @next/next/no-img-element -- a picture made on request, never cached */}
-        <img src={referencePicturesUrl(reference.id, stretch)} alt={`${label}, as pictures in order`} className="w-full rounded-[10px] shadow-[inset_0_0_0_1px_var(--color-rule)]" />
+        <StretchPictures id={reference.id} startUs={startUs} endUs={endUs} label={label} />
         <figcaption className="mt-2 text-[13px] text-graphite">This browser cannot play this video, so these seconds are shown as pictures. It can still be studied.</figcaption>
       </figure>
     );
@@ -78,7 +90,12 @@ export function ReferencePlayer({ reference, stretch, loop = false, player, onTi
         className="block max-h-[56dvh] w-full"
         style={{ aspectRatio: `${reference.width} / ${reference.height}` }}
         onTimeUpdate={(e) => onTime?.(Math.round(e.currentTarget.currentTime * 1e6))}
-        onError={() => setUnplayable(true)}
+        onPlay={() => onPlaying?.(true)}
+        onPause={() => onPlaying?.(false)}
+        onError={() => {
+          setUnplayable(true);
+          onUnplayable?.();
+        }}
       />
     </div>
   );

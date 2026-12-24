@@ -8,6 +8,7 @@
  *
  * Skipped without FFmpeg, Chromium or a production build, as studio-e2e is.
  */
+import { execFileSync } from "node:child_process";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import puppeteer, { type Browser, type Page } from "puppeteer";
@@ -184,6 +185,23 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
     await shows("Choose a video on this computer");
     expect(await readdir(path.join(app.dataDir, "motion-references"))).toEqual([]);
     expect((await stored(`motion-graphics/${graphicId}.json`)).learnedFrom.name).toBe("A long one.mp4");
+    expect(problems).toEqual([]);
+  });
+
+  it("shows a video the browser cannot play as pictures with its own times", { timeout: 120_000 }, async () => {
+    const films = path.join(path.dirname(app.scratch), "home", "Films");
+    execFileSync("ffmpeg", ["-v", "error", "-ss", "2", "-t", "12", "-i", path.join(films, "A long one.mp4"), "-c:v", "prores_ks", "-an", path.join(films, "For an editor.mov")]);
+    await page.goto(`${app.url}/studio?section=motion&learn=new`, { waitUntil: "networkidle0" });
+    for (const name of ["Home folder", "Films", "For an editor.mov"]) await press(name);
+    await press("Use this video");
+    await shows("This browser cannot play this video");
+    expect(await page.$('::-p-aria([name="Play"][role="button"])')).toBeNull();
+    await page.locator('input[id$="-at"]').fill("0:03");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => {
+      const picture = document.querySelector<HTMLImageElement>('img[alt="The video, as pictures in order"]');
+      return !!picture && picture.src.includes("startUs=1500000") && picture.complete && picture.naturalWidth > 1_000;
+    }, { timeout: 30_000 });
     expect(problems).toEqual([]);
   });
 });

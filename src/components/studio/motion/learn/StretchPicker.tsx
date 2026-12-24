@@ -29,6 +29,7 @@ export function StretchPicker({ reference, sending, error, onStudy }: { referenc
   const [at, setAt] = useState(0);
   const [typed, setTyped] = useState<string | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [playable, setPlayable] = useState(true);
   // It follows the moment looked at until the person sets an end of it.
   const [byHand, setByHand] = useState<Stretch | null>(null);
   const [ask, setAsk] = useState("");
@@ -62,29 +63,30 @@ export function StretchPicker({ reference, sending, error, onStudy }: { referenc
         if (!sending) onStudy(stretch, ask.trim());
       }}
     >
-      <ReferencePlayer reference={reference} stretch={stretch} player={player} label="The video" onTime={(us) => playing && setAt(us)} />
+      <ReferencePlayer reference={reference} stretch={stretch} player={player} label="The video" onTime={(us) => playing && setAt(us)} onPlaying={setPlaying} onUnplayable={() => setPlayable(false)} />
       <div className="relative mt-4">
         <span aria-hidden className="pointer-events-none absolute top-1/2 h-3 -translate-y-1/2 rounded-full bg-create/25" style={{ left: share(stretch.startUs), width: `max(4px, ${share(stretch.endUs - stretch.startUs)})` }} />
         <input type="range" min={0} max={durationUs} step={1e5} value={at} onChange={(e) => go(Number(e.target.value))} aria-label="Moment" aria-valuetext={clock(at)} className="relative block w-full accent-[var(--accent)]" />
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-1.5">
-        <button
-          type="button"
-          className="btn btn-quiet btn-sm"
-          onClick={() => {
-            const video = player.current;
-            if (!video) return;
-            if (video.paused) void video.play().then(() => setPlaying(true), () => undefined);
-            else go(video.currentTime * 1e6);
-            setPlaying(!video.paused);
-          }}
-        >
-          {playing ? <Pause className="size-3.5" aria-hidden /> : <Play className="size-3.5" aria-hidden />}
-          {playing ? "Pause" : "Play"}
-        </button>
+        {playable && (
+          <button
+            type="button"
+            className="btn btn-quiet btn-sm"
+            onClick={() => {
+              const video = player.current;
+              if (!video) return;
+              if (video.paused) void video.play().catch(() => undefined);
+              else go(video.currentTime * 1e6);
+            }}
+          >
+            {playing ? <Pause className="size-3.5" aria-hidden /> : <Play className="size-3.5" aria-hidden />}
+            {playing ? "Pause" : "Play"}
+          </button>
+        )}
         <div role="group" aria-label="Step through the video" className="flex flex-wrap items-center gap-1">
           {STEPS.map(([by, label, text]) => (
-            <button key={by} type="button" className="btn btn-ghost btn-sm !px-2 tabular-nums" aria-label={label} disabled={by < 0 ? at === 0 : at >= durationUs} onClick={() => (setPlaying(false), go(at + by))}>
+            <button key={by} type="button" className="btn btn-ghost btn-sm !px-2 tabular-nums" aria-label={label} disabled={by < 0 ? at === 0 : at >= durationUs} onClick={() => go(at + by)}>
               {text}
             </button>
           ))}

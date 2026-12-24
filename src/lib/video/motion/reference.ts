@@ -12,7 +12,7 @@ import { fileUrl, runTool, ToolError } from "@/lib/video/media/tools";
 import { stretchInput } from "@/lib/video/render/ffmpeg-graph";
 import { displaySize } from "@/lib/video/render/placement";
 import { sheetOf, type SheetCell } from "./document";
-import type { Technique } from "./reference-types";
+import { clock, type Technique } from "./reference-types";
 import type { MotionDesign } from "./types";
 
 /** A local video as it was when it was chosen. */
@@ -163,13 +163,13 @@ export async function lookSheets(file: ReferenceFile, signal: AbortSignal): Prom
   return { sheets: await Promise.all(sheets), every };
 }
 
-/** Pictures of a stretch for the person, when their browser cannot play the video. */
+/** Pictures of a stretch for the person, each with its time in the video, when their browser cannot play it. */
 export async function stretchPicture(file: ReferenceFile, range: { startUs: number; endUs: number }, signal: AbortSignal): Promise<Buffer> {
   const seconds = (range.endUs - range.startUs) / 1e6;
   const count = 15;
   const size = fitted(file, { w: 320, h: 320 });
   const cells: SheetCell[] = [];
-  await eachPicture(file, { fromUs: range.startUs, rate: count / seconds, count, ...size, timeoutMs: 120_000, signal }, (picture) => void cells.push({ label: `${((cells.length * seconds) / count).toFixed(1)} s`, picture, raw: true }));
+  await eachPicture(file, { fromUs: range.startUs, rate: count / seconds, count, ...size, timeoutMs: 120_000, signal }, (picture) => void cells.push({ label: clock(range.startUs + (cells.length * (range.endUs - range.startUs)) / count), picture, raw: true }));
   return sheetOf(cells, { columns: 5, ...size }).jpeg({ quality: 85 }).toBuffer();
 }
 

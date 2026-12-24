@@ -101,3 +101,10 @@ export interface LearnedFrom {
 /** The most calls to Claude one search can make, what it makes included: two to look, and one study and five for each graphic. */
 export const SEARCH_CALLS = 2;
 export const mostCalls = (count: number): number => SEARCH_CALLS + count * 6;
+
+/** A moment of a video as people write it: 1:23.4 */
+export function clock(us: number): string {
+  const tenths = Math.round(us / 1e5);
+  const [h, m, s] = [Math.floor(tenths / 36_000), Math.floor(tenths / 600) % 60, (tenths % 600) / 10];
+  return `${h > 0 ? `${h}:${String(m).padStart(2, "0")}` : m}:${s.toFixed(1).padStart(4, "0")}`;
+}
