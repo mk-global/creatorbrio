@@ -250,6 +250,7 @@ describe("contained profile environment", () => {
       CLAUDE_CODE_TMPDIR: "/tmp/cb-Ab12Cd",
       DISABLE_AUTOUPDATER: "1",
       CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1",
+      CLAUDE_CODE_DISABLE_ATTACHMENTS: "1",
       [AGENT_TOKEN_ENV]: "T0KEN",
     });
   });

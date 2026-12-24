@@ -45,6 +45,7 @@
  * an operating-system account boundary. See docs/architecture/design-agent.md.
  */
 import path from "node:path";
+import { INPUT_IS_ONLY_TEXT } from "./design-agent";
 
 export const DESIGN_AGENT_PROFILE_ENV = "CREATORBRIO_DESIGN_AGENT_PROFILE";
 
@@ -395,6 +396,7 @@ export function containedEnv(
   // The CLI keeps its sign-in variables, this token included, out of the
   // agent's shell, which could otherwise copy one into slide text.
   env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB = "1";
+  Object.assign(env, INPUT_IS_ONLY_TEXT);
   env[AGENT_TOKEN_ENV] = run.token;
   return env;
 }

@@ -27,7 +27,7 @@ import {
 } from "@/lib/chat-stream";
 import { finishCreativeRun, prepareCreativeRun, type CreativeRunInput } from "@/lib/creative-run";
 import { checkConformance } from "@/lib/creative-handoff";
-import { designAgentArgs, designAgentSettings } from "@/lib/design-agent";
+import { designAgentArgs, designAgentSettings, INPUT_IS_ONLY_TEXT } from "@/lib/design-agent";
 import { designAgentProfileName, ModelApiAddressError } from "@/lib/design-agent-profile";
 import { containedAvailability } from "@/lib/design-agent-availability";
 import { agentListenerPort } from "@/lib/agent-listener";
@@ -467,7 +467,7 @@ export async function POST(request: NextRequest) {
         childProcess = spawner(claudePath, containedRun ? containedRun.args : designArgs(taskMessage), {
           cwd: containedRun ? containedRun.cwd : process.cwd(),
           // The contained profile's explicit allowlist; the legacy agent inherits everything but provider secrets (#347).
-          ...(containedRun ? { env: containedRun.env as NodeJS.ProcessEnv, detached: true } : { env: withoutProviderSecrets(process.env), signal: abortController.signal }),
+          ...(containedRun ? { env: containedRun.env as NodeJS.ProcessEnv, detached: true } : { env: { ...withoutProviderSecrets(process.env), ...INPUT_IS_ONLY_TEXT }, signal: abortController.signal }),
           stdio: ["pipe", "pipe", "pipe"],
         });
         // Close stdin — we don't send input to the subprocess

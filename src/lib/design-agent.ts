@@ -103,6 +103,14 @@ export function designAgentInactivity(
     : { ok: false };
 }
 
+/**
+ * The CLI attaches a file that its input names as "@path", before any tool
+ * runs and whatever the tools may read. The input holds linked pages and
+ * pasted text that other people wrote, so both profiles switch this off;
+ * reference images are read with the `Read` tool.
+ */
+export const INPUT_IS_ONLY_TEXT = { CLAUDE_CODE_DISABLE_ATTACHMENTS: "1" } as const;
+
 /** The Design Agent's settings, read per request like the app's other `.env.local` settings. */
 export function designAgentSettings(env: Record<string, string | undefined> = process.env): DesignAgentSettings {
   const cap = parseSpendingCap(env[DESIGN_AGENT_BUDGET_ENV]);

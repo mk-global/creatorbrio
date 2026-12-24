@@ -123,6 +123,9 @@ The contained profile (#156, #186, #226, #227, #228, #241, #242, #246) gives the
   The pages share what is left of the single command-line argument the task travels in (`MAX_DESIGN_MESSAGE_BYTES`), cut at a character boundary and marked truncated when they do not fit.
   They leave room for a Continue in a new conversation, which repeats the task with the plan's slides, so pages never make a Continue fail to start.
   A retry reads the pages again.
+- **Input is only text.** The CLI attaches a file that its input names as `@path`, before any tool runs, so neither the sandbox nor the `Read` tool's rules stop it for a file no rule denies by name.
+  Linked pages and pasted words are other people's, so the server switches attachments off (`CLAUDE_CODE_DISABLE_ATTACHMENTS`), in the legacy profile too (#540).
+  Reference images are read with the `Read` tool as before.
 - **Sandbox.** Every shell command runs inside Claude Code's sandbox, which must be available (`failIfUnavailable`) and cannot be bypassed (`allowUnsandboxedCommands: false`).
   The shell can reach only the run's listener, through the sandbox's proxy with a strict allowlist; on macOS the evidence's positive control for an external address used HTTP only.
   On macOS it may write only the conversation's own folder and the run's temporary folder.
