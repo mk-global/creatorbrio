@@ -88,6 +88,7 @@ async function folderView(ctx: ApiContext, folder: FolderIndex) {
 async function started(ctx: ApiContext, folder: Promise<FolderIndex>): Promise<FolderIndex> {
   const going = await folder;
   ctx.scenes.wake();
+  ctx.understanding.wake();
   return going;
 }
 
