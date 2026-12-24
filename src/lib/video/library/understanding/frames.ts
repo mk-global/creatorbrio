@@ -24,9 +24,10 @@ export async function extractFrames(file: string, timesUs: readonly number[], wi
   const until = timesUs[timesUs.length - 1] / 1_000_000 + 1;
   const wanted = timesUs.map((us) => us / 1_000_000 - from);
   const windows = wanted.map((t) => `between(t,${t.toFixed(3)},${(t + REACH_S).toFixed(3)})`).join("+");
+  // `print` passes over a frame that carries no metadata, so each one is given some.
   const { stdout } = await runTool(
     "ffmpeg",
-    ["-nostdin", "-v", "error", "-ss", from.toFixed(3), "-to", until.toFixed(3), "-i", fileUrl(file), "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", `select='${windows}',metadata=print:file=pipe\\\\:1,scale=${width}:-2`, "-fps_mode", "passthrough", "-q:v", "4", fileUrl(path.join(/*turbopackIgnore: true*/ dir, "f%06d.jpg"))],
+    ["-nostdin", "-v", "error", "-ss", from.toFixed(3), "-to", until.toFixed(3), "-i", fileUrl(file), "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", `select='${windows}',metadata=add:key=wanted:value=1,metadata=print:file=pipe\\\\:1,scale=${width}:-2`, "-fps_mode", "passthrough", "-q:v", "4", fileUrl(path.join(/*turbopackIgnore: true*/ dir, "f%06d.jpg"))],
     { timeoutMs: Math.max(10 * 60_000, Math.ceil((until - from) * 1000)), maxStdout: REPORT_BYTES, signal }
   );
   const shown = cutTimes(stdout).map((us) => us / 1_000_000);

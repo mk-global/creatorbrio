@@ -76,6 +76,10 @@ describe("a part of a video", () => {
     expect(m.still.atUs).toBeLessThan(80 * S);
   });
 
+  it("takes a video that is one shot, or two", () => {
+    for (const n of [1, 2]) expect(partFromAnswer({ moments: [moment(1, 1)], people: [] }, numbered(n), 0, n)).toMatchObject({ next: n, moments: [{ firstShot: 0, lastShot: n - 1 }] });
+  });
+
   it("reads the JSON object out of an answer and cleans its text", () => {
     expect(jsonObject('Here:\n```json\n{"a":1}\n```')).toEqual({ a: 1 });
     expect(() => jsonObject("no")).toThrow("no JSON object");
@@ -90,9 +94,9 @@ describe("the whole video", () => {
   const answer = {
     synopsis: "Two people part.",
     people: [
-      { name: "Thom", named: true, labels: ["A man in a red scarf", "a pilot"], evidence: "0:01 Thom", look: "red scarf", role: "pilot", arc: "leaves" },
-      { name: "Celia", named: true, labels: ["a pilot"], evidence: "0:05 Celia", look: "", role: "", arc: "" },
-      { name: "a guard", named: false, labels: [], evidence: "", look: "", role: "", arc: "" },
+      { name: "Thom", named: true, notes: ["P1", 2], evidence: "0:01 Thom", look: "red scarf", role: "pilot", arc: "leaves" },
+      { name: "Celia", named: true, notes: [2], evidence: "0:05 Celia", look: "", role: "", arc: "" },
+      { name: "a guard", named: false, notes: [9], evidence: "", look: "", role: "", arc: "" },
     ],
     threads: [{ title: "Parting", story: "They part.", moments: [2, 1, 9] }],
     links: [{ kind: "payoff", moments: ["M1", 2], why: "It pays off." }, { kind: "other", moments: [1], why: "x" }],
@@ -149,7 +153,7 @@ const registry = () => new MediaRegistry({ dataDir });
 const ledger = () => new SceneSpendLedger(registry(), "understanding");
 const ok = (value: unknown, costUsd = 0.4): CallOutcome => ({ status: "succeeded", output: JSON.stringify(value), costUsd });
 const FREE: CallOutcome = { status: "failed", costUsd: 0, message: "signed out" };
-const STORY = { synopsis: "It happens.", people: [{ name: "Thom", named: true, labels: [], evidence: "Thom", look: "red scarf", role: "pilot", arc: "" }], threads: [], links: [], relationships: [], themes: [], corrections: [] };
+const STORY = { synopsis: "It happens.", people: [{ name: "Thom", named: true, notes: [], evidence: "Thom", look: "red scarf", role: "pilot", arc: "" }], threads: [], links: [], relationships: [], themes: [], corrections: [] };
 
 /** A model that watches each part as two moments and tells the whole, unless `outcome` says otherwise. */
 function model(outcome: (call: number, request: UnderstandingRequest) => CallOutcome | null | Promise<CallOutcome | null> = () => null) {

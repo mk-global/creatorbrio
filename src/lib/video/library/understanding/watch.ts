@@ -137,7 +137,7 @@ export function partFromAnswer(answer: Record<string, unknown>, shots: readonly 
     .filter(({ first, last }) => Number.isInteger(first) && Number.isInteger(last) && last >= first && last >= from && first < end)
     .sort((a, b) => a.first - b.first || a.last - b.last);
   if (given.length === 0) throw new AnswerRefused("the answer holds no moments of this part");
-  if (given[given.length - 1].last < from + (end - from) / 2) throw new AnswerRefused("the answer stops before half of this part");
+  if (given[given.length - 1].last + 1 < from + (end - from) / 2) throw new AnswerRefused("the answer stops before half of this part");
   const moments: WatchedMoment[] = [];
   let at = from;
   given.forEach(({ m, last }, i) => {

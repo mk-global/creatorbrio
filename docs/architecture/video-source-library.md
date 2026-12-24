@@ -255,6 +255,57 @@ Both are a person's, over the Production API's authority; agents are refused.
 No response, ledger entry or log holds dialogue, a summary or a path.
 The log events are `[video library] scenes_media_summarised`, `scenes_media_failed`, `scenes_media_held`, `scenes_media_error`, `scenes_call_unsettled`, `scenes_paused`, `scenes_lock_held`, `scenes_lock_error` and `scenes_error`, with ids, states, counts and dollars; a paid call that fails, is uncertain or is refused is logged as `scenes_media_failed` by media id, code and cost only.
 
+### Understanding: moments and stories
+
+Scene summaries are written from the dialogue alone, so what is only shown is not in them.
+Understanding watches each video with its dialogue, once, and keeps what an editor would want to find later (#534): its **moments**, and the **story** of the whole.
+It is made by itself for every video of every collection once its transcript and shots are there, beside scene summaries and never instead of them, and a video can be used before it is there.
+The types are in `src/types/understanding.ts`, everything else in `src/lib/video/library/understanding/`.
+
+- **A moment** is one thing happening over a run of whole shots, and moments tile the video.
+  It keeps apart what is **seen** and said, an editor's **reading** of it, which is an interpretation, and how each person's name is known: `named` by the footage there, from `context` established elsewhere, or `unknown`, a description.
+  It also has a place, kinds (a reaction, a reveal, a silence, titles and so on), the feeling, its best still, what it could carry as footage, and its worth to an editor from 0 to 3.
+- **The story** has a synopsis, the people with what names them, storylines, relationships, themes, and **links**: moments that mean more together, such as a set-up and its pay-off or a claim and the act that contradicts it.
+- **None of it is evidence** for a narrated claim by itself, and none of it is part of `MediaAnalysis` or the library's version, so videos already in production are not changed by it.
+  It is read with `readUnderstanding()`.
+- **How a video is watched** (`watch.ts`, `frames.ts`).
+  It is shown in parts of whole shots, at most 190 frames each, 504 pixels wide, from the preview copy: one frame for about every four seconds of a shot and at least one for every shot, each after its shot's number, times and words.
+  A part is told who was met so far and what happened just before.
+  Its last moment may be cut by its end, so the next part watches that one again whole.
+  The server makes every id and time from the shots: gaps and overlaps in an answer are closed, and an answer that is empty, stops before half its part or does not say what is seen is refused.
+- **The whole** (`story.ts`) is one more call, over the moments' notes and all the dialogue, without pictures.
+  Every distinct description the notes use is numbered, and the model says which numbers are the same person: a description given to exactly one person takes that person's name everywhere, and one given to two is left as it is.
+  It also corrects notes that the rest of the video shows to be wrong.
+- **Across a collection** the people that finished videos name are told to the next ones, the most frequent first and at most 40.
+  The first three videos of a collection are watched one at a time, so that its cast is established; after that two are watched at once.
+- **What it is made with.**
+  `claude-opus-5-6` at medium effort, through the Claude CLI and the person's sign-in with no tools, settings, memory or session (`caller.ts`).
+  The answer is plain JSON the server reads as untrusted text: the CLI's structured output takes a second turn that sends every picture again and cost about a third more.
+  An episode of 44 minutes takes about nine minutes and US$2.40.
+- **It is an investment and is kept.**
+  An understanding is `creatorbrio.understanding@<method>.<hash>`, with `understanding.json` and one still per moment in `stills/`, among the video's analyses, so for a folder indexed in place it is on that folder's drive.
+  It is read as long as its moments are the video's shots, whichever method or transcript made it, and a video that has one is never watched again by itself.
+  Another prompt, model or effort is another `METHOD_VERSION` or identity for videos still to come, never a reason to redo those done.
+- **Interruptions.**
+  Each finished part is kept in `analysis/.understanding-<version>/` until the whole is published by one rename, so a stop or a crash loses at most the calls under way.
+  The story is kept there before its stills are made, so a full drive costs no second call.
+- **What bounds the spending** is what goes wrong, as for scene summaries, and there is no total.
+  A call may cost US$3; the same part is paid for at most three times, then the video needs attention until the person's **Try now**; a call that cost nothing, or three paid ones in a row that gave nothing, makes everything wait, from a minute up to an hour.
+  Its own ledger and lock are in `data/video-media/understanding/` and work as the scene summaries' do.
+- **Pausing.**
+  A long series uses the person's Claude sign-in for hours, so Media Library can pause it, for every collection.
+  The parts under way are finished and kept, and the pause lasts through restarts (`paused` in the same folder).
+  A folder the person paused holds its videos too, and `CREATORBRIO_UNDERSTANDING=off` in the server's environment makes no call at all.
+
+| Route | Answers |
+|---|---|
+| `GET /api/video/library/collections/[id]/understanding` | each video's state (`waiting`, `pending`, `running` with the share watched, `understood` with its moments, `attention` with why), whether it is paused, what is in the way and the cost of all collections |
+| `POST /api/video/library/collections/[id]/understanding` | `{ action: "pause" \| "resume" \| "retry" }`; pausing and resuming are for every collection |
+| `GET /api/video/library/media/[id]/understanding` | the moments and story; 409 `not_ready` before there is one |
+| `GET /api/video/library/media/[id]/moments/[momentId]/still` | the moment's still, also for a page's image |
+
+A person only; agents are refused.
+
 ### Speech recognition
 
 A video with no text subtitle stream it could read is transcribed once, by whisper.cpp running locally (`src/lib/video/library/speech.ts`, #418); a video with one is never transcribed, whatever its subtitles hold.

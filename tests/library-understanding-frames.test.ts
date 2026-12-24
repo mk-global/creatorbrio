@@ -1,0 +1,58 @@
+/**
+ * The frames a video is watched by (#534), read by the real FFmpeg from a
+ * synthetic clip whose brightness says what time each frame is from.
+ */
+import { execFile } from "node:child_process";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { extractFrames, keepFrames } from "@/lib/video/library/understanding/frames";
+import { toolPath } from "@/lib/video/media/tools";
+import { FFMPEG_MISSING } from "./helpers/media-fixtures";
+
+const run = promisify(execFile);
+const S = 1_000_000;
+
+describe.skipIf(FFMPEG_MISSING)(`frames of a preview copy${FFMPEG_MISSING ? ` (skipped: ${FFMPEG_MISSING})` : ""}`, () => {
+  let dir: string;
+  let clip: string;
+  const signal = new AbortController().signal;
+  beforeAll(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "creatorbrio-frames-"));
+    clip = path.join(dir, "it's a clip, 100%.mp4");
+    // Each frame is 10 brighter for every second it is into the clip.
+    await run(toolPath("ffmpeg")!, ["-v", "error", "-f", "lavfi", "-i", "color=black:s=320x180:r=24000/1001:d=20,format=yuv420p,geq=lum='20+10*T':cb=128:cr=128", "-c:v", "libx264", "-qp", "4", "-pix_fmt", "yuv420p", clip]);
+  }, 60_000);
+  afterAll(() => rm(dir, { recursive: true, force: true }));
+
+  /** The second a frame is from, read back from its brightness. */
+  async function secondOf(file: string): Promise<number> {
+    const { stdout } = await run(toolPath("ffmpeg")!, ["-v", "error", "-i", file, "-vf", "scale=1:1:out_range=tv,format=yuv420p,extractplanes=y", "-f", "rawvideo", "-"], { encoding: "buffer" });
+    return (stdout[0] - 20) / 10;
+  }
+
+  it("gives the frame at each time asked for, in order, from the middle of a video too", async () => {
+    for (const [name, seconds] of [["whole", [0, 0.5, 3, 3.2, 11, 19]], ["middle", [12, 12.05, 15.5]]] as const) {
+      const files = await extractFrames(clip, seconds.map((s) => s * S), 160, path.join(dir, name), signal);
+      expect(files).toHaveLength(seconds.length);
+      const got = await Promise.all(files.map(secondOf));
+      for (const [i, s] of seconds.entries()) expect(Math.abs(got[i] - s), `${name} at ${s} s was ${got[i]} s`).toBeLessThan(0.3);
+    }
+  });
+
+  it("gives the last frame for a time past the end, and keeps one frame under two names", async () => {
+    const files = await extractFrames(clip, [18 * S, 19.99 * S, 19.99 * S], 160, path.join(dir, "end"), signal);
+    expect(files).toHaveLength(3);
+    const kept = path.join(dir, "kept");
+    await keepFrames(files, ["a.jpg", "b.jpg", "c.jpg"], kept);
+    expect((await readdir(kept)).sort()).toEqual(["a.jpg", "b.jpg", "c.jpg"]);
+    expect((await readFile(path.join(kept, "c.jpg"))).subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
+  });
+
+  it("fails when there is no frame at all, rather than going on without pictures", async () => {
+    await expect(extractFrames(clip, [60 * S], 160, path.join(dir, "none"), signal)).rejects.toThrow();
+  });
+});

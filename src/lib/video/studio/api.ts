@@ -19,10 +19,12 @@ import type {
   AutopilotRunView,
   CollectionRequest,
   CollectionScenesView,
+  CollectionUnderstandingView,
   DerivedFileName,
   FolderIndexView,
   FolderListingView,
   MediaAnalysisView,
+  MediaUnderstandingView,
   MediaView,
   NarrationVoicesView,
   PreviewView,
@@ -183,6 +185,21 @@ export class StudioApi {
     return this.call("POST", `/api/video/library/collections/${enc(collectionId)}/scenes`, { action: "retry" });
   }
 
+  /** How far the collection's videos are understood (#534), what is in the way and what it has cost. */
+  async collectionUnderstanding(collectionId: string): Promise<CollectionUnderstandingView> {
+    return this.call("GET", `/api/video/library/collections/${enc(collectionId)}/understanding`);
+  }
+
+  /** Pauses or resumes it for every collection, or has this one's videos that need attention tried again. */
+  changeUnderstanding(collectionId: string, action: "pause" | "resume" | "retry"): Promise<unknown> {
+    return this.call("POST", `/api/video/library/collections/${enc(collectionId)}/understanding`, { action });
+  }
+
+  /** One video's moments and story. */
+  async mediaUnderstanding(mediaId: string): Promise<MediaUnderstandingView> {
+    return this.call("GET", `/api/video/library/media/${enc(mediaId)}/understanding`);
+  }
+
   /** Puts an imported media in a collection (#420), which gives it the collection's rights. */
   addToCollection(collectionId: string, mediaId: string): Promise<unknown> {
     return this.call("POST", `/api/video/library/collections/${enc(collectionId)}/media`, { mediaId });
@@ -310,6 +327,11 @@ export function auditionAudioUrl(id: string): string {
 /** Where a media element reads a derived file; the media-element rule lets it omit the Studio header. */
 export function mediaFileUrl(mediaId: string, name: DerivedFileName): string {
   return `/api/video/media/${enc(mediaId)}/files/${enc(name)}`;
+}
+
+/** Where an image reads the still of a moment (#534). */
+export function momentStillUrl(mediaId: string, momentId: string): string {
+  return `/api/video/library/media/${enc(mediaId)}/moments/${enc(momentId)}/still`;
 }
 
 /** Where a render's file is downloaded (or, for `video.mp4`, played). */
