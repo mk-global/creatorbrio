@@ -450,8 +450,7 @@ A person describes what happens, what is shown or what it should mean, or pastes
   It is bound by the same 120 nearest entries and 20 results, so over a long series it gives the strongest instances and not every one.
 
 Both calls are `claude-sonnet-5-6` at low effort, through the same launcher as the understanding's (`caller.ts`): on the person's Claude subscription or not at all.
-Together they took some ten seconds, and about US$0.07 at list prices, with the shorter notes of the first viewing method.
-The notes kept now are longer, about 130,000 characters for 160 entries at most, and have not been measured.
+Together they took 13 to 16 seconds and what would cost US$0.13 to 0.15 at list prices, in twelve requests over fifteen episodes on 2026-12-25; they read at most 160 entries, about 130,000 characters.
 An answer is kept in `data/video-media/moment-search/`, and the same request over the same notes is answered from there.
 An identical request made meanwhile joins the search under way.
 A search belongs to the server: it goes on to its end and its answer is kept when the page that asked is closed or reloaded.
