@@ -12,6 +12,13 @@ import { cutTimes } from "../shots";
 const REACH_S = 0.12;
 const REPORT_BYTES = 4 * 1024 * 1024;
 
+/** The windows as one sum. FFmpeg refuses an expression nested deeper than 100, and each term of a plain a+b+c nests one deeper, so it is halved instead. */
+function anyOf(windows: readonly string[]): string {
+  if (windows.length === 1) return windows[0];
+  const half = windows.length >> 1;
+  return `(${anyOf(windows.slice(0, half))}+${anyOf(windows.slice(half))})`;
+}
+
 /**
  * Writes the frame at each of `timesUs` (in order) into `dir` as JPEGs
  * `width` wide, and resolves with a file for each, in the same order. A time
@@ -23,7 +30,7 @@ export async function extractFrames(file: string, timesUs: readonly number[], wi
   const from = Math.max(0, timesUs[0] / 1_000_000 - 1);
   const until = timesUs[timesUs.length - 1] / 1_000_000 + 1;
   const wanted = timesUs.map((us) => us / 1_000_000 - from);
-  const windows = wanted.map((t) => `between(t,${t.toFixed(3)},${(t + REACH_S).toFixed(3)})`).join("+");
+  const windows = anyOf(wanted.map((t) => `between(t,${t.toFixed(3)},${(t + REACH_S).toFixed(3)})`));
   // `print` passes over a frame that carries no metadata, so each one is given some.
   const { stdout } = await runTool(
     "ffmpeg",

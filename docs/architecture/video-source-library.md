@@ -265,6 +265,7 @@ The types are in `src/types/understanding.ts`, everything else in `src/lib/video
 - **A moment** is one thing happening over a run of whole shots, and moments tile the video.
   It keeps apart what is **seen** and said, an editor's **reading** of it, which is an interpretation, and how each person's name is known: `named` by the footage there, from `context` established elsewhere, or `unknown`, a description.
   It also has a place, kinds (a reaction, a reveal, a silence, titles and so on), the feeling, its best still, what it could carry as footage, and its worth to an editor from 0 to 3.
+  The still is the very picture the model named: the pictures of a shot shown by several are numbered, because a long shot changes and a missed cut can leave two scenes in one.
 - **The story** has a synopsis, the people with what names them, storylines, relationships, themes, and **links**: moments that mean more together, such as a set-up and its pay-off or a claim and the act that contradicts it.
 - **None of it is evidence** for a narrated claim by itself, and none of it is part of `MediaAnalysis` or the library's version, so videos already in production are not changed by it.
   It is read with `readUnderstanding()`.

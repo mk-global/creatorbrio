@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { extractFrames, keepFrames } from "@/lib/video/library/understanding/frames";
+import { PART_FRAMES } from "@/lib/video/library/understanding/watch";
 import { toolPath } from "@/lib/video/media/tools";
 import { FFMPEG_MISSING } from "./helpers/media-fixtures";
 
@@ -41,6 +42,13 @@ describe.skipIf(FFMPEG_MISSING)(`frames of a preview copy${FFMPEG_MISSING ? ` (s
       const got = await Promise.all(files.map(secondOf));
       for (const [i, s] of seconds.entries()) expect(Math.abs(got[i] - s), `${name} at ${s} s was ${got[i]} s`).toBeLessThan(0.3);
     }
+  });
+
+  it("gives as many frames as a whole part shows", async () => {
+    const seconds = Array.from({ length: PART_FRAMES }, (_, i) => (i * 19) / PART_FRAMES);
+    const files = await extractFrames(clip, seconds.map((s) => Math.round(s * S)), 160, path.join(dir, "part"), signal);
+    expect(files).toHaveLength(PART_FRAMES);
+    for (const i of [0, 99, 100, PART_FRAMES - 1]) expect(Math.abs((await secondOf(files[i])) - seconds[i])).toBeLessThan(0.3);
   });
 
   it("gives the last frame for a time past the end, and keeps one frame under two names", async () => {

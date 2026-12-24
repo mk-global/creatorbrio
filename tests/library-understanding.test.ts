@@ -49,6 +49,20 @@ describe("a part of a video", () => {
     expect(text).toContain("[Shot 2, 0:04.0-0:08.0]\nSaid at 0:05.0: Look Celia, we have to go.");
     expect(text).not.toContain("jerk");
     expect(items.filter((i) => "frameUs" in i)).toHaveLength(3);
+    // A shot shown by one picture needs no number for it.
+    expect(text).not.toContain("picture 1");
+  });
+
+  it("keeps the very picture that is named, of a long shot shown by several", () => {
+    const shots = shotsOf(16, 4);
+    expect(partInput(shots, 0, 2, [], [], []).flatMap((i) => ("text" in i ? [i.text] : ["*"])).slice(0, 4)).toEqual([expect.stringContaining("Shot 1, picture 1 of 4, at 0:02.0:"), "*", "Shot 1, picture 2 of 4, at 0:06.0:", "*"]);
+    const stillOf = (still: unknown) => partFromAnswer({ moments: [moment(1, 2, { still })] }, shots, 0, 2).moments[0].still.atUs;
+    expect(stillOf({ shot: 1, picture: 4, shows: "a door" })).toBe(14 * S);
+    expect(stillOf({ shot: 1, picture: 1, shows: "a door" })).toBe(2 * S);
+    // Without a picture it holds, the middle one.
+    for (const picture of [undefined, 0, 9, "x"]) expect(stillOf({ shot: 1, picture })).toBe(10 * S);
+    // A picture number says nothing about another shot.
+    expect(stillOf({ shot: 7, picture: 1 })).toBe(10 * S);
   });
 
   it("lays an answer's moments end to end over its shots, whatever gaps and overlaps it holds", () => {
