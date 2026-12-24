@@ -83,6 +83,7 @@ What the person set meanwhile in items of a list, where they stand, is laid over
 An item is known by most of what it held, never by its place in the list, and the words the change wrote for a list that stays theirs have to be asked for again.
 A video that takes the library's version keeps its own items when their fields differ: a field that is gone is left out, and a new one is taken from an item that says the same or is empty (`keepValues`).
 A change keeps the description the person sees in About.
+Where words became a number or a number words, a plain figure is kept (`1867`, `3,400,000`, `85%`) and anything else is left empty.
 Words that no longer fit their field are cut to it.
 
 Claude is sent the request, the brand's name, colours, fonts and style words, the graphic it starts from with its words, and pictures of the graphic with a stand-in for every photograph.
@@ -153,6 +154,7 @@ None of that exists yet, and nothing here is a stub for it.
 - Typefaces are the eight bundled families in latin and latin-ext; a brand's font is matched to the closest.
 - A graphic has no sound.
 - After a change to a list, the number of items it held then is what its pace was made for, so items added later share that time and arrive faster.
+- When a field of a list was taken out and another put in, a video that takes that version has the new field empty, because what the old one said may have told who an item is.
 - When a design's single name field is split or renamed, a video that takes that version shows the library's words in the new fields until they are filled in, which its preview shows before it is saved.
 - A graphic is changed as a whole, in words or by its properties; there is no layer or keyframe editor.
 - An export of full-screen graphics takes a few seconds for each second of video.

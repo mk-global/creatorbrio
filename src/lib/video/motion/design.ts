@@ -594,8 +594,23 @@ export function readMotionGraphic(value: unknown): Reading<MotionGraphic> {
   return reading(r, graphic);
 }
 
-/** A value as a field takes it now: cut or brought into range when it has less room, undefined when it is of another kind. */
+/** Text that is one plain number, as "1867", "3,400,000" or "85%"; null for any other. */
+function numberIn(text: string): number | null {
+  const plain = /^[$€£¥]?\s*([-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*%?$/.exec(text.trim());
+  return plain ? Number(plain[1].replaceAll(",", "")) : null;
+}
+
+/**
+ * A value as a field takes it now: cut or brought into range when it has less
+ * room. Between words and numbers it is the same figure or, when it cannot be,
+ * empty: never undefined, for which another's figure would be shown.
+ */
 function fitted(value: MotionFieldValue, field: FieldInput): MotionFieldValue | undefined {
+  if (field.type === "number" && typeof value === "string") {
+    const number = numberIn(value);
+    return number !== null && number >= field.min && number <= field.max ? number : emptyValue(field);
+  }
+  if (field.type === "text" && typeof value === "number") return String(value).length <= field.max ? String(value) : "";
   // A lenient reader drops pictures, which are a designer's to leave out and a person's to keep.
   for (const lenient of field.type === "image" ? [false] : [false, true]) {
     const r = new DesignReader(lenient);
@@ -669,9 +684,9 @@ export function keepValues(design: MotionDesign, before: MotionValues, filled: M
       if (Object.keys(own).length > 0) shared = true;
       const now = content[input.id] as Item[];
       const same = now[sameItem(own, now, input.item)];
-      // Words in a field that is gone may have said who it is, as a name that was split: then the other must say them too.
-      const lost = Object.entries(item).flatMap(([id, value]) => (typeof value === "string" && !input.item.some((f) => f.id === id) ? wordsIn(value) : []));
-      const said = same ? Object.values(same).flatMap((value) => (typeof value === "string" ? wordsIn(value) : [])) : [];
+      // What a field that is gone said may have told who it is or how much, as a name that was split: then the other must say it too.
+      const lost = Object.entries(item).flatMap(([id, value]) => (input.item.some((f) => f.id === id) ? [] : wordsIn(value)));
+      const said = same ? Object.values(same).flatMap(wordsIn) : [];
       return { ...emptyItem(input), ...(lost.every((word) => said.includes(word)) ? same : {}), ...own };
     });
     while (items.length < input.min) items.push(emptyItem(input));
@@ -681,7 +696,7 @@ export function keepValues(design: MotionDesign, before: MotionValues, filled: M
   return kept;
 }
 
-const wordsIn = (text: string): string[] => text.toLowerCase().split(/\s+/).filter(Boolean);
+const wordsIn = (value: MotionFieldValue): string[] => (typeof value === "object" ? [] : String(value).toLowerCase().split(/\s+/).filter(Boolean));
 
 const emptyItem = (input: ListInput): Item => Object.fromEntries(input.item.map((field) => [field.id, emptyValue(field)]));
 

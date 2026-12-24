@@ -352,6 +352,43 @@ describe("what a changed design carries over", () => {
       const spaced = { ...was, values: { people: [mine[0], { who: "Cy  Hale\u00a0Jr", age: 1, face: c }] } };
       expect(says(answered(spaced, (d) => void list(d).default.shift()), spaced).people).toEqual([spaced.values.people[1]]);
     });
+    it("keeps a figure when words become a number or a number words, and never shows another's", () => {
+      const [year, count] = [{ id: "when", type: "number", label: "When", min: 0, max: 9_999_999 }, { id: "when", type: "text", label: "When", max: 20 }];
+      const cases: [Item, Item, unknown[], unknown[]][] = [
+        [count, year, ["1867", "3,400,000", "85%", "about 90"], [1867, 3_400_000, 85, 0]],
+        [year, count, [1867, 85], ["1867", "85"]],
+      ];
+      for (const [old, now, given, want] of cases) {
+        const items = given.map((when, i) => ({ who: `P${i}`, when }));
+        const start = { design: withList([who, old], [{ who: "S" }]), values: { people: items }, style: {}, speed: 1 } as unknown as typeof was;
+        const library = withList([who, now], items.map((p) => ({ ...p, when: now === year ? 7 : "about 7" })));
+        const clip = { ...graphic(start.design), values: start.values } as unknown as MotionGraphic;
+        const whens = (v: MotionGraphic["values"]) => (v.people as Item[]).map((p) => p.when);
+        expect(whens(contentOf(library, refreshed(clip, { design: library, values: {}, style: {}, speed: 1 } as Parameters<typeof refreshed>[1]).values))).toEqual(want);
+        // The last one is set while the change is made.
+        const before = { ...start, values: { people: [...items.slice(0, -1), { who: "P9", when: old === year ? 1 : "1" }] } } as unknown as typeof was;
+        const change = { design: library, values: {} };
+        expect(whens(contentOf(library, carryContent(change, before, start).values)).at(-1)).toEqual(want.at(-1));
+      }
+      // A number whose field was renamed is not the library's either.
+      const amount = { ...count, id: "amount" };
+      const start = { ...graphic(withList([who, year], [{ who: "S" }])), values: { people: [{ who: "Users", when: 3_400_000 }] } } as unknown as MotionGraphic;
+      const renamed = withList([who, amount], [{ who: "Users", amount: "1.2M" }]);
+      expect(contentOf(renamed, refreshed(start, { design: renamed, values: {}, style: {}, speed: 1 } as Parameters<typeof refreshed>[1]).values).people).toEqual([{ who: "Users", amount: "" }]);
+      // And one that stands alone, in a video or set meanwhile.
+      const alone = (input: Item) => {
+        const read = readMotionDesign({ ...design("quote"), inputs: [...design("quote").inputs, { id: "figure", label: "Figure", ...input }] });
+        if (!read.ok) throw new Error(JSON.stringify(read.issues));
+        return read.value;
+      };
+      const [asText, asNumber] = [alone({ type: "text", max: 20, default: "about 87%" }), alone({ type: "number", min: 0, max: 100, default: 87 })];
+      for (const [from, to, given, want] of [[asNumber, asText, 85, "85"], [asText, asNumber, "85%", 85], [asText, asNumber, "most", 0]] as const) {
+        const base = { design: from, values: {}, style: {}, speed: 1 };
+        const set = { ...base, values: { figure: given } };
+        expect(refreshed({ ...graphic(from), values: set.values }, { ...base, design: to } as Parameters<typeof refreshed>[1]).values.figure).toBe(want);
+        expect(carryContent({ design: to, values: {} }, base, set).values.figure).toBe(want);
+      }
+    });
     it("takes a new number that nobody told for empty", () => {
       const year = { id: "year", type: "number", label: "Year", min: 0, max: 3000 };
       for (const none of [null, ""]) {
