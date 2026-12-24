@@ -23,6 +23,7 @@ It is the single renderer of ADR decision 3: the Studio preview follows the same
 
 `compile()` (`compile.ts`) is a pure function from a production, the registered media and a profile to a `RenderPlan` (`plan.ts`) or a list of issues.
 The plan is the one description of picture, sound and graphics that export and preview both follow.
+An input whose sound is not its file's first track names the track (`audioTrack`, [which sound track is used](video-media-registry.md#which-sound-track-is-used), #544), so automatic production makes an export again that was mixed from another track.
 Timeline positions are integer frames at the canvas frame rate, source positions integer microseconds, and sizes integer pixels.
 
 **Issues.** Each issue has a code, a JSON pointer into the stored document such as `/timeline/tracks/2/clips/0/capability/params/cues/1/text`, a message and, where it applies, the clip id.

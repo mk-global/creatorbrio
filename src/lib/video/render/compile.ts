@@ -529,6 +529,7 @@ class Compilation {
       rotation: picture?.rotation ?? 0,
       dynamicRange: picture?.dynamicRange ?? "sdr",
       hasAudio: record.facts.audio !== undefined,
+      ...(record.facts.audio?.track ? { audioTrack: record.facts.audio.track } : {}),
       ...(record.facts.durationUs !== undefined ? { durationUs: record.facts.durationUs } : {}),
     });
   }

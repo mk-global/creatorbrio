@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 // The source script (#477, A4 of #398): in a run made from a source collection, the story director writes narrator
@@ -484,6 +484,24 @@ describe("a run made from a source collection", () => {
     expect(report.findings).toContainEqual(expect.objectContaining({ code: "dialogue_not_realized", severity: "material", sceneId: scene.id, message: DIALOGUE_MOVED }));
     expect(clipsOf(await doc(), scene.id)).toEqual(kept);
     expect(renders(report)).toEqual([["skipped", "dialogue_not_realized"]]);
+  });
+
+  it("makes its export again when its footage's own sound is a later track, though every word stays the same, and else keeps it (#544)", { timeout: 120_000 }, async () => {
+    const objects = path.join(ws.workdir, "video-media", "objects");
+    const file = path.join(objects, CLIP, "record.json");
+    const picture = { codec: "h264", width: 1920, height: 1080, rotation: 0, frameRate: { num: 30, den: 1 }, variableFrameRate: false, pixelFormat: "yuv420p", bitDepth: 8, color: { primaries: "bt709", transfer: "bt709", matrix: "bt709", range: "tv" }, dynamicRange: "sdr" };
+    let clock = 0;
+    const withSound = async (audio: object) => {
+      const record = JSON.parse(await readFile(file, "utf8"));
+      await writeFile(file, JSON.stringify({ ...record, facts: { ...record.facts, video: picture, audio: { codec: "aac", sampleRate: 48_000, channels: 2, ...audio } } }));
+      await utimes(objects, new Date(), new Date(Date.now() + (clock += 1000)));
+      return renders((await pass()).report).map(([outcome]) => outcome);
+    };
+    expect(await withSound({})).toEqual(["ran"]);
+    // Looked at, and the first track is the film's.
+    expect(await withSound({ track: 0 })).toEqual(["reused"]);
+    expect(await withSound({ track: 1, channels: 6 })).toEqual(["ran"]);
+    expect(await withSound({ track: 1, channels: 6 })).toEqual(["reused"]);
   });
 
   it("keeps the footage of a quoted line a person reworded while its transcript is the one it was quoted from (#544)", { timeout: 120_000 }, async () => {
