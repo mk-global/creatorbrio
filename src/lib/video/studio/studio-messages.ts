@@ -73,6 +73,10 @@ export function scenesErrorMessage(error: ApiErrorLike): string {
   }
 }
 
+export function understandingErrorMessage(error: ApiErrorLike): string {
+  return error.code === "network_error" ? UNREACHABLE : `That was not done: ${error.message}`;
+}
+
 export function retryErrorMessage(error: ApiErrorLike): string {
   switch (error.code) {
     case "job_not_failed":

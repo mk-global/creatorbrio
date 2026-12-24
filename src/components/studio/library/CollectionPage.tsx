@@ -3,8 +3,8 @@
 /**
  * One collection in Media Library (#507): its seasons and episodes with what
  * each is ready for, a search of what is said in them, and beside them the
- * indexing of its folders, where everything is kept, its scene summaries and
- * its rights.
+ * indexing of its folders, where everything is kept, its scene summaries, how
+ * many videos were watched, and its rights.
  */
 import { useMemo, useState } from "react";
 import { ChevronRight, Clapperboard, Clock, FolderPlus } from "lucide-react";
@@ -20,6 +20,8 @@ import { FolderProgress, rescanRetries } from "./FolderProgress";
 import { Modal } from "./Modal";
 import { PlayMedia } from "./PlayMedia";
 import { ScenesPanel } from "./ScenesPanel";
+import { UnderstandingPanel } from "./UnderstandingPanel";
+import { useUnderstanding } from "./useUnderstanding";
 
 /** A video in the library, or the name of one its folder has still to bring in. */
 type Item = { mediaId: string } | { waiting: string };
@@ -54,6 +56,9 @@ export function CollectionPage({
   const nameOf = (item: Item) => ("waiting" in item ? item.waiting : (media.get(item.mediaId)?.originalName ?? item.mediaId));
   const isReady = (item: Item) => "mediaId" in item && readiness.get(item.mediaId)?.state === "ready";
   const ready = collection.mediaIds.filter((id) => readiness.get(id)?.state === "ready").length;
+  const { understanding, reload } = useUnderstanding(collection.id, ready);
+  const held = folders.some((f) => f.state === "paused" && !f.message);
+  const titleById = (id: string) => titleOf(media.get(id)?.originalName ?? "");
   const lengthUs = collection.mediaIds.reduce((sum, id) => sum + (media.get(id)?.facts.durationUs ?? 0), 0);
   const copied = collection.mediaIds.filter((id) => media.has(id) && !media.get(id)!.inPlace).length;
 
@@ -95,7 +100,8 @@ export function CollectionPage({
           {folders.map((f) => (
             <FolderProgress key={f.id} folder={f} onChanged={onFolderChanged} />
           ))}
-          {scenes && <ScenesPanel key={collection.id} collectionId={collection.id} scenes={scenes} held={folders.some((f) => f.state === "paused" && !f.message)} nameOf={(id) => titleOf(media.get(id)?.originalName ?? "")} onRetried={onScenesRetried} />}
+          {scenes && <ScenesPanel key={collection.id} collectionId={collection.id} scenes={scenes} held={held} nameOf={titleById} onRetried={onScenesRetried} />}
+          {understanding && <UnderstandingPanel key={`${collection.id}-understanding`} view={understanding} held={held} nameOf={titleById} onChanged={reload} />}
           <Rights collection={collection} copied={copied} />
         </aside>
 
@@ -124,8 +130,8 @@ export function CollectionPage({
         </div>
       </div>
       {playing && (
-        <Modal title={titleOf(media.get(playing)?.originalName ?? "")} onClose={() => setPlaying(null)} width={960}>
-          <PlayMedia mediaId={playing} media={media.get(playing)} readiness={readiness.get(playing)} />
+        <Modal title={titleById(playing)} onClose={() => setPlaying(null)} width={960}>
+          <PlayMedia mediaId={playing} media={media.get(playing)} readiness={readiness.get(playing)} watched={understanding?.media.some((m) => m.mediaId === playing && m.state === "understood") ?? false} />
         </Modal>
       )}
     </SectionPage>
