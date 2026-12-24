@@ -65,6 +65,12 @@ describe("a part of a video", () => {
     expect(stillOf({ shot: 7, picture: 1 })).toBe(10 * S);
   });
 
+  it("keeps the times of the shots with credits printed over them, its own only", () => {
+    const printedOf = (printed: unknown) => partFromAnswer({ moments: [moment(1, 3, { printed }), moment(4, 5)] }, numbered(5), 0, 5).moments.map((m) => m.printed);
+    expect(printedOf([2, 3, 4])).toEqual([[{ startUs: 4 * S, endUs: 8 * S }, { startUs: 8 * S, endUs: 12 * S }], []]);
+    for (const none of [undefined, [], "2", [0, 9, "x", null]]) expect(printedOf(none)).toEqual([[], []]);
+  });
+
   it("lays an answer's moments end to end over its shots, whatever gaps and overlaps it holds", () => {
     const shots = numbered(10);
     const { moments, next } = partFromAnswer({ moments: [moment(2, 3), moment(3, 5), moment(8, 9)], people: [] }, shots, 0, 10);
@@ -86,7 +92,7 @@ describe("a part of a video", () => {
     expect(() => partFromAnswer({ moments: [moment(1, 4)] }, shots, 0, 20)).toThrow("before half");
     expect(() => partFromAnswer({ moments: [moment(1, 20, { seen: " " })] }, shots, 0, 20)).toThrow("what is seen");
     const [m] = partFromAnswer({ moments: [moment(1, 20, { kinds: ["reveal", "nonsense"], worth: 9, people: [{ who: "Thom", basis: "sure" }], still: { shot: 99 } })] }, shots, 0, 20).moments;
-    expect([m.kinds, m.worth, m.people]).toEqual([["reveal"], 0, [{ who: "Thom", basis: "unknown" }]]);
+    expect([m.kinds, m.worth, m.people, m.printed]).toEqual([["reveal"], 0, [{ who: "Thom", basis: "unknown" }], []]);
     expect(m.still.atUs).toBeLessThan(80 * S);
   });
 

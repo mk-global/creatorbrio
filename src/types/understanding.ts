@@ -42,6 +42,8 @@ export interface Moment {
   feeling: string;
   /** The best single picture in it. */
   still: { atUs: number; shows: string };
+  /** The shots in it with credits, a title or a caption printed over the picture, as times. Not writing in the scene itself. */
+  printed: Array<{ startUs: number; endUs: number }>;
   /** How it looks and what it could carry as footage under narration. */
   picture: string;
   /** 3 a moment to build on, 2 strong, 1 useful, 0 nothing an editor would want. */

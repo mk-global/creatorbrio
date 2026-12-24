@@ -43,7 +43,7 @@ afterAll(async () => {
   await rm(workdir, { recursive: true, force: true });
 });
 
-const moment = (id: string, first: number, last: number) => ({ id, startUs: SHOTS_A[first].startUs, endUs: SHOTS_A[last].endUs, firstShotId: SHOTS_A[first].id, lastShotId: SHOTS_A[last].id, newScene: true, place: "a bridge", seen: "They look at the water.", people: [], kinds: ["silence"], reading: "", feeling: "", still: { atUs: SHOTS_A[first].startUs, shows: "water" }, picture: "", worth: 3 });
+const moment = (id: string, first: number, last: number) => ({ id, startUs: SHOTS_A[first].startUs, endUs: SHOTS_A[last].endUs, firstShotId: SHOTS_A[first].id, lastShotId: SHOTS_A[last].id, newScene: true, place: "a bridge", seen: "They look at the water.", people: [], kinds: ["silence"], reading: "", feeling: "", still: { atUs: SHOTS_A[first].startUs, shows: "water" }, printed: [], picture: "", worth: 3 });
 const STORY = { synopsis: "Two people part.", people: [], threads: [], links: [], relationships: [], themes: [] };
 
 beforeEach(async () => {

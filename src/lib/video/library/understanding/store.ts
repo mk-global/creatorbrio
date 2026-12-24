@@ -65,7 +65,7 @@ export function momentsFit(moments: unknown, shots: readonly Shot[]): moments is
     const last = at.get(m?.lastShotId);
     if (first !== next || last === undefined || last < first || m.id !== `m${String(i + 1).padStart(4, "0")}`) return false;
     if (m.startUs !== shots[first].startUs || m.endUs !== shots[last].endUs) return false;
-    if (typeof m.seen !== "string" || typeof m.reading !== "string" || !Array.isArray(m.people) || !Array.isArray(m.kinds)) return false;
+    if (typeof m.seen !== "string" || typeof m.reading !== "string" || !Array.isArray(m.people) || !Array.isArray(m.kinds) || !Array.isArray(m.printed)) return false;
     if (!(m.still?.atUs >= m.startUs && m.still.atUs < m.endUs)) return false;
     next = last + 1;
   }
