@@ -11,12 +11,16 @@
  *    times. A look that fails, or a correction that cannot be drawn, leaves
  *    the design as it was: a graphic is never lost to its polish.
  *
- * Every call is bounded in time and in cost. The caller is a seam for tests.
+ * Every call is bounded in time and in cost, a request makes at most
+ * `MAX_CALLS`, corrections and failures included, and each runs on the
+ * person's Claude subscription or not at all (`claude-subscription.ts`). What
+ * each used is told to `onCall`. The caller is a seam for tests.
  */
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { parseStructuredResult, runStructuredClaude, structuredClaudeArgs } from "@/lib/structured-claude";
+import { runOnSubscription } from "@/lib/claude-subscription";
+import { parseStructuredResult, structuredClaudeArgs } from "@/lib/structured-claude";
 import { OVERRIDE_VARIABLES } from "@/lib/video/autopilot/runtime";
 import type { CapabilityIssue } from "@/lib/video/capabilities/types";
 import type { Brand } from "@/types/brand";
@@ -30,11 +34,19 @@ import { DESIGN_SCHEMA, DESIGNER_PROMPT, REVIEW_PROMPT, REVIEW_SCHEMA } from "./
 import { type CanvasLayout, type MotionDesign, type MotionGraphic, type MotionValues } from "./types";
 
 export const MOTION_MODEL = "opus";
-/** How long one call may take, and the most it may cost: several times what one normally does. */
+/** How long one call may take: several times what one normally does. */
 const TIMEOUT_MS = 360_000;
-const CAP_USD = 3;
+/**
+ * One call may use at most USD 3 at list prices (the founder's limit). The CLI looks at its
+ * ceiling between answers and lets the one that passes it end, so it stops at 2 and an answer
+ * is kept to a length that costs well under the 1 between them.
+ */
+const CAP_USD = 2;
+const ANSWER_TOKENS = 32_000;
 const REPAIRS = 2;
 const LOOKS = 2;
+/** The most calls one request may make (the founder's limit). */
+export const MAX_CALLS = 1 + REPAIRS + LOOKS;
 
 export interface MotionCall {
   system: string;
@@ -44,30 +56,50 @@ export interface MotionCall {
   files: ReadonlyMap<string, Buffer>;
   effort: "low" | "medium";
   signal: AbortSignal;
+  /** Told what the call used, once, when it is known. */
+  used?(call: CallUsage): void;
+}
+/** What one call used. */
+export interface CallUsage {
+  /** What it would have cost at list prices, as the CLI estimates it; null when it was stopped before it said. */
+  estimatedUsd: number | null;
 }
 export type MotionCaller = (call: MotionCall) => Promise<unknown>;
 
 /** Why a graphic could not be made, in words for the person. */
 export class MotionFailure extends Error {
-  constructor(readonly code: "assistant_unavailable" | "assistant_failed" | "timed_out" | "design_refused" | "cancelled", message: string) {
+  constructor(readonly code: "assistant_unavailable" | "assistant_failed" | "no_subscription" | "plan_limit" | "timed_out" | "design_refused" | "cancelled", message: string) {
     super(message);
   }
 }
 
-/** The Claude CLI as the designer's caller: the chosen model and effort, nothing from the person's settings. */
-export const claudeMotionCaller = (model = MOTION_MODEL): MotionCaller => async ({ system, schema, input, files, effort, signal }) => {
+const REFUSED = {
+  no_subscription: "Motion graphics use your Claude subscription and nothing billed separately. Sign in to Claude Code with your Claude account, then try again.",
+  plan_limit: "Your Claude plan is at its limit, and motion graphics never use paid extra usage. Try again when your plan resets.",
+} as const;
+
+/** The Claude CLI as the designer's caller: the chosen model and effort, the person's subscription, nothing from their settings. */
+export const claudeMotionCaller = (model = MOTION_MODEL): MotionCaller => async ({ system, schema, input, files, effort, signal, used }) => {
   const workDir = await mkdtemp(path.join(/*turbopackIgnore: true*/ os.tmpdir(), "creatorbrio-motion-"));
   try {
     for (const [name, bytes] of files) await writeFile(path.join(/*turbopackIgnore: true*/ workDir, name), bytes);
     const listed = [...files.keys()].map((name) => `- ${path.join(/*turbopackIgnore: true*/ workDir, name)}`);
-    const args = [...structuredClaudeArgs(workDir, { systemPrompt: system, schema, budgetUsd: CAP_USD }), "--model", model, "--effort", effort];
+    const args = [...structuredClaudeArgs(workDir, { systemPrompt: system, schema, budgetUsd: CAP_USD, stream: true }), "--model", model, "--effort", effort];
     const env = { ...process.env };
     for (const name of OVERRIDE_VARIABLES) delete env[name];
-    const outcome = await runStructuredClaude(args, workDir, listed.length > 0 ? `${input}\n\nPICTURE FILES to read:\n${listed.join("\n")}` : input, TIMEOUT_MS, signal, env);
+    env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(ANSWER_TOKENS);
+    const call = await runOnSubscription(args, workDir, listed.length > 0 ? `${input}\n\nPICTURE FILES to read:\n${listed.join("\n")}` : input, TIMEOUT_MS, signal, env);
+    if (call.refused) {
+      if (call.started) used?.({ estimatedUsd: null });
+      throw new MotionFailure(call.refused, REFUSED[call.refused]);
+    }
+    const { outcome } = call;
+    const result = parseStructuredResult(outcome.stdout);
+    const cost = result?.total_cost_usd;
+    if (!outcome.startError) used?.({ estimatedUsd: typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : null });
     if (outcome.cancelled) throw new MotionFailure("cancelled", "Stopped.");
     if (outcome.startError) throw new MotionFailure("assistant_unavailable", "Claude Code could not be started. Check that it is installed and signed in.");
     if (outcome.timedOut) throw new MotionFailure("timed_out", "This took too long. Try again, or describe something simpler.");
-    const result = parseStructuredResult(outcome.stdout);
     if (outcome.exitCode === 0 && result && !result.is_error && result.structured_output !== undefined) return result.structured_output;
     throw new MotionFailure(result && (result.total_cost_usd ?? 0) > 0 ? "assistant_failed" : "assistant_unavailable", result && (result.total_cost_usd ?? 0) > 0 ? "Claude did not finish this graphic. Try again." : "Claude did not answer. Check that Claude Code is signed in and has usage left.");
   } finally {
@@ -98,6 +130,8 @@ export interface MakerHooks {
   onStage(stage: JobStage): void;
   /** A graphic that can already be used, before it is looked at. */
   onDraft(result: MotionResult): Promise<void>;
+  /** After every call that was made, whatever came of it. */
+  onCall?(usage: CallUsage): Promise<void>;
 }
 
 export interface MakerOptions {
@@ -108,7 +142,7 @@ export interface MakerOptions {
 
 /** Makes, changes or varies one graphic; throws `MotionFailure` when nothing usable came of it. */
 export async function makeGraphic(request: MotionRequest, hooks: MakerHooks, options: MakerOptions = {}): Promise<MotionResult> {
-  const caller = options.caller ?? claudeMotionCaller();
+  const caller = counted(options.caller ?? claudeMotionCaller(), hooks);
   const { signal } = hooks;
   const asked = brief(request);
   hooks.onStage("designing");
@@ -142,6 +176,21 @@ export async function makeGraphic(request: MotionRequest, hooks: MakerHooks, opt
     }
   }
   return result;
+}
+
+/** The caller, held to `MAX_CALLS` for the request and with every call it makes told to `onCall`. */
+function counted(caller: MotionCaller, hooks: MakerHooks): MotionCaller {
+  let calls = 0;
+  return async (call) => {
+    if (calls >= MAX_CALLS) throw new MotionFailure("assistant_failed", "Claude did not finish this graphic. Try again.");
+    calls++;
+    const said: CallUsage[] = [];
+    try {
+      return await caller({ ...call, used: (usage) => void said.push(usage) });
+    } finally {
+      for (const usage of said) await hooks.onCall?.(usage);
+    }
+  };
 }
 
 /** What the designer changed after seeing it, or null when it stands. */

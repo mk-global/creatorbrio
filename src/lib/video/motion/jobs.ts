@@ -5,8 +5,9 @@
  *
  * - `AT_ONCE` are worked on together and at most `WAITING` wait; beyond that a
  *   new one is refused, so a mistake or a loop cannot start calls without end.
- *   Each makes a bounded number of calls (`assistant.ts`); there is no budget
- *   to set.
+ *   Each makes a bounded number of calls on the person's Claude subscription
+ *   (`assistant.ts`); there is no total and no budget to set. What each used,
+ *   and each month's sum, is kept with the jobs and shown.
  * - Two changes to one graphic are made one after the other, each from what the
  *   one before left.
  * - The graphic is saved as soon as it can be drawn (`onDraft`) and put right
@@ -17,9 +18,9 @@
 import { randomUUID } from "node:crypto";
 import { getBrandById } from "@/lib/brand";
 import { DataFileCorruptError, mutateData, readDataSafe, setAsideData } from "@/lib/data";
-import { makeGraphic, MotionFailure, type MakerOptions, type MotionResult } from "./assistant";
+import { makeGraphic, MotionFailure, type CallUsage, type MakerOptions, type MotionResult } from "./assistant";
 import { carryContent } from "./design";
-import type { JobKind, JobStage, LibraryGraphic, MotionContent, MotionJob } from "./library-types";
+import type { JobKind, JobStage, LibraryGraphic, MonthUsage, MotionContent, MotionJob, MotionUsage } from "./library-types";
 import { createGraphic, getGraphic, GraphicNotFound, polishContent, saveContent } from "./store";
 
 const FILE = "motion-jobs.json";
@@ -32,7 +33,10 @@ const LOST_MS = 3 * 3_600_000;
 type StoredJob = MotionJob & { pid: number };
 interface Stored {
   jobs: StoredJob[];
+  /** Every month's sum, the oldest first; it outlives the jobs it counts. */
+  usage?: MonthUsage[];
 }
+const monthNow = () => new Date().toISOString().slice(0, 7);
 
 export class TooManyJobs extends Error {
   constructor() {
@@ -71,6 +75,32 @@ export class MotionJobs {
       });
     }
     return jobs.map(viewOf).reverse();
+  }
+
+  /** What this month's requests used. */
+  async usage(): Promise<MonthUsage> {
+    const month = monthNow();
+    const stored = await readDataSafe<Stored>(FILE, { jobs: [] }).catch(() => ({ jobs: [] }) as Stored);
+    return stored.usage?.find((u) => u.month === month) ?? { month, requests: 0, calls: 0, estimatedUsd: 0, unpriced: 0 };
+  }
+
+  private async record(id: string, { estimatedUsd }: CallUsage): Promise<void> {
+    console.info("[video motion] call_made", { jobId: id, estimatedUsd });
+    const month = monthNow();
+    await this.edit((stored) => {
+      const add = (to: MotionUsage) => {
+        to.calls++;
+        if (estimatedUsd === null) to.unpriced++;
+        else to.estimatedUsd = Math.round((to.estimatedUsd + estimatedUsd) * 1e6) / 1e6;
+      };
+      const all = (stored.usage ??= []);
+      let sum = all.find((u) => u.month === month);
+      if (!sum) all.push((sum = { month, requests: 0, calls: 0, estimatedUsd: 0, unpriced: 0 }));
+      const job = stored.jobs.find((j) => j.id === id);
+      if (!job?.usage) sum.requests++;
+      add(sum);
+      if (job) add((job.usage ??= { calls: 0, estimatedUsd: 0, unpriced: 0 }));
+    });
   }
 
   private abandoned(job: StoredJob): boolean {
@@ -162,6 +192,8 @@ export class MotionJobs {
             await this.save(job, draft, saved);
             await this.update(id, { resultId: saved.graphic!.id, note: draft.note || null });
           },
+          // A record that cannot be written costs the count, never the graphic.
+          onCall: (usage) => this.record(id, usage).catch((error: unknown) => console.error("[video motion] usage_not_recorded", { jobId: id, name: (error as Error)?.name })),
         },
         this.options
       );

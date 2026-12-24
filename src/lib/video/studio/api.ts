@@ -12,7 +12,7 @@
 import type { Production } from "@/types/production";
 import type { PlaybookLesson, PlaybookMix } from "@/types/playbook";
 import type { AuditionBody } from "@/lib/voice-auditions";
-import type { GraphicDetails, GraphicSummary, GraphicView, JobKind, MotionByHand, MotionJob, MotionPreviewView } from "@/lib/video/motion/library-types";
+import type { GraphicDetails, GraphicSummary, GraphicView, JobKind, MonthUsage, MotionByHand, MotionJob, MotionPreviewView } from "@/lib/video/motion/library-types";
 import type { CanvasLayout, ImageRef, MotionGraphic } from "@/lib/video/motion/types";
 import type {
   AppliedView,
@@ -233,7 +233,7 @@ export class StudioApi {
 
   // -- motion graphics (#528) ----------------------------------------------------
 
-  motionLibrary(): Promise<{ graphics: GraphicSummary[]; unreadable: number; jobs: MotionJob[] }> {
+  motionLibrary(): Promise<{ graphics: GraphicSummary[]; unreadable: number; jobs: MotionJob[]; usage: MonthUsage }> {
     return this.call("GET", "/api/video/motion/graphics");
   }
 

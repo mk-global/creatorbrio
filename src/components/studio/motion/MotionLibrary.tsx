@@ -11,7 +11,7 @@ import { Loader2, RefreshCw, Search, Star } from "lucide-react";
 
 import { useApp } from "@/components/app/AppContext";
 import { CATEGORIES, type MotionJob } from "@/lib/video/motion/library-types";
-import { CATEGORY_LABELS, collectionsOf, matching, NO_FILTER } from "@/lib/video/studio/motion-library";
+import { CATEGORY_LABELS, collectionsOf, matching, NO_FILTER, usageSaid } from "@/lib/video/studio/motion-library";
 import { cn } from "@/lib/utils";
 import { SectionPage } from "../StudioNav";
 import { useStudioApi } from "../workspace";
@@ -55,6 +55,7 @@ function Overview({ library, filter, setFilter, words, setWords, brandId, setBra
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { graphics, jobs } = library;
+  const used = library.usage && usageSaid(library.usage);
   const found = useMemo(() => matching(graphics ?? [], filter), [graphics, filter]);
   const collections = useMemo(() => collectionsOf(graphics ?? []), [graphics]);
   const kinds = CATEGORIES.filter((c) => graphics?.some((g) => g.category === c));
@@ -188,6 +189,7 @@ function Overview({ library, filter, setFilter, words, setWords, brandId, setBra
           </li>
         ))}
       </ul>
+      {used && <p className="mt-10 text-[13px] text-graphite">{used}</p>}
     </SectionPage>
   );
 }

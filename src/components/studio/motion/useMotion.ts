@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useApp } from "@/components/app/AppContext";
-import type { GraphicSummary, MotionByHand, MotionJob, MotionPreviewView } from "@/lib/video/motion/library-types";
+import type { GraphicSummary, MotionByHand, MonthUsage, MotionJob, MotionPreviewView } from "@/lib/video/motion/library-types";
 import type { CanvasLayout } from "@/lib/video/motion/types";
 import { StudioApiError, type StudioApi } from "@/lib/video/studio/api";
 import { useStudioApi } from "../workspace";
@@ -17,6 +17,8 @@ export const problemOf = (error: unknown): string => (error instanceof StudioApi
 export interface MotionLibraryState {
   graphics: GraphicSummary[] | null;
   jobs: MotionJob[];
+  /** What this month's requests used of the person's Claude plan. */
+  usage: MonthUsage | null;
   unreadable: number;
   error: string | null;
   reload(): Promise<void>;
@@ -27,7 +29,7 @@ export interface MotionLibraryState {
 export function useMotionLibrary(): MotionLibraryState {
   const api = useStudioApi();
   const { toast } = useApp();
-  const [state, setState] = useState<{ graphics: GraphicSummary[] | null; unreadable: number; error: string | null }>({ graphics: null, unreadable: 0, error: null });
+  const [state, setState] = useState<{ graphics: GraphicSummary[] | null; unreadable: number; error: string | null; usage: MonthUsage | null }>({ graphics: null, unreadable: 0, error: null, usage: null });
   const [jobs, setJobs] = useState<MotionJob[]>([]);
 
   const working = useRef(new Set<string>());
@@ -43,7 +45,7 @@ export function useMotionLibrary(): MotionLibraryState {
           if (name) toast(`${name} is ready.`);
         }
       }
-      setState({ graphics: read.graphics, unreadable: read.unreadable, error: null });
+      setState({ graphics: read.graphics, unreadable: read.unreadable, error: null, usage: read.usage });
       setJobs(read.jobs);
     } catch (error) {
       setState((s) => ({ ...s, error: problemOf(error) }));

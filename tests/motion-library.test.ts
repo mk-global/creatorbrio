@@ -185,6 +185,22 @@ describe("asking the designer", () => {
     expect(calls[1].input).toContain("/layers");
   });
 
+  it("makes at most five calls for one request, and keeps what it and the month used", async () => {
+    type Listed = { jobs: MotionJob[]; usage: { requests: number; calls: number; estimatedUsd: number; unpriced: number } };
+    const before = (await call<Listed>("jobs", "GET")).body.usage;
+    const never = { ...answer("quote"), design: { layers: "no" } };
+    const pays = (value: unknown, estimatedUsd: number | null) => (c: MotionCall) => (c.used?.({ estimatedUsd }), value);
+    // Two designs that cannot be drawn, one that can, and a look that always wants another change.
+    script = [pays(never, 0.5), pays(never, null), pays(answer("quote"), 0.25), pays({ good: false, design: answer("quote").design }, 0.125)];
+    await ask({ kind: "create", instruction: "Never satisfied" });
+    const [job] = await settled();
+    expect(calls).toHaveLength(5);
+    expect(job).toMatchObject({ status: "done", usage: { calls: 5, estimatedUsd: 1, unpriced: 1 } });
+    const { usage } = (await call<Listed>("jobs", "GET")).body;
+    expect(usage).toMatchObject({ requests: before.requests + 1, calls: before.calls + 5, unpriced: before.unpriced + 1 });
+    expect(usage.estimatedUsd - before.estimatedUsd).toBeCloseTo(1);
+  });
+
   it("does not let one failure stop another, and keeps a graphic whose polish failed", async () => {
     const good = answer("quote");
     script = [

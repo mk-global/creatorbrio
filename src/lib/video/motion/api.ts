@@ -73,7 +73,7 @@ const viewOf = (graphic: LibraryGraphic): GraphicView => ({ ...graphic, versions
 export function listLibrary(request: Request): Promise<Response> {
   return answering(async () => {
     await authorize(request, null, { human: true });
-    return okResponse({ ...(await listGraphics()), jobs: await motionJobs().list() });
+    return okResponse({ ...(await listGraphics()), jobs: await motionJobs().list(), usage: await motionJobs().usage() });
   });
 }
 
@@ -331,7 +331,7 @@ export function startJob(request: Request): Promise<Response> {
 export function listJobs(request: Request): Promise<Response> {
   return answering(async () => {
     await authorize(request, null, { human: true });
-    return okResponse({ jobs: await motionJobs().list() });
+    return okResponse({ jobs: await motionJobs().list(), usage: await motionJobs().usage() });
   });
 }
 
@@ -343,6 +343,6 @@ export function controlJob(request: Request, id: string): Promise<Response> {
     if (action === "cancel") await motionJobs().cancel(id);
     else if (action === "dismiss") await motionJobs().dismiss(id);
     else throw refuse("action must be cancel or dismiss");
-    return okResponse({ jobs: await motionJobs().list() });
+    return okResponse({ jobs: await motionJobs().list(), usage: await motionJobs().usage() });
   });
 }

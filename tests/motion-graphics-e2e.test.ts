@@ -33,6 +33,11 @@ const DESIGN: MotionDesign = {
 };
 /** Stands in for the Claude CLI: a new graphic, a slower one when asked, and content with what it sees. */
 const CLAUDE = `#!${process.execPath}
+if (process.argv[2] === "auth") {
+  console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty", subscriptionType: "max" }));
+  process.exit(0);
+}
+console.log(JSON.stringify({ type: "system", subtype: "init", apiKeySource: "none" }));
 let input = "";
 process.stdin.on("data", (d) => (input += d)).on("end", () => {
   const design = ${JSON.stringify(DESIGN)};
@@ -40,7 +45,7 @@ process.stdin.on("data", (d) => (input += d)).on("end", () => {
   if (slower) design.duration = 3;
   const asked = input.includes("THE REQUEST:") && !input.includes("cannot be made");
   const answer = input.includes("YOUR DESIGN:") ? { good: true } : { name: "Harbour name", description: "A name rises.", category: "character", tags: ["name"], editorial: { purpose: "Names someone.", useWhen: "They appear.", avoidWhen: "Never.", mood: ["calm"], energy: "calm" }, note: slower ? "It is slower now." : "A name rises on a dark ground.", design };
-  setTimeout(() => process.stdout.write(JSON.stringify({ is_error: !asked, total_cost_usd: 0, ...(asked ? { structured_output: answer } : {}) })), input.includes("take your time") ? 8000 : 0);
+  setTimeout(() => process.stdout.write(JSON.stringify({ type: "result", is_error: !asked, total_cost_usd: 0.25, ...(asked ? { structured_output: answer } : {}) })), input.includes("take your time") ? 8000 : 0);
 });
 `;
 

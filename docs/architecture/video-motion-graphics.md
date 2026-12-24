@@ -67,8 +67,10 @@ The style is copied into the graphic or the clip: changing a brand changes nothi
 
 Two requests are worked on together and ten may wait; one more is refused.
 Two changes to one graphic are made one after the other, each from what the one before left.
-A call is stopped after six minutes and has a cost ceiling several times what one normally uses.
-There is no budget for a person to set.
+A request makes at most five calls, corrections and failed ones included, and a call may use at most USD 3 at list prices.
+The CLI looks at its ceiling between answers and lets the one that passes it end, so it is told to stop at USD 2 and an answer is kept to 32,000 tokens.
+A call is stopped after six minutes.
+There is no total and no budget for a person to set.
 A request that fails says why and stops nothing else, and one whose server stopped is told as that and never sent again by itself.
 A correction never replaces what the person saved in the meantime, and a change keeps what they set by hand while it was being made.
 What they set and have not saved yet is laid over the change when it arrives, only where they touched it (`rebaseEdits`).
@@ -76,6 +78,23 @@ A change carries over what the graphic says and shows, except the words the requ
 
 Claude is sent the request, the brand's name, colours, fonts and style words, the graphic it starts from with its words, and pictures of the graphic with a stand-in for every photograph.
 The person's own photographs and frames of their footage are never sent.
+
+### What it may use
+
+Calls run on the person's Claude subscription and nothing else (`src/lib/claude-subscription.ts`; the founder's decision of 2026-12-24).
+It covers graphics and changes a person asks for, one request at a time: nothing asks by itself, and nothing falls back to another provider.
+
+- The CLI gets an environment without any variable that chooses another account, provider or address.
+- Before a call, `claude auth status` must say that the CLI is signed in to claude.ai with a plan.
+- The CLI's first message says whether an API key is in use, for example one an old Console sign-in saved. The call is stopped before it answers.
+- A rate limit message says whether paid extra usage is in use. The call is stopped at once, and while extra usage is available and the plan is near its limit no further call is made.
+
+The first request that would use paid extra usage is only known by its first answer, so the account's own switch for extra usage (claude.ai, Settings, Usage) is what keeps it at nothing.
+
+Each call is logged as `call_made` with its estimated cost at list prices.
+The sum of each request and of each month is kept with the requests, and the library shows this month's.
+It is an estimate the CLI makes, not a bill.
+A call that was stopped says no cost and is counted as that.
 
 ## Safety
 
@@ -94,7 +113,7 @@ The person's own photographs and frames of their footage are never sent.
 |---|---|
 | `data/motion-graphics/<id>.json` | One graphic with its earlier versions. A damaged file hides that graphic only, and the page says so |
 | `data/motion-library.json` | Which starters were put in the library |
-| `data/motion-jobs.json` | The latest requests. A damaged file is set aside beside the new one when something is asked for next |
+| `data/motion-jobs.json` | The latest requests, with what each used. A damaged file is set aside beside the new one when something is asked for next. Also what each month used, which then starts again |
 
 ## API
 

@@ -99,6 +99,21 @@ export interface MotionJob {
   error: { code: string; message: string } | null;
   /** What the maker says about it, for the person. */
   note: string | null;
+  /** What it has used so far; absent before its first call. */
+  usage?: MotionUsage;
   createdAt: string;
   updatedAt: string;
+}
+
+/** Calls to Claude on the person's subscription, and what they would have cost at list prices: an estimate, never a bill. */
+export interface MotionUsage {
+  calls: number;
+  estimatedUsd: number;
+  /** Of `calls`, those stopped before they said what they used. */
+  unpriced: number;
+}
+/** What the requests of one calendar month (UTC) used. */
+export interface MonthUsage extends MotionUsage {
+  month: string;
+  requests: number;
 }

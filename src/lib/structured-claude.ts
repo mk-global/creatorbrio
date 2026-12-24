@@ -30,11 +30,13 @@ export const WEB_SEARCH_TOOL = "WebSearch";
 const KILL_GRACE_MS = 5_000;
 /** The CLI's JSON result is small; anything past this is not a result. */
 const MAX_STDOUT_BYTES = 2 * 1024 * 1024;
+/** One streamed message may carry the pictures a call read; a longer one is passed over. */
+const MAX_LINE_CHARS = 32 * 1024 * 1024;
 
 /** The CLI arguments for one structured call; callers pin them in tests. */
 export function structuredClaudeArgs(
   workDir: string,
-  options: { systemPrompt: string; schema: unknown; budgetUsd: number | null; tools?: "read" | "web-search" }
+  options: { systemPrompt: string; schema: unknown; budgetUsd: number | null; tools?: "read" | "web-search"; /** Each message as it comes, for `onMessage`. */ stream?: boolean }
 ): string[] {
   const tools =
     options.tools === "web-search"
@@ -45,7 +47,7 @@ export function structuredClaudeArgs(
   return [
     "-p",
     "--output-format",
-    "json",
+    ...(options.stream ? ["stream-json", "--verbose"] : ["json"]),
     "--system-prompt",
     options.systemPrompt,
     ...tools,
@@ -73,6 +75,8 @@ export interface StructuredCliOutcome {
  * Runs the CLI once with `input` on stdin; never throws. Stderr is dropped: it can echo the input.
  * `env` replaces the child's environment; it defaults to the server's own (automatic video
  * production, #283, passes one without the person's model and effort overrides).
+ * `onMessage` is for arguments made with `stream`: it is given each message as it comes and
+ * may stop the call; `stdout` is then the result message alone.
  */
 export function runStructuredClaude(
   args: string[],
@@ -80,7 +84,8 @@ export function runStructuredClaude(
   input: string,
   timeoutMs: number,
   signal?: AbortSignal,
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv = process.env,
+  onMessage?: (message: Record<string, unknown>, stop: () => void) => void
 ): Promise<StructuredCliOutcome> {
   return new Promise<StructuredCliOutcome>((resolve) => {
     let child: ChildProcess;
@@ -111,10 +116,29 @@ export function runStructuredClaude(
     if (signal?.aborted) onAbort();
     signal?.addEventListener("abort", onAbort, { once: true });
 
-    child.stdout?.on("data", (chunk: Buffer) => {
-      bytes += chunk.length;
-      if (bytes <= MAX_STDOUT_BYTES) stdout += chunk.toString("utf8");
-    });
+    let line = "";
+    let skipping = false;
+    const take = (text: string) => {
+      const parts = text.split("\n");
+      parts.forEach((part, i) => {
+        if (line.length + part.length > MAX_LINE_CHARS) skipping = true;
+        line = skipping ? "" : line + part;
+        if (i === parts.length - 1) return;
+        const whole = line;
+        line = "";
+        if (skipping) return void (skipping = false);
+        const message = parseStructuredResult(whole) as Record<string, unknown> | null;
+        if (!message) return;
+        if (message.type === "result" && whole.length <= MAX_STDOUT_BYTES) stdout = whole;
+        onMessage!(message, stop);
+      });
+    };
+    if (onMessage) child.stdout?.setEncoding("utf8").on("data", take).on("end", () => take("\n"));
+    else
+      child.stdout?.on("data", (chunk: Buffer) => {
+        bytes += chunk.length;
+        if (bytes <= MAX_STDOUT_BYTES) stdout += chunk.toString("utf8");
+      });
     child.stderr?.on("data", () => {});
     child.stdin?.on("error", () => {});
     child.stdin?.end(input);

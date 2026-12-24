@@ -6,7 +6,7 @@
  */
 import type { LayoutWarning } from "@/lib/video/motion/layout";
 import { keepValues, imagesOf, NO_PLACEMENT } from "@/lib/video/motion/design";
-import type { GraphicSummary, JobStage, MotionCategory, MotionContent, MotionJob } from "@/lib/video/motion/library-types";
+import type { GraphicSummary, JobStage, MonthUsage, MotionCategory, MotionContent, MotionJob } from "@/lib/video/motion/library-types";
 import { MOTION_LIMITS, type MotionGraphic, type MotionValues } from "@/lib/video/motion/types";
 import { TimeMap } from "@/lib/video/motion/timing";
 import { LIMITS } from "@/lib/video/production/limits";
@@ -32,6 +32,13 @@ const STAGES: Record<JobStage, string> = {
 };
 /** What is happening with a request now. Once something is saved it says that it can already be used. */
 export const jobStage = (job: Pick<MotionJob, "stage" | "resultId">): string => (job.resultId ? "Ready to use. Taking one more look at it" : STAGES[job.stage]);
+
+/** What this month's requests used, in a sentence; null while nothing was asked for. */
+export function usageSaid({ requests, calls, estimatedUsd, unpriced }: MonthUsage): string | null {
+  if (calls === 0) return null;
+  const n = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
+  return `This month: ${n(requests, "request")}, ${n(calls, "call")} to Claude on your subscription, not billed separately. At list prices that is about $${estimatedUsd.toFixed(2)}${unpriced > 0 ? `, without ${n(unpriced, "stopped call")}` : ""}.`;
+}
 
 export interface LibraryFilter {
   query: string;
