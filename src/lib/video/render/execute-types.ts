@@ -16,6 +16,19 @@ export interface OverlayDocument {
   activeRanges: { startFrame: number; endFrame: number }[];
   /** SHA-256 hex of `html`. */
   sha256: string;
+  /** The pictures an export document loads (#528), served from memory like its fonts; absent when it shows none. */
+  pictures?: readonly OverlayPicture[];
+}
+
+/** A picture a motion graphic shows, ready for the overlay document (#528). */
+export interface OverlayPicture {
+  /** The media, and for a video the moment, it was made from. */
+  mediaId: string;
+  frameUs?: number;
+  type: "image/jpeg" | "image/png";
+  bytes: Buffer;
+  /** Of `bytes`; an export document names the picture by it, so its own hash covers the pictures too. */
+  sha256: string;
 }
 
 /** A bundled font the overlay document may load, served from memory to the export browser. */
@@ -80,7 +93,7 @@ export type RenderFailureClass = "transient" | "permanent" | "configuration";
 
 /**
  * Codes: `timeout`, `interrupted`, `io_error` (transient); `tool_failed`,
- * `overlay_navigation`, `overlay_request_blocked`, `overlay_font_failed`,
+ * `overlay_navigation`, `overlay_request_blocked`, `overlay_font_failed`, `overlay_picture_failed` (#528),
  * `collection_unreadable` (#430), `internal_error` (permanent); `tool_missing`, `ffmpeg_too_old`,
  * `encoder_missing`, `browser_missing`, `browser_sandbox_disabled`,
  * `hdr_conversion_unavailable`, `font_bundle_missing`, `font_bundle_mismatch`,

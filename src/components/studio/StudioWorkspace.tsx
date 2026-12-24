@@ -8,11 +8,12 @@
  * global shortcuts; every panel reads the workspace and changes the
  * production only through the session.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ListChecks, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { timelineEndFrame } from "@/lib/video/studio/frames";
+import { fullestFrame } from "@/lib/video/studio/motion-library";
 import { editRefusalMessage } from "@/lib/video/studio/studio-messages";
 import { ExportPanel } from "./ExportPanel";
 import { HistoryControls } from "./HistoryControls";
@@ -26,16 +27,21 @@ function typing(target: EventTarget | null): boolean {
   return el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName);
 }
 
-export function StudioWorkspace({ productionId, onClose, onProgress }: { productionId: string; onClose: () => void; onProgress?: () => void }) {
+const nothing = () => undefined;
+
+export function StudioWorkspace({ productionId, placing = null, clip = null, onPlaced = nothing, onClose, onProgress }: { productionId: string; placing?: string | null; clip?: string | null; onPlaced?: () => void; onClose: () => void; onProgress?: () => void }) {
   const api = useStudioApi();
   const { session, state } = useProductionSession(api, productionId);
   const { media, mediaLoaded, refreshMedia } = useMediaLibrary(api, state);
-  const [chosenClipId, choose] = useState<string | null>(null);
+  const [chosenClipId, choose] = useState<string | null>(clip);
   // The left panel's tab, once the person or a selection chose one; until then the story, or the media of a video without one.
-  const [chosenTab, setTab] = useState<PanelTab | null>(null);
+  const [chosenTab, setTab] = useState<PanelTab | null>(placing || clip ? "properties" : null);
   // Selecting a clip opens its properties, except where the person is still placing media.
-  const select = useCallback((clipId: string | null, { keepPanel = false }: { keepPanel?: boolean } = {}) => {
+  const [toShow, setToShow] = useState(clip ? { clipId: clip } : null);
+  const shown = useRef<object | null>(null);
+  const select = useCallback((clipId: string | null, { keepPanel = false, show = false }: { keepPanel?: boolean; show?: boolean } = {}) => {
     choose(clipId);
+    setToShow(show && clipId ? { clipId } : null);
     if (clipId && !keepPanel) setTab("properties");
   }, []);
   // Progress is offered only for a production an automatic run makes; one made by hand has none to show.
@@ -59,6 +65,15 @@ export function StudioWorkspace({ productionId, onClose, onProgress }: { product
 
   // A clip that an undo or another writer removed is no longer selected.
   const selectedClipId = chosenClipId && production?.timeline.tracks.some((t) => t.clips.some((c) => c.id === chosenClipId)) ? chosenClipId : null;
+
+  // A graphic that was just placed is shown at its fullest: at its first moment there is nothing to see yet.
+  useEffect(() => {
+    if (!production || !toShow || shown.current === toShow || selectedClipId !== toShow.clipId || durationFrames === 0) return;
+    const frame = fullestFrame(production, selectedClipId);
+    if (frame !== null && frame >= durationFrames) return;
+    shown.current = toShow;
+    if (frame !== null) playhead.seek(frame);
+  }, [production, selectedClipId, toShow, durationFrames, playhead]);
 
   const onKey = useCallback(
     (event: KeyboardEvent) => {
@@ -84,8 +99,8 @@ export function StudioWorkspace({ productionId, onClose, onProgress }: { product
 
   const workspace = useMemo<Workspace | null>(() => {
     if (!state.view || !state.preview) return null;
-    return { api, session, state: state as Workspace["state"], playhead, playheadState, selectedClipId, select, media, mediaLoaded, refreshMedia };
-  }, [api, session, state, playhead, playheadState, selectedClipId, select, media, mediaLoaded, refreshMedia]);
+    return { api, session, state: state as Workspace["state"], playhead, playheadState, selectedClipId, select, media, mediaLoaded, refreshMedia, placing, donePlacing: onPlaced };
+  }, [api, session, state, playhead, playheadState, selectedClipId, select, media, mediaLoaded, refreshMedia, placing, onPlaced]);
 
   if (!workspace) {
     return (

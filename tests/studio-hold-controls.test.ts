@@ -61,7 +61,7 @@ function show(clips: Clip[], frame = 0): Production {
   workspace.frame = frame;
   return p;
 }
-const inspector = (clipId: string) => renderToStaticMarkup(createElement(InspectorClip, { facts: clipFacts(workspace.production as Production, clipId)!, draft: null, updateDraft: () => undefined })).replace(/&#x27;/g, "'");
+const inspector = (clipId: string) => renderToStaticMarkup(createElement(InspectorClip, { facts: clipFacts(workspace.production as Production, clipId)!, draft: null, updateDraft: () => undefined, motionDraft: null, setMotionDraft: () => undefined })).replace(/&#x27;/g, "'");
 /** The opening tag of the button with this accessible name or text. */
 const button = (html: string, name: string) => {
   const found = [...html.matchAll(/<button[^>]*>[\s\S]*?<\/button>/g)].map((m) => m[0]).find((b) => b.includes(`aria-label="${name}"`) || b.replace(/<[^>]+>/g, "") === name);

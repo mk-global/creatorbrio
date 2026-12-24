@@ -13,9 +13,9 @@
  * person may read it; the answer contains no paths.
  */
 import { DEFAULT_CATALOG } from "../../capabilities/catalog";
-import { bundledFonts } from "../../render/fonts";
 import { RenderFailure } from "../../render/execute-types";
-import { buildOverlay } from "../../render/overlay";
+import { buildOverlay, overlayFonts } from "../../render/overlay";
+import { picturesOf, previewPictures } from "../../render/pictures";
 import { compileForExport } from "./compiled";
 import { authorize, run } from "./handlers";
 import { errorResponse, failureResponse, okResponse } from "./http";
@@ -28,12 +28,13 @@ export function getPreview(request: Request, productionId: string): Promise<Resp
     const production = loaded.state.history.current;
     const head = { productionId, revision: production.revision, generation: loaded.state.generation };
 
-    const { compiled } = await compileForExport(ctx, production);
+    const { compiled, media } = await compileForExport(ctx, production);
     if (!compiled.ok) return okResponse({ ...head, preview: { ok: false, issues: compiled.issues } });
 
     let overlay;
     try {
-      overlay = buildOverlay(compiled.plan, { catalog: DEFAULT_CATALOG, fonts: await bundledFonts(), target: "preview" });
+      const { plan } = compiled;
+      overlay = buildOverlay(plan, { catalog: DEFAULT_CATALOG, fonts: await overlayFonts(plan, DEFAULT_CATALOG), target: "preview", pictures: await previewPictures(ctx.media, media, picturesOf(plan)) });
     } catch (error) {
       // A missing or different font bundle is the operator's to fix; say which, as a render would.
       if (!(error instanceof RenderFailure)) throw error;

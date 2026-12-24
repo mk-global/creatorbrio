@@ -6,7 +6,7 @@
  * in `StudioApp`. The creation screens and the editor have headers of their
  * own and do not show it.
  */
-import type { MouseEvent, ReactNode } from "react";
+import { useEffect, useRef, type MouseEvent, type ReactNode } from "react";
 import { Plus } from "lucide-react";
 
 import { Menu } from "@/components/app/Menu";
@@ -17,6 +17,7 @@ export const SECTIONS = [
   { id: "overview", label: "Overview" },
   { id: "videos", label: "My Videos" },
   { id: "library", label: "Media Library" },
+  { id: "motion", label: "Motion Graphics" },
 ] as const;
 export type StudioSection = (typeof SECTIONS)[number]["id"];
 
@@ -26,6 +27,12 @@ export const sectionOf = (value: string | null): StudioSection => SECTIONS.find(
 const WIDTH = "mx-auto w-full max-w-[1480px] px-4 sm:px-6 md:px-10 xl:px-14";
 
 export function StudioNav({ current, onSection, onCreate }: { current: StudioSection; onSection: (section: StudioSection) => void; onCreate: (route: CreationRoute) => void }) {
+  // On a narrow screen the sections scroll; the one that is open is never cut off.
+  const open = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    // Not returned: newer browsers answer with a promise, which React would call as the effect's cleanup.
+    open.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [current]);
   const follow = (event: MouseEvent, section: StudioSection) => {
     // A new tab or window is the browser's to open.
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -42,6 +49,7 @@ export function StudioNav({ current, onSection, onCreate }: { current: StudioSec
               return (
                 <li key={s.id} className="flex">
                   <a
+                    ref={active ? open : undefined}
                     href={s.id === "overview" ? "/studio" : `/studio?section=${s.id}`}
                     onClick={(e) => follow(e, s.id)}
                     aria-current={active ? "page" : undefined}

@@ -128,10 +128,12 @@ A capability validates its parameters strictly and emits the CSS and markup of o
 | `captions.timed@1.0.0` | `preset` (`kinetic` or `sentence`), `position` (`lower` or `center`), `accent?` (`#rrggbb`), `cues`: up to 500, each `{ start, end, text }` in whole clip frames, sorted, not overlapping, text 1 to 120 characters, at most 1,500 words per clip | Kinetic pops each word in over about 0.2 s, or until the next word if that is sooner, growing from its left edge so it never covers the word before it, and highlights the newest; sentence fades each cue in. Text is sized per clip so the longest cue fits three lines |
 | `graphics.lower-third@1.0.0` | `title` (1 to 60), `subtitle?` (up to 80), `accent?` | Slides in over 10 frames and out over the last 8, bottom left, above the caption band |
 | `graphics.title-card@1.0.0` | `title` (1 to 80), `subtitle?` (up to 120), `align` (`center` or `top`), `scrim` | Fades and scales in over 12 frames and out over the last 8; the scrim is a dark card inside the safe zone |
+| `graphics.motion@1.0.0` | `design`, `values?`, `style?`, `speed?`, `place?`, `from?`: a whole motion graphic, read by `src/lib/video/motion/design.ts` | A graphic a person made by describing it, laid out for the canvas and stretched to the clip ([video-motion-graphics.md](video-motion-graphics.md)) |
 
 - Text is counted and drawn in code points after trimming its ends; the stored parameters keep what was sent. Control characters and line and paragraph separators are refused.
-- Everything is drawn inside the safe zone: on 9:16, 60 px from the left, 14% from the top, 120 px from the right and 35% from the bottom, scaled to the canvas; on other canvases 60 px at the sides and top and 120 px at the bottom, scaled by the shorter side.
+- Captions, lower thirds and title cards are drawn inside the safe zone: on 9:16, 60 px from the left, 14% from the top, 120 px from the right and 35% from the bottom, scaled to the canvas; on other canvases 60 px at the sides and top and 120 px at the bottom, scaled by the shorter side.
   This is a creator convention, not a Meta specification.
+  A motion graphic may fill the frame.
 - Capability parameters are admitted when a change is committed, through the store's catalog (`StoreOptions.capabilities`).
   A capability the catalog does not know stays admissible so that drafts and future capabilities can be stored; the compiler refuses it at export.
 
@@ -146,11 +148,19 @@ A graphic is shown on exactly its frames `[start, start + duration)`, sampled at
 - every user string is HTML-escaped, and CSS carries only values validated against strict patterns;
 - each capability's CSS may hold only single-class selectors and keyframes named by that clip's prefix, with no `url(`, `@import`, `@font-face`, `<`, `>`, backslash, `!important`, quotes other than the font name, or `animation-play-state`;
 - each capability's markup may hold only balanced `div` and `span` elements whose only attribute is such a class;
-- output that breaks any rule fails the render as `internal_error`, and so do unknown capabilities, refused parameters and fonts that are not the six bundled faces.
+- a motion graphic's markup may also hold `svg` paths and `img` elements that name only a picture the plan lists;
+- output that breaks any rule fails the render as `internal_error`, and so do unknown capabilities, refused parameters and fonts that are not the bundled faces.
 
 **Fonts.** Text uses Inter from `@fontsource/inter` 5.3.0 (OFL 1.1), family `CreatorBrio Inter`, weights 400, 700 and 800 for latin and latin-ext, with `font-display: block` and no fallback family.
 The faces are read from `node_modules/@fontsource/inter` at run time and checked against the pinned version and unicode ranges; a missing or different package fails as `font_bundle_missing` or `font_bundle_mismatch`.
 Characters outside latin and latin-ext, such as emoji, fall back to system fonts and can differ between computers.
+Seven more OFL families, pinned the same way at 5.3.1, are for motion graphics only and are added to a document only when one of its graphics uses them (`src/lib/video/motion/fonts.ts`).
+
+**Pictures.** A motion graphic can show a still or a frame of a video (`pictures.ts`).
+The plan lists them as inputs, so their credits and rights are carried like a clip's.
+The export serves each from memory at `/pictures/<sha256>` under a policy that allows images from that folder only; the preview embeds them as `data:` URLs.
+A document with no picture has no image source in its policy at all.
+
 The export document loads the fonts from its own origin; the preview document embeds them as `data:` URLs under a meta CSP.
 
 ## The executor
@@ -163,7 +173,7 @@ Each browser:
 - is driven over a pipe rather than a WebSocket, so it exits when the server process dies, even by SIGKILL;
 - runs with page JavaScript off and the pinned G1 software-raster flags plus background networking, component updates, domain reliability and extensions disabled (`chrome.ts`); `chromeArgsSha256` in the manifest records them;
 - loads the document at the synthetic origin `https://overlay.creatorbrio.invalid` under `default-src 'none'; style-src 'unsafe-inline'; font-src 'self'`;
-- intercepts every request at the browser target and answers only the document and the six font files from memory: any other request fails the render as `overlay_request_blocked`, and any navigation, frame or new page as `overlay_navigation`;
+- intercepts every request at the browser target and answers only the document, the bundled font files it uses and, for a document with motion graphics, the pictures it was given (**Pictures** above), all from memory: any other request fails the render as `overlay_request_blocked`, and any navigation, frame or new page as `overlay_navigation`;
 - has a 30 s deadline to start and load and a 10 s deadline per frame, after which it is killed and the render fails as `timeout`; each DevTools call has a protocol timeout 5 s beyond the longer of the two, a backstop that never fires first where one of these deadlines governs, and a call that reaches it fails as `timeout` too (#472: derived from the frame deadline alone, it failed a slow start at 15 s as a permanent `tool_failed`);
 - is killed as a whole process group, as the export browser is, and the render waits until no process of the group is left: on Linux a child of Chrome, such as its network service, does not exit with the browser (#142).
 

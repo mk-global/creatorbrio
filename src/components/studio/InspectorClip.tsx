@@ -14,21 +14,25 @@ import { Button } from "@/components/ui/button";
 import { graphicKindOf } from "@/lib/video/studio/capability-forms";
 import type { ClipFacts } from "@/lib/video/studio/clip-placement";
 import { formatTimecode } from "@/lib/video/studio/frames";
+import { isMotionClip } from "@/lib/video/studio/motion-library";
 import { momentLabel } from "@/lib/video/studio/source-frames";
 import { trackLabel } from "@/lib/video/studio/timeline-view";
 import { FreezeFrame } from "./FreezeFrame";
 import { HoldControls } from "./HoldControls";
 import { Fact } from "./InspectorFields";
 import { InspectorGraphic, type DraftEntry } from "./InspectorGraphic";
+import { InspectorMotion, type MotionDraft } from "./InspectorMotion";
 import { useWorkspace } from "./workspace";
 
 interface Props {
   facts: ClipFacts;
   draft: DraftEntry | null;
   updateDraft(clipId: string, update: (previous: DraftEntry | null) => DraftEntry | null): void;
+  motionDraft: MotionDraft | null;
+  setMotionDraft(clipId: string, draft: MotionDraft | null): void;
 }
 
-export function InspectorClip({ facts, draft, updateDraft }: Props) {
+export function InspectorClip({ facts, draft, updateDraft, motionDraft, setMotionDraft }: Props) {
   const { state, select } = useWorkspace();
   const fps = state.view.production.format.fps;
   const { clip } = facts;
@@ -41,7 +45,7 @@ export function InspectorClip({ facts, draft, updateDraft }: Props) {
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-sm font-semibold">{facts.kindLabel}</h2>
           <p className="truncate text-[11px] text-muted-foreground">
-            {facts.mediaLabel ?? (clip.kind === "graphics" ? (kind ? null : `${clip.capability.id} ${clip.capability.version}`) : clip.id)}
+            {facts.mediaLabel ?? (clip.kind === "graphics" ? (kind || isMotionClip(clip) ? null : `${clip.capability.id} ${clip.capability.version}`) : clip.id)}
           </p>
         </div>
         <Button variant="ghost" size="icon" className="-mr-1 h-7 w-7 shrink-0" onClick={() => select(null)} aria-label="Deselect clip">
@@ -72,7 +76,8 @@ export function InspectorClip({ facts, draft, updateDraft }: Props) {
           update={(fn) => updateDraft(clip.id, fn)}
         />
       )}
-      {clip.kind === "graphics" && !kind && <ReadOnlyParams params={clip.capability.params} note="The Studio has no form for this capability, so its parameters are shown as stored." />}
+      {clip.kind === "graphics" && isMotionClip(clip) && <InspectorMotion key={clip.id} clip={clip} draft={motionDraft} onDraft={(next) => setMotionDraft(clip.id, next)} />}
+      {clip.kind === "graphics" && !kind && !isMotionClip(clip) && <ReadOnlyParams params={clip.capability.params} note="The Studio has no form for this capability, so its parameters are shown as stored." />}
       {clip.kind === "video" && <FreezeFrame clipId={clip.id} />}
       {clip.kind === "still" && <HoldControls clip={clip} />}
       {(clip.kind === "video" || clip.kind === "audio") && (

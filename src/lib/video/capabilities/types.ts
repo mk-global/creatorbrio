@@ -9,12 +9,15 @@
  *   - escape every user string it puts into HTML (`escapeHtml`),
  *   - put only values it validated against a strict pattern into CSS,
  *   - emit no `<script>`, `<link>`, `<meta>`, `<base>`, `<iframe>`, `<object>`,
- *     `<embed>`, `<img>`, `url(...)`, `@import` or `@font-face`,
+ *     `<embed>`, `url(...)`, `@import` or `@font-face`, and an `<img>` only for
+ *     an address the document gave it (`EmitContext.imageSrc`, #528),
  *   - time every animation from the shared `--t` variable, as
  *     `calc(<seconds>s - var(--t, 0s))` delays, so the export can seek with
  *     `document.getAnimations()` and the preview with the variable alone,
- *   - keep everything it draws inside the safe zone it is given.
+ *   - keep everything it draws inside the safe zone it is given, except a
+ *     motion graphic (#528), which can be the whole picture.
  */
+import type { MotionFontId } from "@/lib/video/motion/fonts";
 import type { JsonValue } from "@/types/production";
 
 /** A problem with a capability call's parameters, with a JSON-pointer-like path inside `params`. */
@@ -60,6 +63,15 @@ export interface EmitContext extends ClipFrame {
   safeZone: SafeZone;
   /** The CSS `font-family` value of the bundled font, already safe to emit. */
   fontFamily: string;
+  /** Where the document finds a picture of the media registry (#528); undefined when it has none, and the capability then draws its own stand-in. */
+  imageSrc?(ref: MediaPicture): string | undefined;
+}
+
+/** A picture a graphic shows: an image of the media registry, or one frame of a video (#528). */
+export interface MediaPicture {
+  mediaId: string;
+  /** The source time of the frame, in microseconds; only for a video. */
+  frameUs?: number;
 }
 
 export interface Emitted {
@@ -93,6 +105,12 @@ export interface CapabilityDefinition<P = unknown> {
    * scene's words at the frames its take says them (#348).
    */
   retime?(params: P, cues: ReadonlyArray<{ start: number; end: number; text: string }>): JsonValue;
+  /** The pictures it shows, each once (#528): the compiler checks them and the plan lists their media. */
+  pictures?(params: P): MediaPicture[];
+  /** The bundled font families it uses beside the overlay's own (#528). */
+  fonts?(params: P): MotionFontId[];
+  /** The clip's frames, `[fromFrame, toFrame)`, on which nothing under it can be seen (#528), for the usage report. */
+  covers?(params: P, clip: ClipFrame): { fromFrame: number; toFrame: number } | null;
   emit(params: P, context: EmitContext): Emitted;
 }
 

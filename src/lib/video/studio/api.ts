@@ -12,6 +12,8 @@
 import type { Production } from "@/types/production";
 import type { PlaybookLesson, PlaybookMix } from "@/types/playbook";
 import type { AuditionBody } from "@/lib/voice-auditions";
+import type { GraphicDetails, GraphicSummary, GraphicView, JobKind, MonthUsage, MotionByHand, MotionJob, MotionPreviewView } from "@/lib/video/motion/library-types";
+import type { CanvasLayout, ImageRef, MotionGraphic } from "@/lib/video/motion/types";
 import type {
   AppliedView,
   AuditionPlanView,
@@ -229,6 +231,68 @@ export class StudioApi {
     return this.call("POST", `/api/brands/${enc(brandId)}/lessons`, lesson);
   }
 
+  // -- motion graphics (#528) ----------------------------------------------------
+
+  motionLibrary(): Promise<{ graphics: GraphicSummary[]; unreadable: number; jobs: MotionJob[]; usage: MonthUsage }> {
+    return this.call("GET", "/api/video/motion/graphics");
+  }
+
+  async motionGraphic(id: string): Promise<GraphicView> {
+    return (await this.call<{ graphic: GraphicView }>("GET", `/api/video/motion/graphics/${enc(id)}`)).graphic;
+  }
+
+  /** A stored graphic as a document to show, or with `draft` what the person is setting now. */
+  motionPreview(id: string, layout: CanvasLayout, draft?: MotionByHand): Promise<MotionPreviewView> {
+    return draft ? this.call("POST", "/api/video/motion/preview", { graphicId: id, layout, ...draft }) : this.call("GET", `/api/video/motion/graphics/${enc(id)}/preview?layout=${layout}`);
+  }
+
+  /** A graphic as a video holds it, for the length it has there. */
+  motionClipPreview(graphic: MotionGraphic, layout: CanvasLayout, seconds: number): Promise<MotionPreviewView> {
+    return this.call("POST", "/api/video/motion/preview", { graphic, layout, seconds });
+  }
+
+  async copyMotionGraphic(copy: { copyOf: string; name?: string; brandId?: string | null; content?: MotionByHand }): Promise<GraphicView> {
+    return (await this.call<{ graphic: GraphicView }>("POST", "/api/video/motion/graphics", copy)).graphic;
+  }
+
+  /** Changes how a graphic is filed (`details`), or saves what was set by hand as its next version. */
+  async editMotionGraphic(id: string, change: { details?: GraphicDetails; content?: MotionByHand; basedOn?: number }): Promise<GraphicView> {
+    return (await this.call<{ graphic: GraphicView }>("PUT", `/api/video/motion/graphics/${enc(id)}`, change)).graphic;
+  }
+
+  async restoreMotionGraphic(id: string, version: number): Promise<GraphicView> {
+    return (await this.call<{ graphic: GraphicView }>("POST", `/api/video/motion/graphics/${enc(id)}/restore`, { version })).graphic;
+  }
+
+  deleteMotionGraphic(id: string): Promise<unknown> {
+    return this.call("DELETE", `/api/video/motion/graphics/${enc(id)}`);
+  }
+
+  /** Asks for a graphic, a change or a variation; it is made in the background. */
+  async startMotionJob(request: { kind: JobKind; instruction: string; graphicId?: string; brandId?: string | null }): Promise<MotionJob> {
+    return (await this.call<{ job: MotionJob }>("POST", "/api/video/motion/jobs", request)).job;
+  }
+
+  async motionJobs(): Promise<MotionJob[]> {
+    return (await this.call<{ jobs: MotionJob[] }>("GET", "/api/video/motion/jobs")).jobs;
+  }
+
+  async controlMotionJob(id: string, action: "cancel" | "dismiss"): Promise<MotionJob[]> {
+    return (await this.call<{ jobs: MotionJob[] }>("POST", `/api/video/motion/jobs/${enc(id)}`, { action })).jobs;
+  }
+
+  /** Adds a photograph from this computer to the media registry. */
+  async addPicture(file: File): Promise<{ mediaId: string; name: string }> {
+    let res: Response;
+    try {
+      res = await this.fetchImpl(`/api/video/motion/pictures?name=${enc(file.name)}`, { method: "POST", headers: { [STUDIO_HEADER.name]: STUDIO_HEADER.value, "content-type": file.type || "application/octet-stream" }, credentials: "same-origin", cache: "no-store", body: file });
+    } catch {
+      throw new StudioApiError(0, "network_error", "The app did not answer. Check that CreatorBrio is still running.");
+    }
+    if (!res.ok) throw await refusalOf(res);
+    return parseJson(await res.text()) as { mediaId: string; name: string };
+  }
+
   // -- automatic production (#284) -----------------------------------------------
 
   startAutopilot(input: { instruction: string; format: "youtube" | "instagram-reel"; brandId?: string; budgetUsd?: number; durationSeconds?: number; narrationCharacters?: number; narration?: boolean; collectionId?: string; mediaIds?: string[]; title?: string; voice?: { engine: "local"; voiceId: string }; playbook?: boolean; mix?: PlaybookMix }): Promise<{ status: "started"; productionId: string; run: AutopilotRunView }> {
@@ -310,6 +374,11 @@ export function auditionAudioUrl(id: string): string {
 /** Where a media element reads a derived file; the media-element rule lets it omit the Studio header. */
 export function mediaFileUrl(mediaId: string, name: DerivedFileName): string {
   return `/api/video/media/${enc(mediaId)}/files/${enc(name)}`;
+}
+
+/** Where the page's `<img>` reads a picture chosen for a graphic (#528). */
+export function pictureUrl({ mediaId, frameUs }: ImageRef): string {
+  return `/api/video/motion/pictures?mediaId=${enc(mediaId)}${frameUs === undefined ? "" : `&frameUs=${frameUs}`}`;
 }
 
 /** Where a render's file is downloaded (or, for `video.mp4`, played). */

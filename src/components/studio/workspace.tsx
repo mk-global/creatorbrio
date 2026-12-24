@@ -21,13 +21,17 @@ export interface Workspace {
   playhead: Playhead;
   playheadState: PlayheadState;
   selectedClipId: string | null;
-  /** Selects a clip and opens its properties, or with `keepPanel` leaves the left panel as it is (#499). */
-  select(clipId: string | null, options?: { keepPanel?: boolean }): void;
+  /** Selects a clip and opens its properties, or with `keepPanel` leaves the left panel as it is (#499); with `show` the playhead goes to where a graphic is at its fullest (#528). */
+  select(clipId: string | null, options?: { keepPanel?: boolean; show?: boolean }): void;
   media: MediaView[];
   /** False until the media library has been read once, so a panel can tell loading from empty. */
   mediaLoaded: boolean;
   /** Reads the media library again, e.g. after an import; false when it could not be read. */
   refreshMedia(): Promise<boolean>;
+  /** A graphic of the Motion Graphics Library the person came here to place (#528), by id. */
+  placing: string | null;
+  /** Placed, or not after all. */
+  donePlacing(): void;
 }
 
 const WorkspaceContext = createContext<Workspace | null>(null);
