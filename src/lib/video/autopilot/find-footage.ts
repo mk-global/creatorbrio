@@ -40,7 +40,7 @@ Think first about the story this footage could tell for the instruction: the que
 - moments without words: a look, a silence, an act seen by nobody.
 Make the searches differ: each looks for another part of the story, never the same one in other words. Follow the instruction when it names people, videos or events.
 
-Each search has "for", what it looks for and why the story needs it, in one sentence; "notes", three different one-sentence notes of the kind a librarian who watched the footage would have written for a moment that answers it, concrete about who is there and what is seen, with the names the videos use; and "words", up to 20 single words such notes would hold.
+Each search has "for", what it looks for and why the story needs it, in one sentence; "notes", three different one-sentence notes of the kind a librarian who watched the footage would have written for a moment that answers it, concrete about who is there and what is seen, with the names the videos use; and "words", up to 20 single words such notes would hold. Write notes and words in English, whatever the language of the instruction, as the notes of the footage are.
 ${DATA_RULE}`;
 
 export const PLAN_FOOTAGE_SCHEMA = {

@@ -219,6 +219,7 @@ A longer collection is searched instead, once at least one of its videos has bee
 3. One call chooses up to 60 of them for one story, the most important first, each with a reason.
 
 Research then reads the whole scene each chosen moment is in (the one it shares most time with), its dialogue with who speaks and its notes, always with the chosen moment's own note, in order of importance until the call is full; a scene too long to fit gives its place to the next.
+When no chosen scene fits, as in a talk filmed in one take, the transcripts are read alone if they fit, and otherwise the run stops and says that its scenes are too long.
 What it reads are parts of the collection's own documents, so a passage is resolved, verified and quoted exactly as when a collection is read whole.
 The researcher is told that these are scenes found for the instruction, that a document may jump from one scene to a much later one, and to claim nothing about the collection as a whole.
 

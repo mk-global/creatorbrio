@@ -196,6 +196,14 @@ describe("a collection longer than one call reads", () => {
     expect(readFound(doc, large, COLLECTION, more, [])).toMatchObject({ ok: false, reason: expect.stringContaining("nothing was found") });
   });
 
+  it("reads the transcripts alone when no scene found fits, and says so truly when those do not fit either", () => {
+    const long = Array.from({ length: 400 }, (_, i) => ({ ...moments[0], id: `m${1000 + i}`, seen: `${LETTER} ${"And again. ".repeat(40)}` }));
+    const found = [{ mediaId: CLIP, momentId: "m1000", why: "" }];
+    const reading = okay(readFound(doc, library, COLLECTION, known(understood(CLIP, { moments: long })), found));
+    expect([reading.found, reading.seen, reading.input === okay(readCollection(doc, library, COLLECTION)).input]).toEqual([false, [], true]);
+    expect(readFound(doc, large, COLLECTION, known(understood(CLIP, { moments: long })), found)).toMatchObject({ ok: false, reason: expect.stringContaining("is longer than one research call reads") });
+  });
+
   it("reads the transcripts alone where only the notes are too much and a video is not watched yet", () => {
     const long = Array.from({ length: 400 }, (_, i) => ({ ...moments[0], id: `m${1000 + i}`, seen: `${LETTER} ${"And again. ".repeat(40)}` }));
     const much = known(understood(CLIP, { moments: long }));

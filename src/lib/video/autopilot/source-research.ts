@@ -329,7 +329,8 @@ interface ReadUnit {
  * What research reads of a collection longer than one call reads (#537): the whole scene each found moment is in,
  * what is said there and by whom, what is seen and what it means together, the most important first until the call is
  * full, then laid out in the order of the episodes. The documents are the same chunks the whole collection has,
- * showing only those scenes, so a passage quoted from one is resolved as any other.
+ * showing only those scenes, so a passage quoted from one is resolved as any other. Where no scene found fits, the
+ * transcripts alone, when those do.
  */
 export function readFound(doc: Production, library: SourceLibrary, collectionId: string, known: Watched, found: readonly FoundScene[]): SourceReading {
   const collection = library.collection(collectionId);
@@ -377,6 +378,11 @@ export function readFound(doc: Production, library: SourceLibrary, collectionId:
     if (next.input.length > MAX_SOURCE_RESEARCH_CHARS) continue;
     chosen = [...chosen, unit];
     laid = next;
+  }
+  if (!laid && units.size > 0) {
+    // Each scene found is longer than one call reads, as in a talk filmed in one take: the transcripts alone may still fit, as before there were notes.
+    const said = readCollection(doc, library, collectionId);
+    return said.ok ? said : { ok: false, reason: `every scene found in the source collection "${collection.title}" for this instruction is longer than one research call reads; start a new production from a smaller collection, or from videos cut into shorter scenes` };
   }
   if (!laid) return { ok: false, reason: `nothing was found in the source collection "${collection.title}" for this instruction; start a new production with an instruction its videos can answer` };
   return { ok: true, collection, found: true, ...laid };
