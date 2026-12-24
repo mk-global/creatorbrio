@@ -112,7 +112,7 @@ function stretchOf(startUs: unknown, endUs: unknown, durationUs: number): { star
 
 /**
  * What a request about a reference asks (`POST jobs`):
- * - `study`: `{ referenceId, startUs, endUs }` for a stretch, or `{ referenceId, animationId }` to read one again;
+ * - `study`: `{ referenceId, startUs, endUs }` for a stretch, or `{ referenceId, animationId }` to read one again, for what was asked the first time unless other words are given;
  * - `search`: `{ referenceId, count? }`, its `instruction` being what to look for; `{ referenceId, resume: true }` goes on with one that stopped;
  * - `create`: `{ referenceId, animationId }`, made from its description as it stands now.
  *
@@ -130,10 +130,10 @@ export async function referenceRequest(kind: JobRequest["kind"], f: Record<strin
   await sameFile(reference.file);
   if (kind === "study") {
     if (typeof f.animationId === "string") {
-      animationOf(reference, f.animationId);
-      return { request: { reference: { id, animationId: f.animationId }, instruction, brandId } };
+      const { ask = "" } = animationOf(reference, f.animationId);
+      return { request: { reference: { id, animationId: f.animationId }, instruction: instruction || ask, brandId } };
     }
-    const added = newAnimation(stretchOf(f.startUs, f.endUs, reference.file.durationUs), null);
+    const added = newAnimation(stretchOf(f.startUs, f.endUs, reference.file.durationUs), null, instruction);
     return { request: { reference: { id, animationId: added.id }, instruction, brandId }, prepare: () => changeReference(id, (r) => addAnimations(r, [added])) };
   }
   if (await motionJobs().searching(id)) throw new BeingSearched();

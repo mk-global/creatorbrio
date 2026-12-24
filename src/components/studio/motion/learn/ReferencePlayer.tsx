@@ -3,11 +3,13 @@
 /**
  * The video being learned from (#529), played where it lies. With a `stretch`
  * it loops that and nothing else. A video the browser cannot play is shown as
- * pictures of the stretch instead.
+ * pictures of the stretch instead; one that is no longer there is told as that.
  */
 import { useEffect, useRef, useState, type RefObject } from "react";
 
 import type { ReferenceView } from "@/lib/video/motion/reference-types";
+import { problemOf } from "../useMotion";
+import { useStudioApi } from "../../workspace";
 import { referencePicturesUrl, referenceVideoUrl } from "@/lib/video/studio/api";
 import { cn } from "@/lib/utils";
 
@@ -38,7 +40,9 @@ function StretchPictures({ id, startUs, endUs, label }: { id: string; startUs: n
 export function ReferencePlayer({ reference, stretch, loop = false, player, onTime, onPlaying, onUnplayable, label, className }: Props) {
   const own = useRef<HTMLVideoElement>(null);
   const video = player ?? own;
-  const [unplayable, setUnplayable] = useState(false);
+  const api = useStudioApi();
+  // The browser says only that it could not: whether the file is there is asked.
+  const [unplayable, setUnplayable] = useState<"format" | { gone: string } | null>(null);
   const { startUs, endUs } = stretch;
   useEffect(() => {
     const element = video.current;
@@ -65,6 +69,13 @@ export function ReferencePlayer({ reference, stretch, loop = false, player, onTi
     };
   }, [video, loop, startUs, endUs, unplayable]);
 
+  if (unplayable && unplayable !== "format") {
+    return (
+      <p role="alert" className={cn("rounded-[10px] bg-early-bg px-4 py-3 text-[14px] text-ink", className)}>
+        {unplayable.gone}
+      </p>
+    );
+  }
   if (unplayable) {
     return (
       <figure className={className}>
@@ -93,8 +104,11 @@ export function ReferencePlayer({ reference, stretch, loop = false, player, onTi
         onPlay={() => onPlaying?.(true)}
         onPause={() => onPlaying?.(false)}
         onError={() => {
-          setUnplayable(true);
           onUnplayable?.();
+          void api.referenceIsThere(reference.id).then(
+            () => setUnplayable("format"),
+            (e) => setUnplayable({ gone: problemOf(e) })
+          );
         }}
       />
     </div>

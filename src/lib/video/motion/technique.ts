@@ -229,38 +229,44 @@ export async function findGraphics(file: ReferenceFile, { count, ask, looked = [
     found.push(...seen);
     await keep(seen);
   }
-  const kept: Found[] = [];
+  const kept: (Seen & Found)[] = [];
   const kinds = new Set<string>();
   for (const f of found.sort((a, b) => b.worth - a.worth)) {
     // It came some time after the picture before it, and left some time before the one after.
     const startUs = Math.round(Math.max(0, f.first - every) * 1e6);
     const endUs = Math.min(file.durationUs, startUs + REFERENCE_LIMITS.stretchUs, Math.round((f.last + every) * 1e6));
-    if (endUs - startUs < REFERENCE_LIMITS.shortestUs || kinds.has(f.kind.toLowerCase()) || kept.some((k) => startUs < k.endUs && k.startUs < endUs)) continue;
+    if (endUs - startUs < REFERENCE_LIMITS.shortestUs || kinds.has(f.kind.toLowerCase()) || kept.some((k) => together(k, f))) continue;
     kinds.add(f.kind.toLowerCase());
-    kept.push({ startUs, endUs, why: f.why });
+    kept.push({ ...f, startUs, endUs });
     if (kept.length === count) break;
   }
-  return kept;
+  return kept.map(({ startUs, endUs, why }) => ({ startUs, endUs, why }));
+}
+
+/** Whether two graphics were seen at the same time, so that one look at them would show both. One that only follows the other is another graphic. */
+function together(a: Seen, b: Seen): boolean {
+  const [from, to] = [Math.max(a.first, b.first), Math.min(a.last, b.last)];
+  return from < to || (from === to && (a.first === a.last || b.first === b.last));
 }
 
 // -- against copying ----------------------------------------------------------------
 
 /** Words as they compare: small letters and digits with one space between them. */
-const bare = (text: string): string => ` ${text.replace(/[\u2120\u2122\u00a9\u00ae]/g, " ").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+const bare = (text: string): string => ` ${text.replace(/[\u2120\u2122\u00a9\u00ae]/g, " ").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim()} `;
 
 /** What of the reference counts as copied: any name or mark, and a phrase of two words or more. Single ordinary words are nobody's. */
 function phrasesOf({ words, marks }: LeftOut): string[] {
-  return [...marks.map(bare).filter((m) => m.trim().length > 1), ...words.map(bare).filter((w) => w.trim().includes(" "))];
+  return [...marks.map(bare).filter((m) => m.trim().length > 1 && !SMALL.has(m.trim())), ...words.map(bare).filter((w) => w.trim().includes(" "))];
 }
 
 /** Words too small to stand for a name they are part of. */
-const SMALL = new Set("a an and at by de for from in is it la le my no of on or our the to we with you your".split(" "));
+const SMALL = new Set("a an and at by de do for from go he if in is it la le me my no of on or our she so the to up us we who with you your".split(" "));
 /** The words of a name of several, each of which gives it away; none for a name of one word, which counts as a whole. */
 function partsOf(mark: string): string[] {
   const parts = [...new Set(bare(mark).trim().split(" "))].filter((part) => part.length > 1 && !SMALL.has(part));
   return parts.length > 1 ? parts : [];
 }
-const wordsIn = (part: string) => new RegExp(`(?<![\\p{L}\\p{N}])${part}(?![\\p{L}\\p{N}])`, "giu");
+const wordsIn = (part: string) => new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${part}(?![\\p{L}\\p{M}\\p{N}])`, "giu");
 /** Written as a name is, or in a script that has no capitals. */
 const capital = (word: string): boolean => word[0] !== word[0].toLowerCase() || word[0].toLowerCase() === word[0].toUpperCase();
 /** Whether every word of a name stands somewhere in a text, as a name. */
@@ -282,16 +288,16 @@ export function copiedFrom(leftOut: LeftOut, held: readonly string[], asked: str
 
 /**
  * A description without the reference's names and phrases: each becomes an
- * ellipsis. A word of a longer name goes too where it is written as one: in
- * capitals, inside a sentence, or anywhere when the `whole` description holds
- * every word of the name.
+ * ellipsis, a name of one word only where it is written as a name. A word of a
+ * longer name goes too where it is written as one: in capitals, inside a
+ * sentence, or anywhere when the `whole` description holds every word of it.
  */
 function withoutCopied(text: string, leftOut: LeftOut, whole: string): string {
   let out = text;
   for (const phrase of [...leftOut.marks, ...leftOut.words.filter((w) => bare(w).trim().includes(" "))].sort((a, b) => b.length - a.length)) {
     const parts = bare(phrase).trim().split(" ").filter(Boolean);
-    if (parts.length === 0 || parts.join("").length < 2) continue;
-    out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${parts.join("[^\\p{L}\\p{N}]+")}(?![\\p{L}\\p{N}])`, "giu"), "\u2026");
+    if (parts.length === 0 || parts.join("").length < 2 || (parts.length === 1 && SMALL.has(parts[0]))) continue;
+    out = out.replace(new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${parts.join("[^\\p{L}\\p{M}\\p{N}]+")}(?![\\p{L}\\p{M}\\p{N}])`, "giu"), (found) => (parts.length === 1 && !capital(found) ? found : "\u2026"));
   }
   for (const parts of leftOut.marks.map(partsOf)) {
     const all = inParts(parts, whole);

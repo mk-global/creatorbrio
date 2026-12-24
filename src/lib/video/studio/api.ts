@@ -328,6 +328,11 @@ export class StudioApi {
     return (await this.call<{ reference: ReferenceView }>("GET", `/api/video/motion/references/${enc(id)}`)).reference;
   }
 
+  /** Refuses with the reason when a studied video is not where it was. */
+  async referenceIsThere(id: string): Promise<void> {
+    await (await this.send("GET", referenceVideoUrl(id))).body?.cancel();
+  }
+
   /** The person's own words for how an animation works. */
   async correctAnimation(id: string, correction: { animationId: string; revision: number; summary: string; steps: string[] }): Promise<ReferenceView> {
     return (await this.call<{ reference: ReferenceView }>("PUT", `/api/video/motion/references/${enc(id)}`, correction)).reference;

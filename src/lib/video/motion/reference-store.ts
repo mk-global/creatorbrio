@@ -16,7 +16,8 @@ const ID = /^reference-[0-9a-f-]{36}$/;
 /** Animations kept of one video; the oldest without a graphic go first. */
 const KEPT = 40;
 
-export type StoredAnimation = ReferenceAnimation & { leftOut: LeftOut };
+/** `ask` is what the person asked to look at, for when it is studied again. */
+export type StoredAnimation = ReferenceAnimation & { leftOut: LeftOut; ask?: string };
 export interface StoredReference {
   format: 1;
   id: string;
@@ -50,8 +51,8 @@ const fileOf = (id: string): string => {
 export function referenceView({ id, file, search, animations, createdAt, updatedAt }: StoredReference): ReferenceView {
   return {
     id, name: file.name, durationUs: file.durationUs, ...displaySize(file.video), search,
-    animations: animations.map(({ leftOut, ...animation }) => {
-      void leftOut;
+    animations: animations.map(({ leftOut, ask, ...animation }) => {
+      void [leftOut, ask];
       return animation;
     }),
     createdAt, updatedAt,
@@ -104,8 +105,8 @@ export const changeAnimation = (id: string, animationId: string, edit: (animatio
     return structuredClone(animation);
   });
 
-export const newAnimation = (stretch: { startUs: number; endUs: number }, why: string | null): StoredAnimation => ({
-  id: `animation-${randomUUID()}`, startUs: stretch.startUs, endUs: stretch.endUs, why, technique: null, leftOut: { words: [], marks: [] }, revision: 0, problem: null, graphicId: null,
+export const newAnimation = (stretch: { startUs: number; endUs: number }, why: string | null, ask = ""): StoredAnimation => ({
+  id: `animation-${randomUUID()}`, startUs: stretch.startUs, endUs: stretch.endUs, why, technique: null, leftOut: { words: [], marks: [] }, revision: 0, problem: null, graphicId: null, ...(ask ? { ask } : {}),
 });
 
 /** Adds animations, and lets go of the oldest that nothing was made from when there are too many. */

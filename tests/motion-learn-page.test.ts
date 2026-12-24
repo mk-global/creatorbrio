@@ -66,6 +66,15 @@ describe("a reference's own words", () => {
     expect(told(["Open on a thin line.", "The line draws open to the right."], ["Open Roads"])).toBe("0.0 s: Open on a thin line. 1.0 s: The line draws open to the right.");
   });
 
+  it("spare an ordinary word that happens to be a title, in every script", () => {
+    const told = (what: string, leftOut: object) => readTechnique({ summary: "s", steps: [{ at: 0, what }], leftOut }, 9)!.technique.steps[0].slice(7);
+    expect(told("It slides up, over time. Time fades.", { words: [], marks: ["It", "Time"] })).toBe("It slides up, over time. \u2026 fades.");
+    expect(copiedFrom({ words: [], marks: ["It", "Up"] }, ["Bring it up", "It works"], "")).toEqual([]);
+    // One word with its vowel signs is one word, not a phrase.
+    const word = "\u0939\u093f\u0928\u094d\u0926\u0940";
+    expect(told(`A ${word} line grows.`, { words: [word], marks: [] })).toBe(`A ${word} line grows.`);
+  });
+
   it("are said to be the person's correction only when it was one", () => {
     const { technique } = readTechnique({ summary: "s", steps: [{ at: 0, what: "It grows." }] }, 3)!;
     expect(techniqueBrief(technique)).not.toContain("put right by them");

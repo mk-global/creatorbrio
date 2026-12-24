@@ -173,8 +173,8 @@ export async function stretchPicture(file: ReferenceFile, range: { startUs: numb
   return sheetOf(cells, { columns: 5, ...size }).jpeg({ quality: 85 }).toBuffer();
 }
 
-/** So small that its words cannot be read; movement and arrangement can still be seen. */
-const BLURRED_SIDE = 44;
+/** The pictures a reference is made of for a comparison: twelve across, in which not even a word that fills the picture can be read, and where things are and when they come still can be seen. */
+const BLURRED = { w: 12, h: 22 } as const;
 
 /**
  * The reference at the moments a graphic's own sheet shows, in the same order
@@ -201,7 +201,7 @@ export async function comparisonSheet(file: ReferenceFile, startUs: number, tech
   }
   if (paired.length === 0) return null;
   const rate = 15;
-  const small = fitted(file, { w: BLURRED_SIDE, h: BLURRED_SIDE });
+  const small = fitted(file, BLURRED);
   const pictures: Buffer[] = [];
   await eachPicture(file, { fromUs: startUs + technique.fromUs, rate, count: Math.max(1, Math.ceil(length * rate)), ...small, timeoutMs: 120_000, signal }, (picture) => void pictures.push(picture));
   const size = fitted(file, { w: 240, h: 240 });

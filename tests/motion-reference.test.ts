@@ -270,6 +270,33 @@ describe.skipIf(FFMPEG_MISSING)("studying one animation", () => {
     expect((await read(id)).animations).toMatchObject([{ problem: null, technique: { over: "footage" } }]);
   });
 
+  it("looks at what was asked for when it is studied again, and leaves what the person wrote meanwhile", async () => {
+    const { id } = await add(await own());
+    answers.study = () => {
+      throw new MotionFailure("timed_out", "This took too long.");
+    };
+    await ask({ kind: "study", referenceId: id, startUs: 500_000, endUs: 3_500_000, instruction: "the way the label comes in" });
+    await settled();
+    answers.study = studied;
+    const [{ id: animationId }] = (await read(id)).animations;
+    await ask({ kind: "study", referenceId: id, animationId });
+    await settled();
+    expect(calls.map((c) => c.input.includes("INTERESTED IN: the way the label comes in"))).toEqual([true, true]);
+
+    let go = () => {};
+    let reached = () => {};
+    const held = new Promise<void>((resolve) => (go = resolve));
+    const studying = new Promise<void>((resolve) => (reached = resolve));
+    answers.study = async (c) => (reached(), await held, studied(c));
+    await ask({ kind: "study", referenceId: id, animationId });
+    await studying;
+    const mine = "Mine, written while it was studied.";
+    expect((await correct(id, (await read(id)).animations[0], { summary: mine })).status).toBe(200);
+    go();
+    await settled();
+    expect((await read(id)).animations[0].technique!.summary).toBe(mine);
+  });
+
   it("refuses stretches and requests it cannot mean before anything is asked", async () => {
     const { id } = await add();
     const about = { kind: "study", referenceId: id };
@@ -485,7 +512,8 @@ describe.skipIf(FFMPEG_MISSING)("finding the best graphics of a whole video", ()
     answers.design = (c) => new Promise((_, reject) => (c.signal.addEventListener("abort", () => reject(new Error("aborted"))), reached()));
     const { id } = await longOne();
     const { job } = (await ask({ kind: "search", referenceId: id })).body;
-    await designing;
+    // A search that ended before it got there says why, instead of being waited for.
+    await Promise.race([designing, settled().then((jobs) => Promise.reject(new Error(JSON.stringify(jobs[0]))))]);
     // One look through a video at a time, and it is not forgotten under a running one.
     expect((await ask({ kind: "search", referenceId: id })).body.error.code).toBe("being_studied");
     expect((await call("reference", "DELETE", { id })).body.error.code).toBe("being_studied");
@@ -574,6 +602,21 @@ describe.skipIf(FFMPEG_MISSING)("finding the best graphics of a whole video", ()
     await settled();
   });
 
+  it("keeps graphics that only follow each other, and one of two that are there together", async () => {
+    // Two seconds or less apart, so the stretches studied reach into each other.
+    answers.find = finds([6, 7.5, "a label", 3], [8, 9, "a chart", 5], [9, 9.5, "a map", 4], [8.5, 9, "a logo", 2]);
+    const { id } = await longOne();
+    await ask({ kind: "search", referenceId: id, count: 5 });
+    await settled();
+    expect((await read(id)).animations.map((a) => a.why)).toEqual(["It is a chart.", "It is a map.", "It is a label."]);
+    // The technique is with the video, and with nothing else once the work is over.
+    const { animations } = await read(id);
+    await ask({ kind: "create", instruction: "Again", referenceId: id, animationId: animations[0].id });
+    await settled();
+    const kept = await readFile(path.join(workdir, "data/motion-jobs.json"), "utf8");
+    expect(kept).not.toMatch(/"learning"|Lindqvist/);
+  });
+
   it("says when the video holds fewer than were asked for, and tells a study who said what", async () => {
     answers.find = finds([6, 7.5, "a label", 3], [18, 19.5, "a chart", 5]);
     const { id } = await longOne();
@@ -616,6 +659,28 @@ describe("the call that looks", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+});
+
+it.skipIf(FFMPEG_MISSING)("shows the original without colour and too coarse for any word of it", async () => {
+  const { comparisonSheet, inspectReference } = await import("@/lib/video/motion/reference");
+  const { probeFile } = await import("@/lib/video/media/facts");
+  const file = await inspectReference({ inspectVideo: async (p: unknown) => ({ path: String(p), name: "x", facts: await probeFile(String(p)) }) }, clip);
+  const technique = { fromUs: 0, toUs: 3_000_000, startsBefore: false, endsAfter: false } as Parameters<typeof comparisonSheet>[2];
+  const sheet = (await comparisonSheet(file, 500_000, technique, { duration: 3, intro: 0.5, outro: 0.5 }, [0.3, 0.5, 0.7], new AbortController().signal))!;
+  const { data, info } = await sharp(sheet).raw().toBuffer({ resolveWithObject: true });
+  let coloured = 0;
+  let sharpest = 0;
+  // Inside the pictures: any edge takes many pixels, where the footage has edges of one.
+  for (let y = 40; y < 165; y++)
+    for (let cell = 0; cell < 3; cell++)
+      for (let x = 14 + cell * 250; x < 240 + cell * 250; x++) {
+        const at = (y * info.width + x) * info.channels;
+        if (info.channels === 3) coloured = Math.max(coloured, Math.abs(data[at] - data[at + 1]), Math.abs(data[at] - data[at + 2]));
+        sharpest = Math.max(sharpest, Math.abs(data[at] - data[at + info.channels]));
+      }
+  expect(coloured).toBeLessThan(6);
+  expect(sharpest).toBeGreaterThan(0);
+  expect(sharpest).toBeLessThan(20);
 });
 
 it.skipIf(FFMPEG_MISSING)("pairs the original with a graphic of another length: by its start, by its end, and in between", async () => {

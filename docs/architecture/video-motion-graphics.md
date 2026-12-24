@@ -131,13 +131,14 @@ The words, names, faces, marks and artwork of the video are its own.
 
 1. **Finding** (`findGraphics`, at most two calls): the video is looked through in pictures half a second to two seconds apart, up to 1,080 of them, further apart only in a video over 36 minutes. Claude says where the graphics worth having are, the best first and no two of a kind. A search makes at most eight, five unless the person says otherwise.
 2. **Studying** (`studyTechnique`, one call): at most eight seconds are looked at in up to 120 pictures, thirty a second for a short stretch. Eight seconds limit one examination, not the video: every graphic a search finds has its own. The answer is a description in plain sentences with times, which the person can correct, and what could not be seen for certain.
-3. **Making** (`makeGraphic`): the description is part of the designer's brief, as it stood when the graphic was asked for. When the designer looks at its own work it is also shown the original at the same moments, in grey and only 44 pixels on its longer side, so movement and arrangement can be compared and nothing can be read or recognised. A change asked for later is compared in the same way.
+3. **Making** (`makeGraphic`): the description is part of the designer's brief, as it stood when the graphic was asked for. When the designer looks at its own work it is also shown the original at the same moments, in grey and only twelve pixels across, so where things are and when they come can be compared, and not even a word that fills the picture can be read. A change asked for later is compared in the same way.
 
 An animation is described before it is made, instead of giving the designer the pictures, for two reasons.
 The person can see and correct what was understood, and the designer never sees the words and artwork it must not copy.
 
 **Against copying.** The description is kept apart from what belongs to the video (`LeftOut`: phrases, names, titles, marks), which is taken out of every sentence.
 A longer name is also recognised in parts: a word of it written as a name leaves the description, and a design whose texts together show every word of it counts as holding it.
+A title that is only a small word such as "It" is nobody's.
 A design that holds a name or mark, or a phrase of two words or more, is sent back; a correction that does is dropped.
 Words the person asks for are theirs to use.
 This compares words. That no picture, logo or artwork is imitated rests on the designer not being shown any it could recognise.
@@ -148,7 +149,7 @@ A graphic that could not be looked at after it was made is kept, and the person 
 **The video** is read where it lies, by the rules of an import, and is never added to the media library.
 What is kept of it is its place, the descriptions and what was made; no picture of it is written under `data/`.
 Its place on this computer and its file name are never sent to Claude, and its place is never sent to the page.
-A video that was moved or changed is refused until it is chosen again.
+A video that was moved or changed is refused, and the page says so when it is opened, until it is back or chosen again.
 One the browser cannot play is shown as pictures and studied all the same.
 
 **What it may cost in calls.** A study is one call, a graphic at most five, so a search for five makes at most 32, which the page says before it starts.

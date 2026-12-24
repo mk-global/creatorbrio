@@ -392,7 +392,12 @@ export class MotionJobs {
   }
 
   private async edit(change: (stored: Stored) => void): Promise<void> {
-    const write = () => mutateData<Stored, void>(FILE, () => ({ jobs: [] }), change);
+    const write = () =>
+      mutateData<Stored, void>(FILE, () => ({ jobs: [] }), (stored) => {
+        change(stored);
+        // What was read in a video is kept with the video, and forgotten with it: a request that is over has no use for it.
+        for (const job of stored.jobs) if (job.status !== "running") delete job.learning;
+      });
     try {
       await write();
     } catch (error) {

@@ -9,7 +9,7 @@
  * Skipped without FFmpeg, Chromium or a production build, as studio-e2e is.
  */
 import { execFileSync } from "node:child_process";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, rename } from "node:fs/promises";
 import path from "node:path";
 import puppeteer, { type Browser, type Page } from "puppeteer";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -38,7 +38,8 @@ process.stdin.on("data", (d) => (input += d)).on("end", async () => {
   fs.appendFileSync(path.join(__dirname, "asked.jsonl"), JSON.stringify(input) + "\\n");
   const { codeOn } = await import(${JSON.stringify(path.resolve(__dirname, "helpers/sheet-code.mjs"))});
   const sheets = await Promise.all((input.match(/\\/\\S+\\/sheet-\\d+\\.jpg/g) ?? []).map((file) => codeOn(fs.readFileSync(file))));
-  if (input.includes("take your time")) return void setTimeout(() => {}, 600_000);
+  const waited = path.join(__dirname, "waited");
+  if (input.includes("take your time") && !fs.existsSync(waited)) return fs.writeFileSync(waited, ""), void setTimeout(() => {}, 600_000);
   const design = ${JSON.stringify(STARTERS.find((s) => s.id === "starter-lower-third")!.design)};
   if (input.includes("faster")) design.duration = 3;
   const answer = input.includes("YOUR DESIGN:")
@@ -215,11 +216,21 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
     await page.locator('input[placeholder^="The way the title"]').fill("take your time");
     await press("Study this");
     await shows("Being studied");
+    await expect.poll(async () => (await asked()).filter((i) => i.includes("take your time")).length, { timeout: 60_000 }).toBe(1);
     await press("Stop");
     await shows("This was not studied to the end.");
     await press("Study it");
     await shows("Label that appears at once");
     await page.waitForFunction(() => !document.body.innerText.includes("This was not studied to the end."), { timeout: 30_000 });
+    // It looked at what was asked for the first time.
+    expect((await asked()).filter((i) => i.includes("take your time"))).toHaveLength(2);
     expect(problems).toEqual([]);
+
+    // With its drive away it says so, rather than blaming the browser.
+    await rename(path.join(films, "For an editor.mov"), path.join(films, "Elsewhere.mov"));
+    await page.reload({ waitUntil: "networkidle0" });
+    await shows("The video is not where it was, or it has changed.");
+    expect(await page.evaluate(() => document.body.innerText)).not.toContain("This browser cannot play");
+    expect(problems.splice(0).filter((p) => !p.startsWith("409 ") || !p.endsWith("/video"))).toEqual([]);
   });
 });
