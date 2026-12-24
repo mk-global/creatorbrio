@@ -41,7 +41,7 @@ const dir = process.env.FAKE_CLAUDE_DIR;
 writeFileSync(path.join(dir, "pid"), String(process.pid));
 writeFileSync(path.join(dir, "argv.json"), JSON.stringify(process.argv.slice(2)));
 // Only the variables the tests below assert are written down, never the whole environment, which may hold a person's credentials (#246).
-const RECORDED = ["HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CREATORBRIO_DESIGN_AGENT_WORKSPACES", "ANTHROPIC_BASE_URL", "CREATORBRIO_DESIGN_AGENT_API_BASE_URL", "ELEVENLABS_API_KEY", "BRAVE_SEARCH_API_KEY", "CLAUDE_CODE_DISABLE_ATTACHMENTS"];
+const RECORDED = ["HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CREATORBRIO_DESIGN_AGENT_WORKSPACES", "ANTHROPIC_BASE_URL", "CREATORBRIO_DESIGN_AGENT_API_BASE_URL", "ELEVENLABS_API_KEY", "BRAVE_SEARCH_API_KEY", "CLAUDE_CODE_DISABLE_ATTACHMENTS", "ENABLE_TOOL_SEARCH"];
 writeFileSync(path.join(dir, "env.json"), JSON.stringify(Object.fromEntries(RECORDED.filter((name) => name in process.env).map((name) => [name, process.env[name]]))));
 const scenario = readFileSync(path.join(dir, "scenario"), "utf8");
 const resumeAt = process.argv.indexOf("--resume");
@@ -278,6 +278,8 @@ describe("chat errors after streaming starts (#3)", () => {
       expect(env).not.toHaveProperty("BRAVE_SEARCH_API_KEY");
       // A file that its input names as "@path" is not attached (#540).
       expect(env.CLAUDE_CODE_DISABLE_ATTACHMENTS).toBe("1");
+      // That also ends the list of tools to load on demand, so WebFetch is loaded from the start.
+      expect(env.ENABLE_TOOL_SEARCH).toBe("false");
       expect(env.HOME).toBe(process.env.HOME);
     } finally {
       for (const [name, value] of [["ELEVENLABS_API_KEY", original.eleven], ["BRAVE_SEARCH_API_KEY", original.brave]] as const) {
@@ -328,7 +330,7 @@ describe("chat errors after streaming starts (#3)", () => {
       // What the file holds is a subset of the named variables, and the ones the test asserts are there.
       const recorded = Object.keys(JSON.parse(raw) as Record<string, string>);
       expect(recorded.length).toBeGreaterThan(0);
-      expect(recorded.every((name) => ["HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CREATORBRIO_DESIGN_AGENT_WORKSPACES", "ANTHROPIC_BASE_URL", "CREATORBRIO_DESIGN_AGENT_API_BASE_URL", "ELEVENLABS_API_KEY", "BRAVE_SEARCH_API_KEY", "CLAUDE_CODE_DISABLE_ATTACHMENTS"].includes(name))).toBe(true);
+      expect(recorded.every((name) => ["HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CREATORBRIO_DESIGN_AGENT_WORKSPACES", "ANTHROPIC_BASE_URL", "CREATORBRIO_DESIGN_AGENT_API_BASE_URL", "ELEVENLABS_API_KEY", "BRAVE_SEARCH_API_KEY", "CLAUDE_CODE_DISABLE_ATTACHMENTS", "ENABLE_TOOL_SEARCH"].includes(name))).toBe(true);
       expect(recorded).toContain("HOME");
     } finally {
       delete process.env.CBQ_PLANTED_SYNTHETIC;

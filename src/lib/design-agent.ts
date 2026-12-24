@@ -111,6 +111,13 @@ export function designAgentInactivity(
  */
 export const INPUT_IS_ONLY_TEXT = { CLAUDE_CODE_DISABLE_ATTACHMENTS: "1" } as const;
 
+/**
+ * With attachments off, the CLI no longer tells the agent which tools it could
+ * load when it needs them, and `WebFetch`, which the legacy prompt asks for,
+ * is one of those. So the legacy profile has every tool loaded from the start.
+ */
+export const TOOLS_LOADED_AT_START = { ENABLE_TOOL_SEARCH: "false" } as const;
+
 /** The Design Agent's settings, read per request like the app's other `.env.local` settings. */
 export function designAgentSettings(env: Record<string, string | undefined> = process.env): DesignAgentSettings {
   const cap = parseSpendingCap(env[DESIGN_AGENT_BUDGET_ENV]);

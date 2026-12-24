@@ -126,6 +126,7 @@ The contained profile (#156, #186, #226, #227, #228, #241, #242, #246) gives the
 - **Input is only text.** The CLI attaches a file that its input names as `@path`, before any tool runs, so neither the sandbox nor the `Read` tool's rules stop it for a file no rule denies by name.
   Linked pages and pasted words are other people's, so the server switches attachments off (`CLAUDE_CODE_DISABLE_ATTACHMENTS`), in the legacy profile too (#540).
   Reference images are read with the `Read` tool as before.
+  The switch also ends the CLI's lists of skills and of tools it loads on demand, `WebFetch` among them, so the legacy profile loads every tool from the start (`ENABLE_TOOL_SEARCH=false`).
 - **Sandbox.** Every shell command runs inside Claude Code's sandbox, which must be available (`failIfUnavailable`) and cannot be bypassed (`allowUnsandboxedCommands: false`).
   The shell can reach only the run's listener, through the sandbox's proxy with a strict allowlist; on macOS the evidence's positive control for an external address used HTTP only.
   On macOS it may write only the conversation's own folder and the run's temporary folder.
