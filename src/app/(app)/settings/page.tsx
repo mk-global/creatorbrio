@@ -218,7 +218,16 @@ export default function SettingsPage() {
             What is kept on this computer is the topic, your links, the findings with the short quotes they cite, what the pages don&apos;t establish and the
             suggested direction, with each page&apos;s address, title and a fingerprint of its text. The text of a page is never kept.
           </p>
-          <p>The Video Studio sends nothing out. Fonts for slides load from Google Fonts.</p>
+          <p>
+            Videos in your Media Library are worked on by themselves: what is said in them and still pictures from them go to Claude through Claude Code, to summarise
+            their scenes and understand what happens. Media Library can pause the watching. Your video files and their sound are never uploaded.
+          </p>
+          <p>
+            Making a video automatically sends your instruction, your brand&apos;s name and Video Playbook, and the pages or transcripts it works from to Claude
+            through Claude Code; for a video about a topic, the web is searched as it is for research. Narration text goes to ElevenLabs only when you choose an
+            ElevenLabs voice, for a video or for a sample you prepare in Brands.
+          </p>
+          <p>Fonts for slides load from Google Fonts.</p>
         </Row>
         <Row title="About">
           <p>CreatorBrio, a local-first creative studio. Derived from Open Carrusel, MIT licence.</p>

@@ -19,6 +19,8 @@ import type { MediaKind, Production } from "@/types/production";
 import type { Finding, ReportStep, RunState, StepKind } from "@/lib/video/autopilot/types";
 import type { CollectionRights, SourceCollection } from "@/types/source-library";
 import type { SceneState, ScenesTrouble } from "@/lib/video/library/scene-run";
+import type { UnderstandingState } from "@/lib/video/library/understanding/run";
+import type { Moment, VideoStory } from "@/types/understanding";
 
 export type { ProductionOp, ProductionSummary };
 
@@ -48,6 +50,29 @@ export interface CollectionScenesView {
   trouble: ScenesTrouble | null;
   /** What scene summaries have spent in this installation, all collections together; null when the ledger cannot be read. */
   spentUsd: number | null;
+}
+
+/** How far a collection's videos are understood (#534): `GET /api/video/library/collections/[id]/understanding`. */
+export interface CollectionUnderstandingView {
+  collectionId: string;
+  /** Whether videos are understood by themselves on this server at all. */
+  enabled: boolean;
+  /** Whether every video has been looked at since the server started; until then a state may say less than is there. */
+  ready: boolean;
+  /** Whether the person paused it, for every collection. */
+  paused: boolean;
+  /** `retrying`: shown as needing attention, and still tried by itself. */
+  media: Array<{ mediaId: string; state: UnderstandingState; moments: number | null; watched: number | null; message: string | null; retrying?: true }>;
+  trouble: { message: string; nextAttemptAt: string } | null;
+  /** What it has cost in this installation, all collections together; null when the ledger cannot be read. */
+  spentUsd: number | null;
+}
+
+/** One video's moments and story: `GET /api/video/library/media/[id]/understanding`. */
+export interface MediaUnderstandingView {
+  mediaId: string;
+  moments: Moment[];
+  story: VideoStory;
 }
 
 /** A folder being indexed in place into a collection (#505): `GET /api/video/library/folders`. */

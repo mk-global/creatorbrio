@@ -3,8 +3,8 @@
  * library a person creates a collection, chooses a folder of synthetic
  * episodes, starts indexing, leaves the page, comes back to the finished
  * series, searches and plays it, and takes it to the footage step of a new
- * video, all through the page. A script stands in for Claude and summarises
- * each episode without being asked. No video is started, the
+ * video, all through the page. A script stands in for Claude, and summarises
+ * and watches each episode without being asked. No video is started, the
  * originals stay byte for byte as they were, and everything made from them is
  * beside their folder.
  *
@@ -25,10 +25,21 @@ const PORT = 3193;
 const CHROMIUM = chromiumPath();
 const MISSING = FFMPEG_MISSING ?? (CHROMIUM ? null : "Chromium is not installed") ?? builtAppMissing();
 
-/** Stands in for the Claude CLI: every video is one scene, named by its first line. */
+/** Stands in for the Claude CLI: every video is one scene and one moment. */
 const CLAUDE = `#!${process.execPath}
 let input = "";
 process.stdin.on("data", (d) => (input += d)).on("end", () => {
+  if (process.argv.includes("claude-opus-5-6")) {
+    const { content } = JSON.parse(input).message;
+    const words = content.filter((c) => c.type === "text").map((c) => c.text).join("\\n");
+    const part = /shots (\\d+) to (\\d+)\\./.exec(words);
+    const seen = content.some((c) => c.type === "image");
+    const answer = part
+      ? { moments: [{ firstShot: Number(part[1]), lastShot: Number(part[2]), newScene: true, place: "a grey room", seen: "Someone waits at a closed door.", people: [{ who: "a visitor", basis: "unknown" }], kinds: ["silence"], reading: "They may be afraid to go in.", feeling: "tense", still: { shot: Number(part[1]), shows: "the door" }, picture: "still", worth: 3 }], people: [] }
+      : { synopsis: "A visitor asks for a door to be opened.", people: [{ name: "a visitor", named: false, notes: [1], evidence: "", look: "a grey coat", role: "waits to be let in", arc: "wants the door opened" }], threads: [{ title: "The locked door", story: "Nobody answers the knock.", moments: [1] }], links: [], relationships: [], themes: [], corrections: [] };
+    process.stdout.write(JSON.stringify({ type: "result", is_error: !!part && !seen, total_cost_usd: 0.02, result: JSON.stringify(answer) }) + "\\n");
+    return;
+  }
   const asked = process.argv.includes("claude-sonnet-5-5") && /Shots \\(\\d+\\):/.test(input) && /Dialogue:/.test(input);
   process.stdout.write(JSON.stringify({ is_error: !asked, total_cost_usd: asked ? 0.01 : 0, ...(asked ? { structured_output: { scenes: [{ firstShot: 1, summary: "Someone asks for the door to be opened.", characters: [] }] } } : {}) }));
 });
@@ -60,7 +71,7 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
   const chosen = () => page.$$eval('input[type="checkbox"]', (boxes) => boxes.filter((b) => (b as HTMLInputElement).checked).length);
 
   beforeAll(async () => {
-    app = await startBuiltApp(PORT, { chromium: CHROMIUM!, claudeScript: CLAUDE, sceneSummaries: true });
+    app = await startBuiltApp(PORT, { chromium: CHROMIUM!, claudeScript: CLAUDE, sceneSummaries: true, understanding: true });
     browser = await puppeteer.launch({ executablePath: CHROMIUM!, headless: true, args: ["--autoplay-policy=no-user-gesture-required"] });
     page = await browser.newPage();
     await page.setViewport({ width: 1440, height: 900 });
@@ -164,6 +175,20 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
     await shows("4 of 4 videos ready", 90_000);
     await shows("4 of 4 ready videos summarised");
     expect(await text()).toContain("About $0.04 of Claude usage so far");
+
+    // Each was watched too, by itself and once, and says what happens in it apart from what that may mean.
+    await shows("4 of 4 ready videos watched", 60_000);
+    await shows("Every ready video was watched.");
+    expect(await text()).toContain("About $0.16 of Claude usage so far");
+    await press("Play S02E01 Return");
+    await shows("A visitor asks for a door to be opened.");
+    // Who is in it and its storylines are folded under the synopsis.
+    for (const summary of ["1 person", "1 storyline"]) await page.locator(`::-p-text(${summary})`).setTimeout(30_000).click();
+    for (const said of ["waits to be let in", "wants the door opened", "The locked door", "Nobody answers the knock."]) await shows(said);
+    for (const said of ["1 moment", "Someone waits at a closed door.", "Reading: They may be afraid to go in.", "With a visitor", "Without words"]) expect(await text()).toContain(said);
+    await page.waitForFunction(() => (document.querySelector<HTMLImageElement>('[aria-label="Moments"] img')?.naturalWidth ?? 0) > 0, { timeout: 30_000 });
+    await press("Close");
+    await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Play S02E01 Return", { timeout: 30_000 });
 
     // The footage step: everything ready is offered, nothing can be added there, and Manage library comes back here.
     await press("Make a video from it");
