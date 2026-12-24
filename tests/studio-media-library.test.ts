@@ -17,9 +17,9 @@ import { bySeason } from "@/lib/video/studio/seasons";
 import type { CollectionScenesView, FolderIndexView, MediaView, SourceCollectionView } from "@/lib/video/studio/types";
 
 describe("the Studio's sections", () => {
-  it("are Overview, My Videos and Media Library, each a link that says which one is open", () => {
-    expect(SECTIONS.map((s) => s.label)).toEqual(["Overview", "My Videos", "Media Library"]);
-    expect(["videos", "library", null, "nowhere"].map(sectionOf)).toEqual(["videos", "library", "overview", "overview"]);
+  it("are Overview, My Videos, Media Library and Motion Graphics, each a link that says which one is open", () => {
+    expect(SECTIONS.map((s) => s.label)).toEqual(["Overview", "My Videos", "Media Library", "Motion Graphics"]);
+    expect(["videos", "library", "motion", null, "nowhere"].map(sectionOf)).toEqual(["videos", "library", "motion", "overview", "overview"]);
     const markup = renderToStaticMarkup(createElement(StudioNav, { current: "library", onSection: () => {}, onCreate: () => {} }));
     expect(markup.match(/<a [^>]*aria-current="page"/g)).toHaveLength(1);
     expect(markup).toMatch(/href="\/studio\?section=library" aria-current="page"/);
