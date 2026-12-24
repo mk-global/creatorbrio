@@ -32,6 +32,7 @@ const STAGE_OF: Record<StepKind, StageId> = {
   "review-chapter": "review",
   "repair-chapter": "review",
   narrate: "narrate",
+  "find-footage": "research",
   "search-footage": "assemble",
   "choose-footage": "assemble",
   background: "assemble",

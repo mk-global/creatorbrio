@@ -415,7 +415,7 @@ describe("a collection that cannot be researched", () => {
     const doc = newAutopilotProduction({ id: "auto-0000000000000099", name: "Big", at: "2026-12-21T00:00:00.000Z", format: "youtube", instruction: INSTRUCTION, fromCollection: true });
     expect(readCollection(doc, withReads(base, { researchDocuments: () => big }), COLLECTION)).toMatchObject({ ok: false, tooLarge: true });
     expect(readCollection(doc, base, COLLECTION)).toMatchObject({ ok: true });
-    await held({ library: withReads(base, { researchDocuments: () => big }) }, /^the source collection "Fixture Shorts", laid out for research with its scene summaries and the instruction, is [\d,]+ characters, more than the 120,000 one research call reads; researching a collection in parts is not built yet/);
+    await held({ library: withReads(base, { researchDocuments: () => big }) }, /^the source collection "Fixture Shorts", laid out for research with its scene summaries and the instruction, is [\d,]+ characters, more than the 120,000 one research call reads; a collection this long is searched for its scenes once some of its videos have been watched/);
   });
 });
 

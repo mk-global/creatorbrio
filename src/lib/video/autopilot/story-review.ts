@@ -21,6 +21,7 @@ import type { Production } from "@/types/production";
 import { isRecord, UNTRUSTED_RULE, usable } from "./editorial";
 import { speechMs } from "./scene-length";
 import { expectedSectionMs, scriptFacts, untrustedBlock, type LinePicture, type NarratableClaim, type ScriptBudget, type ScriptProposal } from "./script";
+import { isPictureRange } from "./seen";
 import { SOURCE_SCRIPT_SYSTEM_PROMPT } from "./source-script";
 
 /** Raised when the review's items, prompt or layout change. A committed script is not reviewed again for it. */
@@ -115,7 +116,8 @@ export function storySeconds(draft: ScriptProposal, wpm: number, fps: number): {
 function pictureNote(picture: LinePicture): string[] {
   if (picture.kind === "card") return ["While it is said, a card shows:", untrustedBlock(picture.text)];
   const at = (us: number) => (us / 1_000_000).toFixed(1);
-  return [`While it is said, a frame is held from the end of the words at ${at(picture.source.inUs)} s to ${at(picture.source.outUs)} s (move: ${picture.move}), for the viewer to weigh:`, untrustedBlock(picture.purpose)];
+  const held = isPictureRange(picture.source) ? `a picture of a moment that is seen, at ${at(picture.source.inUs)} s, is held` : `a frame is held from the end of the words at ${at(picture.source.inUs)} s to ${at(picture.source.outUs)} s`;
+  return [`While it is said, ${held} (move: ${picture.move}), for the viewer to weigh:`, untrustedBlock(picture.purpose)];
 }
 
 /** The draft as both models read it: the plan, then every line in order under its label, with when it is heard and who says it; for its writer, with the pictures chosen too. */

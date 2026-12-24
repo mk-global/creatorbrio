@@ -461,6 +461,8 @@ A video that is watched, or understood again, changes what can be found, so the 
 A video read since the server started is still searched while its drive is away.
 The request and what is found are never logged.
 
+Automatic production uses the same index, with its own choices: to pick the footage under each line of narration ([video-autopilot.md](video-autopilot.md#footage-under-narration), #536) and to find what to research in a collection too long to read whole ([video-autopilot.md](video-autopilot.md#finding-what-to-research), #537).
+
 `POST /api/video/library/collections/[id]/find` with `{ request }` (1 to 600 characters, not blank) answers `{ found, inOrder, watched, videos }`: each result's moments with their times, place, how they are told, kinds, what is seen, its reading and who is there, why it answers, its `picture` with its place, time and what it shows or null, and for a part of a story its `part`, with what the story says.
 When no video was watched yet, or none that was can be read because its drive is away, it is 409 `nothing_watched`; Claude not answering is 503 `claude_unavailable` with why (no Claude subscription signed in, its limit reached, the CLI not found), an answer that cannot be used 502 `unusable_answer`, and more than three searches at once 429 `busy`, which counts neither one that joins another nor one already answered.
 A person only; agents are refused.

@@ -152,7 +152,11 @@ process.stdin.on("end", () => {
                 ? "footage-search"
                 : argv.includes("You are the film editor")
                   ? "footage-editor"
-                  : "other";
+                  : argv.includes("You are the story researcher")
+                    ? "find-plan"
+                    : argv.includes("You choose the scenes a narrated video")
+                      ? "find-scenes"
+                      : "other";
   // The k-th call of a role answers from output-<role>.<k>.json when that file exists (#346).
   const k = (fs.existsSync(path.join(dir, "roles")) ? fs.readFileSync(path.join(dir, "roles"), "utf8").split("\\n").filter((r) => r === role).length : 0) + 1;
   fs.appendFileSync(path.join(dir, "roles"), role + "\\n");

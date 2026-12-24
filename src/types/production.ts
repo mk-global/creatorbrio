@@ -29,10 +29,11 @@ import type { ResearchDossier } from "./research";
  * (#515) adds the storyboard's story plan (`StoryStructure.plan`); version 9
  * (#513) adds held frames (`StillClip.frameUs`) and a scene's chosen pictures
  * (`VisualPlan.pictures`); version 10 (#514) adds the picture shares to the
- * playbook's mix (`brief.playbook.mix.pictures`). Older documents migrate
- * unchanged.
+ * playbook's mix (`brief.playbook.mix.pictures`); version 11 (#537) adds
+ * research sources made from notes of what is seen in footage
+ * (`ResearchSource.retrievedBy`). Older documents migrate unchanged.
  */
-export const PRODUCTION_SCHEMA_VERSION = 10 as const;
+export const PRODUCTION_SCHEMA_VERSION = 11 as const;
 
 export const WORKFLOWS = ["footage", "script", "hybrid"] as const;
 export type Workflow = (typeof WORKFLOWS)[number];

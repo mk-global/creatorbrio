@@ -53,7 +53,7 @@ const TITLED = 6;
 /** What the library holds when these are all the moments it has seen in the film. */
 const seeing = (moments: MediaUnderstanding["moments"], shots = SHOTS): { moments: PassDeps["moments"] } => {
   const seen = { ...SEEN, moments, shots };
-  return { moments: { holds: async () => ({ watched: [seen], index: new MomentIndex(findablesOf(seen, "Signal", false)) }) } };
+  return { moments: { holds: async () => ({ watched: [seen], index: new MomentIndex(findablesOf(seen, "Signal", false)), nameOf: () => "Signal" }) } };
 };
 
 /** Moments of one 4 s shot each. The second is a title, and the third is the shot the dialogue scene plays. */
@@ -68,8 +68,8 @@ const SEEN: MediaUnderstanding = {
   story: STORY,
 };
 const INDEX = new MomentIndex(findablesOf(SEEN, "Signal", false));
-const watchedAll: PassDeps["moments"] = { holds: async () => ({ watched: [SEEN], index: INDEX }) };
-const watchedNone: PassDeps["moments"] = { holds: async () => ({ watched: [], index: new MomentIndex([]) }) };
+const watchedAll: PassDeps["moments"] = { holds: async () => ({ watched: [SEEN], index: INDEX, nameOf: () => "Signal" }) };
+const watchedNone: PassDeps["moments"] = { holds: async () => ({ watched: [], index: new MomentIndex([]), nameOf: () => "" }) };
 
 const observation = (text: string, quote: string) => ({ text, sensitive: false, evidence: [{ document: "D1", quote }] });
 const RESEARCH = { claims: [observation("Someone warns that an opened door cannot be closed again.", "If we open it, we can’t close it again."), observation("Someone says the signal came back at dawn.", "The signal came back at dawn.")] };
@@ -620,6 +620,14 @@ describe("footage chosen for what the narration means", { timeout: 120_000 }, ()
     expect(film(after, "scene-3").map((c) => c.source)).toEqual(film(before, "scene-3").map((c) => c.source));
     expect(film(after, "scene-2").map((c) => c.source)).not.toEqual(film(before, "scene-2").map((c) => c.source));
     expect(repeated(after)).toBe(false);
+  });
+
+  it("waits, and lays nothing out again, while the notes of a film it chose moments from cannot be read", async () => {
+    await pass();
+    const [made, bills] = [await doc(), calls.length];
+    const { run, report } = await pass({ moments: watchedNone });
+    expect([run.state, run.reason, report.committedChangeSets]).toEqual(["failed", expect.stringMatching(/rests on what is seen .* cannot be read now/), 0]);
+    expect([(await doc()).timeline, calls.length]).toEqual([made.timeline, bills]);
   });
 
   it("leaves a run started before it, and a scene the person edited, as they are", async () => {

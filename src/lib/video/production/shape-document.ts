@@ -242,7 +242,7 @@ export function checkResearch(issues: Issues, value: unknown, path: string): voi
     timestamp(issues, src.retrievedAt, at(p, "retrievedAt"));
     sha256(issues, src.blob, at(p, "blob"));
     oneOf(issues, src.reliability, at(p, "reliability"), SOURCE_RELIABILITY);
-    oneOf(issues, src.retrievedBy, at(p, "retrievedBy"), ["user", "source-retrieval"]);
+    oneOf(issues, src.retrievedBy, at(p, "retrievedBy"), ["user", "source-retrieval", "footage-notes"]);
   });
   array(issues, o.claims, at(path, "claims"), C.claims)?.forEach((c, i) => {
     const p = at(at(path, "claims"), i);

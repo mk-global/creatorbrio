@@ -124,6 +124,7 @@ const STEP_LABEL: Record<string, string> = {
   "repair-chapter": "Repair chapter",
   outline: "Outline",
   narrate: "Narrate",
+  "find-footage": "Find scenes",
   "choose-footage": "Choose footage",
   background: "Brand background",
   realize: "Scene",

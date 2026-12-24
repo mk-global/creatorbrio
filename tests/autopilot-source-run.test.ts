@@ -25,12 +25,15 @@ import { DEFAULT_ROUTES } from "@/lib/video/autopilot/runtime";
 import { Ledger } from "@/lib/video/autopilot/ledger";
 import { analyserKey, SHOTS, SHOTS_FILE, SPEECH, SPEECH_LATER_TRACK, SUBTITLES, TRANSCRIPT_FILE } from "@/lib/video/library/analysers";
 import { SCENES_EFFORT, SCENES_FILE, SCENES_MODEL, SCENES_PROMPT_VERSION, scenesIdentity, silentScenes, type ScenesOutput } from "@/lib/video/library/scenes";
+import { findablesOf, MomentIndex } from "@/lib/video/library/understanding/moment-index";
 import { CollectionStore } from "@/lib/video/media/collections";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
 import type { SourceLibrary } from "@/types/source-library";
+import type { MediaUnderstanding } from "@/types/understanding";
 import { AT, BRAND, PRODUCTION_ID as ID, asSourceScript, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
 import { registerMedia } from "./helpers/media-fixtures";
 import { fixtureSnapshot } from "./helpers/source-library-fixture";
+import { STORY, storedMoment } from "./helpers/understanding-fixtures";
 
 let ws: AutopilotWorkspace;
 const controllers: AutopilotController[] = [];
@@ -259,6 +262,47 @@ describe("a run made from a source collection (#471)", () => {
     expect(back.run.reason ?? "").not.toMatch(/drive/);
     expect(await calls()).not.toContain("reviser");
     expect((await current())!.script).toEqual(before!.script);
+  });
+
+  it("is held by what was seen in a video that is away or heard again, as by a transcript, and by no other (#537)", { timeout: 60_000 }, async () => {
+    const seenIn = (id: string, seen: string): MediaUnderstanding => ({ mediaId: id, by: { id: "creatorbrio.understanding", version: "1" }, transcript: SUBTITLES, shots: fixtureSnapshot(id).analyses[0].shots, story: STORY, moments: [storedMoment(fixtureSnapshot(id).analyses[0].shots, 1, 0, 0, { seen })] });
+    const LAMP = "The lamp swings over the water.";
+    // What was watched stays known while its drive is away, as after a restart it may not.
+    const watched = [seenIn(FIRST, LAMP), seenIn(SECOND, "A dog sleeps by the shut door.")];
+    const names = (id: string) => (id === FIRST ? "One" : "Two");
+    const held = { holds: async () => ({ watched, index: new MomentIndex(watched.flatMap((u) => findablesOf(u, names(u.mediaId), false))), nameOf: names }) };
+    await publishAnalysis(FIRST);
+    await publishAnalysis(SECOND);
+    await new CollectionStore(ws.media, { now: () => AT }).addMedia(COLLECTION, SECOND);
+    await writeFile(path.join(ws.fakeDir, "output-researcher.json"), JSON.stringify({ claims: [{ text: "A lamp swings over water.", sensitive: false, evidence: [{ document: "V1", quote: LAMP }] }] }));
+    // The script cannot be used, so that what was researched is all the production draws on.
+    await writeFile(path.join(ws.fakeDir, "output-director.json"), JSON.stringify({ hooks: [], chapters: [] }));
+    await createFromCollection();
+    const c = controller({ moments: held });
+    await c.start(ID, 5, { pipeline: "narrated", source: { collectionId: COLLECTION, readsSeen: true } });
+    await settled(c);
+    const loaded = await ws.store.load(ID);
+    expect(loaded.status === "ok" && loaded.state.history.current.research!.sources.map((s) => [s.retrievedBy, s.title])).toEqual([["footage-notes", "What is seen in One"]]);
+
+    const recordOf = (id: string) => path.join(ws.workdir, "video-media", "objects", id, "record.json");
+    const change = async (id: string, to: (record: { facts: object }) => object) => {
+      const record = JSON.parse(await readFile(recordOf(id), "utf8"));
+      await writeFile(recordOf(id), JSON.stringify({ ...record, ...to(record) }));
+      await utimes(path.join(ws.workdir, "video-media", "objects"), new Date(), new Date(Date.now() + 1000 * ++moves));
+      await c.resume(ID);
+      return (await settled(c)).run;
+    };
+    // Left out of the file when undefined, as for a video that is not referenced on a drive.
+    const move = (id: string, away: boolean) => change(id, () => ({ source: away ? { path: "/nonexistent/drive/e.mkv", workDir: "/nonexistent/drive/index" } : undefined }));
+    let moves = 0;
+    expect((await move(SECOND, true)).reason ?? "").not.toMatch(/drive/);
+    await move(SECOND, false);
+    expect(await move(FIRST, true)).toMatchObject({ state: "waiting", reason: expect.stringMatching(/connect its drive/) });
+    // Nor by the sound of the other, but by that of the one it was seen in (#544).
+    await move(FIRST, false);
+    const hearAgain = (id: string) => change(id, ({ facts }) => ({ facts: { ...facts, audio: { track: 1, codec: "ac3", sampleRate: 48_000, channels: 6 } } }));
+    expect((await hearAgain(SECOND)).reason ?? "").not.toMatch(/transcribing/);
+    expect(await hearAgain(FIRST)).toMatchObject({ state: "waiting", reason: expect.stringMatching(/still transcribing/) });
   });
 
   it("is not held by media of its collection it does not draw on, away on another drive (#505)", { timeout: 60_000 }, async () => {
