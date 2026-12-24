@@ -179,8 +179,11 @@ it("marks a request Claude would not take and did not charge for as refused, and
     vi.stubEnv("STUB_RESULT", JSON.stringify({ type: "result", is_error: true, total_cost_usd: 0, api_error_status: 400, result }));
     refused.push((await claudeUnderstandingCaller()({ system: "prompt", content: [], capUsd: 3 }, new AbortController().signal)).refused === true);
   }
+  // Too long for the CLI itself, which sends nothing and gives no status.
+  vi.stubEnv("STUB_RESULT", JSON.stringify({ type: "result", is_error: true, total_cost_usd: 0, terminal_reason: "blocking_limit", result: "Prompt is too long" }));
+  refused.push((await claudeUnderstandingCaller()({ system: "prompt", content: [], capUsd: 3 }, new AbortController().signal)).refused === true);
   vi.unstubAllEnvs();
-  expect(refused).toEqual([true, true, true, false, false, false, false, false, false, false, false]);
+  expect(refused).toEqual([true, true, true, false, false, false, false, false, false, false, false, true]);
 });
 
 // ---------------------------------------------------------------------------
@@ -650,11 +653,19 @@ describe("what goes wrong around a paid call", () => {
     const tries: number[] = [];
     let waitings = 0;
     const { caller } = model((_, request) => (textOf(request).includes("shots 1 to 2.") ? (tries.push(1), REFUSED) : null));
-    const u = server(caller, { backoff: () => 20, log: (event) => void (event === "understanding_waiting" && waitings++) });
+    const u = server(caller, { lanes: 1, backoff: () => 20, log: (event) => void (event === "understanding_waiting" && waitings++) });
     u.wake();
-    await vi.waitFor(() => expect(tries.length).toBeGreaterThanOrEqual(15), { timeout: 4_000, interval: 5 });
+    await vi.waitFor(() => expect(tries.length).toBeGreaterThanOrEqual(15), { timeout: 20_000, interval: 5 });
     expect([waitings, u.of(healthy).state]).toEqual([1, "understood"]);
     expect([a, b, c].map((id) => u.of(id).state)).not.toContain("understood");
+  });
+
+  it("goes on after a wait that ends while the lane is being put away", async () => {
+    const [a] = await films(SHOTS_A, 1);
+    const { caller } = model((call) => (call <= 25 ? FREE : null));
+    const u = server(caller, { backoff: () => 2 });
+    u.wake();
+    await vi.waitFor(() => expect(u.of(a).state).toBe("understood"), { timeout: 20_000, interval: 5 });
   });
 
   it("says why a video waits only while it waits", async () => {

@@ -74,6 +74,10 @@ describe.skipIf(FFMPEG_MISSING)(`frames of a preview copy${FFMPEG_MISSING ? ` (s
     expect(await picturesAt("color=black:s=320x180:r=2:d=6", [], [4.2, 9, 30], 20, 18, "past", 4)).toEqual([8, 11, 11]);
   });
 
+  it("gives the first picture for a time before the pictures start, and not the next one asked for", async () => {
+    expect(await picturesAt("color=black:s=320x180:r=1:d=8", ["-f", "lavfi", "-t", "11", "-i", "anullsrc", "-vf", "setpts=PTS+3/TB", "-fps_mode", "vfr", "-c:a", "aac"], [1, 8], 20, 18, "late")).toEqual([0, 5]);
+  });
+
   it("gives the picture on screen at each time at a low frame rate", async () => {
     expect(await picturesAt("color=black:s=320x180:r=2:d=6", [], [0.2, 1.4, 2.6, 3.9, 5.4, 5.99], 20, 18, "low")).toEqual([0, 2, 5, 7, 10, 11]);
   });

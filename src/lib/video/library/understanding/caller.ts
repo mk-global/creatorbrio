@@ -64,7 +64,7 @@ export function understandingArgs(system: string, capUsd: number, model = UNDERS
 }
 
 /** The last result the CLI's event stream reports, or null. */
-export function lastResult(stdout: string): (ReturnType<typeof parseStructuredResult> & { result?: unknown; api_error_status?: unknown }) | null {
+export function lastResult(stdout: string): (ReturnType<typeof parseStructuredResult> & { result?: unknown; api_error_status?: unknown; terminal_reason?: unknown }) | null {
   for (const line of stdout.trimEnd().split("\n").reverse()) {
     if (!line.includes('"type":"result"')) continue;
     return parseStructuredResult(line);
@@ -87,7 +87,8 @@ export function claudeUnderstandingCaller(): UnderstandingCaller {
       const cost = result?.total_cost_usd;
       if (!result || typeof cost !== "number" || !Number.isFinite(cost) || cost < 0) return { status: "uncertain", costUsd: null, message: "the Claude CLI reported no cost" };
       if (outcome.exitCode === 0 && !result.is_error && typeof result.result === "string") return { status: "succeeded", output: result.result, costUsd: cost };
-      const refused = cost === 0 && REFUSED_STATUS.includes(result.api_error_status) && !ABOUT_THE_ACCOUNT.test(String(result.result));
+      // `blocking_limit`: the CLI itself found the request too long and sent nothing.
+      const refused = cost === 0 && (result.terminal_reason === "blocking_limit" || (REFUSED_STATUS.includes(result.api_error_status) && !ABOUT_THE_ACCOUNT.test(String(result.result))));
       return { status: "failed", costUsd: cost, message: result.subtype === "error_max_budget_usd" ? "the call reached its spending cap" : "the model call did not return a usable answer", ...(refused && { refused }) };
     } finally {
       await rm(workDir, { recursive: true, force: true });

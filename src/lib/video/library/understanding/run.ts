@@ -157,6 +157,8 @@ export class Understandings {
   private readonly backoff: (pauses: number) => number;
   private readonly lanes: number;
   private readonly recheckMs: number;
+  /** When it was last looked at which video could go on. */
+  private lookedAt = 0;
   private readonly pauseFile: string;
 
   private readonly media = new Map<string, MediaUnderstandingState>();
@@ -277,10 +279,12 @@ export class Understandings {
     const left = !this.surveyed || [...this.media.values()].some((m) => m.state === "waiting" || (m.state === "pending" && this.enabled));
     if (!left) return;
     const now = Date.now();
-    // The wait for everything while it runs; else a while, or until a video's own wait is over if that is sooner. A wait that
-    // ran out is no reason to look again at once: what did not go on then, being paused say, would be looked at for ever.
-    const own = [...this.failures.values()].map((f) => f.until - now).filter((ms) => ms > 0);
-    this.timer = setTimeout(() => this.wake(), this.wait && now < this.wait.until ? this.wait.until - now : Math.min(this.recheckMs, ...own));
+    // The wait for everything; else a while, or until a video's own wait is over if that is sooner. A wait counts when it still
+    // ran at the last look, also if it has ended since. One that was over by then is no reason to look again at once: what did
+    // not go on then, being paused say, would be looked at for ever.
+    const own = [...this.failures.values()].filter((f) => f.until > this.lookedAt).map((f) => f.until - now);
+    const wait = this.wait && this.wait.until > this.lookedAt ? this.wait.until - now : Math.min(this.recheckMs, ...own);
+    this.timer = setTimeout(() => this.wake(), Math.max(0, wait));
     this.timer.unref?.();
   }
 
@@ -360,6 +364,7 @@ export class Understandings {
       this.wait = null;
       return;
     }
+    this.lookedAt = Date.now();
     if (this.waits() || (await this.paused())) return;
     const lock = await this.lock.acquire().catch((error: unknown) => {
       // Its folder is the ledger's: where neither can be written, no call may be made.
@@ -377,6 +382,7 @@ export class Understandings {
       for (const left of await this.ledger.recoverUnsettled(this.now())) this.log("understanding_call_unsettled", { mediaId: left.mediaId, costUsd: left.costUsd });
       let fault: unknown = null;
       while (!this.stopped && !fault) {
+        this.lookedAt = Date.now();
         // A video just indexed is counted before the next one is chosen; the lanes under way go on.
         if (this.again) {
           this.again = false;

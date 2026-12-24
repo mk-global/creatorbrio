@@ -29,7 +29,8 @@ function anyOf(windows: readonly string[]): string {
 /**
  * Writes the picture on screen at each of `timesUs` (in order) into `dir` as
  * JPEGs `width` wide, and resolves with a file for each, in the same order. A time
- * past the last frame gets the last frame. `sinceUs` is where the
+ * past the last frame gets the last frame, and one before the first, where the
+ * sound starts alone, the first. `sinceUs` is where the
  * shot the first time is in starts, or any shot before it: a shot starts with a
  * real frame, so a picture held since then, however long, is known when it comes.
  */
@@ -43,7 +44,7 @@ export async function extractFrames(file: string, timesUs: readonly number[], wi
   // `fps` goes first, so there is a frame to choose at every time. The last one is held to the end, for sound that outlasts the picture. `print` passes over a frame that carries no metadata, so each one is given some.
   const { stdout } = await runTool(
     "ffmpeg",
-    ["-nostdin", "-v", "error", "-ss", from.toFixed(3), "-to", until.toFixed(3), "-i", fileUrl(file), "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", `fps=${RATE},tpad=stop=-1:stop_mode=clone,trim=end=${(until - from).toFixed(3)},select='${windows}',metadata=add:key=wanted:value=1,metadata=print:file=pipe\\\\:1,scale=${width}:-2`, "-fps_mode", "passthrough", "-q:v", "4", fileUrl(path.join(/*turbopackIgnore: true*/ dir, "f%06d.jpg"))],
+    ["-nostdin", "-v", "error", "-ss", from.toFixed(3), "-to", until.toFixed(3), "-i", fileUrl(file), "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", `fps=${RATE}:start_time=0,tpad=stop=-1:stop_mode=clone,trim=end=${(until - from).toFixed(3)},select='${windows}',metadata=add:key=wanted:value=1,metadata=print:file=pipe\\\\:1,scale=${width}:-2`, "-fps_mode", "passthrough", "-q:v", "4", fileUrl(path.join(/*turbopackIgnore: true*/ dir, "f%06d.jpg"))],
     { timeoutMs: Math.max(10 * 60_000, Math.ceil((until - from) * 1000)), maxStdout: REPORT_BYTES, signal }
   );
   const shown = cutTimes(stdout).map((us) => us / 1_000_000);
