@@ -123,6 +123,13 @@ A run whose runner was killed before its end, for example with `kill -9`, is cle
 A suite that launches its own browser closes it in its own `afterAll` or `finally`; one launched with its own `userDataDir` is outside the census.
 The census reads processes with `ps`, so it runs on macOS and Linux; on Windows, which is untested, a test run has none.
 
+### Test runs side by side
+
+Several test runs may go on at once on one computer, in other checkouts and other sessions ([#538](https://github.com/mk-global/creatorbrio/issues/538)).
+`startBuiltApp()` in `tests/helpers/studio-app.ts` has the system choose a free port, reads the address from the output of the server it started, and gives that server a data folder of its own, so no test names a port and none can talk to another run's server.
+A restart keeps the address; when another program has taken it meanwhile, the test fails with the server's own message.
+They still share the computer: with several at once, tests are slower and one that waits for a page can run out of time.
+
 ### The tests' home
 
 `tests/global-setup.ts` also points `HOME` and `USERPROFILE` at a new folder under the system temporary folder for the whole run, and removes it at the end.
