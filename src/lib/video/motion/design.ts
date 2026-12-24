@@ -106,7 +106,8 @@ class DesignParser {
     const duration = r.num(o.duration, pointer(path, "duration"), MOTION_LIMITS.duration.min, MOTION_LIMITS.duration.max);
     let intro = has(o, "intro") ? r.num(o.intro, pointer(path, "intro"), 0, duration) : 0;
     let outro = has(o, "outro") ? r.num(o.outro, pointer(path, "outro"), 0, duration) : 0;
-    if (intro + outro > duration) {
+    // A hair over is only how decimals add up, as 0.2 and 0.4 in 0.6.
+    if (intro + outro > duration + 1e-6) {
       if (!r.lenient) r.add(path, "intro and outro together are longer than the duration");
       const fit = duration / (intro + outro);
       [intro, outro] = [intro * fit, outro * fit];
@@ -203,8 +204,8 @@ class DesignParser {
     if (input.type === "text") return value === null ? "" : r.words(value, path, 0, input.max);
     if (input.type === "number") return r.num(value, path, input.min, input.max);
     if (value === null || value === "" || value === undefined) return null;
-    // A model has no media to name: a picture it invents is no picture.
-    if (r.lenient && (typeof value !== "object" || Array.isArray(value) || typeof value.mediaId !== "string" || !MEDIA_ID.test(value.mediaId))) return null;
+    // A designer has no media to name: a picture is the person's to choose.
+    if (r.lenient) return null;
     const o = r.object(value, path, ["mediaId"], ["frameUs", "focus"]);
     if (!o) return null;
     if (typeof o.mediaId !== "string" || !MEDIA_ID.test(o.mediaId)) r.add(pointer(path, "mediaId"), "expected a media id");
@@ -583,6 +584,7 @@ export function readMotionGraphic(value: unknown): Reading<MotionGraphic> {
     const f = r.object(o.from, "/from", ["id", "name"]) ?? {};
     graphic.from = { id: r.words(f.id, "/from/id", 1, 80), name: r.words(f.name, "/from/name", 1, 120) };
   }
+  if (r.ok && imagesOf(graphic).length > MOTION_LIMITS.pictures) r.add("/values", `a graphic may show at most ${MOTION_LIMITS.pictures} different pictures`);
   return reading(r, graphic);
 }
 
@@ -638,9 +640,32 @@ export function carryContent(design: MotionDesign, from: Content, now: Content):
 }
 type Content = Pick<MotionGraphic, "design" | "values" | "style" | "speed">;
 
+/**
+ * What a person set on `from` and has not saved, on the graphic as it is
+ * `now`: only what they touched is laid over it, so a change that was made
+ * meanwhile stays.
+ */
+export function rebaseEdits(now: Content, from: Content, set: Omit<Content, "design">): Omit<Content, "design"> {
+  const over = <T extends object>(onto: T, was: T, is: T): T => {
+    const [next, a, b] = [{ ...onto }, was, is] as unknown as Record<string, unknown>[];
+    for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      if (sameValue(a[key], b[key])) continue;
+      if (key in b) next[key] = b[key];
+      else delete next[key];
+    }
+    return next as T;
+  };
+  const [palette, fonts] = [over(now.style.palette ?? {}, from.style.palette ?? {}, set.style.palette ?? {}), over(now.style.fonts ?? {}, from.style.fonts ?? {}, set.style.fonts ?? {})];
+  return {
+    values: keepValues(now.design, over(now.values, from.values, set.values)),
+    style: { ...(Object.keys(palette).length > 0 ? { palette } : {}), ...(Object.keys(fonts).length > 0 ? { fonts } : {}) },
+    speed: set.speed === from.speed ? now.speed : set.speed,
+  };
+}
+
 /** A design's own content under what one use gives it. */
 export function contentOf(design: MotionDesign, given: MotionValues): MotionValues {
-  return Object.fromEntries(design.inputs.map((input) => [input.id, given[input.id] ?? ("default" in input ? input.default : null)]));
+  return Object.fromEntries(design.inputs.map((input) => [input.id, (Object.hasOwn(given, input.id) ? given[input.id] : null) ?? ("default" in input ? input.default : null)]));
 }
 
 /** Every picture a graphic shows, each once. */

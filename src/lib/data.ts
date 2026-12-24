@@ -131,6 +131,22 @@ export async function listData(folder: string): Promise<string[]> {
   }
 }
 
+/**
+ * Moves a data file that is still not valid JSON out of the way, keeping it
+ * beside the new one under the time it was found. Only for a record the app
+ * can do without: a damaged file that holds a person's work stays where it is.
+ */
+export async function setAsideData(filename: string): Promise<void> {
+  await getMutex(filename).runExclusive(async () => {
+    try {
+      await readParsed(filename);
+    } catch (err) {
+      if (!(err instanceof DataFileCorruptError)) throw err;
+      await rename(filePathFor(filename), `${filePathFor(filename)}.damaged-${Date.now()}`);
+    }
+  });
+}
+
 /** Removes a data file while holding its lock; false when it was not there. */
 export async function removeData(filename: string): Promise<boolean> {
   return getMutex(filename).runExclusive(async () => {

@@ -9,7 +9,7 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import puppeteer from "puppeteer";
-import sharp from "sharp";
+import sharp, { type Sharp } from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { DEFAULT_CATALOG } from "@/lib/video/capabilities/catalog";
@@ -28,10 +28,13 @@ import { OverlayBrowser, servedFiles } from "@/lib/video/render/overlay-browser"
 import { bundledFonts } from "@/lib/video/render/fonts";
 import { profileFor } from "@/lib/video/render/profile";
 import { fullestFrame, lengthRange, motionOf, placeGraphic, refreshed, setGraphicOps } from "@/lib/video/studio/motion-library";
-import type { MediaRecord } from "@/lib/video/media/registry";
+import { MediaRegistry, type MediaRecord } from "@/lib/video/media/registry";
+import { runTool } from "@/lib/video/media/tools";
+import { loadPictures } from "@/lib/video/render/pictures";
 import type { ProductionOp } from "@/lib/video/studio/types";
 import { usageReport } from "@/lib/video/usage/report";
 import type { GraphicsClip, Production } from "@/types/production";
+import { FFMPEG_MISSING } from "./helpers/media-fixtures";
 
 const contentOf = (id: string): MotionContent => ({ design: structuredClone(STARTERS.find((s) => s.id === `starter-${id}`)!.design), values: {}, style: {}, speed: 1 });
 const PHOTO = "a".repeat(64);
@@ -144,6 +147,51 @@ it("leaves the document of a video without motion graphics as it was", async () 
   expect(policy).toBe(EXPORT_OVERLAY_CSP);
 });
 
+describe.skipIf(FFMPEG_MISSING)(`the pictures of a graphic${FFMPEG_MISSING ? ` (skipped: ${FFMPEG_MISSING})` : ""}`, () => {
+  let root: string;
+  let registry: MediaRegistry;
+  beforeAll(async () => {
+    root = await realpath(await mkdtemp(path.join(tmpdir(), "cb-motion-pictures-")));
+    registry = new MediaRegistry({ dataDir: path.join(root, "data") });
+  });
+  afterAll(() => rm(root, { recursive: true, force: true }));
+  const load = async (record: MediaRecord, frameUs?: number) =>
+    (await loadPictures(registry, new Map([[record.mediaId, record]]), [{ mediaId: record.mediaId, ...(frameUs === undefined ? {} : { frameUs }) }], "export"))[0];
+  /** The mean colour of the middle of a picture. */
+  const colour = async (bytes: Uint8Array) => {
+    const { width, height } = await sharp(bytes).metadata();
+    const { channels } = await sharp(await sharp(bytes).extract({ left: Math.floor(width! / 4), top: Math.floor(height! / 4), width: Math.floor(width! / 2), height: Math.floor(height! / 2) }).toBuffer()).stats();
+    return channels.slice(0, 3).map((c) => Math.round(c.mean));
+  };
+  const near = (got: number[], want: number[]) => got.forEach((value, i) => expect(Math.abs(value - want[i]), `${got} against ${want}`).toBeLessThan(12));
+
+  it("are the frame on screen at the moment that was chosen, in its own colours, on each side of a cut and after the end", { timeout: 60_000 }, async () => {
+    const file = path.join(root, "two-shots.mp4");
+    const shot = (c: string) => ["-f", "lavfi", "-i", `color=c=${c}:s=640x360:r=30:d=1`];
+    await runTool("ffmpeg", ["-nostdin", "-v", "error", "-y", ...shot("0xcc3322"), ...shot("0x2244cc"), "-filter_complex", "[0][1]concat=n=2,format=rgb24,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[v]", "-map", "[v]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-g", "60", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", file], { timeoutMs: 60_000 });
+    const film = (await registry.importPath(file)).record;
+    // The last frame before the cut, by its own start.
+    const last = await load(film, 966_667);
+    expect(await sharp(last.bytes).metadata()).toMatchObject({ width: 640, height: 360 });
+    near(await colour(last.bytes), [0xcc, 0x33, 0x22]);
+    near(await colour((await load(film, 1_000_000)).bytes), [0x22, 0x44, 0xcc]);
+    near(await colour((await load(film, 2_500_000)).bytes), [0x22, 0x44, 0xcc]);
+  });
+
+  it("keep what is see-through in a photograph, and are made no larger than a canvas needs", { timeout: 60_000 }, async () => {
+    const add = async (name: string, image: Sharp) => {
+      await image.toFile(path.join(root, name));
+      return (await registry.importPath(path.join(root, name))).record;
+    };
+    const logo = await load(await add("logo.png", sharp({ create: { width: 400, height: 300, channels: 4, background: { r: 200, g: 40, b: 40, alpha: 0.5 } } })));
+    expect(logo.type).toBe("image/png");
+    expect((await sharp(logo.bytes).stats()).isOpaque).toBe(false);
+    const large = await load(await add("large.jpg", sharp({ create: { width: 3600, height: 2400, channels: 3, background: "#336699" } })));
+    expect(large.type).toBe("image/jpeg");
+    expect(await sharp(large.bytes).metadata()).toMatchObject({ width: 2400, height: 1600 });
+  });
+});
+
 const CHROME = chromeExecutable();
 describe.skipIf(!CHROME)("preview and export", () => {
   let root: string;
@@ -152,6 +200,23 @@ describe.skipIf(!CHROME)("preview and export", () => {
 
   // Pixels compared as they look over a mid grey.
   const pixels = async (png: Buffer | Uint8Array) => (await sharp(png).flatten({ background: "#808080" }).raw().toBuffer({ resolveWithObject: true })).data;
+
+  it("lets the export load the pictures its graphic names and no other", { timeout: 60_000 }, async () => {
+    const bytes = await sharp({ create: { width: 40, height: 40, channels: 3, background: "#3377aa" } }).jpeg().toBuffer();
+    const picture: OverlayPicture = { mediaId: PHOTO, type: "image/jpeg", bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
+    const graphic: MotionGraphic = { ...contentOf("character-intro"), values: { photo: { mediaId: PHOTO } }, place: NO_PLACEMENT };
+    const { overlay, fonts } = await graphicDocument(graphic, { layout: "wide", target: "export", pictures: [picture] });
+    const open = (html: string, index: number) =>
+      OverlayBrowser.launch(index, { signal: AbortSignal.timeout(50_000), executablePath: CHROME!, profileDir: path.join(root, `policy-${index}`), canvas: REFERENCE.wide, fps: 30, frameDeadlineMs: 15_000, loadDeadlineMs: 30_000, served: servedFiles({ ...overlay, html, sha256: createHash("sha256").update(html).digest("hex") }, fonts) });
+    const own = await open(overlay.html, 0);
+    await own.close();
+    const elsewhere = ["http://127.0.0.1:9/other.jpg", `/pictures/${"0".repeat(64)}.jpg`, "data:image/gif;base64,R0lGODlhAQABAAAAACw="];
+    for (const [i, src] of elsewhere.entries()) {
+      const html = overlay.html.replace(/(<body[^>]*>)/, `$1<img src="${src}">`);
+      expect(html).not.toBe(overlay.html);
+      await expect(open(html, i + 1).then(async (b) => void (await b.close())), src).rejects.toThrow();
+    }
+  });
 
   it("draw the same picture, words and motion at moments of the entrance, the hold and the exit", { timeout: 90_000 }, async () => {
     const bytes = await sharp({ create: { width: 900, height: 1100, channels: 3, background: "#3377aa" } }).composite([{ input: { create: { width: 300, height: 300, channels: 3, background: "#ffcc66" } }, left: 300, top: 400 }]).jpeg({ quality: 95 }).toBuffer();

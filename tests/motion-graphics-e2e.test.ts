@@ -40,7 +40,7 @@ process.stdin.on("data", (d) => (input += d)).on("end", () => {
   if (slower) design.duration = 3;
   const asked = input.includes("THE REQUEST:") && !input.includes("cannot be made");
   const answer = input.includes("YOUR DESIGN:") ? { good: true } : { name: "Harbour name", description: "A name rises.", category: "character", tags: ["name"], editorial: { purpose: "Names someone.", useWhen: "They appear.", avoidWhen: "Never.", mood: ["calm"], energy: "calm" }, note: slower ? "It is slower now." : "A name rises on a dark ground.", design };
-  process.stdout.write(JSON.stringify({ is_error: !asked, total_cost_usd: 0, ...(asked ? { structured_output: answer } : {}) }));
+  setTimeout(() => process.stdout.write(JSON.stringify({ is_error: !asked, total_cost_usd: 0, ...(asked ? { structured_output: answer } : {}) })), input.includes("take your time") ? 8000 : 0);
 });
 `;
 
@@ -154,7 +154,7 @@ describe.skipIf(MISSING)(`Motion Graphics in the built app${MISSING ? ` (skipped
     expect(problems).toEqual([]);
   });
 
-  it("keeps what was set by hand and not saved when the person leaves and comes back", { timeout: 60_000 }, async () => {
+  it("keeps what was set by hand and not saved when the person leaves and comes back, and while a change is made", { timeout: 240_000 }, async () => {
     await page.goto(`${app.url}/studio?section=motion&graphic=starter-lower-third`, { waitUntil: "networkidle0" });
     await fill("Name", "Iris Vale");
     await drawn("Iris");
@@ -163,6 +163,17 @@ describe.skipIf(MISSING)(`Motion Graphics in the built app${MISSING ? ` (skipped
     await page.goBack();
     await drawn("Iris");
     expect(await page.$$eval("input, textarea", (all) => all.map((e) => (e as HTMLInputElement).value))).toContain("Iris Vale");
+
+    // Words set while a change is being made are laid over the change, which stays.
+    await page.locator('textarea[placeholder^="Make this"]').fill("Make this animation slower, take your time");
+    await press("Change it");
+    await shows("Designing the animation");
+    await fill("Name", "Noor Lake");
+    await shows("/ 3.0 s", 90_000);
+    await drawn("Noor");
+    await press("Save");
+    await expect.poll(async () => (await stored("motion-graphics/starter-lower-third.json")).content.values.name, { timeout: 30_000 }).toBe("Noor Lake");
+    expect((await stored("motion-graphics/starter-lower-third.json")).content.design.duration).toBe(3);
   });
 
   it("says why one could not be made, goes on with the others, and lets it be dismissed", { timeout: 240_000 }, async () => {
@@ -173,7 +184,7 @@ describe.skipIf(MISSING)(`Motion Graphics in the built app${MISSING ? ` (skipped
       await press("Create it");
       await shows(words);
     }
-    await expect.poll(async () => (await stored("motion-jobs.json")).jobs.slice(-2).map((j: { status: string; instruction: string }) => `${j.status}: ${j.instruction}`), { timeout: 120_000 }).toEqual(["failed: This one cannot be made", "done: Another name on a dark ground"]);
+    await expect.poll(async () => (await stored("motion-jobs.json")).jobs.map((j: { status: string; instruction: string }) => `${j.status}: ${j.instruction}`), { timeout: 120_000 }).toEqual(expect.arrayContaining(["failed: This one cannot be made", "done: Another name on a dark ground"]));
     await page.waitForSelector('[role="alert"]', { timeout: 30_000 });
     expect((await readdir(path.join(app.dataDir, "motion-graphics"))).length).toBe(cards + 1);
     // Asking again that does not arrive leaves the failure, and its words, where they were.

@@ -235,7 +235,8 @@ export function previewDraft(request: Request): Promise<Response> {
 
 // -- pictures ---------------------------------------------------------------------
 
-export const MAX_PICTURE_BYTES = 30 * 1024 * 1024;
+/** What Next passes on of a body behind `src/proxy.ts`: a longer one arrives cut short, so it is refused by the length it names. */
+export const MAX_PICTURE_BYTES = 10 * 1024 * 1024;
 const PICTURE_SIDE = 4_096;
 
 /**
@@ -274,7 +275,13 @@ export function addPicture(request: Request): Promise<Response> {
 
 const notPicture = (status: number) => errorResponse(status, { code: "not_a_picture", message: "Choose a JPEG, PNG or WebP picture." });
 
+const tooLarge = (max: number) => new HttpFailure(errorResponse(413, { code: "body_too_large", message: `A picture may be at most ${max / 1024 / 1024} MB.` }));
+
 async function bounded(request: Request, max: number): Promise<Buffer> {
+  if (Number(request.headers.get("content-length") ?? 0) > max) {
+    await request.body?.cancel().catch(() => undefined);
+    throw tooLarge(max);
+  }
   const chunks: Uint8Array[] = [];
   let size = 0;
   const reader = request.body?.getReader();
@@ -282,7 +289,7 @@ async function bounded(request: Request, max: number): Promise<Buffer> {
     size += part.value.byteLength;
     if (size > max) {
       await reader!.cancel().catch(() => undefined);
-      throw new HttpFailure(errorResponse(413, { code: "body_too_large", message: `A picture may be at most ${max / 1024 / 1024} MB.` }));
+      throw tooLarge(max);
     }
     chunks.push(part.value);
   }

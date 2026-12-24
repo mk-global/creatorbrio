@@ -16,7 +16,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { getBrandById } from "@/lib/brand";
-import { DataFileCorruptError, mutateData, readDataSafe } from "@/lib/data";
+import { DataFileCorruptError, mutateData, readDataSafe, setAsideData } from "@/lib/data";
 import { makeGraphic, MotionFailure, type MakerOptions, type MotionResult } from "./assistant";
 import { carryContent } from "./design";
 import type { JobKind, JobStage, LibraryGraphic, MotionContent, MotionJob } from "./library-types";
@@ -26,6 +26,8 @@ const FILE = "motion-jobs.json";
 const AT_ONCE = 2;
 const WAITING = 10;
 const KEPT = 30;
+/** Longer than any job can take, waiting included: one still running then was left by a server that is gone, even when its process id is in use again. */
+const LOST_MS = 3 * 3_600_000;
 
 type StoredJob = MotionJob & { pid: number };
 interface Stored {
@@ -72,7 +74,7 @@ export class MotionJobs {
   }
 
   private abandoned(job: StoredJob): boolean {
-    return job.status === "running" && !this.live.has(job.id) && (job.pid === process.pid || !alive(job.pid));
+    return job.status === "running" && !this.live.has(job.id) && (job.pid === process.pid || !alive(job.pid) || Date.now() - Date.parse(job.createdAt) > LOST_MS);
   }
 
   async start(request: JobRequest): Promise<MotionJob> {
@@ -195,8 +197,16 @@ export class MotionJobs {
     console.info("[video motion] draft_saved", { jobId: job.id, graphicId: saved.graphic.id, revision: saved.graphic.revision });
   }
 
-  private edit(change: (stored: Stored) => void): Promise<void> {
-    return mutateData<Stored, void>(FILE, () => ({ jobs: [] }), change);
+  private async edit(change: (stored: Stored) => void): Promise<void> {
+    const write = () => mutateData<Stored, void>(FILE, () => ({ jobs: [] }), change);
+    try {
+      await write();
+    } catch (error) {
+      if (!(error instanceof DataFileCorruptError)) throw error;
+      // A damaged record of what was asked for must not stop the next request; it is kept beside the new one.
+      await setAsideData(FILE);
+      await write();
+    }
   }
 
   private update(id: string, fields: Partial<MotionJob>): Promise<void> {

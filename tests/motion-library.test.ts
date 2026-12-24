@@ -82,6 +82,13 @@ beforeEach(async () => {
   });
 });
 const fine = () => ({ good: true });
+/** An answer that never comes, given up when it is stopped, also before it was asked. */
+const never = (c: MotionCall) =>
+  new Promise((_, reject) => {
+    const stop = () => reject(new Error("aborted"));
+    if (c.signal.aborted) stop();
+    else c.signal.addEventListener("abort", stop);
+  });
 
 describe("the library", () => {
   it("starts with the starters, keeps a deleted one away, and hides only the graphic whose file is damaged", async () => {
@@ -97,6 +104,15 @@ describe("the library", () => {
     await writeFile(path.join(workdir, "data/motion-jobs.json"), "{ not json");
     expect(await library()).toMatchObject({ unreadable: 1, graphics: { length: STARTERS.length - 1 } });
     expect((await call("graphic", "GET", { id: "graphic-broken" })).status).toBe(404);
+    // Nor do they stop the next request; the damaged record is kept beside the new one.
+    script = [() => answer("quote"), fine];
+    expect((await ask({ kind: "create", instruction: "After the damage" })).status).toBe(202);
+    const [made] = await settled();
+    expect(made.status).toBe("done");
+    const aside = (await readdir(path.join(workdir, "data"))).filter((f) => f.startsWith("motion-jobs.json.damaged-"));
+    expect(aside).toHaveLength(1);
+    expect(await readFile(path.join(workdir, "data", aside[0]), "utf8")).toBe("{ not json");
+    await call("graphic", "DELETE", { id: made.resultId! });
     await rm(path.join(workdir, "data/motion-jobs.json"));
     await rm(path.join(workdir, "data/motion-graphics/graphic-broken.json"));
   });
@@ -134,10 +150,13 @@ describe("the library", () => {
 
   it("refuses agents, other sites and pages without the Studio's header", async () => {
     for (const headers of [{ authorization: `Bearer ${"x".repeat(43)}` }, { "sec-fetch-site": "cross-site" }, { "x-creatorbrio-request": "" }] as Record<string, string>[]) {
-      expect((await call("graphics", "GET", { headers })).status).toBeGreaterThanOrEqual(401);
-      expect((await call("jobs", "POST", { headers, body: { kind: "create", instruction: "x" } })).status).toBeGreaterThanOrEqual(401);
+      // Every method of every route, so one added without the check is noticed.
+      for (const route of Object.keys(load) as (keyof typeof load)[])
+        for (const method of Object.keys(await load[route]()).filter((name) => /^[A-Z]+$/.test(name)))
+          expect([401, 403], `${method} ${route}`).toContain((await call(route, method, { headers, id: "starter-quote", ...(method === "GET" ? {} : { body: { kind: "create", instruction: "x" } }) })).status);
     }
     expect(calls).toHaveLength(0);
+    expect((await call("graphic", "GET", { id: "starter-quote" })).status).toBe(200);
   });
 });
 
@@ -236,7 +255,7 @@ describe("asking the designer", () => {
 
   it("stops on request without leaving a graphic behind, and tells of one a stopped server left", async () => {
     const before = (await library()).graphics.length;
-    script = [(c) => new Promise((_, reject) => c.signal.addEventListener("abort", () => reject(new Error("aborted"))))];
+    script = [never];
     const { job } = (await ask({ kind: "create", instruction: "Never finishes" })).body;
     await call("job", "POST", { id: job.id, body: { action: "cancel" } });
     expect((await settled())[0].status).toBe("cancelled");
@@ -246,11 +265,19 @@ describe("asking the designer", () => {
     stored.jobs.push({ ...stored.jobs[0], id: "job-left", status: "running", resultId: null, pid: 999_999 });
     await writeFile(file, JSON.stringify(stored));
     expect((await call<{ jobs: MotionJob[] }>("jobs", "GET")).body.jobs[0]).toMatchObject({ id: "job-left", status: "failed", error: { code: "interrupted" } });
+    // Its process id may belong to something else by now: after long enough it is told of all the same.
+    const old = JSON.parse(await readFile(file, "utf8"));
+    old.jobs.push({ ...old.jobs[0], id: "job-old", status: "running", resultId: null, pid: process.ppid, createdAt: "2026-01-01T00:00:00.000Z" }, { ...old.jobs[0], id: "job-other", status: "running", resultId: null, pid: process.ppid, createdAt: new Date().toISOString() });
+    await writeFile(file, JSON.stringify(old));
+    const told = (await call<{ jobs: MotionJob[] }>("jobs", "GET")).body.jobs;
+    expect(told.find((j) => j.id === "job-old")).toMatchObject({ status: "failed", error: { code: "interrupted" } });
+    expect(told.find((j) => j.id === "job-other")?.status).toBe("running");
+    await writeFile(file, JSON.stringify({ jobs: [] }));
     expect(calls).toHaveLength(1);
   });
 
   it("lets only so many wait", async () => {
-    script = [(c) => new Promise((_, reject) => c.signal.addEventListener("abort", () => reject(new Error("aborted"))))];
+    script = [never];
     // Sent together, so none can slip past while another is being written down.
     const all = await Promise.all(Array.from({ length: 30 }, (_, i) => ask({ kind: "create", instruction: `Number ${i}` })));
     const answers = all.filter((a) => a.status === 202);
@@ -297,6 +324,10 @@ describe("previews and pictures", () => {
     expect((await add(Buffer.from("not a picture"), "image/png")).status).toBe(422);
     const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>');
     expect([415, 422]).toContain((await add(svg, "image/png")).status);
+    // One that would arrive cut short is refused for its size, not called something it is not.
+    const long = await call<{ error: { message: string } }>("pictures", "POST", { raw: Buffer.alloc(64), headers: { "content-type": "image/jpeg", "content-length": String(12 * 1024 * 1024) } });
+    expect(long).toMatchObject({ status: 413, body: { error: { message: "A picture may be at most 10 MB." } } });
+    expect((await call("pictures", "POST", { raw: Buffer.alloc(10 * 1024 * 1024 + 1), headers: { "content-type": "image/jpeg" } })).status).toBe(413);
     if (FFMPEG_MISSING) return;
     const photo = await sharp({ create: { width: 640, height: 800, channels: 3, background: "#c33" } }).jpeg().withExif({ IFD0: { Artist: "Somebody" } }).toBuffer();
     const added = await add(photo, "image/jpeg");

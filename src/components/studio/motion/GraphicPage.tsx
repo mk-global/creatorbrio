@@ -10,7 +10,8 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, Clapperboard, Copy, Loader2, Save, Star, Trash2, TriangleAlert, Undo2 } from "lucide-react";
 
 import { useApp } from "@/components/app/AppContext";
-import type { GraphicView, MotionJob } from "@/lib/video/motion/library-types";
+import { rebaseEdits } from "@/lib/video/motion/design";
+import type { GraphicView, MotionContent, MotionJob } from "@/lib/video/motion/library-types";
 import type { CanvasLayout } from "@/lib/video/motion/types";
 import { StudioApiError } from "@/lib/video/studio/api";
 import { CATEGORY_LABELS, warningText } from "@/lib/video/studio/motion-library";
@@ -40,22 +41,36 @@ interface Props {
   onOpenVideo: OpenVideo;
 }
 
-/** What was set by hand and not saved yet, by graphic, so leaving the page and coming back loses nothing. */
-const unsaved = new Map<string, MotionByHandState>();
+const sameEdits = (a: MotionByHandState, b: MotionByHandState) => JSON.stringify([a.values, a.style, a.speed]) === JSON.stringify([b.values, b.style, b.speed]);
+
+/** What was set by hand and not saved yet, and the graphic it was set on, by graphic, so leaving the page and coming back loses nothing. */
+const unsaved = new Map<string, { set: MotionByHandState; on: MotionContent }>();
 
 export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo }: Props) {
   const api = useStudioApi();
   const { toast, brands } = useApp();
   const [graphic, setGraphic] = useState<GraphicView | null>(null);
   const [error, setError] = useState<{ missing: boolean; message: string } | null>(null);
-  const [draft, keepDraft] = useState<MotionByHandState | null>(() => unsaved.get(id) ?? null);
+  const [draft, keepDraft] = useState<MotionByHandState | null>(() => unsaved.get(id)?.set ?? null);
   const setDraft = useCallback(
-    (next: MotionByHandState | null) => {
-      if (next) unsaved.set(id, next);
+    (next: MotionByHandState | null, on: MotionContent) => {
+      if (next) unsaved.set(id, { set: next, on });
       else unsaved.delete(id);
       keepDraft(next);
     },
     [id]
+  );
+  /** Shows the graphic as it is now, with what is not saved yet laid over it: a change made meanwhile stays. */
+  const show = useCallback(
+    (g: GraphicView) => {
+      const edits = unsaved.get(id);
+      if (edits) {
+        const next = rebaseEdits(g.content, edits.on, edits.set);
+        setDraft(sameEdits(next, g.content) ? null : next, g.content);
+      }
+      setGraphic(g);
+    },
+    [id, setDraft]
   );
   const [layout, setLayout] = useState<CanvasLayout>("wide");
   const [ask, setAsk] = useState("");
@@ -75,7 +90,7 @@ export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo }: Pro
     api.motionGraphic(id).then(
       (g) => {
         if (!current) return;
-        setGraphic(g);
+        show(g);
         setError(null);
       },
       (e) => current && setError({ missing: e instanceof StudioApiError && e.status === 404, message: problemOf(e) })
@@ -83,7 +98,7 @@ export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo }: Pro
     return () => {
       current = false;
     };
-  }, [api, id, stamp]);
+  }, [api, id, stamp, show]);
 
   const stored = graphic?.content;
   const byHand = draft ?? (stored ? { values: stored.values, style: stored.style, speed: stored.speed } : null);
@@ -92,10 +107,9 @@ export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo }: Pro
   const change = useCallback(
     (next: MotionByHandState) => {
       setSaveError(null);
-      const same = stored && JSON.stringify([next.values, next.style, next.speed]) === JSON.stringify([stored.values, stored.style, stored.speed]);
-      setDraft(same ? null : next);
+      if (stored) setDraft(sameEdits(next, stored) ? null : next, unsaved.get(id)?.on ?? stored);
     },
-    [stored, setDraft]
+    [id, stored, setDraft]
   );
 
   /** Saves what was set by hand; false when it could not be. */
@@ -104,8 +118,11 @@ export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo }: Pro
     setSaving(true);
     setSaveError(null);
     try {
-      setGraphic(await api.editMotionGraphic(id, { content: draft, basedOn: graphic.revision }));
-      setDraft(null);
+      const saved = await api.editMotionGraphic(id, { content: draft, basedOn: graphic.revision });
+      // What was set while it was being saved is still to be saved.
+      const edits = unsaved.get(id);
+      if (edits) unsaved.set(id, { set: edits.set, on: { design: saved.content.design, ...draft } });
+      show(saved);
       void library.reload();
       return true;
     } catch (e) {
@@ -139,7 +156,7 @@ export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo }: Pro
 
   const file = async (details: Parameters<typeof api.editMotionGraphic>[1]["details"]) => {
     try {
-      setGraphic(await api.editMotionGraphic(id, { details }));
+      show(await api.editMotionGraphic(id, { details }));
       void library.reload();
     } catch (e) {
       toast(problemOf(e), { tone: "alert" });
@@ -301,8 +318,9 @@ export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo }: Pro
                 graphic={graphic}
                 onRestore={async (version) => {
                   try {
-                    setGraphic(await api.restoreMotionGraphic(id, version));
-                    setDraft(null);
+                    const restored = await api.restoreMotionGraphic(id, version);
+                    setDraft(null, restored.content);
+                    show(restored);
                     toast(`Version ${version} is the current one again.`);
                     void library.reload();
                   } catch (e) {

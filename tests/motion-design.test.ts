@@ -9,7 +9,7 @@ import { drawable } from "@/lib/video/motion/assistant";
 import { brandStyle, contrast } from "@/lib/video/motion/brand";
 import { MOTION } from "@/lib/video/motion/capability";
 import { coverage } from "@/lib/video/motion/coverage";
-import { carryContent, keepValues, NO_PLACEMENT, readMotionDesign, readMotionGraphic } from "@/lib/video/motion/design";
+import { carryContent, keepValues, NO_PLACEMENT, readMotionDesign, rebaseEdits, readMotionGraphic } from "@/lib/video/motion/design";
 import { emitMotion } from "@/lib/video/motion/emit";
 import { closestFont } from "@/lib/video/motion/fonts";
 import { layOut } from "@/lib/video/motion/layout";
@@ -212,6 +212,43 @@ describe("what a changed design carries over", () => {
     expect(carryContent({ ...d, inputs: list(["Cy", "Di"]) }, was, was).values).toEqual({ people: [{ who: "Cy", face: photo }, { who: "Di", face: photo }] });
     expect(carryContent({ ...d, inputs: list(["A", "B"]) }, was, was).values).toEqual(values);
   });
+});
+
+describe("what is set by hand and not saved, when the graphic changes under it", () => {
+  const on = { design: design("character-intro"), values: { name: "Meera", role: "Pilot" }, style: { palette: { accent: "#112233" as const, text: "#445566" as const } }, speed: 1 };
+  // The designer made it slower, wrote other words, took the colours into the design and renamed an input.
+  const changed = design("character-intro");
+  changed.style.palette.accent = "#00aa00";
+  changed.inputs = changed.inputs.map((i) => (i.id === "role" ? { ...i, id: "job" } : i));
+  const now = { design: changed, values: {}, style: {}, speed: 0.5 };
+
+  it("lays only what was touched over the change", () => {
+    expect(rebaseEdits(now, on, { ...on, values: { ...on.values, name: "Tomas" } })).toEqual({ values: { name: "Tomas" }, style: {}, speed: 0.5 });
+    expect(rebaseEdits(now, on, { values: on.values, style: { palette: { ...on.style.palette, text: "#ffffff" } }, speed: 2 })).toEqual({ values: {}, style: { palette: { text: "#ffffff" } }, speed: 2 });
+    expect(rebaseEdits(now, on, on)).toEqual({ values: {}, style: {}, speed: 0.5 });
+  });
+  it("leaves out what the graphic no longer asks for, and puts back what was put back", () => {
+    expect(rebaseEdits(now, on, { ...on, values: { name: "Meera", role: "Captain" } }).values).toEqual({});
+    const kept = { ...on, values: { name: "Meera", role: "Pilot" } };
+    expect(rebaseEdits(kept, on, { ...on, values: { role: "Pilot" } }).values).toEqual({ role: "Pilot" });
+  });
+});
+
+it("takes an entrance and an exit that fill the whole length, however the decimals add up", () => {
+  const d = { ...design("statistic"), duration: 0.6, intro: 0.2, outro: 0.4, poster: 0.3 };
+  expect(readMotionDesign(d).ok).toBe(true);
+  expect(readMotionDesign({ ...d, outro: 0.45 }).ok).toBe(false);
+});
+
+it("lets a designer name no picture, and shows only so many", () => {
+  const people = (faces: unknown[]) => [{ id: "people", type: "list", label: "People", min: 1, max: 12, item: [{ id: "who", type: "text", label: "Who", max: 40 }, ...["a", "b", "c"].map((id) => ({ id, type: "image", label: id }))], default: faces }];
+  const named = { ...design("quote"), inputs: [...design("quote").inputs, ...people([{ who: "Ann", a: { mediaId: "a".repeat(64) } }])] };
+  const read = readMotionDesign(named, { lenient: true });
+  expect(read.ok && read.value.inputs.at(-1)).toMatchObject({ default: [{ who: "Ann", a: null }] });
+  const plain = { ...design("quote"), inputs: [...design("quote").inputs, ...people([{ who: "Ann" }])] };
+  const faces = (n: number) => Array.from({ length: 12 }, (_, i) => ({ who: "x", ...Object.fromEntries(["a", "b", "c"].flatMap((id, f) => (i * 3 + f < n ? [[id, { mediaId: "a".repeat(64), frameUs: i * 3 + f }]] : []))) }));
+  expect(readMotionGraphic({ design: plain, values: { people: faces(24) } }).ok).toBe(true);
+  expect(readMotionGraphic({ design: plain, values: { people: faces(25) } })).toMatchObject({ ok: false, issues: [{ path: "/values" }] });
 });
 
 it("matches a brand's font by its whole name", () => {

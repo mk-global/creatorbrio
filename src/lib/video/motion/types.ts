@@ -302,6 +302,8 @@ export const MOTION_LIMITS = {
   inputs: 16,
   fields: 6,
   items: 12,
+  /** Different pictures one graphic may show: each is prepared for every preview and export. */
+  pictures: 24,
   particles: 60,
   text: 400,
   pathData: 4_000,

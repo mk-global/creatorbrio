@@ -71,6 +71,7 @@ A call is stopped after six minutes and has a cost ceiling several times what on
 There is no budget for a person to set.
 A request that fails says why and stops nothing else, and one whose server stopped is told as that and never sent again by itself.
 A correction never replaces what the person saved in the meantime, and a change keeps what they set by hand while it was being made.
+What they set and have not saved yet is laid over the change when it arrives, only where they touched it (`rebaseEdits`).
 A change carries over what the graphic says and shows, except the words the request was about: the designer answers those with another default (`carryContent`), and pictures always stay.
 
 Claude is sent the request, the brand's name, colours, fonts and style words, the graphic it starts from with its words, and pictures of the graphic with a stand-in for every photograph.
@@ -79,10 +80,11 @@ The person's own photographs and frames of their footage are never sent.
 ## Safety
 
 - A design, its content and its style are read field by field: colours, path data, input names and easing against strict patterns, every number in a range, every list bounded. Words are escaped. Nothing written in one can become a rule, an address or markup.
-- A design is refused before it is saved when its words, elements or size are more than a video could hold or a server should lay out (`undrawable`), so what the library keeps can always be used.
+- A design is refused before it is saved when its words, elements or size are more than a video could hold or a server should lay out (`undrawable`), so what the library keeps can always be used. It may show at most 24 different pictures.
 - The page never sends a design to be stored; it sends values, a style and a pace, which are read the same way. The production store accepts a clip only when the capability can draw it.
 - A picture is named by its media id. An export serves it from memory at its own hash, under a policy that allows pictures from that folder only; a preview embeds it. A document without pictures keeps the policy, and the bytes, it always had.
-- An added photograph is decoded, stood upright, stripped of its metadata and imported into the media registry.
+- The designer names no picture: one in its answer is dropped.
+- An added photograph, of at most 10 MB, is decoded, stood upright, stripped of its metadata and imported into the media registry.
 - Every route is for a person only. Agents are refused.
 - Logs hold ids, codes and durations, never what a graphic says.
 
@@ -92,7 +94,7 @@ The person's own photographs and frames of their footage are never sent.
 |---|---|
 | `data/motion-graphics/<id>.json` | One graphic with its earlier versions. A damaged file hides that graphic only, and the page says so |
 | `data/motion-library.json` | Which starters were put in the library |
-| `data/motion-jobs.json` | The latest requests |
+| `data/motion-jobs.json` | The latest requests. A damaged file is set aside beside the new one when something is asked for next |
 
 ## API
 

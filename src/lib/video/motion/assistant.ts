@@ -27,7 +27,7 @@ import { undrawable } from "./capability";
 import { layOut, type LayoutWarning } from "./layout";
 import { CATEGORIES, type JobKind, type JobStage, type MotionCategory, type MotionContent, type MotionEditorial } from "./library-types";
 import { DESIGN_SCHEMA, DESIGNER_PROMPT, REVIEW_PROMPT, REVIEW_SCHEMA } from "./prompt";
-import { type CanvasLayout, type MotionDesign, type MotionGraphic } from "./types";
+import { type CanvasLayout, type MotionDesign, type MotionGraphic, type MotionValues } from "./types";
 
 export const MOTION_MODEL = "opus";
 /** How long one call may take, and the most it may cost: several times what one normally does. */
@@ -225,6 +225,19 @@ function resultOf(answer: Record<string, unknown>, design: MotionDesign, request
   };
 }
 
+/** The content without its pictures, which are the person's and mean nothing to the designer. */
+function wordsOf(design: MotionDesign, values: MotionValues): Record<string, unknown> {
+  return Object.fromEntries(
+    design.inputs.flatMap((input) => {
+      const value = values[input.id];
+      if (input.type === "image" || value === undefined) return [];
+      if (input.type !== "list" || !Array.isArray(value)) return [[input.id, value]];
+      const pictures = new Set(input.item.filter((f) => f.type === "image").map((f) => f.id));
+      return [[input.id, value.map((item) => Object.fromEntries(Object.entries(item).filter(([id]) => !pictures.has(id))))]];
+    })
+  );
+}
+
 /** What is asked, with the brand and the graphic it starts from. */
 export function brief({ kind, instruction, brand, from }: MotionRequest): string {
   const parts = [{ create: "Design a new motion graphic.", change: "Change an existing motion graphic.", variation: "Design a variation of an existing motion graphic: recognisably its sibling, with the difference that was asked for." }[kind]];
@@ -237,7 +250,7 @@ export function brief({ kind, instruction, brand, from }: MotionRequest): string
     const { design, values, style } = from.content;
     const now = { ...design, style: { palette: { ...design.style.palette, ...style.palette }, fonts: { ...design.style.fonts, ...style.fonts } } };
     parts.push(`THE EXISTING GRAPHIC, "${from.name}":\n${JSON.stringify(now)}`);
-    if (Object.keys(values).length > 0) parts.push(`ITS CONTENT NOW, in place of its defaults:\n${JSON.stringify(Object.fromEntries(Object.entries(values).filter(([id]) => design.inputs.find((i) => i.id === id)?.type !== "image")))}`);
+    if (Object.keys(values).length > 0) parts.push(`ITS CONTENT NOW, in place of its defaults:\n${JSON.stringify(wordsOf(design, values))}`);
     parts.push(
       kind === "change"
         ? "Change what the request asks and keep everything else as it is: the same input ids for the same content, the same composition, the same words. To change what it says, give the input it belongs to the new words as its default; leave the default of every other input exactly as it is in the design above. A request about pace changes times throughout, including duration, intro and outro. Keep its name unless the change makes it wrong. Return the whole graphic."

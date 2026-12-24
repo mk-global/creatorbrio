@@ -9,7 +9,7 @@ import { CATEGORIES } from "./library-types";
 import { MOTION_FONTS } from "./fonts";
 import { MOTION_LIMITS } from "./types";
 
-export const PROMPT_VERSION = "motion-2";
+export const PROMPT_VERSION = "motion-3";
 
 const fonts = Object.entries(MOTION_FONTS).map(([id, f]) => `  ${id}: ${f.label}, ${f.feel} (weights ${f.weights.join(", ")})`).join("\n");
 
