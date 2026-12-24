@@ -24,7 +24,8 @@ const APART = /^[\s:.,;)\]|=]*/;
 const LIST = /^(?:&|and\b|[,;]\s*\d+(?!\d|\s*>))/i;
 /** A "?", with whatever stands in brackets with it. */
 const DOUBT = /\([^()]*\?[^()]*\)|\?/g;
-const doubted = (text: string) => /\?|\b(?:maybe|perhaps|possibly|probably|presumably|apparently|seemingly|likely|unsure|uncertain)\b/i.test(text);
+/** Whether a name or description says itself that it is in doubt. */
+export const doubted = (text: string) => /\?|\b(?:maybe|perhaps|possibly|probably|presumably|apparently|seemingly|likely|unsure|uncertain|unknown|unclear|might|could|not sure)\b/i.test(text);
 
 interface Entry {
   first: number;

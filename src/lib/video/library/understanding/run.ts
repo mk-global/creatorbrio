@@ -491,7 +491,7 @@ export class Understandings {
     const failed = this.failures.get(mediaId) ?? { times: 0, until: 0 };
     this.failures.delete(mediaId);
     this.failures.set(mediaId, failed);
-    this.log("understanding_media_failed", { mediaId, error: (error as Error)?.name ?? "Error", call: call?.kind });
+    this.log("understanding_media_failed", { mediaId, error: (error as Error)?.name ?? "Error", call: call?.kind, why: call?.message });
     // The video's own trouble: it waits alone.
     if (!call || call.kind === "refused") {
       failed.message = call ? REFUSED : error instanceof PicturesFailed ? NO_PICTURES : NO_FOLDER;

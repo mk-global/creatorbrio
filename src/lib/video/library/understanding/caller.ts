@@ -39,9 +39,12 @@ const ABOUT_THE_ACCOUNT = /credit balance|usage limit|spend(ing)? limit|organiza
 
 const NOT_MADE: Record<Exclude<SubscriptionRefusal, "cancelled">, string> = {
   no_subscription: "Claude Code is not signed in with a Claude subscription, and nothing else may be used for this",
-  paid_usage: "your Claude plan is at or near its limit, and paid extra usage is never used for this",
+  paid_usage: "your Claude plan is at or near its limit, and what follows would be paid extra usage; if you turn that off in your claude.ai settings, this may go on within the hour",
   unavailable: "the Claude CLI could not be asked about your sign-in",
 };
+
+/** The same for a call that was stopped on its way: it had begun to use it. */
+const STOPPED_ON_PAID_USAGE = "a call was stopped because it began to use paid extra usage, which may have cost a little; turn that off in your claude.ai settings to keep it at nothing";
 
 const AT_LIMIT = "your Claude plan's usage limit is reached";
 
@@ -91,8 +94,11 @@ export function claudeUnderstandingCaller(): UnderstandingCaller {
       const input = `${JSON.stringify({ type: "user", message: { role: "user", content } })}\n`;
       const made = await runOnSubscription(understandingArgs(system, capUsd), workDir, input, TIMEOUT_MS, signal, env);
       if (made.refused === "cancelled") return { status: "cancelled", costUsd: null, message: "stopped" };
-      // Stopped on its way, what it used is not known.
-      if (made.refused) return { ...(made.started ? { status: "uncertain", costUsd: null } : { status: "failed", costUsd: 0 }), message: NOT_MADE[made.refused], account: NOT_MADE[made.refused] };
+      if (made.refused) {
+        const account = made.started && made.refused === "paid_usage" ? STOPPED_ON_PAID_USAGE : NOT_MADE[made.refused];
+        // Stopped on its way, what it used is not known.
+        return { ...(made.started ? { status: "uncertain", costUsd: null } : { status: "failed", costUsd: 0 }), message: account, account };
+      }
       const { outcome } = made;
       if (outcome.startError) return { status: "failed", costUsd: 0, message: "the Claude CLI could not be started" };
       if (outcome.cancelled) return { status: "cancelled", costUsd: null, message: "stopped" };

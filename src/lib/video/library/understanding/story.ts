@@ -17,7 +17,7 @@ import type { Shot } from "@/types/source-library";
 import { LINK_KINDS, STATEMENT_KINDS, TOLD, type Moment, type Said, type Statement, type StoryPerson, type VideoStory } from "@/types/understanding";
 import { foldName } from "../names";
 import { AnswerRefused, clean, listOf, oneOf } from "./answer";
-import { wordsSaid, type Line } from "./said";
+import { doubted, wordsSaid, type Line } from "./said";
 import { clock, toldOf, type KnownPerson, type MetPerson, type WatchedMoment } from "./watch";
 
 /** The most statements a story keeps. */
@@ -160,7 +160,8 @@ export function storyFromAnswer(answer: Record<string, unknown>, shots: readonly
     const said = m.said.map(({ line, ...s }): Said => {
       const [by, to] = [nameOf(s.by), nameOf(s.to)];
       const merged = by !== null && by === to && s.by !== s.to;
-      const kept = { ...s, by, to, sure: s.sure && !merged && !doubtful(line) };
+      // "a man in a grey coat, possibly Rune" is sure of nobody until the story settles who that is.
+      const kept = { ...s, by, to, sure: s.sure && by !== null && !doubted(by) && !merged && !doubtful(line) };
       byLine.set(line, [...(byLine.get(line) ?? []), { said: kept, moment: id }]);
       return kept;
     });

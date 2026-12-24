@@ -290,6 +290,15 @@ describe("the whole video", () => {
     for (const order of [met, met.toReversed()]) expect(storyFromAnswer({ ...answer, people: [{ name: "Rune", named: true, notes: [1, 2] }] }, SHOTS_A, watched, order).story.people[0].self).toBe(true);
   });
 
+  it("holds a line in doubt while who speaks is only possibly someone, until the story settles who that is", () => {
+    const maybe = "a man in a grey coat, possibly Rune";
+    const parts = partFromAnswer({ moments: [moment(1, 4, { people: [{ who: maybe, basis: "unknown" }, { who: "Thom", basis: "named" }], said: ["1 1>2", "2 2>1"] })] }, SHOTS_A, 0, 4, LINES).moments;
+    const who = [{ who: maybe, look: "", known: "not named", self: false, faceUs: null }];
+    const said = (people: object[]) => storyFromAnswer({ ...answer, corrections: [], people }, SHOTS_A, parts, who).moments[0].said.slice(0, 2).map((s) => [s.by, s.sure]);
+    expect(said([])).toEqual([[maybe, false], ["Thom", true]]);
+    expect(said([{ name: "Rune", named: true, notes: [1] }])).toEqual([["Rune", true], ["Thom", true]]);
+  });
+
   it("corrects how a moment is told to a known way only, and makes a doubtful line unsure without giving it to another", () => {
     const { moments } = tell({ corrections: [{ moment: 1, field: "told", right: "remembered" }, { moment: 2, field: "told", right: "asleep" }], doubtful: [2, "x", 99] });
     expect(moments.map((m) => m.told)).toEqual(["remembered", "dreamed"]);
@@ -399,17 +408,19 @@ it("runs on the person's Claude subscription or not at all, and never on paid ex
   calls = await standInCli([limit({ status: "allowed_warning", overageStatus: "allowed" })]);
   vi.stubEnv("STUB_RESULT", answered);
   expect((await callOnce()).status).toBe("succeeded");
-  expect(await callOnce()).toMatchObject({ status: "failed", costUsd: 0, message: expect.stringContaining("paid extra usage is never used") });
+  const near = expect.stringContaining("would be paid extra usage");
+  expect(await callOnce()).toMatchObject({ status: "failed", costUsd: 0, message: near, account: near });
   expect(await calls()).toHaveLength(1);
   // It is in use already: what the stopped call used is not known.
   await standInCli([limit({ isUsingOverage: true })]);
   vi.stubEnv("STUB_RESULT", answered);
-  expect(await callOnce()).toMatchObject({ status: "uncertain", costUsd: null });
+  const stopped = expect.stringContaining("may have cost a little; turn that off");
+  expect(await callOnce()).toMatchObject({ status: "uncertain", costUsd: null, message: stopped, account: stopped });
   // Signed in with something else, or not known: no call.
   for (const [plan, said] of [['{"loggedIn":true,"authMethod":"api_key"}', "not signed in with a Claude subscription"], ["?", "could not be asked"]]) {
     calls = await standInCli();
     vi.stubEnv("STUB_PLAN", plan);
-    expect(await callOnce()).toMatchObject({ status: "failed", costUsd: 0, message: expect.stringContaining(said) });
+    expect(await callOnce()).toMatchObject({ status: "failed", costUsd: 0, message: expect.stringContaining(said), account: expect.stringContaining(said) });
     expect(await calls()).toEqual([]);
   }
   vi.unstubAllEnvs();

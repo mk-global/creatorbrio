@@ -65,6 +65,8 @@ describe("who says a line", () => {
     ["1 perhaps Thom>2", "perhaps Thom > a woman in a grey coat ?"],
     ["1 possibly Thom>2", "possibly Thom > a woman in a grey coat ?"],
     ["1 Thom, most likely>2", "Thom, most likely > a woman in a grey coat ?"],
+    ["1 unknown>2", "unknown > a woman in a grey coat ?"],
+    ["1 might be Thom>2", "might be Thom > a woman in a grey coat ?"],
     ["1 1>apparently the guard", "Thom > apparently the guard ?"],
     // Two answers in one say nothing for certain.
     ["1 1>2 2>1", "Thom > null ?"],
