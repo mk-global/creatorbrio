@@ -300,7 +300,10 @@ describe("a run made from a source collection (#471)", () => {
     expect(await move(FIRST, true)).toMatchObject({ state: "waiting", reason: expect.stringMatching(/connect its drive/) });
     // Nor by the sound of the other, but by that of the one it was seen in (#544).
     await move(FIRST, false);
-    const hearAgain = (id: string) => change(id, ({ facts }) => ({ facts: { ...facts, audio: { track: 1, codec: "ac3", sampleRate: 48_000, channels: 6 } } }));
+    const hearAgain = async (id: string) => {
+      await rm(path.join(path.dirname(recordOf(id)), "analysis"), { recursive: true });
+      return change(id, ({ facts }) => ({ facts: { ...facts, audio: { track: 1, codec: "ac3", sampleRate: 48_000, channels: 6 } } }));
+    };
     expect((await hearAgain(SECOND)).reason ?? "").not.toMatch(/transcribing/);
     expect(await hearAgain(FIRST)).toMatchObject({ state: "waiting", reason: expect.stringMatching(/still transcribing/) });
   });
