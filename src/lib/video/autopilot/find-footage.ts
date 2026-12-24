@@ -22,8 +22,8 @@ export const MAX_FOUND = 60;
 /** The candidates read, shared by the searches: at most so many, and so many characters of them. */
 const MAX_CANDIDATES = 420;
 const MAX_CANDIDATE_CHARS = 250_000;
-/** What the plan reads of all the videos, shared by them, and the most of one. */
-const PLAN_CHARS = 160_000;
+/** What the plan reads of all the videos, shared by them, and the most of one: a long series still gets some 1,500 characters for each, which found better scenes than half of it. */
+const PLAN_CHARS = 320_000;
 const PLAN_CHARS_EACH = 6_000;
 
 const OBJECT = { type: "object", additionalProperties: false } as const;

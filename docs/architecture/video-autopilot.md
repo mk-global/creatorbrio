@@ -214,9 +214,12 @@ One research call reads about two hours of dialogue; with the notes of what is s
 A longer collection is searched instead, once at least one of its videos has been watched (`find-footage.ts`, #537):
 
 1. One call reads the instruction and, in the order of the episodes, what every watched video is about and what its moments mean together, and plans 6 to 12 searches: what shows the idea, what argues against it, turning points and what they cost later, where something that changes stands before and after, reactions, and moments without words.
+   It reads at most 320,000 characters, shared equally by the videos and at most 6,000 of one.
 2. The library's index ([Finding moments](video-source-library.md#finding-moments)) proposes moments, and parts of the stories with the moments they rest on, for each search, at most 420 and 250,000 characters in all, each search giving its best before any gives its least.
    A moment is given as its time and the note research would read of it, so everyone in it and everyone who speaks is there by name.
 3. One call chooses up to 60 of them for one story, the most important first, each with a reason.
+
+The two calls would cost about US$1.40 to 1.80 at API prices for a series of 115 to 200 videos, inside the production's budget, and take about a minute.
 
 Research then reads the whole scene each chosen moment is in (the one it shares most time with), its dialogue with who speaks and its notes, always with the chosen moment's own note, in order of importance until the call is full; a scene too long to fit gives its place to the next.
 When no chosen scene fits, as in a talk filmed in one take, the transcripts are read alone if they fit, and otherwise the run stops and says that its scenes are too long.

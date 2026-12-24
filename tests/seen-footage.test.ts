@@ -243,7 +243,7 @@ describe("finding what to research", () => {
     const input = planFootageInput("The instruction", [understood(CLIP, { story })], nameOf);
     for (const text of ["Two people part.", "What passes between people: Ada and Ben: She stops believing him.", "Statement, promise: Perhaps Ben, which is not certain, to Ada: He will come back", "The letter: It is never read."]) expect(input).toContain(text);
     expect(input.length).toBeLessThan(7_000);
-    expect(planFootageInput("The instruction", Array.from({ length: 300 }, () => understood(CLIP, { story })), nameOf).length).toBeLessThan(200_000);
+    expect(planFootageInput("The instruction", Array.from({ length: 300 }, () => understood(CLIP, { story })), nameOf).length).toBeLessThan(360_000);
   });
 
   it("offers a part of a story with when its moments are, and only as many entries as one call reads", () => {
