@@ -159,6 +159,13 @@ describe("what it hides, for the usage report", () => {
     expect(coverage(graphic(design("lower-third")), clip("wide"))).toBeNull();
   });
 
+  it("does not cover once it is moved aside or made smaller, and does when it is larger than where it went", () => {
+    const placed = (x: number, y: number, scale: number) => coverage({ ...graphic(design("quote")), place: { x, y, scale } }, clip("wide"));
+    expect(placed(0, 0, 1)).not.toBeNull();
+    for (const [x, y, scale] of [[20, 0, 1], [0, -5, 1], [0, 0, 0.5], [30, 0, 1.5]]) expect(placed(x, y, scale), `${x} ${y} ${scale}`).toBeNull();
+    expect(placed(20, -20, 1.5)).not.toBeNull();
+  });
+
   it("does not count a ground that only rises as far as a number as hiding the film", () => {
     const d = design("statistic");
     const number = d.inputs.find((i) => i.type === "number")!.id;

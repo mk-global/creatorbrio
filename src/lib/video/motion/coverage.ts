@@ -1,7 +1,7 @@
 /**
  * When a graphic hides everything under it (#528), for the usage report: the
  * frames on which a layer that fills the canvas is opaque and at rest. It is
- * told from the design alone and errs towards not covering, so film under a
+ * told from the design and where the clip puts it, and errs towards not covering, so film under a
  * graphic is counted unless it certainly cannot be seen.
  */
 import type { ClipFrame } from "@/lib/video/capabilities/types";
@@ -44,6 +44,9 @@ function hidden(layer: Layer, layout: "wide" | "tall", duration: number): [numbe
 
 /** The clip's frames, from the first to before the last, on which nothing under the graphic can be seen. */
 export function coverage(graphic: MotionGraphic, clip: ClipFrame): { fromFrame: number; toFrame: number } | null {
+  // Moved or made smaller, it leaves a part of the canvas open.
+  const { x, y, scale } = graphic.place;
+  if (50 * scale - 50 < Math.max(Math.abs(x), Math.abs(y))) return null;
   const layout = layoutFor(clip.canvas);
   const time = new TimeMap(graphic.design, clip.durationFrames / clip.fps, graphic.speed);
   let best: { fromFrame: number; toFrame: number } | null = null;

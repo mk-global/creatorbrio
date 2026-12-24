@@ -71,8 +71,10 @@ class Emitter {
     const { x, y, scale } = graphic.place;
     const moved = x !== 0 || y !== 0 || scale !== 1;
     this.css.push(
-      `.${c}-s { position: absolute; left: ${n((width - reference.width * k) / 2)}px; top: ${n((height - reference.height * k) / 2)}px; width: ${n(reference.width * k)}px; height: ${n(reference.height * k)}px${moved ? `; translate: ${n((x * width) / 100)}px ${n((y * height) / 100)}px; scale: ${n(scale)}` : ""} }`
+      `.${c}-s { position: absolute; left: ${n((width - reference.width * k) / 2)}px; top: ${n((height - reference.height * k) / 2)}px; width: ${n(reference.width * k)}px; height: ${n(reference.height * k)}px }`
     );
+    // Moved or resized in a video, it is the same picture somewhere else: its ground and its words go together, and nothing outside its canvas shows.
+    if (moved) this.css.push(`.${c}-p { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; translate: ${n((x * width) / 100)}px ${n((y * height) / 100)}px; scale: ${n(scale)} }`);
     // Runs of layers that keep to the reference canvas share its box; one that fills the canvas sits between them.
     let html = "";
     let run = "";
@@ -87,7 +89,7 @@ class Emitter {
       } else run += this.node(node);
     }
     flush();
-    return { css: this.css.join("\n"), html: `<div class="${c}">${html}</div>` };
+    return { css: this.css.join("\n"), html: `<div class="${c}">${moved ? `<div class="${c}-p">${html}</div>` : html}</div>` };
   }
 
   // -- names, colours, paint ------------------------------------------------------

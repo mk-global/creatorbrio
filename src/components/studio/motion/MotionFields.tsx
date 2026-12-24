@@ -114,8 +114,8 @@ function Field({ input, value, onChange }: { input: FieldInput; value: MotionFie
   );
 }
 
-/** The words are one paragraph that the graphic breaks into lines itself, so a line break is a space. */
-const oneLine = (text: string) => text.replace(/\s*[\r\n\u2028\u2029]+\s*/g, " ");
+/** The words are one paragraph that the graphic breaks into lines itself, so a line break or a tab is a space. */
+const oneLine = (text: string) => text.replace(/\s*[\t\r\n\u2028\u2029]+\s*/g, " ");
 
 type Item = Record<string, MotionFieldValue>;
 

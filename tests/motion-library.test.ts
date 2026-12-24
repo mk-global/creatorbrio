@@ -149,11 +149,13 @@ describe("the library", () => {
   });
 
   it("refuses agents, other sites and pages without the Studio's header", async () => {
-    for (const headers of [{ authorization: `Bearer ${"x".repeat(43)}` }, { "sec-fetch-site": "cross-site" }, { "x-creatorbrio-request": "" }] as Record<string, string>[]) {
+    const { apiContext } = await import("@/lib/video/production/api/handlers");
+    const agent = { authorization: `Bearer ${apiContext().authority.mintRunToken("prod-any", "run-any")}` };
+    for (const headers of [agent, { "sec-fetch-site": "cross-site" }, { "x-creatorbrio-request": "" }] as Record<string, string>[]) {
       // Every method of every route, so one added without the check is noticed.
       for (const route of Object.keys(load) as (keyof typeof load)[])
         for (const method of Object.keys(await load[route]()).filter((name) => /^[A-Z]+$/.test(name)))
-          expect([401, 403], `${method} ${route}`).toContain((await call(route, method, { headers, id: "starter-quote", ...(method === "GET" ? {} : { body: { kind: "create", instruction: "x" } }) })).status);
+          expect(headers === agent ? [403] : [401, 403], `${method} ${route}`).toContain((await call(route, method, { headers, id: "starter-quote", ...(method === "GET" ? {} : { body: { kind: "create", instruction: "x" } }) })).status);
     }
     expect(calls).toHaveLength(0);
     expect((await call("graphic", "GET", { id: "starter-quote" })).status).toBe(200);
@@ -221,6 +223,18 @@ describe("asking the designer", () => {
     expect(calls[0].input).toContain("Ada Finch");
   });
 
+  it("makes a variation asked for in words beside the original, which stays as it was", async () => {
+    const id = "starter-lower-third";
+    const before = await graphic(id);
+    script = [() => answer("lower-third", { name: "A warmer one" }), fine];
+    await ask({ kind: "variation", graphicId: id, instruction: "The same, but warmer" });
+    const [job] = await settled();
+    expect(job).toMatchObject({ status: "done", kind: "variation" });
+    expect(job.resultId).not.toBe(id);
+    expect(await graphic(job.resultId!)).toMatchObject({ name: "A warmer one", origin: "variation", parentId: id, content: { values: before.content.values, speed: before.content.speed } });
+    expect(await graphic(id)).toEqual(before);
+  });
+
   it("changes words that were set by hand when that is what was asked", async () => {
     const id = "starter-lower-third";
     const now = await graphic(id);
@@ -267,7 +281,7 @@ describe("asking the designer", () => {
     expect((await call<{ jobs: MotionJob[] }>("jobs", "GET")).body.jobs[0]).toMatchObject({ id: "job-left", status: "failed", error: { code: "interrupted" } });
     // Its process id may belong to something else by now: after long enough it is told of all the same.
     const old = JSON.parse(await readFile(file, "utf8"));
-    old.jobs.push({ ...old.jobs[0], id: "job-old", status: "running", resultId: null, pid: process.ppid, createdAt: "2026-01-01T00:00:00.000Z" }, { ...old.jobs[0], id: "job-other", status: "running", resultId: null, pid: process.ppid, createdAt: new Date().toISOString() });
+    old.jobs.push({ ...old.jobs[0], id: "job-old", status: "running", resultId: null, pid: process.ppid, createdAt: new Date(Date.now() - 4 * 3_600_000).toISOString() }, { ...old.jobs[0], id: "job-other", status: "running", resultId: null, pid: process.ppid, createdAt: new Date().toISOString() });
     await writeFile(file, JSON.stringify(old));
     const told = (await call<{ jobs: MotionJob[] }>("jobs", "GET")).body.jobs;
     expect(told.find((j) => j.id === "job-old")).toMatchObject({ status: "failed", error: { code: "interrupted" } });
@@ -328,9 +342,11 @@ describe("previews and pictures", () => {
     const long = await call<{ error: { message: string } }>("pictures", "POST", { raw: Buffer.alloc(64), headers: { "content-type": "image/jpeg", "content-length": String(12 * 1024 * 1024) } });
     expect(long).toMatchObject({ status: 413, body: { error: { message: "A picture may be at most 10 MB." } } });
     expect((await call("pictures", "POST", { raw: Buffer.alloc(10 * 1024 * 1024 + 1), headers: { "content-type": "image/jpeg" } })).status).toBe(413);
-    if (FFMPEG_MISSING) return;
+  });
+
+  it.skipIf(FFMPEG_MISSING)("keeps a photograph upright under a plain name, without what the camera wrote in it", async () => {
     const photo = await sharp({ create: { width: 640, height: 800, channels: 3, background: "#c33" } }).jpeg().withExif({ IFD0: { Artist: "Somebody" } }).toBuffer();
-    const added = await add(photo, "image/jpeg");
+    const added = await call<{ mediaId: string; name: string }>("pictures", "POST", { raw: photo, headers: { "content-type": "image/jpeg" }, query: "?name=..%2FMy%20portrait.png" });
     expect(added).toMatchObject({ status: 201, body: { name: ".. My portrait.jpg" } });
     const shown = await call<Buffer>("pictures", "GET", { query: `?mediaId=${added.body.mediaId}` });
     expect(shown.status).toBe(200);

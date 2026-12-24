@@ -223,11 +223,12 @@ describe.skipIf(!CHROME)("preview and export", () => {
     { id: "character-intro", layout: "wide", photo: true },
     { id: "breathing", layout: "tall", photo: false },
     { id: "statistic", layout: "wide", photo: false },
-  ] as const)("draw the same picture, words and motion of $id at moments of the entrance, the hold and the exit", { timeout: 90_000 }, async (c) => {
+    { id: "quote", layout: "wide", photo: false, place: { x: 20, y: 0, scale: 0.5 } },
+  ] as { id: string; layout: "wide" | "tall"; photo: boolean; place?: MotionGraphic["place"] }[])("draw the same picture, words and motion of $id at moments of the entrance, the hold and the exit", { timeout: 90_000 }, async (c) => {
     const bytes = await sharp({ create: { width: 900, height: 1100, channels: 3, background: "#3377aa" } }).composite([{ input: { create: { width: 300, height: 300, channels: 3, background: "#ffcc66" } }, left: 300, top: 400 }]).jpeg({ quality: 95 }).toBuffer();
     const pictures: OverlayPicture[] = c.photo ? [{ mediaId: PHOTO, type: "image/jpeg", bytes, sha256: createHash("sha256").update(bytes).digest("hex") }] : [];
     const canvas = REFERENCE[c.layout];
-    const graphic: MotionGraphic = { ...contentOf(c.id), values: c.photo ? { photo: { mediaId: PHOTO }, name: "Tomas Wren" } : {}, place: NO_PLACEMENT };
+    const graphic: MotionGraphic = { ...contentOf(c.id), values: c.photo ? { photo: { mediaId: PHOTO }, name: "Tomas Wren" } : {}, place: c.place ?? NO_PLACEMENT };
     const [exported, preview] = await Promise.all((["export", "preview"] as const).map((target) => graphicDocument(graphic, { layout: c.layout, target, pictures })));
     const page = await puppeteer.launch({ executablePath: CHROME!, headless: true, userDataDir: path.join(root, `preview-${c.id}`) });
     try {
@@ -254,6 +255,13 @@ describe.skipIf(!CHROME)("preview and export", () => {
           expect(far / a.length, `at ${share}: pixels far apart`).toBeLessThan(0.002);
           shots.set(share, b);
         }
+        // Moved and made smaller, the ground goes with the words: it is where the graphic is, and nowhere else.
+        const held = shots.get(0.5)!;
+        const open = (across: number, down: number) => {
+          const at = (Math.floor(canvas.height * down) * canvas.width + Math.floor(canvas.width * across)) * 3;
+          return held.subarray(at, at + 3).every((v) => v === 0x80);
+        };
+        if (c.place) expect([open(0.05, 0.5), open(0.6, 0.1), open(0.97, 0.5), open(0.47, 0.27), open(0.93, 0.73)]).toEqual([true, true, true, false, false]);
         // Not vacuous: the moments are not all the same picture.
         expect(shots.get(0.1)!.equals(shots.get(0.5)!)).toBe(false);
       } finally {

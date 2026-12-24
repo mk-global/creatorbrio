@@ -173,7 +173,7 @@ Each browser:
 - is driven over a pipe rather than a WebSocket, so it exits when the server process dies, even by SIGKILL;
 - runs with page JavaScript off and the pinned G1 software-raster flags plus background networking, component updates, domain reliability and extensions disabled (`chrome.ts`); `chromeArgsSha256` in the manifest records them;
 - loads the document at the synthetic origin `https://overlay.creatorbrio.invalid` under `default-src 'none'; style-src 'unsafe-inline'; font-src 'self'`;
-- intercepts every request at the browser target and answers only the document and the six font files from memory: any other request fails the render as `overlay_request_blocked`, and any navigation, frame or new page as `overlay_navigation`;
+- intercepts every request at the browser target and answers only the document, the bundled font files it uses and, for a document with motion graphics, the pictures it was given (**Pictures** above), all from memory: any other request fails the render as `overlay_request_blocked`, and any navigation, frame or new page as `overlay_navigation`;
 - has a 30 s deadline to start and load and a 10 s deadline per frame, after which it is killed and the render fails as `timeout`; each DevTools call has a protocol timeout 5 s beyond the longer of the two, a backstop that never fires first where one of these deadlines governs, and a call that reaches it fails as `timeout` too (#472: derived from the frame deadline alone, it failed a slow start at 15 s as a permanent `tool_failed`);
 - is killed as a whole process group, as the export browser is, and the render waits until no process of the group is left: on Linux a child of Chrome, such as its network service, does not exit with the browser (#142).
 
