@@ -77,6 +77,21 @@ export function understandingErrorMessage(error: ApiErrorLike): string {
   return error.code === "network_error" ? UNREACHABLE : `That was not done: ${error.message}`;
 }
 
+export function findErrorMessage(error: ApiErrorLike): string {
+  switch (error.code) {
+    case "nothing_watched":
+      return "No video here has been watched yet, or its drive is away. An exact line can still be searched in the videos that can be reached.";
+    case "claude_unavailable":
+      return `${error.message.charAt(0).toUpperCase()}${error.message.slice(1)}. An exact line can still be searched.`;
+    case "busy":
+      return "Other searches are still under way. Try again in a moment.";
+    case "network_error":
+      return UNREACHABLE;
+    default:
+      return `The search did not work: ${error.message}`;
+  }
+}
+
 export function retryErrorMessage(error: ApiErrorLike): string {
   switch (error.code) {
     case "job_not_failed":

@@ -24,12 +24,13 @@ import { builtAppMissing, startBuiltApp, type BuiltApp } from "./helpers/studio-
 const CHROMIUM = chromiumPath();
 const MISSING = FFMPEG_MISSING ?? (CHROMIUM ? null : "Chromium is not installed") ?? builtAppMissing();
 
-/** Stands in for the Claude CLI, signed in with a subscription: every video is one scene and one moment. */
+/** Stands in for the Claude CLI, signed in with a plan: every video is one scene and one moment. */
 const CLAUDE = `#!${process.execPath}
 if (process.argv[2] === "auth") {
-  console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty", subscriptionType: "max" }));
+  process.stdout.write(JSON.stringify({ loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty", subscriptionType: "max" }));
   process.exit(0);
 }
+const INIT = JSON.stringify({ type: "system", subtype: "init", apiKeySource: "none" }) + "\\n";
 let input = "";
 process.stdin.on("data", (d) => (input += d)).on("end", () => {
   if (process.argv.includes("claude-opus-5-6")) {
@@ -40,8 +41,13 @@ process.stdin.on("data", (d) => (input += d)).on("end", () => {
     const answer = part
       ? { moments: [{ firstShot: Number(part[1]), lastShot: Number(part[2]), newScene: true, place: "a grey room", seen: "Someone waits at a closed door.", people: [{ who: "a visitor", basis: "unknown" }], kinds: ["silence"], reading: "They may be afraid to go in.", feeling: "tense", told: "remembered", said: ["1 1>all"], pictures: [{ shot: Number(part[1]), picture: 1, shows: "a closed door, wide", use: ["symbol"], means: "nobody is coming" }], printed: [], worth: 3 }], people: [{ who: "a visitor", self: false, look: "a grey coat", known: "not named", face: { shot: Number(part[1]), picture: 1 } }] }
       : { synopsis: "A visitor asks for a door to be opened.", people: [{ name: "a visitor", named: false, notes: [1], evidence: "", look: "a grey coat", role: "waits to be let in", arc: "wants the door opened" }], threads: [{ title: "The locked door", story: "Nobody answers the knock.", moments: [1] }], links: [], relationships: [], themes: [], statements: [{ lines: [1], who: "a visitor", to: "all", kind: "belief", serious: true, says: "The door can be opened." }], corrections: [], doubtful: [] };
-    console.log(JSON.stringify({ type: "system", subtype: "init", apiKeySource: "none" }));
-    process.stdout.write(JSON.stringify({ type: "result", is_error: !!part && !seen, total_cost_usd: 0.02, result: JSON.stringify(answer) }) + "\\n");
+    process.stdout.write(INIT + JSON.stringify({ type: "result", is_error: !!part && !seen, total_cost_usd: 0.02, result: JSON.stringify(answer) }) + "\\n");
+    return;
+  }
+  if (process.argv.includes("claude-sonnet-5-6")) {
+    const listed = /\\n1\\. /.test(JSON.parse(input).message.content[0].text);
+    const answer = listed ? { found: [{ n: 1, picture: 1, why: "They hesitate at the door." }], inOrder: false } : { notes: ["Someone waits at a door, afraid."], words: ["door", "afraid"], printed: false };
+    process.stdout.write(INIT + JSON.stringify({ type: "result", is_error: false, total_cost_usd: 0.03, result: JSON.stringify(answer) }) + "\\n");
     return;
   }
   const asked = process.argv.includes("claude-sonnet-5-5") && /Shots \\(\\d+\\):/.test(input) && /Dialogue:/.test(input);
@@ -157,6 +163,7 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
     await shows("Every video is ready.");
 
     // What is said can be searched, and an episode played.
+    await page.locator('[aria-label="How to search"] ::-p-text(Exact line)').click();
     await page.type("#moment-query", "open the door");
     await press("Search");
     await page.waitForFunction(() => document.querySelectorAll("mark").length === 3, { timeout: 30_000 });
@@ -194,6 +201,15 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
     await press("Close");
     await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Play S02E01 Return", { timeout: 30_000 });
 
+    // A moment without a word about it is found by what it means, with the picture that shows it, and played from there.
+    await page.locator('[aria-label="How to search"] ::-p-text(Describe it)').click();
+    await page.$eval("#moment-query", (e) => (e as HTMLInputElement).select());
+    await page.type("#moment-query", "fear before a decision");
+    await press("Search");
+    for (const said of ["They hesitate at the door.", "Picture: a closed door, wide", "With a visitor", "A memory"]) await shows(said);
+    await page.locator('ul[aria-label="1 moment found"] button[aria-label^="Play "]').click();
+    await page.waitForFunction(() => (document.querySelector<HTMLVideoElement>('video[aria-label^="The moment at"]')?.readyState ?? 0) >= 2, { timeout: 30_000 });
+
     // The footage step: everything ready is offered, nothing can be added there, and Manage library comes back here.
     await press("Make a video from it");
     await page.waitForFunction(() => document.querySelectorAll('input[type="checkbox"]:checked').length === 4, { timeout: 30_000 });
@@ -216,7 +232,7 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
     expect(kept).toEqual([]);
 
     // Only what the person asked for was written: no video was started, and the summaries needed no request.
-    expect(writes.map((w) => w.replace(/folders\/.+$/, "folders/:id"))).toEqual(["POST /api/video/library/collections", "POST /api/video/library/folders", "POST /api/video/library/folders/:id"]);
+    expect(writes.map((w) => w.replace(/folders\/.+$/, "folders/:id"))).toEqual(["POST /api/video/library/collections", "POST /api/video/library/folders", "POST /api/video/library/folders/:id", "POST /api/video/library/collections/signal-shorts/find"]);
     expect(problems).toEqual([]);
   });
 

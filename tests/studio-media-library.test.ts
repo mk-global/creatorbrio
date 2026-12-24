@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { CollectionCard, collectionStatus } from "@/components/studio/library/CollectionCard";
+import { FoundMoments } from "@/components/studio/create/MomentResults";
 import type { MediaReadiness } from "@/components/studio/create/useLibrary";
 import { SECTIONS, sectionOf, StudioNav } from "@/components/studio/StudioNav";
 import { refusesCollectionText } from "@/lib/video/media/collections";
@@ -14,7 +15,7 @@ import { collectionIdFor, collectionProblem, collectionRequest, EMPTY_COLLECTION
 import { mediaLabel } from "@/lib/video/studio/media-labels";
 import { sceneCounts, scenesMoving, scenesStatus, scenesTrouble } from "@/lib/video/studio/scene-summaries";
 import { bySeason } from "@/lib/video/studio/seasons";
-import type { CollectionScenesView, FolderIndexView, MediaView, SourceCollectionView } from "@/lib/video/studio/types";
+import type { CollectionScenesView, FindView, FolderIndexView, MediaView, SourceCollectionView } from "@/lib/video/studio/types";
 
 describe("the Studio's sections", () => {
   it("are Overview, My Videos, Media Library and Motion Graphics, each a link that says which one is open", () => {
@@ -25,6 +26,33 @@ describe("the Studio's sections", () => {
     expect(markup).toMatch(/href="\/studio\?section=library" aria-current="page"/);
     expect(markup).toMatch(/href="\/studio"/);
     expect(markup).toContain('aria-label="Create video"');
+  });
+});
+
+describe("what a described moment finds", () => {
+  const view: FindView = { collectionId: "film", request: "x", found: [], inOrder: false, watched: 3, videos: 3 };
+  const markup = (more: Partial<FindView>) => renderToStaticMarkup(createElement(FoundMoments, { view: { ...view, ...more }, media: new Map(), playing: null, onPlay: () => {} }));
+  const moment = { id: "m0002", startUs: 60_000_000, endUs: 70_000_000, place: "a hall", told: "now" as const, kinds: [], seen: "The bearded man waits.", reading: "", people: ["Omar Vane"] };
+  const found = { mediaId: "a", moments: [moment], why: "He waits alone.", picture: null, part: null };
+
+  it("says how many videos were searched when not all were, without claiming why", () => {
+    expect(markup({ watched: 2 })).toContain("2 of 3 videos were searched; the others have not been watched yet, or their drive is away.");
+    expect(markup({})).not.toContain("searched");
+  });
+
+  it("shows and opens the picture that answers, names who is there and says when it is a dream", () => {
+    const html = markup({ found: [{ ...found, moments: [{ ...moment, told: "dreamed" }], picture: { n: 3, atUs: 65_000_000, shows: "an empty chair" } }] });
+    for (const has of ["/pictures/m0002-3", "from 1:05", "Picture: an empty chair", "Play from 1:00", "With Omar Vane", "A dream"]) expect(html).toContain(has);
+    const plain = markup({ found: [found] });
+    for (const has of ["/pictures/m0002-1", "from 1:00"]) expect(plain).toContain(has);
+    expect(plain).not.toContain("Picture:");
+  });
+
+  it("shows a part of the story with what it says and each of its moments, and says when results follow the story", () => {
+    const part = { ...found, part: { of: "relationships" as const, says: "Omar and Ana: they stop talking." }, moments: [moment, { ...moment, id: "m0009", startUs: 90_000_000 }] };
+    const html = markup({ found: [part, found], inOrder: true });
+    for (const has of ["Omar and Ana: they stop talking.", "Play from 1:30", "2 moments together", "In the order of the story."]) expect(html).toContain(has);
+    expect(markup({ found: [part, found] })).not.toContain("In the order");
   });
 });
 
