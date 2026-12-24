@@ -20,8 +20,15 @@ import { extractSubRip, parseSubRip, subtitleStreams, transcriptFromCues, type S
 
 export const SUBTITLES: AnalyserIdentity = { id: "creatorbrio.subtitles", version: "1" };
 export const SHOTS: AnalyserIdentity = { id: "creatorbrio.shots", version: "1" };
-/** Speech recognition, for videos without text subtitles (#418); the model it used is recorded in each transcript. */
+/** Speech recognition, for videos without text subtitles (#418); the model it used is recorded in each transcript. It hears the file's first sound track. */
 export const SPEECH: AnalyserIdentity = { id: "creatorbrio.speech", version: "1" };
+/** What ends the version of speech heard from another track than the first. */
+const LATER_TRACK = ".later-track";
+/**
+ * The same, for videos whose film sound is not the file's first track (#544). A version of its own, so the transcript of
+ * every other video, and what was paid for and made from it, keeps the version it has.
+ */
+export const SPEECH_LATER_TRACK: AnalyserIdentity = { id: SPEECH.id, version: `${SPEECH.version}${LATER_TRACK}` };
 
 /** The file each analyser writes. */
 export const TRANSCRIPT_FILE = "transcript.json";
@@ -65,6 +72,11 @@ export function analysisDir(registry: MediaRegistry, record: MediaLocation, key:
 /** Analyses are for imported videos: generated media and sound or pictures alone have nothing to analyse. */
 export function analysed(record: MediaRecord): boolean {
   return record.kind === "video" && record.provenance.origin.kind === "local-file" && Number.isInteger(record.facts.durationUs) && (record.facts.durationUs ?? 0) > 0;
+}
+
+/** Whether an analyser version reads the film's sound in this media: speech was heard either from the first track or from a later one, and the rest hear nothing. */
+export function hearsFilm(by: AnalyserIdentity, record: MediaRecord): boolean {
+  return by.id !== SPEECH.id || by.version.endsWith(LATER_TRACK) === (record.facts.audio?.track ?? 0) > 0;
 }
 
 /** A failure the analysers classify themselves. */
@@ -153,13 +165,14 @@ export function shotsAnalyser(identity: AnalyserIdentity = SHOTS): JobKind<Analy
 /**
  * The speech analyser, as a media job kind: a video with a text subtitle
  * stream it could read is never transcribed, and one without sound has no
- * transcript. `identity` and `options` are the shipped ones except in tests.
+ * transcript. It hears the film's own sound, and `identity` says for which
+ * videos: `SPEECH` or `SPEECH_LATER_TRACK`. `options` are for tests.
  */
 export function speechAnalyser(identity: AnalyserIdentity = SPEECH, options: SpeechOptions = {}): JobKind<AnalysisSummary> {
   const key = analyserKey(identity);
   return {
     key,
-    applies: analysed,
+    applies: (record) => analysed(record) && hearsFilm(identity, record),
     async build(record, original, dir, signal) {
       let output: SpeechOutput;
       if ((await subtitleStreams(original, signal)).length > 0) output = { source: null, transcript: null, none: "has-text-subtitles" };
@@ -167,7 +180,7 @@ export function speechAnalyser(identity: AnalyserIdentity = SPEECH, options: Spe
       else {
         const unready = await speechUnready(options.env);
         if (unready) throw new AnalysisFailure("configuration", unready.code, unready.message);
-        const { transcript, source } = await transcribeSpeech(original, record.mediaId, record.facts.durationUs!, identity.id, signal, { tempDir: dir, ...options });
+        const { transcript, source } = await transcribeSpeech(original, record.mediaId, record.facts.durationUs!, identity.id, signal, { tempDir: dir, audio: record.facts.audio, ...options });
         output = { source, transcript, none: transcript.words.length > 0 ? null : "no-words" };
       }
       await writeJson(dir, TRANSCRIPT_FILE, output);
@@ -179,4 +192,4 @@ export function speechAnalyser(identity: AnalyserIdentity = SPEECH, options: Spe
 }
 
 /** Every analyser the media jobs run, in the order they run for a media: speech, the slow one, last. */
-export const ANALYSERS: readonly JobKind[] = [subtitlesAnalyser() as JobKind, shotsAnalyser() as JobKind, speechAnalyser() as JobKind];
+export const ANALYSERS: readonly JobKind[] = [subtitlesAnalyser() as JobKind, shotsAnalyser() as JobKind, speechAnalyser() as JobKind, speechAnalyser(SPEECH_LATER_TRACK) as JobKind];

@@ -277,12 +277,12 @@ export class FolderIndexer {
     }
     const mediaId = file.mediaId;
     await new CollectionStore(this.registry).addMedia(folder.collectionId, mediaId);
-    const record = (await this.registry.get(mediaId))!;
-    const kinds = [PREVIEW, ...this.jobs.analysesFor(record)];
-    for (const kind of kinds) if ((await this.jobs.read(mediaId, kind))?.state === "failed") await this.jobs.retry(mediaId, kind);
+    const kinds = async () => [PREVIEW, ...this.jobs.analysesFor((await this.registry.get(mediaId))!)];
+    for (const kind of await kinds()) if ((await this.jobs.read(mediaId, kind))?.state === "failed") await this.jobs.retry(mediaId, kind);
     await this.jobs.enqueue(mediaId);
     await this.jobs.idle();
-    for (const kind of kinds) {
+    // Asked again: which jobs a video has can depend on its sound, which a job may have looked at first (#544).
+    for (const kind of await kinds()) {
       const job = await this.jobs.read(mediaId, kind);
       if (job?.state !== "succeeded") return job?.failure ?? { failureClass: "transient", code: "not_finished", message: "a video's processing did not finish; resume to go on" };
     }

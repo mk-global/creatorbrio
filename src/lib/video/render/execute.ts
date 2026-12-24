@@ -137,8 +137,8 @@ function sourceFiles(options: ExecuteOptions): { audio: Map<string, AudioSourceF
     const media = options.media.get(input.mediaId);
     if (!media || !path.isAbsolute(media.originalPath)) throw new RenderFailure("permanent", "internal_error", "a media the plan reads has no original");
     video.set(input.mediaId, { path: media.originalPath, input });
-    const channels = media.record.facts.audio?.channels;
-    if (channels !== undefined) audio.set(input.mediaId, { path: media.originalPath, channels });
+    const sound = media.record.facts.audio;
+    if (sound) audio.set(input.mediaId, { path: media.originalPath, channels: sound.channels, track: sound.track });
   }
   for (const source of options.plan.audio) {
     if (!audio.has(source.mediaId)) throw new RenderFailure("permanent", "internal_error", "the plan asks for sound from a media without an audio stream");

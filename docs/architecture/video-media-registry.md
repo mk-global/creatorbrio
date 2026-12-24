@@ -10,12 +10,39 @@ It is also the asset ledger the [production store](video-production-store.md) ad
 
 A media is an imported file's exact bytes, named by their SHA-256, which is the `mediaId` productions refer to.
 Its record holds what ffprobe found (kind, container, duration, streams, frame rate, rotation, colour tags and dynamic range), the original file name without its folder, the import time and its provenance.
-Records are version 2 since #282; a version 1 record, which could only describe a person's import, is read as one and never rewritten, unless a person puts that media in a collection (below).
+Records are version 2 since #282; a version 1 record, which could only describe a person's import, is read as one, and is written as version 2 when a person puts that media in a collection or its sound is chosen (both below).
 A record may also name the collection a person put the media in (#432).
 HLG and PQ video is recorded as HDR.
 
 Originals are never rewritten, moved or served over HTTP.
 Export renders from them (see the [ADR](adr-creatorbrio-video-studio.md), decision 3); the browser only ever sees derived preview files.
+
+## Which sound track is used
+
+A file can hold several sound tracks, and a commentary by a film's makers can come first and be the default.
+One rule chooses the film's own sound when the facts are read (`filmSound` in `facts.ts`, #544), each step only narrowing what the one before it left:
+
+1. not a track marked (`comment`, `visual_impaired` or `descriptions`) or titled as a commentary or an audio description;
+2. the language of the track the file would play by itself, which is its default or else its first; a track that names no language matches only another that names none;
+3. the most channels;
+4. the default;
+5. the first.
+
+A step that would leave no track is passed over, so a file whose only track is a commentary keeps it.
+`facts.audio` holds that track's facts, with its place among the file's sound tracks, from 0, as `track`.
+Every reader of an original names the track to FFmpeg through `soundStream()`: the previews and their waveform, speech recognition, the check of quoted dialogue and the export's mix.
+The number of channels is a sign, not proof: a file whose commentary has more channels than its film, and carries no mark, is still read wrongly.
+
+**Records from before.**
+A record without `track` holds the facts of its file's first track, whichever that is.
+The media jobs look at each such file once, at a start or before a job of it runs: ffprobe reads its header, and the choice is written into the record (`chooseSound`).
+A render looks first too, so it never mixes a track that was not chosen.
+Where the choice is the first track nothing else changes.
+Where it is not, the preview and its waveform are made again, because their job recorded another track than the record names, and so is the transcript ([the source library](video-source-library.md#which-sound-is-heard)).
+The record alone says what is left to do, so a stop at any point loses nothing and nothing is done twice.
+A file that cannot be read now, as when its drive is away, stays as it is and fails nothing; it is looked at again every ten minutes and at every start.
+The jobs of a media whose sound is a later track wait for their drive in the same way, queued, instead of failing as `source_unavailable` for a person to retry.
+Generated media has one track and is never looked at.
 
 ## Layout
 
@@ -164,6 +191,7 @@ queued ──▶ running ──▶ succeeded
 - Previews run ahead of queued analyses, after the previews already queued, and analyses keep the order they were queued in.
   A person waiting for a preview, whether of a new import, a narration take or a retry, therefore waits at most for the job already running, not for every analysis behind it (an analysis can take as long as its video plays).
   The runner never runs two jobs at once to get this: the media's lock would make a preview see its own process's running analysis as a live holder and skip it.
+- A finished preview made from another sound track than the record names is queued again ([above](#which-sound-track-is-used)); until it is made, the media has no preview.
 - A job found `running` whose owner has stopped was interrupted, for example by a server restart, and is queued again.
 - Stopping the job runner also ends this startup recovery: it writes and queues nothing more, and waiting for the runner to be idle includes it.
 - Each attempt builds its files in a scratch folder under `tmp/`, and they are renamed into the media's folder only when all of them exist.
@@ -178,7 +206,7 @@ queued ──▶ running ──▶ succeeded
 
 **Recovery.** A person retries a failed job with `POST /api/video/media/:mediaId/proxy`, which resets its attempts.
 `job.json` keeps the last 20 events (queued, started, failed with its code, succeeded, interrupted, retried) for investigation.
-Log events are `[video media] job_started`, `job_retrying`, `job_failed`, `job_succeeded`, `job_interrupted`, `job_retried`, `imported` and `import refused`, with the media id, attempt and code, and never a path.
+Log events are `[video media] job_started`, `job_retrying`, `job_failed`, `job_succeeded`, `job_interrupted`, `job_retried`, `job_outdated`, `job_waiting`, `sound_chosen` (with the track), `sound_looked_again`, `imported` and `import refused`, with the media id, attempt and code, and never a path.
 
 ## The ledger
 

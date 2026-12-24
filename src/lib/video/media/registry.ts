@@ -18,8 +18,9 @@
  * leaves only temporary files; two imports of the same bytes race on the
  * rename, and the loser returns the winner's record. Nothing here ever
  * rewrites or deletes a published original. A record is rewritten only by
- * `assignToCollection` (#432) and when a moved original is referenced again
- * (#505), by an atomic rename of the whole file.
+ * `assignToCollection` (#432), when a moved original is referenced again
+ * (#505) and when an older record's sound is chosen (`chooseSound`, #544), by
+ * an atomic rename of the whole file.
  *
  * A media indexed from a folder (#505) is referenced, not copied: its record's
  * `source` names the original where it is and a working folder on the same
@@ -31,6 +32,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
 import { chmod, copyFile, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
+
+import { Mutex } from "async-mutex";
 
 import type { MediaKind } from "@/types/production";
 import { COLLECTION_RIGHTS_BASES, type CollectionRightsBasis } from "@/types/source-library";
@@ -237,6 +240,14 @@ export interface RegistryOptions {
   maxImportBytes?: number;
 }
 
+/**
+ * Whether a record says which sound track is the film's (#544): one with sound from before that rule holds the facts of
+ * the first track, whatever that is. What a generator wrote has one track.
+ */
+export function soundChosen(record: MediaRecord): boolean {
+  return record.facts.audio === undefined || record.facts.audio.track !== undefined || record.provenance.origin.kind !== "local-file";
+}
+
 /** What names a media's files: its id and, when it is referenced in place, where. */
 export type MediaLocation = Pick<MediaRecord, "mediaId" | "source">;
 
@@ -256,6 +267,8 @@ export class MediaRegistry {
   private readonly now: () => string;
   private readonly maxImportBytes: number;
   private cache: { mtimeMs: number; records: Map<string, MediaRecord> } | null = null;
+  /** Held from reading a record to replacing it, so no change to it is lost to another. */
+  private readonly rewriting = new Mutex();
   /** Called after a new media is published, e.g. to queue its derived files. */
   onPublished: ((record: MediaRecord) => void) | null = null;
   /** Called after a media was put in a collection, e.g. to summarise its scenes. */
@@ -372,9 +385,33 @@ export class MediaRegistry {
     if (!record.source || (await stat(record.source.path).catch(() => null))) return record;
     // Its files moved with the drive unless the old working folder is still there.
     const kept = await stat(this.filesDir(record)).then(() => record.source!.workDir, () => found.workDir);
-    const next: MediaRecord = { ...record, source: { path: found.path, workDir: kept } };
-    await this.rewrite(next);
-    return next;
+    return this.change(record, (current) => ({ ...current, source: { path: found.path, workDir: kept } }));
+  }
+
+  /**
+   * The record with the film's own sound chosen (#544). One from before that
+   * rule has its file's header read once more, and the choice is written into
+   * the record; where it is the first track, nothing else in the record
+   * changes. Throws, changing nothing, while the original cannot be read.
+   */
+  async chooseSound(record: MediaRecord, signal?: AbortSignal): Promise<MediaRecord> {
+    if (soundChosen(record)) return record;
+    await this.assertOriginal(record);
+    const { audio } = await probeFile(this.originalPath(record), signal);
+    if (!audio) throw new UnsupportedMedia("the file's sound could not be read");
+    return this.change(record, (current) =>
+      soundChosen(current) ? current : { ...current, facts: { ...current.facts, audio: audio.track === 0 ? { ...current.facts.audio!, track: 0 } : audio } }
+    );
+  }
+
+  /** Changes a record as it stands on the disk now; `record` names the media. */
+  private change(record: MediaRecord, change: (current: MediaRecord) => MediaRecord): Promise<MediaRecord> {
+    return this.rewriting.runExclusive(async () => {
+      const current = (await readRecord(path.join(/*turbopackIgnore: true*/ this.objectDir(record.mediaId), "record.json"))) ?? record;
+      const next = change(current);
+      if (next !== current) await this.rewrite(next);
+      return next;
+    });
   }
 
   private async refuseOwnData(real: string): Promise<void> {
@@ -509,7 +546,7 @@ export class MediaRegistry {
    * and renamed over it, so a reader sees one or the other. The record gets
    * `collection` and the collection's rights (usable on the collection's
    * basis and licence, decided by the person); a version 1 record is written
-   * as version 2, the only time a record is rewritten.
+   * as version 2.
    *
    * The record is the one authority for membership. Before rewriting it, an
    * assignment claims the media for its collection by creating
@@ -561,19 +598,22 @@ export class MediaRegistry {
       claim.at = held.at;
     }
 
-    const current = settled(await readRecord(file));
-    if (current.collection) return { record: current, assigned: false };
-    const next: MediaRecord = {
-      ...current,
-      provenance: {
-        origin: current.provenance.origin,
-        rights: { status: "usable", basis: collection.rights.basis, licence: collection.rights.licence, attribution: null, decidedBy: "person" },
-      },
-      collection: { id: collection.id, at: claim.at },
-    };
-    await this.rewrite(next);
-    this.onCollected?.(mediaId);
-    return { record: next, assigned: true };
+    const result = await this.rewriting.runExclusive(async (): Promise<AssignResult> => {
+      const current = settled(await readRecord(file));
+      if (current.collection) return { record: current, assigned: false };
+      const next: MediaRecord = {
+        ...current,
+        provenance: {
+          origin: current.provenance.origin,
+          rights: { status: "usable", basis: collection.rights.basis, licence: collection.rights.licence, attribution: null, decidedBy: "person" },
+        },
+        collection: { id: collection.id, at: claim.at },
+      };
+      await this.rewrite(next);
+      return { record: next, assigned: true };
+    });
+    if (result.assigned) this.onCollected?.(mediaId);
+    return result;
   }
 
   /**
@@ -673,6 +713,7 @@ async function readRecord(file: string): Promise<MediaRecord | null> {
       !facts ||
       facts.kind !== parsed.kind ||
       (facts.durationUs !== undefined && !(Number.isSafeInteger(facts.durationUs) && facts.durationUs > 0)) ||
+      (facts.audio?.track !== undefined && !(Number.isSafeInteger(facts.audio.track) && facts.audio.track >= 0)) ||
       (parsed.collection !== undefined && !isCollection(parsed.collection)) ||
       (parsed.source !== undefined && !(isSource(parsed.source) && provenance.origin.kind === "local-file"))
     ) {
