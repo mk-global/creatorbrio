@@ -24,7 +24,7 @@ const APART = /^[\s:.,;)\]|=]*/;
 const LIST = /^(?:&|and\b|[,;]\s*\d+(?!\d|\s*>))/i;
 /** A "?", with whatever stands in brackets with it. */
 const DOUBT = /\([^()]*\?[^()]*\)|\?/g;
-const doubted = (text: string) => /\?|\b(?:maybe|perhaps|probably|unsure|uncertain)\b/i.test(text);
+const doubted = (text: string) => /\?|\b(?:maybe|perhaps|possibly|probably|presumably|apparently|seemingly|likely|unsure|uncertain)\b/i.test(text);
 
 interface Entry {
   first: number;

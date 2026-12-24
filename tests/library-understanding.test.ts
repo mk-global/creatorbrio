@@ -394,7 +394,7 @@ it("runs on the person's Claude subscription or not at all, and never on paid ex
   // At the limit nothing was used, so it is Claude's trouble and everything waits.
   calls = await standInCli([limit({ status: "rejected" })]);
   vi.stubEnv("STUB_RESULT", JSON.stringify({ type: "result", is_error: true, total_cost_usd: 0, api_error_status: 429, result: "limit" }));
-  expect(await callOnce()).toEqual({ status: "failed", costUsd: 0, message: "your Claude plan's usage limit is reached" });
+  expect(await callOnce()).toEqual({ status: "failed", costUsd: 0, message: "your Claude plan's usage limit is reached", account: "your Claude plan's usage limit is reached" });
   // Paid extra usage would follow: this call is the last.
   calls = await standInCli([limit({ status: "allowed_warning", overageStatus: "allowed" })]);
   vi.stubEnv("STUB_RESULT", answered);
@@ -622,6 +622,17 @@ describe("understanding every collected video", () => {
     expect(await ledger().spentUsd()).toBe(outcome.costUsd ?? 3);
     expect(u.trouble()?.message).toContain("signed in");
     expect(ids.map((id) => u.of(id).state)).toEqual(["pending", "pending", "pending"]);
+  });
+
+  it.each([
+    ["not made", { ...FREE, account: "the plan did not carry it" }],
+    ["stopped on its way", { ...HUNG, account: "the plan did not carry it" }],
+  ])("tells the person why a call was %s when it was about their plan", async (_, outcome) => {
+    await films(SHOTS_A, 1);
+    const { caller, calls } = model(() => outcome);
+    const u = server(caller, { backoff: () => 60_000 });
+    await look(u);
+    expect([calls.length, u.trouble()?.message]).toEqual([1, "the plan did not carry it"]);
   });
 
   it("asks a bounded number of times about one part, goes on with the others, and starts over when the person asks", async () => {

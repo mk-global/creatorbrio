@@ -26,8 +26,8 @@ export interface UnderstandingRequest {
   capUsd: number;
 }
 
-/** How a call ended. `refused`: Claude would not take this very request, its pictures or words, and charged nothing. */
-export type UnderstandingOutcome = CallOutcome & { refused?: true };
+/** How a call ended. `refused`: Claude would not take this very request, its pictures or words, and charged nothing. `account`: why the person's plan did not carry it, in words for them. */
+export type UnderstandingOutcome = CallOutcome & { refused?: true; account?: string };
 
 /** One call: the Claude CLI by default, a stand-in in tests. A success's `output` is the answer's text. */
 export type UnderstandingCaller = (request: UnderstandingRequest, signal: AbortSignal) => Promise<UnderstandingOutcome>;
@@ -42,6 +42,8 @@ const NOT_MADE: Record<Exclude<SubscriptionRefusal, "cancelled">, string> = {
   paid_usage: "your Claude plan is at or near its limit, and paid extra usage is never used for this",
   unavailable: "the Claude CLI could not be asked about your sign-in",
 };
+
+const AT_LIMIT = "your Claude plan's usage limit is reached";
 
 /** The CLI's arguments for one call; the pictures arrive on standard input with the words. */
 export function understandingArgs(system: string, capUsd: number, model = UNDERSTANDING_MODEL, effort = UNDERSTANDING_EFFORT): string[] {
@@ -90,7 +92,7 @@ export function claudeUnderstandingCaller(): UnderstandingCaller {
       const made = await runOnSubscription(understandingArgs(system, capUsd), workDir, input, TIMEOUT_MS, signal, env);
       if (made.refused === "cancelled") return { status: "cancelled", costUsd: null, message: "stopped" };
       // Stopped on its way, what it used is not known.
-      if (made.refused) return made.started ? { status: "uncertain", costUsd: null, message: NOT_MADE[made.refused] } : { status: "failed", costUsd: 0, message: NOT_MADE[made.refused] };
+      if (made.refused) return { ...(made.started ? { status: "uncertain", costUsd: null } : { status: "failed", costUsd: 0 }), message: NOT_MADE[made.refused], account: NOT_MADE[made.refused] };
       const { outcome } = made;
       if (outcome.startError) return { status: "failed", costUsd: 0, message: "the Claude CLI could not be started" };
       if (outcome.cancelled) return { status: "cancelled", costUsd: null, message: "stopped" };
@@ -101,7 +103,7 @@ export function claudeUnderstandingCaller(): UnderstandingCaller {
       if (outcome.exitCode === 0 && !result.is_error && typeof result.result === "string") return { status: "succeeded", output: result.result, costUsd: cost };
       // `blocking_limit`: the CLI itself found the request too long and sent nothing.
       const refused = cost === 0 && (result.terminal_reason === "blocking_limit" || (REFUSED_STATUS.includes(result.api_error_status) && !ABOUT_THE_ACCOUNT.test(String(result.result))));
-      return { status: "failed", costUsd: cost, message: made.atLimit ? "your Claude plan's usage limit is reached" : result.subtype === "error_max_budget_usd" ? "the call reached its spending cap" : "the model call did not return a usable answer", ...(refused && { refused }) };
+      return { status: "failed", costUsd: cost, ...(made.atLimit && { account: AT_LIMIT }), message: made.atLimit ? AT_LIMIT : result.subtype === "error_max_budget_usd" ? "the call reached its spending cap" : "the model call did not return a usable answer", ...(refused && { refused }) };
     } finally {
       await rm(workDir, { recursive: true, force: true });
     }

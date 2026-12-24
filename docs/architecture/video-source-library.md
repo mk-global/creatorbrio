@@ -317,8 +317,10 @@ The types are in `src/types/understanding.ts`, everything else in `src/lib/video
   In a collection without episodes that rests on the story call putting a description of them under their name.
 - **What it is made with.**
   `claude-opus-5-6` at medium effort, through the Claude CLI with no tools, settings, memory or session (`caller.ts`).
-  It runs on the person's Claude subscription or not at all (`src/lib/claude-subscription.ts`): never on an API key, another provider or paid extra usage.
-  At the plan's limit everything waits, and goes on by itself within an hour of the reset.
+  It runs on the person's Claude subscription or not at all (`src/lib/claude-subscription.ts`): never on an API key or another provider.
+  Paid extra usage is off in a Claude account unless the person turns it on, and that switch is what keeps its cost at nothing: with it on, a call that is found to use it is stopped at once, so the calls in hand may use a little.
+  None follows until the plan resets, or until CreatorBrio restarts, after which one more may be started and stopped the same way.
+  At the plan's limit everything waits, and goes on by itself within an hour of the reset; Media Library says why it waits.
   The answer is plain JSON the server reads as untrusted text: the CLI's structured output takes a second turn that sends every picture again and cost about a third more.
   Three whole episodes of 44 minutes, measured on 2026-12-25, took 15 to 17 minutes each and what would cost US$3.86 to 4.04 at API prices.
 - **It is an investment and is kept.**

@@ -140,8 +140,11 @@ const CALL_TROUBLE = { away: CLAUDE_AWAY, refused: REFUSING, unusable: UNUSABLE 
 
 /** A call gave nothing that can be used: Claude did not answer, refused this very request, or what it answered cannot be used. */
 class CallFailed extends Error {
-  constructor(readonly kind: keyof typeof CALL_TROUBLE) {
-    super(CALL_TROUBLE[kind]);
+  constructor(
+    readonly kind: keyof typeof CALL_TROUBLE,
+    why = CALL_TROUBLE[kind]
+  ) {
+    super(why);
   }
 }
 /** This video goes no further until the person asks for it again; the message says why. */
@@ -716,7 +719,7 @@ export class Understandings {
     await keeping?.catch(() => undefined);
     await this.ledger.settle(reservation, this.now(), outcome.status === "cancelled" ? "stopped" : keeping ? "summarised" : outcome.status === "uncertain" ? "uncertain" : "failed", costUsd);
     if (outcome.status === "cancelled") throw new Stopped();
-    if (!keeping) throw new CallFailed(outcome.status === "failed" && outcome.refused ? "refused" : outcome.status === "uncertain" || costUsd === 0 ? "away" : "unusable");
+    if (!keeping) throw new CallFailed(outcome.status === "failed" && outcome.refused ? "refused" : outcome.status === "uncertain" || costUsd === 0 ? "away" : "unusable", outcome.status === "succeeded" ? undefined : outcome.account);
     this.streak.clear();
     return keeping;
   }
