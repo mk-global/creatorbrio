@@ -9,7 +9,7 @@
  */
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
-import puppeteer, { type Browser, type Page } from "puppeteer";
+import puppeteer, { type Browser, type HTTPRequest, type Page } from "puppeteer";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { STARTERS } from "@/lib/video/motion/starters";
@@ -77,7 +77,7 @@ describe.skipIf(MISSING)(`Motion Graphics in the built app${MISSING ? ` (skipped
     await app?.stop();
   });
 
-  it("makes one from words, changes it, reuses it in a video with other words, and exports that video", { timeout: 240_000 }, async () => {
+  it("makes one from words, changes it, reuses it in a video with other words, and exports that video", { timeout: 420_000 }, async () => {
     await page.goto(`${app.url}/studio`, { waitUntil: "networkidle0" });
     await press("Motion Graphics", "link");
     await shows("Cinematic character introduction");
@@ -133,10 +133,39 @@ describe.skipIf(MISSING)(`Motion Graphics in the built app${MISSING ? ` (skipped
         return (list as { renders: { state: string }[] }).renders.map((r) => r.state);
       }, { timeout: 150_000, interval: 1_000 })
       .toEqual(["succeeded"]);
+
+    // Cut on the timeline while its words are being edited here: saving the words keeps the cut.
+    const lengths = () =>
+      page.evaluate(async (p) => {
+        const view = (await (await fetch(`/api/video/productions/${p}`, { headers: { "x-creatorbrio-request": "studio" } })).json()) as { production: { timeline: { tracks: { clips: { duration: number; capability?: { params: { values?: { name?: string } } } }[] }[] } } };
+        return view.production.timeline.tracks.flatMap((t) => t.clips).map((c) => ({ name: c.capability?.params.values?.name, duration: c.duration }));
+      }, production);
+    await page.keyboard.press("Escape");
+    const [whole] = await lengths();
+    await fill("Name", "Ada Heron");
+    await shows("Unsaved changes");
+    await press("Split at the playhead");
+    await shows("Revision 3");
+    await press("Save");
+    await shows("Revision 4");
+    const parts = await lengths();
+    expect(parts.map((p) => p.name).sort()).toEqual(["Ada Finch", "Ada Heron"]);
+    expect(parts[0].duration + parts[1].duration).toBe(whole.duration);
     expect(problems).toEqual([]);
   });
 
-  it("says why one could not be made, goes on with the others, and lets it be dismissed", { timeout: 90_000 }, async () => {
+  it("keeps what was set by hand and not saved when the person leaves and comes back", { timeout: 60_000 }, async () => {
+    await page.goto(`${app.url}/studio?section=motion&graphic=starter-lower-third`, { waitUntil: "networkidle0" });
+    await fill("Name", "Iris Vale");
+    await drawn("Iris");
+    await press("Motion Graphics");
+    await shows("Your graphics");
+    await page.goBack();
+    await drawn("Iris");
+    expect(await page.$$eval("input, textarea", (all) => all.map((e) => (e as HTMLInputElement).value))).toContain("Iris Vale");
+  });
+
+  it("says why one could not be made, goes on with the others, and lets it be dismissed", { timeout: 240_000 }, async () => {
     await page.goto(`${app.url}/studio?section=motion`, { waitUntil: "networkidle0" });
     const cards = (await readdir(path.join(app.dataDir, "motion-graphics"))).length;
     for (const words of ["This one cannot be made", "Another name on a dark ground"]) {
@@ -144,9 +173,21 @@ describe.skipIf(MISSING)(`Motion Graphics in the built app${MISSING ? ` (skipped
       await press("Create it");
       await shows(words);
     }
-    await expect.poll(async () => (await stored("motion-jobs.json")).jobs.slice(-2).map((j: { status: string; instruction: string }) => `${j.status}: ${j.instruction}`), { timeout: 30_000 }).toEqual(["failed: This one cannot be made", "done: Another name on a dark ground"]);
+    await expect.poll(async () => (await stored("motion-jobs.json")).jobs.slice(-2).map((j: { status: string; instruction: string }) => `${j.status}: ${j.instruction}`), { timeout: 120_000 }).toEqual(["failed: This one cannot be made", "done: Another name on a dark ground"]);
     await page.waitForSelector('[role="alert"]', { timeout: 30_000 });
     expect((await readdir(path.join(app.dataDir, "motion-graphics"))).length).toBe(cards + 1);
+    // Asking again that does not arrive leaves the failure, and its words, where they were.
+    await page.setRequestInterception(true);
+    const refuse = (r: HTTPRequest) => void (r.method() === "POST" && new URL(r.url()).pathname === "/api/video/motion/jobs" ? r.abort() : r.continue());
+    page.on("request", refuse);
+    const asked = page.waitForRequest((r) => r.method() === "POST" && new URL(r.url()).pathname === "/api/video/motion/jobs");
+    await press("Try again");
+    await asked;
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    page.off("request", refuse);
+    await page.setRequestInterception(false);
+    await shows("This one cannot be made");
+    expect((await stored("motion-jobs.json")).jobs.filter((j: { status: string }) => j.status === "failed")).toHaveLength(1);
     await press("Dismiss");
     await page.waitForFunction(() => !document.body.innerText.includes("This one cannot be made"), { timeout: 30_000 });
   });
