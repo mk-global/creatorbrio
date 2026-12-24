@@ -214,6 +214,19 @@ describe.skipIf(!CHROME)("preview and export", () => {
   // Pixels compared as they look over a mid grey.
   const pixels = async (png: Buffer | Uint8Array) => (await sharp(png).flatten({ background: "#808080" }).raw().toBuffer({ resolveWithObject: true })).data;
 
+  it("draws for the designer what shows only with a chosen picture, with a stand-in and never the picture", async () => {
+    const content = contentOf("character-intro");
+    const design = structuredClone(content.design);
+    const hide = (layers: typeof design.layers): void => layers.forEach((l) => (l.type === "image" ? (l.if = "photo") : "children" in l ? hide(l.children as typeof design.layers) : undefined));
+    hide(design.layers);
+    const chosen: MotionGraphic = { ...content, design, values: { photo: { mediaId: PHOTO } }, place: NO_PLACEMENT };
+    const look = (graphic: MotionGraphic) => graphicDocument(graphic, { layout: "wide", target: "export", standIns: true });
+    const [shown, without] = [await look(chosen), await look({ ...chosen, values: {} })];
+    expect(shown.overlay.html.length).toBeGreaterThan(without.overlay.html.length);
+    expect(shown.overlay.html).not.toContain(PHOTO);
+    expect(shown.overlay.pictures).toBeUndefined();
+    await expect(graphicDocument(chosen, { layout: "wide", target: "export" })).rejects.toThrow("not prepared");
+  });
   it("lets the export load the pictures its graphic names and no other", { timeout: 60_000 }, async () => {
     const bytes = await sharp({ create: { width: 40, height: 40, channels: 3, background: "#3377aa" } }).jpeg().toBuffer();
     const picture: OverlayPicture = { mediaId: PHOTO, type: "image/jpeg", bytes, sha256: createHash("sha256").update(bytes).digest("hex") };

@@ -47,6 +47,8 @@ export interface OverlayOptions {
   target: "export" | "preview";
   /** The pictures its motion graphics show (#528). One that is missing is drawn as the graphic's own stand-in in a preview, and refused in an export. */
   pictures?: readonly OverlayPicture[];
+  /** Draws a missing picture as the stand-in in an export document too: for the moments a graphic's designer looks at, which are never exported. */
+  standIns?: boolean;
   /** A document of motion graphics alone, which carries only the fonts they use: the library's previews. */
   graphicsOnly?: boolean;
 }
@@ -98,7 +100,7 @@ export function buildOverlay(plan: Pick<RenderPlan, "canvas" | "graphics" | "dur
   const imageSrc = (ref: { mediaId: string; frameUs?: number }): string | undefined => {
     const picture = pictures.get(pictureKey(ref));
     if (!picture) {
-      if (target === "export") throw internal("a motion graphic's picture was not prepared");
+      if (target === "export" && !options.standIns) throw internal("a motion graphic's picture was not prepared");
       return undefined;
     }
     // A preview holds a picture once for every layer that shows it. Past what a page can take, its stand-in is drawn.

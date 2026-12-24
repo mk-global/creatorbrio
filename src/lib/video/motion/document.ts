@@ -31,11 +31,11 @@ function planOf(graphic: MotionGraphic, canvas: { width: number; height: number 
   };
 }
 
-export async function graphicDocument(graphic: MotionGraphic, options: { layout: CanvasLayout; frames?: number; target: "export" | "preview"; pictures?: readonly OverlayPicture[] }): Promise<{ overlay: OverlayDocument; fonts: Awaited<ReturnType<typeof overlayFonts>>; frames: number }> {
+export async function graphicDocument(graphic: MotionGraphic, options: { layout: CanvasLayout; frames?: number; target: "export" | "preview"; pictures?: readonly OverlayPicture[]; standIns?: boolean }): Promise<{ overlay: OverlayDocument; fonts: Awaited<ReturnType<typeof overlayFonts>>; frames: number }> {
   const frames = options.frames ?? naturalFrames(graphic);
   const plan = planOf(graphic, REFERENCE[options.layout], frames);
   const fonts = await overlayFonts(plan, DEFAULT_CATALOG, true);
-  return { overlay: buildOverlay(plan, { catalog: DEFAULT_CATALOG, fonts, target: options.target, pictures: options.pictures, graphicsOnly: true }), fonts, frames };
+  return { overlay: buildOverlay(plan, { catalog: DEFAULT_CATALOG, fonts, target: options.target, pictures: options.pictures, standIns: options.standIns, graphicsOnly: true }), fonts, frames };
 }
 
 export interface SheetOptions {
@@ -52,9 +52,8 @@ export interface SheetOptions {
 export async function contactSheet(graphic: MotionGraphic, options: SheetOptions): Promise<Buffer> {
   const { layout, at, columns, width, signal } = options;
   const canvas = REFERENCE[layout];
-  // No pictures are chosen while a graphic is made: its stand-ins are drawn.
-  const bare: MotionGraphic = { ...graphic, values: withoutPictures(graphic) };
-  const { overlay, fonts, frames } = await graphicDocument(bare, { layout, target: "export" });
+  // A chosen picture has its place, and what shows only with it, but is never sent: its stand-in is drawn.
+  const { overlay, fonts, frames } = await graphicDocument(graphic, { layout, target: "export", standIns: true });
   const executablePath = chromeExecutable();
   if (!executablePath) throw new RenderFailure("configuration", "browser_missing", "no Chromium is installed (npx puppeteer browsers install chrome)");
   const profileDir = await mkdtemp(path.join(/*turbopackIgnore: true*/ os.tmpdir(), "creatorbrio-motion-"));
@@ -80,16 +79,4 @@ export async function contactSheet(graphic: MotionGraphic, options: SheetOptions
     await browser?.close();
     await rm(profileDir, { recursive: true, force: true });
   }
-}
-
-function withoutPictures({ design, values }: MotionGraphic): MotionGraphic["values"] {
-  return Object.fromEntries(
-    Object.entries(values).flatMap(([id, value]) => {
-      const input = design.inputs.find((i) => i.id === id);
-      if (input?.type === "image") return [];
-      if (input?.type !== "list" || !Array.isArray(value)) return [[id, value]];
-      const pictures = input.item.filter((f) => f.type === "image").map((f) => f.id);
-      return [[id, value.map((item) => Object.fromEntries(Object.entries(item).map(([k, v]) => [k, pictures.includes(k) ? null : v])))]];
-    })
-  );
 }

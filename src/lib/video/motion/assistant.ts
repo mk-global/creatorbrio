@@ -206,12 +206,12 @@ function counted(caller: MotionCaller, hooks: MakerHooks): MotionCaller {
 /** What the designer changed after seeing it, or null when it stands. */
 async function corrected({ design, values }: Made, asked: string, pictures: readonly ImageValue[], existing: boolean, caller: MotionCaller, sheet: typeof contactSheet, signal: AbortSignal): Promise<Made | null> {
   const shown = shownDesign(design, values, pictures);
-  const graphic = graphicOf(design);
+  const graphic = { ...graphicOf(design), values };
   const files = new Map<string, Buffer>();
   const moments = momentsOf(design);
   files.set("wide.png", await sheet(graphic, { layout: "wide", at: moments, columns: 3, width: 560, signal }));
   files.set("tall.png", await sheet(graphic, { layout: "tall", at: moments, columns: 5, width: 330, signal }));
-  const warnings = warningsOf(design, existing);
+  const warnings = warningsOf(graphic, existing);
   const answer = asObject(
     await caller({
       system: REVIEW_PROMPT,
@@ -262,8 +262,8 @@ const SAID: Record<LayoutWarning["problem"], string> = {
   crowded: "what it holds does not fit in its box",
 };
 /** `existing`: its words are the person's, and not to be shortened to fit. */
-function warningsOf(design: MotionDesign, existing: boolean): string[] {
-  return (["wide", "tall"] as CanvasLayout[]).flatMap((layout) => layOut(graphicOf(design), layout).warnings.map((w) => `- ${layout}, "${w.layer}": ${SAID[w.problem]}${w.problem === "cut" ? (existing ? "; the words stay as they are" : ", or a shorter default") : ""}`));
+function warningsOf(graphic: MotionGraphic, existing: boolean): string[] {
+  return (["wide", "tall"] as CanvasLayout[]).flatMap((layout) => layOut(graphic, layout).warnings.map((w) => `- ${layout}, "${w.layer}": ${SAID[w.problem]}${w.problem === "cut" ? (existing ? "; the words stay as they are" : ", or a shorter default") : ""}`));
 }
 
 const asObject = (value: unknown): Record<string, unknown> => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {});

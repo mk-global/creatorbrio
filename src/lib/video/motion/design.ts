@@ -608,22 +608,36 @@ type Item = Record<string, MotionFieldValue>;
 type ListInput = Extract<MotionInput, { type: "list" }>;
 
 /**
- * Which of `items` is `item`, for certain, or -1: the only one with the same
- * picture, or else the only one that says the same in every field of words or
- * numbers both have. Empty words say nothing.
+ * The one of `items` that says the same as `item` in every field of words or
+ * numbers both have, or -1. Empty words say nothing; the picture tells apart
+ * those that say the same or have no words.
  */
 function sameItem(item: Item, items: readonly Item[], fields: readonly FieldInput[]): number {
-  const only = (is: (other: Item) => boolean): number => {
-    const at = items.findIndex(is);
-    return at !== -1 && items.findIndex((other, i) => i > at && is(other)) === -1 ? at : -1;
-  };
-  const pictured = only((other) => fields.some((f) => f.type === "image" && item[f.id] && sameValue(item[f.id], other[f.id])));
-  if (pictured !== -1) return pictured;
   const said = (field: FieldInput, one: Item) => field.type !== "image" && Object.hasOwn(one, field.id) && typeof one[field.id] === (field.type === "text" ? "string" : "number");
-  return only((other) => {
+  const pictured = (other: Item) => fields.some((f) => f.type === "image" && item[f.id] && sameValue(item[f.id], other[f.id]));
+  const same = items.flatMap((other, i) => {
     const both = fields.filter((f) => said(f, item) && said(f, other));
-    return both.some((f) => item[f.id] !== "") && both.every((f) => item[f.id] === other[f.id]);
+    return both.every((f) => item[f.id] === other[f.id]) && (both.some((f) => item[f.id] !== "") || pictured(other)) ? [i] : [];
   });
+  const found = same.length > 1 ? same.filter((i) => pictured(items[i])) : same;
+  return found.length === 1 ? found[0] : -1;
+}
+
+const filled = (value: unknown): boolean => value !== undefined && value !== null && value !== "";
+/** In how many fields two items hold the same. */
+const alike = (a: Item, b: Item, fields: readonly FieldInput[]): number => fields.filter((f) => filled(a[f.id]) && sameValue(a[f.id], b[f.id])).length;
+
+/**
+ * Which of `made` is `was[i]` after a change, or -1 when it is not certain:
+ * the one that kept most of what it held, when it is more like it than any
+ * other, both ways. Its place in the list says nothing.
+ */
+function keptItem(was: readonly Item[], i: number, made: readonly Item[], fields: readonly FieldInput[]): number {
+  const holds = fields.filter((f) => filled(was[i][f.id])).length;
+  const at = made.findIndex((item) => alike(was[i], item, fields) * 2 > holds);
+  if (at === -1) return -1;
+  const own = alike(was[i], made[at], fields);
+  return made.every((item, k) => k === at || alike(was[i], item, fields) < own) && was.every((item, k) => k === i || alike(item, made[at], fields) < own) ? at : -1;
 }
 
 /**
@@ -706,9 +720,17 @@ export function labelledAlone(answer: unknown, design: MotionDesign, pictures: r
   );
 }
 
-/** The pictures that stand alone in a graphic and still have their place in `design`. */
-const aloneOf = (from: Pick<Content, "design" | "values">, design: MotionDesign): MotionValues =>
-  Object.fromEntries(design.inputs.filter((i) => i.type === "image" && from.values[i.id] && from.design.inputs.some((o) => o.id === i.id && o.type === "image")).map((i) => [i.id, from.values[i.id]]));
+/** `after` with the pictures of `before` that stood alone, came back without their label and are nowhere else: where they were. */
+function withAlone(before: Pick<Content, "design" | "values">, after: Pick<Content, "design" | "values">): MotionValues {
+  const values = { ...after.values };
+  const shows = (values: MotionValues, picture: MotionFieldValue) => Object.values(values).flatMap((v) => (Array.isArray(v) ? v.flatMap((item) => Object.values(item)) : [v])).filter((v) => sameValue(v, picture)).length;
+  for (const { id, type } of after.design.inputs) {
+    const picture = before.values[id];
+    if (type !== "image" || !picture || Array.isArray(picture) || values[id] || !before.design.inputs.some((o) => o.id === id && o.type === "image")) continue;
+    if (shows(values, picture) < shows(before.values, picture)) values[id] = picture;
+  }
+  return values;
+}
 
 /** A design the designer answered with, and apart from it the lists that hold pictures: a design itself names none. */
 export function withoutImages(design: MotionDesign): { design: MotionDesign; values: MotionValues } {
@@ -727,15 +749,14 @@ export function withoutImages(design: MotionDesign): { design: MotionDesign; val
  * stand-ins, so it has no reason to take one away.
  */
 export function withPicturesOf(before: Pick<Content, "design" | "values">, after: Pick<Content, "design" | "values">): Pick<Content, "design" | "values"> {
-  const values = { ...aloneOf(before, after.design), ...after.values };
+  const values = withAlone(before, after);
   const [had, has] = [before, after].map((c) => contentOf(c.design, c.values));
   for (const input of after.design.inputs) {
     const [old, items] = [had[input.id], has[input.id]];
     if (input.type !== "list" || !Array.isArray(old) || !Array.isArray(items)) continue;
     const images = input.item.filter((f) => f.type === "image");
     const next = items.map((item, i) => {
-      const same = old[i] && sameItem(item, [old[i]], input.item) === 0 ? i : sameItem(item, old, input.item);
-      const from = same !== -1 ? old[same] : old.length === items.length ? old[i] : undefined;
+      const from = old[i] && sameItem(item, [old[i]], input.item) === 0 ? old[i] : old[sameItem(item, old, input.item)];
       return { ...item, ...Object.fromEntries(images.flatMap((f) => (item[f.id] === null && from?.[f.id] ? [[f.id, from[f.id]]] : []))) };
     });
     if (next.some((item) => images.some((f) => item[f.id]))) values[input.id] = next;
@@ -751,22 +772,17 @@ export function withPicturesOf(before: Pick<Content, "design" | "values">, after
  */
 function mergedItems(input: ListInput, was: readonly Item[], is: readonly Item[], made: readonly Item[]): Item[] | null {
   if (was.length !== is.length) return null;
-  // Edited where it stands: more like the old item there than any other, or that one had no words to be like.
-  const alike = (item: Item, old: Item) => Object.entries(item).filter(([id, value]) => value !== null && value !== "" && sameValue(value, old[id])).length;
+  // Edited where it stands: at least half of what the old item there held is as it was, and it is no more like another. One without words is known by its place.
   const inPlace = (item: Item, i: number) => {
-    const own = alike(item, was[i]);
-    return was.every((old) => alike(item, old) <= own) && (own > 0 || Object.values(was[i]).every((value) => typeof value === "object" || value === ""));
+    const own = alike(was[i], item, input.item);
+    const held = input.item.filter((f) => filled(was[i][f.id]));
+    return was.every((old) => alike(old, item, input.item) <= own) && (own > 0 ? own * 2 >= held.length : held.every((f) => f.type === "image"));
   };
   if (!is.every(inPlace)) return null;
-  const place = (i: number): number => {
-    const at = sameItem(was[i], made, input.item);
-    // One put in other words is known by its place, when that is no other's.
-    return at !== -1 || made.length !== was.length || sameItem(made[i], was, input.item) !== -1 ? at : i;
-  };
   const items = made.map((item) => ({ ...item }));
   for (const [i, item] of is.entries()) {
     if (sameValue(was[i], item)) continue;
-    const at = place(i);
+    const at = keptItem(was, i, made, input.item);
     if (at === -1) return null;
     for (const field of input.item) {
       const value = Object.hasOwn(item, field.id) && !sameValue(was[i][field.id], item[field.id]) ? fitted(item[field.id], field) : undefined;
@@ -804,7 +820,7 @@ function layOver(onto: Omit<Content, "speed">, was: Omit<Content, "speed">, is: 
  * since; what the person set meanwhile is theirs, whatever the designer wrote.
  */
 export function carryContent({ design, values }: Pick<Content, "design" | "values">, from: Content, now: Content): Content {
-  return { design, ...layOver({ design, values: { ...aloneOf(from, design), ...values }, style: {} }, from, now), speed: now.speed };
+  return { design, ...layOver({ design, values: withAlone(from, { design, values }), style: {} }, from, now), speed: now.speed };
 }
 type Content = Pick<MotionGraphic, "design" | "values" | "style" | "speed">;
 

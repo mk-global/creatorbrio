@@ -79,6 +79,7 @@ A chosen picture stands there as a label such as `picture-1`, never as the pictu
 Its corrections of how a graphic looks never take a picture away (`withPicturesOf`), because every picture is drawn as a stand-in there and it could take a chosen one for one that is missing.
 A picture that stands alone and comes back without its label stays where it was (`carryContent`).
 What the person set meanwhile in items of a list, where they stand, is laid over the changed list field by field; when they added, removed, replaced or moved items, or an item they set is not known for certain among the changed ones, the list is theirs as a whole.
+An item is known by most of what it held, never by its place in the list, and the words the change wrote for a list that stays theirs have to be asked for again.
 A video that takes the library's version keeps its own items when their fields differ: a field that is gone is left out, and a new one is taken from an item that says the same or is empty (`keepValues`).
 A change keeps the description the person sees in About.
 Words that no longer fit their field are cut to it.

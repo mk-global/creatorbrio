@@ -263,6 +263,12 @@ describe("what a changed design carries over", () => {
       inputs(d).splice(base.inputs.length, 4, { id: "people", type: "list", label: "People", min: 1, max: 4, item: [text("who"), slot("face")], default: people } as Input);
     });
     expect(says(listed, two).people).toEqual([{ who: "Ann", face: a1 }, { who: "Bob", face: b1 }]);
+    // Moved to a place that was empty, it leaves the one it had.
+    const one = { ...two, values: { left: "Ann", leftPhoto: a1, right: "Bob" } } as unknown as typeof two;
+    expect(says(answered(one, (d) => {
+      by(d, "rightPhoto").default = by(d, "leftPhoto").default;
+      delete by(d, "leftPhoto").default;
+    }), one)).toMatchObject({ leftPhoto: null, rightPhoto: a1 });
     // Without a label it stays where it was.
     expect(says(answered(two, (d) => void delete by(d, "leftPhoto").default), two)).toMatchObject({ leftPhoto: a1, rightPhoto: b1 });
   });
@@ -356,7 +362,7 @@ describe("what a changed design carries over", () => {
       const cases: [Item[], Item[]][] = [
         [[mine[1], mine[2], dee], [bob, cy, { ...dee, place: "" }]],
         [[mine[0], mine[1], dee], [ann, bob, { ...dee, place: "" }]],
-        [[mine[1], { ...mine[0], who: "Anna" }, mine[2]], [bob, { ...ann, who: "Anna" }, cy]],
+        [[mine[1], { ...mine[0], who: "Anna" }, mine[2]], [bob, { ...ann, who: "Anna", place: "" }, cy]],
         [[...mine, dee], [ann, bob, cy, { ...dee, place: "" }]],
       ];
       for (const [people, want] of cases) {
@@ -365,6 +371,34 @@ describe("what a changed design carries over", () => {
         const changed = carryContent(answered(was, (d) => years(list(d))), was, was);
         expect(contentOf(changed.design, rebaseEdits(changed, was, now).values).people).toEqual(want);
       }
+    });
+    it("puts an edit made meanwhile on its own item only, however the change reorders, rewords, replaces or swaps", () => {
+      const [when, title, city, about] = ["when", "title", "city", "about"].map((id) => ({ id, type: "text", label: id, max: 60, default: "" }));
+      const say = (items: Item[], change: (l: ReturnType<typeof list>) => void, people: Item[], fields: Item[]) => {
+        const start = { design: withList(fields, [{}]), values: { people: items }, style: {}, speed: 1 } as unknown as typeof was;
+        const now = { ...start, values: { people } } as unknown as typeof was;
+        const made = answered(start, (d) => change(list(d)));
+        const saved = says(made, start, now).people;
+        const changed = carryContent(made, start, start);
+        expect(contentOf(changed.design, rebaseEdits(changed, start, now).values).people).toEqual(saved);
+        return saved;
+      };
+      const events = [{ when: "1911", title: "The second prize", city: "Stockholm" }, { when: "1903", title: "The first prize", city: "Paris" }, { when: "1934", title: "The last year", city: "Passy" }];
+      const fixed = [{ ...events[0], city: "Stockholm, Sweden" }, events[1], events[2]];
+      expect(say(events, (l) => (l.default = [1, 0, 2].map((i) => ({ ...l.default[i], title: String(l.default[i].title).slice(4) }))), fixed, [when, title, city])).toEqual([{ ...events[1], title: "first prize" }, { ...fixed[0], title: "second prize" }, { ...events[2], title: "last year" }]);
+      // Every word in other words: nobody can tell, so the list stays the person's.
+      expect(say(events, (l) => l.default.forEach((p) => Object.keys(p).forEach((k) => (p[k] = `${p[k]}?`))), fixed, [when, title, city])).toEqual(fixed);
+      // Two people who get each other's photograph.
+      const captain = [{ ...mine[0], age: 41 }, mine[1], mine[2]];
+      expect(after((l) => ([l.default[0].face, l.default[1].face] = [l.default[1].face, l.default[0].face]), { ...was, values: { people: captain } } as typeof was)).toEqual([{ ...captain[0], face: b }, { ...mine[1], face: a }, mine[2]]);
+      // Someone else in the same place who shares one thing with the one before.
+      const crew = [{ title: "Director", when: "Ann Hale", city: "Oslo" }, { title: "Producer", when: "Cy Moss", city: "Rome" }];
+      const dee = { title: "Sound", when: "Dee Park", city: "Rome" };
+      expect(say(crew, (l) => {
+        l.item.push(about);
+        l.default = l.default.map((p) => ({ ...p, about: `About ${p.when}` }));
+      }, [crew[0], dee], [title, when, city])).toEqual([{ ...crew[0], about: "About Ann Hale" }, { ...dee, about: "" }]);
+      expect(say(crew, (l) => (l.default[1] = { title: "Sound", when: "Zoe", city: "Rome" }), [crew[0], { ...crew[1], city: "Milan" }], [title, when, city])).toEqual([crew[0], { ...crew[1], city: "Milan" }]);
     });
     it("tells items without words apart by their pictures, and never guesses", () => {
       const blank = (face: unknown, name = "") => ({ who: name, face });
@@ -398,6 +432,11 @@ describe("what a changed design carries over", () => {
       const held = { ...graphic(was.design), values: was.values };
       const latest = (d: MotionDesign, values: Item = {}) => ({ design: d, values, style: {}, speed: 1 }) as Parameters<typeof refreshed>[1];
       const shown = (d: MotionDesign, values?: Item, clip: MotionGraphic = held) => contentOf(d, refreshed(clip, latest(d, values)).values);
+      it("gives a person put in someone's place, picture kept, nothing the library says of the other", () => {
+        const d = withList([who, age, face, place], [{ who: "Sample", age: 1, place: "" }]);
+        const clip = { ...held, values: { people: [{ ...mine[0], who: "Dee" }, mine[1]] } };
+        expect(shown(d, { people: mine.map((p) => ({ ...p, place: "Oslo" })) }, clip).people).toEqual([{ ...mine[0], who: "Dee", place: "" }, { ...mine[1], place: "Oslo" }]);
+      });
       it("keeps the video's own items and brings in a new field that says something of the same ones", () => {
         const d = withList([who, age, face, place], [{ who: "Sample", age: 1, place: "Sampleville" }]);
         expect(shown(d).people).toEqual(mine.map((p) => ({ ...p, place: "" })));
