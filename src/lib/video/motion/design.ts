@@ -667,7 +667,10 @@ export function keepValues(design: MotionDesign, before: MotionValues, filled: M
       }));
       if (Object.keys(own).length > 0) shared = true;
       const now = content[input.id] as Item[];
-      return { ...emptyItem(input), ...now[sameItem(own, now, input.item)], ...own };
+      const same = now[sameItem(own, now, input.item)];
+      // Words in a field that is gone may have said who it is: then one thing in common is not enough.
+      const lost = Object.entries(item).some(([id, value]) => typeof value !== "object" && value !== "" && !input.item.some((f) => f.id === id));
+      return { ...emptyItem(input), ...(same && lost && alike(own, same, input.item) < 2 ? {} : same), ...own };
     });
     while (items.length < input.min) items.push(emptyItem(input));
     // Items that share nothing with the old ones are another list.
@@ -705,17 +708,32 @@ export function shownDesign(design: MotionDesign, given: MotionValues, labelled:
     if (input.type === "image") return says ? { ...input, default: shown(says as MotionFieldValue) } : input;
     return { ...input, default: Array.isArray(says) ? says.map((item) => Object.fromEntries(Object.entries(item).map(([id, value]) => [id, shown(value)]))) : says };
   });
-  return { design: { ...design, inputs }, pictures };
+  // Its items are the design's own now, so what comes one after another has the pace it is played at (`staggerFor`).
+  const lengths = new Map(design.inputs.flatMap((i) => (i.type === "list" ? [[i.id, [i.default.length, (content[i.id] as Item[]).length]] as const] : [])));
+  const paced = (layer: Layer): Layer => {
+    if (!("children" in layer)) return layer;
+    const next = { ...layer, children: layer.children.map(paced) };
+    if (next.type !== "repeat" || !next.stagger) return next;
+    const [made, now] = lengths.get(next.input) ?? [0, 0];
+    return { ...next, stagger: Math.round(staggerFor(next.stagger, made, now) * 1e4) / 1e4 };
+  };
+  return { design: { ...design, inputs, layers: design.layers.map(paced) }, pictures };
 }
 
-/** The pictures that stand alone in a designer's answer, by the labels it gave them. */
+/** The time between the items of a list of `count` in a design made with `made`: more of them share its time, so the motion never outlasts it. */
+export function staggerFor(stagger: number, made: number, count: number): number {
+  const reference = Math.max(2, made);
+  return count > reference ? (stagger * (reference - 1)) / (count - 1) : stagger;
+}
+
+/** The pictures that stand alone in a designer's answer, by the labels it gave them; null where it wrote that there is none. */
 export function labelledAlone(answer: unknown, design: MotionDesign, pictures: readonly ImageValue[]): MotionValues {
   const given = ((answer as { inputs?: unknown }).inputs as unknown[]).map((input) => (input ?? {}) as Record<string, unknown>);
   return Object.fromEntries(
     design.inputs.flatMap(({ id, type }) => {
       const label = type === "image" ? given.find((input) => input.id === id)?.default : undefined;
-      const picture = typeof label === "string" ? pictures[Number(LABEL.exec(label)?.[1]) - 1] : undefined;
-      return picture ? [[id, picture]] : [];
+      const picture = typeof label === "string" ? pictures[Number(LABEL.exec(label)?.[1]) - 1] : label === null && pictures.length > 0 ? null : undefined;
+      return picture === undefined ? [] : [[id, picture]];
     })
   );
 }
@@ -726,7 +744,7 @@ function withAlone(before: Pick<Content, "design" | "values">, after: Pick<Conte
   const shows = (values: MotionValues, picture: MotionFieldValue) => Object.values(values).flatMap((v) => (Array.isArray(v) ? v.flatMap((item) => Object.values(item)) : [v])).filter((v) => sameValue(v, picture)).length;
   for (const { id, type } of after.design.inputs) {
     const picture = before.values[id];
-    if (type !== "image" || !picture || Array.isArray(picture) || values[id] || !before.design.inputs.some((o) => o.id === id && o.type === "image")) continue;
+    if (type !== "image" || !picture || Array.isArray(picture) || Object.hasOwn(values, id) || !before.design.inputs.some((o) => o.id === id && o.type === "image")) continue;
     if (shows(values, picture) < shows(before.values, picture)) values[id] = picture;
   }
   return values;
@@ -749,7 +767,9 @@ export function withoutImages(design: MotionDesign): { design: MotionDesign; val
  * stand-ins, so it has no reason to take one away.
  */
 export function withPicturesOf(before: Pick<Content, "design" | "values">, after: Pick<Content, "design" | "values">): Pick<Content, "design" | "values"> {
-  const values = withAlone(before, after);
+  // What the change took out stays out.
+  const out = Object.entries(before.values).filter(([, value]) => value === null);
+  const values = withAlone(before, { design: after.design, values: { ...Object.fromEntries(out), ...Object.fromEntries(Object.entries(after.values).filter(([, value]) => value !== null)) } });
   const [had, has] = [before, after].map((c) => contentOf(c.design, c.values));
   for (const input of after.design.inputs) {
     const [old, items] = [had[input.id], has[input.id]];
@@ -770,13 +790,13 @@ export function withPicturesOf(before: Pick<Content, "design" | "values">, after
  * certain among the changed ones; otherwise, as when items were added, removed,
  * replaced or moved, null: then the list is theirs as a whole.
  */
-function mergedItems(input: ListInput, was: readonly Item[], is: readonly Item[], made: readonly Item[]): Item[] | null {
+function mergedItems(input: ListInput, had: readonly FieldInput[], was: readonly Item[], is: readonly Item[], made: readonly Item[]): Item[] | null {
   if (was.length !== is.length) return null;
   // Edited where it stands: at least half of what the old item there held is as it was, and it is no more like another. One without words is known by its place.
   const inPlace = (item: Item, i: number) => {
-    const own = alike(was[i], item, input.item);
-    const held = input.item.filter((f) => filled(was[i][f.id]));
-    return was.every((old) => alike(old, item, input.item) <= own) && (own > 0 ? own * 2 >= held.length : held.every((f) => f.type === "image"));
+    const own = alike(was[i], item, had);
+    const held = had.filter((f) => filled(was[i][f.id]));
+    return was.every((old) => alike(old, item, had) <= own) && (own > 0 ? own * 2 >= held.length : held.every((f) => f.type === "image"));
   };
   if (!is.every(inPlace)) return null;
   const items = made.map((item) => ({ ...item }));
@@ -800,7 +820,9 @@ function layOver(onto: Omit<Content, "speed">, was: Omit<Content, "speed">, is: 
     const { id } = input;
     if (!Object.hasOwn(after, id) || sameValue(before[id], after[id])) continue;
     const lists = [before[id], after[id], made[id]];
-    const merged = input.type === "list" && lists.every(Array.isArray) ? mergedItems(input, ...(lists as [Item[], Item[], Item[]])) : null;
+    // The person edited the fields of the design they had.
+    const had = is.design.inputs.find((i) => i.id === id);
+    const merged = input.type === "list" && had?.type === "list" && lists.every(Array.isArray) ? mergedItems(input, had.item, ...(lists as [Item[], Item[], Item[]])) : null;
     const value = merged ?? keepValues(onto.design, { [id]: after[id] }, onto.values)[id];
     if (value !== undefined) values[id] = value;
   }

@@ -5,7 +5,7 @@
  * and shrunk to fit (`text.ts`), a list is drawn for as many items as it has,
  * and what has no content is left out and leaves no gap.
  */
-import { BINDING, contentOf } from "./design";
+import { BINDING, contentOf, staggerFor } from "./design";
 import type { MotionFontId } from "./fonts";
 import { setText, widthEm, type Face, type SetText } from "./text";
 import {
@@ -200,10 +200,8 @@ class Layout {
   private repeat(node: LaidNode, layer: RepeatLayer, room: { w: number; h?: number }, scope: Scope): void {
     const items = scope.values[layer.input];
     const list = Array.isArray(items) ? items : [];
-    // More items than the design was made with share its time, so the motion never outlasts it.
     const input = this.graphic.design.inputs.find((i) => i.id === layer.input);
-    const reference = Math.max(2, input?.type === "list" ? input.default.length : 0);
-    const stagger = list.length > reference ? ((layer.stagger ?? 0) * (reference - 1)) / (list.length - 1) : (layer.stagger ?? 0);
+    const stagger = staggerFor(layer.stagger ?? 0, input?.type === "list" ? input.default.length : 0, list.length);
     const cells = list.map((item, i) => {
       const inside: Scope = { ...scope, item, items: list, n: i + 1, of: list.length, delay: scope.delay + stagger * i };
       const cell: GroupLayer = { type: "group", children: layer.children, ...(layer.name ? { name: layer.name } : {}) };

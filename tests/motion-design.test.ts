@@ -10,10 +10,10 @@ import { brandStyle, contrast } from "@/lib/video/motion/brand";
 import { MOTION } from "@/lib/video/motion/capability";
 import { coverage } from "@/lib/video/motion/coverage";
 import { refreshed } from "@/lib/video/studio/motion-library";
-import { carryContent, contentOf, keepValues, NO_PLACEMENT, readMotionDesign, rebaseEdits, labelledAlone, readMotionGraphic, shownDesign, withoutImages } from "@/lib/video/motion/design";
+import { carryContent, contentOf, keepValues, NO_PLACEMENT, readMotionDesign, rebaseEdits, labelledAlone, readMotionGraphic, shownDesign, withoutImages, withPicturesOf } from "@/lib/video/motion/design";
 import { emitMotion } from "@/lib/video/motion/emit";
 import { closestFont } from "@/lib/video/motion/fonts";
-import { layOut } from "@/lib/video/motion/layout";
+import { layOut, type LaidNode } from "@/lib/video/motion/layout";
 import { STARTERS } from "@/lib/video/motion/starters";
 import { TimeMap } from "@/lib/video/motion/timing";
 import { MOTION_LIMITS, REFERENCE, type MotionDesign, type MotionGraphic } from "@/lib/video/motion/types";
@@ -240,6 +240,27 @@ describe("what a changed design carries over", () => {
     expect(carryContent(made, from, now).style.palette?.accent).toBe(from.design.style.palette.accent);
   });
 
+  it("keeps the pace of a list that is longer than its design was made for, through a change of something else", () => {
+    const six = { design: design("timeline"), values: { events: Array.from({ length: 6 }, (_, i) => ({ when: `190${i}`, what: `Event ${i}`, detail: "" })) }, style: {}, speed: 1 };
+    const starts = (c: Pick<MotionGraphic, "design" | "values">) => {
+      const delays = (nodes: LaidNode[]): number[] => nodes.flatMap((n) => [Math.round(n.delay * 1000), ...delays(n.children)]);
+      return delays(layOut({ ...graphic(c.design), values: c.values }, "wide").order.map((o) => o.node));
+    };
+    const was = starts(six);
+    expect(Math.max(...was)).toBe(2200);
+    const once = carryContent(answered(six, (d) => void (d.style.palette.accent = "#00aa55")), six, six);
+    expect(starts(once)).toEqual(was);
+    expect(starts(carryContent(answered(once), once, once))).toEqual(was);
+  });
+  it("takes a photograph out when the request does, and a correction does not bring it back", () => {
+    const out = answered(from, (d) => void ((d.inputs.find((i) => i.id === "photo") as { default?: null }).default = null));
+    expect(says(out, from).photo).toBeNull();
+    const looked = withPicturesOf(out, { design: out.design, values: {} });
+    expect(says(looked, from).photo).toBeNull();
+    // In a correction the same null means nothing: only stand-ins are seen there.
+    const kept = answered(from);
+    expect(says(withPicturesOf(kept, { design: kept.design, values: { photo: null } }), from).photo).toEqual(photo);
+  });
   it("moves a photograph that stands alone with its person: into a list, out of one, or to the other side", () => {
     type Input = { id: string; type: string; default?: unknown };
     const inputs = (d: MotionDesign) => d.inputs as unknown as Input[];
@@ -399,6 +420,22 @@ describe("what a changed design carries over", () => {
         l.default = l.default.map((p) => ({ ...p, about: `About ${p.when}` }));
       }, [crew[0], dee], [title, when, city])).toEqual([{ ...crew[0], about: "About Ann Hale" }, { ...dee, about: "" }]);
       expect(say(crew, (l) => (l.default[1] = { title: "Sound", when: "Zoe", city: "Rome" }), [crew[0], { ...crew[1], city: "Milan" }], [title, when, city])).toEqual([crew[0], { ...crew[1], city: "Milan" }]);
+    });
+    it("gives nobody the name of someone else when the field that names them is split", () => {
+      const [name, first, last, role] = ["name", "first", "last", "role"].map((id) => ({ id, type: "text", label: id, max: 60, default: "" }));
+      const people = [{ name: "Ann Hale", role: "Pilot", face: a }, { name: "Cy Moss", role: "Cook", face: c }];
+      const start = { design: withList([name, role, face], [{}]), values: { people }, style: {}, speed: 1 } as unknown as typeof was;
+      const dee = { name: "Dee Park", role: "Cook", face: b };
+      const split = answered(start, (d) => {
+        const l = list(d);
+        l.item = [first, last, role, face];
+        l.default = l.default.map((p) => ({ first: String(p.name).split(" ")[0], last: String(p.name).split(" ")[1], role: p.role, face: p.face }));
+      });
+      expect(says(split, start).people).toEqual([{ first: "Ann", last: "Hale", role: "Pilot", face: a }, { first: "Cy", last: "Moss", role: "Cook", face: c }]);
+      const want = [{ first: "Ann", last: "Hale", role: "Pilot", face: a }, { first: "", last: "", role: "Cook", face: b }];
+      expect(says(split, start, { ...start, values: { people: [people[0], dee] } } as unknown as typeof was).people).toEqual(want);
+      const done = carryContent(split, start, start);
+      expect(contentOf(done.design, refreshed({ ...graphic(start.design), values: { people: [people[0], dee] } } as unknown as MotionGraphic, done as Parameters<typeof refreshed>[1]).values).people).toEqual(want);
     });
     it("tells items without words apart by their pictures, and never guesses", () => {
       const blank = (face: unknown, name = "") => ({ who: name, face });

@@ -77,7 +77,8 @@ What they set and have not saved yet is laid over the change when it arrives, on
 The designer is shown a graphic with what it says now in place of the design's own words (`shownDesign`), as with its colours, so its answer is what the graphic should say and nothing has to be guessed.
 A chosen picture stands there as a label such as `picture-1`, never as the picture or its media id: the designer leaves each label with the item or the name it belongs to, and only labels it was shown are read back.
 Its corrections of how a graphic looks never take a picture away (`withPicturesOf`), because every picture is drawn as a stand-in there and it could take a chosen one for one that is missing.
-A picture that stands alone and comes back without its label stays where it was (`carryContent`).
+What comes one after another is shown at the pace it is played at, because more items than a design was made with share its time.
+A picture that stands alone and comes back without its label, not as none, stays where it was (`carryContent`).
 What the person set meanwhile in items of a list, where they stand, is laid over the changed list field by field; when they added, removed, replaced or moved items, or an item they set is not known for certain among the changed ones, the list is theirs as a whole.
 An item is known by most of what it held, never by its place in the list, and the words the change wrote for a list that stays theirs have to be asked for again.
 A video that takes the library's version keeps its own items when their fields differ: a field that is gone is left out, and a new one is taken from an item that says the same or is empty (`keepValues`).
