@@ -309,8 +309,8 @@ export function startJob(request: Request): Promise<Response> {
     if (f.graphicId !== undefined && f.graphicId !== null && typeof f.graphicId !== "string") throw refuse("graphicId must be text");
     const instruction = words(f.instruction, "the description", looks ? REFERENCE_LIMITS.ask : MAX_INSTRUCTION, { lines: true, empty: looks });
     const brand = await brandId(f.brandId);
-    const about = looks || (f.referenceId !== undefined && kind === "create") ? await referenceRequest(kind, f, instruction) : { instruction };
-    const job = await motionJobs().start({ kind, brandId: brand, graphicId: (f.graphicId as string | undefined) ?? null, ...about });
+    const about = looks || (f.referenceId !== undefined && kind === "create") ? await referenceRequest(kind, f, instruction, brand) : { request: { instruction, brandId: brand } };
+    const job = await motionJobs().start({ kind, graphicId: (f.graphicId as string | undefined) ?? null, ...about.request }, "prepare" in about ? about.prepare : undefined);
     return okResponse({ job }, 202);
   });
 }

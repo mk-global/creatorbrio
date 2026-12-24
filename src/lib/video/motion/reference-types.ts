@@ -37,6 +37,8 @@ export interface Technique {
   /** It was already there when the stretch began, or still there when it ended, so that arrival or exit was not seen. */
   startsBefore: boolean;
   endsAfter: boolean;
+  /** The person put it into their own words. */
+  corrected?: true;
 }
 
 /** What belongs to the reference and must not appear in a graphic: phrases read in it, and names, titles and marks. */
@@ -67,6 +69,8 @@ export interface ReferenceSearch {
   count: number;
   /** What the person asked to look for; empty for the best ones. */
   ask: string;
+  /** The brand its graphics are for; null for every brand. */
+  brandId: string | null;
   /** The video was looked through, and what was found is among the animations. */
   looked: boolean;
   /** The animations it found, the best first. */

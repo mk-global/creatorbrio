@@ -5,7 +5,7 @@ import { brandStyle } from "@/lib/video/motion/brand";
 import type { MotionJob } from "@/lib/video/motion/library-types";
 import { lookEvery } from "@/lib/video/motion/reference";
 import { mostCalls } from "@/lib/video/motion/reference-types";
-import { copiedFrom, readTechnique } from "@/lib/video/motion/technique";
+import { copiedFrom, readTechnique, shownOf, techniqueBrief } from "@/lib/video/motion/technique";
 import { againOf, clock, inBrandOf, jobStage, momentOf, refreshed, stretchAt } from "@/lib/video/studio/motion-library";
 import { STARTERS } from "@/lib/video/motion/starters";
 import { DEFAULT_BRAND, type Brand } from "@/types/brand";
@@ -47,6 +47,29 @@ describe("a reference's own words", () => {
     expect(copiedFrom(leftOut, ["The Deepfield Files", "a b marlow"], "")).toEqual(["deepfield", "a b marlow"]);
     expect(copiedFrom(leftOut, ["Where the money went", "Deepfields"], "")).toEqual([]);
     expect(copiedFrom(leftOut, ["Deepfield"], "A title saying deepfield")).toEqual([]);
+  });
+
+  it("are found when a name is spread over what a viewer sees, and not when only ordinary words of it are", () => {
+    const name = { words: [], marks: ["Ada Lovelace", "Open Roads\u2122"] };
+    const design = (first: string, last: string) => ({ design: { inputs: [{ type: "text", label: "First name", default: first }, { type: "text", default: "x" }], layers: [{ children: [{ text: last }] }] } });
+    expect(copiedFrom(name, [], "", shownOf(design("ADA", "Lovelace")))).toEqual(["ada lovelace"]);
+    expect(copiedFrom(name, [], "", shownOf(design("Ada", "Marsh")))).toEqual([]);
+    expect(copiedFrom(name, [], "For Ada and for Lovelace", shownOf(design("ADA", "Lovelace")))).toEqual([]);
+    // A mark's sign is no part of its name, and its words in a sentence are only words.
+    expect(copiedFrom(name, ["Open roads ahead"], "")).toEqual(["open roads"]);
+    expect(copiedFrom(name, [], "", ["An open door", "two roads"])).toEqual([]);
+  });
+
+  it("leave the description when a name is told in parts, and its ordinary words stay", () => {
+    const told = (steps: string[], marks: string[]) => readTechnique({ summary: "A name builds up.", steps: steps.map((what, at) => ({ at, what })), leftOut: { words: [], marks } }, 9)!.technique.steps.join(" ");
+    expect(told(["ADA slides in from the left.", "LOVELACE follows under it.", "Lovelace holds."], ["Ada Lovelace"])).not.toMatch(/ada|lovelace/i);
+    expect(told(["Open on a thin line.", "The line draws open to the right."], ["Open Roads"])).toBe("0.0 s: Open on a thin line. 1.0 s: The line draws open to the right.");
+  });
+
+  it("are said to be the person's correction only when it was one", () => {
+    const { technique } = readTechnique({ summary: "s", steps: [{ at: 0, what: "It grows." }] }, 3)!;
+    expect(techniqueBrief(technique)).not.toContain("put right by them");
+    expect(techniqueBrief({ ...technique, corrected: true })).toContain("put right by them");
   });
 
   it("are taken out of every sentence of the description", () => {

@@ -137,11 +137,13 @@ An animation is described before it is made, instead of giving the designer the 
 The person can see and correct what was understood, and the designer never sees the words and artwork it must not copy.
 
 **Against copying.** The description is kept apart from what belongs to the video (`LeftOut`: phrases, names, titles, marks), which is taken out of every sentence.
+A longer name is also recognised in parts: a word of it written as a name leaves the description, and a design whose texts together show every word of it counts as holding it.
 A design that holds a name or mark, or a phrase of two words or more, is sent back; a correction that does is dropped.
 Words the person asks for are theirs to use.
 This compares words. That no picture, logo or artwork is imitated rests on the designer not being shown any it could recognise.
 
 **Against guessing.** Every sheet of pictures has a code printed on it that the answer must give back, and a call in which Claude was not allowed to open a picture fails. An answer about pictures that were not seen is worse than none.
+A graphic that could not be looked at after it was made is kept, and the person is told to check it themselves.
 
 **The video** is read where it lies, by the rules of an import, and is never added to the media library.
 What is kept of it is its place, the descriptions and what was made; no picture of it is written under `data/`.
@@ -151,7 +153,9 @@ One the browser cannot play is shown as pictures and studied all the same.
 
 **What it may cost in calls.** A study is one call, a graphic at most five, so a search for five makes at most 32, which the page says before it starts.
 They run one after the other, on the subscription, under the rules above.
-What is done is kept as it is done: a search that was stopped, or whose server was, goes on when the person says so and repeats no call whose result was kept.
+What is done is kept as it is done: a search that was stopped, or whose server was, goes on when the person says so, for the brand it was begun for, and repeats no call whose result was kept, the two halves of a long look included.
+One search looks through a video at a time, and a request that is refused changes nothing that was there.
+A video that holds fewer graphics than were asked for is told as that.
 A graphic that cannot be made is told with its reason and stops no other; a failure every further call would meet, such as a used-up plan, stops the search.
 
 ## Safety

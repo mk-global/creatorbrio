@@ -12,10 +12,11 @@
  * The video is read where it lies. Its path is never sent back or logged, and
  * neither is its name.
  */
+import { getBrandById } from "@/lib/brand";
 import { authorize } from "@/lib/video/production/api/handlers";
 import { errorResponse, HttpFailure, okResponse, readJsonObject, selectFields } from "@/lib/video/production/api/http";
 import { serveFile } from "@/lib/video/production/api/media-handlers";
-import { motionJobs, NotStudied, type JobRequest } from "./jobs";
+import { BeingSearched, motionJobs, NotStudied, type JobRequest } from "./jobs";
 import { inspectReference, sameFile, stretchPicture } from "./reference";
 import { addAnimations, animationOf, changeAnimation, changeReference, createReference, deleteReference, getReference, listReferences, newAnimation, ReferenceConflict, referenceView } from "./reference-store";
 import { DEFAULT_FINDS, REFERENCE_LIMITS } from "./reference-types";
@@ -61,7 +62,7 @@ export function correctReference(request: Request, id: string): Promise<Response
     await changeAnimation(id, f.animationId, (animation) => {
       if (!animation.technique) throw new NotStudied();
       if (animation.revision !== f.revision) throw new ReferenceConflict();
-      animation.technique = { ...animation.technique, summary, steps };
+      animation.technique = { ...animation.technique, summary, steps, corrected: true };
       animation.revision += 1;
     });
     return okResponse({ reference: referenceView(await getReference(id)) });
@@ -114,33 +115,42 @@ function stretchOf(startUs: unknown, endUs: unknown, durationUs: number): { star
  * - `study`: `{ referenceId, startUs, endUs }` for a stretch, or `{ referenceId, animationId }` to read one again;
  * - `search`: `{ referenceId, count? }`, its `instruction` being what to look for; `{ referenceId, resume: true }` goes on with one that stopped;
  * - `create`: `{ referenceId, animationId }`, made from its description as it stands now.
+ *
+ * Nothing is written here: `prepare` does that once the request has its place.
  */
-export async function referenceRequest(kind: JobRequest["kind"], f: Record<string, unknown>, instruction: string): Promise<{ reference: NonNullable<JobRequest["reference"]>; instruction: string }> {
+export async function referenceRequest(kind: JobRequest["kind"], f: Record<string, unknown>, instruction: string, brandId: string | null): Promise<{ request: Pick<JobRequest, "instruction" | "brandId"> & { reference: NonNullable<JobRequest["reference"]> }; prepare?: () => Promise<unknown> }> {
   if (typeof f.referenceId !== "string") throw refuse("referenceId must be text");
   const id = f.referenceId;
   const reference = await getReference(id);
   if (kind === "create") {
     if (typeof f.animationId !== "string") throw refuse("name the animation to learn from");
     if (!animationOf(reference, f.animationId).technique) throw new NotStudied();
-    return { reference: { id, animationId: f.animationId }, instruction };
+    return { request: { reference: { id, animationId: f.animationId }, instruction, brandId } };
   }
   await sameFile(reference.file);
   if (kind === "study") {
     if (typeof f.animationId === "string") {
       animationOf(reference, f.animationId);
-      return { reference: { id, animationId: f.animationId }, instruction };
+      return { request: { reference: { id, animationId: f.animationId }, instruction, brandId } };
     }
     const added = newAnimation(stretchOf(f.startUs, f.endUs, reference.file.durationUs), null);
-    await changeReference(id, (r) => addAnimations(r, [added]));
-    return { reference: { id, animationId: added.id }, instruction };
+    return { request: { reference: { id, animationId: added.id }, instruction, brandId }, prepare: () => changeReference(id, (r) => addAnimations(r, [added])) };
   }
-  if (await motionJobs().searching(id)) throw new HttpFailure(errorResponse(409, { code: "being_studied", message: "This video is being looked through already." }));
+  if (await motionJobs().searching(id)) throw new BeingSearched();
   if (f.resume === true) {
     if (!reference.search) throw refuse("there is nothing to go on with");
-    return { reference: { id, animationId: null }, instruction: reference.search.ask };
+    // For the brand it was begun for, whoever asks to go on; one that is gone leaves them for every brand.
+    const { ask, brandId: begunFor } = reference.search;
+    return { request: { reference: { id, animationId: null }, instruction: ask, brandId: begunFor && (await getBrandById(begunFor)) ? begunFor : null } };
   }
   const count = f.count ?? DEFAULT_FINDS;
   if (!Number.isInteger(count) || (count as number) < 1 || (count as number) > REFERENCE_LIMITS.finds) throw refuse(`count is 1 to ${REFERENCE_LIMITS.finds}`);
-  await changeReference(id, (r) => void (r.search = { count: count as number, ask: instruction, looked: false }));
-  return { reference: { id, animationId: null }, instruction };
+  return {
+    request: { reference: { id, animationId: null }, instruction, brandId },
+    prepare: () =>
+      changeReference(id, (r) => {
+        r.search = { count: count as number, ask: instruction, brandId, looked: false };
+        delete r.seen;
+      }),
+  };
 }

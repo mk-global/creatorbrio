@@ -140,6 +140,7 @@ function Studied({ id, library, onLibrary, onLearn, onOpen }: Props) {
           <h2 id="learned" className="type-section">
             What was found
           </h2>
+          {search?.looked && found.length > 0 && found.length < search.count && <p className="mt-1.5 text-[14px] text-graphite">Up to {search.count} were looked for. The video holds no more {search.ask ? "of what you described" : "worth learning from"}.</p>}
           <ul className="mt-4 space-y-3">
             {animations.map((a) => (
               <AnimationCard

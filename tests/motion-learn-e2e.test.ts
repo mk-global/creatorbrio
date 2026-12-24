@@ -38,6 +38,7 @@ process.stdin.on("data", (d) => (input += d)).on("end", async () => {
   fs.appendFileSync(path.join(__dirname, "asked.jsonl"), JSON.stringify(input) + "\\n");
   const { codeOn } = await import(${JSON.stringify(path.resolve(__dirname, "helpers/sheet-code.mjs"))});
   const sheets = await Promise.all((input.match(/\\/\\S+\\/sheet-\\d+\\.jpg/g) ?? []).map((file) => codeOn(fs.readFileSync(file))));
+  if (input.includes("take your time")) return void setTimeout(() => {}, 600_000);
   const design = ${JSON.stringify(STARTERS.find((s) => s.id === "starter-lower-third")!.design)};
   if (input.includes("faster")) design.duration = 3;
   const answer = input.includes("YOUR DESIGN:")
@@ -119,7 +120,7 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
 
     // A correction is what the next one is made from.
     await press("How it was understood");
-    await page.locator('textarea[aria-label="Line 1"]').fill("0.0 s: The label slides in from the left over half a second.");
+    await page.locator('textarea[aria-label="Line 1"]').fill("0.0 s: The label slides in\nfrom the left over half a second.");
     await press("Add a line");
     await page.locator('textarea[aria-label="Line 3"]').fill("It leaves by sliding back.");
     await press("Create it");
@@ -127,6 +128,7 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
     await expect.poll(async () => (await stored("motion-jobs.json")).jobs.length, { timeout: 30_000 }).toBe(2);
     await done();
     const making = (await asked()).filter((i) => i.includes("THE TECHNIQUE") && !i.includes("YOUR DESIGN:")).at(-1)!;
+    // Enter in a line of it is a space.
     expect(making).toContain("slides in from the left over half a second");
     expect(making).toContain("It leaves by sliding back.");
     expect(making).not.toContain("A long one");
@@ -145,6 +147,12 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
     await page.locator(time).fill("0:31");
     await page.keyboard.press("Enter");
     await shows("0:29.5 to 0:37.5");
+    // Two graphics that end together say so one above the other, over the button, for some seconds.
+    await page.waitForFunction(() => {
+      const button = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Study this")!;
+      const { x, y, width, height } = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    }, { timeout: 30_000 });
     await press("Study this");
     await expect.poll(async () => (await reference()).animations.length, { timeout: 30_000 }).toBe(3);
     await done();
@@ -202,6 +210,16 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
       const picture = document.querySelector<HTMLImageElement>('img[alt="The video, as pictures in order"]');
       return !!picture && picture.src.includes("startUs=1500000") && picture.complete && picture.naturalWidth > 1_000;
     }, { timeout: 30_000 });
+
+    // A study that was stopped can be asked for again where it stands.
+    await page.locator('input[placeholder^="The way the title"]').fill("take your time");
+    await press("Study this");
+    await shows("Being studied");
+    await press("Stop");
+    await shows("This was not studied to the end.");
+    await press("Study it");
+    await shows("Label that appears at once");
+    await page.waitForFunction(() => !document.body.innerText.includes("This was not studied to the end."), { timeout: 30_000 });
     expect(problems).toEqual([]);
   });
 });

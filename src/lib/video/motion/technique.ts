@@ -131,10 +131,10 @@ const PROBLEM: Record<Exclude<StudyProblem, "failed">, string> = {
 };
 
 /** Studies one stretch of a video in one call. */
-export async function studyTechnique(file: ReferenceFile, range: { startUs: number; endUs: number }, ask: string, caller: MotionCaller, signal: AbortSignal): Promise<Study> {
+export async function studyTechnique(file: ReferenceFile, range: { startUs: number; endUs: number }, { ask, seen }: { ask: string; seen?: string | null }, caller: MotionCaller, signal: AbortSignal): Promise<Study> {
   const { sheets, rate } = await stretchSheets(file, range, signal);
   const seconds = (range.endUs - range.startUs) / 1e6;
-  const input = `${sheets.length === 1 ? "One sheet" : `${sheets.length} sheets`}, ${seconds.toFixed(1)} seconds of a video, one picture every ${(1 / rate).toFixed(3)} seconds.${ask ? `\n\nWHAT THE PERSON IS INTERESTED IN: ${ask}` : ""}`;
+  const input = `${sheets.length === 1 ? "One sheet" : `${sheets.length} sheets`}, ${seconds.toFixed(1)} seconds of a video, one picture every ${(1 / rate).toFixed(3)} seconds.${ask ? `\n\nWHAT THE PERSON IS INTERESTED IN: ${ask}` : ""}${seen ? `\n\nWHAT A FIRST, QUICK LOOK SAW HERE (not the person's words, and it may be wrong): ${seen}` : ""}`;
   const answer = asObject(await caller({ system: STUDY_PROMPT, schema: STUDY_SCHEMA, input, files: filesOf(sheets), effort: "medium", signal }));
   if (!sawAll(answer, sheets)) throw NOT_SEEN();
   const why = plainWords(answer.why, 200);
@@ -151,7 +151,8 @@ export async function studyTechnique(file: ReferenceFile, range: { startUs: numb
 export function readTechnique(value: Record<string, unknown>, seconds: number): { technique: Technique; leftOut: LeftOut } | null {
   const marks = asObject(value.leftOut);
   const leftOut: LeftOut = { words: texts(marks.words, 40, 160), marks: texts(marks.marks, 40, 80) };
-  const free = (text: unknown, max: number) => withoutCopied(plainWords(text, max), leftOut);
+  const whole = [value.name, value.summary, value.look, ...asList(value.steps).map((s) => asObject(s).what), ...asList(value.notes)].filter((t) => typeof t === "string").join("\n");
+  const free = (text: unknown, max: number) => withoutCopied(plainWords(text, max), leftOut, whole);
   const first = number(value.first, 0, seconds, 0);
   const last = number(value.last, first, seconds, seconds);
   const steps = asList(value.steps)
@@ -172,7 +173,7 @@ export function readTechnique(value: Record<string, unknown>, seconds: number): 
       steps,
       look: free(value.look, 700),
       over: value.over === "full" ? "full" : "footage",
-      notes: texts(value.notes, 5, 240).map((note) => withoutCopied(note, leftOut)),
+      notes: texts(value.notes, 5, 240).map((note) => withoutCopied(note, leftOut, whole)),
       fromUs: us(first),
       // One picture is a moment, not an animation: there is always something to compare.
       toUs: us(Math.min(seconds, Math.max(last, first + 0.1))),
@@ -188,13 +189,27 @@ export interface Found {
   why: string;
 }
 
-/** Looks through a whole video for its best graphics, or for the one described: the best first, never two of a kind. */
-export async function findGraphics(file: ReferenceFile, { count, ask }: { count: number; ask: string }, caller: MotionCaller, signal: AbortSignal): Promise<Found[]> {
+/** One graphic a look through a part of a video saw, in seconds of the video. */
+export interface Seen {
+  first: number;
+  last: number;
+  kind: string;
+  why: string;
+  worth: number;
+}
+
+/**
+ * Looks through a whole video for its best graphics, or for the one described:
+ * the best first, never two of a kind. `looked` is what an earlier search that
+ * stopped saw of its first parts, which are not looked at again; `keep` is told
+ * of each part as soon as it was seen.
+ */
+export async function findGraphics(file: ReferenceFile, { count, ask, looked = [] }: { count: number; ask: string; looked?: readonly Seen[][] }, caller: MotionCaller, signal: AbortSignal, keep: (seen: Seen[]) => Promise<unknown> = async () => undefined): Promise<Found[]> {
   const { sheets, every } = await lookSheets(file, signal);
   const total = file.durationUs / 1e6;
   const each = Math.ceil(sheets.length / Math.min(SEARCH_CALLS, Math.ceil(sheets.length / 15)));
-  const found: { first: number; last: number; kind: string; why: string; worth: number }[] = [];
-  for (let at = 0; at < sheets.length; at += each) {
+  const found: Seen[] = looked.flat();
+  for (let at = looked.length * each; at < sheets.length; at += each) {
     const part = sheets.slice(at, at + each);
     const input = [
       `${part.length === 1 ? "One sheet" : `${part.length} sheets`}, one picture every ${every.toFixed(1)} seconds${each < sheets.length ? `, ${at === 0 ? "the first" : "the second"} half of the video` : ""}. Give at most ${count}.`,
@@ -203,13 +218,16 @@ export async function findGraphics(file: ReferenceFile, { count, ask }: { count:
     ].join("\n\n");
     const answer = asObject(await caller({ system: LOOK_PROMPT, schema: LOOK_SCHEMA, input, files: filesOf(part), effort: "low", signal }));
     if (!sawAll(answer, part)) throw NOT_SEEN();
+    const seen: Seen[] = [];
     for (const f of asList(answer.found).map(asObject).slice(0, 3 * REFERENCE_LIMITS.finds)) {
       const first = number(f.first, 0, total, NaN);
       const last = number(f.last, 0, total, NaN);
       const kind = plainWords(f.kind, 80);
       if (Number.isNaN(first) || Number.isNaN(last) || !kind) continue;
-      found.push({ first: Math.min(first, last), last: Math.max(first, last), kind, why: plainWords(f.why, 240) || kind, worth: number(f.worth, 1, 5, 1) });
+      seen.push({ first: Math.min(first, last), last: Math.max(first, last), kind, why: plainWords(f.why, 240) || kind, worth: number(f.worth, 1, 5, 1) });
     }
+    found.push(...seen);
+    await keep(seen);
   }
   const kept: Found[] = [];
   const kinds = new Set<string>();
@@ -228,55 +246,89 @@ export async function findGraphics(file: ReferenceFile, { count, ask }: { count:
 // -- against copying ----------------------------------------------------------------
 
 /** Words as they compare: small letters and digits with one space between them. */
-const bare = (text: string): string => ` ${text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+const bare = (text: string): string => ` ${text.replace(/[\u2120\u2122\u00a9\u00ae]/g, " ").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
 
 /** What of the reference counts as copied: any name or mark, and a phrase of two words or more. Single ordinary words are nobody's. */
 function phrasesOf({ words, marks }: LeftOut): string[] {
   return [...marks.map(bare).filter((m) => m.trim().length > 1), ...words.map(bare).filter((w) => w.trim().includes(" "))];
 }
 
-/** The names and phrases of a reference that a text holds, unless the person used them in what they asked for. */
-export function copiedFrom(leftOut: LeftOut, held: readonly string[], asked: string): string[] {
+/** Words too small to stand for a name they are part of. */
+const SMALL = new Set("a an and at by de for from in is it la le my no of on or our the to we with you your".split(" "));
+/** The words of a name of several, each of which gives it away; none for a name of one word, which counts as a whole. */
+function partsOf(mark: string): string[] {
+  const parts = [...new Set(bare(mark).trim().split(" "))].filter((part) => part.length > 1 && !SMALL.has(part));
+  return parts.length > 1 ? parts : [];
+}
+const wordsIn = (part: string) => new RegExp(`(?<![\\p{L}\\p{N}])${part}(?![\\p{L}\\p{N}])`, "giu");
+/** Written as a name is, or in a script that has no capitals. */
+const capital = (word: string): boolean => word[0] !== word[0].toLowerCase() || word[0].toLowerCase() === word[0].toUpperCase();
+/** Whether every word of a name stands somewhere in a text, as a name. */
+const inParts = (parts: readonly string[], text: string): boolean => parts.length > 0 && parts.every((part) => (text.normalize("NFKC").match(wordsIn(part)) ?? []).some(capital));
+
+/**
+ * The names and phrases of a reference that a text holds, unless the person
+ * used them in what they asked for. A name also counts when its words are
+ * spread over what a viewer is `shown`, as a first and a last name are.
+ */
+export function copiedFrom(leftOut: LeftOut, held: readonly string[], asked: string, shown: readonly string[] = []): string[] {
   const own = bare(asked);
   const all = held.map(bare);
-  return [...new Set(phrasesOf(leftOut))].filter((phrase) => !own.includes(phrase) && all.some((text) => text.includes(phrase))).map((phrase) => phrase.trim());
+  const viewed = shown.join("\n");
+  const whole = phrasesOf(leftOut).filter((phrase) => !own.includes(phrase) && all.some((text) => text.includes(phrase)));
+  const split = leftOut.marks.filter((mark) => inParts(partsOf(mark), viewed) && !partsOf(mark).every((part) => own.includes(` ${part} `))).map(bare);
+  return [...new Set([...whole, ...split])].map((phrase) => phrase.trim());
 }
 
-/** A description without the reference's names and phrases: each becomes an ellipsis. */
-function withoutCopied(text: string, leftOut: LeftOut): string {
+/**
+ * A description without the reference's names and phrases: each becomes an
+ * ellipsis. A word of a longer name goes too where it is written as one: in
+ * capitals, inside a sentence, or anywhere when the `whole` description holds
+ * every word of the name.
+ */
+function withoutCopied(text: string, leftOut: LeftOut, whole: string): string {
   let out = text;
   for (const phrase of [...leftOut.marks, ...leftOut.words.filter((w) => bare(w).trim().includes(" "))].sort((a, b) => b.length - a.length)) {
     const parts = bare(phrase).trim().split(" ").filter(Boolean);
     if (parts.length === 0 || parts.join("").length < 2) continue;
     out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${parts.join("[^\\p{L}\\p{N}]+")}(?![\\p{L}\\p{N}])`, "giu"), "\u2026");
   }
+  for (const parts of leftOut.marks.map(partsOf)) {
+    const all = inParts(parts, whole);
+    for (const part of parts)
+      out = out.replace(wordsIn(part), (word: string, at: number) => {
+        const loud = word.length > 1 && word === word.toUpperCase();
+        const begins = /(^|[.!?:]\s*)$/.test(out.slice(0, at));
+        return capital(word) && (all || loud || !begins) ? "\u2026" : word;
+      });
+  }
   return out;
 }
 
-/** Every word a designer's answer would put before a viewer or in the library. */
-export function wordsOf(answer: Record<string, unknown>): string[] {
-  const found: string[] = [];
-  const all = (value: unknown): void => {
-    if (typeof value === "string") found.push(value);
-    else if (Array.isArray(value)) value.forEach(all);
-    else if (typeof value === "object" && value !== null) Object.values(value).forEach(all);
-  };
+const textsIn = (value: unknown): string[] => (typeof value === "string" ? [value] : typeof value === "object" && value !== null ? Object.values(value).flatMap(textsIn) : []);
+
+/** Every word a designer's answer would put before a viewer. */
+export function shownOf(answer: Record<string, unknown>): string[] {
   const design = asObject(answer.design);
-  all([answer.name, answer.description, answer.tags, answer.editorial, answer.note]);
-  for (const input of asList(design.inputs).map(asObject)) all([input.label, input.hint, input.default, asList(input.item).map((f) => [asObject(f).label, asObject(f).hint])]);
+  const found = asList(design.inputs).flatMap((input) => textsIn(asObject(input).default));
   const layers = (value: unknown): void =>
     asList(value).map(asObject).forEach((layer) => {
-      all([layer.text, layer.prefix, layer.suffix]);
+      found.push(...textsIn([layer.text, layer.prefix, layer.suffix]));
       layers(layer.children);
     });
   layers(design.layers);
   return found;
 }
+/** Those, and every word it would put in the library. */
+export function wordsOf(answer: Record<string, unknown>): string[] {
+  const inputs = asList(asObject(answer.design).inputs).map(asObject);
+  return [...textsIn([answer.name, answer.description, answer.tags, answer.editorial, answer.note, inputs.map((input) => [input.label, input.hint, asList(input.item).map((f) => [asObject(f).label, asObject(f).hint])])]), ...shownOf(answer)];
+}
 
-/** The part of a brief that carries a technique. The person corrected it, so their words win over any picture. */
-export function techniqueBrief({ summary, steps, look, over, notes, fromUs, toUs, startsBefore, endsAfter }: Technique): string {
+/** The part of a brief that carries a technique. */
+export function techniqueBrief({ summary, steps, look, over, notes, fromUs, toUs, startsBefore, endsAfter, corrected }: Technique): string {
   return [
-    "THE TECHNIQUE, read from a video the person chose and corrected by them. Make an original graphic that moves this way; where the request differs, the request wins.",
+    `THE TECHNIQUE, read from a video the person chose${corrected ? " and put right by them" : ""}. Make an original graphic that moves this way; where the request differs, the request wins.`,
     summary,
     `WHAT HAPPENS, in order, in seconds from its start:\n${steps.map((s) => `- ${s}`).join("\n")}`,
     // Read from pictures, a movement ends where it looks still, well before its curve does: "out" is there after two thirds of its time, "out-strong" after half.

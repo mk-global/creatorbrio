@@ -31,7 +31,7 @@ import { undrawable } from "./capability";
 import { layOut, type LayoutWarning } from "./layout";
 import { CATEGORIES, type JobStage, type MakeKind, type MotionCategory, type MotionContent, type MotionEditorial } from "./library-types";
 import type { LeftOut, Technique } from "./reference-types";
-import { copiedFrom, techniqueBrief, wordsOf } from "./technique";
+import { copiedFrom, shownOf, techniqueBrief, wordsOf } from "./technique";
 import { DESIGN_SCHEMA, DESIGNER_PROMPT, REVIEW_PROMPT, REVIEW_SCHEMA } from "./prompt";
 import { type CanvasLayout, type ImageValue, type MotionDesign, type MotionGraphic, type MotionValues } from "./types";
 
@@ -144,6 +144,8 @@ export interface MotionResult {
   design: MotionDesign;
   /** Its lists that hold the person's pictures; a design itself names none. */
   values: MotionValues;
+  /** Why nobody looked at it after it was made, for the person; absent when it was looked at. */
+  unseen?: string;
 }
 
 type Made = Pick<MotionResult, "design" | "values">;
@@ -196,7 +198,9 @@ export async function makeGraphic(request: MotionRequest, hooks: MakerHooks, opt
       await hooks.onDraft(result);
     } catch (error) {
       if (signal.aborted || (error instanceof MotionFailure && error.code === "cancelled")) break;
-      console.warn("[video motion] look_failed", { look, code: (error as { code?: string }).code ?? (error as Error).name });
+      const code = (error as { code?: string }).code ?? (error as Error).name;
+      console.warn("[video motion] look_failed", { look, code });
+      if (look === 0) result = { ...result, unseen: code === "pictures_refused" ? "Claude was not allowed to open the pictures of this graphic, so it was not looked at after it was made. Check it yourself, and update Claude Code if it happens again." : "This graphic could not be looked at after it was made, so check it yourself." };
       break;
     }
   }
@@ -265,7 +269,7 @@ function copiedBy(answer: Record<string, unknown>, { reference, instruction, fro
   if (!reference) return [];
   // What the description says of names is the person's: those read in the video were taken out of it.
   const own = [instruction, brand?.name ?? "", reference.technique.summary, ...reference.technique.steps, ...(from ? [from.name, ...wordsOf({ design: from.content.design }), JSON.stringify(from.content.values)] : [])].join("\n");
-  return copiedFrom(reference.leftOut, wordsOf(answer), own).map((phrase) => `- the words "${phrase}" come from the video that was studied: use others of your own`);
+  return copiedFrom(reference.leftOut, wordsOf(answer), own, shownOf(answer)).map((phrase) => `- the words "${phrase}" come from the video that was studied: use others of your own`);
 }
 
 /** Ten moments that show how it arrives, stands and leaves, as shares of its length. */

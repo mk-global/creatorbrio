@@ -386,6 +386,28 @@ describe.skipIf(FFMPEG_MISSING)("making a graphic from it", () => {
     expect((await call("reference", "GET", { id })).status).toBe(404);
   });
 
+  it("says so when Claude was not allowed to look at what it made", async () => {
+    const { id, animation } = await study();
+    answers.look = () => {
+      throw new MotionFailure("pictures_refused", "Claude was not allowed to open the pictures.");
+    };
+    await make(id, animation);
+    const [job] = await settled();
+    expect(job).toMatchObject({ status: "done", error: null, note: expect.stringMatching(/not allowed to open the pictures.*not looked at.*Made from the technique\.$/) });
+    expect(job.resultId).not.toBeNull();
+    // The same for a graphic that was only described.
+    await ask({ kind: "create", instruction: "A quiet label" });
+    expect((await settled())[0].note).toContain("not looked at after it was made");
+    // Seen once, a second look that fails takes nothing back.
+    let looks = 0;
+    answers.look = () => {
+      if (++looks > 1) throw new MotionFailure("timed_out", "This took too long.");
+      return { good: false, design: structuredClone(DESIGN) };
+    };
+    await ask({ kind: "create", instruction: "Another label" });
+    expect((await settled())[0].note).toBe("Made from the technique.");
+  });
+
   it("looks at its own work when the video's drive is away", async () => {
     const file = await own();
     const { id, animation } = await study(file);
@@ -477,6 +499,89 @@ describe.skipIf(FFMPEG_MISSING)("finding the best graphics of a whole video", ()
     await settled();
     expect(calls.map(kindOf)).toEqual(["design", "look"]);
     expect((await read(id)).animations[0].graphicId).not.toBeNull();
+  });
+
+  it("pays for no half of a long video twice when the look through it stops between them", async () => {
+    // Over eighteen minutes, one picture every two seconds and more: two calls.
+    const file = await makeReferenceClip(clips, "hour.mp4", { seconds: 1_100, at: [100, 900], rate: 2 });
+    const { id } = await add(file);
+    let looks = 0;
+    answers.find = async (c) => {
+      if (++looks === 2) throw new MotionFailure("plan_limit", "Your Claude plan is at its limit. Try again when it resets.");
+      const first = c.input.includes("the first half");
+      return { sheets: await codes(c), found: [first ? { first: 100, last: 102, kind: "a label", why: "A label.", worth: 3 } : { first: 900, last: 902, kind: "a chart", why: "A chart.", worth: 5 }] };
+    };
+    await ask({ kind: "search", referenceId: id, count: 2 });
+    expect((await settled())[0]).toMatchObject({ status: "failed", error: { code: "plan_limit" } });
+    expect(JSON.stringify(await read(id))).not.toContain("seen");
+
+    calls.length = 0;
+    await fresh();
+    await ask({ kind: "search", referenceId: id, resume: true });
+    expect((await settled())[0]).toMatchObject({ status: "done", note: "2 graphics are ready." });
+    expect(calls.map(kindOf)).toEqual(["find", "study", "design", "look", "study", "design", "look"]);
+    expect(calls[0].input).toContain("the second half");
+    expect(calls[0].input).toContain("- a label");
+    expect((await read(id)).animations.map((a) => a.why)).toEqual(["A chart.", "A label."]);
+
+    // A new search is a new look, from the start.
+    calls.length = 0;
+    await ask({ kind: "search", referenceId: id, count: 1 });
+    await settled();
+    expect(made("find")).toHaveLength(2);
+  }, 180_000);
+
+  it("goes on for the brand it was begun for, whoever asks", async () => {
+    const { createBrand } = await import("@/lib/brand");
+    const brand = await createBrand({ name: "Northwind", colors: { primary: "#24483e", secondary: "#7fa99b", accent: "#d98e6a", background: "#f6f1e8", surface: "#e9efe6" } } as Parameters<typeof createBrand>[0]);
+    answers.find = finds([6, 7.5, "a label", 3]);
+    answers.study = () => {
+      throw new MotionFailure("plan_limit", "At its limit.");
+    };
+    const { id } = await longOne();
+    await ask({ kind: "search", referenceId: id, brandId: brand.id });
+    await settled();
+    answers.study = studied;
+    expect((await ask({ kind: "search", referenceId: id, resume: true })).body.job.brandId).toBe(brand.id);
+    await settled();
+    expect(made("design")[0].input).toContain("Northwind");
+    expect((await graphic((await read(id)).animations[0].graphicId!)).brandId).toBe(brand.id);
+  });
+
+  it("takes one search of a video at a time, and leaves what is there when a request is refused", async () => {
+    answers.find = finds([6, 7.5, "a label", 3]);
+    const { id } = await longOne();
+    const both = await Promise.all([ask({ kind: "search", referenceId: id }), ask({ kind: "search", referenceId: id })]);
+    expect(both.map((r) => r.status).sort()).toEqual([202, 409]);
+    await settled();
+    expect(made("find")).toHaveLength(1);
+
+    // With every place taken, neither the earlier finds nor a new stretch is touched.
+    const before = await read(id);
+    let go = () => {};
+    const held = new Promise<void>((resolve) => (go = resolve));
+    answers.design = async () => (await held, designed());
+    let taken = 0;
+    while ((await ask({ kind: "create", instruction: "Hold the line" })).status === 202) taken++;
+    expect(taken).toBeGreaterThan(1);
+    expect((await ask({ kind: "search", referenceId: id })).status).toBe(429);
+    expect((await ask({ kind: "study", referenceId: id, startUs: 0, endUs: 2_000_000 })).status).toBe(429);
+    expect(await read(id)).toEqual(before);
+    go();
+    await settled();
+    // Its place is free again.
+    expect((await ask({ kind: "search", referenceId: id })).status).toBe(202);
+    await settled();
+  });
+
+  it("says when the video holds fewer than were asked for, and tells a study who said what", async () => {
+    answers.find = finds([6, 7.5, "a label", 3], [18, 19.5, "a chart", 5]);
+    const { id } = await longOne();
+    await ask({ kind: "search", referenceId: id, count: 5 });
+    expect((await settled())[0].note).toBe("2 graphics are ready. I found no more worth learning from in this video.");
+    const [first] = made("study");
+    expect(first.input).not.toContain("WHAT THE PERSON IS INTERESTED IN");
+    expect(first.input).toMatch(/not the person's words.*It is a chart\./);
   });
 
   it("says plainly when there is nothing, and keeps nothing of a look that was not one", async () => {

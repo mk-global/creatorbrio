@@ -2,7 +2,7 @@
 import { ImportFailure } from "@/lib/video/media/registry";
 import { run } from "@/lib/video/production/api/handlers";
 import { errorResponse, HttpFailure } from "@/lib/video/production/api/http";
-import { NotStudied, TooManyJobs } from "./jobs";
+import { BeingSearched, NotStudied, TooManyJobs } from "./jobs";
 import { TooHeavy } from "./layout";
 import { ReferenceFailure } from "./reference";
 import { ReferenceConflict, ReferenceNotFound } from "./reference-store";
@@ -51,6 +51,7 @@ function referenceFailure(error: unknown): unknown {
   const answer = (status: number, code: string, message: string) => new HttpFailure(errorResponse(status, { code, message }));
   if (error instanceof ReferenceNotFound) return answer(404, "reference_not_found", "This video is not among the ones studied any more.");
   if (error instanceof ReferenceConflict) return answer(409, "description_changed", "This description was changed in the meantime. Look at it again.");
+  if (error instanceof BeingSearched) return answer(409, "being_studied", "This video is being looked through already.");
   if (error instanceof NotStudied) return answer(409, "not_studied", "This animation has not been studied yet.");
   if (error instanceof ReferenceFailure) return answer(error.code === "reference_changed" ? 409 : error.code === "tool_missing" ? 503 : 422, error.code, error.message);
   if (error instanceof ImportFailure && error.code in STATUS) return answer(STATUS[error.code as keyof typeof STATUS], error.code, SAID[error.code as keyof typeof STATUS]);

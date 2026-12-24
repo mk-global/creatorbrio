@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { listData, mutateData, readDataSafe, removeData } from "@/lib/data";
 import { displaySize } from "@/lib/video/render/placement";
 import type { ReferenceFile } from "./reference";
+import type { Seen } from "./technique";
 import type { LeftOut, ReferenceAnimation, ReferenceSearch, ReferenceView } from "./reference-types";
 
 const FOLDER = "motion-references";
@@ -21,6 +22,8 @@ export interface StoredReference {
   id: string;
   file: ReferenceFile;
   search: ReferenceSearch | null;
+  /** What each part of the video that was already looked at holds, until all of it was: a search that stops pays for none of them twice. */
+  seen?: Seen[][];
   animations: StoredAnimation[];
   createdAt: string;
   updatedAt: string;

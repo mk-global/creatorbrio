@@ -38,6 +38,8 @@ interface Props {
   onOpenGraphic: (id: string) => void;
 }
 
+/** Enter in a sentence is a space: a line of the description is one line. */
+const inOneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 const same = (a: TechniqueWords, b: TechniqueWords) => a.summary === b.summary && a.steps.join("\n") === b.steps.join("\n");
 
 export function AnimationCard({ reference, animation, graphic, working, waiting, open, onToggle, onAsk, onCorrected, onReload, onOpenGraphic }: Props) {
@@ -58,7 +60,7 @@ export function AnimationCard({ reference, animation, graphic, working, waiting,
   /** Keeps the corrections; what is made is made from them. */
   const save = async () => {
     if (!words) return;
-    onCorrected(await api.correctAnimation(reference.id, { animationId: animation.id, revision: animation.revision, summary: words.summary, steps: words.steps.filter((s) => s.trim() !== "") }));
+    onCorrected(await api.correctAnimation(reference.id, { animationId: animation.id, revision: animation.revision, summary: inOneLine(words.summary), steps: words.steps.map(inOneLine).filter(Boolean) }));
     setTyped(null);
   };
   const doing = async (work: () => Promise<void>) => {
@@ -107,12 +109,12 @@ export function AnimationCard({ reference, animation, graphic, working, waiting,
             {graphic && <Made graphic={graphic} tall={reference.height > reference.width} onOpen={() => onOpenGraphic(graphic.id)} />}
           </div>
 
-          {problem && (
-            <div role="alert" className="mt-5 flex flex-wrap items-center gap-3 rounded-[10px] bg-early-bg px-4 py-3 text-[14px] text-ink">
-              <span className="min-w-0 flex-1 basis-[240px]">{problem.message}</span>
+          {(problem || (!technique && !working && !waiting)) && (
+            <div role={problem ? "alert" : undefined} className="mt-5 flex flex-wrap items-center gap-3 rounded-[10px] bg-early-bg px-4 py-3 text-[14px] text-ink">
+              <span className="min-w-0 flex-1 basis-[240px]">{problem?.message ?? "This was not studied to the end."}</span>
               {!technique && (
                 <button type="button" className="btn btn-quiet btn-sm" disabled={busy || working} onClick={() => void doing(() => onAsk({ kind: "study", instruction: "", referenceId: reference.id, animationId: animation.id }))}>
-                  Study it again
+                  {problem ? "Study it again" : "Study it"}
                 </button>
               )}
             </div>
