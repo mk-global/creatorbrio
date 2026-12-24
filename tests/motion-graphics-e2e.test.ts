@@ -41,6 +41,9 @@ console.log(JSON.stringify({ type: "system", subtype: "init", apiKeySource: "non
 let input = "";
 process.stdin.on("data", (d) => (input += d)).on("end", () => {
   const design = ${JSON.stringify(DESIGN)};
+  // It is shown what a graphic says now, and keeps it.
+  const shown = /THE EXISTING GRAPHIC, .*\\n(.*)/.exec(input);
+  if (shown) design.inputs = JSON.parse(shown[1]).inputs;
   const slower = input.includes("slower");
   if (slower) design.duration = 3;
   const asked = input.includes("THE REQUEST:") && !input.includes("cannot be made");

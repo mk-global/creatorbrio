@@ -25,13 +25,13 @@ import { OVERRIDE_VARIABLES } from "@/lib/video/autopilot/runtime";
 import type { CapabilityIssue } from "@/lib/video/capabilities/types";
 import type { Brand } from "@/types/brand";
 import { brandStyle } from "./brand";
-import { carryValues, readMotionDesign } from "./design";
+import { readMotionDesign, wordedDesign } from "./design";
 import { contactSheet } from "./document";
 import { undrawable } from "./capability";
 import { layOut, type LayoutWarning } from "./layout";
 import { CATEGORIES, type JobKind, type JobStage, type MotionCategory, type MotionContent, type MotionEditorial } from "./library-types";
 import { DESIGN_SCHEMA, DESIGNER_PROMPT, REVIEW_PROMPT, REVIEW_SCHEMA } from "./prompt";
-import { type CanvasLayout, type MotionDesign, type MotionGraphic, type MotionValues } from "./types";
+import { type CanvasLayout, type MotionDesign, type MotionGraphic } from "./types";
 
 export const MOTION_MODEL = "opus";
 /** How long one call may take: several times what one normally does. */
@@ -77,7 +77,7 @@ export class MotionFailure extends Error {
 
 const REFUSED = {
   no_subscription: "Motion graphics use your Claude subscription and nothing billed separately. Sign in to Claude Code with your Claude account, then try again.",
-  paid_usage: "Your Claude plan is at or near its limit and paid extra usage is on for your account. Motion graphics stop there rather than use it. Try again when your plan resets.",
+  paid_usage: "Your Claude plan is at or near its limit and paid extra usage is on for your account. Motion graphics stop there rather than use it. Turn extra usage off in your claude.ai settings and try again in an hour, or wait until your plan resets.",
   unavailable: "Claude Code could not be started. Check that it is installed and signed in.",
   cancelled: "Stopped.",
 } as const;
@@ -158,7 +158,7 @@ export async function makeGraphic(request: MotionRequest, hooks: MakerHooks, opt
     if (attempt > 0) hooks.onStage("checking");
     const input = attempt === 0 ? asked : `${asked}\n\nYOUR LAST DESIGN could not be drawn:\n${JSON.stringify(answer.design)}\n\nWHY:\n${problems.join("\n")}\n\nReturn the whole answer again with this put right.`;
     answer = asObject(await caller({ system: DESIGNER_PROMPT, schema: DESIGN_SCHEMA, input, files: new Map(), effort: request.kind === "change" ? "low" : "medium", signal }));
-    const read = drawable(answer.design, request.from?.content);
+    const read = drawable(answer.design);
     if (read.ok) design = read.design;
     else problems = read.problems;
   }
@@ -170,7 +170,7 @@ export async function makeGraphic(request: MotionRequest, hooks: MakerHooks, opt
   for (let look = 0; look < LOOKS; look++) {
     try {
       hooks.onStage("looking");
-      const seen = await corrected(result.design, asked, request.from?.content, caller, options.sheet ?? contactSheet, signal);
+      const seen = await corrected(result.design, asked, request.from !== null, caller, options.sheet ?? contactSheet, signal);
       if (!seen) break;
       result = { ...result, design: seen };
       await hooks.onDraft(result);
@@ -199,13 +199,13 @@ function counted(caller: MotionCaller, hooks: MakerHooks): MotionCaller {
 }
 
 /** What the designer changed after seeing it, or null when it stands. */
-async function corrected(design: MotionDesign, asked: string, from: MotionContent | undefined, caller: MotionCaller, sheet: typeof contactSheet, signal: AbortSignal): Promise<MotionDesign | null> {
+async function corrected(design: MotionDesign, asked: string, existing: boolean, caller: MotionCaller, sheet: typeof contactSheet, signal: AbortSignal): Promise<MotionDesign | null> {
   const graphic = graphicOf(design);
   const files = new Map<string, Buffer>();
   const moments = momentsOf(design);
   files.set("wide.png", await sheet(graphic, { layout: "wide", at: moments, columns: 3, width: 560, signal }));
   files.set("tall.png", await sheet(graphic, { layout: "tall", at: moments, columns: 5, width: 330, signal }));
-  const warnings = warningsOf(design);
+  const warnings = warningsOf(design, existing);
   const answer = asObject(
     await caller({
       system: REVIEW_PROMPT,
@@ -217,7 +217,7 @@ async function corrected(design: MotionDesign, asked: string, from: MotionConten
     })
   );
   if (answer.good === true || answer.design === undefined) return null;
-  const read = drawable(answer.design, from);
+  const read = drawable(answer.design);
   if (!read.ok) {
     console.warn("[video motion] correction_refused", { problems: read.problems.length });
     return null;
@@ -234,30 +234,28 @@ export function momentsOf({ duration, intro, outro, poster }: Pick<MotionDesign,
 
 const graphicOf = (design: MotionDesign): MotionGraphic => ({ design, values: {}, style: {}, speed: 1, place: { x: 0, y: 0, scale: 1 } });
 
-/** Whether a design can be read, laid out and drawn on both canvases, also with the words of the graphic it comes `from`, and what is wrong when it cannot. */
-export function drawable(value: unknown, from?: Pick<MotionContent, "design" | "values">): { ok: true; design: MotionDesign } | { ok: false; problems: string[] } {
+/** Whether a design can be read, laid out and drawn on both canvases, and what is wrong when it cannot. */
+export function drawable(value: unknown): { ok: true; design: MotionDesign } | { ok: false; problems: string[] } {
   const read = readMotionDesign(value, { lenient: true });
   if (!read.ok) return { ok: false, problems: read.issues.slice(0, 40).map(saidOf) };
   // What was let through by being brought into range must read strictly from now on.
   const strict = readMotionDesign(read.value);
   if (!strict.ok) return { ok: false, problems: strict.issues.slice(0, 40).map(saidOf) };
-  let refused = undrawable(graphicOf(strict.value));
-  if (refused.length === 0 && from) {
-    refused = undrawable({ ...graphicOf(strict.value), values: carryValues(strict.value, from.design, from.values) }).map((i) => ({ ...i, message: `with its content now, ${i.message}` }));
-  }
+  const refused = undrawable(graphicOf(strict.value));
   return refused.length > 0 ? { ok: false, problems: refused.map(saidOf) } : { ok: true, design: strict.value };
 }
 
 const saidOf = (issue: CapabilityIssue) => `- ${issue.path || "/"}: ${issue.message}`;
 
 const SAID: Record<LayoutWarning["problem"], string> = {
-  cut: "its text does not fit even at its smallest, so the end is missing: give it more room, more lines or a shorter default",
+  cut: "its text does not fit even at its smallest, so the end is missing: give it more room or more lines",
   small: "its text had to be made very small to fit",
   outside: "its text leaves the canvas",
   crowded: "what it holds does not fit in its box",
 };
-function warningsOf(design: MotionDesign): string[] {
-  return (["wide", "tall"] as CanvasLayout[]).flatMap((layout) => layOut(graphicOf(design), layout).warnings.map((w) => `- ${layout}, "${w.layer}": ${SAID[w.problem]}`));
+/** `existing`: its words are the person's, and not to be shortened to fit. */
+function warningsOf(design: MotionDesign, existing: boolean): string[] {
+  return (["wide", "tall"] as CanvasLayout[]).flatMap((layout) => layOut(graphicOf(design), layout).warnings.map((w) => `- ${layout}, "${w.layer}": ${SAID[w.problem]}${w.problem === "cut" ? (existing ? "; the words stay as they are" : ", or a shorter default") : ""}`));
 }
 
 const asObject = (value: unknown): Record<string, unknown> => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {});
@@ -282,19 +280,6 @@ function resultOf(answer: Record<string, unknown>, design: MotionDesign, request
   };
 }
 
-/** The content without its pictures, which are the person's and mean nothing to the designer. */
-function wordsOf(design: MotionDesign, values: MotionValues): Record<string, unknown> {
-  return Object.fromEntries(
-    design.inputs.flatMap((input) => {
-      const value = values[input.id];
-      if (input.type === "image" || value === undefined) return [];
-      if (input.type !== "list" || !Array.isArray(value)) return [[input.id, value]];
-      const pictures = new Set(input.item.filter((f) => f.type === "image").map((f) => f.id));
-      return [[input.id, value.map((item) => Object.fromEntries(Object.entries(item).filter(([id]) => !pictures.has(id))))]];
-    })
-  );
-}
-
 /** What is asked, with the brand and the graphic it starts from. */
 export function brief({ kind, instruction, brand, from }: MotionRequest): string {
   const parts = [{ create: "Design a new motion graphic.", change: "Change an existing motion graphic.", variation: "Design a variation of an existing motion graphic: recognisably its sibling, with the difference that was asked for." }[kind]];
@@ -305,14 +290,14 @@ export function brief({ kind, instruction, brand, from }: MotionRequest): string
   }
   if (from) {
     const { design, values, style, speed } = from.content;
-    const now = { ...design, style: { palette: { ...design.style.palette, ...style.palette }, fonts: { ...design.style.fonts, ...style.fonts } } };
+    const now = { ...wordedDesign(design, values), style: { palette: { ...design.style.palette, ...style.palette }, fonts: { ...design.style.fonts, ...style.fonts } } };
     parts.push(`THE EXISTING GRAPHIC, "${from.name}":\n${JSON.stringify(now)}`);
-    if (Object.keys(values).length > 0) parts.push(`ITS CONTENT NOW, in place of its defaults:\n${JSON.stringify(wordsOf(design, values))}`);
     if (speed !== 1) parts.push(`ITS PACE: it is played at ${speed} times the pace of its design, so it lasts ${Math.round((design.duration / speed) * 10) / 10} seconds. That stays, so for a length asked for in seconds give a duration ${speed} times as long.`);
+    const words = "Its defaults are what it says now, in the person's own words: copy every one of them exactly, items of lists included, except where the request asks for other words, which you then write as the default. When items get a new field, fill it with what the request says or with what is already in the item, and leave it empty where neither tells you. Pictures are the person's too and stay with their items; you are not shown them.";
     parts.push(
       kind === "change"
-        ? "Change what the request asks and keep everything else as it is: the same ids of inputs and of the fields of their items for the same content, the same composition, the same words. To change what it says, give the input it belongs to the new words as its default, and a list as a whole, starting from its content now; leave the default of every other input exactly as it is in the design above. A request about pace changes times throughout, including duration, intro and outro. Keep its name unless the change makes it wrong. Return the whole graphic."
-        : "Keep the input ids that still mean the same, so its content can be carried over. Return the whole graphic."
+        ? `Change what the request asks and keep everything else as it is: the same ids of inputs and of the fields of their items for the same content, the same composition. ${words} A request about pace changes times throughout, including duration, intro and outro. Keep its name unless the change makes it wrong. Return the whole graphic.`
+        : `Keep the input ids that still mean the same. ${words} Return the whole graphic.`
     );
   }
   return parts.join("\n\n");

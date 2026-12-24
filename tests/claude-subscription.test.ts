@@ -140,6 +140,27 @@ describe("a call on the subscription", () => {
     expect(await modelCalls()).toHaveLength(1);
   });
 
+  it("asks again an hour after a warning, so extra usage that was turned off is noticed", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const week = { resetsAt: Date.now() / 1000 + 6 * 86_400 };
+      await play(PLAN, [INIT, limit({ ...week, status: "allowed_warning", overageStatus: "allowed" }), DONE]);
+      await ask();
+      await play(PLAN, [INIT, limit({ ...week, status: "allowed_warning" }), DONE]);
+      await expect(ask()).rejects.toMatchObject({ code: "paid_usage" });
+      vi.setSystemTime(Date.now() + 61 * 60_000);
+      await expect(ask()).resolves.toEqual({ said: "yes" });
+      await expect(ask()).resolves.toEqual({ said: "yes" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops when either sign of paid extra usage is given", async () => {
+    await play(PLAN, [INIT, limit({ overageStatus: "allowed", overageInUse: true })], true);
+    await expect(ask()).rejects.toMatchObject({ code: "paid_usage" });
+  });
+
   it("says that the plan is used up when that is why there is no answer", async () => {
     await play(PLAN, [INIT, limit({ status: "rejected" }), { type: "result", is_error: true, total_cost_usd: 0 }]);
     await expect(ask()).rejects.toMatchObject({ code: "plan_limit", message: expect.stringContaining("Try again when it resets") });

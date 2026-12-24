@@ -5,7 +5,7 @@
  * the judges.
  */
 import type { LayoutWarning } from "@/lib/video/motion/layout";
-import { keepValues, imagesOf, NO_PLACEMENT } from "@/lib/video/motion/design";
+import { contentOf, keepValues, imagesOf, NO_PLACEMENT } from "@/lib/video/motion/design";
 import type { GraphicSummary, JobStage, MonthUsage, MotionCategory, MotionContent, MotionJob } from "@/lib/video/motion/library-types";
 import { MOTION_LIMITS, type MotionGraphic, type MotionValues } from "@/lib/video/motion/types";
 import { TimeMap } from "@/lib/video/motion/timing";
@@ -146,7 +146,11 @@ export const setGraphicOps = (production: Production, clipId: string, graphic: M
 ];
 
 /** The library's current design in the place of a clip's, with what the video says and shows kept wherever the design still has a place for it. */
-export const refreshed = (graphic: MotionGraphic, latest: MotionContent): MotionGraphic => ({ ...graphic, design: latest.design, values: { ...latest.values, ...keepValues(latest.design, graphic.values) } });
+export function refreshed(graphic: MotionGraphic, latest: MotionContent): MotionGraphic {
+  // All it says, also what it never had to set because its design said so already.
+  const says = Object.fromEntries(Object.entries(contentOf(graphic.design, graphic.values)).filter(([, value]) => value !== null));
+  return { ...graphic, design: latest.design, values: { ...latest.values, ...keepValues(latest.design, says, latest.values) } };
+}
 
 /** How long a clip on its track may be, in frames: up to the clip after it. */
 export function lengthRange(production: Production, clip: GraphicsClip): { min: number; max: number } {

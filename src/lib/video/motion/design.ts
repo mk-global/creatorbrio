@@ -599,14 +599,28 @@ function fitted(value: MotionFieldValue, field: FieldInput): MotionFieldValue | 
   return undefined;
 }
 
+type Item = Record<string, MotionFieldValue>;
+type ListInput = Extract<MotionInput, { type: "list" }>;
+
+/** The first of `items` that says the same as `item` in every field of words or numbers both have; at least one must. */
+function sameItem(item: Item, items: readonly Item[], fields: readonly FieldInput[]): number {
+  const said = (field: FieldInput, one: Item) => field.type !== "image" && Object.hasOwn(one, field.id) && typeof one[field.id] === (field.type === "text" ? "string" : "number");
+  return items.findIndex((other) => {
+    const both = fields.filter((f) => said(f, item) && said(f, other));
+    return both.length > 0 && both.every((f) => item[f.id] === other[f.id]);
+  });
+}
+
 /**
  * The values that still fit a design whose inputs may have changed; the rest
  * fall back to the design's own. A list keeps its items when their fields
- * changed: a field that is gone is left out, and a new one is empty, because
- * the design's own words for it belong to other items.
+ * changed: a field that is gone is left out, and a new one takes what `filled`,
+ * the graphic's content now, has for an item that says the same. Without one
+ * it is empty, because words for another item would be wrong.
  */
-export function keepValues(design: MotionDesign, before: MotionValues): MotionValues {
+export function keepValues(design: MotionDesign, before: MotionValues, filled: MotionValues = {}): MotionValues {
   const kept: MotionValues = {};
+  const content = contentOf(design, filled);
   for (const input of design.inputs) {
     if (!Object.hasOwn(before, input.id)) continue;
     const had = before[input.id];
@@ -615,20 +629,25 @@ export function keepValues(design: MotionDesign, before: MotionValues): MotionVa
       if (value !== undefined) kept[input.id] = value;
       continue;
     }
-    if (!Array.isArray(had) || had.length < input.min) continue;
+    if (!Array.isArray(had) || (had.length === 0 && input.min > 0)) continue;
     let shared = had.length === 0;
-    const items = had.slice(0, input.max).map((item) =>
-      Object.fromEntries(input.item.map((field) => {
+    const items = had.slice(0, input.max).map((item) => {
+      const own = Object.fromEntries(input.item.flatMap((field) => {
         const value = Object.hasOwn(item, field.id) ? fitted(item[field.id], field) : undefined;
-        if (value !== undefined) shared = true;
-        return [field.id, value ?? emptyValue(field)];
-      }))
-    );
+        return value === undefined ? [] : [[field.id, value]];
+      }));
+      if (Object.keys(own).length > 0) shared = true;
+      const now = content[input.id] as Item[];
+      return { ...emptyItem(input), ...now[sameItem(own, now, input.item)], ...own };
+    });
+    while (items.length < input.min) items.push(emptyItem(input));
     // Items that share nothing with the old ones are another list.
     if (shared) kept[input.id] = items;
   }
   return kept;
 }
+
+const emptyItem = (input: ListInput): Item => Object.fromEntries(input.item.map((field) => [field.id, emptyValue(field)]));
 
 const sameValue = (a: unknown, b: unknown): boolean => {
   if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return a === b;
@@ -637,45 +656,66 @@ const sameValue = (a: unknown, b: unknown): boolean => {
   return keys.length === Object.keys(y).length && keys.every((k) => sameValue(x[k], y[k]));
 };
 
-/** Whether the designer left what an input says as it was. Fields that came, went or became another kind say nothing about the others. */
-function sameWords(input: MotionInput, old: MotionInput): boolean {
-  if (input.type === "image" || old.type === "image") return input.type === old.type;
-  if (input.type !== "list" || old.type !== "list") return sameValue(input.default, old.default);
-  const both = input.item.filter((f) => old.item.some((o) => o.id === f.id && o.type === f.type)).map((f) => f.id);
-  const words = (items: Record<string, MotionFieldValue>[]) => items.map((item) => Object.fromEntries(both.map((id) => [id, item[id]])));
-  return sameValue(words(input.default), words(old.default));
+/**
+ * The design with what one use of it says as its own words, which is how the
+ * designer sees a graphic: its answer then says what the graphic should say.
+ * Pictures are the person's and are not in it.
+ */
+export function wordedDesign(design: MotionDesign, given: MotionValues): MotionDesign {
+  const content = contentOf(design, given);
+  return {
+    ...design,
+    inputs: design.inputs.map((input): MotionInput => {
+      if (input.type === "image") return input;
+      if (input.type !== "list") return { ...input, default: content[input.id] } as MotionInput;
+      const pictures = Object.fromEntries(input.item.filter((f) => f.type === "image").map((f) => [f.id, null]));
+      return { ...input, default: (content[input.id] as Item[]).map((item) => ({ ...item, ...pictures })) };
+    }),
+  };
 }
 
-/**
- * What a graphic says and shows once the designer changed it: the content it
- * had, except where the designer gave an input another default, which is how a
- * request for other words is answered. Pictures always stay: the designer
- * cannot choose one.
- */
-export function carryValues(design: MotionDesign, was: MotionDesign, before: MotionValues): MotionValues {
-  const kept = keepValues(design, before);
+/** The pictures of a graphic on the design the designer made of it: those of a list go with the items that say the same as before. */
+function carryPictures(design: MotionDesign, before: MotionValues): MotionValues {
+  const kept: MotionValues = {};
   for (const input of design.inputs) {
-    const old = was.inputs.find((i) => i.id === input.id);
-    if (input.type === "image" || !(input.id in kept) || !old || sameWords(input, old)) continue;
-    const had = kept[input.id];
-    delete kept[input.id];
+    const had = before[input.id];
+    if (input.type === "image") {
+      const value = Object.hasOwn(before, input.id) && !Array.isArray(had) ? fitted(had, input) : undefined;
+      if (value) kept[input.id] = value;
+      continue;
+    }
     if (input.type !== "list" || !Array.isArray(had)) continue;
-    const pictures = input.item.filter((f) => f.type === "image").map((f) => f.id);
-    if (pictures.length > 0) kept[input.id] = input.default.map((item, i) => ({ ...item, ...Object.fromEntries(pictures.flatMap((id) => (had[i]?.[id] ? [[id, had[i][id]]] : []))) }));
+    const pictures = input.item.filter((f) => f.type === "image");
+    const left = [...had];
+    const found = input.default.map((item) => {
+      const at = sameItem(item, left, input.item);
+      return at === -1 ? undefined : left.splice(at, 1)[0];
+    });
+    // Items that were put in other words are the ones left over, in their order. With one more or one fewer nobody can tell.
+    const reworded = had.length === input.default.length;
+    const items = input.default.map((item, i) => {
+      const old = found[i] ?? (reworded ? left.shift() : undefined);
+      return { ...item, ...Object.fromEntries(pictures.map((f) => [f.id, (old && Object.hasOwn(old, f.id) ? fitted(old[f.id], f) : undefined) ?? null])) };
+    });
+    if (items.some((item) => pictures.some((f) => item[f.id] !== null))) kept[input.id] = items;
   }
   return kept;
 }
 
-/** The content of a changed design: `from` is what the designer was shown, `now` what the graphic holds since, if the person set anything meanwhile. */
+/**
+ * The content of a design the designer made from `from`, which it was shown
+ * with its words in place (`wordedDesign`): what its answer says, with the
+ * pictures. `now` is what the graphic holds since; what the person set
+ * meanwhile is theirs, whatever the designer wrote.
+ */
 export function carryContent(design: MotionDesign, from: Content, now: Content): Content {
-  const values = carryValues(design, from.design, now.values);
-  // What the person set while it was being made is theirs, whatever the designer wrote.
   const since = Object.fromEntries(Object.entries(now.values).filter(([id, value]) => !sameValue(value, from.values[id])));
+  const pictures = carryPictures(design, from.values);
   // The designer was shown the look with what was set by hand, so only what was set since is still to be laid over it.
   const changed = <T extends object>(a: T | undefined, b: T | undefined) => Object.fromEntries(Object.entries(a ?? {}).filter(([k, v]) => v !== (b as Record<string, unknown> | undefined)?.[k]));
   const [palette, fonts] = [changed(now.style.palette, from.style.palette), changed(now.style.fonts, from.style.fonts)];
   const style = { ...(Object.keys(palette).length > 0 ? { palette } : {}), ...(Object.keys(fonts).length > 0 ? { fonts } : {}) };
-  return { design, values: { ...values, ...keepValues(design, since) }, style, speed: now.speed };
+  return { design, values: { ...pictures, ...keepValues(design, since, pictures) }, style, speed: now.speed };
 }
 type Content = Pick<MotionGraphic, "design" | "values" | "style" | "speed">;
 
@@ -696,7 +736,7 @@ export function rebaseEdits(now: Content, from: Content, set: Omit<Content, "des
   };
   const [palette, fonts] = [over(now.style.palette ?? {}, from.style.palette ?? {}, set.style.palette ?? {}), over(now.style.fonts ?? {}, from.style.fonts ?? {}, set.style.fonts ?? {})];
   return {
-    values: keepValues(now.design, over(now.values, from.values, set.values)),
+    values: keepValues(now.design, over(now.values, from.values, set.values), now.values),
     style: { ...(Object.keys(palette).length > 0 ? { palette } : {}), ...(Object.keys(fonts).length > 0 ? { fonts } : {}) },
     speed: set.speed === from.speed ? now.speed : set.speed,
   };

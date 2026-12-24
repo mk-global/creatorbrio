@@ -10,6 +10,7 @@ import sharp from "sharp";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { drawable, type MotionCall } from "@/lib/video/motion/assistant";
+import { contentOf, wordedDesign } from "@/lib/video/motion/design";
 import type { GraphicSummary, GraphicView, MotionJob, MotionPreviewView } from "@/lib/video/motion/library-types";
 import { STARTERS } from "@/lib/video/motion/starters";
 import { FFMPEG_MISSING } from "./helpers/media-fixtures";
@@ -21,6 +22,9 @@ const answer = (id: string, change: Record<string, unknown> = {}) => ({
   name: "A made graphic", description: "It appears.", category: "quote", tags: ["Test"], editorial: { purpose: "p", useWhen: "u", avoidWhen: "a", mood: ["calm"], energy: "calm" }, note: "Made as you asked.",
   design: structuredClone(STARTERS.find((s) => s.id === `starter-${id}`)!.design), ...change,
 });
+
+/** The design of the graphic a request is about, as the designer is shown it. */
+const shownIn = (input: string) => JSON.parse(/THE EXISTING GRAPHIC, .*\n(.*)/.exec(input)![1]) as ReturnType<typeof answer>["design"];
 
 let workdir: string;
 let originalCwd: string;
@@ -246,13 +250,19 @@ describe("asking the designer", () => {
     const item = (n: number) => Object.fromEntries((list.type === "list" ? list.item : []).filter((f) => f.type === "text").map((f) => [f.id, `Mine ${n}`]));
     const saved = await call<{ graphic: GraphicView }>("graphic", "PUT", { id, body: { content: { values: { [list.id]: [item(1), item(2), item(3)] }, speed: 2 }, basedOn: before.revision } });
     const mine = saved.body.graphic.content.values[list.id] as Record<string, unknown>[];
-    const design = structuredClone(before.content.design);
-    const changed = design.inputs.find((i) => i.id === list.id)!;
-    if (changed.type === "list") changed.item.push({ id: "place", type: "text", label: "Place", max: 30, default: "" });
-    script = [() => ({ ...answer("timeline"), design }), fine];
+    script = [
+      (c) => {
+        const design = shownIn(c.input);
+        const changed = design.inputs.find((i) => i.id === list.id)!;
+        if (changed.type === "list") changed.item.push({ id: "place", type: "text", label: "Place", max: 30, default: "" });
+        return { ...answer("timeline"), design };
+      },
+      fine,
+    ];
     await ask({ kind: "change", graphicId: id, instruction: "Add the place to each event" });
     expect((await settled())[0].status).toBe("done");
-    expect((await graphic(id)).content.values[list.id]).toEqual(mine.map((e) => ({ ...e, place: "" })));
+    const { content } = await graphic(id);
+    expect(contentOf(content.design, content.values)[list.id]).toEqual(mine.map((e) => ({ ...e, place: "" })));
     expect(calls[0].input).toContain("played at 2 times the pace");
   });
 
@@ -263,8 +273,8 @@ describe("asking the designer", () => {
     const read = drawable(design("letter"));
     if (!read.ok) throw new Error(read.problems.join("\n"));
     from.content = { ...from.content, design: read.design, values: { people: Array.from({ length: 12 }, () => ({ who: "abcd ".repeat(38).trim() })) } };
-    const heavy = drawable(design("letter"), from.content as never);
-    expect(heavy).toMatchObject({ ok: false, problems: [expect.stringContaining("with its content now")] });
+    // The designer is shown the graphic with these words in it, so its answer holds them.
+    expect(drawable(wordedDesign(read.design, from.content.values as never))).toMatchObject({ ok: false, problems: [expect.stringContaining("by word instead of by letter")] });
     // The page says the same while it is being filled in, not that something broke.
     const { design: drawn, values } = from.content;
     const shown = await call<{ message: string }>("preview", "POST", { body: { graphic: { design: drawn, values }, layout: "wide", seconds: 5 } });
@@ -275,12 +285,14 @@ describe("asking the designer", () => {
   it("makes a variation asked for in words beside the original, which stays as it was", async () => {
     const id = "starter-lower-third";
     const before = await graphic(id);
-    script = [() => answer("lower-third", { name: "A warmer one" }), fine];
+    script = [(c) => answer("lower-third", { name: "A warmer one", design: shownIn(c.input) }), fine];
     await ask({ kind: "variation", graphicId: id, instruction: "The same, but warmer" });
     const [job] = await settled();
     expect(job).toMatchObject({ status: "done", kind: "variation" });
     expect(job.resultId).not.toBe(id);
-    expect(await graphic(job.resultId!)).toMatchObject({ name: "A warmer one", origin: "variation", parentId: id, content: { values: before.content.values, speed: before.content.speed } });
+    const made = await graphic(job.resultId!);
+    expect(made).toMatchObject({ name: "A warmer one", origin: "variation", parentId: id, content: { speed: before.content.speed } });
+    expect(contentOf(made.content.design, made.content.values)).toEqual(contentOf(before.content.design, before.content.values));
     expect(await graphic(id)).toEqual(before);
   });
 
@@ -288,12 +300,18 @@ describe("asking the designer", () => {
     const id = "starter-lower-third";
     const now = await graphic(id);
     await call("graphic", "PUT", { id, body: { content: { values: { name: "Meera", role: "Kept" } }, basedOn: now.revision } });
-    const renamed = structuredClone((await graphic(id)).content.design);
-    (renamed.inputs.find((i) => i.id === "name") as { default: string }).default = "Ravi";
-    script = [() => ({ ...answer("lower-third"), design: renamed }), fine];
+    script = [
+      (c) => {
+        const design = shownIn(c.input);
+        (design.inputs.find((i) => i.id === "name") as { default: string }).default = "Ravi";
+        return { ...answer("lower-third"), design };
+      },
+      fine,
+    ];
     await ask({ kind: "change", graphicId: id, instruction: "Change the name to Ravi" });
     await settled();
-    expect((await graphic(id)).content.values).toEqual({ role: "Kept" });
+    const { content } = await graphic(id);
+    expect(contentOf(content.design, content.values)).toMatchObject({ name: "Ravi", role: "Kept" });
   });
 
   it("makes two changes to one graphic one after the other, and keeps what the person saves while one is made", async () => {

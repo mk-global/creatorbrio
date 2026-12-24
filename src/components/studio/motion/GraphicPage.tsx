@@ -158,8 +158,10 @@ export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo }: Pro
     try {
       show(await api.editMotionGraphic(id, { details }));
       void library.reload();
+      return true;
     } catch (e) {
       toast(problemOf(e), { tone: "alert" });
+      return false;
     }
   };
 
@@ -312,7 +314,7 @@ export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo }: Pro
                 </div>
               </>
             )}
-            {tab === "about" && <GraphicDetailsForm key={JSON.stringify([graphic.name, graphic.description, graphic.category, graphic.tags, graphic.collection, graphic.brandId])} graphic={graphic} collections={[...new Set((library.graphics ?? []).flatMap((g) => (g.collection ? [g.collection] : [])))]} onSave={file} />}
+            {tab === "about" && <GraphicDetailsForm key={graphic.id} graphic={graphic} collections={[...new Set((library.graphics ?? []).flatMap((g) => (g.collection ? [g.collection] : [])))]} onSave={file} />}
             {tab === "versions" && (
               <VersionList
                 graphic={graphic}

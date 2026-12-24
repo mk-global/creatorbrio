@@ -74,10 +74,11 @@ There is no total and no budget for a person to set.
 A request that fails says why and stops nothing else, and one whose server stopped is told as that and never sent again by itself.
 A correction never replaces what the person saved in the meantime, and a change keeps what they set by hand while it was being made.
 What they set and have not saved yet is laid over the change when it arrives, only where they touched it (`rebaseEdits`).
-A change carries over what the graphic says and shows, except the words the request was about: the designer answers those with another default (`carryContent`), and pictures always stay.
-A list keeps its items when the change gives them other fields: one that is gone is left out, and a new one is empty until the person fills it (`keepValues`).
+The designer is shown a graphic with what it says now in place of the design's own words (`wordedDesign`), as with its colours, so its answer is what the graphic should say and nothing has to be guessed.
+Pictures are never shown to it: they are put back afterwards, those of a list with the items that say the same as before (`carryContent`).
+When an item was put in other words it is found by its place, unless items were added or taken out at the same time; then it has no picture rather than another item's.
+Content laid over a design that changed, such as a video's own over the library's version, keeps its items when their fields differ: one that is gone is left out, and a new one is taken from an item that says the same or is empty (`keepValues`).
 Words that no longer fit their field are cut to it.
-A changed design must also be drawable with the content the graphic has now, or it goes back to the designer with the reason.
 
 Claude is sent the request, the brand's name, colours, fonts and style words, the graphic it starts from with its words, and pictures of the graphic with a stand-in for every photograph.
 The person's own photographs and frames of their footage are never sent.
@@ -90,7 +91,7 @@ It covers graphics and changes a person asks for, one request at a time: nothing
 - The CLI gets an environment without any variable that chooses another account, provider or address.
 - Before a call, `claude auth status` must say that the CLI is signed in to claude.ai with a plan.
 - The CLI's first message says whether an API key is in use, for example one an old Console sign-in saved. The call is stopped before it answers.
-- A rate limit message says whether paid extra usage is in use. The call is stopped at once, and while extra usage is available and the plan is near its limit no further call is made, also not one that was about to start.
+- A rate limit message says whether paid extra usage is in use. The call is stopped at once, and while extra usage is available and the plan is near its limit no further call is made for an hour (until the reset once it was used), also not one that was about to start.
 - When the plan is used up, the person is told so.
 
 The first request that would use paid extra usage is only known by its first answer, so the account's own switch for extra usage (claude.ai, Settings, Usage) is what keeps it at nothing.
@@ -141,7 +142,6 @@ None of that exists yet, and nothing here is a stub for it.
 
 ## Known limits
 
-- Asking in words for the design's original wording changes nothing, because the designer's answer then looks like no change; clearing the field by hand does it.
 - An exit that starts the moment the entrance ends is stretched with the clip instead of keeping its pace.
 - An outline that draws itself has no fill when that fill is a gradient or a pattern.
 - Typefaces are the eight bundled families in latin and latin-ext; a brand's font is matched to the closest.

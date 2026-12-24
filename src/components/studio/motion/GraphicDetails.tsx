@@ -11,15 +11,22 @@ import { CATEGORY_LABELS } from "@/lib/video/studio/motion-library";
 const INPUT = "field !h-10 !px-3 !text-[14px]";
 const LABEL = "mb-1 block text-[12.5px] font-medium text-ink";
 
-export function GraphicDetailsForm({ graphic, collections, onSave }: { graphic: GraphicView; collections: readonly string[]; onSave: (details: GraphicDetails) => Promise<void> }) {
+interface Typed {
+  name: string;
+  description: string;
+  category: GraphicView["category"];
+  collection: string;
+  tags: string;
+  brandId: string | null;
+}
+
+export function GraphicDetailsForm({ graphic, collections, onSave }: { graphic: GraphicView; collections: readonly string[]; onSave: (details: GraphicDetails) => Promise<boolean> }) {
   const { brands } = useApp();
   const id = useId();
-  const [name, setName] = useState(graphic.name);
-  const [description, setDescription] = useState(graphic.description);
-  const [category, setCategory] = useState(graphic.category);
-  const [collection, setCollection] = useState(graphic.collection ?? "");
-  const [tags, setTags] = useState(graphic.tags.join(", "));
-  const [brandId, setBrandId] = useState(graphic.brandId);
+  // Only what is typed is kept here, so what a request or the star changes meanwhile shows in the rest.
+  const [typed, setTyped] = useState<Partial<Typed>>({});
+  const set = (change: Partial<Typed>) => setTyped((was) => ({ ...was, ...change }));
+  const { name, description, category, collection, tags, brandId }: Typed = { name: graphic.name, description: graphic.description, category: graphic.category, collection: graphic.collection ?? "", tags: graphic.tags.join(", "), brandId: graphic.brandId, ...typed };
   const [saving, setSaving] = useState(false);
   const list = [...new Set(tags.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean))].slice(0, 12);
   const changed = name.trim() !== graphic.name || description.trim() !== graphic.description || category !== graphic.category || collection.trim() !== (graphic.collection ?? "") || list.join() !== graphic.tags.join() || brandId !== graphic.brandId;
@@ -31,27 +38,27 @@ export function GraphicDetailsForm({ graphic, collections, onSave }: { graphic: 
         onSubmit={(e) => {
           e.preventDefault();
           setSaving(true);
-          void onSave({ name, description, category, collection: collection.trim() || null, tags: list, brandId }).finally(() => setSaving(false));
+          void onSave({ name, description, category, collection: collection.trim() || null, tags: list, brandId }).then((saved) => saved && setTyped({})).finally(() => setSaving(false));
         }}
       >
         <div>
           <label htmlFor={`${id}-name`} className={LABEL}>
             Name
           </label>
-          <input id={`${id}-name`} value={name} maxLength={80} required onChange={(e) => setName(e.target.value)} className={INPUT} />
+          <input id={`${id}-name`} value={name} maxLength={80} required onChange={(e) => set({ name: e.target.value })} className={INPUT} />
         </div>
         <div>
           <label htmlFor={`${id}-description`} className={LABEL}>
             Description
           </label>
-          <textarea id={`${id}-description`} value={description} maxLength={240} rows={2} onChange={(e) => setDescription(e.target.value)} className="field !min-h-[64px] !px-3 !text-[14px]" />
+          <textarea id={`${id}-description`} value={description} maxLength={240} rows={2} onChange={(e) => set({ description: e.target.value })} className="field !min-h-[64px] !px-3 !text-[14px]" />
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label htmlFor={`${id}-category`} className={LABEL}>
               Kind
             </label>
-            <select id={`${id}-category`} value={category} onChange={(e) => setCategory(e.target.value as typeof category)} className={INPUT}>
+            <select id={`${id}-category`} value={category} onChange={(e) => set({ category: e.target.value as typeof category })} className={INPUT}>
               {CATEGORIES.map((c) => (
                 <option key={c} value={c}>
                   {CATEGORY_LABELS[c]}
@@ -63,7 +70,7 @@ export function GraphicDetailsForm({ graphic, collections, onSave }: { graphic: 
             <label htmlFor={`${id}-brand`} className={LABEL}>
               Brand
             </label>
-            <select id={`${id}-brand`} value={brandId ?? ""} onChange={(e) => setBrandId(e.target.value || null)} className={INPUT}>
+            <select id={`${id}-brand`} value={brandId ?? ""} onChange={(e) => set({ brandId: e.target.value || null })} className={INPUT}>
               <option value="">Every brand</option>
               {brands.map((b) => (
                 <option key={b.id} value={b.id}>
@@ -77,7 +84,7 @@ export function GraphicDetailsForm({ graphic, collections, onSave }: { graphic: 
           <label htmlFor={`${id}-collection`} className={LABEL}>
             Collection
           </label>
-          <input id={`${id}-collection`} value={collection} maxLength={60} list={`${id}-collections`} placeholder="A name to keep graphics together" onChange={(e) => setCollection(e.target.value)} className={INPUT} />
+          <input id={`${id}-collection`} value={collection} maxLength={60} list={`${id}-collections`} placeholder="A name to keep graphics together" onChange={(e) => set({ collection: e.target.value })} className={INPUT} />
           <datalist id={`${id}-collections`}>
             {collections.map((c) => (
               <option key={c} value={c} />
@@ -88,7 +95,7 @@ export function GraphicDetailsForm({ graphic, collections, onSave }: { graphic: 
           <label htmlFor={`${id}-tags`} className={LABEL}>
             Tags, separated by commas
           </label>
-          <input id={`${id}-tags`} value={tags} onChange={(e) => setTags(e.target.value)} className={INPUT} />
+          <input id={`${id}-tags`} value={tags} onChange={(e) => set({ tags: e.target.value })} className={INPUT} />
         </div>
         <button type="submit" className="btn btn-primary btn-sm" disabled={!changed || saving || name.trim() === ""}>
           Save

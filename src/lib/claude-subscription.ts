@@ -26,7 +26,7 @@ import { parseStructuredResult, runStructuredClaude, type StructuredCliOutcome }
 export type SubscriptionRefusal = "no_subscription" | "paid_usage" | "unavailable" | "cancelled";
 
 const STATUS_WAIT_MS = 15_000;
-/** How long the plan's state holds when the CLI does not say when it resets. */
+/** How long a warning holds, after which one call may ask again: the person may have turned extra usage off. Also how long use of it holds when no reset time is given. */
 const HOLD_MS = 3_600_000;
 
 /** `env` without what would replace the stored sign-in: every `ANTHROPIC_` variable, provider switches and tokens. */
@@ -68,17 +68,19 @@ interface Limit {
   /** The plan answers no more until it resets. */
   out: boolean;
   resetsAt: number;
+  /** When it was said. */
+  at: number;
 }
 
 function limitOf(message: Record<string, unknown>): Limit | null {
   if (message.type !== "rate_limit_event") return null;
   const info = (message.rate_limit_info ?? {}) as Record<string, unknown>;
-  return { extra: info.overageStatus !== "rejected", using: info.isUsingOverage === true, near: info.status !== "allowed", out: info.status === "rejected", resetsAt: typeof info.resetsAt === "number" ? info.resetsAt * 1000 : Date.now() + HOLD_MS };
+  return { extra: info.overageStatus !== "rejected", using: info.isUsingOverage === true || info.overageInUse === true, at: Date.now(), near: info.status !== "allowed", out: info.status === "rejected", resetsAt: typeof info.resetsAt === "number" ? info.resetsAt * 1000 : Date.now() + HOLD_MS };
 }
 
 /** What the last call said of the plan's limit. */
 let last: Limit | null = null;
-const held = (): boolean => last !== null && (last.using || (last.extra && last.near)) && Date.now() < last.resetsAt;
+const held = (): boolean => last !== null && Date.now() < last.resetsAt && (last.using || (last.extra && last.near && Date.now() < last.at + HOLD_MS));
 
 /**
  * One structured call on the subscription, or why it was not made or was
