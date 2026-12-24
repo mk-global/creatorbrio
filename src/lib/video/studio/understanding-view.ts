@@ -3,8 +3,8 @@
  * (#534), which happens by itself once a video is ready: how many are done
  * and left, what is in hand, and whether anything needs the person. Pure.
  */
-import type { Moment, MomentKind } from "@/types/understanding";
-import type { CollectionUnderstandingView } from "./types";
+import type { Moment, MomentKind, PictureUse, StatementKind, Told } from "@/types/understanding";
+import type { CollectionUnderstandingView, MomentView } from "./types";
 
 export function understandingCounts(view: CollectionUnderstandingView) {
   const count = (...states: string[]) => view.media.filter((m) => states.includes(m.state)).length;
@@ -62,10 +62,63 @@ export const KIND_LABELS: Record<MomentKind, string> = {
   titles: "Titles",
 };
 
-/** The moments a person asked to see: the strongest only, or all, and of one kind or any. */
-export function momentsShown(moments: readonly Moment[], { strongest, kind }: { strongest: boolean; kind: MomentKind | "" }): Moment[] {
+/** How a moment is told, when it is not what happens in the story as we watch it. */
+export const TOLD_LABELS: Record<Exclude<Told, "now">, string> = {
+  recap: "Recap",
+  remembered: "A memory",
+  dreamed: "A dream",
+  imagined: "Imagined",
+  shown: "On a screen or as a clip",
+  performed: "Performed",
+};
+
+export const USE_LABELS: Record<PictureUse, string> = {
+  reaction: "Reaction",
+  hook: "Opening",
+  symbol: "Symbol",
+  cutaway: "Cutaway",
+  freeze: "Freeze frame",
+  transition: "Transition",
+  establishing: "Establishing",
+};
+
+export const STATEMENT_LABELS: Record<StatementKind, string> = {
+  belief: "Belief",
+  promise: "Promise",
+  refusal: "Refusal",
+  lie: "Lie",
+  admission: "Admission",
+  secret: "Secret",
+  decision: "Decision",
+  past: "About the past",
+};
+
+/** Who speaks to whom, in words. */
+export function speakers(by: string, to: string | null): string {
+  const speaker = by === "all" ? "Everyone" : by === "viewer" ? "An interviewer" : by;
+  return to === null ? speaker : `${speaker} to ${to === "all" ? "everyone" : to === "viewer" ? "the camera" : to}`;
+}
+
+/** What is said in a moment where it is sure who says it: neighbouring lines of one speaker to the same listener together. */
+export function saidShown(said: MomentView["said"]): { startUs: number; who: string; words: string }[] {
+  const shown: { startUs: number; who: string; words: string }[] = [];
+  let going = false;
+  for (const { startUs, by, to, sure, words } of said) {
+    const who = sure && by !== null && words !== "" ? speakers(by, to) : null;
+    if (who !== null) {
+      const last = shown.at(-1);
+      if (going && last?.who === who) last.words += ` ${words}`;
+      else shown.push({ startUs, who, words });
+    }
+    going = who !== null;
+  }
+  return shown;
+}
+
+/** The moments a person asked to see: only those that weigh most in the story, or all, and of one kind or any. */
+export function momentsShown<M extends Pick<Moment, "worth" | "kinds">>(moments: readonly M[], { strongest, kind }: { strongest: boolean; kind: MomentKind | "" }): M[] {
   return moments.filter((m) => (!strongest || m.worth === 3) && (kind === "" || m.kinds.includes(kind)));
 }
 
 /** The kinds these moments have, in the order they are listed everywhere. */
-export const kindsIn = (moments: readonly Moment[]): MomentKind[] => (Object.keys(KIND_LABELS) as MomentKind[]).filter((k) => moments.some((m) => m.kinds.includes(k)));
+export const kindsIn = (moments: readonly Pick<Moment, "kinds">[]): MomentKind[] => (Object.keys(KIND_LABELS) as MomentKind[]).filter((k) => moments.some((m) => m.kinds.includes(k)));

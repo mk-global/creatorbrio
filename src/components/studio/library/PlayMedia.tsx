@@ -7,7 +7,6 @@ import { mediaFileUrl } from "@/lib/video/studio/api";
 import type { MediaView } from "@/lib/video/studio/types";
 import { ReadinessLine } from "../create/LibraryMediaCard";
 import type { MediaReadiness } from "../create/useLibrary";
-import type { Moment } from "@/types/understanding";
 import { MomentList } from "./MomentList";
 
 export function PlayMedia({ mediaId, media, readiness, watched }: { mediaId: string; media: MediaView | undefined; readiness: MediaReadiness | undefined; watched: boolean }) {
@@ -16,10 +15,10 @@ export function PlayMedia({ mediaId, media, readiness, watched }: { mediaId: str
   useEffect(() => {
     for (const other of document.querySelectorAll("video")) if (other !== player.current) other.pause();
   }, []);
-  function play(moment: Moment) {
+  function play(atUs: number) {
     const video = player.current;
     if (!video) return;
-    video.currentTime = moment.startUs / 1_000_000;
+    video.currentTime = atUs / 1_000_000;
     void video.play().catch(() => undefined);
     video.scrollIntoView({ block: "center", behavior: "smooth" });
   }
