@@ -9,6 +9,7 @@ import { drawable } from "@/lib/video/motion/assistant";
 import { brandStyle, contrast } from "@/lib/video/motion/brand";
 import { MOTION } from "@/lib/video/motion/capability";
 import { coverage } from "@/lib/video/motion/coverage";
+import { refreshed } from "@/lib/video/studio/motion-library";
 import { carryContent, keepValues, NO_PLACEMENT, readMotionDesign, rebaseEdits, readMotionGraphic } from "@/lib/video/motion/design";
 import { emitMotion } from "@/lib/video/motion/emit";
 import { closestFont } from "@/lib/video/motion/fonts";
@@ -218,6 +219,43 @@ describe("what a changed design carries over", () => {
     const was = { design: old, values, style: {}, speed: 1 };
     expect(carryContent({ ...d, inputs: list(["Cy", "Di"]) }, was, was).values).toEqual({ people: [{ who: "Cy", face: photo }, { who: "Di", face: photo }] });
     expect(carryContent({ ...d, inputs: list(["A", "B"]) }, was, was).values).toEqual(values);
+  });
+});
+
+describe("a list whose items get other fields", () => {
+  const photo = { mediaId: "a".repeat(64) };
+  type Item = Record<string, unknown>;
+  const events = (fields: Item[], items: Item[], more: Item = {}): MotionDesign => {
+    const read = readMotionDesign({ ...design("quote"), inputs: [...design("quote").inputs, { id: "events", type: "list", label: "Events", min: 1, max: 6, item: fields, default: items, ...more }] });
+    if (!read.ok) throw new Error(JSON.stringify(read.issues));
+    return read.value;
+  };
+  const [year, title, face] = [{ id: "year", type: "number", label: "Year", min: 0, max: 3000 }, { id: "title", type: "text", label: "Title", max: 40 }, { id: "face", type: "image", label: "Face" }];
+  const sample = [{ year: 2008, title: "The first sketch" }, { year: 2012, title: "The crossing" }];
+  const mine = [{ year: 1911, title: "My first" }, { year: 1912, title: "My second" }, { year: 1913, title: "My third" }];
+  const from = { design: events([year, title], sample), values: { events: mine }, style: {}, speed: 1 };
+  const carried = (d: MotionDesign, was = from) => carryContent(d, was, was).values.events;
+
+  it("keeps the person's items when a field is added, and leaves the new one empty", () => {
+    expect(carried(events([year, title, face], sample))).toEqual(mine.map((e) => ({ ...e, face: null })));
+    const place = { id: "place", type: "text", label: "Place", max: 40 };
+    expect(carried(events([year, title, place], sample.map((e) => ({ ...e, place: "Lisbon" }))))).toEqual(mine.map((e) => ({ ...e, place: "" })));
+  });
+  it("keeps them when a field is taken away, shortened or changed into another kind", () => {
+    expect(carried(events([title], sample.map((e) => ({ title: e.title }))))).toEqual(mine.map((e) => ({ title: e.title })));
+    expect(carried(events([year, { ...title, max: 16 }], sample))).toEqual(mine);
+    const long = { ...from, values: { events: [{ year: 1, title: "Twenty letters or so" }] } };
+    expect(carried(events([year, { ...title, max: 16 }], sample), long)).toEqual([{ year: 1, title: "Twenty letters o" }]);
+    const worded = { id: "year", type: "text", label: "Year", max: 9 };
+    expect(carried(events([worded, title], sample.map((e) => ({ title: e.title, year: "In 2008" }))))).toEqual(mine.map((e) => ({ ...e, year: "" })));
+  });
+  it("takes the designer's list when its words are new or it is another list", () => {
+    expect(carryContent(events([year, title], [{ year: 1, title: "As asked" }]), from, from).values).not.toHaveProperty("events");
+    expect(carryContent(events([{ ...title, id: "other" }], [{ other: "x" }]), from, from).values).not.toHaveProperty("events");
+  });
+  it("keeps a video's own items, pictures too, when it takes the library's version", () => {
+    const own = { ...graphic(events([year, title, face], sample)), values: { events: [{ year: 5, title: "Ours", face: photo }] } };
+    expect(refreshed(own, { design: events([title, face], sample.map((e) => ({ title: e.title }))), values: {}, style: {}, speed: 1 }).values).toEqual({ events: [{ title: "Ours", face: photo }] });
   });
 });
 

@@ -120,7 +120,7 @@ function Overview({ library, filter, setFilter, words, setWords, brandId, setBra
           jobs={jobs.filter((j) => j.status === "running" || j.status === "failed")}
           onCancel={(j) => void api.controlMotionJob(j.id, "cancel").then(library.reload, (e) => toast(problemOf(e), { tone: "alert" }))}
           onDismiss={(j) => void api.controlMotionJob(j.id, "dismiss").then(library.setJobs, () => undefined)}
-          onAgain={(j) => void again(j)}
+          onAgain={again}
           onOpen={onOpen}
         />
       </div>

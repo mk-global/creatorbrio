@@ -111,6 +111,8 @@ export interface MotionUsage {
   estimatedUsd: number;
   /** Of `calls`, those stopped before they said what they used. */
   unpriced: number;
+  /** Of `unpriced`, those stopped because they did not run on the plan alone. */
+  outside?: number;
 }
 /** What the requests of one calendar month (UTC) used. */
 export interface MonthUsage extends MotionUsage {

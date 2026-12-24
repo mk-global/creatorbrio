@@ -2,6 +2,7 @@
 
 /** Requests being worked on, and those that could not be made with why and a way to try again (#528). */
 import { Loader2, TriangleAlert } from "lucide-react";
+import { useState } from "react";
 
 import type { MotionJob } from "@/lib/video/motion/library-types";
 import { jobStage } from "@/lib/video/studio/motion-library";
@@ -9,7 +10,13 @@ import { cn } from "@/lib/utils";
 
 const KIND: Record<MotionJob["kind"], string> = { create: "New graphic", change: "Change", variation: "Variation" };
 
-export function JobList({ jobs, onCancel, onDismiss, onAgain, onOpen }: { jobs: readonly MotionJob[]; onCancel: (job: MotionJob) => void; onDismiss: (job: MotionJob) => void; onAgain: (job: MotionJob) => void; onOpen?: (graphicId: string) => void }) {
+export function JobList({ jobs, onCancel, onDismiss, onAgain, onOpen }: { jobs: readonly MotionJob[]; onCancel: (job: MotionJob) => void; onDismiss: (job: MotionJob) => void; onAgain: (job: MotionJob) => Promise<unknown>; onOpen?: (graphicId: string) => void }) {
+  // A second click while the first is on its way would ask, and use the plan, twice.
+  const [asked, setAsked] = useState<string[]>([]);
+  const again = (job: MotionJob) => {
+    setAsked((ids) => [...ids, job.id]);
+    void onAgain(job).finally(() => setAsked((ids) => ids.filter((id) => id !== job.id)));
+  };
   if (jobs.length === 0) return null;
   return (
     <ul className="space-y-2" aria-label="Being made">
@@ -28,7 +35,7 @@ export function JobList({ jobs, onCancel, onDismiss, onAgain, onOpen }: { jobs: 
             </span>
             {failed ? (
               <>
-                <button type="button" className="btn btn-quiet btn-sm" onClick={() => onAgain(job)}>
+                <button type="button" className="btn btn-quiet btn-sm" disabled={asked.includes(job.id)} onClick={() => again(job)}>
                   Try again
                 </button>
                 <button type="button" className="btn btn-ghost btn-sm" onClick={() => onDismiss(job)}>

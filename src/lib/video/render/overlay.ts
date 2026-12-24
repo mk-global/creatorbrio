@@ -72,6 +72,9 @@ export async function overlayFonts(plan: Pick<RenderPlan, "graphics" | "canvas">
   return families.size === 0 ? own : [...own, ...(await graphicFonts(families))];
 }
 
+/** The most a preview document holds of its pictures, repeats included. */
+const PREVIEW_PICTURES_MAX = 48 * 1024 * 1024;
+
 const internal = (message: string) => new RenderFailure("permanent", "internal_error", message);
 
 /**
@@ -91,12 +94,15 @@ export function buildOverlay(plan: Pick<RenderPlan, "canvas" | "graphics" | "dur
   const shown = new Map<string, OverlayPicture>();
   /** Only an address handed out here may appear in the document. */
   const sources = new Set<string>();
+  let embedded = 0;
   const imageSrc = (ref: { mediaId: string; frameUs?: number }): string | undefined => {
     const picture = pictures.get(pictureKey(ref));
     if (!picture) {
       if (target === "export") throw internal("a motion graphic's picture was not prepared");
       return undefined;
     }
+    // A preview holds a picture once for every layer that shows it. Past what a page can take, its stand-in is drawn.
+    if (target === "preview" && (embedded += picture.bytes.length) > PREVIEW_PICTURES_MAX) return undefined;
     const src = target === "export" ? picturePath(picture) : `data:${picture.type};base64,${picture.bytes.toString("base64")}`;
     shown.set(picturePath(picture), picture);
     sources.add(src);

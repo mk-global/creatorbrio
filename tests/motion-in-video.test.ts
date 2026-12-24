@@ -13,6 +13,7 @@ import sharp, { type Sharp } from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { DEFAULT_CATALOG } from "@/lib/video/capabilities/catalog";
+import { MOTION_CAPABILITY } from "@/lib/video/motion/capability";
 import { graphicDocument } from "@/lib/video/motion/document";
 import { NO_PLACEMENT } from "@/lib/video/motion/design";
 import type { MotionContent } from "@/lib/video/motion/library-types";
@@ -23,7 +24,7 @@ import { newEditProduction } from "@/lib/video/production/new-production";
 import { chromeExecutable } from "@/lib/video/render/chrome";
 import { compile } from "@/lib/video/render/compile";
 import type { OverlayPicture } from "@/lib/video/render/execute-types";
-import { buildOverlay, EXPORT_OVERLAY_CSP, previewOverlayAt } from "@/lib/video/render/overlay";
+import { buildOverlay, EXPORT_OVERLAY_CSP, overlayFonts, previewOverlayAt } from "@/lib/video/render/overlay";
 import { OverlayBrowser, servedFiles } from "@/lib/video/render/overlay-browser";
 import { bundledFonts } from "@/lib/video/render/fonts";
 import { profileFor } from "@/lib/video/render/profile";
@@ -145,6 +146,18 @@ it("leaves the document of a video without motion graphics as it was", async () 
   expect(document.html).not.toMatch(/<img|Oswald|Playfair/);
   const policy = servedFiles(document, fonts).values().next().value!.headers.find((h) => h.name === "content-security-policy")!.value;
   expect(policy).toBe(EXPORT_OVERLAY_CSP);
+});
+
+it("holds only so much of its pictures in a preview, and draws a stand-in past that", async () => {
+  const bytes = Buffer.alloc(30 * 1024 * 1024, 7);
+  const picture: OverlayPicture = { mediaId: PHOTO, type: "image/png", bytes, sha256: "0".repeat(64) };
+  const graphic = { ...contentOf("character-intro"), values: { photo: { mediaId: PHOTO } }, place: NO_PLACEMENT };
+  const canvas = { ...REFERENCE.wide, fps: 30 };
+  const plan = { canvas, durationFrames: 60, graphics: ["a", "b"].map((clipId, trackIndex) => ({ clipId, trackId: clipId, trackIndex, capability: { ...MOTION_CAPABILITY, params: graphic }, startFrame: 0, durationFrames: 60 })) };
+  const fonts = await overlayFonts(plan as never, DEFAULT_CATALOG);
+  const embedded = (count: number) => buildOverlay({ ...plan, graphics: plan.graphics.slice(0, count) } as never, { catalog: DEFAULT_CATALOG, fonts, target: "preview", pictures: [picture] }).html.split("data:image/png").length - 1;
+  expect(embedded(1)).toBe(1);
+  expect(embedded(2)).toBe(1);
 });
 
 describe.skipIf(FFMPEG_MISSING)(`the pictures of a graphic${FFMPEG_MISSING ? ` (skipped: ${FFMPEG_MISSING})` : ""}`, () => {

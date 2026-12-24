@@ -239,6 +239,39 @@ describe("asking the designer", () => {
     expect(calls[0].input).toContain("Ada Finch");
   });
 
+  it("keeps the person's own list when a change gives its items another field, and tells the designer the pace", async () => {
+    const { id } = (await call<{ graphic: GraphicView }>("graphics", "POST", { body: { copyOf: "starter-timeline" } })).body.graphic;
+    const before = await graphic(id);
+    const list = before.content.design.inputs.find((i) => i.type === "list")!;
+    const item = (n: number) => Object.fromEntries((list.type === "list" ? list.item : []).filter((f) => f.type === "text").map((f) => [f.id, `Mine ${n}`]));
+    const saved = await call<{ graphic: GraphicView }>("graphic", "PUT", { id, body: { content: { values: { [list.id]: [item(1), item(2), item(3)] }, speed: 2 }, basedOn: before.revision } });
+    const mine = saved.body.graphic.content.values[list.id] as Record<string, unknown>[];
+    const design = structuredClone(before.content.design);
+    const changed = design.inputs.find((i) => i.id === list.id)!;
+    if (changed.type === "list") changed.item.push({ id: "place", type: "text", label: "Place", max: 30, default: "" });
+    script = [() => ({ ...answer("timeline"), design }), fine];
+    await ask({ kind: "change", graphicId: id, instruction: "Add the place to each event" });
+    expect((await settled())[0].status).toBe("done");
+    expect((await graphic(id)).content.values[list.id]).toEqual(mine.map((e) => ({ ...e, place: "" })));
+    expect(calls[0].input).toContain("played at 2 times the pace");
+  });
+
+  it("sends a change back when it cannot be drawn with the words the graphic has", async () => {
+    const from = { name: "x", content: { design: answer("quote").design, values: {} as Record<string, unknown>, style: {}, speed: 1 } };
+    const people = { id: "people", type: "list", label: "People", min: 1, max: 12, item: [{ id: "who", type: "text", label: "Who", max: 200 }], default: [{ who: "Ann" }] };
+    const design = (by: string) => ({ ...answer("quote").design, inputs: [...answer("quote").design.inputs, people], layers: [{ type: "repeat", input: "people", layout: "column", box: { x: 0, y: 0, w: 100, h: 100 }, children: [{ type: "text", text: "{{item.who}}", font: "body", weight: 400, size: 12, minSize: 12, maxLines: 6, color: "$text", reveal: { by, effect: "fade", at: 0, duration: 0.5 } }] }] });
+    const read = drawable(design("letter"));
+    if (!read.ok) throw new Error(read.problems.join("\n"));
+    from.content = { ...from.content, design: read.design, values: { people: Array.from({ length: 12 }, () => ({ who: "abcd ".repeat(38).trim() })) } };
+    const heavy = drawable(design("letter"), from.content as never);
+    expect(heavy).toMatchObject({ ok: false, problems: [expect.stringContaining("with its content now")] });
+    // The page says the same while it is being filled in, not that something broke.
+    const { design: drawn, values } = from.content;
+    const shown = await call<{ message: string }>("preview", "POST", { body: { graphic: { design: drawn, values }, layout: "wide", seconds: 5 } });
+    expect(shown.status).toBe(422);
+    expect(JSON.stringify(shown.body)).toContain("reveal long text by word");
+  });
+
   it("makes a variation asked for in words beside the original, which stays as it was", async () => {
     const id = "starter-lower-third";
     const before = await graphic(id);

@@ -24,6 +24,7 @@ import { authorize, run, type ApiContext } from "@/lib/video/production/api/hand
 import { errorResponse, HttpFailure, okResponse, readJsonObject, selectFields } from "@/lib/video/production/api/http";
 import { previewPictures } from "@/lib/video/render/pictures";
 import { brandStyle } from "./brand";
+import { undrawable } from "./capability";
 import { NO_PLACEMENT, imagesOf, readMotionGraphic } from "./design";
 import { graphicDocument, naturalFrames, PREVIEW_FPS } from "./document";
 import { motionJobs, TooManyJobs } from "./jobs";
@@ -186,6 +187,8 @@ function layoutOf(value: unknown): CanvasLayout {
 }
 
 async function preview(ctx: ApiContext, graphic: MotionGraphic, layout: CanvasLayout, seconds?: number): Promise<Response> {
+  const refused = undrawable(graphic);
+  if (refused.length > 0) throw new InvalidGraphic(refused);
   const pictures = imagesOf(graphic);
   const records = new Map<string, NonNullable<Awaited<ReturnType<typeof ctx.media.get>>>>();
   for (const { mediaId } of pictures) {

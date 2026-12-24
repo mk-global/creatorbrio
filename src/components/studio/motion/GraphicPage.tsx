@@ -259,7 +259,7 @@ export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo }: Pro
                   jobs={jobs.filter((j) => j.status === "running" || j.status === "failed")}
                   onCancel={(j) => void api.controlMotionJob(j.id, "cancel").then(library.reload, (e) => toast(problemOf(e), { tone: "alert" }))}
                   onDismiss={(j) => void api.controlMotionJob(j.id, "dismiss").then(library.setJobs, () => undefined)}
-                  onAgain={(j) => void request(j.instruction).then((asked) => (asked ? api.controlMotionJob(j.id, "dismiss").then(library.setJobs, () => undefined) : undefined))}
+                  onAgain={(j) => request(j.instruction).then((asked) => (asked ? api.controlMotionJob(j.id, "dismiss").then(library.setJobs, () => undefined) : undefined))}
                 />
               </div>
             )}
@@ -312,7 +312,7 @@ export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo }: Pro
                 </div>
               </>
             )}
-            {tab === "about" && <GraphicDetailsForm key={`${graphic.name}${graphic.updatedAt}`} graphic={graphic} collections={[...new Set((library.graphics ?? []).flatMap((g) => (g.collection ? [g.collection] : [])))]} onSave={file} />}
+            {tab === "about" && <GraphicDetailsForm key={JSON.stringify([graphic.name, graphic.description, graphic.category, graphic.tags, graphic.collection, graphic.brandId])} graphic={graphic} collections={[...new Set((library.graphics ?? []).flatMap((g) => (g.collection ? [g.collection] : [])))]} onSave={file} />}
             {tab === "versions" && (
               <VersionList
                 graphic={graphic}

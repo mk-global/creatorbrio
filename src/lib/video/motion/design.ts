@@ -588,14 +588,44 @@ export function readMotionGraphic(value: unknown): Reading<MotionGraphic> {
   return reading(r, graphic);
 }
 
-/** The values that still fit a design whose inputs may have changed; the rest fall back to the design's own. */
+/** A value as a field takes it now: cut or brought into range when it has less room, undefined when it is of another kind. */
+function fitted(value: MotionFieldValue, field: FieldInput): MotionFieldValue | undefined {
+  // A lenient reader drops pictures, which are a designer's to leave out and a person's to keep.
+  for (const lenient of field.type === "image" ? [false] : [false, true]) {
+    const r = new DesignReader(lenient);
+    const read = new DesignParser(r).fieldValue(value as unknown as JsonValue, "", field);
+    if (r.ok) return read;
+  }
+  return undefined;
+}
+
+/**
+ * The values that still fit a design whose inputs may have changed; the rest
+ * fall back to the design's own. A list keeps its items when their fields
+ * changed: a field that is gone is left out, and a new one is empty, because
+ * the design's own words for it belong to other items.
+ */
 export function keepValues(design: MotionDesign, before: MotionValues): MotionValues {
   const kept: MotionValues = {};
   for (const input of design.inputs) {
-    if (!(input.id in before)) continue;
-    const r = new DesignReader(false);
-    const one = values(r, { [input.id]: before[input.id] } as unknown as JsonValue, "", design);
-    if (r.ok && input.id in one) kept[input.id] = one[input.id];
+    if (!Object.hasOwn(before, input.id)) continue;
+    const had = before[input.id];
+    if (input.type !== "list") {
+      const value = Array.isArray(had) ? undefined : fitted(had, input);
+      if (value !== undefined) kept[input.id] = value;
+      continue;
+    }
+    if (!Array.isArray(had) || had.length < input.min) continue;
+    let shared = had.length === 0;
+    const items = had.slice(0, input.max).map((item) =>
+      Object.fromEntries(input.item.map((field) => {
+        const value = Object.hasOwn(item, field.id) ? fitted(item[field.id], field) : undefined;
+        if (value !== undefined) shared = true;
+        return [field.id, value ?? emptyValue(field)];
+      }))
+    );
+    // Items that share nothing with the old ones are another list.
+    if (shared) kept[input.id] = items;
   }
   return kept;
 }
@@ -607,6 +637,15 @@ const sameValue = (a: unknown, b: unknown): boolean => {
   return keys.length === Object.keys(y).length && keys.every((k) => sameValue(x[k], y[k]));
 };
 
+/** Whether the designer left what an input says as it was. Fields that came, went or became another kind say nothing about the others. */
+function sameWords(input: MotionInput, old: MotionInput): boolean {
+  if (input.type === "image" || old.type === "image") return input.type === old.type;
+  if (input.type !== "list" || old.type !== "list") return sameValue(input.default, old.default);
+  const both = input.item.filter((f) => old.item.some((o) => o.id === f.id && o.type === f.type)).map((f) => f.id);
+  const words = (items: Record<string, MotionFieldValue>[]) => items.map((item) => Object.fromEntries(both.map((id) => [id, item[id]])));
+  return sameValue(words(input.default), words(old.default));
+}
+
 /**
  * What a graphic says and shows once the designer changed it: the content it
  * had, except where the designer gave an input another default, which is how a
@@ -617,7 +656,7 @@ export function carryValues(design: MotionDesign, was: MotionDesign, before: Mot
   const kept = keepValues(design, before);
   for (const input of design.inputs) {
     const old = was.inputs.find((i) => i.id === input.id);
-    if (input.type === "image" || !(input.id in kept) || !old || !("default" in old) || sameValue(input.default, old.default)) continue;
+    if (input.type === "image" || !(input.id in kept) || !old || sameWords(input, old)) continue;
     const had = kept[input.id];
     delete kept[input.id];
     if (input.type !== "list" || !Array.isArray(had)) continue;

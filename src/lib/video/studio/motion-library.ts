@@ -34,10 +34,10 @@ const STAGES: Record<JobStage, string> = {
 export const jobStage = (job: Pick<MotionJob, "stage" | "resultId">): string => (job.resultId ? "Ready to use. Taking one more look at it" : STAGES[job.stage]);
 
 /** What this month's requests used, in a sentence; null while nothing was asked for. */
-export function usageSaid({ requests, calls, estimatedUsd, unpriced }: MonthUsage): string | null {
+export function usageSaid({ requests, calls, estimatedUsd, unpriced, outside = 0 }: MonthUsage): string | null {
   if (calls === 0) return null;
   const n = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
-  return `This month: ${n(requests, "request")}, ${n(calls, "call")} to Claude on your subscription, not billed separately. At list prices that is about $${estimatedUsd.toFixed(2)}${unpriced > 0 ? `, without ${n(unpriced, "stopped call")}` : ""}.`;
+  return `This month: ${n(requests, "request")}, ${n(calls, "call")} to Claude on your subscription${outside > 0 ? "" : ", not billed separately"}. At list prices that is about $${estimatedUsd.toFixed(2)}${unpriced > 0 ? `, without ${n(unpriced, "stopped call")}` : ""}.${outside > 0 ? ` ${n(outside, "call")} did not run on your plan alone and ${outside === 1 ? "was" : "were"} stopped: look at Usage in your claude.ai settings.` : ""}`;
 }
 
 export interface LibraryFilter {
@@ -145,7 +145,7 @@ export const setGraphicOps = (production: Production, clipId: string, graphic: M
   { op: "setGraphicParams", clipId, params: graphic as unknown as JsonValue },
 ];
 
-/** The library's current design in the place of a clip's, with what the video says and shows kept. */
+/** The library's current design in the place of a clip's, with what the video says and shows kept wherever the design still has a place for it. */
 export const refreshed = (graphic: MotionGraphic, latest: MotionContent): MotionGraphic => ({ ...graphic, design: latest.design, values: { ...latest.values, ...keepValues(latest.design, graphic.values) } });
 
 /** How long a clip on its track may be, in frames: up to the clip after it. */

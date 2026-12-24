@@ -84,12 +84,13 @@ export class MotionJobs {
     return stored.usage?.find((u) => u.month === month) ?? { month, requests: 0, calls: 0, estimatedUsd: 0, unpriced: 0 };
   }
 
-  private async record(id: string, { estimatedUsd }: CallUsage): Promise<void> {
-    console.info("[video motion] call_made", { jobId: id, estimatedUsd });
+  private async record(id: string, { estimatedUsd, outside }: CallUsage): Promise<void> {
+    console.info("[video motion] call_made", { jobId: id, estimatedUsd, ...(outside ? { outside } : {}) });
     const month = monthNow();
     await this.edit((stored) => {
       const add = (to: MotionUsage) => {
         to.calls++;
+        if (outside) to.outside = (to.outside ?? 0) + 1;
         if (estimatedUsd === null) to.unpriced++;
         else to.estimatedUsd = Math.round((to.estimatedUsd + estimatedUsd) * 1e6) / 1e6;
       };

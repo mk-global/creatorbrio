@@ -25,7 +25,7 @@ import { OVERRIDE_VARIABLES } from "@/lib/video/autopilot/runtime";
 import type { CapabilityIssue } from "@/lib/video/capabilities/types";
 import type { Brand } from "@/types/brand";
 import { brandStyle } from "./brand";
-import { readMotionDesign } from "./design";
+import { carryValues, readMotionDesign } from "./design";
 import { contactSheet } from "./document";
 import { undrawable } from "./capability";
 import { layOut, type LayoutWarning } from "./layout";
@@ -63,19 +63,23 @@ export interface MotionCall {
 export interface CallUsage {
   /** What it would have cost at list prices, as the CLI estimates it; null when it was stopped before it said. */
   estimatedUsd: number | null;
+  /** It was stopped because it did not run on the plan alone, so what it used until then may be billed. */
+  outside?: true;
 }
 export type MotionCaller = (call: MotionCall) => Promise<unknown>;
 
 /** Why a graphic could not be made, in words for the person. */
 export class MotionFailure extends Error {
-  constructor(readonly code: "assistant_unavailable" | "assistant_failed" | "no_subscription" | "plan_limit" | "timed_out" | "design_refused" | "cancelled", message: string) {
+  constructor(readonly code: "assistant_unavailable" | "assistant_failed" | "no_subscription" | "paid_usage" | "plan_limit" | "timed_out" | "design_refused" | "cancelled", message: string) {
     super(message);
   }
 }
 
 const REFUSED = {
   no_subscription: "Motion graphics use your Claude subscription and nothing billed separately. Sign in to Claude Code with your Claude account, then try again.",
-  plan_limit: "Your Claude plan is at its limit, and motion graphics never use paid extra usage. Try again when your plan resets.",
+  paid_usage: "Your Claude plan is at or near its limit and paid extra usage is on for your account. Motion graphics stop there rather than use it. Try again when your plan resets.",
+  unavailable: "Claude Code could not be started. Check that it is installed and signed in.",
+  cancelled: "Stopped.",
 } as const;
 
 /** The Claude CLI as the designer's caller: the chosen model and effort, the person's subscription, nothing from their settings. */
@@ -90,17 +94,18 @@ export const claudeMotionCaller = (model = MOTION_MODEL): MotionCaller => async 
     env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(ANSWER_TOKENS);
     const call = await runOnSubscription(args, workDir, listed.length > 0 ? `${input}\n\nPICTURE FILES to read:\n${listed.join("\n")}` : input, TIMEOUT_MS, signal, env);
     if (call.refused) {
-      if (call.started) used?.({ estimatedUsd: null });
-      throw new MotionFailure(call.refused, REFUSED[call.refused]);
+      if (call.started) used?.({ estimatedUsd: null, outside: true });
+      throw new MotionFailure(call.refused === "unavailable" ? "assistant_unavailable" : call.refused, REFUSED[call.refused]);
     }
     const { outcome } = call;
     const result = parseStructuredResult(outcome.stdout);
     const cost = result?.total_cost_usd;
     if (!outcome.startError) used?.({ estimatedUsd: typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : null });
     if (outcome.cancelled) throw new MotionFailure("cancelled", "Stopped.");
-    if (outcome.startError) throw new MotionFailure("assistant_unavailable", "Claude Code could not be started. Check that it is installed and signed in.");
+    if (outcome.startError) throw new MotionFailure("assistant_unavailable", REFUSED.unavailable);
     if (outcome.timedOut) throw new MotionFailure("timed_out", "This took too long. Try again, or describe something simpler.");
     if (outcome.exitCode === 0 && result && !result.is_error && result.structured_output !== undefined) return result.structured_output;
+    if (call.atLimit) throw new MotionFailure("plan_limit", "Your Claude plan is at its limit. Try again when it resets.");
     throw new MotionFailure(result && (result.total_cost_usd ?? 0) > 0 ? "assistant_failed" : "assistant_unavailable", result && (result.total_cost_usd ?? 0) > 0 ? "Claude did not finish this graphic. Try again." : "Claude did not answer. Check that Claude Code is signed in and has usage left.");
   } finally {
     await rm(workDir, { recursive: true, force: true });
@@ -153,7 +158,7 @@ export async function makeGraphic(request: MotionRequest, hooks: MakerHooks, opt
     if (attempt > 0) hooks.onStage("checking");
     const input = attempt === 0 ? asked : `${asked}\n\nYOUR LAST DESIGN could not be drawn:\n${JSON.stringify(answer.design)}\n\nWHY:\n${problems.join("\n")}\n\nReturn the whole answer again with this put right.`;
     answer = asObject(await caller({ system: DESIGNER_PROMPT, schema: DESIGN_SCHEMA, input, files: new Map(), effort: request.kind === "change" ? "low" : "medium", signal }));
-    const read = drawable(answer.design);
+    const read = drawable(answer.design, request.from?.content);
     if (read.ok) design = read.design;
     else problems = read.problems;
   }
@@ -165,7 +170,7 @@ export async function makeGraphic(request: MotionRequest, hooks: MakerHooks, opt
   for (let look = 0; look < LOOKS; look++) {
     try {
       hooks.onStage("looking");
-      const seen = await corrected(result.design, asked, caller, options.sheet ?? contactSheet, signal);
+      const seen = await corrected(result.design, asked, request.from?.content, caller, options.sheet ?? contactSheet, signal);
       if (!seen) break;
       result = { ...result, design: seen };
       await hooks.onDraft(result);
@@ -194,7 +199,7 @@ function counted(caller: MotionCaller, hooks: MakerHooks): MotionCaller {
 }
 
 /** What the designer changed after seeing it, or null when it stands. */
-async function corrected(design: MotionDesign, asked: string, caller: MotionCaller, sheet: typeof contactSheet, signal: AbortSignal): Promise<MotionDesign | null> {
+async function corrected(design: MotionDesign, asked: string, from: MotionContent | undefined, caller: MotionCaller, sheet: typeof contactSheet, signal: AbortSignal): Promise<MotionDesign | null> {
   const graphic = graphicOf(design);
   const files = new Map<string, Buffer>();
   const moments = momentsOf(design);
@@ -212,7 +217,7 @@ async function corrected(design: MotionDesign, asked: string, caller: MotionCall
     })
   );
   if (answer.good === true || answer.design === undefined) return null;
-  const read = drawable(answer.design);
+  const read = drawable(answer.design, from);
   if (!read.ok) {
     console.warn("[video motion] correction_refused", { problems: read.problems.length });
     return null;
@@ -229,14 +234,17 @@ export function momentsOf({ duration, intro, outro, poster }: Pick<MotionDesign,
 
 const graphicOf = (design: MotionDesign): MotionGraphic => ({ design, values: {}, style: {}, speed: 1, place: { x: 0, y: 0, scale: 1 } });
 
-/** Whether a design can be read, laid out and drawn on both canvases, and what is wrong when it cannot. */
-export function drawable(value: unknown): { ok: true; design: MotionDesign } | { ok: false; problems: string[] } {
+/** Whether a design can be read, laid out and drawn on both canvases, also with the words of the graphic it comes `from`, and what is wrong when it cannot. */
+export function drawable(value: unknown, from?: Pick<MotionContent, "design" | "values">): { ok: true; design: MotionDesign } | { ok: false; problems: string[] } {
   const read = readMotionDesign(value, { lenient: true });
   if (!read.ok) return { ok: false, problems: read.issues.slice(0, 40).map(saidOf) };
   // What was let through by being brought into range must read strictly from now on.
   const strict = readMotionDesign(read.value);
   if (!strict.ok) return { ok: false, problems: strict.issues.slice(0, 40).map(saidOf) };
-  const refused = undrawable(graphicOf(strict.value));
+  let refused = undrawable(graphicOf(strict.value));
+  if (refused.length === 0 && from) {
+    refused = undrawable({ ...graphicOf(strict.value), values: carryValues(strict.value, from.design, from.values) }).map((i) => ({ ...i, message: `with its content now, ${i.message}` }));
+  }
   return refused.length > 0 ? { ok: false, problems: refused.map(saidOf) } : { ok: true, design: strict.value };
 }
 
@@ -296,13 +304,14 @@ export function brief({ kind, instruction, brand, from }: MotionRequest): string
     parts.push(`THE BRAND: ${brand.name || "unnamed"}${brand.styleKeywords.length > 0 ? `, ${brand.styleKeywords.join(", ")}` : ""}\nUse this style unless the request asks for something else: ${JSON.stringify(style)}. Let the brand's character show in shapes, pace and type as well as colour.`);
   }
   if (from) {
-    const { design, values, style } = from.content;
+    const { design, values, style, speed } = from.content;
     const now = { ...design, style: { palette: { ...design.style.palette, ...style.palette }, fonts: { ...design.style.fonts, ...style.fonts } } };
     parts.push(`THE EXISTING GRAPHIC, "${from.name}":\n${JSON.stringify(now)}`);
     if (Object.keys(values).length > 0) parts.push(`ITS CONTENT NOW, in place of its defaults:\n${JSON.stringify(wordsOf(design, values))}`);
+    if (speed !== 1) parts.push(`ITS PACE: it is played at ${speed} times the pace of its design, so it lasts ${Math.round((design.duration / speed) * 10) / 10} seconds. That stays, so for a length asked for in seconds give a duration ${speed} times as long.`);
     parts.push(
       kind === "change"
-        ? "Change what the request asks and keep everything else as it is: the same input ids for the same content, the same composition, the same words. To change what it says, give the input it belongs to the new words as its default; leave the default of every other input exactly as it is in the design above. A request about pace changes times throughout, including duration, intro and outro. Keep its name unless the change makes it wrong. Return the whole graphic."
+        ? "Change what the request asks and keep everything else as it is: the same ids of inputs and of the fields of their items for the same content, the same composition, the same words. To change what it says, give the input it belongs to the new words as its default, and a list as a whole, starting from its content now; leave the default of every other input exactly as it is in the design above. A request about pace changes times throughout, including duration, intro and outro. Keep its name unless the change makes it wrong. Return the whole graphic."
         : "Keep the input ids that still mean the same, so its content can be carried over. Return the whole graphic."
     );
   }
