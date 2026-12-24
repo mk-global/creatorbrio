@@ -24,6 +24,8 @@ export const TIME_RULE = ":root{--t:0s}";
  */
 const TIME_ANCHOR = `<style>\n${TIME_RULE}`;
 export const PREVIEW_META = `<meta http-equiv="Content-Security-Policy" content="${PREVIEW_OVERLAY_CSP}">`;
+/** The same for a document whose motion graphics show pictures (#528), which it carries inside. */
+export const PREVIEW_PICTURES_META = `<meta http-equiv="Content-Security-Policy" content="${PREVIEW_OVERLAY_CSP}; img-src data:">`;
 
 /**
  * The preview document showing `frame`: `--t` set to the frame's centre and
@@ -32,12 +34,24 @@ export const PREVIEW_META = `<meta http-equiv="Content-Security-Policy" content=
  * it carries its fonts and its CSP inside.
  */
 export function previewOverlayAt(doc: Pick<OverlayDocument, "html">, frame: number, fps: number): string {
-  if (!doc.html.includes(PREVIEW_META)) throw new RenderFailure("permanent", "internal_error", "only a preview overlay document can be shown in the preview");
+  return overlayFrom(doc, overlayTimeSeconds(frame, fps), true);
+}
+
+/**
+ * The preview document playing by itself from a moment (#528): the same time
+ * rule without the pause, so its animations run in the browser's own time from
+ * there. The Motion Graphics Library plays a graphic this way.
+ */
+export function previewOverlayPlaying(doc: Pick<OverlayDocument, "html">, fromSeconds: number): string {
+  return overlayFrom(doc, fromSeconds, false);
+}
+
+function overlayFrom(doc: Pick<OverlayDocument, "html">, seconds: number, paused: boolean): string {
+  if (!doc.html.includes(PREVIEW_META) && !doc.html.includes(PREVIEW_PICTURES_META)) throw new RenderFailure("permanent", "internal_error", "only a preview overlay document can be shown in the preview");
   const first = doc.html.indexOf(TIME_ANCHOR);
   if (first < 0 || doc.html.indexOf(TIME_ANCHOR, first + 1) >= 0) {
     throw new RenderFailure("permanent", "internal_error", "the overlay document's time rule is missing or repeated");
   }
-  const t = overlayTimeSeconds(frame, fps).toFixed(6);
-  const anchor = `<style>\n:root{--t:${t}s} *,*::before,*::after{animation-play-state:paused !important}`;
+  const anchor = `<style>\n:root{--t:${seconds.toFixed(6)}s}${paused ? " *,*::before,*::after{animation-play-state:paused !important}" : ""}`;
   return doc.html.slice(0, first) + anchor + doc.html.slice(first + TIME_ANCHOR.length);
 }

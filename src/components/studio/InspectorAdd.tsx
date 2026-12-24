@@ -2,7 +2,8 @@
 
 /**
  * The Inspector with nothing selected (#150): add a title card, a lower third
- * or timed captions at the playhead, each as one change set, then select it.
+ * or timed captions at the playhead, each as one change set, then select it;
+ * or a graphic of the Motion Graphics Library (#528).
  */
 import { useState } from "react";
 import { Captions, Heading, IdCard, type LucideIcon } from "lucide-react";
@@ -11,6 +12,7 @@ import { formatTimecode } from "@/lib/video/studio/frames";
 import { GRAPHIC_KINDS, type GraphicKind } from "@/lib/video/studio/capability-forms";
 import { freshClipId, insertGraphic, trackLabel } from "@/lib/video/studio/clip-placement";
 import { cn } from "@/lib/utils";
+import { PlaceGraphic } from "./motion/PlaceGraphic";
 import { useWorkspace } from "./workspace";
 
 const ICONS: Record<GraphicKind, LucideIcon> = { "title-card": Heading, "lower-third": IdCard, captions: Captions };
@@ -39,6 +41,9 @@ export function InspectorAdd() {
         At the playhead, {formatTimecode(playheadState.frame, fps)}, or the next free spot on its track.
       </p>
       <ul className="mt-3 space-y-2">
+        <li>
+          <PlaceGraphic />
+        </li>
         {GRAPHIC_KINDS.map((info) => {
           const Icon = ICONS[info.kind];
           return (

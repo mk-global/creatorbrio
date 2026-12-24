@@ -9,6 +9,7 @@
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import type { Clip, Production, Track } from "@/types/production";
 import { CAPABILITY_VERSION, defaultDurationFrames, defaultParams, graphicKindInfo, graphicKindOf, type GraphicKind } from "./capability-forms";
+import { isMotionClip, motionOf } from "./motion-library";
 import { cryptoRandom, newClipId, usedIds } from "./production-ids";
 import type { ProductionOp } from "./types";
 
@@ -64,7 +65,7 @@ const TRACK_LABELS: Record<string, string> = {
 
 /** A track's name for people: its Studio role, or its id for a track the Studio did not make. */
 export function trackLabel(trackId: string): string {
-  return TRACK_LABELS[trackId] ?? trackId;
+  return TRACK_LABELS[trackId] ?? (/^t-graphics(-\d+)?$/.test(trackId) ? "Graphics" : trackId);
 }
 
 export interface ClipFacts {
@@ -79,7 +80,7 @@ export interface ClipFacts {
   source: { mediaId: string; inFrame: number; outFrame: number } | null;
   /** For a held frame: the source time it shows, in microseconds (#513). */
   heldUs: number | null;
-  /** For media clips: the media's label in the production, if it has one. */
+  /** For media clips, the media's label in the production; for a motion graphic, its name in the library. */
   mediaLabel: string | null;
 }
 
@@ -92,7 +93,7 @@ export function clipFacts(production: Production, clipId: string): ClipFacts | n
     const usToFrame = (us: number) => Math.round((us * fps) / 1_000_000);
     const source = clip.kind === "video" || clip.kind === "audio" ? { mediaId: clip.source.mediaId, inFrame: usToFrame(clip.source.inUs), outFrame: usToFrame(clip.source.outUs) } : null;
     const mediaId = clip.kind === "still" ? clip.mediaId : source?.mediaId;
-    const mediaLabel = mediaId ? (production.media.find((m) => m.mediaId === mediaId)?.label ?? null) : null;
+    const mediaLabel = mediaId ? (production.media.find((m) => m.mediaId === mediaId)?.label ?? null) : clip.kind === "graphics" ? (motionOf(clip)?.from?.name ?? null) : null;
     return { clip, track, kindLabel: kindLabel(clip), start: clip.start, end: clip.start + clip.duration, length: clip.duration, source, heldUs: clip.kind === "still" ? (clip.frameUs ?? null) : null, mediaLabel };
   }
   return null;
@@ -107,6 +108,6 @@ function kindLabel(clip: Clip): string {
     case "audio":
       return "Audio";
     case "graphics":
-      return graphicKindOf(clip.capability.id, clip.capability.version)?.label ?? "Graphic";
+      return graphicKindOf(clip.capability.id, clip.capability.version)?.label ?? (isMotionClip(clip) ? "Motion graphic" : "Graphic");
   }
 }

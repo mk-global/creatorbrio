@@ -166,6 +166,8 @@ A slot or music-cue target also lets its scene return to `proposed`, which editi
 The preview is compiled by the same compiler and overlay builder the export uses, for the stored revision, so the Studio draws what the export would draw ([video-studio-page.md](video-studio-page.md#preview)).
 A revision that cannot be exported is still a 200, with the compiler's issues; an overlay that cannot be built answers 503 when it is a configuration problem (such as a missing font) and 500 otherwise, with the renderer's code.
 
+The motion graphics library has routes of its own, for a person only ([video-motion-graphics.md](video-motion-graphics.md#api)); a graphic reaches a production as an ordinary change set.
+
 ### Media
 
 | Method and path | Who | Body | Success |
