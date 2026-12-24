@@ -1,0 +1,47 @@
+/**
+ * The pictures a video is watched by, and the still kept for each moment
+ * (#534): frames of the video's preview copy at given times, read in one pass.
+ */
+import { copyFile, mkdir, readdir } from "node:fs/promises";
+import path from "node:path";
+
+import { fileUrl, runTool } from "../../media/tools";
+import { cutTimes } from "../shots";
+
+/** A frame lasts at most this long in a preview copy, so each time asked for has one at or just after it. */
+const REACH_S = 0.12;
+const REPORT_BYTES = 4 * 1024 * 1024;
+
+/**
+ * Writes the frame at each of `timesUs` (in order) into `dir` as JPEGs
+ * `width` wide, and resolves with a file for each, in the same order. A time
+ * past the last frame gets the last one read before it.
+ */
+export async function extractFrames(file: string, timesUs: readonly number[], width: number, dir: string, signal: AbortSignal): Promise<string[]> {
+  if (timesUs.length === 0) return [];
+  await mkdir(dir, { recursive: true });
+  const from = Math.max(0, timesUs[0] / 1_000_000 - 1);
+  const until = timesUs[timesUs.length - 1] / 1_000_000 + 1;
+  const wanted = timesUs.map((us) => us / 1_000_000 - from);
+  const windows = wanted.map((t) => `between(t,${t.toFixed(3)},${(t + REACH_S).toFixed(3)})`).join("+");
+  const { stdout } = await runTool(
+    "ffmpeg",
+    ["-nostdin", "-v", "error", "-ss", from.toFixed(3), "-to", until.toFixed(3), "-i", fileUrl(file), "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", `select='${windows}',metadata=print:file=pipe\\\\:1,scale=${width}:-2`, "-fps_mode", "passthrough", "-q:v", "4", fileUrl(path.join(/*turbopackIgnore: true*/ dir, "f%06d.jpg"))],
+    { timeoutMs: Math.max(10 * 60_000, Math.ceil((until - from) * 1000)), maxStdout: REPORT_BYTES, signal }
+  );
+  const shown = cutTimes(stdout).map((us) => us / 1_000_000);
+  const files = (await readdir(dir)).filter((name) => /^f\d+\.jpg$/.test(name)).sort();
+  const count = Math.min(shown.length, files.length);
+  if (count === 0) throw new Error("the preview copy has no frame at these times");
+  let at = 0;
+  return wanted.map((t) => {
+    while (at + 1 < count && shown[at] < t - 0.001) at++;
+    return path.join(/*turbopackIgnore: true*/ dir, files[at]);
+  });
+}
+
+/** Copies each frame to its own name in `dir`; one frame may be wanted under two names. */
+export async function keepFrames(files: readonly string[], names: readonly string[], dir: string): Promise<void> {
+  await mkdir(dir, { recursive: true });
+  for (const [i, file] of files.entries()) await copyFile(file, path.join(/*turbopackIgnore: true*/ dir, names[i]));
+}
