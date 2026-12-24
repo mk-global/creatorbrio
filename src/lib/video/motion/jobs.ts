@@ -7,6 +7,8 @@
  *   new one is refused, so a mistake or a loop cannot start calls without end.
  *   Each makes a bounded number of calls (`assistant.ts`); there is no budget
  *   to set.
+ * - Two changes to one graphic are made one after the other, each from what the
+ *   one before left.
  * - The graphic is saved as soon as it can be drawn (`onDraft`) and put right
  *   in place afterwards, unless the person has changed it since.
  * - `data/motion-jobs.json` keeps the latest ones. One whose server stopped is
@@ -14,11 +16,11 @@
  */
 import { randomUUID } from "node:crypto";
 import { getBrandById } from "@/lib/brand";
-import { mutateData, readDataSafe } from "@/lib/data";
+import { DataFileCorruptError, mutateData, readDataSafe } from "@/lib/data";
 import { makeGraphic, MotionFailure, type MakerOptions, type MotionResult } from "./assistant";
-import { keepValues } from "./design";
+import { carryContent } from "./design";
 import type { JobKind, JobStage, LibraryGraphic, MotionContent, MotionJob } from "./library-types";
-import { createGraphic, getGraphic, polishContent, saveContent } from "./store";
+import { createGraphic, getGraphic, GraphicNotFound, polishContent, saveContent } from "./store";
 
 const FILE = "motion-jobs.json";
 const AT_ONCE = 2;
@@ -46,14 +48,20 @@ export interface JobRequest {
 export class MotionJobs {
   /** The jobs of this process, by id. */
   private readonly live = new Map<string, AbortController>();
-  private readonly queue: string[] = [];
-  private working = 0;
+  /** Waiting ones, with the graphic a change is for. */
+  private readonly queue: Place[] = [];
+  private readonly working: Place[] = [];
 
   constructor(private readonly options: MakerOptions = {}) {}
 
   /** The latest jobs, the newest first; one left by a server that stopped is settled on the way. */
   async list(): Promise<MotionJob[]> {
-    const { jobs } = await readDataSafe<Stored>(FILE, { jobs: [] });
+    const { jobs } = await readDataSafe<Stored>(FILE, { jobs: [] }).catch((error: unknown) => {
+      if (!(error instanceof DataFileCorruptError)) throw error;
+      // The library is worth more than the record of what was asked for.
+      console.error("[video motion] jobs_unreadable");
+      return { jobs: [] } as Stored;
+    });
     if (jobs.some((job) => this.abandoned(job))) {
       await this.edit((stored) => {
         for (const job of stored.jobs) if (this.abandoned(job)) Object.assign(job, settled(job, { code: "interrupted", message: "CreatorBrio was restarted while this was being made. Ask again to make it." }));
@@ -68,13 +76,14 @@ export class MotionJobs {
   }
 
   async start(request: JobRequest): Promise<MotionJob> {
-    if (this.queue.length >= WAITING) throw new TooManyJobs();
-    // Read now, so a graphic or a brand that is not there is refused rather than failing later.
-    if (request.graphicId) await getGraphic(request.graphicId);
+    // Its place is taken before anything is awaited, so requests sent together are counted too.
+    if (this.live.size >= AT_ONCE + WAITING) throw new TooManyJobs();
     const at = new Date().toISOString();
     const job: StoredJob = { id: `job-${randomUUID()}`, ...request, status: "running", stage: "waiting", resultId: null, error: null, note: null, createdAt: at, updatedAt: at, pid: process.pid };
     this.live.set(job.id, new AbortController());
     try {
+      // Read now, so a graphic that is not there is refused rather than failing later.
+      if (request.graphicId) await getGraphic(request.graphicId);
       await this.edit((stored) => {
         const running = stored.jobs.filter((j) => j.status === "running");
         stored.jobs = [...stored.jobs.filter((j) => j.status !== "running").slice(-KEPT), ...running, job];
@@ -83,7 +92,7 @@ export class MotionJobs {
       this.live.delete(job.id);
       throw error;
     }
-    this.queue.push(job.id);
+    this.queue.push({ id: job.id, changes: job.kind === "change" ? job.graphicId : null });
     this.next();
     return viewOf(job);
   }
@@ -93,7 +102,7 @@ export class MotionJobs {
     const controller = this.live.get(id);
     if (!controller) return false;
     controller.abort();
-    const waiting = this.queue.indexOf(id);
+    const waiting = this.queue.findIndex((place) => place.id === id);
     if (waiting !== -1) {
       this.queue.splice(waiting, 1);
       this.live.delete(id);
@@ -115,13 +124,16 @@ export class MotionJobs {
   }
 
   private next(): void {
-    while (this.working < AT_ONCE && this.queue.length > 0) {
-      const id = this.queue.shift()!;
-      this.working++;
+    while (this.working.length < AT_ONCE) {
+      const at = this.queue.findIndex(({ changes }) => changes === null || !this.working.some((w) => w.changes === changes));
+      if (at === -1) return;
+      const [place] = this.queue.splice(at, 1);
+      const { id } = place;
+      this.working.push(place);
       void this.work(id)
         .catch((error: unknown) => console.error("[video motion] job_error", { jobId: id, name: (error as Error)?.name }))
         .finally(() => {
-          this.working--;
+          this.working.splice(this.working.indexOf(place), 1);
           this.live.delete(id);
           this.next();
         });
@@ -134,7 +146,7 @@ export class MotionJobs {
     if (!job) return;
     const started = Date.now();
     console.info("[video motion] job_started", { jobId: id, kind: job.kind });
-    const saved: Saved = { graphic: null, from: null };
+    const saved: Saved = { graphic: null, from: null, now: null };
     try {
       const brand = job.brandId ? await getBrandById(job.brandId) : null;
       const from = job.graphicId ? await getGraphic(job.graphicId) : null;
@@ -156,7 +168,7 @@ export class MotionJobs {
     } catch (error) {
       const why = signal.aborted ? "cancelled" : error instanceof MotionFailure ? error.code : "internal_error";
       console.warn("[video motion] job_failed", { jobId: id, kind: job.kind, code: why, name: (error as Error)?.name, ms: Date.now() - started });
-      const message = error instanceof MotionFailure ? error.message : "Something went wrong while this was being made. Try again.";
+      const message = error instanceof MotionFailure ? error.message : error instanceof GraphicNotFound ? "The graphic was deleted while this was being made." : "Something went wrong while this was being made. Try again.";
       await this.update(id, signal.aborted ? { status: saved.graphic ? "done" : "cancelled" } : settled({ ...job, resultId: saved.graphic?.id ?? null }, { code: why, message }));
     }
   }
@@ -164,13 +176,16 @@ export class MotionJobs {
   /** The first draft makes the graphic, or its new version; a later one takes the draft's place. */
   private async save(job: StoredJob, draft: MotionResult, saved: Saved): Promise<void> {
     const { design, name, description, category, tags, editorial } = draft;
-    const before = saved.from?.content;
-    // It was written in the colours and type the graphic had, so its words, pictures and pace are what is carried over.
-    const content: MotionContent = { design, values: before ? keepValues(design, before.values) : {}, style: {}, speed: before?.speed ?? 1 };
+    const from = saved.from?.content;
+    const over = (now: MotionContent): MotionContent => {
+      saved.now = now;
+      return carryContent(design, from!, now);
+    };
+    const content: MotionContent = from ? carryContent(design, from, saved.now ?? from) : { design, values: {}, style: {}, speed: 1 };
     if (saved.graphic) {
       saved.graphic = (await polishContent(saved.graphic.id, saved.graphic.revision, content)) ?? saved.graphic;
     } else if (job.kind === "change" && saved.from) {
-      saved.graphic = await saveContent(saved.from.id, content, { note: job.instruction, by: "assistant" }, undefined, { description, editorial });
+      saved.graphic = await saveContent(saved.from.id, over, { note: job.instruction, by: "assistant" }, undefined, { description, editorial });
     } else {
       saved.graphic = await createGraphic({
         name, description, category, tags, editorial, content, brandId: job.brandId,
@@ -201,7 +216,13 @@ const viewOf = (job: StoredJob): MotionJob => {
 
 interface Saved {
   graphic: LibraryGraphic | null;
+  /** The graphic as the designer was shown it, and what it held when the first draft was saved over it. */
   from: LibraryGraphic | null;
+  now: MotionContent | null;
+}
+interface Place {
+  id: string;
+  changes: string | null;
 }
 
 /** How a job that stopped early ends: done when it had already saved something usable, else failed with why. */

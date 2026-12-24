@@ -45,7 +45,7 @@ export function AskBox({ label, placeholder, value, onChange, onSend, sending, e
       )}
       <div className="mt-3 flex flex-wrap items-center gap-3">
         {children}
-        <button type="submit" className={cn("btn ml-auto", big ? "btn-create" : "btn-primary btn-sm")} disabled={!ready}>
+        <button type="submit" className={cn("btn ml-auto", "btn-primary", !big && "btn-sm")} disabled={!ready}>
           {sending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Sparkles className="size-4" aria-hidden />}
           {action}
         </button>

@@ -8,7 +8,8 @@
  * nothing here ever changes a video.
  */
 import { randomUUID } from "node:crypto";
-import { DataFileCorruptError, listData, mutateData, readDataSafe, removeData } from "@/lib/data";
+import { listData, mutateData, readDataSafe, removeData } from "@/lib/data";
+import { undrawable } from "./capability";
 import { readMotionGraphic } from "./design";
 import type { GraphicDetails, GraphicSummary, LibraryGraphic, MotionCategory, MotionContent, MotionEditorial, MotionVersion } from "./library-types";
 import { STARTERS } from "./starters";
@@ -60,15 +61,15 @@ function seed(): Promise<void> {
 }
 
 export async function listGraphics(): Promise<{ graphics: GraphicSummary[]; unreadable: number }> {
-  await seed();
+  // The starters are an addition: a damaged record of them never closes the library.
+  await seed().catch(() => console.error("[video motion] starters_unreadable"));
   let unreadable = 0;
   const graphics = await Promise.all(
     (await listData(FOLDER)).map(async (file) => {
       try {
         const graphic = await readDataSafe<LibraryGraphic | null>(file, null);
         return graphic && summaryOf(graphic);
-      } catch (error) {
-        if (!(error instanceof DataFileCorruptError)) throw error;
+      } catch {
         // One damaged file hides one graphic; the person is told there is one.
         console.error("[video motion] graphic_unreadable", { file });
         unreadable++;
@@ -85,9 +86,9 @@ export function summaryOf(g: LibraryGraphic): GraphicSummary {
 }
 
 export async function getGraphic(id: string): Promise<LibraryGraphic> {
-  await seed();
+  await seed().catch(() => undefined);
   const graphic = await readDataSafe<LibraryGraphic | null>(fileOf(id), null);
-  if (!graphic) throw new GraphicNotFound();
+  if (!graphic?.content?.design || !graphic.versions) throw new GraphicNotFound();
   return graphic;
 }
 
@@ -108,6 +109,8 @@ export interface NewGraphic {
 function checked(content: MotionContent): MotionContent {
   const read = readMotionGraphic(content);
   if (!read.ok) throw new InvalidGraphic(read.issues);
+  const refused = undrawable(read.value);
+  if (refused.length > 0) throw new InvalidGraphic(refused);
   const { design, values, style, speed } = read.value;
   return { design, values, style, speed };
 }
@@ -127,7 +130,7 @@ export async function createGraphic(graphic: NewGraphic): Promise<LibraryGraphic
 
 /** Changes a stored graphic under its lock. */
 async function change(id: string, edit: (graphic: LibraryGraphic) => void): Promise<LibraryGraphic> {
-  await seed();
+  await seed().catch(() => undefined);
   return mutateData<LibraryGraphic, LibraryGraphic>(
     fileOf(id),
     () => {
@@ -151,12 +154,13 @@ export interface VersionNote {
 
 /**
  * Saves new content as the next version, keeping the one before. With
- * `expected`, only if nobody saved in between.
+ * `expected`, only if nobody saved in between; content worked out from the
+ * graphic as it is then takes in whatever was.
  */
-export function saveContent(id: string, content: MotionContent, made: VersionNote, expected?: number, details: Partial<Pick<LibraryGraphic, "name" | "description" | "editorial">> = {}): Promise<LibraryGraphic> {
-  const next = checked(content);
+export function saveContent(id: string, content: MotionContent | ((now: MotionContent) => MotionContent), made: VersionNote, expected?: number, details: Partial<Pick<LibraryGraphic, "name" | "description" | "editorial">> = {}): Promise<LibraryGraphic> {
   return change(id, (graphic) => {
     if (expected !== undefined && graphic.revision !== expected) throw new GraphicConflict(graphic.revision);
+    const next = checked(typeof content === "function" ? content(graphic.content) : content);
     graphic.versions = [...graphic.versions, { revision: graphic.revision, ...(graphic.latest ?? { note: graphic.origin === "starter" ? "As it came" : "First version", by: graphic.origin === "starter" ? "starter" : "assistant" }), at: graphic.updatedAt, content: graphic.content } satisfies MotionVersion].slice(-KEPT_VERSIONS);
     graphic.latest = made;
     graphic.content = next;
@@ -188,6 +192,6 @@ export async function restoreVersion(id: string, revision: number): Promise<Libr
 }
 
 export async function deleteGraphic(id: string): Promise<void> {
-  await seed();
+  await seed().catch(() => undefined);
   if (!(await removeData(fileOf(id)))) throw new GraphicNotFound();
 }

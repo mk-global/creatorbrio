@@ -42,7 +42,11 @@ const STAND_INS: Record<MotionFontId, readonly string[]> = {
 /** The bundled family closest to a font a brand names, by name and then by the kind of font its name says it is. */
 export function closestFont(family: string): MotionFontId {
   const name = family.trim().toLowerCase();
-  for (const id of MOTION_FONT_IDS) if (STAND_INS[id].some((known) => name.startsWith(known))) return id;
+  // The longest name that fits: "Roboto Mono" is not Roboto.
+  const known = MOTION_FONT_IDS.flatMap((id) => STAND_INS[id].filter((k) => name === k || name.startsWith(`${k} `)).map((k) => ({ id, length: k.length }))).sort((a, b) => b.length - a.length)[0];
+  if (/condensed|narrow/.test(name) && known?.id === "sans") return "condensed";
+  if (/\b(serif|slab)\b/.test(name) && known?.id === "sans") return "serif";
+  if (known) return known.id;
   if (/\bmono\b|\bcode\b/.test(name)) return "mono";
   if (/\bscript\b|\bhand\b/.test(name)) return "hand";
   if (/condensed|narrow|gothic/.test(name)) return "condensed";

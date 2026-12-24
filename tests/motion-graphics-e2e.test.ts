@@ -7,7 +7,7 @@
  *
  * Skipped without FFmpeg, Chromium or a production build, as studio-e2e is.
  */
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import puppeteer, { type Browser, type Page } from "puppeteer";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -38,7 +38,7 @@ process.stdin.on("data", (d) => (input += d)).on("end", () => {
   const design = ${JSON.stringify(DESIGN)};
   const slower = input.includes("slower");
   if (slower) design.duration = 3;
-  const asked = input.includes("THE REQUEST:");
+  const asked = input.includes("THE REQUEST:") && !input.includes("cannot be made");
   const answer = input.includes("YOUR DESIGN:") ? { good: true } : { name: "Harbour name", description: "A name rises.", category: "character", tags: ["name"], editorial: { purpose: "Names someone.", useWhen: "They appear.", avoidWhen: "Never.", mood: ["calm"], energy: "calm" }, note: slower ? "It is slower now." : "A name rises on a dark ground.", design };
   process.stdout.write(JSON.stringify({ is_error: !asked, total_cost_usd: 0, ...(asked ? { structured_output: answer } : {}) }));
 });
@@ -134,6 +134,21 @@ describe.skipIf(MISSING)(`Motion Graphics in the built app${MISSING ? ` (skipped
       }, { timeout: 150_000, interval: 1_000 })
       .toEqual(["succeeded"]);
     expect(problems).toEqual([]);
+  });
+
+  it("says why one could not be made, goes on with the others, and lets it be dismissed", { timeout: 90_000 }, async () => {
+    await page.goto(`${app.url}/studio?section=motion`, { waitUntil: "networkidle0" });
+    const cards = (await readdir(path.join(app.dataDir, "motion-graphics"))).length;
+    for (const words of ["This one cannot be made", "Another name on a dark ground"]) {
+      await page.locator("form textarea").fill(words);
+      await press("Create it");
+      await shows(words);
+    }
+    await expect.poll(async () => (await stored("motion-jobs.json")).jobs.slice(-2).map((j: { status: string; instruction: string }) => `${j.status}: ${j.instruction}`), { timeout: 30_000 }).toEqual(["failed: This one cannot be made", "done: Another name on a dark ground"]);
+    await page.waitForSelector('[role="alert"]', { timeout: 30_000 });
+    expect((await readdir(path.join(app.dataDir, "motion-graphics"))).length).toBe(cards + 1);
+    await press("Dismiss");
+    await page.waitForFunction(() => !document.body.innerText.includes("This one cannot be made"), { timeout: 30_000 });
   });
 
   it("makes a brand's variation without asking anybody, and says so when a graphic is gone", { timeout: 60_000 }, async () => {

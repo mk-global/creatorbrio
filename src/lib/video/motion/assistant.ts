@@ -23,11 +23,11 @@ import type { Brand } from "@/types/brand";
 import { brandStyle } from "./brand";
 import { readMotionDesign } from "./design";
 import { contactSheet } from "./document";
-import { emitMotion, TooHeavy } from "./emit";
+import { undrawable } from "./capability";
 import { layOut, type LayoutWarning } from "./layout";
 import { CATEGORIES, type JobKind, type JobStage, type MotionCategory, type MotionContent, type MotionEditorial } from "./library-types";
 import { DESIGN_SCHEMA, DESIGNER_PROMPT, REVIEW_PROMPT, REVIEW_SCHEMA } from "./prompt";
-import { REFERENCE, type CanvasLayout, type MotionDesign, type MotionGraphic } from "./types";
+import { type CanvasLayout, type MotionDesign, type MotionGraphic } from "./types";
 
 export const MOTION_MODEL = "opus";
 /** How long one call may take, and the most it may cost: several times what one normally does. */
@@ -187,15 +187,8 @@ export function drawable(value: unknown): { ok: true; design: MotionDesign } | {
   // What was let through by being brought into range must read strictly from now on.
   const strict = readMotionDesign(read.value);
   if (!strict.ok) return { ok: false, problems: strict.issues.slice(0, 40).map(saidOf) };
-  try {
-    for (const layout of ["wide", "tall"] as CanvasLayout[]) {
-      emitMotion(graphicOf(strict.value), { prefix: "c0", startFrame: 0, durationFrames: Math.max(1, Math.round(strict.value.duration * 30)), fps: 30, canvas: REFERENCE[layout], safeZone: { left: 0, top: 0, right: 0, bottom: 0 }, fontFamily: "" });
-    }
-  } catch (error) {
-    if (error instanceof TooHeavy) return { ok: false, problems: ["It draws too many elements: use fewer particles, or reveal long text by word instead of by letter."] };
-    throw error;
-  }
-  return { ok: true, design: strict.value };
+  const refused = undrawable(graphicOf(strict.value));
+  return refused.length > 0 ? { ok: false, problems: refused.map(saidOf) } : { ok: true, design: strict.value };
 }
 
 const saidOf = (issue: CapabilityIssue) => `- ${issue.path || "/"}: ${issue.message}`;
@@ -247,7 +240,7 @@ export function brief({ kind, instruction, brand, from }: MotionRequest): string
     if (Object.keys(values).length > 0) parts.push(`ITS CONTENT NOW, in place of its defaults:\n${JSON.stringify(Object.fromEntries(Object.entries(values).filter(([id]) => design.inputs.find((i) => i.id === id)?.type !== "image")))}`);
     parts.push(
       kind === "change"
-        ? "Change what the request asks and keep everything else as it is: the same input ids for the same content, the same composition, the same words. A request about pace changes times throughout, including duration, intro and outro. Keep its name unless the change makes it wrong. Return the whole graphic."
+        ? "Change what the request asks and keep everything else as it is: the same input ids for the same content, the same composition, the same words. To change what it says, give the input it belongs to the new words as its default; leave the default of every other input exactly as it is in the design above. A request about pace changes times throughout, including duration, intro and outro. Keep its name unless the change makes it wrong. Return the whole graphic."
         : "Keep the input ids that still mean the same, so its content can be carried over. Return the whole graphic."
     );
   }

@@ -11,7 +11,7 @@ import { useStudioApi } from "../workspace";
 import type { MotionByHandState } from "./MotionFields";
 import { problemOf } from "./useMotion";
 
-export function VariationDialog({ graphic, byHand, onClose, onMade, onAsked }: { graphic: GraphicView; byHand: MotionByHandState | null; onClose: () => void; onMade: (id: string) => void; onAsked: (job: MotionJob) => void }) {
+export function VariationDialog({ graphic, byHand, beforeAsking, onClose, onMade, onAsked }: { graphic: GraphicView; byHand: MotionByHandState | null; beforeAsking: () => Promise<boolean>; onClose: () => void; onMade: (id: string) => void; onAsked: (job: MotionJob) => void }) {
   const api = useStudioApi();
   const { brands } = useApp();
   const id = useId();
@@ -25,6 +25,12 @@ export function VariationDialog({ graphic, byHand, onClose, onMade, onAsked }: {
     setSending(true);
     setError(null);
     try {
+      // The designer starts from the graphic as it is stored.
+      if (asks && !(await beforeAsking())) {
+        setError("What you set by hand could not be saved, so nothing was asked for yet.");
+        setSending(false);
+        return;
+      }
       if (asks) onAsked(await api.startMotionJob({ kind: "variation", instruction: words, graphicId: graphic.id, brandId: brandId || null }));
       else onMade((await api.copyMotionGraphic({ copyOf: graphic.id, brandId: brandId || null, ...(byHand ? { content: byHand } : {}) })).id);
     } catch (e) {
@@ -60,10 +66,10 @@ export function VariationDialog({ graphic, byHand, onClose, onMade, onAsked }: {
             What should be different? <span className="font-normal text-graphite">(optional)</span>
           </label>
           <textarea id={`${id}-words`} rows={3} maxLength={2000} value={words} onChange={(e) => setWords(e.target.value)} placeholder="Softer shapes and a slower, calmer entrance." className="field" />
-          <p className="mt-1.5 text-[13px] text-graphite">{asks ? "The designer makes it, which takes a minute or two. You can carry on meanwhile." : "Without words it is ready at once."}</p>
+          <p className="mt-1.5 text-[13px] text-graphite">{asks ? `The designer makes it, which takes a minute or two. You can carry on meanwhile.${byHand ? " What you set by hand is saved to this graphic first." : ""}` : "Without words it is ready at once."}</p>
         </div>
         <ModalFooter error={error} onCancel={onClose}>
-          <button type="submit" className="btn btn-create" disabled={sending}>
+          <button type="submit" className="btn btn-primary" disabled={sending}>
             {sending && <Loader2 className="size-4 animate-spin" aria-hidden />}
             Make the variation
           </button>

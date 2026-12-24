@@ -23,6 +23,8 @@ function hidden(layer: Layer, layout: "wide" | "tall", duration: number): [numbe
   let [from, to] = [0, duration];
   for (const track of layer.tracks ?? []) {
     if (track.prop === "zoom" || track.prop === "panX" || track.prop === "panY" || track.prop === "draw") continue;
+    // How far it goes depends on a number, so it may stop short of the edge.
+    if (track.prop !== "color" && track.by) return null;
     if (track.prop === "color") {
       if (!track.keys.every((k) => opaque(k[1]))) return null;
       continue;

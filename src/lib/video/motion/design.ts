@@ -598,6 +598,46 @@ export function keepValues(design: MotionDesign, before: MotionValues): MotionVa
   return kept;
 }
 
+const sameValue = (a: unknown, b: unknown): boolean => {
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return a === b;
+  const [x, y] = [a as Record<string, unknown>, b as Record<string, unknown>];
+  const keys = Object.keys(x);
+  return keys.length === Object.keys(y).length && keys.every((k) => sameValue(x[k], y[k]));
+};
+
+/**
+ * What a graphic says and shows once the designer changed it: the content it
+ * had, except where the designer gave an input another default, which is how a
+ * request for other words is answered. Pictures always stay: the designer
+ * cannot choose one.
+ */
+export function carryValues(design: MotionDesign, was: MotionDesign, before: MotionValues): MotionValues {
+  const kept = keepValues(design, before);
+  for (const input of design.inputs) {
+    const old = was.inputs.find((i) => i.id === input.id);
+    if (input.type === "image" || !(input.id in kept) || !old || !("default" in old) || sameValue(input.default, old.default)) continue;
+    const had = kept[input.id];
+    delete kept[input.id];
+    if (input.type !== "list" || !Array.isArray(had)) continue;
+    const pictures = input.item.filter((f) => f.type === "image").map((f) => f.id);
+    if (pictures.length > 0) kept[input.id] = input.default.map((item, i) => ({ ...item, ...Object.fromEntries(pictures.flatMap((id) => (had[i]?.[id] ? [[id, had[i][id]]] : []))) }));
+  }
+  return kept;
+}
+
+/** The content of a changed design: `from` is what the designer was shown, `now` what the graphic holds since, if the person set anything meanwhile. */
+export function carryContent(design: MotionDesign, from: Content, now: Content): Content {
+  const values = carryValues(design, from.design, now.values);
+  // What the person set while it was being made is theirs, whatever the designer wrote.
+  const since = Object.fromEntries(Object.entries(now.values).filter(([id, value]) => !sameValue(value, from.values[id])));
+  // The designer was shown the look with what was set by hand, so only what was set since is still to be laid over it.
+  const changed = <T extends object>(a: T | undefined, b: T | undefined) => Object.fromEntries(Object.entries(a ?? {}).filter(([k, v]) => v !== (b as Record<string, unknown> | undefined)?.[k]));
+  const [palette, fonts] = [changed(now.style.palette, from.style.palette), changed(now.style.fonts, from.style.fonts)];
+  const style = { ...(Object.keys(palette).length > 0 ? { palette } : {}), ...(Object.keys(fonts).length > 0 ? { fonts } : {}) };
+  return { design, values: { ...values, ...keepValues(design, since) }, style, speed: now.speed };
+}
+type Content = Pick<MotionGraphic, "design" | "values" | "style" | "speed">;
+
 /** A design's own content under what one use gives it. */
 export function contentOf(design: MotionDesign, given: MotionValues): MotionValues {
   return Object.fromEntries(design.inputs.map((input) => [input.id, given[input.id] ?? ("default" in input ? input.default : null)]));

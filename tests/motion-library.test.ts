@@ -92,6 +92,12 @@ describe("the library", () => {
     const after = await library();
     expect(after.unreadable).toBe(1);
     expect(after.graphics).toHaveLength(STARTERS.length - 1);
+    // One that is JSON but no graphic is as damaged, and damaged records beside the graphics close nothing.
+    await writeFile(path.join(workdir, "data/motion-graphics/graphic-broken.json"), "{}");
+    await writeFile(path.join(workdir, "data/motion-jobs.json"), "{ not json");
+    expect(await library()).toMatchObject({ unreadable: 1, graphics: { length: STARTERS.length - 1 } });
+    expect((await call("graphic", "GET", { id: "graphic-broken" })).status).toBe(404);
+    await rm(path.join(workdir, "data/motion-jobs.json"));
     await rm(path.join(workdir, "data/motion-graphics/graphic-broken.json"));
   });
 
@@ -196,6 +202,38 @@ describe("asking the designer", () => {
     expect(calls[0].input).toContain("Ada Finch");
   });
 
+  it("changes words that were set by hand when that is what was asked", async () => {
+    const id = "starter-lower-third";
+    const now = await graphic(id);
+    await call("graphic", "PUT", { id, body: { content: { values: { name: "Meera", role: "Kept" } }, basedOn: now.revision } });
+    const renamed = structuredClone((await graphic(id)).content.design);
+    (renamed.inputs.find((i) => i.id === "name") as { default: string }).default = "Ravi";
+    script = [() => ({ ...answer("lower-third"), design: renamed }), fine];
+    await ask({ kind: "change", graphicId: id, instruction: "Change the name to Ravi" });
+    await settled();
+    expect((await graphic(id)).content.values).toEqual({ role: "Kept" });
+  });
+
+  it("makes two changes to one graphic one after the other, and keeps what the person saves while one is made", async () => {
+    const id = "starter-says-does";
+    script = [
+      async (c) => {
+        const { content, revision } = await graphic(id);
+        const design = structuredClone(content.design);
+        if (c.files.size > 0) return { good: true };
+        if (c.input.includes("longer")) {
+          design.duration += 3;
+          await call("graphic", "PUT", { id, body: { content: { speed: 0.5 }, basedOn: revision } });
+        } else design.style.palette.accent = "#ff0000";
+        return { ...answer("says-does"), design };
+      },
+    ];
+    const before = (await graphic(id)).content.design.duration;
+    await Promise.all([ask({ kind: "change", graphicId: id, instruction: "Make it longer" }), new Promise((r) => setTimeout(r, 20)).then(() => ask({ kind: "change", graphicId: id, instruction: "Make the accent red" }))]);
+    await settled();
+    expect((await graphic(id)).content).toMatchObject({ speed: 0.5, design: { duration: before + 3, style: { palette: { accent: "#ff0000" } } } });
+  });
+
   it("stops on request without leaving a graphic behind, and tells of one a stopped server left", async () => {
     const before = (await library()).graphics.length;
     script = [(c) => new Promise((_, reject) => c.signal.addEventListener("abort", () => reject(new Error("aborted"))))];
@@ -213,11 +251,17 @@ describe("asking the designer", () => {
 
   it("lets only so many wait", async () => {
     script = [(c) => new Promise((_, reject) => c.signal.addEventListener("abort", () => reject(new Error("aborted"))))];
-    const answers = [];
-    for (let i = 0; i < 13; i++) answers.push(await ask({ kind: "create", instruction: `Number ${i}` }));
-    expect(answers.map((a) => a.status)).toEqual([...Array(12).fill(202), 429]);
+    // Sent together, so none can slip past while another is being written down.
+    const all = await Promise.all(Array.from({ length: 30 }, (_, i) => ask({ kind: "create", instruction: `Number ${i}` })));
+    const answers = all.filter((a) => a.status === 202);
+    expect(answers).toHaveLength(12);
+    expect(all.filter((a) => a.status === 429)).toHaveLength(18);
     expect(calls).toHaveLength(2);
-    for (const a of answers.slice(0, 12).reverse()) await call("job", "POST", { id: a.body.job.id, body: { action: "cancel" } });
+    // The waiting ones are stopped first, so none of them starts in the place of a running one.
+    const begun = async () => (await call<{ jobs: MotionJob[] }>("jobs", "GET")).body.jobs.filter((j) => j.status === "running" && j.stage !== "waiting").map((j) => j.id);
+    await expect.poll(async () => (await begun()).length).toBe(2);
+    const running = new Set(await begun());
+    for (const { body } of answers.sort((a, b) => Number(running.has(a.body.job.id)) - Number(running.has(b.body.job.id)))) await call("job", "POST", { id: body.job.id, body: { action: "cancel" } });
     await settled();
     expect(calls).toHaveLength(2);
   });

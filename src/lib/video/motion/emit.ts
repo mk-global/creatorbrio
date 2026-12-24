@@ -14,14 +14,12 @@
 import { escapeHtml, showKeyframes, showWindow } from "@/lib/video/capabilities/emit";
 import type { Emitted, EmitContext } from "@/lib/video/capabilities/types";
 import { MOTION_FONTS, nearestWeight } from "./fonts";
-import { layOut, layoutFor, type LaidNode, type LaidText } from "./layout";
+import { layOut, layoutFor, TooHeavy, type LaidNode, type LaidText } from "./layout";
 import { easing, TimeMap } from "./timing";
 import {
   MOTION_LIMITS, REFERENCE,
   type Color, type Ease, type Fill, type ImageLayer, type MotionGraphic, type NumberLayer, type Palette, type ParticlesLayer, type PathLayer, type Shadow, type ShapeLayer, type TextLayer, type TextMotion, type Track,
 } from "./types";
-
-export class TooHeavy extends Error {}
 
 /** A number as CSS prints it: at most four decimals, never an exponent. */
 function n(value: number): string {
@@ -95,7 +93,7 @@ class Emitter {
   // -- names, colours, paint ------------------------------------------------------
 
   private count(): void {
-    if (++this.elements > MOTION_LIMITS.elements) throw new TooHeavy("this graphic draws more than CreatorBrio can show");
+    if (++this.elements > MOTION_LIMITS.elements) throw new TooHeavy("it draws too many elements: use fewer particles, or reveal long text by word instead of by letter");
   }
 
   /** A class of its own with these declarations. */

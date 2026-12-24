@@ -24,8 +24,8 @@ import { useWorkspace } from "./workspace";
 
 export interface MotionDraft {
   graphic: MotionGraphic;
-  /** The clip's length in frames. */
-  duration: number;
+  /** The length asked for here, in frames; null follows the clip, which may be trimmed on the timeline meanwhile. */
+  duration: number | null;
 }
 
 interface Props {
@@ -55,10 +55,10 @@ export function InspectorMotion({ clip, draft, onDraft }: Props) {
   }, [api, fromId]);
   if (!stored) return <ReadOnlyParams params={clip.capability.params} note="This graphic is not in a shape this form shows, so it is shown as stored." />;
 
-  const shown = draft ?? { graphic: stored, duration: clip.duration };
-  const { graphic, duration } = shown;
+  const { graphic, duration } = draft ?? { graphic: stored, duration: null };
+  const frames = duration ?? clip.duration;
   const range = lengthRange(production, clip);
-  const change = (next: MotionDraft) => onDraft(next.duration === clip.duration && JSON.stringify(next.graphic) === JSON.stringify(stored) ? null : next);
+  const change = (next: MotionDraft) => onDraft((next.duration ?? clip.duration) === clip.duration && JSON.stringify(next.graphic) === JSON.stringify(stored) ? null : next);
   const newer = latest !== null && JSON.stringify(latest.content.design) !== JSON.stringify(graphic.design);
 
   const save = async () => {
@@ -68,15 +68,15 @@ export function InspectorMotion({ clip, draft, onDraft }: Props) {
       const known = await refreshMedia().then(() => api.listMedia(), () => media);
       ops.push(...setGraphicOps(production, clip.id, graphic, known));
     }
-    if (duration !== clip.duration) ops.push({ op: "trimClip", clipId: clip.id, edge: "out", toFrame: clip.start + duration });
+    if (duration !== null && duration !== clip.duration) ops.push({ op: "trimClip", clipId: clip.id, edge: "out", toFrame: clip.start + duration });
     if ((await session.apply(`Edit ${graphic.from?.name ?? "motion graphic"}`.slice(0, 80), ops)) === "applied") onDraft(null);
   };
 
   return (
     <div className="flex flex-col">
-      {draft && <DraftPreview draft={shown} layout={layoutFor(production.format)} seconds={duration / fps} />}
+      {draft && <DraftPreview graphic={graphic} layout={layoutFor(production.format)} seconds={frames / fps} />}
       <div className="space-y-6 px-4 py-4">
-        <LengthField frames={duration} fps={fps} range={range} onChange={(frames) => change({ graphic, duration: frames })} />
+        <LengthField frames={frames} fps={fps} range={range} onChange={(asked) => change({ graphic, duration: asked })} />
         <MotionFields design={graphic.design} state={graphic} onChange={({ values, style, speed }) => change({ duration, graphic: { ...graphic, values, style, speed } })} />
         <PlaceFields place={graphic.place} onChange={(place) => change({ duration, graphic: { ...graphic, place } })} />
         {newer && (
@@ -107,15 +107,15 @@ export function InspectorMotion({ clip, draft, onDraft }: Props) {
 }
 
 /** What is not saved yet, playing by itself. */
-function DraftPreview({ draft, layout, seconds }: { draft: MotionDraft; layout: "wide" | "tall"; seconds: number }) {
+function DraftPreview({ graphic, layout, seconds }: { graphic: MotionGraphic; layout: "wide" | "tall"; seconds: number }) {
   const { api } = useWorkspace();
   const [preview, setPreview] = useState<MotionPreviewView | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const key = JSON.stringify([draft.graphic, layout, seconds]);
+  const key = JSON.stringify([graphic, layout, seconds]);
   useEffect(() => {
     let current = true;
     const timer = setTimeout(() => {
-      api.motionClipPreview(draft.graphic, layout, seconds).then(
+      api.motionClipPreview(graphic, layout, seconds).then(
         (p) => current && (setPreview(p), setProblem(null)),
         (e) => current && setProblem(problemOf(e))
       );

@@ -5,11 +5,13 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { drawable } from "@/lib/video/motion/assistant";
 import { brandStyle, contrast } from "@/lib/video/motion/brand";
 import { MOTION } from "@/lib/video/motion/capability";
 import { coverage } from "@/lib/video/motion/coverage";
-import { keepValues, NO_PLACEMENT, readMotionDesign, readMotionGraphic } from "@/lib/video/motion/design";
+import { carryContent, keepValues, NO_PLACEMENT, readMotionDesign, readMotionGraphic } from "@/lib/video/motion/design";
 import { emitMotion } from "@/lib/video/motion/emit";
+import { closestFont } from "@/lib/video/motion/fonts";
 import { layOut } from "@/lib/video/motion/layout";
 import { STARTERS } from "@/lib/video/motion/starters";
 import { TimeMap } from "@/lib/video/motion/timing";
@@ -109,6 +111,35 @@ describe("drawing", () => {
   });
 });
 
+describe("the largest designs", () => {
+  const text = (words: string) => ({ type: "text" as const, text: words, box: { x: 0, y: 0, w: 300, h: 40 }, font: "body" as const, weight: 400, size: 200, minSize: 8, color: "$text" as const, maxLines: 20 });
+  const long = (d: MotionDesign, words: string) => {
+    d.inputs = [{ id: "list", type: "list", label: "Lines", min: 1, max: 12, item: [{ id: "words", type: "text", label: "Words", max: 400 }], default: Array.from({ length: 12 }, () => ({ words })) }] as unknown as MotionDesign["inputs"];
+    return d;
+  };
+  it("are judged at once, whatever their words multiply to", () => {
+    const words = "some words that go on ".repeat(18).trim();
+    const many = long(design("quote"), words);
+    many.layers = [{ type: "repeat", input: "list", layout: "free", children: Array.from({ length: 20 }, () => text("{{item.words}}")) }] as MotionDesign["layers"];
+    const often = long(design("quote"), words);
+    often.layers = [{ type: "repeat", input: "list", layout: "free", children: [text("{{item.words}}".repeat(20))] }] as MotionDesign["layers"];
+    const started = performance.now();
+    const [a, b] = [drawable(many), drawable(often)];
+    // Minutes before; the limit only tells the two apart on a busy machine.
+    expect(performance.now() - started).toBeLessThan(5_000);
+    expect(a).toMatchObject({ ok: false, problems: [expect.stringContaining("more words than can be drawn")] });
+    expect(b).toMatchObject({ ok: false, problems: [expect.stringContaining("characters")] });
+  });
+
+  it("are refused to the designer when a video's document could not hold them", () => {
+    const d = design("quote");
+    const tracks = (["x", "y"] as const).map((prop) => ({ prop, keys: Array.from({ length: 12 }, (_, i) => [i / 4, i]) }));
+    d.layers = Array.from({ length: 120 }, () => ({ type: "rect", box: { x: 0, y: 0, w: 9, h: 9 }, fill: "$accent", tracks })) as unknown as MotionDesign["layers"];
+    expect(readMotionDesign(d).ok).toBe(true);
+    expect(drawable(d)).toMatchObject({ ok: false, problems: [expect.stringContaining("too large")] });
+  });
+});
+
 describe("timing", () => {
   it("keeps the entrance and exit at their pace in a longer place, and in proportion in one too short for both", () => {
     const d = { duration: 6, intro: 2, outro: 1 };
@@ -127,6 +158,16 @@ describe("what it hides, for the usage report", () => {
     expect(covers.toFrame).toBeGreaterThan(covers.fromFrame);
     expect(coverage(graphic(design("lower-third")), clip("wide"))).toBeNull();
   });
+
+  it("does not count a ground that only rises as far as a number as hiding the film", () => {
+    const d = design("statistic");
+    const number = d.inputs.find((i) => i.type === "number")!.id;
+    d.layers = [{ type: "rect", bleed: true, fill: "$background", origin: [50, 100], tracks: [{ prop: "scaleY", keys: [[0, 0], [1, 1]] }] }];
+    expect(coverage(graphic(d), clip("wide"))).not.toBeNull();
+    d.layers[0].tracks = [{ prop: "scaleY", by: number, keys: [[0, 0], [1, 1]] }];
+    expect(readMotionDesign(d).ok).toBe(true);
+    expect(coverage(graphic(d), clip("wide"))).toBeNull();
+  });
 });
 
 describe("a brand's look", () => {
@@ -144,4 +185,35 @@ it("keeps the words and pictures that a changed design still asks for", () => {
   const d = design("character-intro");
   d.inputs = d.inputs.filter((i) => i.id !== "role");
   expect(keepValues(d, before)).toEqual({ name: "Ada", photo: before.photo });
+});
+
+describe("what a changed design carries over", () => {
+  const photo = { mediaId: "a".repeat(64) };
+  const from = { design: design("character-intro"), values: { name: "Meera", role: "Pilot", photo }, style: { palette: { accent: "#112233" as const } }, speed: 1 };
+  const renamed = () => {
+    const d = design("character-intro");
+    (d.inputs.find((i) => i.id === "name") as { default: string }).default = "Ravi";
+    return d;
+  };
+  it("takes the words the designer was asked for over those set before, and keeps the rest", () => {
+    expect(carryContent(renamed(), from, from)).toMatchObject({ values: { role: "Pilot", photo }, style: {}, speed: 1 });
+    expect(carryContent(renamed(), from, from).values).not.toHaveProperty("name");
+  });
+  it("keeps what the person set while it was being made", () => {
+    const now = { ...from, values: { ...from.values, name: "Tomas" }, style: { palette: { accent: "#112233" as const, text: "#445566" as const } }, speed: 0.5 };
+    expect(carryContent(renamed(), from, now)).toMatchObject({ values: { name: "Tomas", role: "Pilot" }, style: { palette: { text: "#445566" } }, speed: 0.5 });
+  });
+  it("keeps the pictures of a list whose words changed", () => {
+    const d = design("quote");
+    const list = (words: string[]) => [{ id: "people", type: "list", label: "People", min: 1, max: 4, item: [{ id: "who", type: "text", label: "Who", max: 40 }, { id: "face", type: "image", label: "Face" }], default: words.map((who) => ({ who })) }] as unknown as MotionDesign["inputs"];
+    const old = { ...d, inputs: list(["A", "B"]) };
+    const values = { people: [{ who: "Ann", face: photo }, { who: "Bo", face: photo }] };
+    const was = { design: old, values, style: {}, speed: 1 };
+    expect(carryContent({ ...d, inputs: list(["Cy", "Di"]) }, was, was).values).toEqual({ people: [{ who: "Cy", face: photo }, { who: "Di", face: photo }] });
+    expect(carryContent({ ...d, inputs: list(["A", "B"]) }, was, was).values).toEqual(values);
+  });
+});
+
+it("matches a brand's font by its whole name", () => {
+  expect(["Roboto Mono", "Roboto Condensed", "Roboto", "Playfair Display SC", "Cormorant Infant", "Source Serif 4", "Nobody Knows"].map(closestFont)).toEqual(["mono", "condensed", "sans", "serif", "elegant", "serif", "sans"]);
 });

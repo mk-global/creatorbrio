@@ -66,10 +66,12 @@ The style is copied into the graphic or the clip: changing a brand changes nothi
 3. It is shown a contact sheet of its own work in both shapes, with what the layout measured, and may correct it, at most twice. A look that fails, or a correction that cannot be drawn, leaves the graphic as it was.
 
 Two requests are worked on together and ten may wait; one more is refused.
+Two changes to one graphic are made one after the other, each from what the one before left.
 A call is stopped after six minutes and has a cost ceiling several times what one normally uses.
 There is no budget for a person to set.
 A request that fails says why and stops nothing else, and one whose server stopped is told as that and never sent again by itself.
-A correction never replaces what the person saved in the meantime.
+A correction never replaces what the person saved in the meantime, and a change keeps what they set by hand while it was being made.
+A change carries over what the graphic says and shows, except the words the request was about: the designer answers those with another default (`carryContent`), and pictures always stay.
 
 Claude is sent the request, the brand's name, colours, fonts and style words, the graphic it starts from with its words, and pictures of the graphic with a stand-in for every photograph.
 The person's own photographs and frames of their footage are never sent.
@@ -77,6 +79,7 @@ The person's own photographs and frames of their footage are never sent.
 ## Safety
 
 - A design, its content and its style are read field by field: colours, path data, input names and easing against strict patterns, every number in a range, every list bounded. Words are escaped. Nothing written in one can become a rule, an address or markup.
+- A design is refused before it is saved when its words, elements or size are more than a video could hold or a server should lay out (`undrawable`), so what the library keeps can always be used.
 - The page never sends a design to be stored; it sends values, a style and a pace, which are read the same way. The production store accepts a clip only when the capability can draw it.
 - A picture is named by its media id. An export serves it from memory at its own hash, under a policy that allows pictures from that folder only; a preview embeds it. A document without pictures keeps the policy, and the bytes, it always had.
 - An added photograph is decoded, stood upright, stripped of its metadata and imported into the media registry.

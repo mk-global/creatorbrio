@@ -38,36 +38,39 @@ export function widthEm(text: string, face: Face): number {
   return (sum / 1000 + face.tracking * count) * MARGIN;
 }
 
-function wrap(words: readonly string[], face: Face, em: number): string[] | null {
-  const space = widthEm(" ", face);
+/** A word with its width in em, measured once for every size and break that is tried. */
+interface Word {
+  text: string;
+  em: number;
+}
+
+function wrap(words: readonly Word[], space: number, em: number): string[] | null {
   const lines: string[] = [];
-  let line = "";
+  let line: string[] = [];
   let width = 0;
   for (const word of words) {
-    const w = widthEm(word, face);
-    if (w > em) return null;
-    if (line !== "" && width + space + w <= em) {
-      line += ` ${word}`;
-      width += space + w;
+    if (word.em > em) return null;
+    if (line.length > 0 && width + space + word.em <= em) {
+      line.push(word.text);
+      width += space + word.em;
     } else {
-      if (line !== "") lines.push(line);
-      line = word;
-      width = w;
+      if (line.length > 0) lines.push(line.join(" "));
+      line = [word.text];
+      width = word.em;
     }
   }
-  if (line !== "") lines.push(line);
+  if (line.length > 0) lines.push(line.join(" "));
   return lines;
 }
 
 /** The fewest lines the text needs, broken so they are as even as they can be: a last word is not left alone. */
-function balanced(words: readonly string[], face: Face, em: number): string[] | null {
-  const greedy = wrap(words, face, em);
-  if (!greedy || greedy.length < 2) return greedy;
+function balanced(words: readonly Word[], space: number, em: number, greedy: string[]): string[] {
+  if (greedy.length < 2) return greedy;
   let [low, high] = [em / 2, em];
   let best = greedy;
   for (let i = 0; i < 8; i++) {
     const middle = (low + high) / 2;
-    const tried = wrap(words, face, middle);
+    const tried = wrap(words, space, middle);
     if (tried && tried.length === greedy.length) [best, high] = [tried, middle];
     else low = middle;
   }
@@ -95,18 +98,22 @@ export interface TextRoom {
 
 /** Sets text in a room: at its size when it fits, smaller when it does not, and cut short only at its smallest. */
 export function setText(text: string, face: Face, room: TextRoom): SetText {
-  const words = text.trim().split(/\s+/).filter(Boolean);
+  const measured = (words: readonly string[]): Word[] => words.map((w) => ({ text: w, em: widthEm(w, face) }));
+  const words = measured(text.trim().split(/\s+/).filter(Boolean));
+  const space = widthEm(" ", face);
   const smallest = Math.min(room.size, room.minSize ?? room.size * SMALLEST);
   const lineRoom = (size: number) => Math.max(1, Math.min(room.maxLines, room.height === undefined ? Infinity : Math.floor(room.height / (size * room.lineHeight) + 0.02)));
   const done = (lines: string[], size: number, cut: boolean): SetText => ({ lines, size, width: Math.max(0, ...lines.map((l) => widthEm(l, face) * size)), cut });
   for (let size = room.size; ; size = Math.max(smallest, size * SHRINK)) {
-    const lines = balanced(words, face, room.width / size);
-    if (lines && lines.length <= lineRoom(size)) return done(lines, size, false);
+    const em = room.width / size;
+    const lines = wrap(words, space, em);
+    // Breaking it evenly never changes how many lines there are, so it is done once, for the size that fits.
+    if (lines && lines.length <= lineRoom(size)) return done(balanced(words, space, em, lines), size, false);
     if (size > smallest) continue;
     const count = lineRoom(size);
-    const kept = (wrap(words.map((w) => shorten(w, face, room.width / size)), face, room.width / size) ?? []).slice(0, count);
+    const kept = (wrap(measured(words.map((w) => shorten(w.text, face, em))), space, em) ?? []).slice(0, count);
     if (lines === null && kept.length <= count) return done(kept, size, true);
-    kept[count - 1] = shorten(`${kept[count - 1]}…`, face, room.width / size);
+    kept[count - 1] = shorten(`${kept[count - 1]}…`, face, em);
     return done(kept, size, true);
   }
 }
@@ -115,6 +122,8 @@ export function setText(text: string, face: Face, room: TextRoom): SetText {
 function shorten(word: string, face: Face, em: number): string {
   if (widthEm(word, face) <= em) return word;
   const letters = Array.from(word.replace(/…$/, ""));
-  while (letters.length > 1 && widthEm(`${letters.join("")}…`, face) > em) letters.pop();
-  return `${letters.join("").trimEnd()}…`;
+  let room = em - widthEm("…", face);
+  let fits = 0;
+  while (fits < letters.length && (room -= widthEm(letters[fits], face)) >= 0) fits++;
+  return `${letters.slice(0, Math.max(1, fits)).join("").trimEnd()}…`;
 }

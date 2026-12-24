@@ -40,12 +40,23 @@ interface Props {
   onOpenVideo: OpenVideo;
 }
 
+/** What was set by hand and not saved yet, by graphic, so leaving the page and coming back loses nothing. */
+const unsaved = new Map<string, MotionByHandState>();
+
 export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo }: Props) {
   const api = useStudioApi();
   const { toast, brands } = useApp();
   const [graphic, setGraphic] = useState<GraphicView | null>(null);
   const [error, setError] = useState<{ missing: boolean; message: string } | null>(null);
-  const [draft, setDraft] = useState<MotionByHandState | null>(null);
+  const [draft, keepDraft] = useState<MotionByHandState | null>(() => unsaved.get(id) ?? null);
+  const setDraft = useCallback(
+    (next: MotionByHandState | null) => {
+      if (next) unsaved.set(id, next);
+      else unsaved.delete(id);
+      keepDraft(next);
+    },
+    [id]
+  );
   const [layout, setLayout] = useState<CanvasLayout>("wide");
   const [ask, setAsk] = useState("");
   const [asking, setAsking] = useState(false);
@@ -84,7 +95,7 @@ export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo }: Pro
       const same = stored && JSON.stringify([next.values, next.style, next.speed]) === JSON.stringify([stored.values, stored.style, stored.speed]);
       setDraft(same ? null : next);
     },
-    [stored]
+    [stored, setDraft]
   );
 
   /** Saves what was set by hand; false when it could not be. */
@@ -105,16 +116,22 @@ export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo }: Pro
     }
   };
 
-  const request = async (instruction: string) => {
+  /** Asks for a change; false when it could not be asked. */
+  const request = async (instruction: string): Promise<boolean> => {
     setAsking(true);
     setAskError(null);
     try {
-      if (!(await save())) return setAskError("What you set by hand could not be saved, so nothing was asked for yet.");
+      if (!(await save())) {
+        setAskError("What you set by hand could not be saved, so nothing was asked for yet.");
+        return false;
+      }
       const job = await api.startMotionJob({ kind: "change", instruction, graphicId: id, brandId: graphic?.brandId ?? null });
       library.setJobs([job, ...library.jobs]);
-      setAsk("");
+      setAsk((typed) => (typed === instruction ? "" : typed));
+      return true;
     } catch (e) {
       setAskError(problemOf(e));
+      return false;
     } finally {
       setAsking(false);
     }
@@ -176,7 +193,7 @@ export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo }: Pro
             <Copy className="size-4" aria-hidden />
             Make a variation
           </button>
-          <button type="button" className="btn btn-create" onClick={() => setDialog("video")}>
+          <button type="button" className="btn btn-primary" onClick={() => setDialog("video")}>
             <Clapperboard className="size-4" aria-hidden />
             Use in a video
           </button>
@@ -225,7 +242,7 @@ export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo }: Pro
                   jobs={jobs.filter((j) => j.status === "running" || j.status === "failed")}
                   onCancel={(j) => void api.controlMotionJob(j.id, "cancel").then(library.reload, (e) => toast(problemOf(e), { tone: "alert" }))}
                   onDismiss={(j) => void api.controlMotionJob(j.id, "dismiss").then(library.setJobs, () => undefined)}
-                  onAgain={(j) => void api.controlMotionJob(j.id, "dismiss").then(() => request(j.instruction), () => undefined)}
+                  onAgain={(j) => void request(j.instruction).then((asked) => (asked ? api.controlMotionJob(j.id, "dismiss").then(library.setJobs, () => undefined) : undefined))}
                 />
               </div>
             )}
@@ -302,6 +319,7 @@ export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo }: Pro
         <VariationDialog
           graphic={graphic}
           byHand={draft}
+          beforeAsking={save}
           onClose={() => setDialog(null)}
           onMade={(made) => {
             void library.reload();
@@ -325,6 +343,7 @@ export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo }: Pro
               onClick={() =>
                 void api.deleteMotionGraphic(id).then(
                   () => {
+                    unsaved.delete(id);
                     void library.reload();
                     onLibrary();
                     toast(`${graphic.name} was deleted.`);

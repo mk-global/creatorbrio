@@ -65,7 +65,7 @@ export function PlaceGraphic() {
               <X className="size-4" aria-hidden />
             </button>
           </div>
-          <button type="button" className="btn btn-create btn-sm mt-3" disabled={adding || state.busy} onClick={() => void add(placing)}>
+          <button type="button" className="btn btn-primary btn-sm mt-3" disabled={adding || state.busy} onClick={() => void add(placing)}>
             {adding ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Plus className="size-4" aria-hidden />}
             Place it at {at}
           </button>

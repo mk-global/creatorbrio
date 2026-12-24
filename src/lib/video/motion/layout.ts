@@ -9,7 +9,7 @@ import { BINDING, contentOf } from "./design";
 import type { MotionFontId } from "./fonts";
 import { setText, widthEm, type Face, type SetText } from "./text";
 import {
-  REFERENCE,
+  MOTION_LIMITS, REFERENCE,
   type Box, type CanvasLayout, type GroupLayer, type ImageValue, type Layer, type MotionFieldValue, type MotionGraphic, type MotionStyle, type MotionValues, type NumberLayer, type RepeatLayer, type Resp, type TextLayer, type TextStyle,
 } from "./types";
 
@@ -54,6 +54,9 @@ export interface Scene {
   warnings: LayoutWarning[];
 }
 
+/** More than can be drawn: found while it is laid out or emitted, before it can hold up the server or a browser. */
+export class TooHeavy extends Error {}
+
 interface Scope {
   values: MotionValues;
   item?: Record<string, MotionFieldValue>;
@@ -96,6 +99,7 @@ export function layOut(graphic: Pick<MotionGraphic, "design" | "values" | "style
 class Layout {
   readonly warnings: LayoutWarning[] = [];
   private readonly fonts: { heading: MotionFontId; body: MotionFontId };
+  private characters = 0;
 
   constructor(private readonly graphic: Pick<MotionGraphic, "design" | "style">, private readonly layout: CanvasLayout) {
     this.fonts = styleOf(graphic).fonts;
@@ -129,6 +133,7 @@ class Layout {
 
   private words(layer: TextLayer, scope: Scope): string {
     const text = layer.text.replace(BINDING, (_, name: string) => (name === "n" ? String(scope.n) : String(this.lookUp(name, scope) ?? "")));
+    if (text.length > MOTION_LIMITS.words) throw new TooHeavy(`one text shows more than ${MOTION_LIMITS.words} characters: shorten it or its inputs`);
     return (layer.caps ? text.toUpperCase() : text).replace(/\s+/g, " ").trim();
   }
 
@@ -284,6 +289,7 @@ class Layout {
   }
 
   private text(node: LaidNode, layer: TextLayer | NumberLayer, words: string, room: { w: number; h?: number }, maxLines: number): void {
+    if ((this.characters += words.length) > MOTION_LIMITS.allWords) throw new TooHeavy("it holds more words than can be drawn: use fewer or shorter texts");
     const face = this.face(layer);
     const lineHeight = layer.lineHeight ?? (layer.font === "heading" ? 1.1 : 1.35);
     const size = pick(layer.size, this.layout);

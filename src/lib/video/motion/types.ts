@@ -306,6 +306,9 @@ export const MOTION_LIMITS = {
   text: 400,
   pathData: 4_000,
   stops: 6,
+  /** Characters one text may show once its inputs are filled in, and all of a graphic's texts together. */
+  words: 1_200,
+  allWords: 40_000,
   /** Elements and animations one graphic may compile to. */
   elements: 1_500,
 } as const;
