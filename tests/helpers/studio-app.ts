@@ -5,6 +5,10 @@
  * real data is touched. The server's PATH holds only Node, FFmpeg and
  * ffprobe, so it cannot find a Claude CLI: what the test does works without
  * one. `restart()` stops the server and starts it again over the same data.
+ *
+ * The system gives the server a free port and the server says which (#538), so
+ * runs in other checkouts and sessions can go on at the same time: nothing here
+ * ever talks to a server that is not the one it started.
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
@@ -49,13 +53,16 @@ export interface BuiltApp {
   logTail(chars?: number): string;
 }
 
-async function waitForReady(url: string, child: ChildProcess, log: () => string): Promise<void> {
+/** The address `child` says it serves, once it answers there. Another server on a port `child` could not have is never taken for it. */
+async function waitForReady(child: ChildProcess, log: () => string): Promise<string> {
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) throw new Error(`the app exited with ${child.exitCode}: ${log().slice(-2000)}`);
+    if (child.exitCode !== null || child.signalCode !== null) throw new Error(`the app exited with ${child.exitCode ?? child.signalCode}: ${log().slice(-2000)}`);
     try {
+      const url = /Ready in/.test(log()) ? /http:\/\/127\.0\.0\.1:\d+/.exec(log())?.[0] : undefined;
+      if (!url) throw new Error("not listening yet");
       const res = await fetch(`${url}/studio`);
-      if (res.ok) return;
+      if (res.ok) return url;
     } catch {
       // not listening yet
     }
@@ -75,7 +82,7 @@ async function waitForReady(url: string, child: ChildProcess, log: () => string)
  * Node script standing in for the CLI, which answers as the test decides and
  * also costs nothing.
  */
-export async function startBuiltApp(port: number, options: { chromium?: string; claudeStub?: boolean; claudeScript?: string; sceneSummaries?: boolean } = {}): Promise<BuiltApp> {
+export async function startBuiltApp(options: { chromium?: string; claudeStub?: boolean; claudeScript?: string; sceneSummaries?: boolean } = {}): Promise<BuiltApp> {
   const workdir = await realpath(await mkdtemp(path.join(tmpdir(), "creatorbrio-studio-e2e-")));
   const appDir = path.join(workdir, "app");
   const scratch = path.join(workdir, "media");
@@ -110,16 +117,17 @@ export async function startBuiltApp(port: number, options: { chromium?: string; 
     env.CLAUDE_CLI_PATH = standIn;
   }
 
-  const url = `http://127.0.0.1:${port}`;
+  let url = "";
   let child: ChildProcess | null = null;
   let output = "";
   const start = async () => {
     output = "";
-    const started = spawn(process.execPath, [path.join(ROOT, "node_modules", "next", "dist", "bin", "next"), "start", "-H", "127.0.0.1", "-p", String(port)], { cwd: appDir, env, stdio: ["ignore", "pipe", "pipe"] });
+    const started = spawn(process.execPath, [path.join(ROOT, "node_modules", "next", "dist", "bin", "next"), "start", "-H", "127.0.0.1", "-p", url === "" ? "0" : new URL(url).port], { cwd: appDir, env, stdio: ["ignore", "pipe", "pipe"] });
     child = started;
     started.stdout!.on("data", (d) => (output += d));
     started.stderr!.on("data", (d) => (output += d));
-    await waitForReady(url, started, () => output);
+    // A restart keeps the address: pages the test has open still point at it.
+    url = await waitForReady(started, () => output);
   };
   // The server must end on SIGTERM: one that has to be killed fails the test that stops it. The wait is long enough
   // for a loaded machine and shorter than the suite's hook limit (vitest.config.mts).

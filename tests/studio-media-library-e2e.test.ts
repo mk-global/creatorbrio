@@ -21,7 +21,6 @@ import { chromiumPath } from "./helpers/native-pdf";
 import { spokenClip } from "./helpers/spoken-clip";
 import { builtAppMissing, startBuiltApp, type BuiltApp } from "./helpers/studio-app";
 
-const PORT = 3193;
 const CHROMIUM = chromiumPath();
 const MISSING = FFMPEG_MISSING ?? (CHROMIUM ? null : "Chromium is not installed") ?? builtAppMissing();
 
@@ -60,7 +59,7 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
   const chosen = () => page.$$eval('input[type="checkbox"]', (boxes) => boxes.filter((b) => (b as HTMLInputElement).checked).length);
 
   beforeAll(async () => {
-    app = await startBuiltApp(PORT, { chromium: CHROMIUM!, claudeScript: CLAUDE, sceneSummaries: true });
+    app = await startBuiltApp({ chromium: CHROMIUM!, claudeScript: CLAUDE, sceneSummaries: true });
     browser = await puppeteer.launch({ executablePath: CHROMIUM!, headless: true, args: ["--autoplay-policy=no-user-gesture-required"] });
     page = await browser.newPage();
     await page.setViewport({ width: 1440, height: 900 });

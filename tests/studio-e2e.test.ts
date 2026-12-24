@@ -40,7 +40,6 @@ import { chromiumPath } from "./helpers/native-pdf";
 import { builtAppMissing, startBuiltApp, type BuiltApp } from "./helpers/studio-app";
 
 const run = promisify(execFile);
-const PORT = 3190;
 const CHROMIUM = chromiumPath();
 const MISSING = FFMPEG_MISSING ?? (CHROMIUM ? null : "Chromium is not installed") ?? builtAppMissing();
 
@@ -104,7 +103,7 @@ describe.skipIf(MISSING)(`the Studio end to end in the built app${MISSING ? ` (s
   };
 
   beforeAll(async () => {
-    app = await startBuiltApp(PORT, { chromium: CHROMIUM! });
+    app = await startBuiltApp({ chromium: CHROMIUM! });
     // The human key is created on the first request that presents one.
     await fetch(`${app.url}/api/video/productions`, { headers: { "x-creatorbrio-human-key": "unknown" } });
     key = (await readFile(path.join(app.dataDir, "video-studio.key"), "utf8")).trim();
