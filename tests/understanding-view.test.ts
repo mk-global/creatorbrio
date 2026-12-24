@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { CollectionUnderstandingView } from "@/lib/video/studio/types";
-import { kindsIn, momentsShown, understandingMoving, understandingStatus, understandingTrouble } from "@/lib/video/studio/understanding-view";
+import { kindsIn, momentsShown, saidShown, speakers, understandingMoving, understandingStatus, understandingTrouble } from "@/lib/video/studio/understanding-view";
 import type { Moment } from "@/types/understanding";
 
 type Media = CollectionUnderstandingView["media"][number];
@@ -49,7 +49,14 @@ describe("what it says", () => {
   });
 });
 
-it("shows the strongest moments, or those of a kind", () => {
+it("shows who says what only where it is sure, neighbouring lines of one speaker together", () => {
+  const line = (by: string | null, to: string | null, words: string, sure = true) => ({ startUs: 0, by, to, sure, words });
+  const said = [line("Thom", "all", "Wait."), line("Thom", "all", "Not yet."), line("Celia", "Thom", "Why?"), line("Thom", "Celia", "Hush.", false), line("Celia", "Thom", "Tell me."), line(null, null, "What?"), line("Celia", "Thom", "")];
+  expect(saidShown(said).map((s) => `${s.who}: ${s.words}`)).toEqual(["Thom to everyone: Wait. Not yet.", "Celia to Thom: Why?", "Celia to Thom: Tell me."]);
+  expect([speakers("viewer", "Celia"), speakers("Celia", "viewer"), speakers("Celia", null)]).toEqual(["An interviewer to Celia", "Celia to the camera", "Celia"]);
+});
+
+it("shows the moments that weigh most, or those of a kind", () => {
   const moments = [{ id: "m1", worth: 3, kinds: ["silence"] }, { id: "m2", worth: 1, kinds: ["silence", "action"] }, { id: "m3", worth: 3, kinds: ["titles"] }] as unknown as Moment[];
   expect(momentsShown(moments, { strongest: true, kind: "silence" }).map((m) => m.id)).toEqual(["m1"]);
   expect(momentsShown(moments, { strongest: false, kind: "" })).toHaveLength(3);

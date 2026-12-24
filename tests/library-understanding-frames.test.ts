@@ -1,6 +1,7 @@
 /**
  * The frames a video is watched by (#534), read by the real FFmpeg from a
- * synthetic clip whose brightness says what time each frame is from.
+ * synthetic clip whose brightness says what time each frame is from, and the
+ * cuts the stored shots miss (#539), found in a synthetic dark one.
  */
 import { execFile } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
@@ -9,10 +10,13 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { detectShots } from "@/lib/video/library/shots";
+import { CutFinder, findCuts, shotsFit, viewingShots } from "@/lib/video/library/understanding/cuts";
 import { extractFrames, keepFrames } from "@/lib/video/library/understanding/frames";
 import { PART_FRAMES } from "@/lib/video/library/understanding/watch";
 import { toolPath } from "@/lib/video/media/tools";
 import { FFMPEG_MISSING } from "./helpers/media-fixtures";
+import { shotsOf } from "./helpers/scene-fixtures";
 
 const run = promisify(execFile);
 const S = 1_000_000;
@@ -95,7 +99,55 @@ describe.skipIf(FFMPEG_MISSING)(`frames of a preview copy${FFMPEG_MISSING ? ` (s
     expect(await at([179, 239], 120)).toEqual([2, 3]);
   });
 
+  it("finds the cut between two dark pictures, which the stored shots miss, and none in a movement", async () => {
+    const file = path.join(dir, "dark.mp4");
+    // Dark stripes that move sideways, a cut to stripes that lie down, one to a bright picture.
+    const stripes = (at: string) => `20+16*mod(floor((${at})/16),2)`;
+    const luma = `if(lt(T,2),${stripes("X+3*N")},if(lt(T,4),${stripes("Y")},200))`;
+    await run(toolPath("ffmpeg")!, ["-v", "error", "-f", "lavfi", "-i", `color=black:s=320x180:r=24:d=6,format=yuv420p,geq=lum='${luma}':cb=128:cr=128`, "-c:v", "libx264", "-qp", "4", "-pix_fmt", "yuv420p", file]);
+    const stored = await detectShots(file, 6 * S, signal);
+    expect(stored.map((s) => s.startUs)).toEqual([0, 4 * S]);
+    expect(viewingShots(stored, await findCuts(file, 6 * S, signal)).map((s) => [s.startUs, s.endUs])).toEqual([[0, 2 * S], [2 * S, 4 * S], [4 * S, 6 * S]]);
+  });
+
   it("fails when there is no frame at all, rather than going on without pictures", async () => {
     await expect(extractFrames(clip, [60 * S], 160, path.join(dir, "none"), signal, 60 * S)).rejects.toThrow();
+  });
+});
+
+describe("the cuts the stored shots miss", () => {
+  /** The frames, by number, that start a shot when these score so and every other frame `rest`. */
+  const cutsOf = (peaks: Record<number, number>, rest = 0.001, frames = 200) => {
+    const finder = new CutFinder();
+    for (let i = 0; i < frames; i++) finder.add(i, peaks[i] ?? rest);
+    return finder.end();
+  };
+
+  it("takes a frame that differs far more than those around it, also at the very start and end", () => {
+    expect(cutsOf({ 0: 0.2, 50: 0.031, 100: 0.029, 199: 0.2 })).toEqual([0, 50, 199]);
+    // In still pictures the middle score counts as 0.004, in moving ones six times theirs is needed.
+    expect([cutsOf({ 50: 0.1 }, 0.015), cutsOf({ 50: 0.08 }, 0.015)]).toEqual([[50], []]);
+    expect(cutsOf({}, 0.5)).toEqual([]);
+  });
+
+  it("takes the highest within six frames either way, and the first of two as high", () => {
+    expect(cutsOf({ 50: 0.1, 56: 0.2, 63: 0.1 })).toEqual([56, 63]);
+    expect(cutsOf({ 50: 0.1, 53: 0.1 })).toEqual([50]);
+  });
+
+  it("holds only the frames around the one it judges, however long the video", () => {
+    const finder = new CutFinder();
+    for (let i = 0; i < 100_000; i++) finder.add(i, 0.001);
+    expect((finder as unknown as { frames: unknown[] }).frames.length).toBeLessThanOrEqual(25);
+  });
+
+  it("cuts the stored shots again without moving or losing one of theirs", () => {
+    const stored = shotsOf(4, 4, 2);
+    // Too close to a stored cut, to the start or to the end is that one.
+    const shots = viewingShots(stored, [0.1, 2, 3.9, 4, 4.1, 6.5, 9.9, 10].map((s) => s * S));
+    expect(shots.map((s) => [s.id, s.startUs / S, s.endUs / S])).toEqual([["v00001", 0, 2], ["v00002", 2, 4], ["v00003", 4, 6.5], ["v00004", 6.5, 8], ["v00005", 8, 10]]);
+    expect(viewingShots(stored, []).map((s) => s.endUs)).toEqual(stored.map((s) => s.endUs));
+    expect([shotsFit(shots, stored), shotsFit(shots, shotsOf(2, 8)), shotsFit(shots, shotsOf(4, 3, 3)), shotsFit(shots, shotsOf(4, 4)), shotsFit(shots, shotsOf(4, 4, 3))]).toEqual([true, true, false, false, false]);
+    expect([shotsFit(shots.toSpliced(1, 1), stored), shotsFit([], stored), shotsFit(null, stored)]).toEqual([false, false, false]);
   });
 });

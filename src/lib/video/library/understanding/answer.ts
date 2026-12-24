@@ -13,16 +13,46 @@ export class AnswerRefused extends Error {
   }
 }
 
-/** The JSON object in an answer, whatever is written around it. */
-export function jsonObject(text: string): Record<string, unknown> {
+/** Where the object that opens at `from` closes, or -1 when it never does. */
+function closing(text: string, from: number): number {
+  let depth = 0;
+  let quoted = false;
+  for (let i = from; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === "\\") i++;
+      else if (c === '"') quoted = false;
+    } else if (c === '"') quoted = true;
+    else if (c === "{") depth++;
+    else if (c === "}" && --depth === 0) return i;
+  }
+  return -1;
+}
+
+/**
+ * The JSON object in an answer, whatever is written around it. A model may
+ * start over ("here is the complete answer"): then it is the last whole object
+ * that opens with `first`, the first field asked for.
+ */
+export function jsonObject(text: string, first: string): Record<string, unknown> {
+  const parsed = (from: number, to: number) => {
+    try {
+      return JSON.parse(text.slice(from, to + 1)) as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+  };
   const from = text.indexOf("{");
   const to = text.lastIndexOf("}");
   if (from < 0 || to < from) throw new AnswerRefused("the answer holds no JSON object");
-  try {
-    return JSON.parse(text.slice(from, to + 1)) as Record<string, unknown>;
-  } catch {
-    throw new AnswerRefused("the answer is not valid JSON");
+  const whole = parsed(from, to);
+  if (whole) return whole;
+  for (const { index } of [...text.matchAll(new RegExp(`\\{\\s*"${first}"\\s*:`, "g"))].reverse()) {
+    const end = closing(text, index);
+    const object = end < 0 ? null : parsed(index, end);
+    if (object) return object;
   }
+  throw new AnswerRefused("the answer is not valid JSON");
 }
 
 /** Text as it is kept: one line, no hidden characters, at most `max` characters, cut at a word. Empty for anything but text. */

@@ -204,7 +204,7 @@ How the page works is described in [docs/architecture/video-studio-page.md](docs
 - **The Video Studio** makes previews, transcripts, shots and exports on this computer, with bundled fonts, and sends no sound to Claude.
   Text and still pictures do leave it.
   Once a video in a Media Library collection has its transcript and shots, that transcript and the times of its shots go to Anthropic through Claude Code, by themselves, to have its scenes summarised (#519); `CREATORBRIO_SCENE_SUMMARIES=off` in the server's environment turns that off.
-  Each such video is also watched, once (#534): small still pictures of its shots, about one for every four seconds, go to Anthropic with the transcript, so that its moments and story can be found later; Media Library can pause it, and `CREATORBRIO_UNDERSTANDING=off` turns it off.
+  Each such video is also watched, once (#534): small still pictures of its shots, about one for every two seconds, go to Anthropic with the transcript, so that its moments, who says what in them and its story can be found later; Media Library can pause it, and `CREATORBRIO_UNDERSTANDING=off` turns it off.
   A video CreatorBrio makes for you sends your instruction and the text it researches the same way.
 
 The server listens on this machine only (127.0.0.1), and its API refuses requests from other websites.
