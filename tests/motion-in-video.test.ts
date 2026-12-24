@@ -218,51 +218,47 @@ describe.skipIf(!CHROME)("preview and export", () => {
     }
   });
 
-  it("draw the same picture, words and motion at moments of the entrance, the hold and the exit", { timeout: 90_000 }, async () => {
+  // One at a time: a small machine draws one graphic in two browsers in good time, and not three.
+  it.each([
+    { id: "character-intro", layout: "wide", photo: true },
+    { id: "breathing", layout: "tall", photo: false },
+    { id: "statistic", layout: "wide", photo: false },
+  ] as const)("draw the same picture, words and motion of $id at moments of the entrance, the hold and the exit", { timeout: 90_000 }, async (c) => {
     const bytes = await sharp({ create: { width: 900, height: 1100, channels: 3, background: "#3377aa" } }).composite([{ input: { create: { width: 300, height: 300, channels: 3, background: "#ffcc66" } }, left: 300, top: 400 }]).jpeg({ quality: 95 }).toBuffer();
-    const picture: OverlayPicture = { mediaId: PHOTO, type: "image/jpeg", bytes, sha256: createHash("sha256").update(bytes).digest("hex") };
-    const cases = [
-      { id: "character-intro", layout: "wide", values: { photo: { mediaId: PHOTO }, name: "Tomas Wren" }, pictures: [picture] },
-      { id: "breathing", layout: "tall", values: {}, pictures: [] },
-      { id: "statistic", layout: "wide", values: {}, pictures: [] },
-    ] as const;
-    const page = await puppeteer.launch({ executablePath: CHROME!, headless: true, userDataDir: path.join(root, "preview") });
+    const pictures: OverlayPicture[] = c.photo ? [{ mediaId: PHOTO, type: "image/jpeg", bytes, sha256: createHash("sha256").update(bytes).digest("hex") }] : [];
+    const canvas = REFERENCE[c.layout];
+    const graphic: MotionGraphic = { ...contentOf(c.id), values: c.photo ? { photo: { mediaId: PHOTO }, name: "Tomas Wren" } : {}, place: NO_PLACEMENT };
+    const [exported, preview] = await Promise.all((["export", "preview"] as const).map((target) => graphicDocument(graphic, { layout: c.layout, target, pictures })));
+    const page = await puppeteer.launch({ executablePath: CHROME!, headless: true, userDataDir: path.join(root, `preview-${c.id}`) });
     try {
-      await Promise.all(
-        cases.map(async (c, index) => {
-          const canvas = REFERENCE[c.layout];
-          const graphic: MotionGraphic = { ...contentOf(c.id), values: c.values as MotionGraphic["values"], place: NO_PLACEMENT };
-          const [exported, preview] = await Promise.all((["export", "preview"] as const).map((target) => graphicDocument(graphic, { layout: c.layout, target, pictures: c.pictures })));
-          const browser = await OverlayBrowser.launch(index, { signal: AbortSignal.timeout(80_000), executablePath: CHROME!, profileDir: path.join(root, c.id), canvas, fps: 30, frameDeadlineMs: 15_000, loadDeadlineMs: 30_000, served: servedFiles(exported.overlay, exported.fonts) });
-          const tab = await page.newPage();
-          await tab.setViewport({ ...canvas, deviceScaleFactor: 1 });
-          try {
-            const shots = new Map<number, Buffer>();
-            for (const share of [0.1, 0.22, 0.5, 0.95]) {
-              const frame = Math.round(exported.frames * share);
-              const srcdoc = previewOverlayAt(preview.overlay, frame, 30).replace(/&/g, "&amp;").replace(/"/g, "&quot;");
-              await tab.setContent(`<body style="margin:0"><iframe sandbox="" style="display:block;border:0;width:${canvas.width}px;height:${canvas.height}px" srcdoc="${srcdoc}"></iframe>`, { waitUntil: "load" });
-              await tab.frames().find((f) => f !== tab.mainFrame())!.evaluate(async () => void (await Promise.all([document.fonts.ready, ...Array.from(document.images, (i) => i.decode())])));
-              const [a, b] = await Promise.all([pixels(await tab.screenshot({ omitBackground: true })), pixels(await browser.capture(frame))]);
-              expect(a.length).toBe(b.length);
-              let [sum, far] = [0, 0];
-              for (let i = 0; i < a.length; i++) {
-                const d = Math.abs(a[i] - b[i]);
-                sum += d;
-                if (d > 64) far++;
-              }
-              expect(sum / a.length, `${c.id} at ${share}: mean difference`).toBeLessThan(1);
-              expect(far / a.length, `${c.id} at ${share}: pixels far apart`).toBeLessThan(0.002);
-              shots.set(share, b);
-            }
-            // Not vacuous: the moments are not all the same picture.
-            expect(shots.get(0.1)!.equals(shots.get(0.5)!)).toBe(false);
-          } finally {
-            await tab.close();
-            await browser.close();
+      const browser = await OverlayBrowser.launch(0, { signal: AbortSignal.timeout(80_000), executablePath: CHROME!, profileDir: path.join(root, c.id), canvas, fps: 30, frameDeadlineMs: 15_000, loadDeadlineMs: 30_000, served: servedFiles(exported.overlay, exported.fonts) });
+      try {
+        const tab = await page.newPage();
+        await tab.setViewport({ ...canvas, deviceScaleFactor: 1 });
+        const shots = new Map<number, Buffer>();
+        for (const share of [0.1, 0.22, 0.5, 0.95]) {
+          const frame = Math.round(exported.frames * share);
+          const srcdoc = previewOverlayAt(preview.overlay, frame, 30).replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+          await tab.setContent(`<body style="margin:0"><iframe sandbox="" style="display:block;border:0;width:${canvas.width}px;height:${canvas.height}px" srcdoc="${srcdoc}"></iframe>`, { waitUntil: "load" });
+          await tab.frames().find((f) => f !== tab.mainFrame())!.evaluate(async () => void (await Promise.all([document.fonts.ready, ...Array.from(document.images, (i) => i.decode())])));
+          const a = await pixels(await tab.screenshot({ omitBackground: true }));
+          const b = await pixels(await browser.capture(frame));
+          expect(a.length).toBe(b.length);
+          let [sum, far] = [0, 0];
+          for (let i = 0; i < a.length; i++) {
+            const d = Math.abs(a[i] - b[i]);
+            sum += d;
+            if (d > 64) far++;
           }
-        })
-      );
+          expect(sum / a.length, `at ${share}: mean difference`).toBeLessThan(1);
+          expect(far / a.length, `at ${share}: pixels far apart`).toBeLessThan(0.002);
+          shots.set(share, b);
+        }
+        // Not vacuous: the moments are not all the same picture.
+        expect(shots.get(0.1)!.equals(shots.get(0.5)!)).toBe(false);
+      } finally {
+        await browser.close();
+      }
     } finally {
       await page.close();
     }

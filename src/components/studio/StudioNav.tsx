@@ -29,7 +29,10 @@ const WIDTH = "mx-auto w-full max-w-[1480px] px-4 sm:px-6 md:px-10 xl:px-14";
 export function StudioNav({ current, onSection, onCreate }: { current: StudioSection; onSection: (section: StudioSection) => void; onCreate: (route: CreationRoute) => void }) {
   // On a narrow screen the sections scroll; the one that is open is never cut off.
   const open = useRef<HTMLAnchorElement>(null);
-  useEffect(() => open.current?.scrollIntoView({ block: "nearest", inline: "nearest" }), [current]);
+  useEffect(() => {
+    // Not returned: newer browsers answer with a promise, which React would call as the effect's cleanup.
+    open.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [current]);
   const follow = (event: MouseEvent, section: StudioSection) => {
     // A new tab or window is the browser's to open.
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;

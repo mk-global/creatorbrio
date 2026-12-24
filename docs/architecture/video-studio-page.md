@@ -2,7 +2,7 @@
 
 The Studio page at `/studio` is where a person makes a video and edits it ([#150](https://github.com/mk-global/creatorbrio/issues/150), [#498](https://github.com/mk-global/creatorbrio/issues/498)).
 It opens without pairing or a key on this computer (#493).
-It is a workspace of three sections with its own navigation, **Overview**, **My Videos** and **Media Library** ([Sections](#sections), #507), so managing footage, making a video and working on an existing one do not depend on each other.
+It is a workspace of four sections with its own navigation, **Overview**, **My Videos**, **Media Library** and **Motion Graphics** ([Sections](#sections), #507, #528), so managing footage, making a video and working on an existing one do not depend on each other.
 A video is made from footage in the source library or from a topic, with a creative direction, and followed while it is generated; or started as a blank timeline.
 In the editor a person imports media by path, previews the production with its sound, captions and graphics, edits the timeline and the graphics, undoes and redoes, and exports a verified MP4.
 It is a client of the [Production API](video-production-api.md) and nothing else: it owns no production state, writes nothing itself, and holds no key.

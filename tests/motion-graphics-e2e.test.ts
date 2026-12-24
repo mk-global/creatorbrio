@@ -66,6 +66,14 @@ describe.skipIf(MISSING)(`Motion Graphics in the built app${MISSING ? ` (skipped
     app = await startBuiltApp(PORT, { chromium: CHROMIUM!, claudeScript: CLAUDE });
     browser = await puppeteer.launch({ executablePath: CHROMIUM!, headless: true });
     page = await browser.newPage();
+    // Newer browsers answer a scroll with a promise, which an effect must not hand to React.
+    await page.evaluateOnNewDocument(() => {
+      const scroll = Element.prototype.scrollIntoView;
+      Element.prototype.scrollIntoView = function (options) {
+        scroll.call(this, options);
+        return Promise.resolve() as unknown as void;
+      };
+    });
     await page.setViewport({ width: 1440, height: 1000 });
     page.on("pageerror", (e) => problems.push(String(e)));
     page.on("response", (r) => {
