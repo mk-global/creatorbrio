@@ -23,7 +23,7 @@
 import { open } from "node:fs/promises";
 
 import type { MediaKind } from "@/types/production";
-import { fileUrl, runTool, ToolError } from "./tools";
+import { ffmpegDecodesSound, fileUrl, runTool, ToolError } from "./tools";
 
 export type DynamicRange = "sdr" | "hlg" | "pq";
 
@@ -49,6 +49,8 @@ export interface VideoFacts {
 }
 
 export interface AudioFacts {
+  /** Which of the file's audio streams this is, from 0; absent in a record from before #544, which holds the first one's facts. */
+  track?: number;
   codec: string;
   sampleRate: number;
   channels: number;
@@ -68,6 +70,11 @@ export class UnsupportedMedia extends Error {
     super(message);
     this.name = "UnsupportedMedia";
   }
+}
+
+/** The film's sound as FFmpeg names a stream of one input, such as `a:0`: every reader of an original maps this one. */
+export function soundStream(audio: Pick<AudioFacts, "track"> | undefined): string {
+  return `a:${audio?.track ?? 0}`;
 }
 
 const MAX_DIMENSION = 16384;
@@ -133,20 +140,20 @@ export function parseProbe(text: string): MediaFacts {
   const isCoverArt = (s: Json) => isObject(s.disposition) && s.disposition.attached_pic === 1;
   const moving = pictures.filter((s) => !isCoverArt(s) && !IMAGE_CODECS.has(String(s.codec_name)));
   const still = pictures.find((s) => !isCoverArt(s) && IMAGE_CODECS.has(String(s.codec_name)));
-  const sound = streams.find((s) => s.codec_type === "audio");
+  const sounds = streams.filter((s) => s.codec_type === "audio");
 
   const durationSeconds = seconds(format.duration);
   const durationUs = durationSeconds === null ? null : Math.floor(durationSeconds * 1_000_000);
   if (durationUs !== null && durationUs > MAX_DURATION_US) throw new UnsupportedMedia("the media is longer than six hours");
 
-  const audio = sound ? audioFacts(sound) : undefined;
+  const audio = filmSound(sounds);
 
   if (moving.length > 0) {
     const video = videoFacts(moving[0]);
     if (!durationUs) throw new UnsupportedMedia("the video has no duration");
     return { kind: "video", container, durationUs, video, ...(audio ? { audio } : {}) };
   }
-  if (still && !sound && /(^|,)(image2|png_pipe|jpeg_pipe|webp_pipe|bmp_pipe|tiff_pipe)(,|$)/.test(container)) {
+  if (still && sounds.length === 0 && /(^|,)(image2|png_pipe|jpeg_pipe|webp_pipe|bmp_pipe|tiff_pipe)(,|$)/.test(container)) {
     return { kind: "image", container, video: videoFacts(still) };
   }
   if (audio) {
@@ -187,6 +194,41 @@ function audioFacts(stream: Json): AudioFacts | undefined {
   const channels = int(stream.channels);
   if (!codec || !sampleRate || !channels || sampleRate > 768000 || channels > 64) return undefined;
   return { codec, sampleRate, channels };
+}
+
+/** A title that names a commentary or an audio description, in the languages films are commonly sold in. */
+const ASIDE_TITLE = /[ck]omm?ent|audio.?des[ck]ri|descripti(ve|on)|described|\bDVS\b/i;
+
+/**
+ * The film's own sound among a file's audio streams (#544), since a file can
+ * hold a commentary first. Each rule only narrows what the one before it left:
+ * one the installed FFmpeg can decode; not a track marked or titled as a commentary or an audio description; the
+ * language of the track the file would play by itself (its default, else its
+ * first), an unnamed language being one of its own; the most channels; the
+ * default; the first.
+ */
+function filmSound(streams: Json[]): AudioFacts | undefined {
+  const flagged = (s: Json, ...names: string[]) => names.some((name) => isObject(s.disposition) && s.disposition[name] === 1);
+  const tag = (s: Json, name: string) => (isObject(s.tags) ? str(s.tags[name]) : null);
+  const language = (s: Json) => tag(s, "language")?.toLowerCase() ?? "und";
+  const aside = (s: Json) => flagged(s, "comment", "visual_impaired", "descriptions") || ["title", "name", "handler_name"].some((name) => ASIDE_TITLE.test(tag(s, name) ?? ""));
+  const played = streams.find((s) => flagged(s, "default")) ?? streams[0];
+
+  let left = streams.flatMap((stream, track) => {
+    const facts = audioFacts(stream);
+    return facts ? [{ stream, facts: { track, ...facts } }] : [];
+  });
+  const prefer = (test: (t: (typeof left)[number]) => boolean) => {
+    const kept = left.filter(test);
+    if (kept.length > 0) left = kept;
+  };
+  if (left.length > 1) prefer((t) => ffmpegDecodesSound(t.facts.codec));
+  prefer((t) => !aside(t.stream));
+  prefer((t) => language(t.stream) === language(played));
+  const channels = Math.max(...left.map((t) => t.facts.channels));
+  prefer((t) => t.facts.channels === channels);
+  prefer((t) => flagged(t.stream, "default"));
+  return left[0]?.facts;
 }
 
 const QUARTER_TURN = 1 << 16;

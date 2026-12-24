@@ -87,7 +87,7 @@ A section begins only at the generation the pass read; if someone changed the pr
 |---|---|---|
 | `running` | a pass is working | the pass ending |
 | `idle` | reconciled; waits for an edit | an edit, or Resume |
-| `waiting` | not reconciled yet: an agent run is open, or the production kept changing through four tries at a pass; the reason says which, and the Studio (#284) shows "Waiting", never "Up to date" | the next change notice (the agent run's end, an edit), or Resume |
+| `waiting` | not reconciled yet: an agent run is open, the production kept changing through four tries at a pass, or footage it draws on cannot be reached or its sound is not transcribed yet ([research over a source collection](#research-over-a-source-collection)); the reason says which, and the Studio (#284) shows "Waiting", never "Up to date" | the next change notice (the agent run's end, an edit), the footage's sound being ready, or Resume |
 | `paused_for_history` | the person undid, redid, restored or recovered | an edit forward, or Continue |
 | `stopped` | the person pressed Stop | Resume |
 | `budget_exhausted` | the remaining budget does not cover the next call's whole cap | raising the budget, then Resume |
@@ -163,6 +163,10 @@ The run waits for the person, with a reason and no model call, search or page re
 No pass runs at all while footage the video draws on is on a drive that is away (#505, [media referenced in place](video-media-registry.md#referencing-a-video-in-place)): the run is `waiting` with that reason, and nothing is changed or bought, because analyses that cannot be reached would otherwise look like transcripts that no longer say what was quoted.
 What counts is the production's own media, the transcripts its sources were read from and, before there are any, everything research would read; other media of the collection hold it only when one of those transcripts can no longer be matched, so it cannot be told whether it is the one that is away.
 Resume, or the next edit, goes on once the drive is back.
+Nor does a pass run before the film's own sound of that footage is chosen and transcribed (#544, [which sound track is used](video-media-registry.md#which-sound-track-is-used)), because until then the library may hold a commentary's words, or none (`filmSoundOf`).
+The run chooses the sound itself where it can, and is `waiting` while the transcript is made; it looks again every 30 seconds and goes on by itself, but after a restart only when the person presses Resume, like any run.
+Media are counted as for a drive that is away, and also those whose transcripts the sources were read from; media outside the collection never count.
+When the file's sound cannot be read, or its speech could not be transcribed, the reason names the video and says what the person can do, and the run goes on once that is put right.
 It also waits when the researcher's input (its documents laid out with their summaries, and the instruction) is more than the 120,000 characters one research call reads (`MAX_SOURCE_RESEARCH_CHARS`, twice what web research reads); reading a collection in parts is deferred on #398.
 
 Before the proposal is recorded, the text of every cited page or document is written under `data/video/<productionId>/sources/<sha256>.txt`, the SHA-256 the source names as its `blob`.
@@ -691,6 +695,8 @@ A scene is a script section, so its take is its section's narration; the engines
 - **A dialogue scene is the film (#483).**
   A scene with any line that is not a narrator line (`hasQuotedLine`) is a dialogue scene, and it is never narrated.
   In a run made from a source collection it is realized as one a-roll clip of the film at its quoted lines' anchored words, snapped with `snapRange`, with its own sound and nothing over it; the clip is the snapped span's whole frames, rounded down, so it never runs past the media.
+  An anchor names places in one transcript, so in another, as after the film's sound was transcribed again, it can name other words (#544).
+  A scene with a line whose words are not where its anchor names them is not realized, with the material finding `dialogue_not_realized` (`quotedSpan`); a line a person reworded keeps its footage while the anchor is in the transcript it was quoted from.
   A scene that also holds narrator lines is not realized: it is held with the material finding `dialogue_not_realized` naming the reason, so its take and captions stay as they are, and narration waits for it (#489).
   A narrator scene shows the film's footage near the evidence of the first observation it cites (`footageCandidates`) on the b-roll track, in pieces of at most 6 s, muted at -96 dB, under its narration and captions, and keeps the brand background and title card when no footage is found.
   Narrator footage comes only from the stretch of each film between its first and last spoken words, so opening titles and end credits are not shown under narration (#485).

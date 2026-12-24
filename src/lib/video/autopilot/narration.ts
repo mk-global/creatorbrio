@@ -93,6 +93,9 @@ export function hasQuotedLine(doc: Production, scene: Scene): boolean {
 /** What the person is told while a dialogue scene cannot be realized as the film (#476, #483). */
 export const DIALOGUE_NOT_REALIZED = "a scene that quotes the source footage cannot be made into video without the source library, so this video is not rendered until it can be; the narrator's scenes are still narrated";
 
+/** What the person is told when a quoted line's words are not where the footage's transcript had them (#544), as after its sound was heard again. */
+export const DIALOGUE_MOVED = "the words this scene quotes are no longer where the footage's transcript had them, as after its sound was transcribed again, so it is not made into video and this video is not rendered; remove the scene's quoted lines, or start a new video from the footage";
+
 /** What the person is told while a scene holds both a quoted line and narrator lines (#489): it is the film or the narrator, never both. */
 export const DIALOGUE_MIXED = "this scene both quotes the source footage and has narrator lines, and a scene is either the film saying its words or the narrator, so it is not made into video and this video is not rendered; move the quoted lines into a scene of their own";
 

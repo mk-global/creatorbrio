@@ -82,10 +82,14 @@ function currentSnapshot(snapshot: Production): Production {
   throw new RenderFailure("permanent", "snapshot_invalid", message);
 }
 
-/** A referenced original whose drive is away fails the render as something the person can put right, before anything is made (#505). */
-async function originalAt(registry: MediaRegistry, record: MediaRecord): Promise<void> {
+/**
+ * The record of an original that is there, with its sound chosen (#544). A referenced original whose drive is away fails the
+ * render as something the person can put right, before anything is made (#505).
+ */
+async function originalAt(registry: MediaRegistry, record: MediaRecord, signal: AbortSignal): Promise<MediaRecord> {
   try {
     await registry.assertOriginal(record);
+    return await registry.chooseSound(record, signal);
   } catch (error) {
     if (error instanceof SourceUnavailable) throw new RenderFailure("configuration", error.code, error.message);
     throw error;
@@ -113,7 +117,7 @@ export function createRenderPipeline(options: PipelineOptions): RenderPipeline {
       const plan = compiled.plan;
       for (const input of plan.inputs) {
         const record = records.get(input.mediaId);
-        if (record) await originalAt(options.media, record);
+        if (record) records.set(input.mediaId, await originalAt(options.media, record, signal));
       }
       // The store is opened only when a media names a collection, so a render of no collection's media reads nothing more.
       let collections: CollectionStore | null = null;

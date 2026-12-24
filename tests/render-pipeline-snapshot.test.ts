@@ -25,7 +25,7 @@ import type { RenderJob, RenderRequest } from "@/lib/video/render/render-record"
 import { PRODUCTION_SCHEMA_VERSION, type Production } from "@/types/production";
 import { footageProduction, MEDIA } from "./helpers/production-fixtures";
 
-const seen = vi.hoisted(() => ({ plans: [] as unknown[], migrations: null as unknown }));
+const seen = vi.hoisted(() => ({ plans: [] as unknown[], tracks: [] as unknown[], migrations: null as unknown }));
 
 vi.mock("@/lib/video/production/admit", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/video/production/admit")>();
@@ -41,6 +41,7 @@ vi.mock("@/lib/video/render/execute", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/video/render/execute")>();
   const executeRender: typeof actual.executeRender = async (options) => {
     seen.plans.push(options.plan);
+    seen.tracks.push(...[...options.media.values()].map((m) => m.record.facts.audio?.track));
     throw new Error("the test stops the render before FFmpeg");
   };
   return { ...actual, executeRender };
@@ -90,11 +91,11 @@ const RECORD: MediaRecord = {
       color: { primaries: "bt709", transfer: "bt709", matrix: "bt709", range: "tv" },
       dynamicRange: "sdr",
     },
-    audio: { codec: "aac", sampleRate: 48000, channels: 2 },
+    audio: { track: 0, codec: "aac", sampleRate: 48000, channels: 2 },
   },
   provenance: { origin: { kind: "local-file" }, rights: { status: "usable", basis: "person-supplied", licence: null, attribution: null, decidedBy: "person" } },
 };
-const media = { list: async () => [RECORD], assertOriginal: async () => undefined, originalPath: () => "/nonexistent/keyboard.mov" } as unknown as MediaRegistry;
+const media = { list: async () => [RECORD], assertOriginal: async () => undefined, chooseSound: async (record: MediaRecord) => record, originalPath: () => "/nonexistent/keyboard.mov" } as unknown as MediaRegistry;
 
 /** One second of b-roll at a loudness target of `lufs`: a production that compiles. */
 function renderable(lufs = -14): Production {
@@ -141,6 +142,7 @@ let root: string;
 beforeEach(async () => {
   root = await realpath(await mkdtemp(path.join(tmpdir(), "creatorbrio-render-snapshot-")));
   seen.plans.length = 0;
+  seen.tracks.length = 0;
   seen.migrations = null;
   vi.mocked(compile).mockClear();
 });
@@ -199,6 +201,12 @@ describe("the render pipeline's snapshot (#374)", () => {
     const away = { ...media, assertOriginal: () => Promise.reject(new SourceUnavailable()) } as unknown as MediaRegistry;
     expect(await run(renderable(), away)).toMatchObject({ name: "RenderFailure", failureClass: "configuration", code: "source_unavailable", message: expect.stringMatching(/drive/) });
     expect(seen.plans).toEqual([]);
+  });
+
+  it("renders with the sound chosen for a media whose record did not say which track is the film's yet (#544)", async () => {
+    const chosen: MediaRecord = { ...RECORD, facts: { ...RECORD.facts, audio: { track: 1, codec: "ac3", sampleRate: 48_000, channels: 6 } } };
+    await run(renderable(), { ...media, chooseSound: async () => chosen } as unknown as MediaRegistry);
+    expect(seen.tracks).toEqual([1]);
   });
 
   it("is what restart recovery runs: a render left running from before the upgrade compiles its migrated snapshot, and one that cannot be admitted fails", async () => {

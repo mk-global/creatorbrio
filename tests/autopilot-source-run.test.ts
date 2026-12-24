@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdir, readFile, rename, utimes, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 // A run made from a source collection, through the run controller (#471, A4 of #398): the run keeps its collection, and
@@ -23,7 +23,7 @@ import { createHash } from "node:crypto";
 import { AutopilotController } from "@/lib/video/autopilot/controller";
 import { DEFAULT_ROUTES } from "@/lib/video/autopilot/runtime";
 import { Ledger } from "@/lib/video/autopilot/ledger";
-import { analyserKey, SHOTS, SHOTS_FILE, SUBTITLES, TRANSCRIPT_FILE } from "@/lib/video/library/analysers";
+import { analyserKey, SHOTS, SHOTS_FILE, SPEECH, SPEECH_LATER_TRACK, SUBTITLES, TRANSCRIPT_FILE } from "@/lib/video/library/analysers";
 import { SCENES_EFFORT, SCENES_FILE, SCENES_MODEL, SCENES_PROMPT_VERSION, scenesIdentity, silentScenes, type ScenesOutput } from "@/lib/video/library/scenes";
 import { CollectionStore } from "@/lib/video/media/collections";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
@@ -273,6 +273,136 @@ describe("a run made from a source collection (#471)", () => {
     await new CollectionStore(ws.media, { now: () => AT }).addMedia(COLLECTION, SECOND);
     await c.resume(ID);
     expect((await settled(c)).run.reason ?? "").not.toMatch(/drive/);
+  });
+
+  describe("while the film's own sound is not known or not heard yet (#544)", () => {
+    const FIRST_TRACK = { codec: "aac", sampleRate: 48_000, channels: 2 };
+    const LATER_TRACK = { track: 1, codec: "ac3", sampleRate: 48_000, channels: 6 };
+    const NIGHT = "We shot this in one night.";
+    const objectDir = (id: string) => path.join(ws.workdir, "video-media", "objects", id);
+    let clock = 1000;
+    /** Rewrites a media's sound facts in its record; the registry reads its records again once their folder's time moves. */
+    async function setAudio(id: string, audio: object): Promise<void> {
+      const file = path.join(objectDir(id), "record.json");
+      const record = JSON.parse(await readFile(file, "utf8"));
+      await writeFile(file, JSON.stringify({ ...record, facts: { ...record.facts, audio } }));
+      await utimes(path.join(ws.workdir, "video-media", "objects"), new Date(), new Date(Date.now() + (clock += 1000)));
+    }
+    /** Publishes a transcript heard in one of the media's tracks, with its first line as `first` says it, and its shots. */
+    async function publishSpeech(id: string, by: { id: string; version: string }, first = DAWN): Promise<void> {
+      const analysis = fixtureSnapshot(id).analyses[0];
+      const said = first.split(" ");
+      const words = analysis.transcript.words.map((w, i) => (i < 6 ? { ...w, text: said[i] } : w));
+      const place = (identity: { id: string; version: string }) => path.join(objectDir(id), "analysis", encodeURIComponent(analyserKey(identity)));
+      for (const identity of [by, SHOTS]) await mkdir(place(identity), { recursive: true });
+      await writeFile(path.join(place(SHOTS), SHOTS_FILE), JSON.stringify({ threshold: 0.3, shots: analysis.shots }));
+      await writeFile(path.join(place(by), TRANSCRIPT_FILE), JSON.stringify({ source: null, transcript: { ...analysis.transcript, engine: by.id, words }, none: null }));
+    }
+    async function setJob(id: string, state: "queued" | "failed" | "succeeded"): Promise<void> {
+      const key = analyserKey(SPEECH_LATER_TRACK);
+      await mkdir(path.join(objectDir(id), "analysis-jobs"), { recursive: true });
+      await writeFile(path.join(objectDir(id), "analysis-jobs", `${encodeURIComponent(key)}.json`), JSON.stringify({ version: 1, mediaId: id, kind: key, state, attempts: 1, updatedAt: AT, history: [] }));
+    }
+    const calls = () => readFile(path.join(ws.fakeDir, "roles"), "utf8").catch(() => "");
+    const start = async (c: AutopilotController, mediaIds?: string[]) => {
+      await createFromCollection();
+      expect((await c.start(ID, 5, { pipeline: "narrated", source: { collectionId: COLLECTION, ...(mediaIds ? { mediaIds } : {}) } })).ok).toBe(true);
+      return settled(c);
+    };
+    const waitsFor = (reason: RegExp) => ({ state: "waiting", reason: expect.stringMatching(reason) });
+
+    it("chooses the sound first, buys nothing on a commentary's words, and goes on by itself with the film's", { timeout: 60_000 }, async () => {
+      await setAudio(FIRST, FIRST_TRACK);
+      await publishSpeech(FIRST, SPEECH, NIGHT);
+      vi.spyOn(ws.media, "chooseSound").mockImplementation(async (record) => {
+        if (record.facts.audio?.track === undefined) await setAudio(FIRST, LATER_TRACK);
+        return (await ws.media.get(FIRST))!;
+      });
+      const c = controller({ soundPollMs: 20 });
+      const { run } = await start(c);
+      expect(run).toMatchObject(waitsFor(/still transcribing the film's own sound/));
+      expect([await calls(), run.budget.spentUsd]).toEqual(["", 0]);
+
+      await publishSpeech(FIRST, SPEECH_LATER_TRACK);
+      await setJob(FIRST, "succeeded");
+      await vi.waitFor(async () => expect(await researcherCalls()).toBe(1), { timeout: 20_000, interval: 50 });
+      await settled(c);
+      expect(await researcherInput()).toContain(DAWN);
+      expect(await researcherInput()).not.toContain(NIGHT);
+    });
+
+    it("leaves a video it already researched as it is until its film is heard again, and then judges its claims", { timeout: 60_000 }, async () => {
+      await setAudio(FIRST, { track: 0, ...FIRST_TRACK });
+      await publishSpeech(FIRST, SPEECH);
+      await writeFile(path.join(ws.fakeDir, "output-researcher.json"), JSON.stringify({ claims: [{ text: "Someone says the signal came back at dawn.", sensitive: false, evidence: [{ document: "D1", quote: DAWN }] }] }));
+      const c = controller({ soundPollMs: 20 });
+      await start(c);
+      const current = async () => {
+        const loaded = await ws.store.load(ID);
+        return loaded.status === "ok" ? loaded.state.history.current : null;
+      };
+      const before = await current();
+      const verdicts = (doc: typeof before) => doc!.research!.claims.map((claim) => claim.verification?.verdict);
+      expect(verdicts(before)).toEqual(["supported"]);
+      const bought = await calls();
+
+      await setAudio(FIRST, LATER_TRACK);
+      await setJob(FIRST, "queued");
+      await c.resume(ID);
+      expect((await settled(c)).run).toMatchObject(waitsFor(/still transcribing/));
+      expect(await calls()).toBe(bought);
+      expect(await current()).toEqual(before);
+
+      await publishSpeech(FIRST, SPEECH_LATER_TRACK);
+      await setJob(FIRST, "succeeded");
+      await vi.waitFor(async () => expect((await c.status(ID))!.run.reason ?? "").not.toMatch(/transcribing/), { timeout: 20_000, interval: 50 });
+      await settled(c);
+      expect(verdicts(await current())).toEqual(["supported"]);
+    });
+
+    it("says what a person can do when the speech could not be transcribed, and goes on once it was after all", { timeout: 60_000 }, async () => {
+      await setAudio(FIRST, LATER_TRACK);
+      await setJob(FIRST, "queued");
+      const c = controller({ soundPollMs: 20 });
+      expect((await start(c)).run).toMatchObject(waitsFor(/still transcribing/));
+      // It fails while the run waits: the run says so without being asked.
+      await setJob(FIRST, "failed");
+      await vi.waitFor(async () => expect((await c.status(ID))!.run).toMatchObject(waitsFor(/could not be transcribed; press Try again on its card/)), { timeout: 20_000, interval: 50 });
+      expect(await calls()).toBe("");
+      await publishSpeech(FIRST, SPEECH_LATER_TRACK);
+      await setJob(FIRST, "succeeded");
+      await vi.waitFor(async () => expect(await researcherCalls()).toBe(1), { timeout: 20_000, interval: 50 });
+    });
+
+    it("says what a person can do when the file's sound can never be read", { timeout: 60_000 }, async () => {
+      // The registered media has no file, so nothing can tell its tracks.
+      await setAudio(FIRST, FIRST_TRACK);
+      await publishSpeech(FIRST, SPEECH, NIGHT);
+      const { run } = await start(controller());
+      expect(run).toMatchObject(waitsFor(/the sound of "video-fixture.bin" cannot be read; check that the file plays/));
+      expect(await calls()).toBe("");
+    });
+
+    it("is not held by media of its collection it does not draw on, and stays stopped when the person stops it", { timeout: 60_000 }, async () => {
+      await new CollectionStore(ws.media, { now: () => AT }).addMedia(COLLECTION, SECOND);
+      await setAudio(SECOND, LATER_TRACK);
+      await setJob(SECOND, "queued");
+      await publishAnalysis(FIRST);
+      const c = controller({ soundPollMs: 20 });
+      expect((await start(c, [FIRST])).run.reason ?? "").not.toMatch(/transcribing/);
+      expect(await researcherCalls()).toBe(1);
+
+      await setAudio(FIRST, LATER_TRACK);
+      await rm(path.join(objectDir(FIRST), "analysis"), { recursive: true });
+      await c.resume(ID);
+      expect((await settled(c)).run).toMatchObject(waitsFor(/still transcribing/));
+      await c.stop(ID);
+      const bought = await calls();
+      await publishSpeech(FIRST, SPEECH_LATER_TRACK);
+      await new Promise((r) => setTimeout(r, 200));
+      expect((await settled(c)).run.state).toBe("stopped");
+      expect(await calls()).toBe(bought);
+    });
   });
 
   it("is never given a library when it was started without a collection, and researches the web as before", { timeout: 60_000 }, async () => {

@@ -35,6 +35,7 @@
 import type { AudioSource, GainPoint, RenderPlan } from "./plan";
 import type { ExportProfile } from "./profile";
 import { AUDIO_SAMPLE_RATE, audioEncoderArgs, BITEXACT, COMMON, GraphError, num, samplesFor, seconds, totalSamples, type FfmpegRun } from "./ffmpeg-graph";
+import { soundStream } from "@/lib/video/media/facts";
 import { fileUrl } from "@/lib/video/media/tools";
 
 /**
@@ -114,8 +115,10 @@ export function floatWav(samples: Float32Array): Buffer {
 export interface AudioSourceFile {
   /** Absolute path of the original. */
   path: string;
-  /** Channels of its first audio stream. */
+  /** Channels of the audio stream the mix reads. */
   channels: number;
+  /** Which of its audio streams that is; the first when absent. */
+  track?: number;
 }
 
 /** At most this many sounds are summed by one FFmpeg run of the mix; each reads its sound and, when shaped, its gain signal. */
@@ -182,7 +185,7 @@ function sumRun(parts: readonly Part[], from: number, length: number, output: st
     if (source.sourceInUs > 0) inputs.push("-ss", seconds(source.sourceInUs));
     inputs.push("-i", fileUrl(file.path));
     const sound = [
-      `[${index}:a:0]${file.channels === 1 ? "pan=stereo|c0=c0|c1=c0," : ""}aresample=${AUDIO_SAMPLE_RATE}:async=1:min_hard_comp=${TIMESTAMP_GAP_S}:first_pts=0`,
+      `[${index}:${soundStream(file)}]${file.channels === 1 ? "pan=stereo|c0=c0|c1=c0," : ""}aresample=${AUDIO_SAMPLE_RATE}:async=1:min_hard_comp=${TIMESTAMP_GAP_S}:first_pts=0`,
       STEREO,
       ...trimmed,
     ];

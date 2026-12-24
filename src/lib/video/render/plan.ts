@@ -47,6 +47,8 @@ export interface PlanInput {
   /** HLG and PQ video is converted to BT.709 before compositing (G2). */
   dynamicRange: "sdr" | "hlg" | "pq";
   hasAudio: boolean;
+  /** The place of its sound among the file's sound tracks, when that is not the first (#544): an export of another track is not this one. */
+  audioTrack?: number;
   /** From the media record, so the executor can pad past the end of a source. */
   durationUs?: number;
 }

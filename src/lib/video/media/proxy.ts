@@ -16,11 +16,13 @@
  * - Poster: one JPEG frame taken from the finished video proxy.
  * - Peaks: the loudest sample per bucket, 0 to 255, at up to 100 per second.
  *
+ * The sound of all of them is the film's own, the track its facts name (#544).
  * Every file is written into a scratch folder; the job publishes them.
  */
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
 
+import { soundStream } from "./facts";
 import type { MediaRecord, DerivedFile } from "./registry";
 import { ffmpegHas, ffmpegRecentEnough, fileUrl, MIN_FFMPEG, runTool } from "./tools";
 
@@ -41,6 +43,8 @@ export interface DerivedOutput {
   files: DerivedFile[];
   /** How the preview's colour relates to the original. */
   color: "sdr" | "hdr-converted" | "none";
+  /** The sound track they were made from, when it is not the file's first (#544). */
+  track?: number;
 }
 
 const PEAKS_SAMPLE_RATE = 8000;
@@ -136,7 +140,7 @@ async function videoProxy(record: MediaRecord, original: string, out: string, si
     input = [];
     filter = `scale=${size.w}:${size.h}:flags=bicubic:out_color_matrix=bt709:out_range=tv,format=yuv420p,${SDR_FRAMES}`;
   }
-  const audio = record.facts.audio ? ["-map", "0:a:0", "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-ar", "48000"] : ["-an"];
+  const audio = record.facts.audio ? ["-map", `0:${soundStream(record.facts.audio)}`, "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-ar", "48000"] : ["-an"];
   await runTool(
     "ffmpeg",
     [
@@ -171,7 +175,7 @@ async function audioProxy(record: MediaRecord, original: string, out: string, si
     "ffmpeg",
     [
       "-nostdin", "-hide_banner", "-v", "error", "-y", "-i", fileUrl(original),
-      "-map", "0:a:0", "-vn", "-sn", "-dn", "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-ar", "48000",
+      "-map", `0:${soundStream(record.facts.audio)}`, "-vn", "-sn", "-dn", "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-ar", "48000",
       "-map_metadata", "-1", "-movflags", "+faststart", "-f", "mp4", fileUrl(out),
     ],
     { timeoutMs: deadline(record, 1, 60_000), signal }
@@ -208,7 +212,7 @@ async function peaks(record: MediaRecord, original: string, out: string, signal:
   const expectedBytes = Math.ceil((durationUs / 1_000_000 + 5) * PEAKS_SAMPLE_RATE * 2 * 1.1);
   await runTool(
     "ffmpeg",
-    ["-nostdin", "-hide_banner", "-v", "error", "-i", fileUrl(original), "-map", "0:a:0", "-vn", "-ac", "1", "-af", `aresample=${PEAKS_SAMPLE_RATE}:async=1:min_hard_comp=${TIMESTAMP_GAP_S}:first_pts=0`, "-f", "s16le", "-c:a", "pcm_s16le", "pipe:1"],
+    ["-nostdin", "-hide_banner", "-v", "error", "-i", fileUrl(original), "-map", `0:${soundStream(record.facts.audio)}`, "-vn", "-ac", "1", "-af", `aresample=${PEAKS_SAMPLE_RATE}:async=1:min_hard_comp=${TIMESTAMP_GAP_S}:first_pts=0`, "-f", "s16le", "-c:a", "pcm_s16le", "pipe:1"],
     {
       timeoutMs: deadline(record, 0.5, 60_000),
       signal,

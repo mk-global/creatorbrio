@@ -142,7 +142,7 @@ An unknown media, a range that is empty or lies outside its media, and a footage
 ### Verifying dialogue
 
 `createDialogueVerifier({ registry, hearer?, threshold? })` in `src/lib/video/library/dialogue-check.ts` returns the contract's `VerifyDialogue` (#462); the library holds no file paths, so the verifier is given the media registry that holds the originals.
-- It reads the anchor's words through `spanOf`, cuts the clip's own source range from the original's first audio stream with FFmpeg (16 kHz mono), and hears it with the source library's speech runner (`hearSpeech` in `speech.ts`: English, no text from one window conditioning the next, whisper.cpp's annotations of sounds left out), the same way every speech transcript is heard.
+- It reads the anchor's words through `spanOf`, cuts the clip's own source range from the original's [own film sound](video-media-registry.md#which-sound-track-is-used) with FFmpeg (16 kHz mono), and hears it with the source library's speech runner (`hearSpeech` in `speech.ts`: English, no text from one window conditioning the next, whisper.cpp's annotations of sounds left out), the same way every speech transcript is heard.
 - It compares the words heard with the anchored words by `wordDifference` (the narration check's: word edit distance over the anchored words' count) and passes a clip whose difference is at most `MAX_DIALOGUE_DIFFERENCE`, 0.5; the result carries what it expected and heard and `transcriber`, the tool and model.
 - It is `not-run`, never `passed`, when whisper.cpp or its model is not set up, when the registry does not hold the clip's media, or when FFmpeg cannot cut the clip's sound or the recognizer cannot hear it; a media without sound fails, since it says nothing.
   The reason names the tool and whether it is missing, took too long or failed, never the tool's own output, which can hold paths.
@@ -171,6 +171,7 @@ A version is published whole into `objects/<mediaId>/analysis/<analyser>@<versio
 | `creatorbrio.subtitles@1` | `transcript.json` | Reads the video's text subtitles as its transcript (below), or records that it has none. |
 | `creatorbrio.shots@1` | `shots.json` | FFmpeg's scene-change detection on frames scaled to 256 pixels wide, at a score above 0.3; the shots tile the video. |
 | `creatorbrio.speech@1` | `transcript.json` | Hears the speech of a video that has no text subtitles it could read, with whisper.cpp ([below](#speech-recognition)); a video with no sound, or in which no words were heard, gets a transcript with no words; a video with text subtitles is not transcribed. It runs last, because it is the slow one. |
+| `creatorbrio.speech@1.later-track` | `transcript.json` | The same, in place of `creatorbrio.speech@1`, for a video whose film sound is not its file's first track ([below](#which-sound-is-heard)). |
 
 `readLibrarySnapshot(registry, collections)` (`src/lib/video/library/snapshot.ts`) reads, for each media of the collections it is given, each analyser's newest published version, and a media is in the snapshot once it has both a transcript and shots.
 Its transcript is its text subtitles' when they hold one (`transcriptOrigin: "subtitles"`), and otherwise the speech recognized in it (`"speech-recognition"`), and `analysers.transcript` names the analyser it came from.
@@ -328,6 +329,7 @@ The types are in `src/types/understanding.ts`, everything else in `src/lib/video
   The raw answers are there so that what a viewing said can be read again another way without paying for it again.
   The text of an answer that could not be used is there too, for a person to read and never read by the server: `part-<first shot>.refused-<n>.txt` or `whole.refused-<n>.txt`, the newest three at most of each part and of the whole, each at most 256 K characters.
   It is read as long as its own shots hold every stored cut and its moments tile them, whichever method or transcript made it, and a video that has one is never watched again by itself.
+  The one exception is an understanding made from a sound track that is not the film's ([below](#which-sound-is-heard)): it is not read, and the video is watched again.
   Another prompt, model or effort is another `METHOD_VERSION` or identity for videos still to come, never a reason to redo those done.
 - **Interruptions.**
   The cuts found and each finished part are kept in `analysis/.understanding-<version>/` until the whole is published by one rename, so a stop or a crash loses at most the calls under way.
@@ -365,6 +367,16 @@ The types are in `src/types/understanding.ts`, everything else in `src/lib/video
 | `GET /api/video/library/media/[id]/pictures/[name]` | a moment's picture (`m0001-1` is the first moment's best) or the face of the story's nth person (`p1`), also for a page's image |
 
 A person only; agents are refused.
+
+### Which sound is heard
+
+The media registry chooses which of a file's sound tracks is the film's own ([the rule](video-media-registry.md#which-sound-track-is-used), #544), and speech recognition hears that one.
+A transcript heard from the file's first track is `creatorbrio.speech@1`, as it always was, and one heard from a later track is `creatorbrio.speech@1.later-track`.
+The version is part of what everything made from a transcript is known by, so the summaries, the understanding and the library version of a video whose film sound comes first stay exactly what they are.
+A video has the job of one of the two, by the track its record names, and the library reads only that one's transcript.
+So once an older record's sound turns out to be a later track, what was heard before is no longer read: the video is out of the library until it has been heard again, and then its scenes are summarised and it is watched again by itself.
+Its old files stay where they are.
+No summary and no watching is paid for while a record does not say yet which track is the film's.
 
 ### Speech recognition
 

@@ -281,7 +281,7 @@ describe.skipIf(FFMPEG_MISSING)(`analysis jobs on clips made by FFmpeg${FFMPEG_M
     // The import's own notification queues the jobs in the background; waiting on the same enqueue makes idle() meaningful.
     await jobs.enqueue(record.mediaId);
     await jobs.idle();
-    for (const kind of jobs.kindKeys()) expect((await jobs.read(record.mediaId, kind))?.state, kind).toBe("succeeded");
+    for (const kind of [PREVIEW, ...jobs.analysesFor(record)]) expect((await jobs.read(record.mediaId, kind))?.state, kind).toBe("succeeded");
 
     const lib = createSourceLibrary(await readLibrarySnapshot(registry, [collection([record.mediaId])]));
     const analysis = lib.analysis(record.mediaId)!;

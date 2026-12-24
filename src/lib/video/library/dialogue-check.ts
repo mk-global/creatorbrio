@@ -17,6 +17,7 @@ import path from "node:path";
 
 import { wordDifference } from "@/lib/video/autopilot/narration-check";
 import { WHISPER_MODEL_ENV } from "@/lib/video/narration/whisper";
+import { soundStream } from "@/lib/video/media/facts";
 import type { MediaRegistry } from "@/lib/video/media/registry";
 import { fileUrl, runTool, ToolError } from "@/lib/video/media/tools";
 import type { DialogueCheck, VerifyDialogue } from "@/types/source-library";
@@ -122,7 +123,7 @@ export function createDialogueVerifier(options: DialogueVerifierOptions): Verify
       // Seeking before the input is exact for sound, and reads only what the clip needs.
       await runTool(
         "ffmpeg",
-        ["-nostdin", "-v", "error", "-ss", `${source.inUs}us`, "-i", fileUrl(options.registry.originalPath(record)), "-t", `${source.outUs - source.inUs}us`, "-map", "0:a:0", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav],
+        ["-nostdin", "-v", "error", "-ss", `${source.inUs}us`, "-i", fileUrl(options.registry.originalPath(record)), "-t", `${source.outUs - source.inUs}us`, "-map", `0:${soundStream(record.facts.audio)}`, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav],
         { timeoutMs: 120_000, signal }
       );
       step = "hear";

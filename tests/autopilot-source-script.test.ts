@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 // The source script (#477, A4 of #398): in a run made from a source collection, the story director writes narrator
@@ -19,7 +19,7 @@ vi.mock("@/lib/video/media/facts", async (importOriginal) => {
 
 import { Pass, type PassDeps } from "@/lib/video/autopilot/pass";
 import { desiredClips } from "@/lib/video/autopilot/materialize";
-import { DIALOGUE_MIXED } from "@/lib/video/autopilot/narration";
+import { DIALOGUE_MIXED, DIALOGUE_MOVED } from "@/lib/video/autopilot/narration";
 import { durationMatchesSourceSpan } from "@/lib/video/production/time";
 import { ProductionService } from "@/lib/video/autopilot/service";
 import { DEFAULT_ROUTES, ModelRuntime, type ModelCall } from "@/lib/video/autopilot/runtime";
@@ -28,8 +28,9 @@ import { digest } from "@/lib/video/autopilot/fingerprint";
 import { chapterViews, takenOn, type EditorialFinding } from "@/lib/video/autopilot/editorial";
 import { dialogueSceneMs, narratorSceneMs } from "@/lib/video/autopilot/scene-length";
 import { dialogueBoundsBroken, lineDigest, type NarratableClaim } from "@/lib/video/autopilot/script";
-import { parseSourceScript, quotationIn, resolveEvidence, sourceOffer, sourceScriptInputs, SOURCE_SCRIPT_SCHEMA, SOURCE_SCRIPT_SYSTEM_PROMPT, type SourceOffer } from "@/lib/video/autopilot/source-script";
+import { parseSourceScript, quotationIn, quotedSpan, resolveEvidence, sourceOffer, sourceScriptInputs, SOURCE_SCRIPT_SCHEMA, SOURCE_SCRIPT_SYSTEM_PROMPT, type SourceOffer } from "@/lib/video/autopilot/source-script";
 import { chunksByBlob } from "@/lib/video/autopilot/verification";
+import { SPEECH_LATER_TRACK } from "@/lib/video/library/analysers";
 import { createSourceLibrary } from "@/lib/video/library/source-library";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
 import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
@@ -60,6 +61,24 @@ function reworded(snapshot: LibrarySnapshot, from: string, to: string): LibraryS
 function moved(snapshot: LibrarySnapshot, fromUs: number, toUs: number, byUs: number): LibrarySnapshot {
   const shift = (us: number) => (us >= fromUs && us < toUs ? us + byUs : us);
   return { ...snapshot, analyses: snapshot.analyses.map((a) => (a.mediaId === CLIP ? { ...a, transcript: { ...a.transcript, words: a.transcript.words.map((w) => (w.startUs >= fromUs && w.startUs < toUs ? { ...w, startUs: shift(w.startUs), endUs: w.endUs + byUs } : w)) } } : a)) };
+}
+/**
+ * The snapshot after the footage's sound was heard again on its later track (#544): the same sentences where they were,
+ * after three words not heard before, so each word id now names the word three places earlier.
+ */
+function heardAgain(snapshot: LibrarySnapshot = fixtureSnapshot()): LibrarySnapshot {
+  const id = (n: number) => `w${String(n + 1).padStart(4, "0")}`;
+  return {
+    ...snapshot,
+    analyses: snapshot.analyses.map((a) => {
+      if (a.mediaId !== CLIP) return a;
+      const later = new Map(a.transcript.words.map((w, i) => [w.id, id(i + 3)]));
+      const extra = ["Hush,", "please,", "everyone."].map((text, i) => ({ id: id(i), text, startUs: i * 30_000, endUs: (i + 1) * 30_000, kind: "word" as const }));
+      const words = [...extra, ...a.transcript.words.map((w) => ({ ...w, id: later.get(w.id)! }))];
+      const utterances = [{ id: "s000", wordIds: extra.map((w) => w.id) }, ...a.transcript.utterances.map((u) => ({ ...u, wordIds: u.wordIds.map((w) => later.get(w)!) }))];
+      return { ...a, transcript: { ...a.transcript, words, utterances }, analysers: { ...a.analysers, transcript: SPEECH_LATER_TRACK } };
+    }),
+  };
 }
 /** The fixture with the internal clip moved into the shorts collection: a second media to quote. */
 function twoMedia(snapshot: LibrarySnapshot = fixtureSnapshot()): LibrarySnapshot {
@@ -450,6 +469,55 @@ describe("a run made from a source collection", () => {
     expect(report.findings).toContainEqual(expect.objectContaining({ code: "dialogue_not_realized", sceneId: scene.id }));
     expect(clipsOf(await doc(), scene.id).map((c) => c.id)).toEqual([`${scene.id}-dialogue`]);
     expect(renders(report)).toEqual([["skipped", "dialogue_not_realized"]]);
+  });
+
+  it("never plays other words for a quoted line whose place in the transcript changed: the scene is not realized and nothing is rendered (#544)", { timeout: 120_000 }, async () => {
+    await pass();
+    const before = await doc();
+    const quote = lines(before).find((l) => l.text === DOOR)!;
+    const scene = before.storyboard!.scenes.find((s) => s.scriptLineIds.includes(quote.id))!;
+    const kept = clipsOf(before, scene.id);
+    const again = library(heardAgain());
+    // The old anchor still resolves, to words the line does not say.
+    expect(again.spanOf(quote.spoken!)!.text).not.toBe(DOOR);
+    const { report } = await pass(again);
+    expect(report.findings).toContainEqual(expect.objectContaining({ code: "dialogue_not_realized", severity: "material", sceneId: scene.id, message: DIALOGUE_MOVED }));
+    expect(clipsOf(await doc(), scene.id)).toEqual(kept);
+    expect(renders(report)).toEqual([["skipped", "dialogue_not_realized"]]);
+  });
+
+  it("makes its export again when its footage's own sound is a later track, though every word stays the same, and else keeps it (#544)", { timeout: 120_000 }, async () => {
+    const objects = path.join(ws.workdir, "video-media", "objects");
+    const file = path.join(objects, CLIP, "record.json");
+    const picture = { codec: "h264", width: 1920, height: 1080, rotation: 0, frameRate: { num: 30, den: 1 }, variableFrameRate: false, pixelFormat: "yuv420p", bitDepth: 8, color: { primaries: "bt709", transfer: "bt709", matrix: "bt709", range: "tv" }, dynamicRange: "sdr" };
+    let clock = 0;
+    const withSound = async (audio: object) => {
+      const record = JSON.parse(await readFile(file, "utf8"));
+      await writeFile(file, JSON.stringify({ ...record, facts: { ...record.facts, video: picture, audio: { codec: "aac", sampleRate: 48_000, channels: 2, ...audio } } }));
+      await utimes(objects, new Date(), new Date(Date.now() + (clock += 1000)));
+      return renders((await pass()).report).map(([outcome]) => outcome);
+    };
+    expect(await withSound({})).toEqual(["ran"]);
+    // Looked at, and the first track is the film's.
+    expect(await withSound({ track: 0 })).toEqual(["reused"]);
+    expect(await withSound({ track: 1, channels: 6 })).toEqual(["ran"]);
+    expect(await withSound({ track: 1, channels: 6 })).toEqual(["reused"]);
+  });
+
+  it("keeps the footage of a quoted line a person reworded while its transcript is the one it was quoted from (#544)", { timeout: 120_000 }, async () => {
+    for (const heard of [fixtureSnapshot(), heardAgain()]) {
+      const lib = library(heard);
+      const door = spanOf(lib, DOOR);
+      const passages = [spanOf(lib, AGAIN), door];
+      const reworded = { text: "Theo, open up!", author: { by: "user", changeSetId: "cs-1" }, spoken: door.anchor } as const;
+      expect(quotedSpan(lib, reworded, () => passages)).toEqual(door);
+      expect(quotedSpan(lib, { ...reworded, text: DOOR }, () => [])).toEqual(door);
+    }
+    // Quoted from the transcript heard first, it names other words in the one heard since, whoever worded it.
+    const old = spanOf(library(), DOOR).anchor;
+    const again = library(heardAgain());
+    const cited = [spanOf(again, DOOR)];
+    for (const by of ["user", "system"] as const) expect(quotedSpan(again, { text: "Theo, open up!", author: { by, changeSetId: "cs-1" }, spoken: old }, () => cited)).toBeNull();
   });
 
   it("cuts a dialogue clip to the snapped span's whole frames, so its source never ends after the range (#489)", { timeout: 120_000 }, async () => {

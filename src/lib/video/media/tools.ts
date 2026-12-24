@@ -104,6 +104,20 @@ export function ffmpegHas(kind: "encoders" | "filters", name: string): boolean {
   return has;
 }
 
+/** Whether this FFmpeg can decode a sound codec, by the name ffprobe gives it: some, such as AC-4, it only knows (cached). */
+let soundDecoders: ReadonlySet<string> | undefined;
+export function ffmpegDecodesSound(codec: string): boolean {
+  if (!soundDecoders) {
+    const ffmpeg = toolPath("ffmpeg");
+    const listing = ffmpeg ? crossSpawn.sync(ffmpeg, ["-hide_banner", "-codecs"], { encoding: "utf-8", timeout: 10000, maxBuffer: 4 * 1024 * 1024 }).stdout : null;
+    const found = new Set([...(listing ?? "").matchAll(/^\s*D.A\S{3}\s+(\S+)/gm)].map((m) => m[1]));
+    // A listing that failed is asked for again.
+    if (found.size === 0) return false;
+    soundDecoders = found;
+  }
+  return soundDecoders.has(codec);
+}
+
 /**
  * An absolute path as an FFmpeg input or output. The `file:` protocol prefix
  * stops a name being read as another protocol or as an option.

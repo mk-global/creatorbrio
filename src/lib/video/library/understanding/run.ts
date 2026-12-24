@@ -55,7 +55,7 @@ import { bySeason } from "@/lib/video/studio/seasons";
 import type { MediaAnalysis, Shot } from "@/types/source-library";
 import type { VideoStory } from "@/types/understanding";
 import { CollectionStore } from "../../media/collections";
-import type { MediaRecord, MediaRegistry } from "../../media/registry";
+import { soundChosen, type MediaRecord, type MediaRegistry } from "../../media/registry";
 import { analyserKey, analysisDir } from "../analysers";
 import { FAILURES_IN_A_ROW, MAX_CALLS } from "../scene-run";
 import { SceneRunLock } from "../scene-run-lock";
@@ -381,7 +381,8 @@ export class Understandings {
       if (record) this.names.set(mediaId, record.originalName);
       const analysis = record && (await readAnalysis(this.registry, mediaId).catch(() => null));
       const understood = analysis && (await readUnderstanding(this.registry, record, analysis));
-      this.media.set(mediaId, !analysis ? { state: "waiting" } : understood ? { state: "understood", moments: understood.moments.length } : { state: "pending" });
+      // Nothing is paid for before its sound is known to be the film's (#544); the media jobs say when it is.
+      this.media.set(mediaId, understood ? { state: "understood", moments: understood.moments.length } : analysis && soundChosen(record) ? { state: "pending" } : { state: "waiting" });
     }
     this.surveyed = true;
     return collections.map((mediaIds) => seriesOf(mediaIds, this.names));

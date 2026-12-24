@@ -22,6 +22,13 @@
  * - A kind applies to some media only (analyses to imported videos), and a
  *   new kind, such as a new analyser version, is queued for every media it
  *   applies to at the next start, leaving the older version's files alone.
+ * - A record from before #544 does not say which sound track is the film's. It
+ *   is looked at once, at a start or before a job of it runs, and only one
+ *   whose sound is not the file's first track has its preview and transcript
+ *   made again. One that cannot be read now, as when its drive is away, stays
+ *   as it is and is looked at again later. The record alone says what is left
+ *   to do, so a stop at any point loses nothing.
+ *   A job of one that fails for want of its drive waits in the same way.
  * - `retry()` is the operator's recovery for a failed job; it is refused while
  *   a job is queued or running and once it has succeeded.
  * - A job file keeps the last attempts' outcomes for investigation, and is
@@ -35,12 +42,14 @@ import { ANALYSERS } from "../library/analysers";
 import { currentProcess, ownerAlive, type ProcessOwner } from "../process-owner";
 import { ioFailure } from "./io-failure";
 import { buildDerived, ProxyFailure, type DerivedOutput, type FailureClass } from "./proxy";
-import { SourceUnavailable, type DerivedFile, type MediaRecord, type MediaRegistry } from "./registry";
+import { soundChosen, SourceUnavailable, type DerivedFile, type MediaRecord, type MediaRegistry } from "./registry";
 import { ToolError } from "./tools";
 
 export const JOB_VERSION = 1;
 export const MAX_ATTEMPTS = 3;
 const HISTORY_KEPT = 20;
+/** How long until the media that wait for their drive (#544) are looked at again. */
+const LOOK_AGAIN_MS = 10 * 60_000;
 /** The kind every media has: the preview files of #140. */
 export const PREVIEW = "preview";
 
@@ -77,6 +86,8 @@ export interface JobKind<Output = unknown> {
   /** Whether a media gets this job at all. */
   applies(record: MediaRecord): boolean;
   build: Builder<Output>;
+  /** Whether what a finished job made is still what the record asks for; it always is when absent. */
+  fits?(record: MediaRecord, output: Output | undefined): boolean;
   /** Moves what `build` made in `dir` into place for the media. */
   publish(registry: MediaRegistry, record: MediaRecord, dir: string, output: Output): Promise<void>;
   classify(error: unknown): JobFailure;
@@ -90,11 +101,15 @@ export interface JobOptions {
   analysers?: readonly JobKind[];
   /** Milliseconds to wait before attempt n (n ≥ 2). */
   backoff?: (attempt: number) => number;
+  /** Milliseconds until the media that wait for their drive are looked at again. */
+  lookAgainMs?: number;
   log?: (event: string, fields: Record<string, unknown>) => void;
 }
 
 export type RetryResult<Output = DerivedOutput> = { ok: true; job: MediaJob<Output> } | { ok: false; code: "not_found" | "not_failed"; job?: MediaJob<Output> };
 
+/** What the system answers when a file or folder may not be read or written. */
+const REFUSED = new Set(["EACCES", "EPERM"]);
 const STATES = new Set<JobState>(["queued", "running", "succeeded", "failed"]);
 
 /** Classifies an error from building derived files. */
@@ -116,7 +131,12 @@ function previewKind(builder: Builder): JobKind<DerivedOutput> {
   return {
     key: PREVIEW,
     applies: () => true,
-    build: builder,
+    async build(record, ...rest) {
+      const output = await builder(record, ...rest);
+      const track = record.facts.audio?.track;
+      return track ? { ...output, track } : output;
+    },
+    fits: (record, output) => (output?.track ?? 0) === (record.facts.audio?.track ?? 0),
     async publish(registry, record, dir, output) {
       await mkdir(registry.filesDir(record), { recursive: true });
       for (const file of output.files) await rename(path.join(/*turbopackIgnore: true*/ dir, file), registry.derivedPath(record, file as DerivedFile));
@@ -130,6 +150,24 @@ export function kindFileName(key: string): string {
   return `${encodeURIComponent(key)}.json`;
 }
 
+function jobFile(registry: MediaRegistry, mediaId: string, kind: string): string {
+  const dir = registry.objectDir(mediaId);
+  if (kind === PREVIEW) return path.join(/*turbopackIgnore: true*/ dir, "job.json");
+  return path.join(/*turbopackIgnore: true*/ dir, "analysis-jobs", kindFileName(kind));
+}
+
+/** A media's job of one kind as its file says, or null when it has none. */
+export async function readJob(registry: MediaRegistry, mediaId: string, kind: string): Promise<MediaJob<unknown> | null> {
+  try {
+    const job = JSON.parse(await readFile(jobFile(registry, mediaId, kind), "utf-8")) as MediaJob<unknown>;
+    if (job.version !== JOB_VERSION || job.mediaId !== mediaId || !STATES.has(job.state) || !Array.isArray(job.history)) return null;
+    if ((job.kind ?? PREVIEW) !== kind) return null;
+    return job;
+  } catch {
+    return null;
+  }
+}
+
 export class MediaJobs {
   readonly instance = randomUUID();
   private readonly registry: MediaRegistry;
@@ -141,7 +179,11 @@ export class MediaJobs {
   private draining: Promise<void> | null = null;
   private started: Promise<void> | null = null;
   private readonly controller = new AbortController();
-  /** Called after a media's preview or an analysis of it was published, e.g. to summarise its scenes or watch it. */
+  private readonly lookAgainMs: number;
+  /** The media whose sound could not be looked at, or whose jobs for a later sound track wait for their drive. */
+  private readonly waiting = new Set<string>();
+  private lookingAgain: NodeJS.Timeout | null = null;
+  /** Called after a media's preview or an analysis of it was published, or its sound chosen, e.g. to summarise its scenes or watch it. */
   onMade: ((mediaId: string) => void) | null = null;
 
   constructor(registry: MediaRegistry, options: JobOptions = {}) {
@@ -151,13 +193,8 @@ export class MediaJobs {
     this.kinds = new Map(kinds.map((kind) => [kind.key, kind]));
     if (this.kinds.size !== kinds.length) throw new Error("two media job kinds share a key");
     this.backoff = options.backoff ?? ((attempt) => 2000 * 2 ** (attempt - 2));
+    this.lookAgainMs = options.lookAgainMs ?? LOOK_AGAIN_MS;
     this.log = options.log ?? ((event, fields) => console.info(`[video media] ${event}`, fields));
-  }
-
-  private jobFile(mediaId: string, kind: string): string {
-    const dir = this.registry.objectDir(mediaId);
-    if (kind === PREVIEW) return path.join(/*turbopackIgnore: true*/ dir, "job.json");
-    return path.join(/*turbopackIgnore: true*/ dir, "analysis-jobs", kindFileName(kind));
   }
 
   private lockFile(mediaId: string): string {
@@ -178,20 +215,12 @@ export class MediaJobs {
   async read(mediaId: string): Promise<MediaJob | null>;
   async read(mediaId: string, kind: string): Promise<MediaJob<unknown> | null>;
   async read(mediaId: string, kind: string = PREVIEW): Promise<MediaJob<unknown> | null> {
-    if (!this.kinds.has(kind)) return null;
-    try {
-      const job = JSON.parse(await readFile(this.jobFile(mediaId, kind), "utf-8")) as MediaJob<unknown>;
-      if (job.version !== JOB_VERSION || job.mediaId !== mediaId || !STATES.has(job.state) || !Array.isArray(job.history)) return null;
-      if ((job.kind ?? PREVIEW) !== kind) return null;
-      return job;
-    } catch {
-      return null;
-    }
+    return this.kinds.has(kind) ? readJob(this.registry, mediaId, kind) : null;
   }
 
   private async write(job: MediaJob<unknown>): Promise<void> {
     job.history = job.history.slice(-HISTORY_KEPT);
-    const file = this.jobFile(job.mediaId, job.kind ?? PREVIEW);
+    const file = jobFile(this.registry, job.mediaId, job.kind ?? PREVIEW);
     await mkdir(path.dirname(file), { recursive: true });
     const tmp = `${file}.${randomUUID()}.tmp`;
     await writeFile(tmp, JSON.stringify(job, null, 2) + "\n", { mode: 0o644 });
@@ -205,26 +234,11 @@ export class MediaJobs {
    */
   start(): Promise<void> {
     this.started ??= (async () => {
-      for (const record of await this.registry.list()) {
-        for (const kind of this.kinds.values()) {
-          if (this.controller.signal.aborted) return;
-          if (!kind.applies(record)) continue;
-          const job = await this.read(record.mediaId, kind.key);
-          if (this.controller.signal.aborted) return;
-          if (!job) {
-            await this.queueNew(record.mediaId, kind.key);
-          } else if (job.state === "queued") {
-            this.push(record.mediaId, kind.key);
-          } else if (job.state === "running" && !this.ownerRunning(job)) {
-            job.state = "queued";
-            job.updatedAt = this.now();
-            delete job.owner;
-            job.history.push({ at: job.updatedAt, event: "interrupted" });
-            await this.write(job);
-            this.log("job_interrupted", { mediaId: record.mediaId, kind: kind.key });
-            this.push(record.mediaId, kind.key);
-          }
-        }
+      const records = await this.registry.list();
+      // Those still to be looked at come last: a slow drive holds up no other media.
+      for (const record of [...records.filter(soundChosen), ...records.filter((r) => !soundChosen(r))]) {
+        if (this.controller.signal.aborted) return;
+        await this.queueJobs(await this.withSound(record));
       }
     })();
     return this.started;
@@ -233,13 +247,78 @@ export class MediaJobs {
   /** Queues a newly imported media's jobs. */
   async enqueue(mediaId: string): Promise<void> {
     const record = await this.registry.get(mediaId);
-    if (!record) return;
+    if (record) await this.queueJobs(await this.withSound(record));
+  }
+
+  /** Queues a media's jobs that are missing, queued, interrupted or made from another sound track than its record names. */
+  private async queueJobs(record: MediaRecord): Promise<void> {
+    const { mediaId } = record;
     for (const kind of this.kinds.values()) {
+      if (this.controller.signal.aborted) return;
       if (!kind.applies(record)) continue;
       const job = await this.read(mediaId, kind.key);
-      if (job && job.state !== "queued") continue;
-      if (!job) await this.queueNew(mediaId, kind.key);
-      else this.push(mediaId, kind.key);
+      if (this.controller.signal.aborted) return;
+      if (!job) {
+        await this.queueNew(mediaId, kind.key);
+      } else if (job.state === "queued") {
+        this.push(mediaId, kind.key);
+      } else if (job.state === "running" && !this.ownerRunning(job)) {
+        job.state = "queued";
+        job.updatedAt = this.now();
+        delete job.owner;
+        job.history.push({ at: job.updatedAt, event: "interrupted" });
+        await this.write(job);
+        this.log("job_interrupted", { mediaId, kind: kind.key });
+        this.push(mediaId, kind.key);
+      } else if (job.state === "succeeded" && kind.fits && !kind.fits(record, job.output)) {
+        job.state = "queued";
+        job.attempts = 0;
+        job.updatedAt = this.now();
+        delete job.output;
+        job.history.push({ at: job.updatedAt, event: "queued", code: "sound_track_changed" });
+        await this.write(job);
+        this.log("job_outdated", { mediaId, kind: kind.key });
+        this.push(mediaId, kind.key);
+      }
+    }
+  }
+
+  /** The record with its sound chosen (#544), or as it is while its original cannot be read, to be looked at again later. */
+  private async withSound(record: MediaRecord): Promise<MediaRecord> {
+    if (soundChosen(record)) return record;
+    try {
+      const chosen = await this.registry.chooseSound(record, this.controller.signal);
+      this.log("sound_chosen", { mediaId: record.mediaId, track: chosen.facts.audio?.track });
+      this.onMade?.(record.mediaId);
+      return chosen;
+    } catch {
+      this.lookLater(record.mediaId);
+      return record;
+    }
+  }
+
+  private lookLater(mediaId: string): void {
+    this.waiting.add(mediaId);
+    if (!this.controller.signal.aborted) this.lookingAgain ??= setTimeout(() => void this.lookAgain(), this.lookAgainMs).unref();
+  }
+
+  private async lookAgain(): Promise<void> {
+    this.lookingAgain = null;
+    const waiting = [...this.waiting];
+    this.waiting.clear();
+    this.log("sound_looked_again", { media: waiting.length });
+    for (const mediaId of waiting) {
+      if (this.controller.signal.aborted) return;
+      try {
+        const record = await this.registry.get(mediaId);
+        const chosen = record && (await this.withSound(record));
+        if (!chosen || !soundChosen(chosen)) continue;
+        // A render or a run may have chosen it since, which tells no one.
+        if (chosen === record) this.onMade?.(mediaId);
+        await this.queueJobs(chosen);
+      } catch (error) {
+        this.log("job_error", { mediaId, name: (error as Error)?.name, code: (error as NodeJS.ErrnoException)?.code });
+      }
     }
   }
 
@@ -277,6 +356,7 @@ export class MediaJobs {
    */
   stop(): void {
     this.controller.abort();
+    if (this.lookingAgain) clearTimeout(this.lookingAgain);
   }
 
   private fresh(mediaId: string, kind: string): MediaJob<unknown> {
@@ -350,9 +430,13 @@ export class MediaJobs {
 
   private async runJob(mediaId: string, key: string): Promise<void> {
     const kind = this.kinds.get(key);
-    const record = await this.registry.get(mediaId);
+    const found = await this.registry.get(mediaId);
+    if (!kind || !found) return;
+    const record = await this.withSound(found);
+    // Its sound was chosen just now, which can ask for another transcript than the one queued.
+    if (record !== found) await this.queueJobs(record);
     const queued = await this.read(mediaId, key);
-    if (!kind || !record || !queued || queued.state !== "queued") return;
+    if (!kind.applies(record) || !queued || queued.state !== "queued") return;
     if (!(await this.lock(mediaId))) return;
     try {
       let job = queued;
@@ -377,6 +461,16 @@ export class MediaJobs {
           return;
         }
         const failure = outcome.failure;
+        if (failure.code === "source_unavailable" && (!soundChosen(record) || (record.facts.audio?.track ?? 0) > 0)) {
+          // What a choice of sound asks for is made again by itself (#544), so it waits for its drive and not for a person.
+          job.state = "queued";
+          job.attempts = 0;
+          job.history.push({ at: job.updatedAt, event: "interrupted", code: failure.code });
+          await this.write(job);
+          this.log("job_waiting", { mediaId, kind: key, code: failure.code });
+          this.lookLater(mediaId);
+          return;
+        }
         if (failure.failureClass === "transient" && job.attempts < MAX_ATTEMPTS) {
           job.state = "queued";
           job.failure = failure;
@@ -404,6 +498,8 @@ export class MediaJobs {
     let scratch: string | null = null;
     try {
       await this.registry.assertOriginal(record);
+      // Nothing is made from a track that was not chosen, so one that still cannot be read fails here, as its job would.
+      record = await this.registry.chooseSound(record, this.controller.signal);
       scratch = await this.registry.scratch(record);
       const output = await kind.build(record, this.registry.originalPath(record), scratch, this.controller.signal);
       await kind.publish(this.registry, record, scratch, output);
@@ -411,7 +507,10 @@ export class MediaJobs {
     } catch (error) {
       // A tool that failed because the drive went away mid-job says only that it could not read the file, so the original is checked again.
       const gone = await this.registry.assertOriginal(record).then(() => null, (e: unknown) => (e instanceof SourceUnavailable ? e : null));
-      if (gone) return { ok: false, failure: { failureClass: "configuration", code: gone.code, message: gone.message } };
+      // A drive can also answer and refuse its files, in the working folder too.
+      const refused = record.source && REFUSED.has((error as NodeJS.ErrnoException)?.code ?? "") ? new SourceUnavailable() : null;
+      const away = gone ?? refused;
+      if (away) return { ok: false, failure: { failureClass: "configuration", code: away.code, message: away.message } };
       return { ok: false, failure: kind.classify(error) };
     } finally {
       if (scratch) await rm(scratch, { recursive: true, force: true }).catch(() => undefined);

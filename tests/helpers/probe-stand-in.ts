@@ -59,7 +59,7 @@ export async function probeWav(file: string, unsupported: new (message: string) 
     kind: "audio",
     container: "wav",
     durationUs: Math.floor((samples * 1_000_000) / wav.sampleRate),
-    audio: { codec: "pcm_s16le", sampleRate: wav.sampleRate, channels: wav.channels },
+    audio: { track: 0, codec: "pcm_s16le", sampleRate: wav.sampleRate, channels: wav.channels },
   } as MediaFacts;
 }
 

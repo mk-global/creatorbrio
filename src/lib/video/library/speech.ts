@@ -25,6 +25,7 @@ import path from "node:path";
 import type { Transcript } from "@/types/production";
 import type { HeardWord } from "../narration/alignment";
 import { parseWhisperWords, WHISPER_MODEL_ENV } from "../narration/whisper";
+import { soundStream, type AudioFacts } from "../media/facts";
 import { fileUrl, runTool, toolPath } from "../media/tools";
 import { transcriptFromCues, type Cue } from "./subtitles";
 
@@ -59,6 +60,8 @@ export interface SpeechOptions {
   env?: Readonly<Record<string, string | undefined>>;
   /** Where the extracted sound is kept while it is read; the system's temporary folder when absent. */
   tempDir?: string;
+  /** The sound to hear, as the media's facts name it; the file's first when absent. */
+  audio?: Pick<AudioFacts, "track">;
 }
 
 /** What the transcript was heard with. */
@@ -236,7 +239,7 @@ export async function transcribeSpeech(
     const wav = path.join(dir, "speech.wav");
     // One pass over the sound, bounded by the film's length: FFmpeg decodes far faster than real time.
     // first_pts=0 keeps the media's timeline: a sound stream that starts late is padded with silence, not moved to 0.
-    await runTool("ffmpeg", ["-nostdin", "-v", "error", "-i", fileUrl(original), "-map", "0:a:0", "-af", "aresample=async=1:first_pts=0", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav], {
+    await runTool("ffmpeg", ["-nostdin", "-v", "error", "-i", fileUrl(original), "-map", `0:${soundStream(options.audio)}`, "-af", "aresample=async=1:first_pts=0", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav], {
       timeoutMs: Math.max(120_000, durationMs),
       signal,
     });
