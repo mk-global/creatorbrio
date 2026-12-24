@@ -27,10 +27,12 @@ import { AUTO_LABEL_PREFIX, heldBy, type ProductionOp, type ScopeTarget } from "
 import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, sceneMs, writeBackground, FOOTAGE_PIECE_MS, footagePieces, framesFor, type SceneFootage } from "./materialize";
 import { playbookFacts, withPlaybookJudgeRule, withPlaybookRule } from "@/lib/video-playbook";
 import { footageCandidates, snapRange } from "@/lib/video/library/composition";
-import { DEFAULT_FOCUS, framingFor, type PictureSize } from "@/lib/video/still-motion";
+import { DEFAULT_FOCUS, framingFor, type PictureSize, type StillMove } from "@/lib/video/still-motion";
 import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
 import { FORBIDDEN_TEXT, textLength } from "@/lib/video/capabilities/params";
 import { clearestMoment, measureBlur, momentsOf, stretchAround, type FrameMeasurer } from "./held-frames";
+import { aroundEvidence, asideRanges, candidatesPerLine, chosenFilm, editorCandidates, FOOTAGE_CHOICE_VERSION, FOOTAGE_EDITOR_SCHEMA, FOOTAGE_EDITOR_SYSTEM_PROMPT, FOOTAGE_SEARCH_SCHEMA, FOOTAGE_SEARCH_SYSTEM_PROMPT, footageCuts, footageEditorInput, footageSearchInput, inTurn, isFootageWords, isLineFootage, offeredPictures, parseFootageChoice, parseFootageSearch, picturesOf, roomForNotes, titleRanges, type FootageScene, type LineFootage } from "./footage-choice";
+import type { MomentFinder } from "@/lib/video/library/understanding/find";
 import { layoutPictures, lineTimes, shotRanges, type SceneShot, type ShownPicture } from "./picture-layout";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import { CHECK_POLICY, checkRender, checkScene, RENDER_VALIDATOR, SCENE_VALIDATOR, type RenderEvidence } from "./checks";
@@ -68,10 +70,11 @@ import { canCommit, isChapterRepair, linesWritten, parseRepair, REPAIR_SCHEMA, R
 import { chunksByBlob, citesTranscript, contextAround, isStoredVerification, isTranscriptSource, locateQuote, parseVerdict, sameVerification, TRANSCRIPT_LAYOUT_VERSION, TRANSCRIPT_VERIFIER_SYSTEM_PROMPT, transcriptWindow, unsupportedWithoutPassages, verificationOf, VERIFIER_SYSTEM_PROMPT, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, VERIFY_SCHEMA, verifyInput, evidenceSpan, type LocatedPassage, type TranscriptWindows } from "./verification";
 import { fit, hasResearch, isResearchProposal, parseResearch, RESEARCH_PROMPT_VERSION, RESEARCH_SCHEMA, RESEARCHER_SYSTEM_PROMPT, researchInput, researchOps, SEARCH_CAP_USD, storableUrl, type ResearchProposal } from "./research";
 import { parseSourceResearch, readCollection, SOURCE_RESEARCH_SCHEMA, SOURCE_RESEARCHER_SYSTEM_PROMPT, sourceResearchInputs, type SourceReading } from "./source-research";
-import type { SourceLibrary, TranscriptChunk, WordSpan } from "@/types/source-library";
+import type { Shot, SourceLibrary, TranscriptChunk } from "@/types/source-library";
 import { LIMITS } from "@/lib/video/production/limits";
-import { CLAIM_VERDICTS, PRODUCTION_STAGES, type Claim, type ClaimVerification, type NarrationEngineName, type Production, type ProductionStage, type Scene, type SourceRange, type VoiceSettings } from "@/types/production";
+import { CLAIM_VERDICTS, PRODUCTION_STAGES, type Claim, type ClaimVerification, type Keyframe, type NarrationEngineName, type Production, type ProductionStage, type Rect, type Scene, type SourceRange, type VoiceSettings } from "@/types/production";
 import type { BrandNarration } from "@/types/brand";
+import type { MomentIndex } from "@/lib/video/library/understanding/moment-index";
 import type { LoadedProduction } from "@/lib/video/production/store/store";
 import { captionTexts } from "@/lib/video/production/caption-source";
 
@@ -79,6 +82,9 @@ import { captionTexts } from "@/lib/video/production/caption-source";
 function lockedScriptLine(doc: Production, lineId: string): boolean {
   return (doc.storyboard?.scenes ?? []).some((s) => s.status === "locked" && s.scriptLineIds.includes(lineId));
 }
+
+/** The film a scene's footage shows, held frames as the moment they hold. */
+const filmOf = (footage: SceneFootage): SourceRange[] => (footage.kind === "dialogue" ? [footage.source] : footage.kind === "shots" ? shotRanges(footage.shots) : footage.pieces);
 
 /** How the person settles a change under a line automatic production leaves alone: rewrite it, unless a locked scene shows it. */
 function settleAdvice(doc: Production, lineId: string): string {
@@ -111,6 +117,9 @@ const NO_SOURCE_LIBRARY_SCRIPT = "this run writes its script from a source colle
 const NO_SOURCE_COLLECTION_SCRIPT = "this run writes its script from a source collection that is no longer in the source library; Resume once the collection is back";
 /** A run made from a source collection reviews, repairs and revises its lines with the transcript around each observation's quotes (#482). */
 const NO_SOURCE_LIBRARY_EDITORIAL = "this run reviews and revises its script against its source collection's transcript, but no source library is available to read it from; Resume once the library is set up";
+/** Why no footage is chosen when every watched moment is on screen already, a title, or like nothing the lines are searched with (#536). */
+const FOOTAGE_NONE_LEFT = "there is no footage left to choose from";
+const FOOTAGE_EXHAUSTED = `the choice of footage was tried ${MAX_ATTEMPTS} times without a usable answer`;
 const STORED_RESEARCH_INVALID = "the stored research proposal is not valid, so Resume would stop here again; start a new production to research again, or change the instruction through the Production API and then press Resume";
 /**
  * What the person can do about a claim that could not be verified. The Studio does not edit claims; the Production API does, and a claim
@@ -138,6 +147,8 @@ export interface PassDeps {
   narration?: { installation: NarrationInstallation; engine: (name: NarrationEngineName) => NarrationEngine; transcriber: Transcriber };
   /** The source library (C1 of #403) a run made from a source collection researches (#407); a run without a collection never reads it. */
   library?: SourceLibrary;
+  /** What the library has seen of its videos (#534), to choose footage by; absent, footage is taken near each scene's evidence. */
+  moments?: Pick<MomentFinder, "holds">;
   /** Measures how blurred a preview file's frames are, to hold a clear one (#513); FFmpeg's unless a test replaces it. */
   measureFrames?: FrameMeasurer;
 }
@@ -255,6 +266,16 @@ export class Pass {
   private readonly movedQuotes = new Set<string>();
   /** Presses of "Try once more" (scene to request) this pass used or passed over: saving clears them, keeping any made since (#366). */
   private readonly spentRetries = new Map<string, string>();
+  /** The footage chosen for scenes' lines (#536), by scene id; a scene without any is shown near its evidence. */
+  private readonly footageChoice = new Map<string, LineFootage[]>();
+  /** Scenes made before the footage they are about was watched: they keep the pictures they were made with (#536). */
+  private readonly madeUnwatched = new Set<string>();
+  /** Whether this pass came as far as the footage under narration; until it does, the last report's choice is the one shown (#536). */
+  private footageRead = false;
+  /** What each scene's footage is laid out for this pass (#536), by scene id: while it is the same, the scene keeps its film. */
+  private readonly laidFor = new Map<string, (film: SceneFootage) => string>();
+  /** Of the videos the library has watched, by media id (#536): what is never shown under narration (titles, logos, printed words), what is not the story here and now, and the shots as the viewing cut them. */
+  private readonly watched = new Map<string, { titles: SourceRange[]; asides: SourceRange[]; shots: readonly Shot[] }>();
   /** The voice's measured rate, read once a pass when first needed (#396). */
   private rate: VoiceRate | null = null;
   /** A source collection's research documents by the hash research stores, read once a pass when first needed (#482). */
@@ -308,6 +329,7 @@ export class Pass {
         this.holdUnnarratableLines();
         await this.enter("narrate", () => this.narrate());
       } else await this.enter("outline", () => this.outline());
+      await this.enter("choose-footage", () => this.chooseFootage(true));
       await this.enter("background", () => this.background());
       await this.enter("realize", () => this.realize());
       await this.enter("check-scene", () => this.verifyScenes());
@@ -325,6 +347,9 @@ export class Pass {
     if (this.deps.signal.aborted && this.run.state !== "stopped") await this.setState("stopped", null);
     this.run.passes += 1;
     await this.save();
+    const chosen = this.footageChoice.size > 0 ? this.sceneIds().flatMap((sceneId) => (this.footageChoice.has(sceneId) ? [{ sceneId, lines: this.footageChoice.get(sceneId)! }] : [])) : [];
+    // A pass that ended before the footage, as one paused after an undo, changed no choice.
+    const footage = this.footageRead || !this.run.source?.choosesFootage ? chosen : ((await this.deps.ledger.latestReport())?.footage ?? []);
     const report: ReconcileReport = {
       pass: this.run.passes,
       startedAt: this.startedAt,
@@ -335,6 +360,7 @@ export class Pass {
       state: this.run.state,
       committedChangeSets: this.committed,
       costUsd: Number(this.cost.toFixed(6)),
+      ...(footage.length > 0 ? { footage } : {}),
     };
     await this.deps.ledger.writeReport(report);
     return { report, run: this.run, retry };
@@ -601,6 +627,11 @@ export class Pass {
     return charged;
   }
 
+  /** What the pass has paid since it had cost `fromUsd`: the cost of a step made of several calls. */
+  private costSince(fromUsd: number): number {
+    return Number((this.cost - fromUsd).toFixed(6));
+  }
+
   /** One model call for a step through the runtime; every outcome but success stops the pass, reported against the step. */
   private async callModel(args: {
     role: ModelRole;
@@ -613,6 +644,8 @@ export class Pass {
     input: string;
     /** Checked as the call is reserved: when it holds, no call is made and `Skipped` is thrown. */
     unless?: () => boolean;
+    /** The pass goes on without this call's answer, so a call that failed is reported as passed over, with all its step cost since the pass had cost `fromUsd`; its caller catches the `Stop`. */
+    optional?: { fromUsd: number };
   }): Promise<{ output: unknown; costUsd: number; model: string }> {
     const route = this.deps.runtime.route(args.role);
     const attempt = await this.reserve({ fingerprint: args.fingerprint, role: args.role, model: route.model, effort: route.effort, capUsd: route.capUsd, exhausted: args.exhausted, ...(args.unless ? { unless: args.unless } : {}) });
@@ -620,7 +653,7 @@ export class Pass {
     const charged = await this.settle(attempt, { status: outcome.status, costUsd: outcome.costUsd, model: outcome.model });
     if (outcome.status === "cancelled") throw new Stop("stopped", null);
     if (outcome.status !== "succeeded") {
-      this.report(args.step.kind, args.step.unit, "failed", outcome.message, args.step.started, charged, outcome.model);
+      this.report(args.step.kind, args.step.unit, args.optional ? "skipped" : "failed", outcome.message, args.step.started, args.optional ? this.costSince(args.optional.fromUsd) : charged, outcome.model);
       throw new Stop("failed", `${args.what} could not be made: ${outcome.message}; Resume tries again`);
     }
     return { output: outcome.output, costUsd: charged, model: outcome.model };
@@ -2057,6 +2090,8 @@ export class Pass {
     try {
       this.holdUnnarratableLines();
       await this.background();
+      // Footage chosen before stays; none is bought for a pass that stops here.
+      await this.chooseFootage(false);
       // Narration is not settled in a pass that stops here, so a narrated scene is left as it is: the compiler already keeps a held line out of what it says (#348).
       await this.realize(true);
     } catch (error) {
@@ -2708,6 +2743,230 @@ export class Pass {
     else this.report("background", this.productionId, "ran", current ? `changed: ${changedInputs(last?.inputs, fp.inputs).join(", ") || "background"}` : "no background yet", started);
   }
 
+  // -- footage under narration -----------------------------------------------------
+
+  /** Where in the source collection's film the quotes of an observation are said, one range for each that still resolves. */
+  private evidenceIn(library: SourceLibrary, collectionId: string): (claimId: string) => SourceRange[] {
+    const claims = new Map((this.doc.research?.claims ?? []).map((c) => [c.id, c]));
+    const sources = new Map((this.doc.research?.sources ?? []).map((s) => [s.id, s]));
+    const chunks = chunksByBlob(library, collectionId);
+    return (claimId) =>
+      (claims.get(claimId)?.evidence ?? []).flatMap((e) => {
+        const source = sources.get(e.sourceId);
+        return (source && isTranscriptSource(source) && evidenceSpan(library, chunks, collectionId, source.blob, e.quote)?.range) || [];
+      });
+  }
+
+  /**
+   * The film a dialogue scene plays: its quoted words, snapped to whole sentences and shot cuts; null when they do not
+   * resolve into one video. `moved` when a line's words are not where its anchor names them (#544): they are never
+   * replaced by the words there now, nor left out of the scene.
+   */
+  private dialogueRange(scene: Scene, library: SourceLibrary, collectionId: string): SourceRange | "moved" | null {
+    const lines = new Map(this.scriptLines().map((l) => [l.id, l]));
+    const quoted = scene.scriptLineIds.flatMap((id) => {
+      const line = lines.get(id);
+      return line?.spoken ? [{ mediaId: line.spoken.mediaId, span: quotedSpan(library, line, () => line.claimIds.flatMap(this.evidenceIn(library, collectionId))) }] : [];
+    });
+    if (quoted.some((q) => !q.span && library.analysis(q.mediaId))) return "moved";
+    const spans = quoted.flatMap((q) => (q.span ? [q.span.range] : []));
+    if (spans.length === 0 || spans.some((r) => r.mediaId !== spans[0].mediaId)) return null;
+    return snapRange(library, { mediaId: spans[0].mediaId, inUs: Math.min(...spans.map((r) => r.inUs)), outUs: Math.max(...spans.map((r) => r.outUs)) });
+  }
+
+  /** A narrator scene's length in frames, and when each line it narrates now is said in it. */
+  private saidLines(scene: Scene): { frames: number; lines: Array<{ lineId: string; text: string; from: number; to: number }> } {
+    const frames = framesFor(this.doc, sceneMs(scene, this.narration.get(scene.id) ?? null));
+    const lines = spokenLines(this.doc, scene, this.narratableIds());
+    const times = lineTimes(lines.map((l) => l.text), this.narration.get(scene.id)?.words ?? null, frames, this.doc.format.fps);
+    return { frames, lines: lines.map((l, i) => ({ lineId: l.id, text: l.text, ...times[i] })) };
+  }
+
+  /**
+   * Chooses the footage shown under narration for what each line means (#536), in a run made from footage the library has
+   * watched: one call puts the lines into a librarian's words, the index proposes moments, and one editor's call that
+   * reads the whole script chooses among them. The choice is kept for each scene and what its lines say, so a changed
+   * line chooses again for its scene only, and videos watched later change nothing. A scene drawn from footage not
+   * watched yet, or a choice that could not be made, leaves the scene as it is made without one: nothing here stops a run.
+   * Tries are counted for the script as it stands, so a scene an answer left out is asked for again under the same limit.
+   */
+  private async chooseFootage(buy: boolean): Promise<void> {
+    const source = this.run.source;
+    const library = this.deps.library;
+    if (!source?.choosesFootage || !library || !this.deps.moments) return;
+    const mediaIds = library.collection(source.collectionId)?.mediaIds ?? [];
+    const { watched, index } = await this.deps.moments.holds(mediaIds);
+    for (const u of watched) this.watched.set(u.mediaId, { titles: titleRanges(u), asides: asideRanges(u), shots: u.shots });
+    const scenes = this.doc.storyboard?.scenes ?? [];
+    const evidenceOf = this.evidenceIn(library, source.collectionId);
+    const claimsOf = new Map(this.scriptLines().map((l) => [l.id, l.claimIds]));
+    const evidence = (lineId: string) => (claimsOf.get(lineId) ?? []).flatMap(evidenceOf);
+    const seen = new Set(watched.map((u) => u.mediaId));
+    const wanted = new Map<string, ReturnType<typeof fingerprint>>();
+    const script: string[] = [];
+    for (const scene of scenes) {
+      const started = Date.now();
+      if (hasQuotedLine(this.doc, scene)) continue;
+      const { lines } = this.saidLines(scene);
+      if (lines.length === 0) continue;
+      const fp = fingerprint({ kind: "choose-footage", unit: scene.id, inputs: { lines: lines.map((l) => ({ id: l.lineId, text: l.text })), version: FOOTAGE_CHOICE_VERSION } });
+      // A scene the person holds is part of the script the tries are counted for, so holding one never starts them again.
+      script.push(fp.fingerprint);
+      const kept = await this.deps.ledger.readStep(fp.fingerprint);
+      if (kept?.status === "succeeded" && isLineFootage(kept.proposal)) {
+        this.footageChoice.set(scene.id, kept.proposal);
+        if (kept.outputs.unwatched) this.madeUnwatched.add(scene.id);
+        this.report("choose-footage", scene.id, "reused", kept.outputs.unwatched ? "its footage had not been watched when it was made" : "unchanged", started);
+        continue;
+      }
+      if (!buy || heldBy(this.doc, scene)) continue;
+      const from = scene.scriptLineIds.flatMap(evidence);
+      if (watched.length === 0 || (from.length > 0 && !from.some((r) => seen.has(r.mediaId)))) {
+        this.madeUnwatched.add(scene.id);
+        await this.deps.ledger.writeStep(this.record("choose-footage", scene.id, fp, { proposal: [], outputs: { unwatched: "true" } }));
+        this.report("choose-footage", scene.id, "skipped", "the footage it is about has not been watched yet, so it shows what is near its evidence", started);
+        continue;
+      }
+      wanted.set(scene.id, fp);
+    }
+    this.footageRead = true;
+    const unwatched = this.madeUnwatched.size;
+    if (unwatched > 0) {
+      this.findings.push({ code: "footage_not_watched", severity: "info", message: `${unwatched} ${unwatched === 1 ? "scene is" : "scenes are"} about footage the library had not watched yet when ${unwatched === 1 ? "it was" : "they were"} made, so the pictures under ${unwatched === 1 ? "its" : "their"} narration are those near what ${unwatched === 1 ? "it cites" : "they cite"}` });
+    }
+    if (wanted.size === 0) return;
+    const started = Date.now();
+    const fromUsd = this.cost;
+    const tries = fingerprint({ kind: "choose-footage", unit: this.productionId, inputs: { scenes: script } }).fingerprint;
+    const words = new Map<string, Map<string, string>>();
+    let missed = wanted.size;
+    let why: string;
+    let advice = "Resume tries again";
+    let reported = true;
+    let noneLeft = false;
+    try {
+      missed = await this.buyFootage({ wanted, words, tries, index, evidence, library, started, fromUsd });
+      if (missed === 0) return;
+      why = "the answer gave none";
+    } catch (error) {
+      if (!(error instanceof Stop) || (error.state !== "failed" && error.state !== "budget_exhausted")) throw error;
+      const overBudget = error.state === "budget_exhausted";
+      noneLeft = error.reason === FOOTAGE_NONE_LEFT;
+      why = (overBudget || noneLeft) && error.reason ? error.reason : "it could not be made";
+      if (overBudget) advice = "raise the budget, then Resume tries again";
+      // Any other failure was reported with its call.
+      reported = !overBudget && !noneLeft && error.reason !== FOOTAGE_EXHAUSTED;
+    }
+    // The editor's tries, and the search's while its words are still missing: once either is used up, Resume cannot help.
+    const usedUp = (await this.attemptsMade(tries, "footage.editor")) >= MAX_ATTEMPTS || ([...wanted.keys()].some((id) => !words.has(id)) && (await this.attemptsMade(tries, "footage.search")) >= MAX_ATTEMPTS);
+    if (usedUp && !noneLeft) why = `it was tried ${MAX_ATTEMPTS} times without a usable answer`;
+    // With nothing to choose from Resume cannot help either: more watched footage or another script can.
+    const final = usedUp || noneLeft;
+    if (!reported) this.report("choose-footage", this.productionId, "skipped", why, started, this.costSince(fromUsd) || null);
+    const which = missed === 1 ? "one scene's narration were not chosen for what it says" : `the narration of ${missed} scenes were not chosen for what it says`;
+    this.findings.push({
+      code: "footage_not_chosen",
+      severity: "info",
+      message: `the pictures under ${which}, because ${why}: they are the footage near what ${missed === 1 ? "it cites" : "each scene cites"}${final ? "" : `; ${advice}`}`,
+      ...(final ? {} : { resumable: true }),
+    });
+  }
+
+  /** What a scene that is not being made again shows (#536): the film it lets speak, or its own clips, held frames as the moment they hold. */
+  private shownBy(scene: Scene, library: SourceLibrary, collectionId: string): SourceRange[] {
+    if (hasQuotedLine(this.doc, scene)) {
+      try {
+        const range = this.dialogueRange(scene, library, collectionId);
+        if (range !== "moved") return range ? [range] : []; // One whose words moved keeps the film it has (#544).
+      } catch {
+        return []; // Words the library cannot place show nothing: the scene waits for them.
+      }
+    }
+    return ownedClips(this.doc, scene.id).flatMap(({ clip }) => (clip.kind === "video" ? [clip.source] : clip.kind === "still" && clip.frameUs !== undefined ? [{ mediaId: clip.mediaId, inUs: clip.frameUs, outUs: clip.frameUs + 1 }] : []));
+  }
+
+  /**
+   * Buys the choice for `wanted` scenes and keeps it for each, and returns how many the answer left out. The words each
+   * scene is searched with are kept as they are bought, and used again by a later pass that makes the choice (`words`,
+   * by scene and line). Throws `Stop` when a call failed, its answer cannot be used, its tries (counted under `tries`)
+   * are used up, there is no footage left to choose from (no call is made for that, and nothing kept), or the budget does
+   * not cover every call still needed, which is checked before the first is made.
+   */
+  private async buyFootage(args: { wanted: ReadonlyMap<string, ReturnType<typeof fingerprint>>; words: Map<string, Map<string, string>>; tries: string; index: MomentIndex; evidence: (lineId: string) => SourceRange[]; library: SourceLibrary; started: number; fromUsd: number }): Promise<number> {
+    const { wanted, words, tries, index, evidence, library, started, fromUsd } = args;
+    const { fps } = this.doc.format;
+    const scenes = this.doc.storyboard?.scenes ?? [];
+    const text = new Map(this.scriptLines().map((l) => [l.id, l.text]));
+    /** The whole script, with `find` the scenes a call is for. */
+    const scriptFor = (find: { has(sceneId: string): boolean }) =>
+      scenes.map((scene): FootageScene => {
+        if (hasQuotedLine(this.doc, scene)) return { kind: "dialogue", sceneId: scene.id, title: scene.title, lines: scene.scriptLineIds.map((id) => ({ text: text.get(id) ?? "" })) };
+        return { kind: "narrator", sceneId: scene.id, title: scene.title, wanted: find.has(scene.id), lines: this.saidLines(scene).lines.map((l) => ({ id: l.lineId, text: l.text, seconds: (l.to - l.from) / fps })) };
+      });
+    const instruction = this.doc.brief.objective?.value ?? "";
+    const call = { fingerprint: tries, step: { kind: "choose-footage" as const, unit: this.productionId, started }, what: "the choice of footage", exhausted: FOOTAGE_EXHAUSTED, optional: { fromUsd } };
+    const covered = (capUsd: number) => {
+      const left = remainingUsd(this.run.budget);
+      if (left < capUsd) throw new Stop("budget_exhausted", `choosing them may cost up to $${capUsd.toFixed(2)} and only $${(Math.floor(left * 100) / 100).toFixed(2)} of this video's budget is left`);
+    };
+    const unusable = (paid: { model: string }) => {
+      this.report("choose-footage", this.productionId, "skipped", "the answer named no line it was asked about, or was not in the requested shape", started, this.costSince(fromUsd), paid.model);
+      return new Stop("failed", null);
+    };
+
+    // What the video shows already: the frames its scenes hold, and all the film of the scenes that stand, chosen or not.
+    const shown: SourceRange[] = scenes.flatMap((scene) => [
+      ...(scene.visual.pictures ?? []).flatMap((p) => (p.kind === "hold" ? [{ mediaId: p.mediaId, inUs: p.frameUs, outUs: p.frameUs + 1 }] : [])),
+      ...(wanted.has(scene.id) ? [] : [...this.shownBy(scene, library, this.run.source!.collectionId), ...(heldBy(this.doc, scene) ? [] : picturesOf((this.footageChoice.get(scene.id) ?? []).flatMap((l) => l.moments)))]),
+    ]);
+    const titles = [...this.watched.values()].flatMap((w) => w.titles);
+    const shotsOf = this.shotsIn(library);
+    const left = new Map(index.items.map((item) => [item, offeredPictures(item, shown, titles, shotsOf)] as const).filter(([, pictures]) => pictures.length > 0));
+    if (left.size === 0) throw new Stop("failed", FOOTAGE_NONE_LEFT);
+
+    const searches = new Map([...wanted].map(([sceneId, { fingerprint: choice }]) => [sceneId, fingerprint({ kind: "search-footage", unit: sceneId, inputs: { choice } })]));
+    for (const [sceneId, fp] of searches) {
+      const kept = await this.deps.ledger.readStep(fp.fingerprint);
+      if (kept?.status === "succeeded" && isFootageWords(kept.proposal)) words.set(sceneId, new Map(kept.proposal));
+    }
+    const unsearched = [...searches].filter(([sceneId]) => !words.has(sceneId));
+    const editorUsd = this.deps.runtime.route("footage.editor").capUsd;
+    if (unsearched.length > 0) {
+      // A search whose choice the budget cannot cover is not worth buying.
+      covered(this.deps.runtime.route("footage.search").capUsd + editorUsd);
+      const asked = scriptFor(new Map(unsearched));
+      const search = await this.callModel({ ...call, role: "footage.search", systemPrompt: FOOTAGE_SEARCH_SYSTEM_PROMPT, schema: FOOTAGE_SEARCH_SCHEMA, input: footageSearchInput(asked, instruction) });
+      const found = parseFootageSearch(search.output, asked);
+      if (!found) throw unusable(search);
+      for (const [sceneId, fp] of unsearched) {
+        const own = asked.flatMap((s) => (s.kind === "narrator" && s.sceneId === sceneId ? s.lines.map((l): [string, string] => [l.id, found.get(l.id) ?? l.text]) : []));
+        await this.deps.ledger.writeStep(this.record("search-footage", sceneId, fp, { proposal: own, costUsd: search.costUsd / unsearched.length, model: search.model }));
+        words.set(sceneId, new Map(own));
+      }
+    }
+
+    const asked = scriptFor(wanted);
+    const queries = scenes.flatMap((scene) => [...(words.get(scene.id) ?? [])]);
+    const each = candidatesPerLine(queries.length);
+    const cites = new Map(queries.map(([lineId]) => [lineId, aroundEvidence(left.keys(), evidence(lineId))]));
+    // From all that may be shown, so moments on screen already never hide those that are left.
+    const offered = queries.map(([lineId, query]) => inTurn(cites.get(lineId)!, index.search(query, index.items.length).filter((f) => left.has(f)).slice(0, each)));
+    const candidates = editorCandidates(offered, left, shotsOf, roomForNotes(asked, instruction));
+    if (candidates.length === 0) throw new Stop("failed", FOOTAGE_NONE_LEFT);
+    covered(editorUsd);
+    const editor = await this.callModel({ ...call, role: "footage.editor", systemPrompt: FOOTAGE_EDITOR_SYSTEM_PROMPT, schema: FOOTAGE_EDITOR_SCHEMA, input: footageEditorInput(asked, instruction, candidates, cites, shotsOf) });
+    const choice = parseFootageChoice(editor.output, asked, candidates);
+    if (!choice) throw unusable(editor);
+    for (const [sceneId, lines] of choice) {
+      await this.deps.ledger.writeStep(this.record("choose-footage", sceneId, wanted.get(sceneId)!, { proposal: lines, costUsd: editor.costUsd / choice.size, model: editor.model }));
+      this.footageChoice.set(sceneId, lines);
+    }
+    const moments = [...choice.values()].flat().reduce((sum, l) => sum + l.moments.length, 0);
+    const missed = wanted.size - choice.size;
+    this.report("choose-footage", this.productionId, "ran", `${moments} ${moments === 1 ? "picture" : "pictures"} chosen for ${choice.size} ${choice.size === 1 ? "scene" : "scenes"} from ${candidates.length} moments read${missed > 0 ? `; ${missed} left out by the answer` : ""}`, started, this.costSince(fromUsd), editor.model);
+    return missed;
+  }
+
   // -- realize and layout --------------------------------------------------------
 
   private realizeFingerprint(sceneId: string, narration: SceneNarration | null = this.narration.get(sceneId) ?? null, footage: SceneFootage | null = null) {
@@ -2738,35 +2997,33 @@ export class Pass {
    * made from the web or without the library; a scene whose footage cannot be found keeps the brand background, and one
    * that quotes words the transcript no longer has where its anchor names them has none and is in `movedQuotes` (#544).
    * A narrator scene with pictures chosen for its lines (#513) is laid out around them (`pictureShots`), and as any other
-   * when they cannot be shown. `held` is the videos pictures are held from, with their picture sizes (`heldVideos`).
+   * when they cannot be shown. Footage chosen for the lines (#536) comes before footage near the evidence, and a scene
+   * that keeps the film it has (`keptFilm`) is not laid out again: the others are laid out clear of it. `held` is the videos pictures are held from, with their picture sizes (`heldVideos`).
    */
-  private sceneFootage(held: ReadonlyMap<string, PictureSize | null>): Map<string, SceneFootage> {
+  private async sceneFootage(held: ReadonlyMap<string, PictureSize | null>): Promise<Map<string, SceneFootage>> {
     const out = new Map<string, SceneFootage>();
     const collectionId = this.run.source?.collectionId ?? null;
     const library = this.deps.library;
     if (collectionId === null || !library) return out;
     const scenes = this.doc.storyboard?.scenes ?? [];
     const lines = new Map((this.doc.script?.sections ?? []).flatMap((s) => s.lines.map((l) => [l.id, l] as const)));
-    const claims = new Map((this.doc.research?.claims ?? []).map((c) => [c.id, c]));
-    const sources = new Map((this.doc.research?.sources ?? []).map((s) => [s.id, s]));
-    const chunks = chunksByBlob(library, collectionId);
-    const passagesOf = (claimId: string): WordSpan[] =>
-      (claims.get(claimId)?.evidence ?? []).flatMap((e) => {
-        const source = sources.get(e.sourceId);
-        return (source && isTranscriptSource(source) && evidenceSpan(library, chunks, collectionId, source.blob, e.quote)) || [];
-      });
-    const evidenceOf = (claimId: string): SourceRange | null => passagesOf(claimId)[0]?.range ?? null;
+    const evidenceOf = this.evidenceIn(library, collectionId);
     // The evidence of each narrator scene, then a scene citing none takes the nearest earlier one's, else the nearest later one's.
     const evidence = scenes.map((scene) => {
       if (hasQuotedLine(this.doc, scene)) return null;
       for (const id of scene.scriptLineIds) for (const claimId of lines.get(id)?.claimIds ?? []) {
-        const range = evidenceOf(claimId);
+        const [range] = evidenceOf(claimId);
         if (range) return range;
       }
       return null;
     });
     const filled = evidence.map((e, i) => e ?? [...evidence.slice(0, i)].reverse().find((x) => x !== null) ?? evidence.slice(i + 1).find((x) => x !== null) ?? null);
     const placed: SourceRange[] = [];
+    // The moments chosen for lines (#536), which no other scene uses up while there is other footage.
+    const chosenMoments = [...this.footageChoice.values()].flat().flatMap((l) => l.moments);
+    const keeps = await this.keptFilm(evidence, held);
+    // What the scenes not laid out now show, wherever they are in the video.
+    const stands = this.run.source?.choosesFootage ? scenes.filter((s) => keeps.has(s.id) || hasQuotedLine(this.doc, s) || heldBy(this.doc, s) !== null).flatMap((s) => this.shownBy(s, library, collectionId)) : [];
     // Footage only from the stretch of each film where anyone speaks (#485): its opening titles and end credits are outside it.
     const silentEnds = new Map<string, SourceRange[]>();
     const outsideSpeech = (mediaId: string): SourceRange[] => {
@@ -2780,28 +3037,47 @@ export class Pass {
     scenes.forEach((scene, i) => {
       try {
         if (hasQuotedLine(this.doc, scene)) {
-          const quoted = scene.scriptLineIds.flatMap((id) => {
-            const line = lines.get(id);
-            return line?.spoken ? [{ mediaId: line.spoken.mediaId, span: quotedSpan(library, line, () => line.claimIds.flatMap(passagesOf)) }] : [];
-          });
-          // Words not found where they were are never replaced by those there now, nor left out of the scene (#544).
-          if (quoted.some((q) => !q.span && library.analysis(q.mediaId))) {
-            this.movedQuotes.add(scene.id);
-            return;
-          }
-          const spans = quoted.flatMap((q) => (q.span ? [q.span.range] : []));
-          if (spans.length === 0 || spans.some((r) => r.mediaId !== spans[0].mediaId)) return;
-          const range = { mediaId: spans[0].mediaId, inUs: Math.min(...spans.map((r) => r.inUs)), outUs: Math.max(...spans.map((r) => r.outUs)) };
-          const source = snapRange(library, range);
+          const source = this.dialogueRange(scene, library, collectionId);
+          if (source === "moved") this.movedQuotes.add(scene.id);
+          if (!source || source === "moved") return;
           out.set(scene.id, { kind: "dialogue", source });
           placed.push(source);
           return;
         }
+        const keep = keeps.get(scene.id);
+        if (keep) {
+          out.set(scene.id, keep);
+          placed.push(...filmOf(keep));
+          return;
+        }
         const near = filled[i];
-        /** The nearest footage of a length to some evidence not shown yet, and failing that not in this scene, and failing that any. */
-        const nearest = (to: SourceRange, frames: number, own: readonly SourceRange[]): SourceRange | null =>
-          [[...placed, ...own], own, []].flatMap((exclude) => footageCandidates(library, to, { durationUs: framesToSourceSpanUs(frames, this.doc.format.fps), exclude: [...exclude, ...outsideSpeech(to.mediaId)], limit: 1 }))[0]?.range ?? null;
-        const shots = this.pictureShots(scene, near, library, held, nearest);
+        const never = (mediaId: string) => this.titlesFor(scene.id, mediaId);
+        const asides = (mediaId: string) => (this.madeUnwatched.has(scene.id) ? [] : (this.watched.get(mediaId)?.asides ?? []));
+        /**
+         * The nearest footage of a length to some evidence: clear of all that is shown and of the moments chosen for lines,
+         * then of their pictures only, then not shown yet, then not shown by an earlier scene, then not in this scene, none of
+         * it from a dream, a memory or a recap the evidence is not in; then any.
+         */
+        const nearest = (to: SourceRange, frames: number, own: readonly SourceRange[]): SourceRange | null => {
+          const shown = [...placed, ...own, ...stands];
+          const aside = asides(to.mediaId).filter((r) => r.outUs <= to.inUs || to.outUs <= r.inUs);
+          for (const exclude of [...[[...shown, ...chosenMoments], [...shown, ...picturesOf(chosenMoments)], shown, [...placed, ...own], own].map((e) => [...e, ...aside]), []]) {
+            const [found] = footageCandidates(library, to, { durationUs: framesToSourceSpanUs(frames, this.doc.format.fps), exclude: [...exclude, ...outsideSpeech(to.mediaId), ...never(to.mediaId)], limit: 1 });
+            if (found) return found.range;
+          }
+          return null;
+        };
+        // Footage chosen for what the line said then means (#536), else the nearest to the evidence.
+        const choice = (this.footageChoice.get(scene.id) ?? []).some((l) => l.moments.length > 0) ? this.footageChoice.get(scene.id)! : null;
+        const said = this.saidLines(scene);
+        const chosen = choice && chosenFilm(library, choice, said.lines, this.doc.format.fps, { never, asides, shotsOf: this.shotsIn(library), all: chosenMoments });
+        const film = (frames: number, own: readonly SourceRange[], at: number, to: SourceRange | null): SceneShot | null => {
+          const shot = chosen?.(frames, [...placed, ...own, ...stands], at);
+          if (shot) return shot.kind === "hold" ? { ...shot, ...this.heldFraming(held.get(shot.mediaId), "push-in", frames) } : shot;
+          const source = to && nearest(to, frames, own);
+          return source && { kind: "film", frames, source };
+        };
+        const shots = this.pictureShots(scene, near, library, held, film) ?? (choice && this.chosenShots(said, choice, (frames, own, at) => film(frames, own, at, near ?? choice.flatMap((l) => l.moments)[0])));
         if (shots) {
           out.set(scene.id, { kind: "shots", shots });
           placed.push(...shotRanges(shots));
@@ -2824,14 +3100,71 @@ export class Pass {
     return out;
   }
 
+  /** A film's titles, which a scene never shows (#536). Known only once the film is watched, so a scene made before that is not laid out again for them. */
+  private titlesFor(sceneId: string, mediaId: string): SourceRange[] {
+    return this.madeUnwatched.has(sceneId) ? [] : (this.watched.get(mediaId)?.titles ?? []);
+  }
+
+  /** The shots of each video: as the viewing cut them, which knows more cuts, else as the library holds them. */
+  private shotsIn(library: SourceLibrary): (mediaId: string) => readonly Shot[] {
+    return (mediaId) => this.watched.get(mediaId)?.shots ?? library.analysis(mediaId)?.shots ?? [];
+  }
+
+  /** How a held frame moves while it is shown; nothing for one that stays still or whose size is not known. */
+  private heldFraming(size: PictureSize | null | undefined, move: StillMove, length: number): { framing?: Keyframe<Rect>[] } {
+    const framing = size ? framingFor({ move, closeness: "gentle", focus: DEFAULT_FOCUS }, size, this.doc.format, length) : [];
+    return framing.length > 0 ? { framing } : {};
+  }
+
+  /**
+   * The film each narrator scene keeps (#536), by scene id, in a run that chooses footage: what it was realized with, while
+   * its lines' times, its choice (or, without one, the evidence it cites), its pictures and the titles known in the films it shows
+   * are the same, so a line changed elsewhere never moves it. Otherwise it is laid out again only to make room for a
+   * picture just chosen for another scene. `cites` is each scene's own evidence, in storyboard order.
+   */
+  private async keptFilm(cites: ReadonlyArray<SourceRange | null>, held: ReadonlyMap<string, PictureSize | null>): Promise<Map<string, SceneFootage>> {
+    const out = new Map<string, SceneFootage>();
+    if (!this.run.source?.choosesFootage) return out;
+    const { width, height, fps } = this.doc.format;
+    const scenes = (this.doc.storyboard?.scenes ?? []).map((scene, i) => ({ scene, cites: cites[i] })).filter(({ scene }) => !hasQuotedLine(this.doc, scene));
+    const records = (await this.deps.ledger.listSteps()).filter((r) => r.kind === "realize" && r.status === "succeeded" && r.proposal !== null);
+    // A scene the person holds is never laid out again, and is not narrated either: what it was made with is what it is compared with.
+    const theirs = new Set(scenes.filter(({ scene }) => heldBy(this.doc, scene) !== null).map(({ scene }) => scene.id));
+    for (const { scene, cites } of scenes) {
+      const choice = this.footageChoice.get(scene.id)?.filter((l) => l.moments.length > 0) ?? [];
+      const pictures = (scene.visual.pictures ?? []).map((p) => [p, p.kind === "hold" && held.has(p.mediaId) ? { size: held.get(p.mediaId) } : null]);
+      const inputs = { said: this.saidLines(scene), choice, cites: choice.length > 0 ? null : cites, pictures, format: { width, height, fps } };
+      // The titles of the films it shows, which for a scene citing nothing are those of a neighbour's evidence.
+      const titles = (film: SceneFootage) => [...new Set(filmOf(film).map((r) => r.mediaId))].sort().map((id) => this.titlesFor(scene.id, id));
+      const laidFor = (film: SceneFootage) => digest({ ...inputs, titles: titles(film) });
+      this.laidFor.set(scene.id, laidFor);
+      const made = records.find((r) => r.unit === scene.id && (theirs.has(scene.id) || r.outputs.laidFor === laidFor(r.proposal as SceneFootage)) && r.outputs.realization === scene.realization?.fingerprint && digest(r.proposal) === r.inputs.footage);
+      if (made) out.set(scene.id, made.proposal as SceneFootage);
+    }
+    const justChosen = picturesOf(scenes.filter(({ scene }) => !out.has(scene.id)).flatMap(({ scene }) => (this.footageChoice.get(scene.id) ?? []).flatMap((l) => l.moments)));
+    const inTheWay = (film: SceneFootage) => filmOf(film).some((a) => justChosen.some((b) => a.mediaId === b.mediaId && a.inUs < b.outUs && b.inUs < a.outUs));
+    return new Map([...out].filter(([sceneId, film]) => theirs.has(sceneId) || !inTheWay(film)));
+  }
+
+  /** A narrator scene shown as the moments chosen for its lines (#536), cut as they are said; null when a part of it can be filled by nothing. */
+  private chosenShots(said: ReturnType<Pass["saidLines"]>, choice: readonly LineFootage[], film: (frames: number, own: readonly SourceRange[], at: number) => SceneShot | null): SceneShot[] | null {
+    const shots: SceneShot[] = [];
+    let at = 0;
+    for (const frames of footageCuts(said.lines, choice, said.frames, framesFor(this.doc, FOOTAGE_PIECE_MS), this.doc.format.fps)) {
+      const shot = film(frames, shotRanges(shots), at);
+      if (!shot) return null;
+      shots.push(shot);
+      at += frames;
+    }
+    return shots.length > 0 ? shots : null;
+  }
+
   /** The pictures a narrator scene can show (#513), each with when its line is said: those whose line it narrates now, as they can be drawn. */
-  private scenePictures(scene: Scene, library: SourceLibrary, held: ReadonlyMap<string, PictureSize | null>, frames: number) {
+  private scenePictures(scene: Scene, library: SourceLibrary, held: ReadonlyMap<string, PictureSize | null>) {
     const chosen = new Map((scene.visual.pictures ?? []).map((p) => [p.lineId, p]));
     if (chosen.size === 0) return [];
-    const lines = spokenLines(this.doc, scene, this.narratableIds());
-    const times = lineTimes(lines.map((l) => l.text), this.narration.get(scene.id)?.words ?? null, frames, this.doc.format.fps);
-    return lines.flatMap((line, i) => {
-      const picture = chosen.get(line.id);
+    return this.saidLines(scene).lines.flatMap(({ lineId, from, to }) => {
+      const picture = chosen.get(lineId);
       let shows: ShownPicture | null = null;
       if (picture?.kind === "card" && !FORBIDDEN_TEXT.test(picture.text) && textLength(picture.text) <= TITLE_CARD_LIMITS.title) shows = { kind: "card", text: picture.text };
       if (picture?.kind === "hold") {
@@ -2839,33 +3172,34 @@ export class Pass {
         const analysis = library.analysis(mediaId);
         const size = held.get(mediaId);
         if (analysis && size !== undefined && frameUs < analysis.durationUs) {
-          const framing = (length: number) => (size ? framingFor({ move, closeness: "gentle", focus: DEFAULT_FOCUS }, size, this.doc.format, length) : []);
+          const framing = (length: number) => this.heldFraming(size, move, length).framing ?? [];
           shows = { kind: "hold", mediaId, frameUs, stretch: stretchAround(analysis, frameUs), framing };
         }
       }
-      return shows ? [{ ...times[i], shows }] : [];
+      return shows ? [{ from, to, shows }] : [];
     });
   }
 
   /** A narrator scene laid out around its pictures (#513), or null when it has none to show or the rest of it cannot be filled: it is then realized as a scene without pictures. */
-  private pictureShots(scene: Scene, near: SourceRange | null, library: SourceLibrary, held: ReadonlyMap<string, PictureSize | null>, nearest: (to: SourceRange, frames: number, own: readonly SourceRange[]) => SourceRange | null): SceneShot[] | null {
-    const frames = framesFor(this.doc, sceneMs(scene, this.narration.get(scene.id) ?? null));
-    const pictures = this.scenePictures(scene, library, held, frames);
+  private pictureShots(scene: Scene, near: SourceRange | null, library: SourceLibrary, held: ReadonlyMap<string, PictureSize | null>, film: (frames: number, own: readonly SourceRange[], at: number, to: SourceRange | null) => SceneShot | null): SceneShot[] | null {
+    const { frames } = this.saidLines(scene);
+    const pictures = this.scenePictures(scene, library, held);
     // A scene near no evidence is filled from around the first frame it holds.
     const hold = pictures.flatMap(({ shows }) => (shows.kind === "hold" ? [{ mediaId: shows.mediaId, inUs: shows.frameUs, outUs: shows.frameUs + 1 }] : []))[0];
     const to = near ?? hold ?? null;
     if (pictures.length === 0) return null;
     try {
-      return layoutPictures({ fps: this.doc.format.fps, frames, pictures, longest: framesFor(this.doc, FOOTAGE_PIECE_MS), pieces: (n) => footagePieces(this.doc, n), film: (n, own) => (to ? nearest(to, n, own) : null) });
+      return layoutPictures({ fps: this.doc.format.fps, frames, pictures, longest: framesFor(this.doc, FOOTAGE_PIECE_MS), pieces: (n) => footagePieces(this.doc, n), film: (n, own, at) => film(n, own, at, to) });
     } catch {
       return null;
     }
   }
 
-  /** The videos the scenes' pictures are held from (#513), each with its upright picture size when that is known; a media the registry does not hold as video is left out. */
+  /** The videos the scenes' pictures are held from (#513), and those footage was chosen in for lines, which may be held too (#536), each with its upright picture size when that is known; a media the registry does not hold as video is left out. */
   private async heldVideos(): Promise<Map<string, PictureSize | null>> {
     if (!this.run.source || !this.deps.library) return new Map();
-    const ids = [...new Set((this.doc.storyboard?.scenes ?? []).flatMap((s) => (s.visual.pictures ?? []).flatMap((p) => (p.kind === "hold" ? [p.mediaId] : []))))];
+    const pictures = (this.doc.storyboard?.scenes ?? []).flatMap((s) => (s.visual.pictures ?? []).flatMap((p) => (p.kind === "hold" ? [p.mediaId] : [])));
+    const ids = [...new Set([...pictures, ...[...this.footageChoice.values()].flat().flatMap((l) => l.moments.map((m) => m.mediaId))])];
     const sizes = await Promise.all(ids.map(async (id) => ((await this.deps.service.mediaKind(id)) === "video" ? [[id, await this.deps.service.pictureSize(id)] as const] : [])));
     return new Map(sizes.flat());
   }
@@ -2877,13 +3211,12 @@ export class Pass {
    * the scenes whose film the media registry does not hold as video, which are realized as they would be without footage.
    */
   private async registerFootage(footageOf: Map<string, SceneFootage>): Promise<Map<string, SceneFootage>> {
-    const rangesOf = (footage: SceneFootage) => (footage.kind === "dialogue" ? [footage.source] : footage.kind === "shots" ? shotRanges(footage.shots) : footage.pieces);
-    const mediaIds = [...new Set([...footageOf.values()].flatMap((footage) => rangesOf(footage).map((range) => range.mediaId)))];
+    const mediaIds = [...new Set([...footageOf.values()].flatMap((footage) => filmOf(footage).map((range) => range.mediaId)))];
     const kinds = new Map(await Promise.all(mediaIds.map(async (id) => [id, await this.deps.service.mediaKind(id)] as const)));
-    const usable = new Map([...footageOf].filter(([, footage]) => rangesOf(footage).every((range) => kinds.get(range.mediaId) === "video")));
+    const usable = new Map([...footageOf].filter(([, footage]) => filmOf(footage).every((range) => kinds.get(range.mediaId) === "video")));
     const have = new Set(this.doc.media.map((m) => m.mediaId));
     const wanted = new Set<string>();
-    for (const footage of usable.values()) for (const range of rangesOf(footage)) if (!have.has(range.mediaId)) wanted.add(range.mediaId);
+    for (const footage of usable.values()) for (const range of filmOf(footage)) if (!have.has(range.mediaId)) wanted.add(range.mediaId);
     if (wanted.size === 0) return usable;
     const labelled = this.doc.media.flatMap((m) => /^Source footage (\d+)$/.exec(m.label)?.[1] ?? []).map(Number);
     const first = Math.max(0, ...labelled) + 1;
@@ -2902,8 +3235,8 @@ export class Pass {
     const backgroundId = backgroundMediaId(this.doc);
     if (!backgroundId || scenes.length === 0) return;
     const batches: Array<{ id: string; ops: ProductionOp[]; scope: { sceneIds: string[] } }> = [];
-    const pending: Array<{ sceneId: string; changeSetId: string; fp: ReturnType<Pass["realizeFingerprint"]>; started: number; why: string }> = [];
-    const footageOf = await this.registerFootage(this.sceneFootage(await this.heldVideos()));
+    const pending: Array<{ sceneId: string; changeSetId: string; fp: ReturnType<Pass["realizeFingerprint"]>; started: number; why: string; film: Partial<StepRecord> & { outputs: Record<string, string> } }> = [];
+    const footageOf = await this.registerFootage(await this.sceneFootage(await this.heldVideos()));
     // Each scene is realized against the document as the earlier scenes' changes leave it.
     let working = this.doc;
     for (const scene of scenes) {
@@ -2941,9 +3274,12 @@ export class Pass {
         continue;
       }
       const record = await this.deps.ledger.readStep(fp.fingerprint);
+      // The film is recorded with what it was laid out for, so the scene can keep it (`keptFilm`).
+      const laidFor = footage && this.laidFor.get(scene.id)?.(footage);
+      const film = laidFor ? { proposal: footage, outputs: { laidFor } } : { outputs: {} as Record<string, string> };
       if (realizedAsDesired(this.doc, scene, backgroundId, narration, footage)) {
         await this.keepRealizedCaptions(scene.id);
-        if (record?.status !== "succeeded") await this.deps.ledger.writeStep(this.record("realize", scene.id, fp, { outputs: { realization: scene.realization!.fingerprint } }));
+        if (record?.status !== "succeeded" || record.outputs.laidFor !== film.outputs.laidFor) await this.deps.ledger.writeStep(this.record("realize", scene.id, fp, { ...film, outputs: { ...film.outputs, realization: scene.realization!.fingerprint } }));
         this.report("realize", scene.id, "reused", record?.status === "succeeded" ? "unchanged" : "already as it would be made; recorded", started);
         continue;
       }
@@ -2952,7 +3288,7 @@ export class Pass {
       const ops = realizeOps(working, workingScene, backgroundId, { policy: "autopilot.realize@1", evidence: [fp.fingerprint] }, narration, footage);
       const changeSetId = `cs-realize-${scene.id}-${fp.fingerprint.slice(0, 12)}`;
       batches.push({ id: changeSetId, ops, scope: { sceneIds: [scene.id] } });
-      pending.push({ sceneId: scene.id, changeSetId, fp, started, why });
+      pending.push({ sceneId: scene.id, changeSetId, fp, started, why, film });
       // Later scenes start after this one's clips: account for them without committing yet.
       working = provisional(working, ops);
     }
@@ -2962,7 +3298,7 @@ export class Pass {
     for (const p of pending) {
       const scene = this.doc.storyboard!.scenes.find((s) => s.id === p.sceneId);
       await this.keepRealizedCaptions(p.sceneId);
-      await this.deps.ledger.writeStep(this.record("realize", p.sceneId, p.fp, { outputs: { realization: scene?.realization?.fingerprint ?? "" }, changeSetId: p.changeSetId }));
+      await this.deps.ledger.writeStep(this.record("realize", p.sceneId, p.fp, { ...p.film, outputs: { ...p.film.outputs, realization: scene?.realization?.fingerprint ?? "" }, changeSetId: p.changeSetId }));
       this.report("realize", p.sceneId, "ran", p.why, p.started);
     }
     await this.layout();

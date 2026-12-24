@@ -261,6 +261,10 @@ describe("the panel as a whole", () => {
     // An info finding is no decision: nothing to resume.
     const noted = run({ report: { pass: 3, committedChangeSets: 0, steps: [], findings: [{ code: "narration_budget_not_set", severity: "info", message: "No narration budget is set" }] } as never });
     expect(panelView(noted, "review", null, null).control).toBe(null);
+    // Unless Resume is what settles it: pictures not chosen for the narration, while they can still be chosen (#536).
+    const unchosen = (more: Partial<Finding>) => run({ report: { pass: 3, committedChangeSets: 0, steps: [], findings: [{ code: "footage_not_chosen", severity: "info", message: "The pictures were not chosen", ...more }] } as never });
+    expect(panelView(unchosen({ resumable: true }), "review", null, null)).toMatchObject({ control: "resume", status: { label: "Up to date" } });
+    expect(panelView(unchosen({}), "review", null, null).control).toBe(null);
   });
 
   it("shows a control's answer, else the run's reason", () => {

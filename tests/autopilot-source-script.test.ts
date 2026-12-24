@@ -508,7 +508,7 @@ describe("a run made from a source collection", () => {
     for (const heard of [fixtureSnapshot(), heardAgain()]) {
       const lib = library(heard);
       const door = spanOf(lib, DOOR);
-      const passages = [spanOf(lib, AGAIN), door];
+      const passages = [spanOf(lib, AGAIN).range, door.range];
       const reworded = { text: "Theo, open up!", author: { by: "user", changeSetId: "cs-1" }, spoken: door.anchor } as const;
       expect(quotedSpan(lib, reworded, () => passages)).toEqual(door);
       expect(quotedSpan(lib, { ...reworded, text: DOOR }, () => [])).toEqual(door);
@@ -516,7 +516,7 @@ describe("a run made from a source collection", () => {
     // Quoted from the transcript heard first, it names other words in the one heard since, whoever worded it.
     const old = spanOf(library(), DOOR).anchor;
     const again = library(heardAgain());
-    const cited = [spanOf(again, DOOR)];
+    const cited = [spanOf(again, DOOR).range];
     for (const by of ["user", "system"] as const) expect(quotedSpan(again, { text: "Theo, open up!", author: { by, changeSetId: "cs-1" }, spoken: old }, () => cited)).toBeNull();
   });
 

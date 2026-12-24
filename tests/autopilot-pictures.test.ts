@@ -203,7 +203,7 @@ function layout(seconds: number, pictures: Array<[from: number, to: number, show
       const count = Math.ceil(frames / 180);
       return Array.from({ length: count }, (_, i) => Math.floor((frames * (i + 1)) / count) - Math.floor((frames * i) / count));
     },
-    film: film ?? ((frames) => ({ mediaId: OTHER, inUs: next, outUs: (next += framesToSourceSpanUs(frames, FPS)) })),
+    film: film ?? ((frames) => ({ kind: "film", frames, source: { mediaId: OTHER, inUs: next, outUs: (next += framesToSourceSpanUs(frames, FPS)) } })),
   });
 }
 /** Each shot as its kind and seconds: "up" and "on" are the held shot's own footage, "film" any other. */

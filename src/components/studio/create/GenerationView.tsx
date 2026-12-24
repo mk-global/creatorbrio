@@ -72,7 +72,8 @@ export function GenerationView({ productionId, onHome, onOpenEditor, onNoRun }: 
   const status = cardStatus(production, run);
   const rendered = draftRendered(run) && !run.active;
   // The engine's panel offers Resume on an idle run with any decision, since its fix may lie outside the production;
-  // a draft whose only decisions are notes on a script the person approved waits on nothing, so another pass buys nothing.
+  // a draft whose only decisions are notes on a script the person approved waits on nothing. Pictures that could be chosen
+  // again (#536) are said there too, beside its Resume, and not here.
   const control = view.control === "resume" && run.state === "idle" && status.tone === "ready" ? null : view.control;
   const line = view.line ?? (run.state === "stopped" ? "Stopped. Resume carries on from where it left off; nothing made so far is lost." : null);
   const act = async (send: () => Promise<string | null>) => setMessage(await send());

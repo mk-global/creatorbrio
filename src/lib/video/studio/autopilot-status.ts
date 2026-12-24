@@ -87,7 +87,8 @@ export function panelView(
   }
   const working = run.active || run.state === "running";
   // An idle run held by a material finding offers Resume too: the finding may ask for a change outside the production (a voice, a key) that no edit reports.
-  const held = run.state === "idle" && known.label === "Needs your decision";
+  // So does one whose pictures were not chosen when Resume can choose them again (#536).
+  const held = run.state === "idle" && (known.label === "Needs your decision" || (run.report?.findings.some((f) => f.resumable) ?? false));
   const control: PanelControl = working ? "stop" : run.state === "paused_for_history" ? "continue" : run.state !== "idle" || held ? "resume" : null;
   return { status: known, working, stage: stageLabel(stage, known), control, controlsEnabled: true, line: message ?? (run.reason ? reasonSentence(run.reason) : null) };
 }
@@ -123,6 +124,7 @@ const STEP_LABEL: Record<string, string> = {
   "repair-chapter": "Repair chapter",
   outline: "Outline",
   narrate: "Narrate",
+  "choose-footage": "Choose footage",
   background: "Brand background",
   realize: "Scene",
   layout: "Scene order",
