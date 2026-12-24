@@ -111,7 +111,17 @@ describe("understanding over HTTP", () => {
     for (const momentId of ["../understanding", "m1", "m0001.jpg"]) expect(await status(still.GET, { id: FILM, momentId })).toBe(400);
   });
 
-  it("is refused to an agent, another site and a caller with no authority", async () => {
+  it("is refused to an agent's run, on every operation, reads included", async () => {
+    const { apiContext } = await import("@/lib/video/production/api/handlers");
+    const headers = { authorization: `Bearer ${apiContext().authority.mintRunToken("prod-footage", "run-x")}` };
+    for (const [handler, params] of [[progress.GET, { id: "film" }], [media.GET, { id: FILM }], [still.GET, { id: FILM, momentId: "m0001" }]] as const) {
+      expect((await call(handler, params, { headers })).status).toBe(403);
+    }
+    for (const action of ["pause", "resume", "retry"]) expect((await call(progress.POST, { id: "film" }, { headers, body: { action } })).status).toBe(403);
+    expect(await apiContext().understanding.paused()).toBe(false);
+  });
+
+  it("is refused to a malformed credential, another site and a caller with no authority", async () => {
     for (const headers of [{ authorization: "Bearer not-a-person" }, { "sec-fetch-site": "cross-site", "sec-fetch-dest": "image" }, {}] as Record<string, string>[]) {
       for (const [handler, params] of [[progress.GET, { id: "film" }], [media.GET, { id: FILM }], [still.GET, { id: FILM, momentId: "m0001" }]] as const) {
         expect((await call(handler, params, { headers })).status, JSON.stringify(headers)).toBeGreaterThanOrEqual(401);

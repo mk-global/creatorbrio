@@ -9,25 +9,31 @@
  *   told of the people the ones before it established.
  * - Every finished part is kept as it is made, so a stop, a crash or a pause
  *   loses at most the calls in hand, and nothing kept is asked for again.
- * - A video that has an understanding is never watched again by itself.
+ * - A video that has an understanding is never watched again by itself. One
+ *   whose understanding cannot be read waits for its drive, and a damaged one
+ *   is made again only when the person asks.
  * - A person can pause it: the calls in hand are finished and kept, none is
  *   started, and it stays paused across restarts until they resume it. The
  *   videos of a folder they paused wait too.
  *
  * What it can spend is bounded by what goes wrong, not by a total: a cap on
  * each call; at most `MAX_CALLS` paid calls for the same part of a video,
- * counted in the durable ledger, after which that video is left for the
- * person; and after a call that cost nothing (Claude signed out, out of usage
- * or offline), or `FAILURES_IN_A_ROW` paid ones that gave nothing, no call at
- * all for a while, each wait twice the one before, from a minute to an hour.
+ * whether or not their answers could be used and kept, counted in the durable
+ * ledger, after which that video is left for the person; and after a call that
+ * cost nothing (Claude signed out, out of usage or offline), or
+ * `FAILURES_IN_A_ROW` paid ones that gave nothing, no call at all for a while,
+ * each wait twice the one before, from a minute to an hour. A video that keeps
+ * failing while Claude answers for others is left for the person instead.
  * Every call is reserved in the ledger at its cap before it is made and
- * settled after; when that cannot be written no call is made. One process at
- * a time works on a library (`scene-run-lock.ts`).
+ * settled after its answer is kept; when the ledger or the video's parts
+ * folder cannot be written no call is made. One process at a time works on a
+ * library (`scene-run-lock.ts`).
  */
 import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { nodeFs } from "@/lib/video/production/store/fs";
 import type { MediaAnalysis } from "@/types/source-library";
 import type { VideoStory } from "@/types/understanding";
 import { CollectionStore } from "../../media/collections";
@@ -42,7 +48,7 @@ import { AnswerRefused, jsonObject } from "./answer";
 import { claudeUnderstandingCaller, type ContentBlock, type UnderstandingCaller, type UnderstandingRequest } from "./caller";
 import { extractFrames, keepFrames } from "./frames";
 import { knownPeople, storyFromAnswer, storyInput, STORY_SYSTEM_PROMPT } from "./story";
-import { METHOD_VERSION, momentsFit, partsDir, readUnderstanding, STILLS, UNDERSTANDING_EFFORT, UNDERSTANDING_FILE, UNDERSTANDING_MODEL, understandingIdentity, type UnderstandingOutput } from "./store";
+import { damagedUnderstanding, METHOD_VERSION, momentsFit, partsDir, readUnderstanding, STILLS, storedUnderstanding, UNDERSTANDING_EFFORT, UNDERSTANDING_FILE, UNDERSTANDING_MODEL, understandingIdentity, type UnderstandingOutput } from "./store";
 import { FRAME_WIDTH, partEnd, partFromAnswer, partInput, peopleMet, WATCH_SYSTEM_PROMPT, type WatchedPart } from "./watch";
 
 /** Videos worked on at once. */
@@ -88,6 +94,9 @@ const UNUSABLE = "the last answers Claude was asked for could not be used";
 const LEDGER_AWAY = "the record of what this costs cannot be read or written, so no call is made until it can";
 const LOCKED_OUT = "another CreatorBrio is working on this library, or stopped and left its lock behind";
 const FOLDER_AWAY = "a video's index folder cannot be read or written; check its drive and free space";
+const USED_UP = `Claude was asked ${MAX_CALLS} times about the same part and no answer could be used or kept`;
+const NO_PREVIEW = "its preview copy is missing";
+const DAMAGED = "its stored moments and story are damaged; Try now makes them again";
 
 /** A call gave nothing that can be used. `free` when it cost nothing, which is never held against the video. */
 class CallFailed extends Error {
@@ -95,8 +104,19 @@ class CallFailed extends Error {
     super(free ? CLAUDE_AWAY : UNUSABLE);
   }
 }
-class TriesUsed extends Error {}
+/** This video goes no further until the person asks for it again; the message says why. */
+class NeedsPerson extends Error {}
 class Stopped extends Error {}
+
+/** One thing asked of the model: what it is about and where its answer goes, what it is shown, and how the answer is read and kept. */
+interface Asked<T, K> {
+  version: string;
+  what: string;
+  dir: string;
+  request: () => Promise<UnderstandingRequest>;
+  read: (answer: Record<string, unknown>) => T;
+  keep: (made: T, costUsd: number) => Promise<K>;
+}
 
 /** A finished part as its file holds it. */
 interface KeptPart extends WatchedPart {
@@ -119,9 +139,13 @@ export class Understandings {
 
   private readonly media = new Map<string, MediaUnderstandingState>();
   private readonly changed = new Set<string>();
-  private readonly failures = new Map<string, number>();
+  /** How often each video failed, and how many calls others had had answered when it first did. */
+  private readonly failures = new Map<string, { times: number; answered: number }>();
   private readonly retriedAt = new Map<string, string>();
+  /** The videos the person asked for again, whose damaged understanding may be made anew. */
+  private readonly remake = new Set<string>();
   private surveyed = false;
+  private answered = 0;
   private streak = 0;
   private pauses = 0;
   private wait: { message: string; until: number } | null = null;
@@ -164,8 +188,9 @@ export class Understandings {
     return this.wait && { message: this.wait.message, nextAttemptAt: new Date(this.wait.until).toISOString() };
   }
 
+  /** Paused unless the mark is known to be missing: one that cannot be read is no resume. */
   paused(): Promise<boolean> {
-    return readFile(this.pauseFile).then(() => true, () => false);
+    return readFile(this.pauseFile).then(() => true, (error: NodeJS.ErrnoException) => error.code !== "ENOENT");
   }
 
   /** The person pauses it: the calls in hand are finished and kept, and none is started, whatever restarts, until they resume. */
@@ -199,6 +224,7 @@ export class Understandings {
     for (const mediaId of mediaIds) {
       if (this.media.get(mediaId)?.state !== "attention") continue;
       this.retriedAt.set(mediaId, this.now());
+      this.remake.add(mediaId);
       this.failures.delete(mediaId);
       this.changed.add(mediaId);
     }
@@ -263,7 +289,8 @@ export class Understandings {
     for (const mediaId of collections.flat()) {
       if (this.stopped) return collections;
       const known = this.media.get(mediaId);
-      if (known && known.state !== "waiting" && !this.changed.has(mediaId)) continue;
+      // A video in hand is its lane's to say: a change to it keeps its mark and is looked at once that lane ends.
+      if (known && (known.state === "running" || (known.state !== "waiting" && !this.changed.has(mediaId)))) continue;
       this.changed.delete(mediaId);
       const record = await this.registry.get(mediaId);
       const analysis = record && (await readAnalysis(this.registry, mediaId).catch(() => null));
@@ -300,9 +327,9 @@ export class Understandings {
       return this.log("understanding_lock_held", {});
     }
     this.wait = null;
+    const running = new Set<Promise<void>>();
     try {
       for (const left of await this.ledger.recoverUnsettled(this.now())) this.log("understanding_call_unsettled", { mediaId: left.mediaId, costUsd: left.costUsd });
-      const running = new Set<Promise<void>>();
       let fault: unknown = null;
       while (!this.stopped && !fault) {
         // A video just indexed is counted before the next one is chosen; the lanes under way go on.
@@ -319,7 +346,10 @@ export class Understandings {
               fault = error;
               if (this.of(mediaId).state === "running") this.media.set(mediaId, { state: "pending" });
             })
-            .finally(() => running.delete(lane));
+            .finally(() => {
+              running.delete(lane);
+              if (this.changed.has(mediaId)) this.again = true;
+            });
           running.add(lane);
         } else if (running.size > 0) await Promise.race(running);
         else break;
@@ -327,6 +357,8 @@ export class Understandings {
       await Promise.all(running);
       if (fault) throw fault;
     } finally {
+      // Whatever ended the loop, no call is under way once another server can take the lock.
+      await Promise.allSettled(running);
       await this.lock.release().catch((error: unknown) => this.log("understanding_lock_error", { error: (error as Error)?.name ?? "Error" }));
     }
   }
@@ -336,17 +368,28 @@ export class Understandings {
     try {
       const moments = await this.make(mediaId, collection);
       this.failures.delete(mediaId);
+      this.remake.delete(mediaId);
       this.media.set(mediaId, moments === null ? { state: "waiting" } : { state: "understood", moments });
     } catch (error) {
       if (isLedgerError(error)) throw error;
       if (error instanceof Stopped || this.stopped) return void this.media.set(mediaId, { state: "pending" });
-      if (error instanceof TriesUsed) return void this.media.set(mediaId, { state: "attention", message: `Claude was asked ${MAX_CALLS} times about the same part and gave no answer that could be used` });
-      this.failures.set(mediaId, (this.failures.get(mediaId) ?? 0) + 1);
+      if (error instanceof NeedsPerson) return void this.media.set(mediaId, { state: "attention", message: error.message });
+      const failed = this.failures.get(mediaId) ?? { times: 0, answered: this.answered };
+      failed.times++;
+      this.failures.set(mediaId, failed);
       this.media.set(mediaId, { state: "pending" });
       this.log("understanding_media_failed", { mediaId, error: (error as Error)?.name ?? "Error", free: error instanceof CallFailed && error.free });
-      if (!(error instanceof CallFailed)) this.hold(FOLDER_AWAY);
+      // Others were answered since it first failed: the trouble is this video's, so nothing else waits for it.
+      if (failed.times >= MAX_CALLS && this.answered > failed.answered) {
+        this.media.set(mediaId, { state: "attention", message: `it failed ${failed.times} times while Claude answered for other videos; check its file and drive` });
+      } else if (!(error instanceof CallFailed)) this.hold(FOLDER_AWAY);
       else if (error.free || ++this.streak >= FAILURES_IN_A_ROW) this.hold(error.message);
     }
+  }
+
+  /** Goes no further with a video in hand on a shutdown, a pause, its folder held or a wait after failures. */
+  private async goOn(mediaId: string): Promise<void> {
+    if ((await this.paused()) || (await this.held()).has(mediaId) || this.stopped || this.waits()) throw new Stopped();
   }
 
   /** Watches what is left of a video, tells it as a whole and publishes; the number of moments, or null when its analyses are not there. */
@@ -359,10 +402,15 @@ export class Understandings {
     const { shots } = analysis;
     const by = understandingIdentity(analysis.analysers);
     const kept = partsDir(this.registry, record, by);
+    // One that is there was paid for: what cannot be read is thrown and waited for, what is damaged waits for the person.
+    const damaged = await damagedUnderstanding(this.registry, record);
+    const told = await readTold(kept, analysis);
+    if ((damaged || told === "damaged") && !this.remake.has(mediaId)) throw new NeedsPerson(DAMAGED);
+    // Without its preview copy there is nothing to watch, which is this video's trouble alone; a folder that cannot be listed is thrown.
+    if (!(await readdir(this.registry.filesDir(record))).includes("proxy.mp4")) throw new NeedsPerson(NO_PREVIEW);
     await mkdir(kept, { recursive: true });
     const parts = await readParts(kept, shots.length);
-    const told = await readTold(kept, analysis);
-    if (told) return this.publish(record, analysis, told, kept);
+    if (told && told !== "damaged") return this.publish(record, analysis, told, kept);
     const known = knownPeople(await this.storiesOf(collection.filter((id) => id !== mediaId)));
     const sentences = sentencesOf(analysis.transcript);
     const scratch = await mkdtemp(path.join(tmpdir(), "creatorbrio-frames-"));
@@ -375,41 +423,49 @@ export class Understandings {
         const names = new Set(met.map((p) => p.who));
         const people = [...known.filter((p) => !names.has(p.who)), ...met];
         const before = parts.flatMap((p) => p.moments).slice(-3).map((m) => m.seen);
-        const { made, costUsd } = await this.ask(record, by.version, `part-${from}`, async () => ({ system: WATCH_SYSTEM_PROMPT, content: await this.pictured(record, partInput(shots, from, end, sentences, people, before), scratch), capUsd: CALL_CAP_USD }), (answer) =>
-          partFromAnswer(answer, shots, from, end)
-        );
-        const part: KeptPart = { ...made, from, costUsd };
-        await writeWhole(path.join(/*turbopackIgnore: true*/ kept, `part-${from}.json`), part);
+        const part = await this.ask(record, {
+          version: by.version,
+          what: `part-${from}`,
+          dir: kept,
+          request: async () => ({ system: WATCH_SYSTEM_PROMPT, content: await this.pictured(record, partInput(shots, from, end, sentences, people, before), scratch), capUsd: CALL_CAP_USD }),
+          read: (answer) => partFromAnswer(answer, shots, from, end),
+          keep: async (made, costUsd) => {
+            const part: KeptPart = { ...made, from, costUsd };
+            await writeWhole(path.join(/*turbopackIgnore: true*/ kept, `part-${from}.json`), part);
+            return part;
+          },
+        });
         parts.push(part);
-        // The next part waits for the person when they paused it meanwhile.
-        if (await this.paused()) throw new Stopped();
       }
       this.media.set(mediaId, { state: "running", watched: 1 });
       const watched = parts.flatMap((p) => p.moments);
-      const { made, costUsd } = await this.ask(
-        record,
-        by.version,
-        "whole",
-        async () => ({ system: STORY_SYSTEM_PROMPT, content: [{ type: "text", text: storyInput(shots, watched, peopleMet(parts), known, sentences) }], capUsd: CALL_CAP_USD }),
-        (answer) => storyFromAnswer(answer, shots, watched)
-      );
-      const output: UnderstandingOutput = {
-        method: METHOD_VERSION,
-        model: UNDERSTANDING_MODEL,
-        effort: UNDERSTANDING_EFFORT,
-        inputs: { transcript: analysis.analysers.transcript, shots: analysis.analysers.shots },
-        writtenAt: this.now(),
-        costUsd: round(parts.reduce((sum, p) => sum + p.costUsd, costUsd)),
-        told: known.map((p) => p.who),
-        moments: made.moments,
-        story: made.story,
-      };
-      // The story is kept before its stills are made, so a drive that fails now costs no second call: it is the parts folder that is published.
-      await writeWhole(path.join(/*turbopackIgnore: true*/ kept, UNDERSTANDING_FILE), output);
+      const { output, corrected } = await this.ask(record, {
+        version: by.version,
+        what: "whole",
+        dir: kept,
+        request: async () => ({ system: STORY_SYSTEM_PROMPT, content: [{ type: "text", text: storyInput(shots, watched, peopleMet(parts), known, sentences) }], capUsd: CALL_CAP_USD }),
+        read: (answer) => storyFromAnswer(answer, shots, watched),
+        // Kept before its stills are made too, so a drive that fails then costs no second call: it is the parts folder that is published.
+        keep: async (made, costUsd) => {
+          const output: UnderstandingOutput = {
+            method: METHOD_VERSION,
+            model: UNDERSTANDING_MODEL,
+            effort: UNDERSTANDING_EFFORT,
+            inputs: { transcript: analysis.analysers.transcript, shots: analysis.analysers.shots },
+            writtenAt: this.now(),
+            costUsd: round(parts.reduce((sum, p) => sum + p.costUsd, costUsd)),
+            told: known.map((p) => p.who),
+            moments: made.moments,
+            story: made.story,
+          };
+          await writeWhole(path.join(/*turbopackIgnore: true*/ kept, UNDERSTANDING_FILE), output);
+          return { output, corrected: made.corrected };
+        },
+      });
       await this.publish(record, analysis, output, kept);
       this.streak = 0;
       this.pauses = 0;
-      this.log("understanding_made", { mediaId, moments: output.moments.length, parts: parts.length, corrected: made.corrected, costUsd: output.costUsd });
+      this.log("understanding_made", { mediaId, moments: output.moments.length, parts: parts.length, corrected, costUsd: output.costUsd });
       return output.moments.length;
     } finally {
       await rm(scratch, { recursive: true, force: true }).catch(() => undefined);
@@ -444,19 +500,25 @@ export class Understandings {
     return content;
   }
 
-  /** One answer, read by `read`: reserved before it is asked for and settled after, whatever comes of it. */
-  private async ask<T>(record: MediaRecord, version: string, what: string, request: () => Promise<UnderstandingRequest>, read: (answer: Record<string, unknown>) => T): Promise<{ made: T; costUsd: number }> {
+  /**
+   * One answer, read and kept: reserved before it is asked for and settled after, whatever comes of it. It is kept
+   * before the call is settled, so a ledger that fails then does not throw away what was paid for.
+   */
+  private async ask<T, K>(record: MediaRecord, { version, what, dir, request, read, keep }: Asked<T, K>): Promise<K> {
     const analyser = `${version}#${what}`;
     const since = this.retriedAt.get(record.mediaId) ?? "";
-    const paid = (await this.ledger.entries()).filter((e) => e.mediaId === record.mediaId && e.analyser === analyser && e.costUsd > 0 && e.at >= since && e.outcome !== "summarised" && e.outcome !== "stopped");
-    if (paid.length >= MAX_CALLS) throw new TriesUsed();
-    // Everything that can fail for want of a file fails before anything is reserved.
-    const made = await request();
-    if (this.stopped) throw new Stopped();
-    const reservation = await this.ledger.reserve({ at: this.now(), collectionId: record.collection?.id ?? "", mediaId: record.mediaId, analyser, capUsd: made.capUsd });
+    // Every call that may have been charged counts, whether or not its answer could be used and kept.
+    const paid = (await this.ledger.entries()).filter((e) => e.mediaId === record.mediaId && e.analyser === analyser && e.costUsd > 0 && e.at >= since && e.outcome !== "stopped");
+    if (paid.length >= MAX_CALLS) throw new NeedsPerson(USED_UP);
+    await this.goOn(record.mediaId);
+    // Everything that can fail for want of a file fails before anything is reserved, the keeping of the answer too.
+    const input = await request();
+    await probe(dir);
+    await this.goOn(record.mediaId);
+    const reservation = await this.ledger.reserve({ at: this.now(), collectionId: record.collection?.id ?? "", mediaId: record.mediaId, analyser, capUsd: input.capUsd });
     let outcome: CallOutcome;
     try {
-      outcome = await this.caller(made, this.controller.signal);
+      outcome = await this.caller(input, this.controller.signal);
     } catch {
       outcome = { status: "uncertain", costUsd: null, message: "the model call ended unexpectedly" };
     }
@@ -470,11 +532,18 @@ export class Understandings {
         this.log("understanding_answer_refused", { mediaId: record.mediaId, what, reason: error instanceof AnswerRefused ? error.message : "internal_error" });
       }
     }
-    await this.ledger.settle(reservation, this.now(), outcome.status === "cancelled" ? "stopped" : answer !== null ? "summarised" : outcome.status === "uncertain" ? "uncertain" : "failed", costUsd);
+    const keeping = answer === null ? null : keep(answer, costUsd ?? input.capUsd);
+    // A keeping that failed is told below, once its call is settled.
+    await keeping?.catch(() => undefined);
+    await this.ledger.settle(reservation, this.now(), outcome.status === "cancelled" ? "stopped" : keeping ? "summarised" : outcome.status === "uncertain" ? "uncertain" : "failed", costUsd);
     if (outcome.status === "cancelled") throw new Stopped();
-    if (answer === null) throw new CallFailed(costUsd === 0);
+    if (!keeping) throw new CallFailed(costUsd === 0);
+    this.answered++;
+    const failed = this.failures.get(record.mediaId);
+    // Its own answers say nothing about the others'.
+    if (failed) failed.answered++;
     this.streak = 0;
-    return { made: answer, costUsd: costUsd ?? made.capUsd };
+    return keeping;
   }
 
   /** Adds a still of each moment, then moves the whole folder into place; the number of moments. */
@@ -493,15 +562,23 @@ export class Understandings {
   }
 }
 
-/** A whole understanding kept beside its parts, whose stills could not be made or moved when it was; null when there is none. */
-async function readTold(dir: string, analysis: MediaAnalysis): Promise<UnderstandingOutput | null> {
-  const output = await readFile(path.join(/*turbopackIgnore: true*/ dir, UNDERSTANDING_FILE), "utf-8").then((raw) => JSON.parse(raw) as UnderstandingOutput).catch(() => null);
-  return output && momentsFit(output.moments, analysis.shots) ? output : null;
+/** A whole understanding kept beside its parts, whose stills could not be made or moved when it was; null when there is none for these shots. */
+async function readTold(dir: string, analysis: MediaAnalysis): Promise<UnderstandingOutput | "damaged" | null> {
+  const output = await storedUnderstanding(path.join(/*turbopackIgnore: true*/ dir, UNDERSTANDING_FILE));
+  return output === "damaged" || (output && momentsFit(output.moments, analysis.shots)) ? output : null;
 }
 
 /** The parts already watched, in order, as far as they follow one another. */
 async function readParts(dir: string, shots: number): Promise<KeptPart[]> {
   const files = new Map<number, string>();
+  // A part that cannot be read is thrown and waited for; only a damaged one is asked for again.
+  const parsed = (raw: string): KeptPart | null => {
+    try {
+      return JSON.parse(raw) as KeptPart;
+    } catch {
+      return null;
+    }
+  };
   for (const name of await readdir(dir)) {
     const from = /^part-(\d+)\.json$/.exec(name)?.[1];
     if (from !== undefined) files.set(Number(from), name);
@@ -509,7 +586,7 @@ async function readParts(dir: string, shots: number): Promise<KeptPart[]> {
   const parts: KeptPart[] = [];
   for (let at = 0; at < shots; ) {
     const name = files.get(at);
-    const part = name && (await readFile(path.join(/*turbopackIgnore: true*/ dir, name), "utf-8").then((raw) => JSON.parse(raw) as KeptPart).catch(() => null));
+    const part = name ? parsed(await readFile(path.join(/*turbopackIgnore: true*/ dir, name), "utf-8")) : null;
     if (!part || part.from !== at || !(part.next > at) || part.next > shots || !Array.isArray(part.moments) || !Array.isArray(part.people)) break;
     parts.push(part);
     at = part.next;
@@ -517,8 +594,23 @@ async function readParts(dir: string, shots: number): Promise<KeptPart[]> {
   return parts;
 }
 
-/** Writes JSON so that a file by this name is always whole. */
+/** Writes a file and syncs it, in place of any by this name. */
+async function writeSynced(file: string, data: string): Promise<void> {
+  await rm(file, { force: true });
+  await nodeFs.writeNewFileDurable(file, data);
+}
+
+/** Nothing is paid for that could not be kept: a file about the size of an answer is written, synced and removed. */
+async function probe(dir: string): Promise<void> {
+  const file = path.join(/*turbopackIgnore: true*/ dir, ".probe");
+  await writeSynced(file, " ".repeat(64 * 1024));
+  await rm(file);
+}
+
+/** Writes JSON so that a file by this name is always whole, also after the power goes. */
 async function writeWhole(file: string, value: unknown): Promise<void> {
-  await writeFile(`${file}.tmp`, `${JSON.stringify(value)}\n`, { mode: 0o644 });
+  await writeSynced(`${file}.tmp`, `${JSON.stringify(value)}\n`);
   await rename(`${file}.tmp`, file);
+  // A drive that cannot sync a folder still has the file.
+  await nodeFs.syncDir(path.dirname(file)).catch(() => undefined);
 }

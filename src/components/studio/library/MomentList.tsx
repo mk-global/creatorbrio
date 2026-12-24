@@ -13,6 +13,7 @@ import type { MediaUnderstandingView } from "@/lib/video/studio/types";
 import { KIND_LABELS, kindsIn, momentsShown } from "@/lib/video/studio/understanding-view";
 import type { Moment, MomentKind } from "@/types/understanding";
 import { useStudioApi } from "../workspace";
+import { StoryDetails } from "./StoryDetails";
 
 export function MomentList({ mediaId, onPlay }: { mediaId: string; onPlay: (moment: Moment) => void }) {
   const api = useStudioApi();
@@ -40,26 +41,7 @@ export function MomentList({ mediaId, onPlay }: { mediaId: string; onPlay: (mome
     <div className="mt-6 border-t border-rule pt-5">
       <h3 className="text-[15px] font-semibold text-ink">What happens</h3>
       <p className="mt-2 text-[14.5px] text-ink">{story.synopsis}</p>
-      {story.links.length > 0 && (
-        <details className="mt-3 text-[14px]">
-          <summary className="cursor-pointer font-medium text-ink">{story.links.length === 1 ? "1 connection between moments" : `${story.links.length} connections between moments`}</summary>
-          <ul className="mt-2 space-y-3">
-            {story.links.map((link, i) => (
-              <li key={i}>
-                <p className="text-ink">{link.why}</p>
-                <p className="mt-1 flex flex-wrap gap-1.5">
-                  {moments
-                    .filter((m) => link.moments.includes(m.id))
-                    .map((m) => (
-                      <TimeButton key={m.id} moment={m} onPlay={onPlay} />
-                    ))}
-                </p>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
-
+      <StoryDetails story={story} moments={moments} onPlay={onPlay} />
       <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
         <h3 className="text-[15px] font-semibold text-ink" role="status">
           {shown.length === moments.length ? "" : `${shown.length} of `}
@@ -87,14 +69,6 @@ export function MomentList({ mediaId, onPlay }: { mediaId: string; onPlay: (mome
         ))}
       </ul>
     </div>
-  );
-}
-
-function TimeButton({ moment, onPlay }: { moment: Moment; onPlay: (moment: Moment) => void }) {
-  return (
-    <button type="button" className="meta rounded-[4px] bg-ground px-1.5 py-0.5 text-ink hover:bg-blush" title={moment.seen} aria-label={`Play from ${runningTime(moment.startUs)}`} onClick={() => onPlay(moment)}>
-      {runningTime(moment.startUs)}
-    </button>
   );
 }
 

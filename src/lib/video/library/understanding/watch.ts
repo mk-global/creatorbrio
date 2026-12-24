@@ -9,7 +9,8 @@
  * - A part is told who has been met so far, in this video and in others of
  *   its collection, and what happened just before, so names and stories carry
  *   over. The last moment of a part may be cut by the part's end: it is left
- *   to the next part, which starts at its first shot.
+ *   to the next part, which starts at its first shot, unless what is left
+ *   without it is less than half of the part.
  * - The model names shots, never times. An answer's moments are laid end to
  *   end over the part's shots, so they tile the video whatever it says.
  */
@@ -46,14 +47,14 @@ export interface WatchedPart {
 
 export const clock = (us: number): string => `${Math.floor(us / 60_000_000)}:${((us / 1_000_000) % 60).toFixed(1).padStart(4, "0")}`;
 
-/** The times of the frames that show a shot, evenly spread and inside it. */
+/** The times of the frames that show a shot, evenly spread and inside it: no more than a part's worth, however long it is. */
 export function frameTimes(shot: Shot): number[] {
   const length = shot.endUs - shot.startUs;
-  const count = Math.max(1, Math.round(length / FRAME_EVERY_US));
+  const count = Math.min(PART_FRAMES, Math.max(1, Math.round(length / FRAME_EVERY_US)));
   return Array.from({ length: count }, (_, i) => Math.floor(shot.startUs + (length * (i + 0.5)) / count));
 }
 
-/** The shots [from, end) of the part that starts at `from`. A shot is never split, so a very long one alone may show more pictures. */
+/** The shots [from, end) of the part that starts at `from`. A shot is never split: a very long one shows its pictures further apart. */
 export function partEnd(shots: readonly Shot[], from: number): number {
   let frames = 0;
   let end = from;
@@ -179,9 +180,11 @@ export function partFromAnswer(answer: Record<string, unknown>, shots: readonly 
     return who ? [{ who, look: clean(p.look, TEXT.look), known: clean(p.known, TEXT.known) || "not named" }] : [];
   });
   if (end >= shots.length || moments.length === 1) return { next: end, moments, people };
-  // The part's end may have cut its last moment: the next part watches it whole.
+  // The part's end may have cut its last moment: the next part watches it whole. Only while what stays still
+  // covers half of the part, so a video takes no more than about twice its parts in calls.
   const kept = moments.slice(0, -1);
-  return { next: kept[kept.length - 1].lastShot + 1, moments: kept, people };
+  const next = kept[kept.length - 1].lastShot + 1;
+  return next - from < (end - from) / 2 ? { next: end, moments, people } : { next, moments: kept, people };
 }
 
 /** Everyone met so far with the newest description of each, the latest met last. */

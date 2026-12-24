@@ -50,15 +50,15 @@ interface Ledger {
 }
 
 export class SpendLedgerUnreadable extends Error {
-  constructor(what = "scene summaries") {
-    super(`the ${what}' spending ledger cannot be read, so no call is made until it is repaired`);
+  constructor() {
+    super("the spending ledger cannot be read, so no call is made until it is repaired");
     this.name = "SpendLedgerUnreadable";
   }
 }
 
 export class SpendLedgerUnwritable extends Error {
-  constructor(what = "scene summaries") {
-    super(`the ${what}' spending ledger cannot be written, so no call is made until it is repaired`);
+  constructor() {
+    super("the spending ledger cannot be written, so no call is made until it is repaired");
     this.name = "SpendLedgerUnwritable";
   }
 }

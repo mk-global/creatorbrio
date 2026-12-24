@@ -29,10 +29,20 @@ describe.skipIf(FFMPEG_MISSING)(`frames of a preview copy${FFMPEG_MISSING ? ` (s
   }, 60_000);
   afterAll(() => rm(dir, { recursive: true, force: true }));
 
-  /** The second a frame is from, read back from its brightness. */
-  async function secondOf(file: string): Promise<number> {
+  async function lumaOf(file: string): Promise<number> {
     const { stdout } = await run(toolPath("ffmpeg")!, ["-v", "error", "-i", file, "-vf", "scale=1:1:out_range=tv,format=yuv420p,extractplanes=y", "-f", "rawvideo", "-"], { encoding: "buffer" });
-    return (stdout[0] - 20) / 10;
+    return stdout[0];
+  }
+
+  /** The second a frame is from, read back from its brightness. */
+  const secondOf = async (file: string) => ((await lumaOf(file)) - 20) / 10;
+
+  /** Which pictures of a clip came back for some seconds, in a clip whose n-th picture is `base + step * n` bright. */
+  async function picturesAt(source: string, output: string[], seconds: number[], base: number, step: number, name: string): Promise<number[]> {
+    const file = path.join(dir, `${name}.mp4`);
+    await run(toolPath("ffmpeg")!, ["-v", "error", "-y", "-f", "lavfi", "-i", `${source},format=yuv420p,geq=lum='${base}+${step}*N':cb=128:cr=128`, ...output, "-c:v", "libx264", "-qp", "4", "-pix_fmt", "yuv420p", file]);
+    const files = await extractFrames(file, seconds.map((s) => Math.round(s * S)), 160, path.join(dir, `${name}-${seconds[0]}`), signal);
+    return Promise.all(files.map(async (f) => Math.round(((await lumaOf(f)) - base) / step)));
   }
 
   it("gives the frame at each time asked for, in order, from the middle of a video too", async () => {
@@ -58,6 +68,17 @@ describe.skipIf(FFMPEG_MISSING)(`frames of a preview copy${FFMPEG_MISSING ? ` (s
     await keepFrames(files, ["a.jpg", "b.jpg", "c.jpg"], kept);
     expect((await readdir(kept)).sort()).toEqual(["a.jpg", "b.jpg", "c.jpg"]);
     expect((await readFile(path.join(kept, "c.jpg"))).subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
+  });
+
+  it("gives the picture on screen at each time at a low frame rate", async () => {
+    expect(await picturesAt("color=black:s=320x180:r=2:d=6", [], [0.2, 1.4, 2.6, 3.9, 5.4, 5.99], 20, 18, "low")).toEqual([0, 2, 5, 7, 10, 11]);
+  });
+
+  it("gives the picture on screen at each time when pictures are held for long, as in a screen recording", async () => {
+    const at = (seconds: number[]) => picturesAt("color=black:s=320x180:r=1/20:d=100", ["-fps_mode", "vfr", "-g", "1"], seconds, 40, 40, "held");
+    expect(await at([5, 39.9, 41, 79])).toEqual([0, 1, 2, 3]);
+    // Read from the middle, where the picture on screen began long before the first time.
+    expect(await at([59, 81, 99.5])).toEqual([2, 4, 4]);
   });
 
   it("fails when there is no frame at all, rather than going on without pictures", async () => {

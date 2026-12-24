@@ -36,7 +36,7 @@ process.stdin.on("data", (d) => (input += d)).on("end", () => {
     const seen = content.some((c) => c.type === "image");
     const answer = part
       ? { moments: [{ firstShot: Number(part[1]), lastShot: Number(part[2]), newScene: true, place: "a grey room", seen: "Someone waits at a closed door.", people: [{ who: "a visitor", basis: "unknown" }], kinds: ["silence"], reading: "They may be afraid to go in.", feeling: "tense", still: { shot: Number(part[1]), shows: "the door" }, picture: "still", worth: 3 }], people: [] }
-      : { synopsis: "A visitor asks for a door to be opened.", people: [], threads: [], links: [], relationships: [], themes: [], corrections: [] };
+      : { synopsis: "A visitor asks for a door to be opened.", people: [{ name: "a visitor", named: false, notes: [1], evidence: "", look: "a grey coat", role: "waits to be let in", arc: "wants the door opened" }], threads: [{ title: "The locked door", story: "Nobody answers the knock.", moments: [1] }], links: [], relationships: [], themes: [], corrections: [] };
     process.stdout.write(JSON.stringify({ type: "result", is_error: !!part && !seen, total_cost_usd: 0.02, result: JSON.stringify(answer) }) + "\\n");
     return;
   }
@@ -182,6 +182,9 @@ describe.skipIf(MISSING)(`Media Library in the built app${MISSING ? ` (skipped: 
     expect(await text()).toContain("About $0.16 of Claude usage so far");
     await press("Play S02E01 Return");
     await shows("A visitor asks for a door to be opened.");
+    // Who is in it and its storylines are folded under the synopsis.
+    for (const summary of ["1 person", "1 storyline"]) await page.locator(`::-p-text(${summary})`).setTimeout(30_000).click();
+    for (const said of ["waits to be let in", "wants the door opened", "The locked door", "Nobody answers the knock."]) await shows(said);
     for (const said of ["1 moment", "Someone waits at a closed door.", "Reading: They may be afraid to go in.", "With a visitor", "Without words"]) expect(await text()).toContain(said);
     await page.waitForFunction(() => (document.querySelector<HTMLImageElement>('[aria-label="Moments"] img')?.naturalWidth ?? 0) > 0, { timeout: 30_000 });
     await press("Close");

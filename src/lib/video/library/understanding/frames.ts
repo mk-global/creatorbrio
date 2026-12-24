@@ -8,8 +8,15 @@ import path from "node:path";
 import { fileUrl, runTool } from "../../media/tools";
 import { cutTimes } from "../shots";
 
-/** A frame lasts at most this long in a preview copy, so each time asked for has one at or just after it. */
-const REACH_S = 0.12;
+/**
+ * A preview copy keeps its source's timestamps, so a picture may be held for
+ * seconds. It is read at this many frames a second, which repeats whatever is
+ * on screen, so every time asked for has its picture within one step.
+ */
+const RATE = 100;
+const REACH_S = 0.015;
+/** Reading starts this long before the first time, so that a picture held since then is known when it comes. */
+const LEAD_S = 30;
 const REPORT_BYTES = 4 * 1024 * 1024;
 
 /** The windows as one sum. FFmpeg refuses an expression nested deeper than 100, and each term of a plain a+b+c nests one deeper, so it is halved instead. */
@@ -20,21 +27,21 @@ function anyOf(windows: readonly string[]): string {
 }
 
 /**
- * Writes the frame at each of `timesUs` (in order) into `dir` as JPEGs
- * `width` wide, and resolves with a file for each, in the same order. A time
+ * Writes the picture on screen at each of `timesUs` (in order) into `dir` as
+ * JPEGs `width` wide, and resolves with a file for each, in the same order. A time
  * past the last frame gets the last one read before it.
  */
 export async function extractFrames(file: string, timesUs: readonly number[], width: number, dir: string, signal: AbortSignal): Promise<string[]> {
   if (timesUs.length === 0) return [];
   await mkdir(dir, { recursive: true });
-  const from = Math.max(0, timesUs[0] / 1_000_000 - 1);
+  const from = Math.max(0, timesUs[0] / 1_000_000 - LEAD_S);
   const until = timesUs[timesUs.length - 1] / 1_000_000 + 1;
   const wanted = timesUs.map((us) => us / 1_000_000 - from);
   const windows = anyOf(wanted.map((t) => `between(t,${t.toFixed(3)},${(t + REACH_S).toFixed(3)})`));
-  // `print` passes over a frame that carries no metadata, so each one is given some.
+  // `fps` goes first, so there is a frame to choose at every time. `print` passes over a frame that carries no metadata, so each one is given some.
   const { stdout } = await runTool(
     "ffmpeg",
-    ["-nostdin", "-v", "error", "-ss", from.toFixed(3), "-to", until.toFixed(3), "-i", fileUrl(file), "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", `select='${windows}',metadata=add:key=wanted:value=1,metadata=print:file=pipe\\\\:1,scale=${width}:-2`, "-fps_mode", "passthrough", "-q:v", "4", fileUrl(path.join(/*turbopackIgnore: true*/ dir, "f%06d.jpg"))],
+    ["-nostdin", "-v", "error", "-ss", from.toFixed(3), "-to", until.toFixed(3), "-i", fileUrl(file), "-map", "0:v:0", "-an", "-sn", "-dn", "-vf", `fps=${RATE},select='${windows}',metadata=add:key=wanted:value=1,metadata=print:file=pipe\\\\:1,scale=${width}:-2`, "-fps_mode", "passthrough", "-q:v", "4", fileUrl(path.join(/*turbopackIgnore: true*/ dir, "f%06d.jpg"))],
     { timeoutMs: Math.max(10 * 60_000, Math.ceil((until - from) * 1000)), maxStdout: REPORT_BYTES, signal }
   );
   const shown = cutTimes(stdout).map((us) => us / 1_000_000);

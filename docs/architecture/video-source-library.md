@@ -272,8 +272,10 @@ The types are in `src/types/understanding.ts`, everything else in `src/lib/video
   It is read with `readUnderstanding()`.
 - **How a video is watched** (`watch.ts`, `frames.ts`).
   It is shown in parts of whole shots, at most 190 frames each, 504 pixels wide, from the preview copy: one frame for about every four seconds of a shot and at least one for every shot, each after its shot's number, times and words.
+  No shot shows more than 190, so a very long one shows them further apart.
+  Each frame is the picture on screen at its time, whatever the copy's frame rate.
   A part is told who was met so far and what happened just before.
-  Its last moment may be cut by its end, so the next part watches that one again whole.
+  Its last moment may be cut by its end, so the next part watches that one again whole, as long as what is kept still covers half of the part.
   The server makes every id and time from the shots: gaps and overlaps in an answer are closed, and an answer that is empty, stops before half its part or does not say what is seen is refused.
 - **The whole** (`story.ts`) is one more call, over the moments' notes and all the dialogue, without pictures.
   Every distinct description the notes use is numbered, and the model says which numbers are the same person: a description given to exactly one person takes that person's name everywhere, and one given to two is left as it is.
@@ -290,14 +292,19 @@ The types are in `src/types/understanding.ts`, everything else in `src/lib/video
   Another prompt, model or effort is another `METHOD_VERSION` or identity for videos still to come, never a reason to redo those done.
 - **Interruptions.**
   Each finished part is kept in `analysis/.understanding-<version>/` until the whole is published by one rename, so a stop or a crash loses at most the calls under way.
+  Every answer is written and synced before its call is settled, so a ledger that cannot be written then does not lose it.
   The story is kept there before its stills are made, so a full drive costs no second call.
+  A finished understanding or a kept part that cannot be read is waited for, never bought again, and a damaged finished one needs attention until the person's **Try now**.
 - **What bounds the spending** is what goes wrong, as for scene summaries, and there is no total.
-  A call may cost US$3; the same part is paid for at most three times, then the video needs attention until the person's **Try now**; a call that cost nothing, or three paid ones in a row that gave nothing, makes everything wait, from a minute up to an hour.
+  A call may cost US$3; the same part is paid for at most three times, answers that could not be kept included, then the video needs attention until the person's **Try now**; a call that cost nothing, or three paid ones in a row that gave nothing, makes everything wait, from a minute up to an hour.
+  No call is reserved unless the video's parts folder takes a file.
+  A video that has no preview copy, or that failed three times while Claude answered for other videos, needs attention and makes nothing else wait.
   Its own ledger and lock are in `data/video-media/understanding/` and work as the scene summaries' do.
 - **Pausing.**
   A long series uses the person's Claude sign-in for hours, so Media Library can pause it, for every collection.
-  The parts under way are finished and kept, and the pause lasts through restarts (`paused` in the same folder).
-  A folder the person paused holds its videos too, and `CREATORBRIO_UNDERSTANDING=off` in the server's environment makes no call at all.
+  The calls under way are finished and kept, no other is started, and the pause lasts through restarts (`paused` in the same folder, and one that cannot be read counts as paused).
+  A folder the person paused holds its videos too, the one in hand included, as does a wait after failures.
+  `CREATORBRIO_UNDERSTANDING=off` in the server's environment makes no call at all.
 
 | Route | Answers |
 |---|---|

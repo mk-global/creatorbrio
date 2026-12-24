@@ -4,13 +4,15 @@
  * video, and a run that keeps what it paid for, never pays twice, pauses, and
  * stops asking when it gets nothing. The model and the frames are stubs.
  */
-import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { analyserKey, SHOTS, SHOTS_FILE, SUBTITLES } from "@/lib/video/library/analysers";
 import { MAX_CALLS, type CallOutcome } from "@/lib/video/library/scene-run";
+import { SceneRunLock } from "@/lib/video/library/scene-run-lock";
 import { SceneSpendLedger } from "@/lib/video/library/scene-spend";
 import { sentencesOf } from "@/lib/video/library/scenes";
 import { readAnalysis } from "@/lib/video/library/snapshot";
@@ -84,6 +86,14 @@ describe("a part of a video", () => {
     expect([part.moments.length, part.next]).toEqual([2, 9]);
     // A part that is one moment is kept, so the video always goes forward.
     expect(partFromAnswer({ moments: [moment(1, 12)], people: [] }, shots, 0, 12).next).toBe(12);
+    // And all of it when watching the last one again would gain less than half of the part.
+    expect(partFromAnswer({ moments: [moment(1, 1), moment(2, 12)], people: [] }, shots, 0, 12)).toMatchObject({ next: 12, moments: [{ lastShot: 0 }, { lastShot: 11 }] });
+  });
+
+  it("shows no more than a part's worth of pictures of one shot, however long", () => {
+    const shots = shotsOf(PART_FRAMES * 8, 4);
+    expect(frameTimes(shots[0])).toHaveLength(PART_FRAMES);
+    expect(partInput(shots, 0, partEnd(shots, 0), [], [], []).filter((i) => "frameUs" in i)).toHaveLength(PART_FRAMES);
   });
 
   it("refuses an answer that does not cover it or does not say what is seen, and keeps only known values", () => {
@@ -212,12 +222,40 @@ async function look(u: Understandings, times = 1) {
     await u.idle();
   }
 }
+/** An analysed video with its preview copy, which the stand-in for FFmpeg never opens. */
+async function film(mediaId: string, shots: Shot[]): Promise<void> {
+  await analysedFilm(dataDir, mediaId, shots);
+  await writeFile(path.join(objectDir(dataDir, mediaId), "proxy.mp4"), "a preview copy");
+}
 async function films(shots: Shot[], n: number): Promise<string[]> {
   const ids = Array.from({ length: n }, (_, i) => sceneMediaId(i + 1));
-  for (const id of ids) await analysedFilm(dataDir, id, shots);
+  for (const id of ids) await film(id, shots);
   await filmCollection(dataDir, ids);
   return ids;
 }
+/** A video of each of these shots in a collection of its own, so that none waits for another, listed in this order. */
+async function apart(...shots: Shot[][]): Promise<string[]> {
+  const ids = shots.map((_, i) => sceneMediaId(i + 1));
+  for (const [i, id] of ids.entries()) {
+    await film(id, shots[i]);
+    await filmCollection(dataDir, [id], `film-${i + 1}`);
+  }
+  return ids;
+}
+const textOf = (request: UnderstandingRequest) => request.content.flatMap((c) => (c.type === "text" ? [c.text] : [])).join("\n");
+/** The person lets it go on: each time ends a wait and starts one more round. */
+async function goOn(u: Understandings, times: number) {
+  for (let i = 0; i < times; i++) {
+    await u.resume();
+    await u.idle();
+  }
+}
+const waits = { backoff: () => 60_000 };
+/** Permissions do not hold back the superuser, so what needs a folder that takes no file is not tried as one. */
+const asRoot = process.getuid?.() === 0;
+const books = () => path.join(dataDir, "video-media", "understanding");
+const finishedFile = (mediaId: string) => path.join(objectDir(dataDir, mediaId), "analysis", encodeURIComponent(analyserKey(understandingIdentity({ transcript: SUBTITLES, shots: SHOTS }))), "understanding.json");
+const partsOf = (mediaId: string) => path.join(objectDir(dataDir, mediaId), "analysis", `.understanding-${understandingIdentity({ transcript: SUBTITLES, shots: SHOTS }).version}`);
 const understood = async (mediaId: string) => {
   const media = registry();
   return readUnderstanding(media, (await media.get(mediaId))!, (await readAnalysis(media, mediaId))!);
@@ -351,5 +389,212 @@ describe("understanding every collected video", () => {
     expect([same.calls.length, (await understood(a))?.by]).toEqual([0, understandingIdentity({ transcript: SUBTITLES, shots: SHOTS })]);
     await writeFile(path.join(analysis, encodeURIComponent(analyserKey(SHOTS)), SHOTS_FILE), JSON.stringify({ threshold: 0.3, shots: shotsOf(8, 8) }));
     expect(await understood(a)).toBeNull();
+  });
+});
+
+describe("what goes wrong around a paid call", () => {
+  it("leaves a video in hand alone when it is woken, so that no other lane buys it again", async () => {
+    const ids = await apart(SHOTS_A, shotsOf(4, 4), shotsOf(4, 4, 4));
+    let u: Understandings | null = null;
+    let started!: () => void;
+    let release!: () => void;
+    const underWay = new Promise<void>((r) => (started = r));
+    const released = new Promise<void>((r) => (release = r));
+    let first = true;
+    const { caller, calls } = model(async (_, request) => {
+      if (textOf(request).includes("shots 1 to 4.")) {
+        // A second ask for the first video's part is another lane on it.
+        if (!first) release();
+        else {
+          first = false;
+          u!.wake(ids[0]);
+          started();
+          await released;
+        }
+      } else if (textOf(request).includes("shots 1 to 2.")) await underWay;
+      // The lane the second video left went to the third.
+      else if (textOf(request).includes("shots 1 to 3.")) release();
+      return null;
+    });
+    u = server(caller);
+    await look(u);
+    expect(calls.filter((c) => c.includes("shots 1 to 4."))).toHaveLength(1);
+    expect(ids.map((id) => u.of(id).state)).toEqual(["understood", "understood", "understood"]);
+    expect(await understood(ids[0])).not.toBeNull();
+  });
+
+  it.skipIf(asRoot)("pays for nothing while a video's folder takes no file, and for one part at most MAX_CALLS times when answers cannot be kept", async () => {
+    const [a] = await films(SHOTS_A, 1);
+    const parts = partsOf(a);
+    await mkdir(parts, { recursive: true });
+    await chmod(parts, 0o500);
+    const { caller, calls } = model(async () => (await chmod(parts, 0o500), null));
+    const u = server(caller, waits);
+    await goOn(u, 4);
+    expect([calls.length, u.of(a).state, await ledger().entries()]).toEqual([0, "pending", []]);
+    expect(u.trouble()?.message).toContain("index folder");
+    u.stop();
+    // Now the folder takes a file while the pictures are read, and none once the answer is there.
+    const next = server(caller, { ...waits, frames: async (...args) => (await chmod(parts, 0o700), frames!(...args)) });
+    await goOn(next, 8);
+    await chmod(parts, 0o700);
+    expect([calls.length, next.of(a)]).toEqual([MAX_CALLS, { state: "attention", message: expect.stringContaining("used or kept") }]);
+  });
+
+  it.skipIf(asRoot)("does not lose an answer whose call could not be settled", async () => {
+    const [a] = await films(SHOTS_A, 1);
+    await mkdir(books(), { recursive: true });
+    const { caller, calls } = model(async () => (await chmod(books(), 0o500), null));
+    const u = server(caller, waits);
+    for (let i = 0; i < 3; i++) {
+      await chmod(books(), 0o700);
+      await goOn(u, 1);
+    }
+    // One call for the part and one for the whole, each counted at what it may have cost.
+    expect([calls.length, u.of(a).state]).toEqual([2, "understood"]);
+    expect((await ledger().entries()).map((e) => e.outcome)).toEqual(["uncertain", "uncertain"]);
+    expect(await understood(a)).not.toBeNull();
+  });
+
+  it("makes no call when it is paused while the pictures are read", async () => {
+    const [a] = await films(SHOTS_A, 1);
+    const { caller, calls } = model();
+    let u: Understandings | null = null;
+    u = server(caller, { frames: async (...args) => (await u!.pause(), frames!(...args)) });
+    await look(u);
+    expect([calls.length, u.of(a).state, await ledger().entries()]).toEqual([0, "pending", []]);
+  });
+
+  it("takes a pause mark it cannot read for a pause", async () => {
+    const [a] = await films(SHOTS_A, 1);
+    await mkdir(path.join(books(), "paused"), { recursive: true });
+    const { caller, calls } = model();
+    const u = server(caller);
+    await look(u);
+    expect([await u.paused(), calls.length, u.of(a).state]).toEqual([true, 0, "pending"]);
+  });
+
+  it("stops after the call in hand when the video's folder is held, keeping the part", async () => {
+    const [a] = await films(numbered(450), 1);
+    let held = false;
+    const { caller, calls } = model(() => ((held = true), null));
+    const u = server(caller, { held: async () => new Set(held ? [a] : []) });
+    await look(u);
+    expect([calls.length, u.of(a).state]).toEqual([1, "pending"]);
+    expect((await readdir(partsOf(a))).sort()).toEqual(["part-0.json"]);
+  });
+
+  it("stops after the call in hand when the other lane met a wait", async () => {
+    const [a, b] = await apart(numbered(450), shotsOf(4, 4));
+    let u: Understandings | null = null;
+    let started!: () => void;
+    const underWay = new Promise<void>((r) => (started = r));
+    const { caller, calls } = model(async (_, request) => {
+      if (textOf(request).includes("shots 1 to 2.")) {
+        await underWay;
+        return FREE;
+      }
+      started();
+      while (!u!.trouble()) await new Promise((r) => setTimeout(r, 5));
+      return null;
+    });
+    u = server(caller, waits);
+    await look(u);
+    expect([calls.length, u.of(a).state, u.of(b).state]).toEqual([2, "pending", "pending"]);
+  });
+
+  it("holds its lock until the calls under way have ended, whatever ends the round", async () => {
+    const [a] = await films(SHOTS_A, 1);
+    const locked: boolean[] = [];
+    const { caller } = model(() => (locked.push(existsSync(path.join(books(), "run.lock"))), null));
+    let asked = 0;
+    // The second question is the loop's own, asked with the video's lane already under way.
+    const held = async () => {
+      if (++asked === 2) throw new Error("too many open files");
+      return new Set<string>();
+    };
+    const u = server(caller, { held });
+    await look(u);
+    expect([locked, u.of(a).state]).toEqual([[true, true], "understood"]);
+  });
+
+  it("buys nothing for a finished understanding that is damaged, until the person asks again", async () => {
+    const [a] = await films(SHOTS_A, 1);
+    await look(server(model().caller));
+    await writeFile(finishedFile(a), "");
+    const { caller, calls } = model();
+    const u = server(caller);
+    await look(u, 2);
+    expect([calls.length, u.of(a)]).toEqual([0, { state: "attention", message: expect.stringContaining("damaged") }]);
+    u.retry([a]);
+    await u.idle();
+    expect([calls.length, u.of(a).state]).toEqual([2, "understood"]);
+    expect(await understood(a)).not.toBeNull();
+  });
+
+  it("waits, buying nothing, for what was paid for and cannot be read: a finished understanding or a kept part", async () => {
+    const [a, b] = await films(SHOTS_A, 2);
+    await mkdir(finishedFile(a), { recursive: true });
+    await mkdir(path.join(partsOf(b), "part-0.json"), { recursive: true });
+    const { caller, calls } = model();
+    const u = server(caller, waits);
+    await goOn(u, 4);
+    expect([calls.length, u.of(a).state, u.of(b).state]).toEqual([0, "pending", "pending"]);
+    expect(u.trouble()?.message).toContain("index folder");
+  });
+
+  it("leaves for the person a video without its preview copy, holding nothing up", async () => {
+    const [a, b] = await films(SHOTS_A, 2);
+    const proxy = path.join(objectDir(dataDir, a), "proxy.mp4");
+    const preview = await readFile(proxy);
+    await rm(proxy);
+    const u = server(model().caller);
+    await look(u);
+    expect([u.of(a), u.of(b).state, u.trouble()]).toEqual([{ state: "attention", message: "its preview copy is missing" }, "understood", null]);
+    // Made after all, by a later try: it is watched without being asked for.
+    await writeFile(proxy, preview);
+    u.wake(a);
+    await u.idle();
+    expect(u.of(a).state).toBe("understood");
+  });
+
+  it("leaves for the person a video that keeps failing while others are answered", async () => {
+    const [a, b] = await films(SHOTS_A, 2);
+    const u = server(model().caller, { ...waits, frames: async (file, ...rest) => (file.includes(a) ? Promise.reject(new Error("unreadable")) : frames!(file, ...rest)) });
+    await goOn(u, 2);
+    expect([u.of(a).state, u.of(b).state]).toEqual(["pending", "understood"]);
+    await goOn(u, 1);
+    expect([u.of(a), u.trouble()]).toEqual([{ state: "attention", message: expect.stringContaining("failed 3 times") }, null]);
+  });
+
+  it("makes no call while another server holds the library's lock", async () => {
+    const [a] = await films(SHOTS_A, 1);
+    const other = new SceneRunLock(books());
+    expect(await other.acquire()).toBe("acquired");
+    const { caller, calls } = model();
+    const u = server(caller);
+    await look(u);
+    expect([calls.length, u.of(a).state, u.trouble()?.message]).toEqual([0, "pending", expect.stringContaining("another CreatorBrio")]);
+    await other.release();
+    await goOn(u, 1);
+    expect(u.of(a).state).toBe("understood");
+  });
+
+  it("counts a call that a stopped server left unsettled at what it may have cost", async () => {
+    const [a] = await films(SHOTS_A, 1);
+    const version = understandingIdentity({ transcript: SUBTITLES, shots: SHOTS }).version;
+    await ledger().reserve({ at: "2026-12-24T00:00:00.000Z", collectionId: "film", mediaId: a, analyser: `${version}#part-0`, capUsd: 3 });
+    await look(server(model().caller));
+    expect((await ledger().entries()).map((e) => e.outcome)).toEqual(["uncertain", "summarised", "summarised"]);
+    expect(await ledger().spentUsd()).toBeCloseTo(3.9);
+  });
+
+  it.skipIf(asRoot)("makes no call when what it may cost cannot be written down", async () => {
+    const [a] = await films(SHOTS_A, 1);
+    const { caller, calls } = model();
+    const u = server(caller, { ...waits, frames: async (...args) => (await chmod(books(), 0o500), frames!(...args)) });
+    await look(u);
+    await chmod(books(), 0o700);
+    expect([calls.length, u.of(a).state, u.trouble()?.message]).toEqual([0, "pending", expect.stringContaining("record of what this costs")]);
   });
 });

@@ -39,7 +39,7 @@ export interface UnderstandingOutput {
   effort: string;
   inputs: Inputs;
   writtenAt: string;
-  /** What its calls cost, those that gave nothing included. */
+  /** What the calls whose answers are kept here cost; the ledger has every call, those that gave nothing included. */
   costUsd: number;
   /** The names of other videos' people it was told of. */
   told: string[];
@@ -77,23 +77,56 @@ const isStory = (s: unknown): s is VideoStory => {
   return !!story && typeof story.synopsis === "string" && [story.people, story.threads, story.links, story.relationships, story.themes].every(Array.isArray);
 };
 
+/**
+ * A finished understanding's file as it stands: null when there is none, and
+ * "damaged" when it cannot be made sense of. Throws when it cannot be read, as
+ * on a failing drive: it was paid for, so that is not the same as none.
+ */
+export async function storedUnderstanding(file: string): Promise<UnderstandingOutput | "damaged" | null> {
+  let raw: string;
+  try {
+    if ((await stat(file)).size > MAX_FILE_BYTES) return "damaged";
+    raw = await readFile(file, "utf-8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+  try {
+    const output = JSON.parse(raw) as UnderstandingOutput;
+    const whole = typeof output.model === "string" && typeof output.effort === "string" && Number.isInteger(output.method) && output.inputs?.transcript && output.inputs.shots && Array.isArray(output.moments) && isStory(output.story);
+    return whole ? output : "damaged";
+  } catch {
+    return "damaged";
+  }
+}
+
+/** The video's finished understandings by version, whatever is in their files. */
+async function finished(registry: MediaRegistry, record: MediaLocation): Promise<{ version: string; file: string }[]> {
+  const root = path.join(/*turbopackIgnore: true*/ registry.filesDir(record), "analysis");
+  const prefix = encodeURIComponent(`${UNDERSTANDING_ID}@`);
+  const names = await readdir(root).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return [] as string[];
+    throw error;
+  });
+  return names.filter((name) => name.startsWith(prefix)).map((name) => ({ version: decodeURIComponent(name.slice(prefix.length)), file: path.join(/*turbopackIgnore: true*/ root, name, UNDERSTANDING_FILE) }));
+}
+
+/** Whether a finished understanding of the video is damaged; throws when one cannot be read. */
+export async function damagedUnderstanding(registry: MediaRegistry, record: MediaLocation): Promise<boolean> {
+  const files = await finished(registry, record);
+  return (await Promise.all(files.map(({ file }) => storedUnderstanding(file)))).includes("damaged");
+}
+
 /** The video's understanding: of those whose moments are its shots, the newest method's, then the one made from its present transcript; null when there is none. */
 export async function readUnderstanding(registry: MediaRegistry, record: MediaLocation, analysis: Pick<MediaAnalysis, "mediaId" | "analysers" | "shots">): Promise<MediaUnderstanding | null> {
-  const root = path.join(/*turbopackIgnore: true*/ registry.filesDir(record), "analysis");
   const heard = analyserKey(analysis.analysers.transcript);
   const found: { output: UnderstandingOutput; by: AnalyserIdentity }[] = [];
-  for (const name of await readdir(root).catch(() => [] as string[])) {
-    const prefix = encodeURIComponent(`${UNDERSTANDING_ID}@`);
-    if (!name.startsWith(prefix)) continue;
-    const by = { id: UNDERSTANDING_ID, version: decodeURIComponent(name.slice(prefix.length)) };
-    const file = path.join(/*turbopackIgnore: true*/ root, name, UNDERSTANDING_FILE);
-    const size = await stat(file).then((s) => s.size, () => -1);
-    if (size < 0 || size > MAX_FILE_BYTES) continue;
-    const output = await readFile(file, "utf-8").then((raw) => JSON.parse(raw) as UnderstandingOutput).catch(() => null);
-    if (!output || typeof output.model !== "string" || typeof output.effort !== "string" || !Number.isInteger(output.method)) continue;
+  for (const { version, file } of await finished(registry, record).catch(() => [])) {
+    const by = { id: UNDERSTANDING_ID, version };
+    const output = await storedUnderstanding(file).catch(() => null);
     // A file is read only from the folder its own contents name, so a copied or damaged one is passed over.
-    if (!output.inputs?.transcript || !output.inputs.shots || understandingIdentity(output.inputs, output.method, output.model, output.effort).version !== by.version) continue;
-    if (momentsFit(output.moments, analysis.shots) && isStory(output.story)) found.push({ output, by });
+    if (!output || output === "damaged" || understandingIdentity(output.inputs, output.method, output.model, output.effort).version !== by.version) continue;
+    if (momentsFit(output.moments, analysis.shots)) found.push({ output, by });
   }
   const fromPresent = (o: UnderstandingOutput) => Number(analyserKey(o.inputs.transcript) === heard);
   const best = found.sort((a, b) => b.output.method - a.output.method || fromPresent(b.output) - fromPresent(a.output) || b.output.writtenAt.localeCompare(a.output.writtenAt))[0];

@@ -85,7 +85,7 @@ export function apiContext(dataDir = path.resolve(/*turbopackIgnore: true*/ proc
     void folders.start().catch((error) => console.error("[video library] folder index recovery failed", { name: (error as Error)?.name, code: (error as NodeJS.ErrnoException)?.code }));
     const scenes = new SceneSummaries(media, { paused: () => folders.pausedMedia() });
     const understanding = new Understandings(media, { held: () => folders.pausedMedia() });
-    jobs.onAnalysed = media.onCollected = (mediaId) => {
+    jobs.onMade = media.onCollected = (mediaId) => {
       scenes.wake(mediaId);
       understanding.wake(mediaId);
     };
