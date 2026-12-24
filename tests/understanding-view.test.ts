@@ -31,6 +31,19 @@ describe("what it says", () => {
     expect(understandingTrouble(view([video("a", "pending")], { trouble, paused: true }))).toBeNull();
   });
 
+  it("goes on saying so, and is read again, while a video that needs attention is still tried", () => {
+    const tried = view([video("a", "understood"), video("b", "attention", { retrying: true })]);
+    expect([say(tried), say({ ...tried, paused: true }), say({ ...tried, enabled: false }), say(tried, true), say({ ...tried, trouble })]).toEqual([
+      "Finished for now, except the videos listed below.",
+      "Paused. What was watched is kept.",
+      "Watching is turned off on this server.",
+      "Paused with the folder.",
+      "Waiting to go on.",
+    ]);
+    expect([tried, { ...tried, paused: true }].map(understandingMoving)).toEqual([true, false]);
+    expect(understandingTrouble({ ...tried, trouble }, Date.parse("2026-12-24T11:00:00.000Z"))).toContain("tries again by itself");
+  });
+
   it("is read again only while it changes by itself", () => {
     expect([view([video("a", "pending")]), view([video("a", "running")], { paused: true }), view([video("a", "pending")], { paused: true }), view([video("a", "understood")])].map(understandingMoving)).toEqual([true, true, false, false]);
   });

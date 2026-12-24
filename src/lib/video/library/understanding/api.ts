@@ -52,8 +52,8 @@ export function getCollectionUnderstanding(request: Request, rawId: string): Pro
       throw error;
     });
     const media = mediaIds.map((mediaId) => {
-      const { state, moments, watched, message } = ctx.understanding.of(mediaId);
-      return { mediaId, state, moments: moments ?? null, watched: watched ?? null, message: message ?? null };
+      const { state, moments, watched, message, retrying } = ctx.understanding.of(mediaId);
+      return { mediaId, state, moments: moments ?? null, watched: watched ?? null, message: message ?? null, ...(retrying && { retrying }) };
     });
     return okResponse({ collectionId: rawId, enabled: ctx.understanding.enabled, ready: ctx.understanding.ready, paused: await ctx.understanding.paused(), media, trouble: ctx.understanding.trouble(), spentUsd });
   });

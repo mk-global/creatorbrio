@@ -61,7 +61,8 @@ export interface CollectionUnderstandingView {
   ready: boolean;
   /** Whether the person paused it, for every collection. */
   paused: boolean;
-  media: Array<{ mediaId: string; state: UnderstandingState; moments: number | null; watched: number | null; message: string | null }>;
+  /** `retrying`: shown as needing attention, and still tried by itself. */
+  media: Array<{ mediaId: string; state: UnderstandingState; moments: number | null; watched: number | null; message: string | null; retrying?: true }>;
   trouble: { message: string; nextAttemptAt: string } | null;
   /** What it has cost in this installation, all collections together; null when the ledger cannot be read. */
   spentUsd: number | null;

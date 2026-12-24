@@ -7,7 +7,7 @@
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { analyserKey, SHOTS, SUBTITLES } from "@/lib/video/library/analysers";
 import { METHOD_VERSION, UNDERSTANDING_EFFORT, UNDERSTANDING_MODEL, understandingIdentity } from "@/lib/video/library/understanding/store";
@@ -64,6 +64,13 @@ function call(handler: Handler, params: Record<string, string>, { body, headers 
 }
 
 describe("understanding over HTTP", () => {
+  it("says which videos that need attention are still tried by themselves", async () => {
+    const { apiContext } = await import("@/lib/video/production/api/handlers");
+    vi.spyOn(apiContext().understanding, "of").mockReturnValue({ state: "attention", message: "why", retrying: true });
+    const res = await call(progress.GET, { id: "film" });
+    expect((await res.json()).media[0]).toEqual({ mediaId: FILM, state: "attention", moments: null, watched: null, message: "why", retrying: true });
+  });
+
   it("says how far a collection is, and that nothing is watched where it is off", async () => {
     await call(progress.GET, { id: "film" });
     const { apiContext } = await import("@/lib/video/production/api/handlers");

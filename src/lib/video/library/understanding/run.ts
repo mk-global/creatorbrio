@@ -17,19 +17,27 @@
  *   videos of a folder they paused wait too.
  *
  * What it can spend is bounded by what goes wrong, not by a total: a cap on
- * each call; at most `MAX_CALLS` paid calls for the same part of a video,
+ * each call, and at most `MAX_CALLS` paid calls for the same part of a video,
  * whether or not their answers could be used and kept, counted in the durable
- * ledger, after which that video is left for the person; and after a call that
- * cost nothing (Claude signed out, out of usage or offline), or
- * `FAILURES_IN_A_ROW` paid ones that gave nothing, no call at all for a while,
- * each wait twice the one before, from a minute to an hour. A video that keeps
- * failing while Claude answers for others is left for the person instead.
- * Every call is reserved in the ledger at its cap before it is made and
- * settled after its answer is kept; when the ledger or the video's parts
- * folder cannot be written no call is made. One process at a time works on a
- * library (`scene-run-lock.ts`).
+ * ledger, after which that video is left for the person. Every call is
+ * reserved in the ledger at its cap before it is made and settled after its
+ * answer is kept; when the ledger or the video's parts folder cannot be written
+ * no call is made. One process at a time works on a library
+ * (`scene-run-lock.ts`).
+ *
+ * A failure holds what it belongs to, each wait twice the one before, from a
+ * minute to an hour:
+ * - Claude's is everyone's. A call it did not answer (one that cost nothing and
+ *   was not refused, or whose cost is unknown) makes everything wait at once,
+ *   and so do `FAILURES_IN_A_ROW` calls in a row that gave nothing, a refused
+ *   video counted once. The ledger and the lock hold everything too.
+ * - A video's own (its folder, its pictures, or Claude refusing its request)
+ *   makes only that video wait, by its own count. It is tried again by itself
+ *   for as long as it takes; from the `SHOWN_AFTER`th time it is also shown as
+ *   needing attention, until it succeeds.
+ * - Videos that never failed go first, then the one that failed longest ago.
  */
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -39,13 +47,13 @@ import type { VideoStory } from "@/types/understanding";
 import { CollectionStore } from "../../media/collections";
 import type { MediaRecord, MediaRegistry } from "../../media/registry";
 import { analyserKey, analysisDir } from "../analysers";
-import { FAILURES_IN_A_ROW, MAX_CALLS, type CallOutcome } from "../scene-run";
+import { FAILURES_IN_A_ROW, MAX_CALLS } from "../scene-run";
 import { SceneRunLock } from "../scene-run-lock";
 import { isLedgerError, round, SceneSpendLedger } from "../scene-spend";
 import { sentencesOf } from "../scenes";
 import { readAnalysis } from "../snapshot";
 import { AnswerRefused, jsonObject } from "./answer";
-import { claudeUnderstandingCaller, type ContentBlock, type UnderstandingCaller, type UnderstandingRequest } from "./caller";
+import { claudeUnderstandingCaller, type ContentBlock, type UnderstandingCaller, type UnderstandingOutcome, type UnderstandingRequest } from "./caller";
 import { extractFrames, keepFrames } from "./frames";
 import { knownPeople, storyFromAnswer, storyInput, STORY_SYSTEM_PROMPT } from "./story";
 import { damagedUnderstanding, METHOD_VERSION, momentsFit, partsDir, readUnderstanding, STILLS, storedUnderstanding, UNDERSTANDING_EFFORT, UNDERSTANDING_FILE, UNDERSTANDING_MODEL, understandingIdentity, type UnderstandingOutput } from "./store";
@@ -60,6 +68,8 @@ export const CALL_CAP_USD = 3;
 /** The width a moment's still is kept at. */
 const STILL_WIDTH = 640;
 const RECHECK_MS = 10 * 60_000;
+/** A video is shown as needing attention from this many failures of its own. */
+const SHOWN_AFTER = 3;
 const defaultBackoff = (pauses: number) => Math.min(60, 2 ** (pauses - 1)) * 60_000;
 
 export type UnderstandingState = "waiting" | "pending" | "running" | "understood" | "attention";
@@ -71,6 +81,8 @@ export interface MediaUnderstandingState {
   watched?: number;
   /** Why it needs attention. */
   message?: string;
+  /** It is shown as needing attention and is still tried by itself. */
+  retrying?: true;
 }
 
 export interface UnderstandingOptions {
@@ -84,6 +96,8 @@ export interface UnderstandingOptions {
   held?: () => Promise<ReadonlySet<string>>;
   backoff?: (pauses: number) => number;
   lanes?: number;
+  /** How long until it looks again when nothing else says when. */
+  recheckMs?: number;
 }
 
 /** Whether videos are understood by themselves on this server: always, unless `CREATORBRIO_UNDERSTANDING=off`, as for tests and development over real footage. */
@@ -91,22 +105,29 @@ export const understandingEnabled = (env: NodeJS.ProcessEnv = process.env): bool
 
 const CLAUDE_AWAY = "Claude did not answer; check that Claude Code is signed in and has usage left";
 const UNUSABLE = "the last answers Claude was asked for could not be used";
+const REFUSING = "Claude refused the last requests; check that Claude Code is signed in and has usage left";
 const LEDGER_AWAY = "the record of what this costs cannot be read or written, so no call is made until it can";
 const LOCKED_OUT = "another CreatorBrio is working on this library, or stopped and left its lock behind";
-const FOLDER_AWAY = "a video's index folder cannot be read or written; check its drive and free space";
+const NO_FOLDER = "its index folder cannot be read or written; check its drive and free space";
+const NO_PICTURES = "its pictures could not be made; check that FFmpeg works; its preview copy may be damaged";
+const REFUSED = "Claude refused its pictures or words";
 const USED_UP = `Claude was asked ${MAX_CALLS} times about the same part and no answer could be used or kept`;
 const NO_PREVIEW = "its preview copy is missing";
 const DAMAGED = "its stored moments and story are damaged; Try now makes them again";
 
-/** A call gave nothing that can be used. `free` when it cost nothing, which is never held against the video. */
+const CALL_TROUBLE = { away: CLAUDE_AWAY, refused: REFUSING, unusable: UNUSABLE };
+
+/** A call gave nothing that can be used: Claude did not answer, refused this very request, or what it answered cannot be used. */
 class CallFailed extends Error {
-  constructor(readonly free: boolean) {
-    super(free ? CLAUDE_AWAY : UNUSABLE);
+  constructor(readonly kind: keyof typeof CALL_TROUBLE) {
+    super(CALL_TROUBLE[kind]);
   }
 }
 /** This video goes no further until the person asks for it again; the message says why. */
 class NeedsPerson extends Error {}
 class Stopped extends Error {}
+/** A video's pictures could not be made although its preview copy can be read. */
+class PicturesFailed extends Error {}
 
 /** One thing asked of the model: what it is about and where its answer goes, what it is shown, and how the answer is read and kept. */
 interface Asked<T, K> {
@@ -135,18 +156,19 @@ export class Understandings {
   private readonly held: () => Promise<ReadonlySet<string>>;
   private readonly backoff: (pauses: number) => number;
   private readonly lanes: number;
+  private readonly recheckMs: number;
   private readonly pauseFile: string;
 
   private readonly media = new Map<string, MediaUnderstandingState>();
   private readonly changed = new Set<string>();
-  /** How often each video failed, and how many calls others had had answered when it first did. */
-  private readonly failures = new Map<string, { times: number; answered: number }>();
+  /** The videos that failed, the one that failed longest ago first: how often each failed by its own trouble, until when it waits for that, and why. */
+  private readonly failures = new Map<string, { times: number; until: number; message?: string }>();
   private readonly retriedAt = new Map<string, string>();
   /** The videos the person asked for again, whose damaged understanding may be made anew. */
   private readonly remake = new Set<string>();
   private surveyed = false;
-  private answered = 0;
-  private streak = 0;
+  /** The calls in a row that gave nothing: each unusable answer, and the first refusal of each video. */
+  private readonly streak = new Set<CallFailed>();
   private pauses = 0;
   private wait: { message: string; until: number } | null = null;
   private working: Promise<void> | null = null;
@@ -169,6 +191,7 @@ export class Understandings {
     this.held = options.held ?? (async () => new Set());
     this.backoff = options.backoff ?? defaultBackoff;
     this.lanes = options.lanes ?? LANES;
+    this.recheckMs = options.recheckMs ?? RECHECK_MS;
   }
 
   spentUsd(): Promise<number> {
@@ -180,12 +203,16 @@ export class Understandings {
   }
 
   of(mediaId: string): MediaUnderstandingState {
-    return this.media.get(mediaId) ?? { state: "waiting" };
+    const known = this.media.get(mediaId) ?? { state: "waiting" };
+    const failed = this.failures.get(mediaId);
+    // Only how it is shown, and only while it waits for that reason: it is still pending, and is tried again at its own pace.
+    if (known.state !== "pending" || !failed || failed.times < SHOWN_AFTER || Date.now() >= failed.until) return known;
+    return { state: "attention", message: failed.message, retrying: true };
   }
 
   /** Why no call is made for now; null when nothing is in the way. */
   trouble(): { message: string; nextAttemptAt: string } | null {
-    return this.wait && { message: this.wait.message, nextAttemptAt: new Date(this.wait.until).toISOString() };
+    return this.waits() ? { message: this.wait!.message, nextAttemptAt: new Date(this.wait!.until).toISOString() } : null;
   }
 
   /** Paused unless the mark is known to be missing: one that cannot be read is no resume. */
@@ -222,7 +249,7 @@ export class Understandings {
   /** The person asks for these again: their tries start over, and nothing waits any longer. */
   retry(mediaIds: readonly string[]): void {
     for (const mediaId of mediaIds) {
-      if (this.media.get(mediaId)?.state !== "attention") continue;
+      if (this.of(mediaId).state !== "attention") continue;
       this.retriedAt.set(mediaId, this.now());
       this.remake.add(mediaId);
       this.failures.delete(mediaId);
@@ -249,20 +276,27 @@ export class Understandings {
     if (this.stopped) return;
     const left = !this.surveyed || [...this.media.values()].some((m) => m.state === "waiting" || (m.state === "pending" && this.enabled));
     if (!left) return;
-    this.timer = setTimeout(() => this.wake(), this.wait ? Math.max(0, Math.min(this.wait.until - Date.now(), 60 * 60_000)) : RECHECK_MS);
+    const now = Date.now();
+    // The wait for everything while it runs; else a while, or until a video's own wait is over if that is sooner. A wait that
+    // ran out is no reason to look again at once: what did not go on then, being paused say, would be looked at for ever.
+    const own = [...this.failures.values()].map((f) => f.until - now).filter((ms) => ms > 0);
+    this.timer = setTimeout(() => this.wake(), this.wait && now < this.wait.until ? this.wait.until - now : Math.min(this.recheckMs, ...own));
     this.timer.unref?.();
   }
 
+  /** The person lets it go on: nothing waits, for everything or for one video. */
   private startOver(): void {
-    this.streak = 0;
+    this.streak.clear();
     this.pauses = 0;
     this.wait = null;
+    for (const failed of this.failures.values()) failed.until = 0;
   }
 
   private hold(message: string): void {
-    const waitMs = this.backoff(++this.pauses);
+    // Two lanes that meet the same trouble are one wait.
+    const waitMs = this.backoff(this.waits() ? this.pauses : ++this.pauses);
     this.wait = { message, until: Date.now() + waitMs };
-    this.streak = 0;
+    this.streak.clear();
     this.log("understanding_waiting", { pauses: this.pauses, waitMs });
   }
 
@@ -301,19 +335,24 @@ export class Understandings {
     return collections;
   }
 
-  /** The next video a lane may take, or null: in collection order, those that failed last; one at a time until a collection's first few are done. */
+  /**
+   * The next video a lane may take, or null: those that never failed in
+   * collection order, then the one that failed longest ago, none while its own
+   * wait runs; one at a time until a collection's first few are done.
+   */
   private next(collections: readonly string[][], held: ReadonlySet<string>): string | null {
-    let retry: string | null = null;
+    const again = new Set<string>();
     for (const mediaIds of collections) {
       const done = mediaIds.filter((id) => this.of(id).state === "understood").length;
       if (done < FOUNDING && mediaIds.some((id) => this.of(id).state === "running")) continue;
       for (const id of mediaIds) {
-        if (this.of(id).state !== "pending" || held.has(id)) continue;
-        if (!this.failures.has(id)) return id;
-        retry ??= id;
+        const failed = this.failures.get(id);
+        if (this.media.get(id)?.state !== "pending" || held.has(id) || (failed && Date.now() < failed.until)) continue;
+        if (!failed) return id;
+        again.add(id);
       }
     }
-    return retry;
+    return [...this.failures.keys()].find((id) => again.has(id)) ?? null;
   }
 
   private async workThrough(collections: readonly string[][]): Promise<void> {
@@ -322,8 +361,14 @@ export class Understandings {
       return;
     }
     if (this.waits() || (await this.paused())) return;
-    if ((await this.lock.acquire()) === "held") {
-      this.wait = { message: LOCKED_OUT, until: Date.now() + RECHECK_MS };
+    const lock = await this.lock.acquire().catch((error: unknown) => {
+      // Its folder is the ledger's: where neither can be written, no call may be made.
+      this.log("understanding_lock_error", { error: (error as Error)?.name ?? "Error" });
+      return this.hold(LEDGER_AWAY);
+    });
+    if (!lock) return;
+    if (lock === "held") {
+      this.wait = { message: LOCKED_OUT, until: Date.now() + this.recheckMs };
       return this.log("understanding_lock_held", {});
     }
     this.wait = null;
@@ -351,8 +396,12 @@ export class Understandings {
               if (this.changed.has(mediaId)) this.again = true;
             });
           running.add(lane);
-        } else if (running.size > 0) await Promise.race(running);
-        else break;
+        } else if (running.size > 0) {
+          // A lane left free by a wait is looked at again when a while has passed, not only when the other ends.
+          let look: NodeJS.Timeout | undefined;
+          await Promise.race([...running, new Promise((done) => (look = setTimeout(done, this.recheckMs)))]);
+          clearTimeout(look);
+        } else break;
       }
       await Promise.all(running);
       if (fault) throw fault;
@@ -374,17 +423,28 @@ export class Understandings {
       if (isLedgerError(error)) throw error;
       if (error instanceof Stopped || this.stopped) return void this.media.set(mediaId, { state: "pending" });
       if (error instanceof NeedsPerson) return void this.media.set(mediaId, { state: "attention", message: error.message });
-      const failed = this.failures.get(mediaId) ?? { times: 0, answered: this.answered };
-      failed.times++;
-      this.failures.set(mediaId, failed);
       this.media.set(mediaId, { state: "pending" });
-      this.log("understanding_media_failed", { mediaId, error: (error as Error)?.name ?? "Error", free: error instanceof CallFailed && error.free });
-      // Others were answered since it first failed: the trouble is this video's, so nothing else waits for it.
-      if (failed.times >= MAX_CALLS && this.answered > failed.answered) {
-        this.media.set(mediaId, { state: "attention", message: `it failed ${failed.times} times while Claude answered for other videos; check its file and drive` });
-      } else if (!(error instanceof CallFailed)) this.hold(FOLDER_AWAY);
-      else if (error.free || ++this.streak >= FAILURES_IN_A_ROW) this.hold(error.message);
+      this.failed(mediaId, error);
     }
+  }
+
+  /** A video that failed goes to the back; whose trouble it was says what waits. */
+  private failed(mediaId: string, error: unknown): void {
+    const call = error instanceof CallFailed ? error : null;
+    const failed = this.failures.get(mediaId) ?? { times: 0, until: 0 };
+    this.failures.delete(mediaId);
+    this.failures.set(mediaId, failed);
+    this.log("understanding_media_failed", { mediaId, error: (error as Error)?.name ?? "Error", call: call?.kind });
+    // The video's own trouble: it waits alone.
+    if (!call || call.kind === "refused") {
+      failed.message = call ? REFUSED : error instanceof PicturesFailed ? NO_PICTURES : NO_FOLDER;
+      failed.until = Date.now() + this.backoff(++failed.times);
+    }
+    if (!call) return;
+    // Claude's is everyone's: at once when it did not answer, else after several calls in a row gave nothing.
+    // A video refused again says nothing new about the rest.
+    if (call.kind === "unusable" || (call.kind === "refused" && failed.times === 1)) this.streak.add(call);
+    if (call.kind === "away" || this.streak.size >= FAILURES_IN_A_ROW) this.hold(call.message);
   }
 
   /** Goes no further with a video in hand on a shutdown, a pause, its folder held or a wait after failures. */
@@ -427,7 +487,7 @@ export class Understandings {
           version: by.version,
           what: `part-${from}`,
           dir: kept,
-          request: async () => ({ system: WATCH_SYSTEM_PROMPT, content: await this.pictured(record, partInput(shots, from, end, sentences, people, before), scratch), capUsd: CALL_CAP_USD }),
+          request: async () => ({ system: WATCH_SYSTEM_PROMPT, content: await this.pictured(record, partInput(shots, from, end, sentences, people, before), scratch, shots[from].startUs), capUsd: CALL_CAP_USD }),
           read: (answer) => partFromAnswer(answer, shots, from, end),
           keep: async (made, costUsd) => {
             const part: KeptPart = { ...made, from, costUsd };
@@ -463,7 +523,7 @@ export class Understandings {
         },
       });
       await this.publish(record, analysis, output, kept);
-      this.streak = 0;
+      this.streak.clear();
       this.pauses = 0;
       this.log("understanding_made", { mediaId, moments: output.moments.length, parts: parts.length, corrected, costUsd: output.costUsd });
       return output.moments.length;
@@ -485,11 +545,31 @@ export class Understandings {
     return stories;
   }
 
-  /** A part's input with its frames read from the preview copy. */
-  private async pictured(record: MediaRecord, items: ReturnType<typeof partInput>, scratch: string): Promise<ContentBlock[]> {
+  /**
+   * Frames of a video's preview copy. When they cannot be made although the copy can be read, that is this video's
+   * own trouble (`PicturesFailed`); a copy that cannot be read throws its own error, and is waited for as its drive is.
+   */
+  private async framesOf(record: MediaRecord, timesUs: readonly number[], width: number, dir: string, sinceUs: number): Promise<string[]> {
+    const preview = this.registry.derivedPath(record, "proxy.mp4");
+    try {
+      return await this.frames(preview, timesUs, width, dir, this.controller.signal, sinceUs);
+    } catch {
+      if (this.stopped) throw new Stopped();
+      const copy = await open(preview);
+      try {
+        await copy.read(Buffer.alloc(1));
+      } finally {
+        await copy.close();
+      }
+      throw new PicturesFailed();
+    }
+  }
+
+  /** A part's input with its frames read from the preview copy, from where its first shot starts. */
+  private async pictured(record: MediaRecord, items: ReturnType<typeof partInput>, scratch: string, sinceUs: number): Promise<ContentBlock[]> {
     const times = items.flatMap((i) => ("frameUs" in i ? [i.frameUs] : []));
     const dir = await mkdtemp(path.join(/*turbopackIgnore: true*/ scratch, "part-"));
-    const files = await this.frames(this.registry.derivedPath(record, "proxy.mp4"), times, FRAME_WIDTH, dir, this.controller.signal);
+    const files = await this.framesOf(record, times, FRAME_WIDTH, dir, sinceUs);
     const content: ContentBlock[] = [];
     let next = 0;
     for (const item of items) {
@@ -511,12 +591,14 @@ export class Understandings {
     const paid = (await this.ledger.entries()).filter((e) => e.mediaId === record.mediaId && e.analyser === analyser && e.costUsd > 0 && e.at >= since && e.outcome !== "stopped");
     if (paid.length >= MAX_CALLS) throw new NeedsPerson(USED_UP);
     await this.goOn(record.mediaId);
-    // Everything that can fail for want of a file fails before anything is reserved, the keeping of the answer too.
+    // Everything that can fail for want of a file fails before anything is reserved, the keeping of the answer too,
+    // which is tried before the pictures are made as well: they take minutes of work.
+    await probe(dir);
     const input = await request();
     await probe(dir);
     await this.goOn(record.mediaId);
     const reservation = await this.ledger.reserve({ at: this.now(), collectionId: record.collection?.id ?? "", mediaId: record.mediaId, analyser, capUsd: input.capUsd });
-    let outcome: CallOutcome;
+    let outcome: UnderstandingOutcome;
     try {
       outcome = await this.caller(input, this.controller.signal);
     } catch {
@@ -537,12 +619,8 @@ export class Understandings {
     await keeping?.catch(() => undefined);
     await this.ledger.settle(reservation, this.now(), outcome.status === "cancelled" ? "stopped" : keeping ? "summarised" : outcome.status === "uncertain" ? "uncertain" : "failed", costUsd);
     if (outcome.status === "cancelled") throw new Stopped();
-    if (!keeping) throw new CallFailed(costUsd === 0);
-    this.answered++;
-    const failed = this.failures.get(record.mediaId);
-    // Its own answers say nothing about the others'.
-    if (failed) failed.answered++;
-    this.streak = 0;
+    if (!keeping) throw new CallFailed(outcome.status === "failed" && outcome.refused ? "refused" : outcome.status === "uncertain" || costUsd === 0 ? "away" : "unusable");
+    this.streak.clear();
     return keeping;
   }
 
@@ -550,7 +628,7 @@ export class Understandings {
   private async publish(record: MediaRecord, analysis: MediaAnalysis, output: UnderstandingOutput, kept: string): Promise<number> {
     const scratch = await mkdtemp(path.join(tmpdir(), "creatorbrio-stills-"));
     try {
-      const files = await this.frames(this.registry.derivedPath(record, "proxy.mp4"), output.moments.map((m) => m.still.atUs), STILL_WIDTH, scratch, this.controller.signal);
+      const files = await this.framesOf(record, output.moments.map((m) => m.still.atUs), STILL_WIDTH, scratch, output.moments[0].startUs);
       await keepFrames(files, output.moments.map((m) => `${m.id}.jpg`), path.join(/*turbopackIgnore: true*/ kept, STILLS));
       const target = analysisDir(this.registry, record, analyserKey(understandingIdentity(analysis.analysers)));
       await rm(target, { recursive: true, force: true });

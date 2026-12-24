@@ -271,7 +271,8 @@ The types are in `src/types/understanding.ts`, everything else in `src/lib/video
 - **None of it is evidence** for a narrated claim by itself, and none of it is part of `MediaAnalysis` or the library's version, so videos already in production are not changed by it.
   It is read with `readUnderstanding()`.
 - **How a video is watched** (`watch.ts`, `frames.ts`).
-  It is shown in parts of whole shots, at most 190 frames each, 504 pixels wide, from the preview copy: one frame for about every four seconds of a shot and at least one for every shot, each after its shot's number, times and words.
+  It is shown in parts of whole shots, about 190 frames each, 504 pixels wide, from the preview copy: one frame for about every four seconds of a shot and at least one for every shot, each after its shot's number, times and words.
+  A part near the video's end takes a short rest of it along, up to 285 frames, and no part holds more, because the CLI refuses a call of about 500 pictures.
   No shot shows more than 190, so a very long one shows them further apart.
   Each frame is the picture on screen at its time, whatever the copy's frame rate.
   A part is told who was met so far and what happened just before.
@@ -296,19 +297,29 @@ The types are in `src/types/understanding.ts`, everything else in `src/lib/video
   The story is kept there before its stills are made, so a full drive costs no second call.
   A finished understanding or a kept part that cannot be read is waited for, never bought again, and a damaged finished one needs attention until the person's **Try now**.
 - **What bounds the spending** is what goes wrong, as for scene summaries, and there is no total.
-  A call may cost US$3; the same part is paid for at most three times, answers that could not be kept included, then the video needs attention until the person's **Try now**; a call that cost nothing, or three paid ones in a row that gave nothing, makes everything wait, from a minute up to an hour.
+  A call may cost US$3.
+  The same part is paid for at most three times, answers that could not be kept and calls of unknown cost included, then the video needs attention until the person's **Try now**.
+  A call under way when the server is ended counts as one of a part's three, since what it cost is unknown.
   No call is reserved unless the video's parts folder takes a file.
-  A video that has no preview copy, or that failed three times while Claude answered for other videos, needs attention and makes nothing else wait.
+  A video that has no preview copy, or whose finished understanding is damaged, also needs attention until the person acts.
   Its own ledger and lock are in `data/video-media/understanding/` and work as the scene summaries' do.
+- **A failure holds what it belongs to**, and each wait is twice the one before, from a minute up to an hour.
+  Claude's trouble holds everything: a call it did not answer (one that cost nothing and was not refused, or whose cost is unknown) makes everything wait at once.
+  So do three calls in a row that gave nothing: paid answers that could not be used, and requests Claude refused at no cost (HTTP 400, 413 or 422), of which only a video's first counts, so a few videos that are always refused do not hold up the rest again and again.
+  An account out of credit, at its limit or switched off is answered as an invalid request too, and is taken for Claude's trouble.
+  A video's own trouble (its index folder cannot be read or written, its pictures cannot be made, or Claude refused its request) makes only that video wait, while the others go on.
+  It is tried again by itself for as long as it takes, so a drive that comes back, a full disk that is freed or FFmpeg repaired needs no one.
+  From its third such failure it is also shown as needing attention, with why, while it waits; **Try now** starts its count and its wait over.
+  Videos that never failed go first, then the one that failed longest ago, so none starves the rest.
 - **Pausing.**
   A long series uses the person's Claude sign-in for hours, so Media Library can pause it, for every collection.
   The calls under way are finished and kept, no other is started, and the pause lasts through restarts (`paused` in the same folder, and one that cannot be read counts as paused).
-  A folder the person paused holds its videos too, the one in hand included, as does a wait after failures.
+  A folder the person paused holds its videos too, the one in hand included, as does a wait for everything after failures.
   `CREATORBRIO_UNDERSTANDING=off` in the server's environment makes no call at all.
 
 | Route | Answers |
 |---|---|
-| `GET /api/video/library/collections/[id]/understanding` | each video's state (`waiting`, `pending`, `running` with the share watched, `understood` with its moments, `attention` with why), whether it is paused, what is in the way and the cost of all collections |
+| `GET /api/video/library/collections/[id]/understanding` | each video's state (`waiting`, `pending`, `running` with the share watched, `understood` with its moments, `attention` with why, and `retrying` when it is still tried by itself), whether it is paused, what is in the way and the cost of all collections |
 | `POST /api/video/library/collections/[id]/understanding` | `{ action: "pause" \| "resume" \| "retry" }`; pausing and resuming are for every collection |
 | `GET /api/video/library/media/[id]/understanding` | the moments and story; 409 `not_ready` before there is one |
 | `GET /api/video/library/media/[id]/moments/[momentId]/still` | the moment's still, also for a page's image |

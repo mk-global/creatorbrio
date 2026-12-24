@@ -8,7 +8,7 @@ import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { analyserKey, SHOTS, SHOTS_FILE, SUBTITLES } from "@/lib/video/library/analysers";
 import { MAX_CALLS, type CallOutcome } from "@/lib/video/library/scene-run";
@@ -17,11 +17,12 @@ import { SceneSpendLedger } from "@/lib/video/library/scene-spend";
 import { sentencesOf } from "@/lib/video/library/scenes";
 import { readAnalysis } from "@/lib/video/library/snapshot";
 import { clean, jsonObject } from "@/lib/video/library/understanding/answer";
-import { lastResult, understandingArgs, type UnderstandingRequest } from "@/lib/video/library/understanding/caller";
+import { claudeUnderstandingCaller, lastResult, understandingArgs, type UnderstandingOutcome, type UnderstandingRequest } from "@/lib/video/library/understanding/caller";
 import { Understandings, understandingEnabled, type UnderstandingOptions } from "@/lib/video/library/understanding/run";
 import { knownPeople, storyFromAnswer } from "@/lib/video/library/understanding/story";
 import { momentsFit, readUnderstanding, stillPath, understandingIdentity } from "@/lib/video/library/understanding/store";
 import { frameTimes, PART_FRAMES, partEnd, partFromAnswer, partInput } from "@/lib/video/library/understanding/watch";
+import { CollectionStore } from "@/lib/video/media/collections";
 import { MediaRegistry } from "@/lib/video/media/registry";
 import type { Shot } from "@/types/source-library";
 import { analysedFilm, DIALOGUE, filmCollection, objectDir, S, sceneMediaId, SHOTS_A, shotsOf, transcript } from "./helpers/scene-fixtures";
@@ -162,6 +163,26 @@ it("asks the CLI with no tools, settings, memory or session, and reads its last 
   expect([understandingEnabled({ NODE_ENV: "test" }), understandingEnabled({ NODE_ENV: "test", CREATORBRIO_UNDERSTANDING: "off" })]).toEqual([true, false]);
 });
 
+it("marks a request Claude would not take and did not charge for as refused, and nothing else", async () => {
+  const cli = path.join(work, "claude");
+  await writeFile(cli, `#!/bin/sh\ncat > /dev/null\nprintf '%s\\n' "$STUB_RESULT"\nexit 1\n`, { mode: 0o755 });
+  vi.stubEnv("CLAUDE_CLI_PATH", cli);
+  const refused: boolean[] = [];
+  for (const [status, costUsd] of [[400, 0], [413, 0], [422, 0], [401, 0], [429, 0], [529, 0], [undefined, 0], [400, 0.2]] as const) {
+    vi.stubEnv("STUB_RESULT", JSON.stringify({ type: "result", is_error: true, total_cost_usd: costUsd, api_error_status: status }));
+    const outcome = await claudeUnderstandingCaller()({ system: "prompt", content: [], capUsd: 3 }, new AbortController().signal);
+    expect([outcome.status, outcome.costUsd]).toEqual(["failed", costUsd]);
+    refused.push(outcome.refused === true);
+  }
+  // An account out of credit or at its limit is answered as an invalid request, and is no fault of the video.
+  for (const result of ["Credit balance is too low", "You have reached your specified API usage limits.", "This organization has been disabled."]) {
+    vi.stubEnv("STUB_RESULT", JSON.stringify({ type: "result", is_error: true, total_cost_usd: 0, api_error_status: 400, result }));
+    refused.push((await claudeUnderstandingCaller()({ system: "prompt", content: [], capUsd: 3 }, new AbortController().signal)).refused === true);
+  }
+  vi.unstubAllEnvs();
+  expect(refused).toEqual([true, true, true, false, false, false, false, false, false, false, false]);
+});
+
 // ---------------------------------------------------------------------------
 
 let work: string;
@@ -183,12 +204,14 @@ const registry = () => new MediaRegistry({ dataDir });
 const ledger = () => new SceneSpendLedger(registry(), "understanding");
 const ok = (value: unknown, costUsd = 0.4): CallOutcome => ({ status: "succeeded", output: JSON.stringify(value), costUsd });
 const FREE: CallOutcome = { status: "failed", costUsd: 0, message: "signed out" };
+const HUNG: CallOutcome = { status: "uncertain", costUsd: null, message: "the model call timed out" };
+const REFUSED: UnderstandingOutcome = { status: "failed", costUsd: 0, message: "refused", refused: true };
 const STORY = { synopsis: "It happens.", people: [{ name: "Thom", named: true, notes: [], evidence: "Thom", look: "red scarf", role: "pilot", arc: "" }], threads: [], links: [], relationships: [], themes: [], corrections: [] };
 
 /** A model that watches each part as two moments and tells the whole, unless `outcome` says otherwise. */
-function model(outcome: (call: number, request: UnderstandingRequest) => CallOutcome | null | Promise<CallOutcome | null> = () => null) {
+function model(outcome: (call: number, request: UnderstandingRequest) => UnderstandingOutcome | null | Promise<UnderstandingOutcome | null> = () => null) {
   const calls: string[] = [];
-  const caller = async (request: UnderstandingRequest): Promise<CallOutcome> => {
+  const caller = async (request: UnderstandingRequest): Promise<UnderstandingOutcome> => {
     const text = request.content.flatMap((c) => (c.type === "text" ? [c.text] : [])).join("\n");
     calls.push(text);
     const said = await outcome(calls.length, request);
@@ -302,8 +325,11 @@ describe("understanding every collected video", () => {
     const parts = (await readdir(path.join(objectDir(dataDir, a), "analysis", kept))).filter((n) => n.startsWith("part-"));
     expect(parts).toHaveLength(2);
     const second = model();
-    await look(server(second.caller));
+    const leads: number[] = [];
+    await look(server(second.caller, { frames: async (file, times, width, dir, signal, sinceUs) => (width === 504 && leads.push(times[0] - sinceUs), frames!(file, times, width, dir, signal, sinceUs)) }));
     expect(second.calls.some((c) => c.includes("shots 1 to"))).toBe(false);
+    // Read from where each part's first shot starts: its first picture is the middle of that shot.
+    expect(leads).toEqual([2 * S, 2 * S]);
     expect(momentsFit((await understood(a))!.moments, numbered(450))).toBe(true);
   });
 
@@ -311,7 +337,7 @@ describe("understanding every collected video", () => {
     const [a] = await films(SHOTS_A, 1);
     const { caller, calls } = model();
     let broken = true;
-    const u = server(caller, { backoff: () => 60_000, frames: async (file, times, width, dir, signal) => (width === 640 && broken ? Promise.reject(new Error("full")) : frames!(file, times, width, dir, signal)) });
+    const u = server(caller, { backoff: () => 60_000, frames: async (...args) => (args[2] === 640 && broken ? Promise.reject(new Error("full")) : frames!(...args)) });
     await look(u);
     expect([u.of(a).state, calls.length]).toEqual(["pending", 2]);
     broken = false;
@@ -320,12 +346,17 @@ describe("understanding every collected video", () => {
     expect([u.of(a).state, calls.length]).toEqual(["understood", 2]);
   });
 
-  it("holds a call that cost nothing against no video, and waits before asking anything again", async () => {
+  it.each([
+    ["cost nothing", FREE],
+    ["gave no cost, as a hung one does not", HUNG],
+  ])("holds a call that %s against no video, and waits at once before asking anything again", async (_, outcome) => {
     const ids = await films(SHOTS_A, 3);
-    const { caller, calls } = model(() => FREE);
+    const { caller, calls } = model(() => outcome);
     const u = server(caller, { backoff: () => 60_000 });
     await look(u, 3);
     expect(calls).toHaveLength(1);
+    // A call of unknown cost still counts at what it may have cost.
+    expect(await ledger().spentUsd()).toBe(outcome.costUsd ?? 3);
     expect(u.trouble()?.message).toContain("signed in");
     expect(ids.map((id) => u.of(id).state)).toEqual(["pending", "pending", "pending"]);
   });
@@ -431,11 +462,11 @@ describe("what goes wrong around a paid call", () => {
     const { caller, calls } = model(async () => (await chmod(parts, 0o500), null));
     const u = server(caller, waits);
     await goOn(u, 4);
-    expect([calls.length, u.of(a).state, await ledger().entries()]).toEqual([0, "pending", []]);
-    expect(u.trouble()?.message).toContain("index folder");
+    expect([calls.length, u.of(a), await ledger().entries()]).toEqual([0, { state: "attention", message: expect.stringContaining("index folder"), retrying: true }, []]);
+    expect(u.trouble()).toBeNull();
     u.stop();
-    // Now the folder takes a file while the pictures are read, and none once the answer is there.
-    const next = server(caller, { ...waits, frames: async (...args) => (await chmod(parts, 0o700), frames!(...args)) });
+    // Now the folder takes a file until the call is made, and none once the answer is there.
+    const next = server(caller, { ...waits, held: async () => (await chmod(parts, 0o700), new Set()) });
     await goOn(next, 8);
     await chmod(parts, 0o700);
     expect([calls.length, next.of(a)]).toEqual([MAX_CALLS, { state: "attention", message: expect.stringContaining("used or kept") }]);
@@ -539,8 +570,8 @@ describe("what goes wrong around a paid call", () => {
     const { caller, calls } = model();
     const u = server(caller, waits);
     await goOn(u, 4);
-    expect([calls.length, u.of(a).state, u.of(b).state]).toEqual([0, "pending", "pending"]);
-    expect(u.trouble()?.message).toContain("index folder");
+    const shown = { state: "attention", message: expect.stringContaining("index folder"), retrying: true };
+    expect([calls.length, u.of(a), u.of(b), u.trouble()]).toEqual([0, shown, shown, null]);
   });
 
   it("leaves for the person a video without its preview copy, holding nothing up", async () => {
@@ -558,13 +589,214 @@ describe("what goes wrong around a paid call", () => {
     expect(u.of(a).state).toBe("understood");
   });
 
-  it("leaves for the person a video that keeps failing while others are answered", async () => {
-    const [a, b] = await films(SHOTS_A, 2);
-    const u = server(model().caller, { ...waits, frames: async (file, ...rest) => (file.includes(a) ? Promise.reject(new Error("unreadable")) : frames!(file, ...rest)) });
-    await goOn(u, 2);
-    expect([u.of(a).state, u.of(b).state]).toEqual(["pending", "understood"]);
+  it.each([
+    ["pictures", "its pictures could not be made"],
+    ["folder", "its index folder cannot be read or written"],
+    ["refusal", "Claude refused its pictures or words"],
+  ])("keeps one video's own trouble to itself, shows it, and goes on trying it until it heals: %s", async (kind, why) => {
+    const [bad, second, third, elsewhere] = [1, 2, 3, 4].map(sceneMediaId);
+    await film(bad, shotsOf(4, 4));
+    for (const id of [second, third, elsewhere]) await film(id, SHOTS_A);
+    await filmCollection(dataDir, [bad, second, third]);
+    await filmCollection(dataDir, [elsewhere], "film-2");
+    let broken = true;
+    // Something stands where its parts folder goes.
+    if (kind === "folder") await writeFile(partsOf(bad), "in the way");
+    const { caller } = model((_, request) => (broken && kind === "refusal" && textOf(request).includes("shots 1 to 2.") ? REFUSED : null));
+    const events: string[] = [];
+    const counts: number[] = [];
+    const u = server(caller, {
+      log: (event) => events.push(event),
+      backoff: (n) => (counts.push(n), 50),
+      frames: async (file, ...rest) => (broken && kind === "pictures" && file.includes(bad) ? Promise.reject(new Error("no FFmpeg")) : frames!(file, ...rest)),
+    });
+    await look(u);
+    expect([second, third, elsewhere].map((id) => u.of(id).state)).toEqual(["understood", "understood", "understood"]);
+    const soon = { timeout: 4_000, interval: 5 };
+    await vi.waitFor(() => expect(counts.length).toBeGreaterThanOrEqual(5), soon);
+    await vi.waitFor(() => expect(u.of(bad)).toEqual({ state: "attention", message: expect.stringContaining(why), retrying: true }), soon);
+    // Tried again and again, its wait grew by its own count, and nothing else was ever made to wait, however often it failed.
+    expect([counts.slice(0, 5), u.trouble(), events.includes("understanding_waiting")]).toEqual([[1, 2, 3, 4, 5], null, false]);
+    broken = false;
+    if (kind === "folder") await rm(partsOf(bad));
+    // Nobody presses anything.
+    await vi.waitFor(() => expect(u.of(bad).state).toBe("understood"), soon);
+  });
+
+  it.each([
+    ["refused", REFUSED],
+    ["answered at no cost every time", FREE],
+  ])("lets no first video that is %s starve the others after a usage limit", async (_, always) => {
+    const [, b, c] = await apart(shotsOf(4, 4), SHOTS_A, SHOTS_A);
+    let limit = true;
+    const { caller } = model((_, request) => (textOf(request).includes("shots 1 to 2.") ? always : limit ? FREE : null));
+    const u = server(caller, { ...waits, lanes: 1 });
+    await goOn(u, 3);
+    limit = false;
+    await goOn(u, 3);
+    expect([u.of(b).state, u.of(c).state]).toEqual(["understood", "understood"]);
+  });
+
+  it("makes everything wait when Claude refuses one video after another, rather than trying every one", async () => {
+    await films(SHOTS_A, 5);
+    const { caller, calls } = model(() => REFUSED);
+    const u = server(caller, waits);
+    await look(u);
+    expect([calls.length, u.trouble()?.message]).toEqual([3, expect.stringContaining("Claude refused the last requests")]);
+  });
+
+  it("lets videos Claude keeps refusing make everything wait once, not again at every try", async () => {
+    const [a, b, c, healthy] = await apart(shotsOf(4, 4), shotsOf(4, 4), shotsOf(4, 4), SHOTS_A);
+    const tries: number[] = [];
+    let waitings = 0;
+    const { caller } = model((_, request) => (textOf(request).includes("shots 1 to 2.") ? (tries.push(1), REFUSED) : null));
+    const u = server(caller, { backoff: () => 20, log: (event) => void (event === "understanding_waiting" && waitings++) });
+    u.wake();
+    await vi.waitFor(() => expect(tries.length).toBeGreaterThanOrEqual(15), { timeout: 4_000, interval: 5 });
+    expect([waitings, u.of(healthy).state]).toEqual([1, "understood"]);
+    expect([a, b, c].map((id) => u.of(id).state)).not.toContain("understood");
+  });
+
+  it("says why a video waits only while it waits", async () => {
+    const [a] = await films(SHOTS_A, 1);
+    const u = server(model().caller, { ...waits, frames: async () => Promise.reject(new Error("no FFmpeg")) });
+    await goOn(u, 3);
+    expect(u.of(a).state).toBe("attention");
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 61_000);
+    try {
+      expect(u.of(a)).toEqual({ state: "pending" });
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("takes two lanes that meet the same outage for one", async () => {
+    await apart(SHOTS_A, SHOTS_A);
+    const counts: number[] = [];
+    let both!: () => void;
+    const underWay = new Promise<void>((r) => (both = r));
+    const { caller } = model(async (call) => {
+      if (call === 2) both();
+      await underWay;
+      return FREE;
+    });
+    await look(server(caller, { backoff: (n) => (counts.push(n), 60_000) }));
+    expect(counts).toEqual([1, 1]);
+  });
+
+  it("gives a lane its next video when a wait is over, without waiting for the other lane to end", async () => {
+    const [long, , c] = await apart(numbered(7), shotsOf(4, 4), SHOTS_A);
+    let over!: () => void;
+    const end = new Promise<void>((r) => (over = r));
+    let failed = false;
+    const { caller } = model(async (_, request) => {
+      const text = textOf(request);
+      if (text.includes("shots 1 to 7.")) await end;
+      return text.includes("shots 1 to 2.") && !failed ? ((failed = true), FREE) : null;
+    });
+    const u = server(caller, { backoff: () => 30, recheckMs: 20 });
+    u.wake();
+    await vi.waitFor(() => expect(u.of(c).state).toBe("understood"), { timeout: 4_000, interval: 5 });
+    expect(u.of(long).state).toBe("running");
+    over();
+    await u.idle();
+  });
+
+  it.skipIf(asRoot)("makes no pictures for a folder that takes no file", async () => {
+    const [a] = await films(SHOTS_A, 1);
+    await mkdir(partsOf(a), { recursive: true });
+    await chmod(partsOf(a), 0o500);
+    let made = 0;
+    const u = server(model().caller, { ...waits, frames: async (...args) => (made++, frames!(...args)) });
+    await look(u);
+    await chmod(partsOf(a), 0o700);
+    expect([made, u.of(a).state]).toEqual([0, "pending"]);
+  });
+
+  it("asks Try now to start a shown video's count and wait over", async () => {
+    const [a] = await films(SHOTS_A, 1);
+    let broken = true;
+    let tries = 0;
+    const u = server(model().caller, { ...waits, frames: async (...args) => (tries++, broken ? Promise.reject(new Error("no FFmpeg")) : frames!(...args)) });
+    await goOn(u, 3);
+    expect([tries, u.of(a).state]).toEqual([3, "attention"]);
+    u.retry([a]);
+    await u.idle();
+    // Tried at once, and failed once since: waiting again, and no longer shown.
+    expect([tries, u.of(a)]).toEqual([4, { state: "pending" }]);
+    broken = false;
     await goOn(u, 1);
-    expect([u.of(a), u.trouble()]).toEqual([{ state: "attention", message: expect.stringContaining("failed 3 times") }, null]);
+    expect(u.of(a).state).toBe("understood");
+  });
+
+  it("never sets a video aside for calls that failed, however many outages it meets with others answered between", async () => {
+    const [a, b] = await films(SHOTS_A, 2);
+    let answers = 0;
+    const { caller } = model(() => (answers-- > 0 ? null : FREE));
+    const u = server(caller, { ...waits, lanes: 1 });
+    await goOn(u, 8);
+    // Claude is back long enough for a video added since, then gone again.
+    const c = sceneMediaId(3);
+    await film(c, SHOTS_A);
+    await filmCollection(dataDir, [c], "film-2");
+    answers = 2;
+    await goOn(u, 1);
+    expect(u.of(c).state).toBe("understood");
+    await goOn(u, 8);
+    expect([u.of(a).state, u.of(b).state]).toEqual(["pending", "pending"]);
+    answers = Infinity;
+    await goOn(u, 1);
+    expect([u.of(a).state, u.of(b).state]).toEqual(["understood", "understood"]);
+  });
+
+  it("never sets a video aside for good for a drive that goes away while its pictures are read", async () => {
+    const [a, b] = await films(SHOTS_A, 2);
+    const preview = path.join(objectDir(dataDir, a), "proxy.mp4");
+    let away = true;
+    const u = server(model().caller, {
+      ...waits,
+      lanes: 1,
+      // It goes once the preview copy was found: no picture is made and the copy cannot be read.
+      frames: async (file, ...rest) => (away && file.includes(a) ? (await rm(preview), Promise.reject(new Error("gone"))) : frames!(file, ...rest)),
+    });
+    for (let i = 0; i < 6; i++) {
+      await goOn(u, 1);
+      await writeFile(preview, "a preview copy");
+    }
+    expect([u.of(a), u.of(b).state, u.trouble()]).toEqual([{ state: "attention", message: expect.stringContaining("index folder"), retrying: true }, "understood", null]);
+    away = false;
+    await goOn(u, 1);
+    expect(u.of(a).state).toBe("understood");
+  });
+
+  it("asks about a short opening followed by long takes in parts the CLI takes", async () => {
+    const shots = shotsOf(...Array.from({ length: 30 }, () => 4), ...Array.from({ length: 5 }, () => 600));
+    const [a] = await films(shots, 1);
+    const pictures: number[] = [];
+    const { caller } = model((_, request) => (pictures.push(request.content.filter((c) => c.type === "image").length), null));
+    const u = server(caller);
+    await look(u);
+    expect(Math.max(...pictures)).toBeLessThanOrEqual(PART_FRAMES * 1.5);
+    expect(u.of(a).state).toBe("understood");
+    expect(momentsFit((await understood(a))!.moments, shots)).toBe(true);
+  });
+
+  it.each([
+    ["for everything", FREE],
+    ["of one video", REFUSED],
+  ])("does not look again and again when a wait %s runs out while it is paused", async (_, outcome) => {
+    await films(SHOTS_A, 1);
+    let u: Understandings | null = null;
+    const { caller } = model(async () => (await u!.pause(), outcome));
+    u = server(caller, { backoff: () => 50 });
+    await look(u);
+    const reads = vi.spyOn(CollectionStore.prototype, "list");
+    await new Promise((r) => setTimeout(r, 300));
+    const looks = reads.mock.calls.length;
+    reads.mockRestore();
+    // At most the one look as the wait ends, and a wait that ran out is not reported.
+    expect(looks).toBeLessThanOrEqual(1);
+    expect(u!.trouble()).toBeNull();
   });
 
   it("makes no call while another server holds the library's lock", async () => {
@@ -587,6 +819,17 @@ describe("what goes wrong around a paid call", () => {
     await look(server(model().caller));
     expect((await ledger().entries()).map((e) => e.outcome)).toEqual(["uncertain", "summarised", "summarised"]);
     expect(await ledger().spentUsd()).toBeCloseTo(3.9);
+  });
+
+  it.skipIf(asRoot)("says so when the folder of its record takes no file at all", async () => {
+    await films(SHOTS_A, 1);
+    await mkdir(books(), { recursive: true });
+    await chmod(books(), 0o500);
+    const { caller, calls } = model();
+    const u = server(caller, waits);
+    await look(u);
+    await chmod(books(), 0o700);
+    expect([calls.length, u.trouble()?.message]).toEqual([0, expect.stringContaining("record of what this costs")]);
   });
 
   it.skipIf(asRoot)("makes no call when what it may cost cannot be written down", async () => {

@@ -2,10 +2,11 @@
  * Watching a video in parts (#534): what one call is shown and how its answer
  * becomes moments. Pure; `run.ts` makes the frames and the calls.
  *
- * - A part is a run of whole shots of at most `PART_FRAMES` pictures. Each
- *   shot is shown with its number and times, the words said in it and one
- *   frame, or one about every four seconds of a longer shot, so that what
- *   changes within it can be seen.
+ * - A part is a run of whole shots of at most `PART_FRAMES` pictures; one
+ *   near the video's end also takes a short rest of it, up to half as many
+ *   again. Each shot is shown with its number and times, the words said in it
+ *   and one frame, or one about every four seconds of a longer shot, so that
+ *   what changes within it can be seen.
  * - A part is told who has been met so far, in this video and in others of
  *   its collection, and what happened just before, so names and stories carry
  *   over. The last moment of a part may be cut by the part's end: it is left
@@ -19,9 +20,9 @@ import { MOMENT_KINDS, PERSON_BASES, type Moment, type MomentPerson } from "@/ty
 import type { Sentence } from "../scenes";
 import { AnswerRefused, clean, listOf, oneOf } from "./answer";
 
-/** The most pictures one part shows. */
+/** The most pictures one part shows, short of a rest of the video it takes along. */
 export const PART_FRAMES = 190;
-/** A part this close to the video's end takes the rest of it, rather than leaving a scrap. */
+/** A part this close to the video's end takes the rest of it, rather than leaving a scrap, unless that shows too many pictures. */
 const LAST_SHOTS = 25;
 /** One frame for about this much of a shot. */
 const FRAME_EVERY_US = 4_000_000;
@@ -59,7 +60,10 @@ export function partEnd(shots: readonly Shot[], from: number): number {
   let frames = 0;
   let end = from;
   while (end < shots.length && (end === from || frames + frameTimes(shots[end]).length <= PART_FRAMES)) frames += frameTimes(shots[end++]).length;
-  return shots.length - end < LAST_SHOTS && end - from > LAST_SHOTS ? shots.length : end;
+  if (shots.length - end >= LAST_SHOTS || end - from <= LAST_SHOTS) return end;
+  // The CLI refuses a call of about 500 pictures, and a few long last shots can show far more than that.
+  const whole = shots.slice(end).reduce((sum, shot) => sum + frameTimes(shot).length, frames);
+  return whole <= PART_FRAMES * 1.5 ? shots.length : end;
 }
 
 export const WATCH_SYSTEM_PROMPT = `You are the film librarian of a studio that makes commentary, character studies and documentaries from footage. You watch one part of a film or episode and write down its moments, so that months later an editor who has never seen it can find the right few seconds by asking for what happens, what is shown, or what it means.

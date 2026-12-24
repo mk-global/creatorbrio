@@ -24,8 +24,16 @@ export interface UnderstandingRequest {
   capUsd: number;
 }
 
+/** How a call ended. `refused`: Claude would not take this very request, its pictures or words, and charged nothing. */
+export type UnderstandingOutcome = CallOutcome & { refused?: true };
+
 /** One call: the Claude CLI by default, a stand-in in tests. A success's `output` is the answer's text. */
-export type UnderstandingCaller = (request: UnderstandingRequest, signal: AbortSignal) => Promise<CallOutcome>;
+export type UnderstandingCaller = (request: UnderstandingRequest, signal: AbortSignal) => Promise<UnderstandingOutcome>;
+
+/** The API's statuses that are about the request itself: invalid, too large, unprocessable. Not those of a sign-in, a limit or an outage. */
+const REFUSED_STATUS: readonly unknown[] = [400, 413, 422];
+/** An account out of credit, at its spending limit or switched off is answered as an invalid request too. */
+const ABOUT_THE_ACCOUNT = /credit balance|usage limit|spend(ing)? limit|organization/i;
 
 /** The CLI's arguments for one call; the pictures arrive on standard input with the words. */
 export function understandingArgs(system: string, capUsd: number, model = UNDERSTANDING_MODEL, effort = UNDERSTANDING_EFFORT): string[] {
@@ -56,7 +64,7 @@ export function understandingArgs(system: string, capUsd: number, model = UNDERS
 }
 
 /** The last result the CLI's event stream reports, or null. */
-export function lastResult(stdout: string): (ReturnType<typeof parseStructuredResult> & { result?: unknown }) | null {
+export function lastResult(stdout: string): (ReturnType<typeof parseStructuredResult> & { result?: unknown; api_error_status?: unknown }) | null {
   for (const line of stdout.trimEnd().split("\n").reverse()) {
     if (!line.includes('"type":"result"')) continue;
     return parseStructuredResult(line);
@@ -79,7 +87,8 @@ export function claudeUnderstandingCaller(): UnderstandingCaller {
       const cost = result?.total_cost_usd;
       if (!result || typeof cost !== "number" || !Number.isFinite(cost) || cost < 0) return { status: "uncertain", costUsd: null, message: "the Claude CLI reported no cost" };
       if (outcome.exitCode === 0 && !result.is_error && typeof result.result === "string") return { status: "succeeded", output: result.result, costUsd: cost };
-      return { status: "failed", costUsd: cost, message: result.subtype === "error_max_budget_usd" ? "the call reached its spending cap" : "the model call did not return a usable answer" };
+      const refused = cost === 0 && REFUSED_STATUS.includes(result.api_error_status) && !ABOUT_THE_ACCOUNT.test(String(result.result));
+      return { status: "failed", costUsd: cost, message: result.subtype === "error_max_budget_usd" ? "the call reached its spending cap" : "the model call did not return a usable answer", ...(refused && { refused }) };
     } finally {
       await rm(workDir, { recursive: true, force: true });
     }

@@ -38,16 +38,16 @@ describe.skipIf(FFMPEG_MISSING)(`frames of a preview copy${FFMPEG_MISSING ? ` (s
   const secondOf = async (file: string) => ((await lumaOf(file)) - 20) / 10;
 
   /** Which pictures of a clip came back for some seconds, in a clip whose n-th picture is `base + step * n` bright. */
-  async function picturesAt(source: string, output: string[], seconds: number[], base: number, step: number, name: string): Promise<number[]> {
+  async function picturesAt(source: string, output: string[], seconds: number[], base: number, step: number, name: string, shotStart = 0): Promise<number[]> {
     const file = path.join(dir, `${name}.mp4`);
     await run(toolPath("ffmpeg")!, ["-v", "error", "-y", "-f", "lavfi", "-i", `${source},format=yuv420p,geq=lum='${base}+${step}*N':cb=128:cr=128`, ...output, "-c:v", "libx264", "-qp", "4", "-pix_fmt", "yuv420p", file]);
-    const files = await extractFrames(file, seconds.map((s) => Math.round(s * S)), 160, path.join(dir, `${name}-${seconds[0]}`), signal);
+    const files = await extractFrames(file, seconds.map((s) => Math.round(s * S)), 160, path.join(dir, `${name}-${seconds[0]}`), signal, shotStart * S);
     return Promise.all(files.map(async (f) => Math.round(((await lumaOf(f)) - base) / step)));
   }
 
   it("gives the frame at each time asked for, in order, from the middle of a video too", async () => {
     for (const [name, seconds] of [["whole", [0, 0.5, 3, 3.2, 11, 19]], ["middle", [12, 12.05, 15.5]]] as const) {
-      const files = await extractFrames(clip, seconds.map((s) => s * S), 160, path.join(dir, name), signal);
+      const files = await extractFrames(clip, seconds.map((s) => s * S), 160, path.join(dir, name), signal, name === "middle" ? 11 * S : 0);
       expect(files).toHaveLength(seconds.length);
       const got = await Promise.all(files.map(secondOf));
       for (const [i, s] of seconds.entries()) expect(Math.abs(got[i] - s), `${name} at ${s} s was ${got[i]} s`).toBeLessThan(0.3);
@@ -56,13 +56,13 @@ describe.skipIf(FFMPEG_MISSING)(`frames of a preview copy${FFMPEG_MISSING ? ` (s
 
   it("gives as many frames as a whole part shows", async () => {
     const seconds = Array.from({ length: PART_FRAMES }, (_, i) => (i * 19) / PART_FRAMES);
-    const files = await extractFrames(clip, seconds.map((s) => Math.round(s * S)), 160, path.join(dir, "part"), signal);
+    const files = await extractFrames(clip, seconds.map((s) => Math.round(s * S)), 160, path.join(dir, "part"), signal, 0);
     expect(files).toHaveLength(PART_FRAMES);
     for (const i of [0, 99, 100, PART_FRAMES - 1]) expect(Math.abs((await secondOf(files[i])) - seconds[i])).toBeLessThan(0.3);
   });
 
   it("gives the last frame for a time past the end, and keeps one frame under two names", async () => {
-    const files = await extractFrames(clip, [18 * S, 19.99 * S, 19.99 * S], 160, path.join(dir, "end"), signal);
+    const files = await extractFrames(clip, [18 * S, 19.99 * S, 19.99 * S], 160, path.join(dir, "end"), signal, 18 * S);
     expect(files).toHaveLength(3);
     const kept = path.join(dir, "kept");
     await keepFrames(files, ["a.jpg", "b.jpg", "c.jpg"], kept);
@@ -70,18 +70,28 @@ describe.skipIf(FFMPEG_MISSING)(`frames of a preview copy${FFMPEG_MISSING ? ` (s
     expect((await readFile(path.join(kept, "c.jpg"))).subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
   });
 
+  it("holds the last picture for a time after the pictures end, as when the sound goes on", async () => {
+    expect(await picturesAt("color=black:s=320x180:r=2:d=6", [], [4.2, 9, 30], 20, 18, "past", 4)).toEqual([8, 11, 11]);
+  });
+
   it("gives the picture on screen at each time at a low frame rate", async () => {
     expect(await picturesAt("color=black:s=320x180:r=2:d=6", [], [0.2, 1.4, 2.6, 3.9, 5.4, 5.99], 20, 18, "low")).toEqual([0, 2, 5, 7, 10, 11]);
   });
 
   it("gives the picture on screen at each time when pictures are held for long, as in a screen recording", async () => {
-    const at = (seconds: number[]) => picturesAt("color=black:s=320x180:r=1/20:d=100", ["-fps_mode", "vfr", "-g", "1"], seconds, 40, 40, "held");
+    const at = (seconds: number[], shotStart?: number) => picturesAt("color=black:s=320x180:r=1/20:d=100", ["-fps_mode", "vfr", "-g", "1"], seconds, 40, 40, "held", shotStart);
     expect(await at([5, 39.9, 41, 79])).toEqual([0, 1, 2, 3]);
     // Read from the middle, where the picture on screen began long before the first time.
-    expect(await at([59, 81, 99.5])).toEqual([2, 4, 4]);
+    expect(await at([59, 81, 99.5], 40)).toEqual([2, 4, 4]);
+  });
+
+  it("reads from the start of the shot, so a picture held for longer than half a minute is not missed", async () => {
+    const at = (seconds: number[], shotStart: number) => picturesAt("color=black:s=320x180:r=1/60:d=240", ["-fps_mode", "vfr", "-g", "1"], seconds, 40, 40, "minute", shotStart);
+    expect(await at([100, 119, 121], 60)).toEqual([1, 1, 2]);
+    expect(await at([179, 239], 120)).toEqual([2, 3]);
   });
 
   it("fails when there is no frame at all, rather than going on without pictures", async () => {
-    await expect(extractFrames(clip, [60 * S], 160, path.join(dir, "none"), signal)).rejects.toThrow();
+    await expect(extractFrames(clip, [60 * S], 160, path.join(dir, "none"), signal, 60 * S)).rejects.toThrow();
   });
 });

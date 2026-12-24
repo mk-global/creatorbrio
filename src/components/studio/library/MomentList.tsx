@@ -62,7 +62,7 @@ export function MomentList({ mediaId, onPlay }: { mediaId: string; onPlay: (mome
           </select>
         </div>
       </div>
-      {shown.length === 0 && <p className="mt-4 text-[14px] text-graphite">No moment is both.</p>}
+      {shown.length === 0 && <p className="mt-4 text-[14px] text-graphite">No moment matches.</p>}
       <ul className="mt-4 divide-y divide-rule" aria-label="Moments">
         {shown.map((m) => (
           <MomentRow key={m.id} mediaId={mediaId} moment={m} onPlay={onPlay} />

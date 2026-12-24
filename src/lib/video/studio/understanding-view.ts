@@ -11,31 +11,36 @@ export function understandingCounts(view: CollectionUnderstandingView) {
   const done = count("understood");
   const left = count("pending", "running");
   const attention = count("attention");
-  return { done, left, attention, ready: done + left + attention };
+  // What CreatorBrio goes on with by itself: some that need attention are still tried.
+  const coming = left + view.media.filter((m) => m.retrying).length;
+  return { done, left, attention, coming, ready: done + left + attention };
 }
 
 /** Whether the view will change without the person doing anything, so the page reads it again. */
-export const understandingMoving = (view: CollectionUnderstandingView): boolean => !view.ready || view.media.some((m) => m.state === "running") || (view.enabled && !view.paused && understandingCounts(view).left > 0);
+export const understandingMoving = (view: CollectionUnderstandingView): boolean => !view.ready || view.media.some((m) => m.state === "running") || (view.enabled && !view.paused && understandingCounts(view).coming > 0);
 
 /** What is happening, in a sentence. `nameOf` names a video; `held` is true while its folder is paused by the person. */
 export function understandingStatus(view: CollectionUnderstandingView, nameOf: (mediaId: string) => string, held: boolean): string {
   if (!view.ready) return "Checking which videos were watched.";
-  const { left, attention, ready } = understandingCounts(view);
+  const { left, attention, coming, ready } = understandingCounts(view);
   if (ready === 0) return "Each video is watched once it is ready.";
   const running = view.media.filter((m) => m.state === "running");
   if (running.length > 0) {
     const names = running.map((m) => `${nameOf(m.mediaId)}${m.watched ? ` (${Math.round(m.watched * 100)}%)` : ""}`).join(" and ");
     return view.paused ? `Pausing. The part of ${names} in hand is finished first.` : `Watching ${names}.`;
   }
-  if (left > 0 && !view.enabled) return "Watching is turned off on this server.";
-  if (left > 0 && view.paused) return "Paused. What was watched is kept.";
-  if (left > 0) return view.trouble ? "Waiting to go on." : held ? "Paused with the folder." : "Waiting for its turn.";
+  if (coming > 0 && !view.enabled) return "Watching is turned off on this server.";
+  if (coming > 0 && view.paused) return "Paused. What was watched is kept.";
+  if (coming > 0 && view.trouble) return "Waiting to go on.";
+  if (coming > 0 && held) return "Paused with the folder.";
+  if (left > 0) return "Waiting for its turn.";
+  if (coming > 0) return "Finished for now, except the videos listed below.";
   return attention > 0 ? "Finished, except the videos listed below." : "Every ready video was watched.";
 }
 
 /** Why it is waited for and when it goes on, or null. */
 export function understandingTrouble(view: CollectionUnderstandingView, now: number = Date.now()): string | null {
-  if (!view.trouble || !view.enabled || view.paused || understandingCounts(view).left === 0) return null;
+  if (!view.trouble || !view.enabled || view.paused || understandingCounts(view).coming === 0) return null;
   const at = Date.parse(view.trouble.nextAttemptAt);
   const when = at <= now ? "now" : `at ${new Date(at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`;
   return `${view.trouble.message.charAt(0).toUpperCase()}${view.trouble.message.slice(1)}. CreatorBrio tries again by itself ${when}.`;

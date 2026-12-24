@@ -3,7 +3,7 @@
 /**
  * How far a collection's videos were watched and understood (#534): how many
  * are done, the ones in hand, why none is being watched for now, and the few
- * that need the person. It can be paused, since it uses the person's Claude
+ * that could not be, saying which are still tried. It can be paused, since it uses the person's Claude
  * sign-in for hours on a long series; what it has cost is shown, never asked for.
  */
 import { useState } from "react";
@@ -21,7 +21,7 @@ export function UnderstandingPanel({ view, held, nameOf, onChanged }: { view: Co
   const api = useStudioApi();
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { done, left, ready } = understandingCounts(view);
+  const { done, coming, ready } = understandingCounts(view);
   const attention = view.media.filter((m) => m.state === "attention");
   const trouble = understandingTrouble(view);
   const running = view.media.some((m) => m.state === "running");
@@ -58,7 +58,7 @@ export function UnderstandingPanel({ view, held, nameOf, onChanged }: { view: Co
               Try now
             </button>
           )}
-          {view.enabled && view.ready && (left > 0 || view.paused) && (
+          {view.enabled && view.ready && (coming > 0 || view.paused) && (
             <button type="button" className="btn btn-quiet btn-sm" disabled={sending} onClick={() => void change(view.paused ? "resume" : "pause")} aria-label={view.paused ? "Resume watching" : "Pause watching"}>
               {view.paused ? <Play className="size-4" aria-hidden /> : <Pause className="size-4" aria-hidden />}
               {view.paused ? "Resume" : "Pause"}
@@ -80,6 +80,7 @@ export function UnderstandingPanel({ view, held, nameOf, onChanged }: { view: Co
             {attention.map((m) => (
               <li key={m.mediaId} className="break-words">
                 <span className="text-ink">{nameOf(m.mediaId)}</span>: {m.message}
+                {m.retrying && view.enabled && !view.paused ? ". CreatorBrio tries it again by itself." : ""}
               </li>
             ))}
           </ul>
