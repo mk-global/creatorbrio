@@ -37,12 +37,20 @@ function StretchPictures({ id, startUs, endUs, label }: { id: string; startUs: n
   const [failed, setFailed] = useState("");
   if (failed === src)
     return (
-      <p role="alert" className="rounded-[10px] bg-early-bg px-4 py-3 text-[14px] text-ink">
-        These seconds could not be shown as pictures. Choose others, or choose the video again.
-      </p>
+      <div role="alert" className="flex flex-wrap items-center gap-3 rounded-[10px] bg-early-bg px-4 py-3 text-[14px] text-ink">
+        <span className="min-w-0 flex-1 basis-[200px]">This browser cannot play this video, and these seconds could not be shown as pictures.</span>
+        <button type="button" className="btn btn-quiet btn-sm" onClick={() => setFailed("")}>
+          Try again
+        </button>
+      </div>
     );
-  // eslint-disable-next-line @next/next/no-img-element -- a picture made on request, never cached
-  return <img src={src} onError={() => setFailed(src)} alt={`${label}, as pictures in order`} className="w-full rounded-[10px] shadow-[inset_0_0_0_1px_var(--color-rule)]" />;
+  return (
+    <>
+      {/* eslint-disable-next-line @next/next/no-img-element -- a picture made on request, never cached */}
+      <img src={src} onError={() => setFailed(src)} alt={`${label}, as pictures in order`} className="w-full rounded-[10px] shadow-[inset_0_0_0_1px_var(--color-rule)]" />
+      <figcaption className="mt-2 text-[13px] text-graphite">This browser cannot play this video, so these seconds are shown as pictures. It can still be studied.</figcaption>
+    </>
+  );
 }
 
 export function ReferencePlayer({ reference, stretch, loop = false, player, onTime, onPlaying, onUnplayable, label, className }: Props) {
@@ -88,7 +96,6 @@ export function ReferencePlayer({ reference, stretch, loop = false, player, onTi
     return (
       <figure className={className}>
         <StretchPictures id={reference.id} startUs={startUs} endUs={endUs} label={label} />
-        <figcaption className="mt-2 text-[13px] text-graphite">This browser cannot play this video, so these seconds are shown as pictures. It can still be studied.</figcaption>
       </figure>
     );
   }

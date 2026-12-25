@@ -86,6 +86,7 @@ function Studied({ id, library, onLibrary, onLearn, onOpen }: Props) {
   const graphicOf = (graphicId: string | null) => library.graphics?.find((g) => g.id === graphicId) ?? null;
   const left = animations.filter((a) => found.includes(a.id) && !a.graphicId && !a.problem);
   const stopped = search !== null && !searching && (!search.looked || left.length > 0) && !jobs.some((j) => j.kind === "search" && j.status === "failed");
+  const goingOn = search ? lookedThrough(callsLeft(search, left.length)) : undefined;
   // How the last search ended, for a person who was not here when it did.
   const closing = !searching && found.length > 0 ? (jobs.find((j) => j.kind === "search" && j.status === "done")?.note ?? null) : null;
   const nothing = search?.looked === true && found.length === 0 && !searching;
@@ -123,10 +124,10 @@ function Studied({ id, library, onLibrary, onLearn, onOpen }: Props) {
       </div>
 
       <div className="mt-5 space-y-2">
-        <JobList jobs={told} onCancel={cancel} onDismiss={dismiss} onAgain={again} onOpen={onOpen} />
+        <JobList jobs={told} onCancel={cancel} onDismiss={dismiss} onAgain={again} onOpen={onOpen} goingOn={goingOn} />
         {stopped && (
           <div className="flex flex-wrap items-center gap-3 rounded-[12px] bg-early-bg px-4 py-3 text-[14px] text-ink">
-            <span className="min-w-0 flex-1 basis-[240px]">{search.looked ? `${left.length === 1 ? "One graphic that was found is" : `${left.length} graphics that were found are`} not made yet.` : "Looking through this video stopped before it was done."} What is done already is not done again. {lookedThrough(callsLeft(search, left.length))}</span>
+            <span className="min-w-0 flex-1 basis-[240px]">{search.looked ? `${left.length === 1 ? "One graphic that was found is" : `${left.length} graphics that were found are`} not made yet.` : "Looking through this video stopped before it was done."} What is done already is not done again. {goingOn}</span>
             <button type="button" className="btn btn-quiet btn-sm" disabled={sending !== null} onClick={() => void request("resume", { kind: "search", instruction: "", resume: true })}>
               Go on
             </button>

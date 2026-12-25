@@ -7,16 +7,19 @@ import { useState } from "react";
 import type { MotionJob } from "@/lib/video/motion/library-types";
 import { jobStage } from "@/lib/video/studio/motion-library";
 import { cn } from "@/lib/utils";
+import { COMPARED_IF_THERE } from "./learn/sent";
 
 const KIND: Record<MotionJob["kind"], string> = { create: "New graphic", change: "Change", variation: "Variation", study: "Study", search: "Look through a video" };
 
-export function JobList({ jobs, onCancel, onDismiss, onAgain, onOpen, onOpenVideo }: { jobs: readonly MotionJob[]; onCancel: (job: MotionJob) => void; onDismiss: (job: MotionJob) => void; onAgain: (job: MotionJob) => Promise<unknown>; onOpen?: (graphicId: string) => void; onOpenVideo?: (referenceId: string) => void }) {
+export function JobList({ jobs, onCancel, onDismiss, onAgain, onOpen, onOpenVideo, goingOn }: { jobs: readonly MotionJob[]; onCancel: (job: MotionJob) => void; onDismiss: (job: MotionJob) => void; onAgain: (job: MotionJob) => Promise<unknown>; onOpen?: (graphicId: string) => void; onOpenVideo?: (referenceId: string) => void; /** What going on with a search sends, where that is known. */ goingOn?: string }) {
   // A second click while the first is on its way would ask, and use the plan, twice.
   const [asked, setAsked] = useState<string[]>([]);
   const again = (job: MotionJob) => {
     setAsked((ids) => [...ids, job.id]);
     void onAgain(job).finally(() => setAsked((ids) => ids.filter((id) => id !== job.id)));
   };
+  /** What asking again sends of a video. */
+  const sent = (job: MotionJob) => (job.compared ? COMPARED_IF_THERE : !job.reference ? null : job.kind === "search" && goingOn ? goingOn : "Asked again, it sends small pictures of the video to Claude again.");
   if (jobs.length === 0) return null;
   return (
     <ul className="space-y-2" aria-label="Being made">
@@ -33,7 +36,7 @@ export function JobList({ jobs, onCancel, onDismiss, onAgain, onOpen, onOpenVide
                 {KIND[job.kind]}
                 {job.instruction && `: ${job.instruction}`}
               </span>
-              {failed && job.reference && <span className="mt-0.5 block text-[13px] text-graphite">Asked again, it sends small pictures of the video to Claude again.</span>}
+              {failed && sent(job) && <span className="mt-0.5 block text-[13px] text-graphite">{sent(job)}</span>}
             </span>
             {failed ? (
               <>

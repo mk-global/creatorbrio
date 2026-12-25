@@ -100,6 +100,8 @@ export interface MotionJob {
   graphicId: string | null;
   /** The reference video it is about, and the animation in it; a search names no animation. */
   reference?: { id: string; animationId: string | null };
+  /** It changes or varies a graphic that was learned from a video, and is compared with that video. */
+  compared?: true;
   /** How many graphics a search makes, and how many are done with. */
   progress?: { done: number; total: number };
   status: "running" | "done" | "failed" | "cancelled";

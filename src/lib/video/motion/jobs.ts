@@ -151,6 +151,7 @@ export class MotionJobs {
       const from = request.graphicId ? await getGraphic(request.graphicId) : null;
       const learning = request.kind === "create" && request.reference?.animationId ? await learningOf(request.reference.id, request.reference.animationId) : from?.learnedFrom ? await learningOf(from.learnedFrom.referenceId, from.learnedFrom.animationId).catch(() => undefined) : undefined;
       if (learning) job.learning = learning;
+      if (learning && from) job.compared = true;
       await this.edit((stored) => {
         const running = stored.jobs.filter((j) => j.status === "running");
         stored.jobs = [...stored.jobs.filter((j) => j.status !== "running").slice(-KEPT), ...running, job];

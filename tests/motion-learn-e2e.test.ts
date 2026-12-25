@@ -227,7 +227,8 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
     // A study that was stopped can be asked for again where it stands.
     // Pictures that cannot be made say so, and the next ones are shown again.
     await page.$eval('img[alt="The video, as pictures in order"]', (picture) => void picture.dispatchEvent(new Event("error")));
-    await shows("These seconds could not be shown as pictures.");
+    await shows("these seconds could not be shown as pictures.");
+    expect(await page.evaluate(() => document.body.innerText)).not.toContain("so these seconds are shown as pictures");
     await page.locator('input[id$="-at"]').fill("0:04");
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => (document.querySelector<HTMLImageElement>('img[alt="The video, as pictures in order"]')?.naturalWidth ?? 0) > 1_000, { timeout: 30_000 });

@@ -1,6 +1,10 @@
 /** What the page of Learn from a video works out by itself, and the look a graphic starts with in a video (#529). */
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { JobList } from "@/components/studio/motion/JobList";
+import { COMPARED_IF_THERE, lookedThrough } from "@/components/studio/motion/learn/sent";
 import { brandStyle } from "@/lib/video/motion/brand";
 import type { MotionJob } from "@/lib/video/motion/library-types";
 import { lookEvery } from "@/lib/video/motion/reference";
@@ -50,6 +54,18 @@ it("asks once more for the same thing, and for the rest of a search rather than 
   expect(againOf({ ...job, kind: "search", reference: { id: "reference-1", animationId: null } })).toEqual({ kind: "search", instruction: "the title", brandId: null, referenceId: "reference-1", resume: true });
   expect(againOf({ ...job, kind: "change", graphicId: "graphic-1", reference: undefined })).toEqual({ kind: "change", instruction: "the title", brandId: null, graphicId: "graphic-1" });
   expect(jobStage({ stage: "designing", resultId: null, progress: { done: 1, total: 5 } })).toBe("Graphic 2 of 5. Designing the animation");
+});
+
+it("says beside every request that can be asked again what it sends of a video", () => {
+  const job = { id: "job-1", kind: "variation", instruction: "Warmer", brandId: null, graphicId: "graphic-1", status: "failed", stage: "designing", resultId: null, error: { code: "plan", message: "No." } } as unknown as MotionJob;
+  const told = (over: Partial<MotionJob>, goingOn?: string) => renderToStaticMarkup(createElement(JobList, { jobs: [{ ...job, ...over }], onCancel: () => {}, onDismiss: () => {}, onAgain: async () => {}, goingOn }));
+  expect(told({ compared: true })).toContain(COMPARED_IF_THERE);
+  expect(told({ kind: "change", compared: true })).toContain(COMPARED_IF_THERE);
+  expect(told({ kind: "study", reference: { id: "reference-1", animationId: "animation-1" } })).toContain("it sends small pictures of the video to Claude again");
+  expect(told({ kind: "search", reference: { id: "reference-1", animationId: null } }, lookedThrough(18))).toContain("in at most 18 calls");
+  // One that has nothing to do with a video says nothing of one.
+  expect(told({})).not.toMatch(/pictures/);
+  expect(told({ compared: true, status: "running" })).not.toMatch(/pictures/);
 });
 
 describe("a reference's own words", () => {

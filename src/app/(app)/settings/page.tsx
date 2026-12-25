@@ -225,8 +225,8 @@ export default function SettingsPage() {
             are never uploaded.
           </p>
           <p>
-            When you describe or change a motion graphic, your words, the graphic, the look of the brand you chose and drawings of the graphic go to Claude through
-            Claude Code. When you ask it to learn from a video you choose, small still pictures of that video, what you asked for and the description you may have
+            When you describe or change a motion graphic, your words, the graphic, drawings of it, and the name, style words, colours and fonts of the brand you
+            chose go to Claude through Claude Code. When you ask it to learn from a video you choose, small still pictures of that video, what you asked for and the description you may have
             corrected go to Claude too. Changing or varying a graphic that was learned from a video sends that description and very small grey pictures of the video
             again, to compare the two. The video file, its sound, its name and its place on this computer are never sent.
           </p>

@@ -382,7 +382,9 @@ describe.skipIf(FFMPEG_MISSING)("making a graphic from it", () => {
     expect(await graphic(first.id)).toMatchObject({ revision: 3, learnedFrom: from });
     const copy = (await call<{ graphic: GraphicView }>("graphics", "POST", { body: { copyOf: first.id } })).body.graphic;
     await ask({ kind: "variation", instruction: "Warmer", graphicId: first.id });
-    const [variation] = await settled();
+    const [variation, , creation] = await settled();
+    // The page says that these send pictures of the video when they are asked again.
+    expect([variation.compared, creation.compared]).toEqual([true, undefined]);
     for (const made of [copy, await graphic(variation.resultId!)]) expect(made.learnedFrom).toMatchObject(from);
     // The original's graphic stays the one that was made of it.
     expect((await read(id)).animations[0].graphicId).toBe(first.id);
