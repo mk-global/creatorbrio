@@ -6,6 +6,7 @@
  * Storage that cannot be read or written is treated as empty.
  */
 import { guidesBalance } from "@/lib/video-playbook";
+import { durationRange } from "@/lib/video/production/new-production";
 import type { Brand } from "@/types/brand";
 import type { CreationKind, DialoguePreference } from "./creative-presets";
 
@@ -13,6 +14,7 @@ export type VideoFormat = "youtube" | "instagram-reel";
 
 export interface CreationPrefs {
   format: VideoFormat;
+  /** The last length, typed ones included; a range set for one video is only that video's (#558). */
   seconds: number | null;
   brandId: string | null;
   narration: boolean;
@@ -67,9 +69,11 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 export function readPrefs(storage: () => Storage = () => window.localStorage): CreationPrefs {
   const v = read(storage, PREFS_KEY);
   if (!isObject(v)) return DEFAULT_PREFS;
+  const format = v.format === "instagram-reel" ? "instagram-reel" : "youtube";
+  const lengths = durationRange(format);
   return {
-    format: v.format === "instagram-reel" ? "instagram-reel" : "youtube",
-    seconds: typeof v.seconds === "number" && Number.isInteger(v.seconds) && v.seconds > 0 ? v.seconds : null,
+    format,
+    seconds: typeof v.seconds === "number" && Number.isInteger(v.seconds) && v.seconds >= lengths.min && v.seconds <= lengths.max ? v.seconds : null,
     brandId: typeof v.brandId === "string" ? v.brandId : null,
     narration: typeof v.narration === "boolean" ? v.narration : true,
     dialogue: v.dialogue === "more" || v.dialogue === "less" ? v.dialogue : "balanced",

@@ -25,9 +25,18 @@ export const STUDIO_TRACKS = {
 } as const;
 
 /**
+ * The longest YouTube video a person may ask for, in seconds (#558): 10
+ * minutes, the longest offered so far. Raise it only once a longer script has
+ * been written for real. Every bound and message follows from this figure.
+ */
+export const YOUTUBE_LONGEST_SECONDS = 600;
+
+/**
  * The formats a new production can be made in (#282). A YouTube video is a
  * 16:9 1920x1080 canvas whose length limit defaults to an hour, well inside
- * the document's four-hour bound.
+ * the document's four-hour bound. `askSeconds` is the lengths a person may ask
+ * for (#558); `targetDurationMs` is the target of a production no length was
+ * asked for.
  */
 export const NEW_PRODUCTION_FORMATS = {
   "instagram-reel": {
@@ -35,12 +44,14 @@ export const NEW_PRODUCTION_FORMATS = {
     deliverable: "Instagram Reel",
     format: { width: 1080, height: 1920, fps: 30, maxDurationMs: 90_000, platform: "instagram-reel" },
     targetDurationMs: { min: 15_000, max: 90_000 },
+    askSeconds: { min: 15, max: 90 },
   },
   youtube: {
     label: "YouTube video (16:9)",
     deliverable: "YouTube video",
     format: { width: 1920, height: 1080, fps: 30, maxDurationMs: 3_600_000, platform: "youtube" },
     targetDurationMs: { min: 30_000, max: 600_000 },
+    askSeconds: { min: 30, max: YOUTUBE_LONGEST_SECONDS },
   },
 } as const;
 export type NewProductionFormat = keyof typeof NEW_PRODUCTION_FORMATS;
@@ -110,8 +121,10 @@ export function newEditProduction({ id, name, at, format: formatId = "instagram-
 export interface NewAutopilotProductionInput extends NewProductionInput {
   /** The person's one instruction, normalized and at most `VIDEO_INSTRUCTION_MAX` characters (#498). */
   instruction: string;
-  /** The intended length in seconds (#345), within the format's range; absent keeps the format's whole range. */
+  /** The intended length in seconds (#345), within the format's range; absent keeps the format's own target. */
   durationSeconds?: number;
+  /** The shortest and longest it may run, in seconds (#558), in place of the usual spread around `durationSeconds`. */
+  durationRange?: SecondsRange;
   /** The brand's narration default, snapshotted as the production's voice (#347); none when the brand has none. */
   voice?: VoiceSettings | null;
   /** The brand's Video Playbook, copied into the brief (#512); none when the brand has none or the person left it out. */
@@ -127,16 +140,48 @@ export interface NewAutopilotProductionInput extends NewProductionInput {
 /** How far a stated length may stretch either way, as the brief's target range. */
 const LENGTH_SPREAD = 0.15;
 
-/** The seconds a person may ask for in a format: its target range, in whole seconds. */
-export function durationRange(formatId: NewProductionFormat): { min: number; max: number } {
-  const { min, max } = NEW_PRODUCTION_FORMATS[formatId].targetDurationMs;
-  return { min: Math.ceil(min / 1000), max: Math.floor(max / 1000) };
+/** A shortest and a longest length, in whole seconds. */
+export interface SecondsRange {
+  min: number;
+  max: number;
 }
 
-/** The brief's target for a stated length: the length give or take 15%, kept inside the format's range. */
+/** The seconds a person may ask for in a format. */
+export function durationRange(formatId: NewProductionFormat): SecondsRange {
+  return { ...NEW_PRODUCTION_FORMATS[formatId].askSeconds };
+}
+
+/** The brief's target for a stated length, in milliseconds: the length give or take 15%, kept inside the format's range. */
 export function targetForDuration(formatId: NewProductionFormat, seconds: number): { min: number; max: number } {
-  const { min, max } = NEW_PRODUCTION_FORMATS[formatId].targetDurationMs;
-  return { min: Math.max(min, Math.round(seconds * (1 - LENGTH_SPREAD)) * 1000), max: Math.min(max, Math.round(seconds * (1 + LENGTH_SPREAD)) * 1000) };
+  const { min, max } = durationRange(formatId);
+  return { min: Math.max(min, Math.round(seconds * (1 - LENGTH_SPREAD))) * 1000, max: Math.min(max, Math.round(seconds * (1 + LENGTH_SPREAD))) * 1000 };
+}
+
+/**
+ * The least room between the shortest and the longest length a person sets
+ * (#558): what the usual spread leaves on one side alone, which is all a
+ * length at the end of its format's range has. A script is refused outside
+ * its target, so a narrower one mostly buys refusals.
+ */
+export function leastRangeWidth(seconds: number): number {
+  return Math.floor(seconds * LENGTH_SPREAD);
+}
+
+/** Why a shortest and longest length cannot be used with a length of `seconds`, or null: outside the format, not around the length, or too close together. */
+export function rangeProblem(formatId: NewProductionFormat, seconds: number, range: SecondsRange): "format" | "length" | "narrow" | null {
+  const ask = durationRange(formatId);
+  if (range.min < ask.min || range.max > ask.max) return "format";
+  if (range.min > seconds || range.max < seconds) return "length";
+  return range.max - range.min < leastRangeWidth(seconds) ? "narrow" : null;
+}
+
+/**
+ * The length a video is written to, in seconds: the one asked for, or the
+ * middle of the range set around it (#558), which is what the script's words
+ * and the playbook's balance are counted from (`scriptBudget`, `playbookFacts`).
+ */
+export function aimedSeconds(seconds: number, range: SecondsRange | null | undefined): number {
+  return range ? Math.round((range.min + range.max) / 2) : seconds;
 }
 
 /**
@@ -149,6 +194,8 @@ export function targetForDuration(formatId: NewProductionFormat, seconds: number
  */
 export function newAutopilotProduction(input: NewAutopilotProductionInput): Production {
   const base = newEditProduction(input);
+  const { durationSeconds: seconds, durationRange: range } = input;
+  const target = seconds === undefined ? null : range ? { min: range.min * 1000, max: range.max * 1000 } : targetForDuration(input.format ?? "instagram-reel", seconds);
   return {
     ...base,
     workflow: input.fromCollection ? "hybrid" : "script",
@@ -157,7 +204,7 @@ export function newAutopilotProduction(input: NewAutopilotProductionInput): Prod
       ...base.brief,
       objective: { value: input.instruction, source: "explicit", at: input.at },
       ...(input.playbook ? { playbook: input.playbook } : {}),
-      ...(input.durationSeconds === undefined ? {} : { targetDurationMs: targetForDuration(input.format ?? "instagram-reel", input.durationSeconds) }),
+      ...(target ? { targetDurationMs: target } : {}),
     },
     voice: input.voice ?? null,
   };

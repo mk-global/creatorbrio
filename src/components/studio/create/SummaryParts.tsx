@@ -1,5 +1,8 @@
 import { cn } from "@/lib/utils";
 
+/** A select or a field of the production panel. */
+export const controlClass = "h-10 w-full rounded-[8px] bg-sheet px-3 text-[14px] text-ink shadow-[inset_0_0_0_1px_var(--color-rule-strong)] focus-visible:outline-2 focus-visible:outline-offset-1 disabled:opacity-60";
+
 /** One labelled row of the production panel. */
 export function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
