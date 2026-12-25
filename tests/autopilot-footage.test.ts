@@ -279,7 +279,7 @@ describe("footage chosen for what the narration means", { timeout: 120_000 }, ()
     expect(library.analysis(away.mediaId)).toBeNull();
     await registerMedia(ws.workdir, [CLIP, away.mediaId].map((mediaId) => ({ mediaId, kind: "video" as const, durationUs: 64 * S })));
     const index = new MomentIndex([...findablesOf(SEEN, "Signal", false), ...findablesOf(away, "Harbour", false)]);
-    const { run } = await pass({ moments: { holds: async () => ({ watched: [SEEN, away], index }) } });
+    const { run } = await pass({ moments: { holds: async () => ({ watched: [SEEN, away], index, nameOf: () => "Signal" }) } });
     expect(run.state, run.reason ?? "").toBe("idle");
     const read = await readFile(path.join(ws.fakeDir, "stdin-footage-editor"), "utf8");
     expect(read).toContain("Moments (4)");
