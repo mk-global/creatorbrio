@@ -302,6 +302,40 @@ describe("any other captions clip", () => {
   });
 });
 
+describe("an automatic caption in a scene made into a moment of film (#554)", () => {
+  const FILM = "f".repeat(64);
+  const MOMENT = { mediaId: FILM, inUs: 8_000_000, outUs: 11_000_000 };
+  const film = { version: 2, mediaId: FILM, kind: "video", originalName: "film.mp4", extension: ".mp4", sizeBytes: 1, importedAt: "2026-11-06T00:00:00.000Z", facts: { kind: "video", container: "mp4", durationUs: 24_000_000, video: { codec: "h264", width: 1920, height: 1080, rotation: 0, dynamicRange: "sdr" }, audio: { codec: "aac", sampleRate: 48000, channels: 2 } }, provenance: { origin: { kind: "upload" }, rights: { status: "unknown" } } } as unknown as MediaRecord;
+  const HELD: Options = { stored: NEW_LINE, lines: [["line-1", NEW_LINE, [UNVERIFIED]]], sceneLineIds: [] };
+  const clipOn = (id: string, mediaId: string, inUs: number) => ({ id, start: 0, duration: FRAMES, source: { mediaId, inUs, outUs: inUs + 3_000_000 }, sceneId: "scene-1", provenance: { by: "system", changeSetId: "cs-1" } });
+
+  /** The scene with its cut naming a moment, and what it still holds or already plays. */
+  function moment(options: Options, plays: { film?: number; narration?: boolean } = {}) {
+    const p = production(options);
+    p.storyboard!.scenes[0].cut = { moment: MOMENT };
+    if (plays.film !== undefined) p.timeline.tracks.push({ id: "t-footage", kind: "video", role: "a-roll", hidden: false, clips: [{ kind: "video", ...clipOn("scene-1-moment", FILM, plays.film) }] } as never);
+    if (plays.narration) p.timeline.tracks.push({ id: "t-voice", kind: "audio", role: "voice", muted: false, clips: [{ kind: "audio", ...clipOn("scene-1-voice", FILM, 0), gainDb: [] }] } as never);
+    const result = compile(p, new Map([[FILM, film]]), { profile: INSTAGRAM_PROFILE, catalog: DEFAULT_CATALOG });
+    if (!result.ok) throw new Error(`expected a plan, got ${JSON.stringify(result.issues)}`);
+    return result.plan.captions.map((c) => c.text);
+  }
+
+  it("shows no line it narrated or held before it plays its moment, as made or edited by hand", () => {
+    for (const realized of [true, false]) {
+      expect(moment({ ...HELD, realized }), `realized ${realized}`).toEqual([]);
+      // Still narrated, beside footage of the film elsewhere in it, or with the narration left under the film: not yet the moment.
+      expect(moment({ ...HELD, realized }, { narration: true })).toEqual([]);
+      expect(moment({ ...HELD, realized }, { film: 0 })).toEqual([]);
+      expect(moment({ ...HELD, realized }, { film: MOMENT.inUs, narration: true })).toEqual([]);
+    }
+  });
+
+  it("shows the film's words as stored once it plays its moment, and a person's own words either way", () => {
+    for (const realized of [true, false]) expect(moment({ stored: "Words the film says.", sceneLineIds: [], realized }, { film: MOMENT.inUs })).toEqual(["Words the film says."]);
+    expect(moment({ ...HELD, stamp: "user", stored: "My own words." })).toEqual(["My own words."]);
+  });
+});
+
 describe("where a scene's caption comes from", () => {
   const isCaptions = () => true;
   it("is the script when every captions clip it owns is automatic, its own when one is not, and none when it owns none", () => {
@@ -375,6 +409,14 @@ describe("an automatic caption in a narrated scene", () => {
     expect(cuesAt(two(at0, 6))).toEqual([{ start: 0, end: 33, text: "First thing here." }, { start: 33, end: FRAMES, text: "Then the second thing comes." }]);
     // Moved by automatic production with its scene, or not at all, the caption is as stored.
     expect(cuesAt(two(at0, 0, "system"))).toEqual(at0);
+  });
+
+  it("shows a trimmed take's last caption to the end of its clip, as it always did, in a video without a direction (#554)", () => {
+    const n = two(realized(TWO), 0, "system");
+    const [voice] = n.p.timeline.tracks[1].clips as Array<{ duration: number; source: { outUs: number } }>;
+    voice.duration = 45;
+    voice.source.outUs = 1_500_000;
+    expect(cuesAt(n).at(-1)!.end).toBe(FRAMES);
   });
 
   it("follows a moved take in the later half of a split at a cue boundary, even when that half's words are said twice (#366)", () => {

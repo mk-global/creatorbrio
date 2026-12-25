@@ -22,6 +22,7 @@
 import { spokenWords } from "@/lib/video/production/narration";
 import type { Production, Scene } from "@/types/production";
 import { NARRATION_TAIL_MS, spokenLines } from "./narration";
+import { pausesMs } from "./scene-cut";
 
 /** The rate estimates use, in words a minute, while a voice has too few takes to measure (#396). */
 export const DEFAULT_WPM = 150;
@@ -48,7 +49,9 @@ export const sectionMs = (lines: ReadonlyArray<{ text: string }>, wpm: number): 
  * the voice's rate, plus the tail. A quoted line is never part of it (#474).
  */
 export function expectedSceneMs(doc: Production, scene: Scene, ok: ReadonlySet<string>, wpm: number): number {
-  return narratorSceneMs(spokenLines(doc, scene, ok), wpm);
+  const lines = spokenLines(doc, scene, ok);
+  // The pauses its plan asks for (#554) count beyond the breath already in the estimate.
+  return narratorSceneMs(lines, wpm) + pausesMs(scene, lines.map((l) => l.id), NARRATION_TAIL_MS);
 }
 
 /**

@@ -356,7 +356,8 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
       if (op.realization === null) delete scene.realization;
       else {
         // The fingerprint is stamped from the scene's clips once every operation has applied (engine.ts).
-        scene.realization = { clipIds: [...op.realization.clipIds], materializedAtRevision: state.revision, fingerprint: "", diverged: false };
+        const { clipIds, take } = op.realization;
+        scene.realization = { clipIds: [...clipIds], materializedAtRevision: state.revision, fingerprint: "", diverged: false, ...(take ? { take: copy(take) } : {}) };
         (state.realized ??= new Set()).add(scene.id);
       }
       return;

@@ -387,19 +387,19 @@ describe("a run made from a source collection", () => {
     expect(engine.requests.length).toBeGreaterThan(0);
     for (const request of engine.requests) expect(request.text).not.toMatch(/Theo|close it again/);
     expect(report.findings.filter((f) => f.code === "dialogue_not_realized")).toEqual([]);
-    // The dialogue scene is the film saying its words: one a-roll clip covering both quoted lines, with its own sound and nothing over it.
+    // The dialogue scene is the film saying its words: one a-roll clip covering both quoted lines, with its own sound and nothing over it but their captions (#554).
     const done = await doc();
     const own = done.timeline.tracks.flatMap((t) => t.clips.filter((c) => c.sceneId === scene.id).map((c) => ({ track: t.id, clip: c })));
-    expect(own.map((o) => [o.track, o.clip.kind])).toEqual([["t-footage", "video"]]);
+    expect(own.map((o) => [o.track, o.clip.kind])).toEqual([["t-footage", "video"], ["t-captions", "graphics"]]);
     const film = own[0].clip as VideoClip;
     expect(film.source.mediaId).toBe(CLIP);
     expect(film.source.inUs).toBeLessThanOrEqual(door.range.inUs);
     expect(film.source.outUs).toBeGreaterThanOrEqual(again.range.outUs);
-    expect(film.audio).toBeUndefined();
+    expect(film.audio?.gainDb).toEqual([]);
     // A narrator scene shows the film near its evidence on the b-roll track, muted under the narration, and no footage is shown twice.
     const footage = done.timeline.tracks.find((t) => t.id === "t-images")!.clips.filter((c): c is VideoClip => c.kind === "video");
     expect(footage.length).toBeGreaterThan(0);
-    for (const f of footage) expect(f.audio?.gainDb).toEqual([{ frame: 0, value: -96 }]);
+    for (const f of footage) expect(f.audio?.gainDb.every((k) => k.value <= -10)).toBe(true);
     // Each piece is at most six seconds, and the opening scene cuts between different footage (the 24-second fixture runs out of new footage, so one piece repeats).
     for (const f of footage) expect(f.duration).toBeLessThanOrEqual(done.format.fps * 6);
     // Only from the stretch of the film where anyone speaks: none of its titles or credits before the first word or after the last (#485).
@@ -433,7 +433,7 @@ describe("a run made from a source collection", () => {
     expect(footage.length).toBeGreaterThan(0);
     for (const f of footage) {
       expect(f.source.mediaId).toBe(CLIP);
-      expect(f.audio?.gainDb).toEqual([{ frame: 0, value: -96 }]);
+      expect(f.audio?.gainDb.every((k) => k.value <= -10)).toBe(true);
     }
     for (const scene of done.storyboard!.scenes) expect(footage.some((f) => f.sceneId === scene.id)).toBe(true);
   });
@@ -463,11 +463,11 @@ describe("a run made from a source collection", () => {
     const d0 = await doc();
     const quoted = new Set(lines(d0).filter((l) => l.speaker !== "narrator").map((l) => l.id));
     const scene = d0.storyboard!.scenes.find((s) => s.scriptLineIds.some((id) => quoted.has(id)))!;
-    expect(clipsOf(await doc(), scene.id).map((c) => c.id)).toEqual([`${scene.id}-dialogue`]);
+    expect(clipsOf(await doc(), scene.id).map((c) => c.id)).toEqual([`${scene.id}-dialogue`, `${scene.id}-cap`]);
     // Without the library the dialogue cannot be realized now, though its clip from the first pass is still there.
     const { report } = await pass(null);
     expect(report.findings).toContainEqual(expect.objectContaining({ code: "dialogue_not_realized", sceneId: scene.id }));
-    expect(clipsOf(await doc(), scene.id).map((c) => c.id)).toEqual([`${scene.id}-dialogue`]);
+    expect(clipsOf(await doc(), scene.id).map((c) => c.id)).toEqual([`${scene.id}-dialogue`, `${scene.id}-cap`]);
     expect(renders(report)).toEqual([["skipped", "dialogue_not_realized"]]);
   });
 

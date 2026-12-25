@@ -267,6 +267,14 @@ describe("a scene's film", () => {
     expect(source(film(120, [{ mediaId: FILM, inUs: 41 * S, outUs: 41 * S + 1 }], 120))).toEqual(range(37, 41));
   });
 
+  it("shows a shot shorter than the time for as long as it lasts only in a directed cut; otherwise its picture is held, as before (#554)", () => {
+    const short = (more: Partial<FilmRules>) => chosenFilm(library, [{ lineId: "a", moments: [moment(40, 44, 41)], why: "" }], times, 30, rules({ never: () => [range(0, 40), range(44, 80)], ...more }))(180, [], 0);
+    expect(short({})).toMatchObject({ kind: "hold", frames: 180 });
+    const film = short({ shorter: true });
+    expect(film?.kind).toBe("film");
+    expect(film!.frames).toBeLessThanOrEqual(120);
+  });
+
   it("holds a picture whose shot cannot fill the time clear of printed words, rather than show those or something else", () => {
     // Four seconds asked for around a shot of four with a credit right before it and right after it.
     const between = rules({ never: () => [range(36, 40), range(44, 48)] });

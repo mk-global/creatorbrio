@@ -72,6 +72,8 @@ export function clipKindName(clip: Clip): string {
       return "Lower third";
     case "graphics.motion":
       return "Motion graphic";
+    case "graphics.fade":
+      return "Fade";
     default:
       return "Graphic";
   }
@@ -121,6 +123,7 @@ export function clipLabel(clip: Clip, production: Production, media: readonly Me
   }
   const made = param(param(params, "from"), "name");
   if (clip.capability.id === "graphics.motion") return typeof made === "string" && made.trim() ? made.trim() : "Motion graphic";
+  if (clip.capability.id === "graphics.fade") return "Fade to black";
   const title = param(params, "title");
   if (typeof title === "string" && title.trim()) return title.trim();
   return clip.capability.id;

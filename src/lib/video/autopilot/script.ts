@@ -37,6 +37,7 @@ import {
   type SourceRange,
   type SpokenAnchor,
   type StoryPlan,
+  type VideoDirection,
 } from "@/types/production";
 import { NARRATION_TAIL_MS } from "./narration";
 import { dialogueSceneMs, MIN_SECTION_MS, narratorSceneMs, sectionMs, speechMs } from "./scene-length";
@@ -734,12 +735,14 @@ const HOOK_ID = (i: number) => `hook-${i + 1}`;
  * The plan content for a script: the script with its hooks, sections, lines
  * and chapters, then the storyboard bridge (one title-card scene per section,
  * titled by its chapter) and its structure, in one change set. Lines and
- * scenes are planned at the voice's rate `wpm`.
+ * scenes are planned at the voice's rate `wpm`. `direction` is how a video made
+ * from a source library is cut (#554).
  */
 export function scriptOps(
   proposal: ScriptProposal,
   wpm: number,
   footage?: { fps: number; present: ReadonlySet<string> },
+  direction?: VideoDirection,
 ): ProductionOp[] {
   const quoted = [...new Set(proposal.chapters.flatMap((c) => c.sections).flatMap((s) => s.lines).flatMap((l) => (l.quote ? [l.quote.spoken.mediaId] : [])))];
   if (quoted.length > 0 && !footage) throw new Error("a script that quotes footage needs the format's frame rate");
@@ -861,6 +864,7 @@ export function scriptOps(
       targetDurationMs: total,
       rationale: "Narrated script in chapters, one scene per section",
       ...(proposal.story ? { plan: proposal.story } : {}),
+      ...(direction ? { direction } : {}),
     },
   });
   return ops;

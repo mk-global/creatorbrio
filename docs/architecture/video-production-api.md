@@ -61,7 +61,7 @@ A claim's `verification` (#342) is the verifier's assessment of that claim's cit
 
 A verdict is model-assessed evidence, never proof: CreatorBrio calls a claim "supported by its cited sources (assessed)", never "verified".
 
-A realization's `fingerprint`, `materializedAtRevision` and `diverged` belong to the engine: `setSceneRealization` states only `clipIds`.
+A realization's `fingerprint`, `materializedAtRevision` and `diverged` belong to the engine: `setSceneRealization` states only `clipIds` and, for a narrated scene cut the new way (#554), `take`, how its take was laid ([video-rendering.md](video-rendering.md)).
 The fingerprint is the digest of the scene's clips taken relative to the scene's earliest clip and without provenance, so moving a whole scene changes nothing.
 A captions clip whose words are a person's or an agent's (not stamped `system`) is marked as theirs in it, so a scene whose caption a person made their own, even with the words realization made, is held as edited by hand and automatic production never realizes it over their caption (#357); a person's own `setSceneRealization` can still record the scene as realized again, with that caption in it.
 Automatic production realizes only clips stamped `system`, so the fingerprints it records are unchanged by this.
