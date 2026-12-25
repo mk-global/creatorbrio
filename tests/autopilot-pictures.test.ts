@@ -31,6 +31,7 @@ import { parseSourceScript, sourceOffer, SOURCE_SCRIPT_SCHEMA, SOURCE_SCRIPT_SYS
 import { createSourceLibrary } from "@/lib/video/library/source-library";
 import { toolPath } from "@/lib/video/media/tools";
 import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
+import type { NarrationRequest } from "@/lib/video/narration/types";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import { DEFAULT_FOCUS, framingFor } from "@/lib/video/still-motion";
@@ -302,6 +303,8 @@ const script = (held: unknown, shown: unknown) => ({
 let ws: AutopilotWorkspace;
 let service: ProductionService;
 let calls: ModelCall[];
+/** The takes asked for in the last pass, in order. */
+let asked: NarrationRequest[] = [];
 /** What a test's run is started with beside its collection. */
 let source: Partial<NonNullable<RunRecord["source"]>> = {};
 
@@ -334,6 +337,7 @@ async function pass(measureFrames: FrameMeasurer = async (_, moments) => moments
   }
   const real = new ModelRuntime(DEFAULT_ROUTES);
   const engine = new StandInNarrationEngine({ plan: "creator" });
+  asked = engine.requests;
   const deps: PassDeps = {
     service, ledger: l, measureFrames, library,
     runtime: Object.assign(Object.create(null), { route: real.route.bind(real), call: (call: ModelCall) => (calls.push(call), real.call(call)) }) as ModelRuntime,
@@ -367,6 +371,11 @@ describe("a video made from footage, with pictures", () => {
     expect(report.findings.filter((f) => f.severity === "material" && f.code !== "narration_mismatch")).toEqual([]);
     expect(report.steps.find((s) => s.kind === "script")!.why).toContain("with 1 held frame and 1 text card");
     const d = await doc();
+    // Each take hears the narrator's nearest words on both sides, across the quotation that plays between them (#555).
+    const quoted = d.script!.sections.flatMap((s) => s.lines).filter((l) => l.spoken).map((l) => l.id);
+    expect(d.storyboard!.scenes.map((s) => (s.scriptLineIds.some((id) => quoted.includes(id)) ? "film" : "narrator"))).toEqual(["film", "narrator", "narrator", "film", "narrator"]);
+    expect(asked).toHaveLength(3);
+    expect(asked.map((r) => [r.previousText, r.nextText])).toEqual([[null, asked[1].text], [asked[0].text, asked[2].text], [asked[1].text, null]]);
     const scene = d.storyboard!.scenes[1];
     const lineId = scene.scriptLineIds[1];
     expect(scene.visual.pictures).toEqual([{ kind: "hold", lineId, mediaId: CLIP, frameUs: DAWN_FRAME, move: "push-in", purpose: HELD.purpose }]);
@@ -696,10 +705,10 @@ describe("a video made from footage, with pictures", () => {
       { op: "splitClip", clipId: late.id, atFrame: late.start + 40, newClipId: "late-rest" },
     ]);
     expect([await captionsOf(second.id), await captionsOf(last.id)]).toEqual([before.paused, before.last]);
-    await change("cs-part", [{ op: "moveClip", clipId: "end-rest", start: end.start + 64 }, { op: "moveClip", clipId: "late-rest", start: late.start + 46 }]);
+    await change("cs-part", [{ op: "moveClip", clipId: "end-rest", start: end.start + 46 }, { op: "moveClip", clipId: "late-rest", start: late.start + 46 }]);
     expect(before.last.some((c) => c.start >= end.start + 40)).toBe(true);
     expect(before.paused.some((c) => c.start >= late.start + 40)).toBe(true);
-    expect(await captionsOf(last.id)).toEqual(later(before.last, end.start + 40, 24));
+    expect(await captionsOf(last.id)).toEqual(later(before.last, end.start + 40, 6));
     expect(await captionsOf(second.id)).toEqual(later(before.paused, late.start + 40, 6));
   });
 

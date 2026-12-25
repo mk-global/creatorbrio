@@ -33,6 +33,7 @@ import {
   SECTION_ROLES,
   type NarrationTone,
   type Production,
+  type SceneCut,
   type ScenePicture,
   type SourceRange,
   type SpokenAnchor,
@@ -40,6 +41,7 @@ import {
   type VideoDirection,
 } from "@/types/production";
 import { NARRATION_TAIL_MS } from "./narration";
+import { DEFAULT_ROOM, holdOf } from "./scene-cut";
 import { dialogueSceneMs, MIN_SECTION_MS, narratorSceneMs, sectionMs, speechMs } from "./scene-length";
 import { SCRIPT_LIMITS } from "./script-limits";
 import type { VoiceRate } from "./voice-rate";
@@ -98,6 +100,14 @@ export interface ScriptBudget {
   words: { min: number; max: number };
   /** The words at which the expected narrated length at `wpm` reaches the target's ends: fewer or more are refused. */
   acceptedWords: { min: number; max: number };
+  /** How long the video's ending holds its last picture after the last word, when its cut has an ending (#554): counted in the words above and in a script's expected length. */
+  holdMs?: number;
+}
+
+/** What the closing hold adds to a script that ends in `last`, beyond the breath already counted there. A pause its last line asks for stands in its place, a dialogue section's own length holds it, and a moment, where nobody speaks, has none. */
+function closingMs(last: ScriptSectionProposal | undefined, holdMs: number): number {
+  if (!last || last.kind || last.lines.at(-1)?.pauseMs !== undefined) return 0;
+  return Math.max(0, holdMs - NARRATION_TAIL_MS);
 }
 
 /** About one scene in this long a video, to allow for each scene's tail in the words the director is given. */
@@ -129,9 +139,10 @@ export const MEASURED_PACE_UNCERTAINTY = 0.05;
  * inside the target's end at the slowest pace, because a script that runs
  * past a target whose end is the format's maximum leaves the video silent
  * after its takes were paid for, and never fewer than the target's start
- * asks for at the rate itself, which is where a script is accepted.
+ * asks for at the rate itself, which is where a script is accepted. `ending`
+ * is how the video will end, when its cut has an ending: its hold takes words.
  */
-export function scriptBudget(doc: Production, rate: VoiceRate): ScriptBudget {
+export function scriptBudget(doc: Production, rate: VoiceRate, ending?: VideoDirection["ending"]): ScriptBudget {
   const { wpm } = rate;
   const { min, max } = doc.brief.targetDurationMs;
   const quarter = (max - min) / 4;
@@ -139,8 +150,9 @@ export function scriptBudget(doc: Production, rate: VoiceRate): ScriptBudget {
     SCRIPT_LIMITS.chaptersMax * SCRIPT_LIMITS.sectionsPerChapter,
     Math.max(SCRIPT_LIMITS.chaptersMin, Math.round((min + max) / 2 / SCENE_EVERY_MS)),
   );
-  // The words a voice of `pace` words a minute says in `ms` of narration, after the tail each scene keeps.
-  const wordsIn = (ms: number, pace = wpm) => ((ms - scenes * NARRATION_TAIL_MS) / 60_000) * pace;
+  const holdMs = ending ? holdOf(ending) : 0;
+  // The words a voice of `pace` words a minute says in `ms` of narration, after the tail each scene keeps and the closing hold.
+  const wordsIn = (ms: number, pace = wpm) => ((ms - scenes * NARRATION_TAIL_MS - Math.max(0, holdMs - NARRATION_TAIL_MS)) / 60_000) * pace;
   const aim = (ms: number) => Math.max(1, Math.round(wordsIn(ms)));
   const uncertainty = rate.takes > 0 ? MEASURED_PACE_UNCERTAINTY : DEFAULT_PACE_UNCERTAINTY;
   // Fewest words that reach the target's start at the fastest pace, and most that stay inside its end at the slowest.
@@ -157,6 +169,7 @@ export function scriptBudget(doc: Production, rate: VoiceRate): ScriptBudget {
     wordsPerPause: Math.round((wpm * NARRATION_TAIL_MS) / 600) / 100,
     words: lowest <= highest ? { min: lowest, max: highest } : { min: one, max: one },
     acceptedWords,
+    ...(holdMs > 0 ? { holdMs } : {}),
   };
 }
 
@@ -333,13 +346,22 @@ export interface ScriptLineProposal {
   tone?: NarrationTone;
   /** Only on a narrator line of a source script (#513): what is shown while it is said, in place of moving footage. */
   picture?: LinePicture;
+  /** Only on a narrator line of a source script (#555): the whole silence heard after it, in milliseconds. */
+  pauseMs?: number;
 }
 
 export interface ScriptSectionProposal {
   role: (typeof SECTION_ROLES)[number];
-  /** "dialogue" for a section that quotes the source (#477); absent for a narrator section, as every generated one is. */
-  kind?: "dialogue";
+  /** "dialogue" for a section that quotes the source (#477), "moment" for one where the film plays with nobody speaking (#555); absent for a narrator section, as every generated one is. */
+  kind?: "dialogue" | "moment";
+  /** None in a moment. */
   lines: ScriptLineProposal[];
+  /** Only on a dialogue section (#555): how long the film stays after its last word, where the writer chose it, in milliseconds. */
+  roomMs?: number;
+  /** Only on a dialogue section (#555): how long it plays with the film kept around its words, and the hold its last picture adds when it ends the video, as measured when it was bought. */
+  playsMs?: number;
+  /** What a moment plays, and what it is there for. */
+  moment?: { source: SourceRange; purpose: string };
 }
 
 export interface ScriptProposal {
@@ -366,6 +388,12 @@ export const DIALOGUE_LIMITS = {
   stretchUs: 20_000_000,
 } as const;
 
+/** The silences and wordless film a source script can ask for (#555), in milliseconds. */
+export const SPACE_LIMITS = { pauseMs: { min: 600, max: 4_000 }, roomMs: { min: 0, max: 3_000 }, momentMs: { min: 1_500, max: 10_000 } } as const;
+
+/** What a section's pauses add to its lines' own time: each beyond the breath every section's estimate already counts. */
+const sectionPausesMs = (section: ScriptSectionProposal): number => section.lines.reduce((sum, l) => sum + Math.max(0, (l.pauseMs ?? 0) - NARRATION_TAIL_MS), 0);
+
 /** Why a dialogue section's quoted lines break its bounds, or null when they keep them: one media, in order, without overlap, within one bounded stretch. */
 export function dialogueBoundsBroken(quotes: ReadonlyArray<Pick<QuotedLine, "range">>): string | null {
   for (let i = 1; i < quotes.length; i++) {
@@ -379,18 +407,19 @@ export function dialogueBoundsBroken(quotes: ReadonlyArray<Pick<QuotedLine, "ran
   return null;
 }
 
-/** A section's planned scene length: a dialogue section's stretch of its source in whole frames, a narrator section's words at `wpm`, at least three seconds. */
+/** A section's planned scene length: the film a dialogue section or a moment plays in whole frames, a narrator section's words at `wpm` and its pauses, at least three seconds. */
 export function plannedSectionMs(section: ScriptSectionProposal, wpm: number, fps: number): number {
-  return section.kind === "dialogue" ? dialogueSceneMs(section.lines.map((l) => l.quote!), fps) : sectionMs(section.lines, wpm);
+  if (section.kind === "moment") return dialogueSceneMs([{ range: section.moment!.source }], fps);
+  return section.kind === "dialogue" ? (section.playsMs ?? dialogueSceneMs(section.lines.map((l) => l.quote!), fps)) : sectionMs(section.lines, wpm) + sectionPausesMs(section);
 }
 
-/** A section's expected length before narration is bought: a dialogue section's planned length, a narrator section's words at `wpm` and the tail. */
+/** A section's expected length before narration is bought: a dialogue section's or a moment's planned length, a narrator section's words at `wpm`, its pauses and the tail. */
 export function expectedSectionMs(section: ScriptSectionProposal, wpm: number, fps: number): number {
-  return section.kind === "dialogue" ? plannedSectionMs(section, wpm, fps) : narratorSceneMs(section.lines, wpm);
+  return section.kind ? plannedSectionMs(section, wpm, fps) : narratorSceneMs(section.lines, wpm) + sectionPausesMs(section);
 }
 
 const CONTROL = /[\x00-\x1f\x7f‪-‮⁦-⁩]/;
-const usable = (text: string, max: number) =>
+export const usable = (text: string, max: number) =>
   isBoundedText(text, max) && !CONTROL.test(text) && !FORBIDDEN_TEXT.test(text);
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -404,7 +433,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 export function parseScript(
   output: unknown,
   claims: readonly NarratableClaim[],
-  budget: Pick<ScriptBudget, "wpm" | "targetMs">,
+  budget: Pick<ScriptBudget, "wpm" | "targetMs" | "holdMs">,
   format?: { maxDurationMs: number; fps: number },
 ): ParsedScript {
   const byRef = new Map(claims.map((c) => [c.ref, c.id]));
@@ -412,10 +441,16 @@ export function parseScript(
 }
 
 export type ParsedScript = { ok: true; proposal: ScriptProposal } | { ok: false; message: string };
-export type ParsedSection = { ok: true; section: ScriptSectionProposal } | { ok: false; message: string };
+/**
+ * `section` is null for one that is left out of the script without refusing it (#555), and `lostMs` the time it or a
+ * shortened one was to take. `keptMs` is how long a dialogue section's film goes on after its last word.
+ */
+export type ParsedSection = { ok: true; section: ScriptSectionProposal | null; lostMs?: number; keptMs?: number } | { ok: false; message: string };
+/** A section that is always there when it is read. */
+export type ParsedLines = { ok: true; section: ScriptSectionProposal } | { ok: false; message: string };
 
 /** One narrator section of an answer, checked: its role and 1 to 8 lines, each citing only labels it was given. */
-export function parseNarratorSection(s: unknown, byRef: ReadonlyMap<string, string>): ParsedSection {
+export function parseNarratorSection(s: unknown, byRef: ReadonlyMap<string, string>): ParsedLines {
   if (
     !isRecord(s) ||
     !(SECTION_ROLES as readonly string[]).includes(s.role as string) ||
@@ -475,7 +510,7 @@ export function parseNarratorSection(s: unknown, byRef: ReadonlyMap<string, stri
 export function parseScriptWith(
   output: unknown,
   section: (s: unknown) => ParsedSection,
-  budget: Pick<ScriptBudget, "wpm" | "targetMs">,
+  budget: Pick<ScriptBudget, "wpm" | "targetMs" | "holdMs">,
   format?: { maxDurationMs: number; fps: number },
 ): ParsedScript {
   if (
@@ -523,6 +558,16 @@ export function parseScriptWith(
       message: `the script needs ${SCRIPT_LIMITS.chaptersMin} to ${SCRIPT_LIMITS.chaptersMax} chapters`,
     };
   const chapters: ScriptProposal["chapters"] = [];
+  let lostMs = 0;
+  const kept = new Map<ScriptSectionProposal, number>();
+  /** Moments before the first chapter that says something, which it opens with. */
+  let before: ScriptSectionProposal[] = [];
+  /** Puts moments beside a chapter's own sections, as many as it has room for. */
+  const room = (own: number, moments: ScriptSectionProposal[]) => {
+    const fit = moments.slice(0, SCRIPT_LIMITS.sectionsPerChapter - own);
+    for (const m of moments.slice(fit.length)) lostMs += plannedSectionMs(m, budget.wpm, format?.fps ?? 1);
+    return fit;
+  };
   for (const c of output.chapters) {
     if (
       !isRecord(c) ||
@@ -555,20 +600,36 @@ export function parseScriptWith(
     for (const s of c.sections) {
       const parsed = section(s);
       if (!parsed.ok) return parsed;
-      sections.push(parsed.section);
+      lostMs += parsed.lostMs ?? 0;
+      if (parsed.section) sections.push(parsed.section);
+      if (parsed.section && parsed.keptMs !== undefined) kept.set(parsed.section, parsed.keptMs);
     }
-    chapters.push({ title, sections });
+    if (sections.some((s) => s.lines.length > 0)) {
+      chapters.push({ title, sections: [...room(sections.length, before), ...sections] });
+      before = [];
+      continue;
+    }
+    // A chapter in which nothing is said is part of the one before it, or of the next when it comes first (#555).
+    const last = chapters.at(-1);
+    if (last) last.sections.push(...room(last.sections.length, sections));
+    else before.push(...sections);
   }
+  if (chapters.length === 0) return { ok: false, message: "the script has no section that says anything" };
   const sections = chapters.flatMap((c) => c.sections);
   // A dialogue section only comes with the format, whose frames its planned length is counted in (#477).
   const fps = format?.fps ?? 1;
-  const expected = sections.reduce((sum, section) => sum + expectedSectionMs(section, budget.wpm, fps), 0);
+  const end = sections.at(-1)!;
+  // The hold its film does not give is part of the scene a quotation ends the video on, as the pass makes it.
+  if (kept.has(end) && end.playsMs !== undefined) end.playsMs += Math.max(0, (budget.holdMs ?? 0) - kept.get(end)!);
+  const closing = closingMs(end, budget.holdMs ?? 0);
+  const expected = sections.reduce((sum, section) => sum + expectedSectionMs(section, budget.wpm, fps), closing);
   const { min, max } = budget.targetMs;
-  if (expected < min || expected > max) {
-    const narrated = sections.filter((s) => s.kind !== "dialogue");
+  // Time the writer left for a moment or around a quotation that the film could not give never makes a script too short.
+  if (expected + lostMs < min || expected > max) {
+    const narrated = sections.filter((s) => s.kind === undefined);
     const words = narrated.flatMap((s) => s.lines).reduce((sum, l) => sum + spokenWords(l.text).length, 0);
     const quotedMs = expected - narrated.reduce((sum, s) => sum + narratorSceneMs(s.lines, budget.wpm), 0);
-    const quoted = narrated.length < sections.length ? ` and about ${Math.round(quotedMs / 1000)} seconds of quoted footage` : "";
+    const quoted = narrated.length < sections.length || quotedMs > 0 ? ` and about ${Math.round(quotedMs / 1000)} seconds of quoted footage, wordless moments and silence` : "";
     return {
       ok: false,
       message: `the script has ${words} words${quoted}, about ${Math.round(expected / 1000)} seconds at ${budget.wpm} words a minute with the pause after each section, outside the target of ${Math.round(min / 1000)} to ${Math.round(max / 1000)} seconds`,
@@ -584,7 +645,7 @@ export function parseScriptWith(
         (sum, section) =>
           sum +
           Math.max(1, Math.round((plannedSectionMs(section, budget.wpm, format.fps) * format.fps) / 1000)),
-        0,
+        Math.round((closing * format.fps) / 1000),
       );
     const scenesMs = Math.round((frames * 1000) / format.fps);
     if (scenesMs > format.maxDurationMs) {
@@ -620,7 +681,8 @@ export function isScriptProposal(
     )
       return false;
   }
-  if (value.chapters.length < SCRIPT_LIMITS.chaptersMin || value.chapters.length > SCRIPT_LIMITS.chaptersMax) return false;
+  // Fewer chapters than an answer must have are left when one in which nothing is said joined another (#555).
+  if (value.chapters.length < 1 || value.chapters.length > SCRIPT_LIMITS.chaptersMax) return false;
   for (const c of value.chapters) {
     if (
       !isRecord(c) ||
@@ -633,6 +695,10 @@ export function isScriptProposal(
     )
       return false;
     for (const sec of c.sections) {
+      if (isRecord(sec) && sec.kind === "moment") {
+        if (!isMomentSection(sec)) return false;
+        continue;
+      }
       const dialogue = isRecord(sec) && sec.kind === "dialogue";
       if (
         !isRecord(sec) ||
@@ -649,11 +715,36 @@ export function isScriptProposal(
         if (dialogue ? (l.claimIds as string[]).length !== 1 || !isQuotedLine(l.quote) || spokenWords(l.text).length < DIALOGUE_LIMITS.minWords : l.quote !== undefined) return false;
         if (l.tone !== undefined && (dialogue || !(NARRATION_TONES as readonly unknown[]).includes(l.tone))) return false;
         if (l.picture !== undefined && (dialogue || !isLinePicture(l.picture))) return false;
+        if (l.pauseMs !== undefined && (dialogue || !isWithin(l.pauseMs, SPACE_LIMITS.pauseMs))) return false;
       }
+      if (sec.moment !== undefined || (sec.roomMs !== undefined && (!dialogue || !isWithin(sec.roomMs, SPACE_LIMITS.roomMs))) || (sec.playsMs !== undefined && (!dialogue || !isWithin(sec.playsMs, { min: 1, max: MAX_PLAYS_MS })))) return false;
       if (dialogue && dialogueBoundsBroken((sec.lines as ScriptLineProposal[]).map((l) => l.quote!)) !== null) return false;
     }
+    if (!c.sections.some((sec) => (sec as ScriptSectionProposal).lines.length > 0)) return false;
   }
   return true;
+}
+
+/** The longest a stored dialogue section may play: a transcript without sentence ends can make one long; its script's own length is checked when it is written. */
+const MAX_PLAYS_MS = 3_600_000;
+
+const isWithin = (v: unknown, { min, max }: { min: number; max: number }): boolean => typeof v === "number" && Number.isSafeInteger(v) && v >= min && v <= max;
+
+/** Whether a stored section is a moment of film with nobody speaking (#555). */
+function isMomentSection(sec: Record<string, unknown>): boolean {
+  const { moment } = sec;
+  return (
+    Object.keys(sec).length === 4 &&
+    (SECTION_ROLES as readonly string[]).includes(sec.role as string) &&
+    Array.isArray(sec.lines) &&
+    sec.lines.length === 0 &&
+    isRecord(moment) &&
+    Object.keys(moment).length === 2 &&
+    isRange(moment.source) &&
+    isWithin(Math.round((moment.source.outUs - moment.source.inUs) / 1000), SPACE_LIMITS.momentMs) &&
+    typeof moment.purpose === "string" &&
+    usable(moment.purpose, PICTURE_LIMITS.purpose)
+  );
 }
 
 const SHA256 = /^[0-9a-f]{64}$/;
@@ -681,6 +772,13 @@ export function isLinePicture(value: unknown): value is LinePicture {
     typeof value.purpose === "string" &&
     usable(value.purpose, PICTURE_LIMITS.purpose)
   );
+}
+
+/** How a section's scene is cut (#554) as its writer asked (#555): the silences after its lines, or how long the film stays after a quotation; null when nothing was asked. */
+function sectionCut(section: ScriptSectionProposal, lineIds: readonly string[]): SceneCut | null {
+  if (section.roomMs !== undefined) return { room: { beforeMs: DEFAULT_ROOM.beforeMs, afterMs: section.roomMs } };
+  const pauses = section.lines.flatMap((line, k) => (line.pauseMs !== undefined ? [{ lineId: lineIds[k], ms: line.pauseMs }] : []));
+  return pauses.length > 0 ? { pauses } : null;
 }
 
 /** A line's picture as its scene's plan keeps it, by the line's id, so it stays with the line through later revisions. */
@@ -736,7 +834,8 @@ const HOOK_ID = (i: number) => `hook-${i + 1}`;
  * and chapters, then the storyboard bridge (one title-card scene per section,
  * titled by its chapter) and its structure, in one change set. Lines and
  * scenes are planned at the voice's rate `wpm`. `direction` is how a video made
- * from a source library is cut (#554).
+ * from a source library is cut (#554). A moment (#555) says nothing, so it is a
+ * scene and no script section, and its number is left out of the sections'.
  */
 export function scriptOps(
   proposal: ScriptProposal,
@@ -744,7 +843,7 @@ export function scriptOps(
   footage?: { fps: number; present: ReadonlySet<string> },
   direction?: VideoDirection,
 ): ProductionOp[] {
-  const quoted = [...new Set(proposal.chapters.flatMap((c) => c.sections).flatMap((s) => s.lines).flatMap((l) => (l.quote ? [l.quote.spoken.mediaId] : [])))];
+  const quoted = [...new Set(proposal.chapters.flatMap((c) => c.sections).flatMap((s) => [...s.lines.flatMap((l) => (l.quote ? [l.quote.spoken.mediaId] : [])), ...(s.moment ? [s.moment.source.mediaId] : [])]))];
   if (quoted.length > 0 && !footage) throw new Error("a script that quotes footage needs the format's frame rate");
   const ops: ProductionOp[] = [
     // The footage a quoted line anchors to is the production's own a-roll (#477); one it already uses keeps its role.
@@ -771,23 +870,35 @@ export function scriptOps(
     role: (typeof SECTION_ROLES)[number];
     lineIds: string[];
     ms: number;
-    dialogue: boolean;
+    film: boolean;
     pictures: ScenePicture[];
+    cut: SceneCut | null;
   }> = [];
   let s = 0;
+  let lastSection: string | null = null;
   let l = 0;
   proposal.chapters.forEach((chapter, c) => {
     const sectionIds: string[] = [];
+    // Each scene's take is made by itself, so a tone goes on into the chapter's next narrated section by being said there again (#555).
+    let tone: NarrationTone | undefined;
     for (const section of chapter.sections) {
+      if (section.moment) {
+        scenes.push({ id: SCENE_ID(s), title: chapter.title, role: section.role, lineIds: [], ms: plannedSectionMs(section, wpm, footage!.fps), film: true, pictures: [], cut: { moment: section.moment.source } });
+        s += 1;
+        continue;
+      }
       const id = SECTION_ID(s);
       ops.push({
         op: "addScriptSection",
         section: { id, role: section.role, lines: [] },
-        afterSectionId: s === 0 ? null : SECTION_ID(s - 1),
+        afterSectionId: lastSection,
       });
+      lastSection = id;
       const lineIds: string[] = [];
       section.lines.forEach((line, k) => {
         const lineId = LINE_ID(l);
+        tone = line.tone ?? tone;
+        const said = line.tone ?? (k === 0 ? tone : undefined);
         ops.push({
           op: "insertScriptLine",
           sectionId: id,
@@ -808,7 +919,7 @@ export function scriptOps(
                 text: line.text,
                 claimIds: line.claimIds,
                 estimatedMs: speechMs(line.text, wpm),
-                ...(line.tone ? { delivery: { rate: 1, tone: line.tone } } : {}),
+                ...(said ? { delivery: { rate: 1, tone: said } } : {}),
               },
         });
         lineIds.push(lineId);
@@ -819,9 +930,10 @@ export function scriptOps(
         title: chapter.title,
         role: section.role,
         lineIds,
-        ms: section.kind === "dialogue" ? plannedSectionMs(section, wpm, footage!.fps) : sectionMs(section.lines, wpm),
-        dialogue: section.kind === "dialogue",
+        ms: plannedSectionMs(section, wpm, footage?.fps ?? 1),
+        film: section.kind === "dialogue",
         pictures: section.lines.flatMap((line, k) => (line.picture ? [scenePicture(line.picture, lineIds[k])] : [])),
+        cut: sectionCut(section, lineIds),
       });
       sectionIds.push(id);
       s += 1;
@@ -842,7 +954,7 @@ export function scriptOps(
         durationTargetMs: { min: scene.ms, max: scene.ms },
         visual: {
           mode: "title-card",
-          description: scene.dialogue
+          description: scene.film
             ? "Quoted source footage"
             : "Chapter title on the brand background (until #275 authors scenes)",
           layers: [],
@@ -852,6 +964,7 @@ export function scriptOps(
         captions: { emphasisWordIds: [] },
         slots: [],
         frames: [],
+        ...(scene.cut ? { cut: scene.cut } : {}),
       },
     });
   });

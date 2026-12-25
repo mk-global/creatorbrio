@@ -4,15 +4,16 @@
  * of it, and the footage a person's or an editor's choice puts under a line.
  * Pure over the production and the source library.
  */
+import { snapRange } from "@/lib/video/library/composition";
 import type { TakeWord } from "@/lib/video/production/narration";
 import type { Production, Scene, SourceRange, VideoDirection } from "@/types/production";
-import type { MediaAnalysis } from "@/types/source-library";
+import type { MediaAnalysis, SourceLibrary } from "@/types/source-library";
 import type { LineFootage } from "./footage-choice";
 
 /** How a new video made from a source library is cut unless its plan says otherwise. */
 export const DEFAULT_DIRECTION: VideoDirection = { filmSound: "quiet", dialogueCaptions: true, ending: { holdMs: 1_800, fadeMs: 1_000 } };
 /** The film kept around quoted words in a video with a direction: enough after them to see how they land. */
-const DEFAULT_ROOM = { beforeMs: 500, afterMs: 1_100 } as const;
+export const DEFAULT_ROOM = { beforeMs: 500, afterMs: 1_100 } as const;
 /** Kept clear of the neighbouring words, whose times are approximate, and the shortest piece of a shot worth showing at an edge, in microseconds. */
 const CLEAR_US = 120_000;
 const FLASH_US = 500_000;
@@ -49,6 +50,50 @@ export function withRoom(analysis: MediaAnalysis, range: SourceRange, room: { be
   const ending = cuts.filter((c) => c >= last && c < outUs && outUs - c < FLASH_US);
   if (ending.length > 0) outUs = Math.min(...ending);
   return { mediaId: range.mediaId, inUs, outUs };
+}
+
+/** The film a dialogue scene plays for the words it quotes, `said`: the whole sentences they are in, with `room` around those, or as before #554 without one. */
+export function quotedFilm(library: SourceLibrary, said: SourceRange, room: { beforeMs: number; afterMs: number } | null): SourceRange {
+  const snapped = snapRange(library, said);
+  const analysis = library.analysis(snapped.mediaId);
+  return room && analysis ? withRoom(analysis, snapped, room) : snapped;
+}
+
+/** How long a stretch of film goes on after the last word said in it, in milliseconds; null when nobody speaks in it. */
+export function afterWordsMs(analysis: MediaAnalysis, source: { inUs: number; outUs: number }): number | null {
+  const ends = analysis.transcript.words.filter((w) => w.kind === "word" && w.startUs < source.outUs && w.endUs > source.inUs).map((w) => w.endUs);
+  return ends.length > 0 ? Math.round(Math.max(0, source.outUs - Math.max(...ends)) / 1000) : null;
+}
+
+/**
+ * The stretch of film around `atUs`, inside `within`, where nobody speaks, as
+ * near `lengthUs` long as there is room for, clear of `avoid` and never
+ * starting or ending on a flash of another shot; null when none is at least
+ * `leastUs` long (#555). The nearest one is taken when words are said at `atUs`.
+ */
+export function wordlessAround(analysis: MediaAnalysis, within: { inUs: number; outUs: number }, atUs: number, lengthUs: number, leastUs: number, avoid: ReadonlyArray<{ inUs: number; outUs: number }>): SourceRange | null {
+  const taken = [...analysis.transcript.words.filter((w) => w.kind !== "breath").map((w) => ({ from: w.startUs - CLEAR_US, to: w.endUs + CLEAR_US })), ...avoid.map((r) => ({ from: r.inUs, to: r.outUs }))].sort((a, b) => a.from - b.from);
+  const end = Math.min(within.outUs, analysis.durationUs);
+  const free: Array<{ from: number; to: number }> = [];
+  let from = within.inUs;
+  for (const t of [...taken, { from: end, to: end }]) {
+    if (Math.min(t.from, end) - from >= leastUs) free.push({ from, to: Math.min(t.from, end) });
+    from = Math.max(from, t.to);
+  }
+  const away = (f: { from: number; to: number }) => Math.max(0, f.from - atUs, atUs - f.to);
+  const cuts = analysis.shots.flatMap((s) => [s.startUs, s.endUs]);
+  for (const f of free.sort((a, b) => away(a) - away(b))) {
+    const length = Math.min(lengthUs, f.to - f.from);
+    // A little of what leads to the picture, then what follows from it.
+    let inUs = Math.round(Math.min(Math.max(f.from, atUs - length / 3), f.to - length));
+    let outUs = Math.round(inUs + length);
+    const first = cuts.filter((c) => c > inUs && c - inUs < FLASH_US);
+    if (first.length > 0) inUs = Math.max(...first);
+    const last = cuts.filter((c) => c < outUs && outUs - c < FLASH_US);
+    if (last.length > 0) outUs = Math.min(...last);
+    if (outUs - inUs >= leastUs) return { mediaId: analysis.mediaId, inUs, outUs };
+  }
+  return null;
 }
 
 /** What is said in stretches of a video, word by word, as a caption shows it. */
