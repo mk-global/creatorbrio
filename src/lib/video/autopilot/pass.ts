@@ -38,7 +38,7 @@ import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import { CHECK_POLICY, checkRender, checkScene, RENDER_VALIDATOR, SCENE_VALIDATOR, type RenderEvidence } from "./checks";
 import { changedInputs, clipSlice, digest, fingerprint, productionSlice, sceneSlice } from "./fingerprint";
 import { remainingNarrationCharacters, remainingUsd, type KeptTake, type Ledger } from "./ledger";
-import { expectedCharacters, hasQuotedLine, isNarratorLine, earlierNarrateInputs, joinTailMs, narrateInputs, narrationFile, narrationLabel, narrationText, NARRATION_GENERATOR, sectionDirection, spokenLines, takeTranscript, textSent, voiceToFix, writeNarration, type SceneNarration } from "./narration";
+import { expectedCharacters, hasQuotedLine, isNarratorLine, earlierNarrateInputs, joinTailMs, narrateInputs, narrationFile, narrationLabel, narratedWords, narrationText, NARRATION_GENERATOR, sectionDirection, spokenLines, takeTranscript, textSent, voiceToFix, writeNarration, type SceneNarration } from "./narration";
 import { expectedLengthFinding, expectedNarratedMs, lengthFinding, scenesMs, stillAccepted, takenFurther } from "./narration-length";
 import { MAX_WORD_DIFFERENCE, NARRATION_CHECK, wordDifference, type Transcriber } from "./narration-check";
 import { DEFAULT_NARRATION_MODELS, defaultEngine, LOCAL_ENGINE_ENV, NARRATION_ENGINE_CHARGES, requestChanges, voiceSnapshot, type NarrationInstallation } from "@/lib/video/narration/config";
@@ -2586,8 +2586,8 @@ export class Pass {
       this.spentLengthGrant = onDisk.lengthGranted.id;
       delete this.run.lengthGranted;
     }
-    // The person asked for this change and was told which scenes are spoken again (#556): that is the acceptance, for those. Anything more is warned of as ever.
-    if (onDisk?.lengthGranted && [...estimates.keys()].every((id) => onDisk.lengthGranted!.scenes.includes(id))) {
+    // The person asked for this change and was told its length and what is spoken again (#556): that is the acceptance, for those words. Anything more is warned of as ever.
+    if (onDisk?.lengthGranted && [...estimates.keys()].every((id) => onDisk.lengthGranted!.words[id] === narratedWords(this.doc, id))) {
       this.run.lengthWarning = { key: "", pass: this.run.passes + 1, accepted: true, expectedMs: Math.round(ms), target: bounds };
       this.lengthWarningWritten = true;
       await this.save();

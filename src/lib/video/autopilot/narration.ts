@@ -4,7 +4,7 @@
  * fixed into the production before its first take, the take's audio file and
  * its transcript. See docs/architecture/video-autopilot.md#narration.
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -114,6 +114,13 @@ export function narrationText(doc: Production, scene: Scene, ok: ReadonlySet<str
     .map((l) => l.text.trim())
     .join(" ")
     .normalize("NFC");
+}
+
+/** A digest of a scene's narrator lines as they are written, for telling whether they are still the ones the person was told about (#556). */
+export function narratedWords(doc: Production, sceneId: string): string {
+  const lines = new Map((doc.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
+  const said = (doc.storyboard?.scenes.find((s) => s.id === sceneId)?.scriptLineIds ?? []).flatMap((id) => lines.get(id) ?? []).filter(isNarratorLine);
+  return createHash("sha256").update(JSON.stringify(said.map((l) => l.text.trim().normalize("NFC")))).digest("hex");
 }
 
 /** Pronunciation entries that pass the entry rule (#342), in order; an entry stored before it is never sent. */

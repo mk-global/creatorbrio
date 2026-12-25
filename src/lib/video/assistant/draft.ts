@@ -63,6 +63,9 @@ export function handmade(draft: Draft): Array<{ scene: Scene; why: string }> {
   });
 }
 
+/** Words from the production on one line, so nothing in them can stand as a section of what the model reads. */
+export const flat = (text: string): string => text.replace(/\s+/g, " ").trim();
+
 /** The lines a creator wrote in the script themselves: decided by them, and in no change of the assistant's. */
 export function typedLines(doc: Production, assistants: ReadonlySet<string>): Set<string> {
   return new Set([...linesOf(doc.script?.sections ?? []).values()].filter((l) => !l.spoken && l.author?.by === "user" && !assistants.has(l.author.changeSetId)).map((l) => l.id));
@@ -70,14 +73,13 @@ export function typedLines(doc: Production, assistants: ReadonlySet<string>): Se
 
 /**
  * The words a creator wrote themselves that the draft would change or take away without their having asked about them:
- * a request that comes to one line, or that highlighted it, is about that line; an idea of a review (`broad`) never is.
+ * a request whose every change is about one `line`, or that highlighted most of it, is about that line; an idea of a review never is.
  */
-export function typedLost(draft: Draft, typed: ReadonlySet<string>, about: "broad" | { highlighted?: string }): string[] {
-  const highlighted = about === "broad" ? undefined : about.highlighted;
+export function typedLost(draft: Draft, typed: ReadonlySet<string>, about: { line?: string | null; highlighted?: string }): string[] {
   const now = linesOf(draft.sections);
   const lost = [...linesOf(draft.doc.script?.sections ?? []).values()].filter((l) => now.get(l.id)?.text !== l.text);
-  if (about !== "broad" && lost.length < 2) return [];
-  return lost.filter((l) => typed.has(l.id) && !(highlighted && (l.text.includes(highlighted) || highlighted.includes(l.text)))).map((l) => l.text);
+  const meant = (l: ScriptLine) => l.id === about.line || (!!about.highlighted && (about.highlighted.includes(l.text) || (l.text.includes(about.highlighted) && about.highlighted.length * 2 >= l.text.length)));
+  return lost.filter((l) => typed.has(l.id) && !meant(l)).map((l) => l.text);
 }
 
 /** What a change to the whole video leaves as it is, because the creator edited it by hand: said, never lost without asking. */

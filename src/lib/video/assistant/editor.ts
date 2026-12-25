@@ -27,6 +27,7 @@ import type { ProductionStore } from "@/lib/video/production/store";
 import type { Clip, Production } from "@/types/production";
 import type { MediaUnderstanding } from "@/types/understanding";
 import type { AutopilotController } from "../autopilot/controller";
+import { narratedWords } from "../autopilot/narration";
 import { speechMs } from "../autopilot/scene-length";
 import { DEFAULT_NARRATION_MODELS, narrationCapabilities } from "../narration/config";
 import { stepLabel } from "../studio/history-labels";
@@ -34,7 +35,7 @@ import { jsonObject, clean } from "../library/understanding/answer";
 import { claudeUnderstandingCaller, type UnderstandingCaller } from "../library/understanding/caller";
 import { MAX_CHANGES, narrationFor, readChange, work, type Change, type Finder, type FoundFilm, type Picks, type Refs } from "./changes";
 import { aboutOf, clipInWords, clock, digest, filmShown, neverWrittenOver, refsOf } from "./digest";
-import { changedScenes, draftOf, draftOps, handmade, keptByHand, linesOf, relaid, typedLines, typedLost, type Draft } from "./draft";
+import { changedScenes, draftOf, draftOps, flat, handmade, keptByHand, linesOf, relaid, typedLines, typedLost, type Draft } from "./draft";
 import { measuresOf } from "./measures";
 import { ASSISTANT_PROMPT, PICK_PROMPT, repairInput, REVIEW_ASK, REVIEW_PICK_PROMPT, REVIEW_PROMPT, reviewRepairInput } from "./prompt";
 import { ASSISTANT_LIMITS, REVIEW_LIMITS, type AssistantContext, type ReviewIdea, type AssistantTurn, type AssistantView, type WorkStage } from "./types";
@@ -648,7 +649,7 @@ export class VideoAssistant {
       return clip ? ` [the video shows this at ${clock(clip.start, doc)}]` : "";
     };
     return {
-      wishes: wishes.map(({ at, change }, i) => ({ at, text: `WISH ${i + 1}: ${change.find}\n${"line" in change ? `Under the line: ${lines.get(refs.lines.get(change.line) ?? "")?.text ?? ""}` : "To play by itself, with nobody speaking"}\n${found[i].map((f, n) => `${n + 1}. ${f.shows}${shownAt(f)}${f.why ? ` (${f.why})` : ""}`).join("\n") || "Nothing was found."}` })),
+      wishes: wishes.map(({ at, change }, i) => ({ at, text: `WISH ${i + 1}: ${change.find}\n${"line" in change ? `Under the line: ${flat(lines.get(refs.lines.get(change.line) ?? "")?.text ?? "")}` : "To play by itself, with nobody speaking"}\n${found[i].map((f, n) => `${n + 1}. ${f.shows}${shownAt(f)}${f.why ? ` (${f.why})` : ""}`).join("\n") || "Nothing was found."}` })),
       take: (answer) => {
         const picks = new Map<number, FoundFilm>();
         const chosen = (answer?.picks ?? null) as Record<string, unknown> | null;
@@ -754,11 +755,11 @@ export class VideoAssistant {
         if (!last) return why;
         throw new Unable("This change would break the video, so nothing changed. Try asking for it another way.");
       }
-      const length = lengthNote(made.draft);
       const narration = this.narrationOf(made.draft, now.run.budget.narrationCapCharacters ?? 0);
+      const length = lengthNote(made.draft, narration !== null);
       const result: Partial<StoredTurn> = { stage: null, reply: asked.reply || null, changes: [...made.changes, ...(length ? [length] : [])], missed: told, narration, lesson: asked.lesson };
       const byHand = held;
-      const typed = typedLost(made.draft, typedLines(doc, ownChanges(await this.stored(productionId))), asked.owners ? "broad" : { highlighted: asked.words });
+      const typed = typedLost(made.draft, typedLines(doc, ownChanges(await this.stored(productionId))), asked.owners ? {} : { line: onlyLine(asked), highlighted: asked.words });
       // A yes given before something else was edited by hand is not a yes to losing that too.
       const asks = agreed && byHand.every((id) => agreed.has(id)) ? null : askFirst(made.draft, typed, narration, (now.run.budget.narrationCapCharacters ?? 0) - now.run.budget.narrationCharacters - (now.run.budget.narrationUncertainCharacters ?? 0));
       if (asks) {
@@ -772,8 +773,8 @@ export class VideoAssistant {
       await this.update(productionId, turn.id, { ...done, stage: "changing" });
       const applied = await this.deps.store.apply(productionId, changeSet);
       if (applied.status === "applied") {
-        // Told what is spoken again, they accept the length that comes of speaking just that; never narration held back until they decide about the length (#402).
-        if (narration && now.run.lengthWarning?.accepted !== false) await this.deps.autopilot.acceptLength(productionId, narrationFor(made.draft).scenes).catch(() => undefined);
+        // Told the length and what is spoken again, they accept that length for just those words; never narration held back until they decide about the length (#402).
+        if (narration && length && now.run.lengthWarning?.accepted !== false) await this.deps.autopilot.acceptLength(productionId, Object.fromEntries(narrationFor(made.draft).scenes.map((sceneId) => [sceneId, narratedWords(tried.status === "applied" ? tried.production : doc, sceneId)]))).catch(() => undefined);
         this.deps.autopilot.notify(productionId, "edit", { soon: true });
         await this.update(productionId, turn.id, { ...done, state: "changed", proposal: undefined });
         return [];
@@ -830,8 +831,8 @@ const sentence = (problem: string): string => {
 function askFirst(draft: Draft, typed: readonly string[], narration: AssistantTurn["narration"], left: number): string | null {
   const byHand = handmade(draft);
   const why: string[] = [];
-  if (byHand.length > 0) why.push(`${byHand.length === 1 ? `You edited “${byHand[0].scene.title}” by hand` : `You edited ${byHand.length} of these scenes by hand`}. To do this, ${byHand.length === 1 ? "it is" : "they are"} made again and those edits are lost.`);
-  if (typed.length > 0) why.push(typed.length === 1 ? `You wrote “${typed[0]}” yourself, and this changes it or takes it away.` : `You wrote ${typed.length} of these lines yourself, and this changes them or takes them away.`);
+  if (byHand.length > 0) why.push(`${byHand.length === 1 ? (byHand[0].why.startsWith("marked ") ? `You marked “${byHand[0].scene.title}” ${byHand[0].why.replace(/^marked (.*) by the person$/, "$1")}` : `You edited “${byHand[0].scene.title}” by hand`) : `You edited ${byHand.length} of these scenes by hand`}. To do this, ${byHand.length === 1 ? "it is" : "they are"} made again${byHand.length === 1 && byHand[0].why.startsWith("marked ") ? ", and no longer marked" : " and those edits are lost"}.`);
+  if (typed.length > 0) why.push(typed.length === 1 ? `You wrote “${clean(flat(typed[0]), 160)}” yourself, and this changes it or takes it away.` : `You wrote ${typed.length} of these lines yourself, and this changes them or takes them away.`);
   const before = draft.doc.storyboard?.structure?.direction;
   if (!before && draft.structure?.direction) why.push("This video was made before film sound, dialogue captions and endings could be set. Doing this cuts the whole video again the newer way. The words and the voice stay, except where the changes listed say otherwise.");
   if (narration) {
@@ -842,8 +843,14 @@ function askFirst(draft: Draft, typed: readonly string[], narration: AssistantTu
   return why.length > 0 ? why.join(" ") : null;
 }
 
-/** What the change does to the video's length, said only when it ends up outside what was asked for and further from it than it was. */
-function lengthNote(draft: Draft): string | null {
+/** The line every change asked for is about, or null when they are about more than one, or more than a line. */
+function onlyLine({ changes, refs }: Pick<Asked, "changes" | "refs">): string | null {
+  const about = new Set(changes.map((c) => ("line" in c ? (refs.lines.get(c.line) ?? null) : null)));
+  return about.size === 1 ? [...about][0] : null;
+}
+
+/** What the change does to the video's length, said when it ends up outside what was asked for and further from it than it was, and always when it is outside and something is spoken again. */
+function lengthNote(draft: Draft, speaks: boolean): string | null {
   const { doc } = draft;
   const { fps } = doc.format;
   const clips = doc.timeline.tracks.flatMap((t): Clip[] => t.clips);
@@ -864,7 +871,7 @@ function lengthNote(draft: Draft): string | null {
   const then = now + after - before;
   const { min, max } = doc.brief.targetDurationMs;
   const away = (ms: number) => Math.max(0, min - ms, ms - max);
-  if (away(then) <= away(now) || away(then) <= (then < min ? min : max) * LENGTH_TOLERANCE) return null;
+  if (away(then) === 0 || (!speaks && (away(then) <= away(now) || away(then) <= (then < min ? min : max) * LENGTH_TOLERANCE))) return null;
   const time = (ms: number) => `${Math.floor(Math.round(ms / 1000) / 60)}:${String(Math.round(ms / 1000) % 60).padStart(2, "0")}`;
   return `The video comes to about ${time(then)}, ${then < min ? "shorter" : "longer"} than the ${min === max ? time(min) : `${time(min)} to ${time(max)}`} it was asked to be`;
 }

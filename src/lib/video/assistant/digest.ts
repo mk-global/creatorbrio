@@ -14,6 +14,7 @@ import { sceneAt, sceneRanges } from "@/lib/video/studio/story";
 import type { Clip, Production, Scene, SourceRange, VideoClip } from "@/types/production";
 import type { MediaUnderstanding } from "@/types/understanding";
 import type { Refs } from "./changes";
+import { flat } from "./draft";
 import type { AssistantContext, AssistantTurn } from "./types";
 
 const TURNS_READ = 8;
@@ -26,8 +27,6 @@ export const clock = (frame: number, doc: Production): string => {
   const s = secondsAt(frame, doc);
   return `${runningTime(Math.floor(s) * 1_000_000)}.${Math.round((s % 1) * 10) % 10}`;
 };
-/** Words from the production on one line, so nothing in them can stand as a section of what the model reads. */
-const flat = (text: string) => text.replace(/\s+/g, " ").trim();
 /** Words that may run over several lines, set in from the edge for the same reason. */
 const inset = (text: string) => text.replace(/\s*[\n\r\u2028\u2029]\s*/g, "\n  ");
 const cutAt = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max).replace(/\s+\S*$/, "")}…`);

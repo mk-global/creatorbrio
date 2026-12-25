@@ -62,7 +62,7 @@ Most changes are made at once, because they cost nothing and one press takes the
 It asks before it
 
 - replaces clips the creator edited by hand in a scene it has to cut again,
-- changes or takes away words the creator typed in the script, when the request comes to more lines than that one and they had not highlighted it,
+- changes or takes away words the creator typed in the script, unless everything the request comes to is about that line, or they had highlighted most of it; an idea of a review always asks,
 - gives a video made before #554 the newer cut, which cuts all of it again,
 - has more than 1,200 characters or three scenes narrated again by a voice that may charge, or more than is left of the video's narration limit.
 
@@ -78,7 +78,7 @@ A request that waits for an answer is given up when something else is asked.
 A change of cut, picture, caption or level is not narrated again.
 A changed line has its scene narrated again and no other, and the number of characters is shown with the change.
 Narration is bought by automatic production under the video's own limit, as everywhere ([video-autopilot.md](video-autopilot.md#narration)).
-A change with words to speak says how many are spoken again, so the length that comes of speaking those scenes is accepted with it, and of no others; narration that waits for the person's decision about the length (#402) goes on waiting.
+A change with words to speak says how many are spoken again, and, when the video is then outside the length it was asked to be, that length too, which is accepted with it for just those words; narration that waits for the person's decision about the length (#402) goes on waiting.
 
 The calls run on the person's Claude subscription or not at all, with at most US$1 of usage a call and 240 seconds, and US$2 and 600 seconds for the reading of the whole video a review begins with.
 What a turn used is kept with the conversation and does not count against the video's own production budget.

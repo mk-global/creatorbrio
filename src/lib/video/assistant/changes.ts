@@ -9,7 +9,7 @@
 import { SCRIPT_LIMITS } from "@/lib/video/autopilot/script-limits";
 import { NARRATION_TONES, FILM_SOUNDS, type Clip, type FilmSound, type NarrationTone, type PinnedFootage, type Scene, type SceneCut, type ScriptLine, type SourceRange, type SpokenAnchor, type VideoDirection } from "@/types/production";
 import { clipInWords } from "./digest";
-import { changedScenes, linesOf, type Draft } from "./draft";
+import { changedScenes, flat, linesOf, type Draft } from "./draft";
 
 /** Lengths a change may ask for, in seconds. */
 export const SECONDS = { pause: { min: 0, max: 8 }, room: { min: 0, max: 3 }, moment: { min: 1.5, max: 20 }, hold: { min: 0, max: 8 }, fade: { min: 0, max: 4 } } as const;
@@ -184,8 +184,8 @@ export interface Worked {
 }
 
 const short = (text: string, max = 60): string => {
-  const chars = Array.from(text);
-  return chars.length <= max ? text : `${chars.slice(0, max).join("").replace(/\s+\S*$/, "")}…`;
+  const chars = Array.from(flat(text));
+  return chars.length <= max ? chars.join("") : `${chars.slice(0, max).join("").replace(/\s+\S*$/, "")}…`;
 };
 const NO_TONES = "this video's voice says nothing in a tone, so nothing would be heard differently; use silence, the level or other words, or leave it out";
 const quoted = (text: string) => `“${short(text)}”`;

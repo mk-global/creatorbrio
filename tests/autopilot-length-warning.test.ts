@@ -27,7 +27,7 @@ vi.mock("@/lib/video/media/facts", async (importOriginal) => {
 import { AutopilotController } from "@/lib/video/autopilot/controller";
 import { DEFAULT_ROUTES } from "@/lib/video/autopilot/runtime";
 import { Ledger } from "@/lib/video/autopilot/ledger";
-import { expectedCharacters, narrationText, sectionDirection } from "@/lib/video/autopilot/narration";
+import { expectedCharacters, narratedWords, narrationText, sectionDirection } from "@/lib/video/autopilot/narration";
 import { measuredRate } from "@/lib/video/autopilot/voice-rate";
 import { DEFAULT_NARRATION_MODELS, voiceSnapshot } from "@/lib/video/narration/config";
 import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
@@ -524,10 +524,21 @@ describe("an edit while automatic production is on (#556)", () => {
     const c = await narratedRun(engine);
     const bought = engine.requests.length;
     const { scene } = speaking(await doc())[0];
-    await c.acceptLength(ID, [scene.id]);
+    await c.acceptLength(ID, { [scene.id]: narratedWords(await doc(), scene.id) });
     await personEdit(c, [{ op: "editScene", sceneId: scene.id, patch: { captions: { emphasisWordIds: [], hidden: true } } }]);
     await settled(c);
     expect((await ledger().readRun())!.lengthGranted).toBeUndefined();
+    await personEdit(c, [{ op: "updateBrief", patch: { targetDurationMs: { min: 5_000, max: 6_000 } } }, { op: "editScriptLine", lineId: scene.scriptLineIds[0], text: "It is the habit most people skip, every night, for years, without their ever knowing why.", claimIds: [] }]);
+    expect(warning(await settled(c))).toBeDefined();
+    expect(engine.requests).toHaveLength(bought);
+  });
+
+  it("warns before it buys words the person was not told about, though they accepted the length of that scene with others (#556)", { timeout: 60_000 }, async () => {
+    const engine = new StandInNarrationEngine({ plan: "creator" });
+    const c = await narratedRun(engine);
+    const bought = engine.requests.length;
+    const { scene } = speaking(await doc())[0];
+    await c.acceptLength(ID, { [scene.id]: narratedWords(await doc(), scene.id) });
     await personEdit(c, [{ op: "updateBrief", patch: { targetDurationMs: { min: 5_000, max: 6_000 } } }, { op: "editScriptLine", lineId: scene.scriptLineIds[0], text: "It is the habit most people skip, every night, for years, without their ever knowing why.", claimIds: [] }]);
     expect(warning(await settled(c))).toBeDefined();
     expect(engine.requests).toHaveLength(bought);

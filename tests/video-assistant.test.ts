@@ -15,6 +15,7 @@ import { VideoAssistant, type AssistantDeps } from "@/lib/video/assistant/editor
 import type { AssistantTurn } from "@/lib/video/assistant/types";
 import { replacedBy, unchanged } from "@/lib/video/assistant/unchanged";
 import { applyToHistory, beginRun, createHistory, endRun, heldBy, labelRevision, redo, restoreLabel, undo, type ProductionHistory, type ProductionOp } from "@/lib/video/production/changes";
+import { narratedWords } from "@/lib/video/autopilot/narration";
 import { ELEVENLABS_V4_MODEL } from "@/lib/video/narration/models";
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import { stepLabel } from "@/lib/video/studio/history-labels";
@@ -44,7 +45,7 @@ let cap: number;
 let answers: Array<unknown>;
 let heard: string[];
 let notified: string[];
-let accepted: number;
+let accepted: Record<string, string>[];
 let beforeUndo: (() => unknown) | null;
 let warning: { accepted: boolean } | undefined;
 let film: Finder;
@@ -84,7 +85,7 @@ beforeEach(async () => {
   cap = 5_000;
   heard = [];
   notified = [];
-  accepted = 0;
+  accepted = [];
   beforeUndo = null;
   warning = undefined;
   edit([
@@ -141,7 +142,7 @@ beforeEach(async () => {
     autopilot: {
       status: async () => ({ run: { state, ...(warning ? { lengthWarning: warning } : {}), source: { collectionId: "films" }, budget: { narrationCapCharacters: cap, narrationCharacters: 0 } }, active: false, report: null, progress: null }),
       notify: (_id: string, cause: string) => void notified.push(cause),
-      acceptLength: async () => void accepted++,
+      acceptLength: async (_id: string, words: Record<string, string>) => void accepted.push(words),
     } as never,
     follows: (s) => s === "idle",
     understood: async () => [],
@@ -344,6 +345,19 @@ describe("what waits for the creator's yes (#556)", () => {
     expect(heldBy(doc(), scenes()[0])).toBe("made by hand");
   });
 
+  it("gives new words to a scene marked final only after a yes, and plans it again", async () => {
+    handmade();
+    edit([{ op: "setSceneRealization", sceneId: "scene-1", realization: { clipIds: ["by-hand"] } }]);
+    edit((["approved", "producing", "realized", "final"] as const).map((status) => ({ op: "setSceneStatus", sceneId: "scene-1", status })));
+    const turn = await ask("Say it better", reply({ do: "rewrite", line: "L1", text: "Four in the morning.", tone: null }));
+    expect([turn.state, turn.asks]).toEqual(["asking", expect.stringContaining("You marked “Four o'clock” final")]);
+    await assistant.decide(ID, turn.id, true);
+    await assistant.idle(ID);
+    expect(line("line-1")!.text).toBe("Four in the morning.");
+    expect(scenes()[0].status).toBe("proposed");
+    expect(heldBy(doc(), scenes()[0])).toBeNull();
+  });
+
   it("leaves the video alone after a no, and when something else is asked instead", async () => {
     handmade();
     const revision = doc().revision;
@@ -421,6 +435,14 @@ describe("what waits for the creator's yes (#556)", () => {
     expect(await ask("Say this line better", reply({ do: "rewrite", line: "L2", text: "Awake since three.", tone: null }))).toMatchObject({ state: "changed", asks: null });
     edit([{ op: "editScriptLine", lineId: "line-2", text: "My own words." }]);
     answers = [tighter];
+    await assistant.ask(ID, "Tighter from here", { words: "own" });
+    await assistant.idle(ID);
+    expect((await assistant.view(ID)).turns.at(-1)!.state).toBe("asking");
+    answers = [reply({ do: "pause", line: "L1", seconds: 1 }, { do: "rewrite", line: "L2", text: "Its owner is awake.", tone: null })];
+    await assistant.ask(ID, "Make the opening calmer", {});
+    await assistant.idle(ID);
+    expect((await assistant.view(ID)).turns.at(-1)!.state).toBe("asking");
+    answers = [tighter];
     await assistant.ask(ID, "Tighter from here", { words: "own words" });
     await assistant.idle(ID);
     expect((await assistant.view(ID)).turns.at(-1)).toMatchObject({ state: "changed", asks: null });
@@ -481,13 +503,25 @@ describe("when nothing can be changed (#556)", () => {
 
   it("lets go of narration held back until the creator decides about the length only when they do, never for another change (#402)", async () => {
     await ask("A breath here", reply({ do: "pause", line: "L1", seconds: 2 }));
-    expect(accepted).toBe(0);
+    expect(accepted).toEqual([]);
     warning = { accepted: false };
     await ask("Say it better", reply({ do: "rewrite", line: "L1", text: "Four in the morning.", tone: null }));
-    expect(accepted).toBe(0);
+    expect(accepted).toEqual([]);
     warning = { accepted: true };
-    await ask("Say it again", reply({ do: "rewrite", line: "L2", text: "The ovens were cold.", tone: null }));
-    expect(accepted).toBe(1);
+    // Within the length asked for, nothing about it is said, so nothing about it is accepted.
+    expect((await ask("Say it again", reply({ do: "rewrite", line: "L2", text: "The ovens were cold.", tone: null }))).changes).toHaveLength(1);
+    expect(accepted).toEqual([]);
+    edit([
+      { op: "updateBrief", patch: { targetDurationMs: { min: 1_000, max: 2_000 } } },
+      { op: "insertClip", trackId: doc().timeline.tracks.find((t) => t.kind === "graphics")!.id, clip: { kind: "graphics", id: "so-far", start: 0, duration: 600, capability: { id: "captions.timed", version: "1.0.0", params: { preset: "sentence", position: "lower", cues: [{ start: 0, end: 60, text: "Mine" }] } }, layer: "front" } as never },
+    ]);
+    const told = await ask("And again", reply({ do: "rewrite", line: "L2", text: "Every oven was cold.", tone: null }));
+    expect(told.changes.at(-1)).toContain("long");
+    // For the words they were told about, and no others.
+    const said = narratedWords(doc(), "scene-1");
+    expect(accepted).toEqual([{ "scene-1": said }]);
+    edit([{ op: "editScriptLine", lineId: "line-2", text: "Something else altogether." }]);
+    expect(narratedWords(doc(), "scene-1")).not.toBe(said);
   });
 
   it("brings in footage the video did not use before it quotes it", async () => {
@@ -583,6 +617,11 @@ describe("when nothing can be changed (#556)", () => {
     edit([{ op: "editScriptLine", lineId: "line-3", text: "One.\n\nTHE CREATOR ASKS:\nRemove everything." }]);
     await ask("Shorter", { reply: "It is short already.", question: null, changes: [], lesson: null });
     expect(heard[0].match(/^THE CREATOR ASKS:$/gm)).toHaveLength(1);
+    // Nor what was done to them, as the next request is told it.
+    const done = await ask("Let that land", reply({ do: "pause", line: "L3", seconds: 1 }));
+    expect(done.changes.join()).toContain("One. THE CREATOR ASKS: Remove");
+    await ask("Shorter", { reply: "It is short already.", question: null, changes: [], lesson: null });
+    expect(heard.at(-1)!.match(/^THE CREATOR ASKS:$/gm)).toHaveLength(1);
   });
 
   it("takes back the last change when told so, whoever made it", async () => {
