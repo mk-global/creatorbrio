@@ -85,12 +85,18 @@ export function DirectionScreen({ draft, onChange, onBack, onStarted }: { draft:
   // A video from footage waits for its footage: while it is read, and when it cannot be found, nothing is sent (#498).
   const footage: Footage = draft.kind !== "source" ? null : source ? { status: "ready", title: source.title, films: source.chosen.length, minutes: source.minutes } : draft.collectionId === null || library.collections.status !== "loading" ? { status: "missing" } : { status: "loading" };
 
+  /** A setting the person changed; what the last Generate was refused for may be what they just put right. */
+  function change(next: Partial<SummaryValues>) {
+    setEdits((now) => ({ ...now, ...next }));
+    setError(null);
+  }
+
   const direction = { kind: draft.kind, presetId: draft.presetId, direction: draft.direction, additional: draft.additional };
   const remaining = remainingCharacters(direction);
 
   async function generate() {
     if (!values || sending) return;
-    const built = buildStartRequest({ direction, title: draft.title, format: values.format, seconds: values.seconds, brandId: values.brandId, narration: values.narration, voiceAvailable: voice.available, localVoice: voice.localVoice, budgetUsd: values.budgetUsd, narrationCharacters: values.narrationCharacters, playbook: brand?.playbook ? values.playbook : undefined, balance: balanceFor(values.dialogue, (values.playbook && brand?.playbook) || null, values.mix ?? null), source: source && { collectionId: source.collectionId, mediaIds: source.mediaIds, chosen: source.chosen } });
+    const built = buildStartRequest({ direction, title: draft.title, format: values.format, seconds: values.seconds, typedLength: values.typedLength, typedRange: values.typedRange, brandId: values.brandId, narration: values.narration, voiceAvailable: voice.available, localVoice: voice.localVoice, budgetUsd: values.budgetUsd, narrationCharacters: values.narrationCharacters, playbook: brand?.playbook ? values.playbook : undefined, balance: balanceFor(values.dialogue, (values.playbook && brand?.playbook) || null, values.mix ?? null), source: source && { collectionId: source.collectionId, mediaIds: source.mediaIds, chosen: source.chosen } });
     if (!built.ok) return setError(built.message);
     setSending(true);
     setError(null);
@@ -139,7 +145,7 @@ export function DirectionScreen({ draft, onChange, onBack, onStarted }: { draft:
           </div>
           <div className="lg:sticky lg:top-8 lg:self-start">
             {values ? (
-              <DirectionSummary footage={footage} onChooseFootage={onBack} values={values} onChange={(next) => setEdits({ ...edits, ...next })} brands={brands} voice={voice} sending={sending} error={error} onGenerate={() => void generate()} />
+              <DirectionSummary footage={footage} onChooseFootage={onBack} values={values} onChange={change} brands={brands} voice={voice} sending={sending} error={error} onGenerate={() => void generate()} />
             ) : brands.length === 0 && brandsError ? (
               <div className="panel p-6" role="alert">
                 <p className="text-[15px] font-semibold text-ink">Your brands could not be read.</p>

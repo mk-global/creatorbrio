@@ -8,13 +8,14 @@ import { Row, Segmented } from "./SummaryParts";
 /**
  * How a video from footage divides its time (#514): the brand's balance, a
  * simple other one, or numbers typed for this video, with what it comes to at
- * the chosen length. It belongs to this video only; the brand never changes.
+ * the chosen length, while that can be used. It belongs to this video only;
+ * the brand never changes.
  */
-export function BalanceRow({ choice, own, playbook, seconds, onChange }: { choice: DialoguePreference; own: MixForm | null; playbook: VideoPlaybook | null; seconds: number; onChange: (next: { dialogue: DialoguePreference; mix?: MixForm }) => void }) {
+export function BalanceRow({ choice, own, playbook, seconds, onChange }: { choice: DialoguePreference; own: MixForm | null; playbook: VideoPlaybook | null; seconds: number | null; onChange: (next: { dialogue: DialoguePreference; mix?: MixForm }) => void }) {
   const custom = choice === "custom" && own !== null;
   const balance = balanceFor(choice, playbook, own);
   const mix = balance.ok ? balance.mix : null;
-  const time = mix && mixFor(mix, seconds);
+  const time = mix && seconds !== null && mixFor(mix, seconds);
   const fromBrand = guidesBalance(playbook);
   const pictures = mix?.pictures && PICTURE_KEYS.filter((k) => mix.pictures![k] > 0).map((k) => ({ key: k, label: PICTURE_LABELS[k], percent: mix.pictures![k] }));
   return (
@@ -43,7 +44,7 @@ export function BalanceRow({ choice, own, playbook, seconds, onChange }: { choic
         </div>
       ) : (
         // The numbers start from the balance on screen, so the person changes one and not all of them.
-        <button type="button" className="btn btn-ghost btn-sm mt-2" onClick={() => {
+        <button type="button" className="btn btn-ghost btn-sm mt-2 -ml-3" onClick={() => {
             onChange({ dialogue: "custom", mix: mixFormOf(mix ?? STARTER_PLAYBOOK.mix) });
             // The button is replaced by the fields, so the keyboard goes on in the first of them.
             requestAnimationFrame(() => document.getElementById("video-mix-dialogue-seconds")?.focus());

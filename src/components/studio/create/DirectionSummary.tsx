@@ -15,16 +15,18 @@ import type { MixForm } from "@/lib/playbook-form";
 import type { DialoguePreference } from "@/lib/video/studio/creative-presets";
 import type { VideoFormat } from "@/lib/video/studio/creation-prefs";
 import type { VoiceChoice } from "@/lib/video/studio/narration-choice";
-import { LENGTHS, PLATFORMS, STUDIO_BUDGET_USD, lengthFor } from "@/lib/video/studio/video-start";
+import { chosenLength, type LengthChoice } from "@/lib/video/studio/video-length";
+import { PLATFORMS, STUDIO_BUDGET_USD } from "@/lib/video/studio/video-start";
 import type { Brand } from "@/types/brand";
 import { cn } from "@/lib/utils";
 import { BalanceRow } from "./BalanceRow";
+import { LengthRow } from "./LengthRow";
 import { PlaybookRow } from "./PlaybookRow";
-import { Row, Segmented, Switch } from "./SummaryParts";
+import { controlClass, Row, Segmented, Switch } from "./SummaryParts";
 
-export interface SummaryValues {
+/** What the panel holds; how long the video is (#558) is `LengthChoice`. */
+export interface SummaryValues extends LengthChoice {
   format: VideoFormat;
-  seconds: number | null;
   brandId: string | null;
   narration: boolean;
   /** How a video from footage divides its time (#514), and the numbers typed for this video when that is `custom`. */
@@ -40,8 +42,6 @@ export interface SummaryValues {
 
 /** What a video from footage is made from: read, still being read, or not found (`null` for a video from a topic). */
 export type Footage = { status: "ready"; title: string; films: number; minutes: number | null } | { status: "loading" } | { status: "missing" } | null;
-
-const field = "h-10 w-full rounded-[8px] bg-sheet px-3 text-[14px] text-ink shadow-[inset_0_0_0_1px_var(--color-rule-strong)] focus-visible:outline-2 focus-visible:outline-offset-1 disabled:opacity-60";
 
 /** The model spending limit the video starts with: the one typed under Advanced settings when it is a valid amount, else the Studio's. */
 function spendingLimit(typed: string): string {
@@ -70,12 +70,14 @@ export function DirectionSummary({
   error: string | null;
   onGenerate: () => void;
 }) {
-  const seconds = lengthFor(values.format, values.seconds);
+  const length = chosenLength(values.format, values);
+  // The length the script is written to; null while what was typed cannot be used, and then nothing is worked out from it.
+  const seconds = length.aim;
   const narrated = values.narration && voice.available;
   const brand = brands.find((b) => b.id === values.brandId) ?? null;
   // The most narration may bill: the allowance typed under Advanced settings, else the one derived from the length.
   const typed = Number(values.narrationCharacters.replace(/[,\s]/g, ""));
-  const ceiling = values.narrationCharacters.trim() !== "" && Number.isSafeInteger(typed) && typed > 0 ? typed : defaultNarrationCharacters(seconds);
+  const ceiling = values.narrationCharacters.trim() !== "" && Number.isSafeInteger(typed) && typed > 0 ? typed : seconds === null ? null : defaultNarrationCharacters(seconds);
   return (
     <aside aria-label="Production settings" className="panel flex flex-col overflow-hidden">
       <Row label="Made from">
@@ -109,23 +111,12 @@ export function DirectionSummary({
       <Row label="Platform">
         <Segmented name="Platform" options={PLATFORMS} value={values.format} onChange={(format) => onChange({ format })} />
       </Row>
-      <Row label="Length">
-        <label htmlFor="video-length" className="sr-only">
-          Length
-        </label>
-        <select id="video-length" value={seconds} onChange={(e) => onChange({ seconds: Number(e.target.value) })} className={field}>
-          {LENGTHS[values.format].map((l) => (
-            <option key={l.seconds} value={l.seconds}>
-              {l.label}
-            </option>
-          ))}
-        </select>
-      </Row>
+      <LengthRow format={values.format} choice={values} chosen={length} onChange={onChange} />
       <Row label="Brand">
         <label htmlFor="video-brand" className="sr-only">
           Brand
         </label>
-        <select id="video-brand" value={values.brandId ?? ""} onChange={(e) => onChange({ brandId: e.target.value })} disabled={brands.length === 0} className={field}>
+        <select id="video-brand" value={values.brandId ?? ""} onChange={(e) => onChange({ brandId: e.target.value })} disabled={brands.length === 0} className={controlClass}>
           {brands.length === 0 && <option value="">Default brand</option>}
           {brands.map((b) => (
             <option key={b.id} value={b.id}>
@@ -149,7 +140,7 @@ export function DirectionSummary({
             <label htmlFor="video-voice" className="text-[12.5px] font-semibold text-graphite">
               Voice
             </label>
-            <select id="video-voice" value={voice.localVoice} onChange={(e) => onChange({ localVoice: e.target.value })} disabled={!narrated} className={cn(field, "mt-1.5")}>
+            <select id="video-voice" value={voice.localVoice} onChange={(e) => onChange({ localVoice: e.target.value })} disabled={!narrated} className={cn(controlClass, "mt-1.5")}>
               {voice.localVoices.map((v) => (
                 <option key={v} value={v}>
                   {v}
@@ -159,7 +150,7 @@ export function DirectionSummary({
             {voice.note && <p className="mt-1.5 text-[12.5px] text-graphite">{voice.note}</p>}
           </div>
         )}
-        {narrated && voice.paid && (
+        {narrated && voice.paid && seconds !== null && ceiling !== null && (
           <p className="mt-2 text-[13px] text-graphite">
             ElevenLabs bills about {narrationEstimate(seconds).toLocaleString("en-US")} characters for one narration of this length, and at most {ceiling.toLocaleString("en-US")} for this video, revisions included. Change the allowance under Advanced settings.
           </p>
@@ -179,14 +170,14 @@ export function DirectionSummary({
             <label htmlFor="video-budget" className="block text-[13px] font-semibold text-ink">
               Model spending limit (USD)
             </label>
-            <input id="video-budget" inputMode="decimal" value={values.budgetUsd} onChange={(e) => onChange({ budgetUsd: e.target.value })} placeholder={STUDIO_BUDGET_USD.toFixed(2)} className={cn(field, "mt-1.5 tabular-nums")} />
+            <input id="video-budget" inputMode="decimal" value={values.budgetUsd} onChange={(e) => onChange({ budgetUsd: e.target.value })} placeholder={STUDIO_BUDGET_USD.toFixed(2)} className={cn(controlClass, "mt-1.5 tabular-nums")} />
             <p className="mt-1 text-[12.5px] text-graphite">A ceiling, not a charge: the run stops before passing it, and most videos use far less.</p>
           </div>
           <div>
             <label htmlFor="video-allowance" className="block text-[13px] font-semibold text-ink">
               Narration allowance (characters)
             </label>
-            <input id="video-allowance" inputMode="numeric" value={values.narrationCharacters} onChange={(e) => onChange({ narrationCharacters: e.target.value })} placeholder={defaultNarrationCharacters(seconds).toLocaleString("en-US")} disabled={!narrated} className={cn(field, "mt-1.5 tabular-nums")} />
+            <input id="video-allowance" inputMode="numeric" value={values.narrationCharacters} onChange={(e) => onChange({ narrationCharacters: e.target.value })} placeholder={seconds === null ? undefined : defaultNarrationCharacters(seconds).toLocaleString("en-US")} disabled={!narrated} className={cn(controlClass, "mt-1.5 tabular-nums")} />
             <p className="mt-1 text-[12.5px] text-graphite">{voice.paid ? "The most ElevenLabs may bill for this video, revisions included." : "The local voice costs nothing; this only bounds how much is narrated."}</p>
           </div>
         </div>

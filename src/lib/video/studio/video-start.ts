@@ -1,14 +1,14 @@
 /**
- * What starting a video sends (#498): the lengths each platform offers
- * (moved unchanged from the one-instruction form, #345) and the start request
- * the creative direction screen builds from the creator's choices. Pure, so
- * exactly what is sent is tested.
+ * What starting a video sends (#498): the start request the creative direction
+ * screen builds from the creator's choices. Pure, so exactly what is sent is
+ * tested.
  */
 import { MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS } from "@/lib/video/autopilot/budget-limits";
 import { VIDEO_INSTRUCTION_MAX } from "@/lib/video/production/brief-limits";
 import { composeInstruction, storedLength, type CreativeDirection } from "./creative-presets";
 import { checkProductionName, nameFromText } from "./production-ids";
 import type { VideoFormat } from "./creation-prefs";
+import { chosenLength, type LengthChoice } from "./video-length";
 import type { PlaybookMix } from "@/types/playbook";
 
 /**
@@ -23,34 +23,10 @@ export const PLATFORMS: ReadonlyArray<{ id: VideoFormat; label: string; detail: 
   { id: "instagram-reel", label: "Instagram Reel", detail: "9:16 · 1080 × 1920" },
 ];
 
-/** The lengths offered per format, in seconds, shortest first, inside the range the server accepts (#345). */
-export const LENGTHS: Record<VideoFormat, ReadonlyArray<{ seconds: number; label: string }>> = {
-  youtube: [
-    { seconds: 60, label: "About 1 minute" },
-    { seconds: 180, label: "About 3 minutes" },
-    { seconds: 300, label: "About 5 minutes" },
-    { seconds: 600, label: "About 10 minutes" },
-  ],
-  "instagram-reel": [
-    { seconds: 30, label: "About 30 seconds" },
-    { seconds: 60, label: "About 60 seconds" },
-    { seconds: 90, label: "About 90 seconds" },
-  ],
-};
-
-/** The length each format starts on. */
-export const DEFAULT_LENGTH: Record<VideoFormat, number> = { youtube: 180, "instagram-reel": 60 };
-
-/** The person's length for as long as the format offers it, else the format's own default (a Reel has no 5 minutes). */
-export function lengthFor(format: VideoFormat, chosen: number | null): number {
-  return LENGTHS[format].find((l) => l.seconds === chosen)?.seconds ?? DEFAULT_LENGTH[format];
-}
-
-export interface StartChoices {
+export interface StartChoices extends LengthChoice {
   direction: CreativeDirection;
   title: string;
   format: VideoFormat;
-  seconds: number | null;
   brandId: string | null;
   /** Whether the creator wants narration, and whether the chosen voice can narrate here. */
   narration: boolean;
@@ -72,6 +48,8 @@ export interface StartRequest {
   instruction: string;
   format: VideoFormat;
   durationSeconds: number;
+  /** Only when the creator set their own (#558). */
+  durationRange?: { min: number; max: number };
   brandId?: string;
   budgetUsd: number;
   narration: boolean;
@@ -101,6 +79,8 @@ export function buildStartRequest(c: StartChoices): BuiltStart {
     const named = checkProductionName(nameFromText(c.direction.direction));
     if (named.ok) title = named.name;
   }
+  const length = chosenLength(c.format, c);
+  if (length.problem) return { ok: false, message: length.problem.message };
   const budget = c.budgetUsd.trim() === "" ? STUDIO_BUDGET_USD : Number(c.budgetUsd);
   if (!Number.isFinite(budget) || budget <= 0 || budget > MAX_BUDGET_USD) return { ok: false, message: `The model spending limit is more than $0 and at most $${MAX_BUDGET_USD}.` };
   const narrated = c.narration && c.voiceAvailable;
@@ -125,7 +105,8 @@ export function buildStartRequest(c: StartChoices): BuiltStart {
     request: {
       instruction,
       format: c.format,
-      durationSeconds: lengthFor(c.format, c.seconds),
+      durationSeconds: length.seconds,
+      ...(c.typedRange ? { durationRange: length.range } : {}),
       ...(c.brandId ? { brandId: c.brandId } : {}),
       budgetUsd: budget,
       narration: narrated,

@@ -23,7 +23,7 @@ import { normalizeVideoInstruction, VIDEO_INSTRUCTION_MAX } from "../brief-limit
 import { autopilotController, readCollectionLibrary, MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS, type ControlResult, type RunStatus } from "../../autopilot/controller";
 import { readCollection } from "../../autopilot/source-research";
 import { scopeLibrary } from "../../library/scoped";
-import { durationRange, NEW_PRODUCTION_FORMATS, newAutopilotProduction, type NewProductionFormat } from "../new-production";
+import { aimedSeconds, durationRange, leastRangeWidth, NEW_PRODUCTION_FORMATS, newAutopilotProduction, rangeProblem, type NewProductionFormat, type SecondsRange } from "../new-production";
 import { ID_PATTERN } from "../primitives";
 import type { PlaybookMix, VideoPlaybook } from "@/types/playbook";
 import { isCollectionId } from "../../library/collection-id";
@@ -106,10 +106,26 @@ export function normalizeInstruction(raw: unknown): string {
   return text;
 }
 
+/** The shortest and longest length sent with a start (#558), by `rangeProblem`: exactly `{ min, max }`, around the length it came with. */
+function durationBounds(raw: unknown, format: NewProductionFormat, seconds: number | undefined): SecondsRange {
+  if (seconds === undefined) throw invalid("durationRange can be sent only with durationSeconds");
+  const v = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  if (Object.keys(v).some((k) => k !== "min" && k !== "max") || !Number.isSafeInteger(v.min) || !Number.isSafeInteger(v.max)) {
+    throw invalid("durationRange must be { min, max } in whole seconds");
+  }
+  const bounds = { min: v.min as number, max: v.max as number };
+  const problem = rangeProblem(format, seconds, bounds);
+  const ask = durationRange(format);
+  if (problem === "format") throw invalid(`durationRange must be from ${ask.min} to ${ask.max} seconds for this format`);
+  if (problem === "length") throw invalid("durationRange must hold durationSeconds: min at most it, max at least it");
+  if (problem === "narrow") throw invalid(`durationRange must leave at least ${leastRangeWidth(seconds)} seconds between min and max for this length`);
+  return bounds;
+}
+
 export function startAutopilot(request: Request): Promise<Response> {
   return run(async () => {
     const { ctx } = await authorize(request, null, { human: true });
-    const fields = selectFields(await readJsonObject(request), ["instruction", "format"], ["brandId", "budgetUsd", "durationSeconds", "narrationCharacters", "narration", "collectionId", "mediaIds", "title", "voice", "playbook", "mix"]);
+    const fields = selectFields(await readJsonObject(request), ["instruction", "format"], ["brandId", "budgetUsd", "durationSeconds", "durationRange", "narrationCharacters", "narration", "collectionId", "mediaIds", "title", "voice", "playbook", "mix"]);
     const instruction = normalizeInstruction(fields.instruction);
     if (typeof fields.format !== "string" || !Object.prototype.hasOwnProperty.call(NEW_PRODUCTION_FORMATS, fields.format)) {
       throw invalid(`format must be one of: ${Object.keys(NEW_PRODUCTION_FORMATS).join(", ")}`);
@@ -163,7 +179,10 @@ export function startAutopilot(request: Request): Promise<Response> {
     if (seconds !== undefined && (typeof seconds !== "number" || !Number.isInteger(seconds) || seconds < range.min || seconds > range.max)) {
       throw invalid(`durationSeconds must be a whole number of seconds from ${range.min} to ${range.max} for this format`);
     }
-    const narrationCharacters = explicitCharacters ?? (fields.narration === true ? defaultNarrationCharacters((seconds as number | undefined) ?? range.max) : undefined);
+    const bounds = fields.durationRange === undefined ? null : durationBounds(fields.durationRange, format, seconds as number | undefined);
+    // A video no length was asked for keeps the format's own target, so its allowance covers the longest of that.
+    const length = seconds === undefined ? NEW_PRODUCTION_FORMATS[format].targetDurationMs.max / 1000 : aimedSeconds(seconds as number, bounds);
+    const narrationCharacters = explicitCharacters ?? (fields.narration === true ? defaultNarrationCharacters(length) : undefined);
 
     // A run made from a source collection (#471): the collection must exist, and the library must hold the analysis of at least one of its media.
     const collectionId = fields.collectionId;
@@ -172,7 +191,7 @@ export function startAutopilot(request: Request): Promise<Response> {
     // The brand's narration default becomes the production's own voice, fixed from here on (#347); a local voice chosen
     // for this video takes its place, keeping the brand's pronunciations, its words, and nothing tuned for another voice (#502).
     const voice = localVoice === null ? voiceSnapshot(brand.narration) : voiceSnapshot({ engine: "local", voiceId: localVoice, ...(brand.narration?.pronunciations ? { pronunciations: brand.narration.pronunciations } : {}) });
-    const document = newAutopilotProduction({ id: productionId, name: title ?? nameFromText(instruction), at: ctx.now(), format, brandId: brand.id, instruction, voice, playbook, ...(seconds === undefined ? {} : { durationSeconds: seconds as number }), ...(collectionId === undefined ? {} : { fromCollection: true }) });
+    const document = newAutopilotProduction({ id: productionId, name: title ?? nameFromText(instruction), at: ctx.now(), format, brandId: brand.id, instruction, voice, playbook, ...(seconds === undefined ? {} : { durationSeconds: seconds as number }), ...(bounds ? { durationRange: bounds } : {}), ...(collectionId === undefined ? {} : { fromCollection: true }) });
     if (collectionId !== undefined) {
       if (!isCollectionId(collectionId)) throw invalid("collectionId must name one of your source collections");
       const library = await readCollectionLibrary(ctx.media, collectionId);
