@@ -217,9 +217,10 @@ describe("a source script's answer", () => {
     const stretch = playsFor(lib, door, spanOf(lib, AGAIN), 30);
     expect(stretch).toBeGreaterThan(dialogueSceneMs([{ range: door.range }, { range: spanOf(lib, AGAIN).range }], 30));
     const narrated = narratorSceneMs(NARRATOR_LINES.map((text) => ({ text })), 150) + narratorSceneMs(CLOSING_LINES.map((text) => ({ text })), 150);
-    // A target only the quoted footage reaches: accepted, and refused once it starts past the script's whole length.
+    // A target only the quoted footage reaches: accepted, and refused once it starts past the script's whole length
+    // and all the room its writer left for the quotation, 1.6 seconds here, however little of it the film gives (#555).
     expect(parse(scriptWith(quoted), lib, undefined, undefined, { wpm: 150, targetMs: { min: narrated + stretch - 100, max: 600_000 } }).ok).toBe(true);
-    const short = parse(scriptWith(quoted), lib, undefined, undefined, { wpm: 150, targetMs: { min: narrated + stretch + 1_000, max: 600_000 } });
+    const short = parse(scriptWith(quoted), lib, undefined, undefined, { wpm: 150, targetMs: { min: narrated + stretch + 1_700, max: 600_000 } });
     expect(short.ok).toBe(false);
     expect((short as { message: string }).message).toContain("seconds of quoted footage");
   });

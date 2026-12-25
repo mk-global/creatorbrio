@@ -57,6 +57,7 @@ import {
   type ScriptBudget,
   type ScriptSectionProposal,
   SPACE_LIMITS,
+  usable,
 } from "./script";
 import { momentsOf } from "./held-frames";
 import { NARRATION_TAIL_MS } from "./narration";
@@ -388,9 +389,10 @@ export function quotedSpan(library: SourceLibrary, line: Pick<ScriptLine, "text"
 /**
  * One dialogue section of an answer, checked and resolved: 1 to 3 lines, each naming a claim it may quote and a
  * quotation resolved inside one of that claim's offered passages, of at least four words, together in one media, in
- * order, without overlap and within one bounded stretch. `film` is what it plays.
+ * order, without overlap and within one bounded stretch. `film` is what it plays, and `askedMs` the time the writer leaves
+ * for it: the whole sentences and all the room, which the film gives less of where other words are near (#555).
  */
-export function parseDialogueSection(s: Record<string, unknown>, byRef: ReadonlyMap<string, string>, offer: SourceOffer, library: SourceLibrary, collectionId: string, fps: number): { ok: true; section: ScriptSectionProposal; film: SourceRange } | { ok: false; message: string } {
+export function parseDialogueSection(s: Record<string, unknown>, byRef: ReadonlyMap<string, string>, offer: SourceOffer, library: SourceLibrary, collectionId: string, fps: number): { ok: true; section: ScriptSectionProposal; film: SourceRange; askedMs: number } | { ok: false; message: string } {
   if (!(SECTION_ROLES as readonly string[]).includes(s.role as string) || !Array.isArray(s.lines) || s.lines.length < 1 || s.lines.length > DIALOGUE_LIMITS.linesPerSection) {
     return { ok: false, message: `a dialogue section is not { role, lines } with 1 to ${DIALOGUE_LIMITS.linesPerSection} lines` };
   }
@@ -419,11 +421,14 @@ export function parseDialogueSection(s: Record<string, unknown>, byRef: Readonly
   const roomMs = lengthFrom(s.room, SPACE_LIMITS.roomMs);
   const said = { ...lines[0].quote.range, outUs: lines[lines.length - 1].quote.range.outUs };
   // It plays the whole sentences its words are in, with the film kept around them (#554), so that is the length it is counted at.
-  const film = quotedFilm(library, said, { ...DEFAULT_ROOM, ...(roomMs !== null ? { afterMs: roomMs } : {}) });
+  const room = { ...DEFAULT_ROOM, ...(roomMs !== null ? { afterMs: roomMs } : {}) };
+  const film = quotedFilm(library, said, room);
+  const sentences = quotedFilm(library, said, null);
   return {
     ok: true,
     section: { role: s.role as (typeof SECTION_ROLES)[number], kind: "dialogue", lines, ...(roomMs !== null ? { roomMs } : {}), playsMs: dialogueSceneMs([{ range: film }], fps) },
     film,
+    askedMs: Math.round((sentences.outUs - sentences.inUs) / 1000) + room.beforeMs + room.afterMs,
   };
 }
 
@@ -451,7 +456,9 @@ export function parseMoment(s: Record<string, unknown>, byRef: ReadonlyMap<strin
   if (!chosen || !analysis || lengthMs === null || !(SECTION_ROLES as readonly unknown[]).includes(s.role)) return null;
   const { startUs: inUs, endUs: outUs } = chosen.moment;
   const source = wordlessAround(analysis, { inUs, outUs }, chosen.atUs, lengthMs * 1000, SPACE_LIMITS.momentMs.min * 1000, played.filter((r) => r.mediaId === chosen.mediaId));
-  return source && { role: s.role as (typeof SECTION_ROLES)[number], kind: "moment", lines: [], moment: { source, purpose: text(s.purpose) || "Lets the footage speak" } };
+  // Its purpose is only a note, so one that cannot be kept is replaced and never refuses the script either.
+  const purpose = text(s.purpose);
+  return source && { role: s.role as (typeof SECTION_ROLES)[number], kind: "moment", lines: [], moment: { source, purpose: usable(purpose, PICTURE_LIMITS.purpose) ? purpose : "Lets the footage speak" } };
 }
 
 /**
@@ -544,7 +551,8 @@ export function parseSourceScript(
       if (s.kind === "narrator") return parseDirectedSection(s, byRef, (value) => pictureFrom(value, byRef, offer, library, collectionId));
       const dialogue = parseDialogueSection(s, byRef, offer, library, collectionId, format.fps);
       const analysis = dialogue.ok && library.analysis(dialogue.film.mediaId);
-      return dialogue.ok ? { ok: true, section: dialogue.section, keptMs: (analysis && afterWordsMs(analysis, dialogue.film)) || 0 } : dialogue;
+      if (!dialogue.ok) return dialogue;
+      return { ok: true, section: dialogue.section, lostMs: Math.max(0, dialogue.askedMs - dialogue.section.playsMs!), keptMs: (analysis && afterWordsMs(analysis, dialogue.film)) || 0 };
     },
     budget,
     format,

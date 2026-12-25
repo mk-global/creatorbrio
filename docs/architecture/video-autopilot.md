@@ -482,8 +482,9 @@ The numbers are bounds, never quotas: the prompt asks for them where the story n
 | a `moment` section, naming a claim about something seen | a scene with no lines and `cut.moment` | 1.5 to 10 seconds |
 
 The writer never supplies a time in the footage.
-The server places a moment (`parseMoment`, `wordlessAround`): inside a watched moment the claim rests on, in the nearest stretch where nobody speaks, starting where the words it was given end when it was given some, and never over film a dialogue section or another moment of the script plays.
+The server places a moment (`parseMoment`, `wordlessAround`): inside a watched moment the claim rests on, in the stretch where nobody speaks nearest to one of its pictures, which the words it was given choose when it was given some, and never over film a dialogue section or another moment of the script plays.
 A moment that cannot be placed is left out, or is shorter where the film has less room, and the script goes on; the time it was to take is not held against the script's shortest length, so it is never a reason to refuse one.
+The same holds for the room left around a quotation: the film stops short of the next words, so it often gives less than was asked for, and what it could not give is not held against the shortest length either.
 A chapter in which nothing is said joins the one before it, or the next when it comes first, up to the sections a chapter may have.
 
 ### Pictures

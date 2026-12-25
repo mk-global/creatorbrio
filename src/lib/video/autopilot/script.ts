@@ -419,7 +419,7 @@ export function expectedSectionMs(section: ScriptSectionProposal, wpm: number, f
 }
 
 const CONTROL = /[\x00-\x1f\x7f‪-‮⁦-⁩]/;
-const usable = (text: string, max: number) =>
+export const usable = (text: string, max: number) =>
   isBoundedText(text, max) && !CONTROL.test(text) && !FORBIDDEN_TEXT.test(text);
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -624,7 +624,7 @@ export function parseScriptWith(
   const closing = closingMs(end, budget.holdMs ?? 0);
   const expected = sections.reduce((sum, section) => sum + expectedSectionMs(section, budget.wpm, fps), closing);
   const { min, max } = budget.targetMs;
-  // Time the writer left for a moment the film could not give never makes a script too short.
+  // Time the writer left for a moment or around a quotation that the film could not give never makes a script too short.
   if (expected + lostMs < min || expected > max) {
     const narrated = sections.filter((s) => s.kind === undefined);
     const words = narrated.flatMap((s) => s.lines).reduce((sum, l) => sum + spokenWords(l.text).length, 0);

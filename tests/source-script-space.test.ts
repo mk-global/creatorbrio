@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { FOOTAGE } from "./helpers/source-space";
 import { scriptBudget, scriptOps, expectedSectionMs, isScriptProposal, type NarratableClaim, type ScriptProposal } from "@/lib/video/autopilot/script";
 import { DEFAULT_DIRECTION, DEFAULT_ROOM, wordlessAround } from "@/lib/video/autopilot/scene-cut";
+import { snapRange } from "@/lib/video/library/composition";
 import { expectedSceneMs } from "@/lib/video/autopilot/scene-length";
 import { parseSourceScript, SOURCE_SCRIPT_SYSTEM_PROMPT, sourceOffer, sourceScriptInput } from "@/lib/video/autopilot/source-script";
 import { storyReviewInput } from "@/lib/video/autopilot/story-review";
@@ -127,6 +128,24 @@ describe("the room a source script asks for", () => {
       expect(lost).toBeGreaterThan(3_000);
       expect(read(first(m), { wpm: 150, targetMs: { min: length + lost - 100, max: 600_000 } }).ok).toBe(true);
       expect(read(first(m), { wpm: 150, targetMs: { min: length + lost + 100, max: 600_000 } }).ok).toBe(false);
+    }
+  });
+
+  it("does not refuse a script as too short for the room a quotation's film could not give, as where people talk quickly", () => {
+    const first = answer([says({ text: LINE }), plays(3), says({ text: LINE })]);
+    const kept = sections(parsed(first))[1].playsMs!;
+    // The whole sentence, half a second before it and three after: what the writer is told to leave.
+    const said = snapRange(library, passages[0].passages[0].span.range);
+    const lost = Math.round((said.outUs - said.inUs) / 1000) + DEFAULT_ROOM.beforeMs + 3_000 - kept;
+    expect(lost).toBeGreaterThan(500);
+    const length = total(parsed(first));
+    expect(read(first, { wpm: 150, targetMs: { min: length + lost - 200, max: 600_000 } }).ok).toBe(true);
+    expect(read(first, { wpm: 150, targetMs: { min: length + lost + 200, max: 600_000 } }).ok).toBe(false);
+  });
+
+  it("replaces a moment's purpose that cannot be kept, and never refuses the script for it", () => {
+    for (const purpose of ["She waits.\nNobody comes.", "She\twaits.", "wait ".repeat(60), ""]) {
+      expect(sections(parsed(answer([says({ text: LINE }), moment({ purpose })]))).map((s) => s.moment?.purpose ?? null)).toEqual([null, "Lets the footage speak", null]);
     }
   });
 
