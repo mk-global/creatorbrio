@@ -6,7 +6,7 @@
  * shows at once and becomes a version when it is saved; a request saves first,
  * so nothing set is lost to it.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Clapperboard, Copy, Loader2, Save, Star, Trash2, TriangleAlert, Undo2 } from "lucide-react";
 
 import { useApp } from "@/components/app/AppContext";
@@ -64,8 +64,10 @@ export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo, onLea
     [id]
   );
   /** Shows the graphic as it is now, with what is not saved yet laid over it: a change made meanwhile stays. */
+  const shown = useRef(0);
   const show = useCallback(
     (g: GraphicView) => {
+      shown.current++;
       const edits = unsaved.get(id);
       if (edits) {
         const next = rebaseEdits(g.content, edits.on, edits.set);
@@ -90,9 +92,11 @@ export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo, onLea
   const stamp = summary?.updatedAt ?? "";
   useEffect(() => {
     let current = true;
+    const before = shown.current;
     api.motionGraphic(id).then(
       (g) => {
-        if (!current) return;
+        // What the person did meanwhile is newer than this answer; the library says when to read again.
+        if (!current || shown.current !== before) return;
         show(g);
         setError(null);
       },

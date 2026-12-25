@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { STARTERS } from "@/lib/video/motion/starters";
 import type { MotionDesign } from "@/lib/video/motion/types";
 import { FFMPEG_MISSING } from "./helpers/media-fixtures";
+import { answerHeld, holdAnswers, letGo, openHolding } from "./helpers/held-answers";
 import { chromiumPath } from "./helpers/native-pdf";
 import { builtAppMissing, startBuiltApp, type BuiltApp } from "./helpers/studio-app";
 
@@ -216,6 +217,63 @@ describe.skipIf(MISSING)(`Motion Graphics in the built app${MISSING ? ` (skipped
     expect((await stored("motion-jobs.json")).jobs.filter((j: { status: string }) => j.status === "failed")).toHaveLength(1);
     await press("Dismiss");
     await page.waitForFunction(() => !document.body.innerText.includes("This one cannot be made"), { timeout: 30_000 });
+  });
+
+  it("does not bring back a failure that was dismissed when an older answer arrives after it", { timeout: 240_000 }, async () => {
+    const library = "/api/video/motion/graphics";
+    await page.goto(`${app.url}/studio?section=motion`, { waitUntil: "networkidle0" });
+    await page.locator("form textarea").fill("This too cannot be made");
+    await press("Create it");
+    await page.waitForSelector('[role="alert"]', { timeout: 60_000 });
+    // Another request ends, and the library is being read again when the failure is dismissed.
+    await holdAnswers(page, library);
+    await page.locator("form textarea").fill("One more name on a dark ground");
+    await press("Create it");
+    await answerHeld(page, library);
+    await press("Dismiss");
+    await page.waitForFunction(() => !document.body.innerText.includes("This too cannot be made"), { timeout: 30_000 });
+    // Seen even when the next look at the requests takes it away again.
+    await page.evaluate(() => {
+      const w = window as unknown as { cameBack: boolean };
+      w.cameBack = false;
+      new MutationObserver(() => (w.cameBack ||= document.body.innerText.includes("This too cannot be made"))).observe(document.body, { childList: true, subtree: true });
+    });
+    await letGo(page, library);
+    expect(await page.evaluate(() => (window as unknown as { cameBack: boolean }).cameBack)).toBe(false);
+    await expect.poll(async () => (await stored("motion-jobs.json")).jobs.map((j: { status: string; instruction: string }) => `${j.status}: ${j.instruction}`), { timeout: 60_000 }).toContain("done: One more name on a dark ground");
+  });
+
+  it("shows a graphic that was finished while the page was opening", { timeout: 240_000 }, async () => {
+    const library = "/api/video/motion/graphics";
+    const words = "A patient name, take your time";
+    const last = async () => (await stored("motion-jobs.json")).jobs.find((j: { instruction: string }) => j.instruction === words);
+    await page.goto(`${app.url}/studio?section=motion`, { waitUntil: "networkidle0" });
+    await page.locator("form textarea").fill(words);
+    await press("Create it");
+    await expect.poll(last, { timeout: 30_000 }).toBeTruthy();
+    await openHolding(page, `${app.url}/studio?section=motion`, library);
+    await answerHeld(page, library);
+    await expect.poll(async () => (await last()).status, { timeout: 90_000 }).toBe("done");
+    await letGo(page, library);
+    const there = (await readdir(path.join(app.dataDir, "motion-graphics"))).length;
+    await expect.poll(() => page.$$eval('button[aria-label^="Open "]', (all) => all.length), { timeout: 15_000 }).toBe(there);
+  });
+
+  it("does not undo what was set on a graphic's own page when an older answer arrives after it", { timeout: 120_000 }, async () => {
+    const [library, graphic] = ["/api/video/motion/graphics", "/api/video/motion/graphics/starter-quote"];
+    await openHolding(page, `${app.url}/studio?section=motion&graphic=starter-quote`, library);
+    await page.waitForSelector('button[aria-label="Add to favourites"]', { timeout: 30_000 });
+    await holdAnswers(page, graphic);
+    await letGo(page, library);
+    await answerHeld(page, graphic);
+    await holdAnswers(page, library);
+    await press("Add to favourites");
+    await page.waitForSelector('button[aria-label="Remove from favourites"]', { timeout: 30_000 });
+    await letGo(page, graphic);
+    expect(await page.$('button[aria-label="Remove from favourites"]')).not.toBeNull();
+    await letGo(page, library);
+    await press("Remove from favourites");
+    await page.waitForSelector('button[aria-label="Add to favourites"]', { timeout: 30_000 });
   });
 
   it("makes a brand's variation without asking anybody, and says so when a graphic is gone", { timeout: 120_000 }, async () => {

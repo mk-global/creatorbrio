@@ -54,7 +54,7 @@ export function LearnPage(props: Props) {
 function Studied({ id, atUs, animationId, library, onLibrary, onLearn, onOpen }: Props) {
   const api = useStudioApi();
   const { toast } = useApp();
-  const { reference, setReference, error, reload, jobs } = useReference(id, library.jobs);
+  const { reference, corrected, error, reload, jobs } = useReference(id, library.jobs);
   const { ask, again, cancel, dismiss } = useMotionRequests(library);
   const [sending, setSending] = useState<"search" | "study" | "resume" | null>(null);
   const [problem, setProblem] = useState<{ at: "search" | "study" | "resume"; message: string } | null>(null);
@@ -186,7 +186,7 @@ function Studied({ id, atUs, animationId, library, onLibrary, onLearn, onOpen }:
                 open={shown === a.id}
                 onToggle={() => setChosen(shown === a.id ? null : a.id)}
                 onAsk={ask}
-                onCorrected={setReference}
+                onCorrected={corrected}
                 onReload={reload}
                 onOpenGraphic={onOpen}
               />

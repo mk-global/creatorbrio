@@ -34,5 +34,10 @@ export function useReference(id: string, jobs: readonly MotionJob[]) {
   useEffect(() => {
     void reload();
   }, [reload, stamp]);
-  return { reference, setReference, error, reload, jobs: about };
+  /** Shows the video as the person's correction left it, and reads again: an answer from before it is not shown. */
+  const corrected = (now: ReferenceView) => {
+    setReference(now);
+    void reload();
+  };
+  return { reference, corrected, error, reload, jobs: about };
 }

@@ -74,6 +74,11 @@ function Researched({ id, library, onResearch, onLearn, onOpen }: Props) {
   useEffect(() => {
     void reload();
   }, [reload, stamp]);
+  // Reading again after a decision keeps an answer from before it from being shown.
+  const decided = (now: ResearchView) => {
+    setResearch(now);
+    void reload();
+  };
 
   if (!research) {
     return (
@@ -154,7 +159,7 @@ function Researched({ id, library, onResearch, onLearn, onOpen }: Props) {
           </button>
         </div>
       )}
-      {picks && picks.length > 0 && <ResearchPicks research={research} library={library} running={running} onDecided={setResearch} onLearn={onLearn} onOpen={onOpen} />}
+      {picks && picks.length > 0 && <ResearchPicks research={research} library={library} running={running} onDecided={decided} onLearn={onLearn} onOpen={onOpen} />}
 
       {videos && videos.length > 0 && (
         <section aria-labelledby="videos-found" className="mt-10">

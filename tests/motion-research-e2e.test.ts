@@ -16,6 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { STARTERS } from "@/lib/video/motion/starters";
 import { FFMPEG_MISSING } from "./helpers/media-fixtures";
+import { answerHeld, holdAnswers, letGo, openHolding } from "./helpers/held-answers";
 import { chromiumPath } from "./helpers/native-pdf";
 import { builtAppMissing, startBuiltApp, type BuiltApp } from "./helpers/studio-app";
 import { streamed, WEB_TECHNIQUE } from "./helpers/watch-stand-in";
@@ -201,8 +202,18 @@ describe.skipIf(MISSING)(`Researching motion graphics in the built app${MISSING 
       await page.goBack();
       await shows("Where it looked");
     }
+    // An answer from before a decision, arriving after it, does not undo it on the page.
+    const id = (await readdir(path.join(app.dataDir, "motion-research")))[0].replace(".json", "");
+    const [library, research] = ["/api/video/motion/graphics", `/api/video/motion/research/${id}`];
+    await openHolding(page, `${app.url}/studio?section=motion&research=${id}`, library);
+    await shows("Where it looked");
+    await holdAnswers(page, research);
+    await letGo(page, library);
+    await answerHeld(page, research);
     await page.locator('button[aria-label="Keep Learned label"]').click();
     await shows("Kept");
+    await letGo(page, research);
+    expect(await page.$$('button[aria-label="Keep Learned label"]')).toHaveLength(1);
     // A kept one is the person's own: only the other can still be discarded here.
     expect(await page.$$('button[aria-label="Discard Learned label"]')).toHaveLength(1);
     await page.locator('button[aria-label="Discard Learned label"]').click();
