@@ -4,14 +4,18 @@
  */
 import type { AssistantContext, AssistantTurn, AssistantView } from "@/lib/video/assistant/types";
 import type { StudioApi } from "./api";
+import { RENDER_DUE } from "./autopilot-status";
 import type { AutopilotRunView } from "./types";
+
+/** What the creator can say to a turn. */
+export type AssistantAction = "agree" | "decline" | "undo" | "stop" | "lesson_kept" | "lesson_left";
 
 const at = (productionId: string) => `/api/video/productions/${encodeURIComponent(productionId)}/assistant`;
 
 export const readAssistant = async (api: StudioApi, productionId: string): Promise<AssistantView> => (await api.call<{ assistant: AssistantView }>("GET", at(productionId))).assistant;
 export const askAssistant = async (api: StudioApi, productionId: string, text: string, context: AssistantContext): Promise<AssistantTurn> =>
   (await api.call<{ turn: AssistantTurn }>("POST", at(productionId), { text, context })).turn;
-export const answerAssistant = async (api: StudioApi, productionId: string, turnId: string, action: "agree" | "decline" | "undo" | "stop"): Promise<AssistantView> =>
+export const answerAssistant = async (api: StudioApi, productionId: string, turnId: string, action: AssistantAction): Promise<AssistantView> =>
   (await api.call<{ assistant: AssistantView }>("POST", `${at(productionId)}/${encodeURIComponent(turnId)}`, { action })).assistant;
 
 /** What to try, for someone who has not asked anything yet. */
@@ -29,7 +33,7 @@ export const workingLabel = (turn: Pick<AssistantTurn, "stage">): string =>
 export function narrationLabel(narration: NonNullable<AssistantTurn["narration"]>, made: boolean): string {
   const scenes = `${narration.scenes} ${narration.scenes === 1 ? "scene" : "scenes"}`;
   const many = `about ${narration.characters.toLocaleString("en-US")} characters${narration.paid ? " of your narration plan" : ""}`;
-  return `${made ? "Narrates" : "Would narrate"} ${scenes} again: ${many}. Everything else is kept.`;
+  return `${made ? "Narrates" : "Would narrate"} ${scenes} again: ${many}. No other narration is made again.`;
 }
 
 /** Where the video stands after a change: what is seen now, and when the finished file follows. `narrates`: whether the change has words to speak. */
@@ -39,6 +43,6 @@ export function followLabel(run: Pick<AutopilotRunView, "active" | "state" | "re
     const step = run.progress?.current;
     return step === "narrate" && narrates ? "Speaking the new words…" : step === "render" || step === "check-render" ? "Making the finished video…" : "Fitting the video to the change…";
   }
-  if (run.renderDue) return "The preview is up to date. The finished video is made again once you stop editing.";
+  if (run.renderDue) return `The preview is up to date. ${RENDER_DUE}`;
   return null;
 }

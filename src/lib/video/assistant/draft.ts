@@ -51,12 +51,28 @@ export function changedScenes(draft: Draft): Set<string> {
   return out;
 }
 
-/** The changed scenes that hold work done by hand, with what holds each. */
+/** The changed scenes that hold work done by hand, with what holds each. The video's ending is made in its last scene. */
 export function handmade(draft: Draft): Array<{ scene: Scene; why: string }> {
   const changed = changedScenes(draft);
+  const last = draft.doc.storyboard?.scenes.at(-1);
+  if (last && !same(draft.doc.storyboard?.structure?.direction?.ending, draft.structure?.direction?.ending)) changed.add(last.id);
   return (draft.doc.storyboard?.scenes ?? []).flatMap((scene) => {
     const why = changed.has(scene.id) ? heldBy(draft.doc, scene) : null;
     return why ? [{ scene, why }] : [];
+  });
+}
+
+/** What a change to the whole video leaves as it is, because the creator edited it by hand: said, never lost without asking. */
+export function keptByHand(draft: Draft): string[] {
+  const [was, now] = [draft.doc.storyboard?.structure?.direction, draft.structure?.direction];
+  if (!now) return [];
+  const changed = changedScenes(draft);
+  const lines = linesOf(draft.sections);
+  return (draft.doc.storyboard?.scenes ?? []).flatMap((scene) => {
+    if (changed.has(scene.id) || !heldBy(draft.doc, scene)) return [];
+    const quoted = scene.scriptLineIds.some((id) => lines.get(id)?.spoken);
+    const what = quoted ? (was?.dialogueCaptions !== now.dialogueCaptions ? "the captions" : null) : was?.filmSound !== now.filmSound && !scene.cut?.filmSound ? "the film's sound" : null;
+    return what ? [`${what} in “${scene.title}” ${what === "the captions" ? "stay" : "stays"} as they were, because you edited it by hand`.replace("stays as they were", "stays as it was")] : [];
   });
 }
 
@@ -71,6 +87,14 @@ export function draftOps(draft: Draft, replace: ReadonlySet<string> = new Set())
   const removed = new Set([...draft.clips, ...[...gone, ...cleared].flatMap((s) => clipsOf(doc, s.id))]);
   for (const clipId of removed) ops.push({ op: "removeClip", clipId, ripple: false });
   for (const s of cleared) if (s.realization) ops.push({ op: "setSceneRealization", sceneId: s.id, realization: null });
+
+  // Footage quoted for the first time joins the production before the line that quotes it.
+  const present = new Set(doc.media.map((m) => m.mediaId));
+  for (const { spoken } of linesOf(draft.sections).values()) {
+    if (!spoken || present.has(spoken.mediaId)) continue;
+    present.add(spoken.mediaId);
+    ops.push({ op: "addMedia", media: { mediaId: spoken.mediaId, role: "a-roll", label: "Quoted footage" } });
+  }
 
   const was = linesOf(doc.script?.sections ?? []);
   const sections = new Set((doc.script?.sections ?? []).map((s) => s.id));

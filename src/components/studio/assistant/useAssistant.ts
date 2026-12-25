@@ -10,7 +10,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { AssistantContext, AssistantView } from "@/lib/video/assistant/types";
 import { StudioApiError, type StudioApi } from "@/lib/video/studio/api";
-import { answerAssistant, askAssistant, readAssistant } from "@/lib/video/studio/assistant";
+import { answerAssistant, askAssistant, readAssistant, type AssistantAction } from "@/lib/video/studio/assistant";
 import type { ProductionSession } from "@/lib/video/studio/production-session";
 
 const POLL_MS = 700;
@@ -75,17 +75,22 @@ export function useAssistant(api: StudioApi, session: ProductionSession, product
   const ask = useCallback(
     async (text: string, context: AssistantContext): Promise<boolean> => {
       setSending(true);
-      const sent = await show(async () => {
+      try {
         await askAssistant(api, productionId, text, context);
-        return readAssistant(api, productionId);
-      });
+      } catch (e) {
+        setProblem(told(e));
+        setSending(false);
+        return false;
+      }
+      // Read once it is stored, so an earlier reading answered late never hides it.
+      await read();
       setSending(false);
-      return sent;
+      return true;
     },
-    [api, productionId, show]
+    [api, productionId, read]
   );
   const answer = useCallback(
-    async (turnId: string, action: "agree" | "decline" | "undo" | "stop") => {
+    async (turnId: string, action: AssistantAction) => {
       setSending(true);
       const done = await show(() => answerAssistant(api, productionId, turnId, action));
       if (done && action === "undo") await follow();

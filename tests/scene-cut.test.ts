@@ -100,6 +100,16 @@ describe("what an edit leaves of the work already done (#556)", () => {
     expect(first.gapUs + (first.outUs - words[1].endUs) + (words[4].startUs - second.inUs)).toBe(2 * S);
   });
 
+  it("ends before a word left out that is timed inside the quiet before it", () => {
+    const words = [{ text: "stay", startUs: 100_000, endUs: 900_000 }, { text: "gone", startUs: 1_030_000, endUs: 1_500_000 }, { text: "back", startUs: 2_000_000, endUs: 2_400_000 }];
+    const quiet = [{ startUs: 1_000_000, endUs: 1_100_000 }, { startUs: 1_550_000, endUs: 1_950_000 }];
+    const take = { durationUs: 2_500_000, words };
+    for (const spans of [[[0, 1]], [[0, 1], [2, 3]]] as Array<Array<[number, number]>>) {
+      const pieces = takePieces(take, [], new Map(), quiet, spans)!;
+      expect(wordsInPieces(words, pieces).map((w) => w.text)).toEqual(spans.map(([a]) => words[a].text));
+    }
+  });
+
   it("knows a line reworded from a line about something else", () => {
     expect(sameSubject("He erases the message before anyone hears it.", "He quietly erases the message before anyone hears it.")).toBe(true);
     expect(sameSubject("He erases the message.", "The hospital closes its doors tonight.")).toBe(false);

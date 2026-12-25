@@ -74,6 +74,7 @@ An unchanged production reconciles with no step run and nothing committed.
 Model calls and renders happen outside any run.
 The pass commits in short sections: it begins one service run (`svc-<uuid>`), applies its change sets as the engine's `system` actor and keeps the run, so a section is one undo step.
 What a pass commits because of an edit, made before it or while it ran, joins that edit's step (#556): one undo takes back the edit with everything that followed from it, and one redo brings both back.
+That includes the pass that makes the finished video once editing stopped, and one a Resume starts, while the edit is the last step.
 Every change set passes the engine's actor rules, scope guards and admission ([video-production-api.md](video-production-api.md), Automatic production); a realize change set is scoped to its own scene.
 A section begins only at the generation the pass read; if someone changed the production in between, the pass starts again from the new state, so a newer edit is never overwritten.
 
@@ -82,7 +83,7 @@ A section begins only at the generation the pass read; if someone changed the pr
 - Creating the run starts the first pass.
 - `notify` asks for a pass after a change set, a history command or a run's end by a person or an agent; the Production API's routes call it from [#284](https://github.com/mk-global/creatorbrio/issues/284). Edit notices are debounced (4 s) but never postpone a pass by more than 12 s from the first waiting notice (`NOTIFY_MAX_WAIT_MS`), so a stream of edits delays a pass and cannot starve it. A history notice asks for a pass at once. Passes are single-flight: notices arriving during a pass cause exactly one more pass.
 - An edit the assistant makes ([video-assistant.md](video-assistant.md)) asks for a pass at once, since it is one finished change and not one of a stream.
-- A pass that follows an edit does not make the finished video (#556): it records that one is due (`renderDue`), and the pass that makes it starts once `RENDER_IDLE_MS` (45 s) go by without another edit.
+- A pass that follows an edit does not make the finished video (#556): it records that one is due (`renderDue`), and the pass that makes it starts once `RENDER_IDLE_MS` (45 s) go by without another edit; a server that restarted begins that wait again when the run is next read.
   A finished video still being made when another edit comes is given up, as it would be out of date.
   The preview needs neither.
 - The service's own commits never notify, so the controller cannot trigger itself.

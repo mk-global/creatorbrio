@@ -112,7 +112,7 @@ export function askAssistant(request: Request, productionId: string): Promise<Re
   });
 }
 
-/** `{ action: "agree" | "decline" | "undo" | "stop" }`. */
+/** `{ action: "agree" | "decline" | "undo" | "stop" | "lesson_kept" | "lesson_left" }`. */
 export function answerAssistant(request: Request, productionId: string, turnId: string): Promise<Response> {
   return answering(async () => {
     const { ctx } = await authorize(request, productionId, { human: true });
@@ -121,7 +121,8 @@ export function answerAssistant(request: Request, productionId: string, turnId: 
     if (action === "agree" || action === "decline") await assistant.decide(productionId, turnId, action === "agree");
     else if (action === "undo") await assistant.undo(productionId, turnId);
     else if (action === "stop") assistant.stop(productionId);
-    else throw invalid("action must be agree, decline, undo or stop");
+    else if (action === "lesson_kept" || action === "lesson_left") await assistant.lessonAnswered(productionId, turnId, action === "lesson_kept" ? "kept" : "left");
+    else throw invalid("action must be agree, decline, undo, stop, lesson_kept or lesson_left");
     return okResponse({ assistant: await assistant.view(productionId) });
   });
 }

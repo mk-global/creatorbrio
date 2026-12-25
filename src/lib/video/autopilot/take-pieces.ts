@@ -111,7 +111,8 @@ export function takePieces(take: { durationUs: number; words: readonly TakeWord[
     // What is kept of the voice's own quiet: half on each side, so its breath out and in stay with their words.
     const [kept, keptIn] = [Math.floor(Math.min(left, wanted) / 2), Math.floor(Math.min(right, wanted) / 2)];
     const inUs = Math.min(before.endUs - keptIn, take.words[next].startUs);
-    const outUs = Math.min(after.startUs + kept, inUs);
+    // Never as far as the start of a word left out, which can be timed inside the quiet before it.
+    const outUs = Math.min(after.startUs + kept, inUs, take.words[at].startUs);
     if (outUs <= from) continue;
     pieces.push({ inUs: from, outUs, gapUs: Math.max(0, wanted - kept - keptIn) });
     from = inUs;
@@ -120,7 +121,7 @@ export function takePieces(take: { durationUs: number; words: readonly TakeWord[
   let last = take.durationUs;
   if (end < take.words.length) {
     const q = quietBefore(take.words, end, quiet);
-    last = Math.max(from + 1, q.startUs + Math.min(EDGE_US, q.endUs - q.startUs));
+    last = Math.max(from + 1, Math.min(q.startUs + EDGE_US, q.endUs, take.words[end].startUs));
   }
   return pieces.length === 0 && from === 0 && last === take.durationUs ? null : [...pieces, { inUs: from, outUs: last, gapUs: 0 }];
 }

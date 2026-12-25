@@ -51,6 +51,8 @@ export interface AssistantTurn {
   asks: string | null;
   /** Something worth keeping for the brand's next videos, offered and never kept by itself. */
   lesson: string | null;
+  /** What the creator said to that offer. */
+  lessonAnswer?: "kept" | "left";
   /** The change set it was applied as, so one press can take it back while it is still the last step. */
   changeSetId: string | null;
   /** The creator took it back. */

@@ -519,6 +519,51 @@ describe("an edit while automatic production is on (#556)", () => {
     expect(render(made)!.outcome).toBe("ran");
   });
 
+  it("does not keep a length accepted with one change for a later one", { timeout: 180_000 }, async () => {
+    const engine = new StandInNarrationEngine({ plan: "creator" });
+    const c = await narratedRun(engine);
+    const bought = engine.requests.length;
+    await c.acceptLength(ID);
+    const { scene } = speaking(await doc())[0];
+    await personEdit(c, [{ op: "editScene", sceneId: scene.id, patch: { captions: { emphasisWordIds: [], hidden: true } } }]);
+    await settled(c);
+    expect((await ledger().readRun())!.lengthGranted).toBeUndefined();
+    await personEdit(c, [{ op: "updateBrief", patch: { targetDurationMs: { min: 5_000, max: 6_000 } } }, { op: "editScriptLine", lineId: scene.scriptLineIds[0], text: "It is the habit most people skip, every night, for years, without their ever knowing why.", claimIds: [] }]);
+    expect(warning(await settled(c))).toBeDefined();
+    expect(engine.requests).toHaveLength(bought);
+  });
+
+  it("takes an edit back with one undo when the finished video, made once editing stopped, moved the video on to review", { timeout: 180_000 }, async () => {
+    const c = await narratedRun(new StandInNarrationEngine({ plan: "creator" }), { renderIdleMs: 1_500 });
+    await vi.waitFor(async () => expect((await c.status(ID))!.run.renderDue).toBeUndefined(), { timeout: 30_000, interval: 50 });
+    await settled(c);
+    const before = await doc();
+    const { scene } = speaking(before)[0];
+    await personEdit(c, [{ op: "editScene", sceneId: scene.id, patch: { captions: { emphasisWordIds: [], hidden: true } } }, { op: "setStage", stage: "storyboard" }]);
+    expect((await settled(c)).run.renderDue).toBe(true);
+    await vi.waitFor(async () => expect((await c.status(ID))!.run.renderDue).toBeUndefined(), { timeout: 30_000, interval: 50 });
+    await settled(c);
+    expect((await doc()).stage).toBe("review");
+    const loaded = await ws.store.load(ID);
+    if (loaded.status !== "ok") throw new Error(loaded.status);
+    expect((await ws.store.undo(ID, { changeSetId: "cs-undo", at: new Date().toISOString() }, { expectedGeneration: loaded.state.generation })).status).toBe("applied");
+    expect((await doc()).storyboard!.scenes).toEqual(before.storyboard!.scenes);
+    expect((await doc()).timeline).toEqual(before.timeline);
+  });
+
+  it("makes the finished video that was due when the server stopped, once the video is looked at again", { timeout: 180_000 }, async () => {
+    const engine = new StandInNarrationEngine({ plan: "creator" });
+    const c = await narratedRun(engine, { renderIdleMs: 60_000 });
+    const { scene } = speaking(await doc())[0];
+    await personEdit(c, [{ op: "editScene", sceneId: scene.id, patch: { captions: { emphasisWordIds: [], hidden: true } } }]);
+    expect((await settled(c)).run).toMatchObject({ state: "idle", renderDue: true });
+    await c.shutdown();
+    const again = controller(engine, { renderIdleMs: 300 });
+    expect((await again.status(ID))!.run.renderDue).toBe(true);
+    await vi.waitFor(async () => expect((await again.status(ID))!.run.renderDue).toBeUndefined(), { timeout: 60_000, interval: 50 });
+    expect((await settled(again)).report!.trigger).toBe("editing_stopped");
+  });
+
   it("ends its own render for an edit made meanwhile, and deals with the edit at once", { timeout: 180_000 }, async () => {
     const engine = new StandInNarrationEngine({ plan: "creator" });
     let rendering: (() => void) | null = null;

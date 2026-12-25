@@ -11,7 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Finder } from "@/lib/video/assistant/changes";
 import { VideoAssistant, type AssistantDeps } from "@/lib/video/assistant/editor";
 import type { AssistantTurn } from "@/lib/video/assistant/types";
-import { applyToHistory, createHistory, undo, type ProductionHistory, type ProductionOp } from "@/lib/video/production/changes";
+import { applyToHistory, beginRun, createHistory, endRun, redo, undo, type ProductionHistory, type ProductionOp } from "@/lib/video/production/changes";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
 import type { Production, Scene } from "@/types/production";
 
@@ -38,6 +38,8 @@ let cap: number;
 let answers: Array<unknown>;
 let heard: string[];
 let notified: string[];
+let accepted: number;
+let warning: { accepted: boolean } | undefined;
 let film: Finder;
 let workdir: string;
 let assistant: VideoAssistant;
@@ -75,6 +77,8 @@ beforeEach(async () => {
   cap = 5_000;
   heard = [];
   notified = [];
+  accepted = 0;
+  warning = undefined;
   edit([
     { op: "addMedia", media: { mediaId: FILM, role: "b-roll", label: "Film" } } as ProductionOp,
     { op: "initScript", origin: "generated" },
@@ -111,9 +115,9 @@ beforeEach(async () => {
       },
     } as never,
     autopilot: {
-      status: async () => ({ run: { state, source: { collectionId: "films" }, budget: { narrationCapCharacters: cap, narrationCharacters: 0 } }, active: false, report: null, progress: null }),
+      status: async () => ({ run: { state, ...(warning ? { lengthWarning: warning } : {}), source: { collectionId: "films" }, budget: { narrationCapCharacters: cap, narrationCharacters: 0 } }, active: false, report: null, progress: null }),
       notify: (_id: string, cause: string) => void notified.push(cause),
-      acceptLength: async () => undefined,
+      acceptLength: async () => void accepted++,
     } as never,
     follows: (s) => s === "idle",
     understood: async () => [],
@@ -332,6 +336,28 @@ describe("what waits for the creator's yes (#556)", () => {
     expect(turn.asks).toContain("20 are left in this video's narration budget");
   });
 
+  it("asks again when something else was edited by hand while it waited for a yes", async () => {
+    cap = 20;
+    const turn = await ask("Say it better", reply({ do: "rewrite", line: "L1", text: "Four in the morning.", tone: null }));
+    expect([turn.state, turn.asks]).toEqual(["asking", expect.not.stringContaining("by hand")]);
+    handmade();
+    await assistant.decide(ID, turn.id, true);
+    await assistant.idle(ID);
+    const again = (await assistant.view(ID)).turns.at(-1)!;
+    expect([again.state, again.asks]).toEqual(["asking", expect.stringContaining("You edited “Four o'clock” by hand")]);
+    expect(doc().timeline.tracks.flatMap((t) => t.clips.map((c) => c.id))).toContain("by-hand");
+    await assistant.decide(ID, turn.id, true);
+    await assistant.idle(ID);
+    expect((await assistant.view(ID)).turns.at(-1)!.state).toBe("changed");
+  });
+
+  it("asks before the ending of a last scene edited by hand, and says which such scenes keep their film sound", async () => {
+    edit([{ op: "insertClip", trackId: doc().timeline.tracks.find((t) => t.kind === "graphics")!.id, clip: { kind: "graphics", id: "by-hand", start: 0, duration: 60, capability: { id: "captions.timed", version: "1.0.0", params: { preset: "sentence", position: "lower", cues: [{ start: 0, end: 60, text: "Mine" }] } }, layer: "front", sceneId: "scene-2" } as never }]);
+    expect((await ask("End softly", reply({ do: "ending", hold: 3, fade: 1 }))).asks).toContain("You edited “The oven” by hand");
+    const sound = await ask("No film sound", reply({ do: "film_sound", scene: null, level: "off" }));
+    expect(sound).toMatchObject({ state: "changed", missed: ["The film's sound in “The oven” stays as it was, because you edited it by hand"] });
+  });
+
   it("asks before an older video is cut the newer way as a whole", async () => {
     const structure = { ...doc().storyboard!.structure! };
     delete structure.direction;
@@ -347,6 +373,48 @@ describe("when nothing can be changed (#556)", () => {
     const turn = await ask("Shorter", reply());
     expect(turn.error).toContain("Press Resume above");
     expect(heard).toHaveLength(0);
+  });
+
+  it("lets go of narration held back until the creator decides about the length only when they do, never for another change (#402)", async () => {
+    await ask("A breath here", reply({ do: "pause", line: "L1", seconds: 2 }));
+    expect(accepted).toBe(0);
+    warning = { accepted: false };
+    await ask("Say it better", reply({ do: "rewrite", line: "L1", text: "Four in the morning.", tone: null }));
+    expect(accepted).toBe(0);
+    warning = { accepted: true };
+    await ask("Say it again", reply({ do: "rewrite", line: "L2", text: "The ovens were cold.", tone: null }));
+    expect(accepted).toBe(1);
+  });
+
+  it("brings in footage the video did not use before it quotes it", async () => {
+    const other = "b".repeat(64);
+    film.words = async () => ({ text: "We have no bread today, Anna.", spoken: { mediaId: other, fromWordId: "w1", toWordId: "w6" }, range: { mediaId: other, inUs: 1_000_000, outUs: 3_000_000 } });
+    expect(await ask("Open on her line", reply({ do: "quote", scene: null, words: "We have no bread today" }))).toMatchObject({ state: "changed" });
+    expect(doc().media.find((m) => m.mediaId === other)).toMatchObject({ role: "a-roll" });
+  });
+
+  it("knows what the editor's own Undo and Redo did to its changes, and says so to the next request", async () => {
+    const turn = await ask("A breath here", reply({ do: "pause", line: "L1", seconds: 2 }));
+    const seen = async () => (await assistant.view(ID)).turns.find((t) => t.id === turn.id)!.undone === true;
+    history = undo(history, { changeSetId: "cs-u", at: AT }).history;
+    expect([await seen(), (await assistant.view(ID)).undoable]).toEqual([true, null]);
+    history = redo(history, { changeSetId: "cs-r", at: AT }).history;
+    expect([await seen(), (await assistant.view(ID)).undoable]).toEqual([false, turn.id]);
+    history = undo(history, { changeSetId: "cs-u2", at: AT }).history;
+    await ask("And now?", { reply: "It is as it was.", question: null, changes: [], lesson: null });
+    expect(heard.at(-1)).toContain("took this back");
+  });
+
+  it("says when only automatic production's own work was taken back", async () => {
+    await ask("A breath here", reply({ do: "pause", line: "L1", seconds: 2 }));
+    history = beginRun(history, { runId: "svc-1" }).history;
+    history = applyToHistory(history, { id: "cs-auto", baseRevision: history.current.revision, at: AT, by: "agent", runId: "svc-1", summary: "Auto", ops: [{ op: "renameProduction", name: "Auto" }] }).history;
+    history = endRun(history, { runId: "svc-1", decision: "keep", changeSetId: "keep-1", at: AT }).history;
+    const turn = await ask("undo that");
+    expect(turn).toMatchObject({ reply: expect.stringContaining("only what automatic production did last"), changes: ["Took back what automatic production did last"] });
+    expect(scenes()[0].cut).toBeDefined();
+    await ask("undo that");
+    expect(scenes()[0].cut).toBeUndefined();
   });
 
   it("takes back the last change when told so, whoever made it", async () => {

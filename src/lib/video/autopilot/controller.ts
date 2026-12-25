@@ -257,6 +257,8 @@ export class AutopilotController {
     const e = this.entries.get(productionId);
     // A pass is active while it runs or is about to: a scheduled timer counts.
     const active = e?.running != null || e?.timer != null;
+    // The wait for editing to stop is lost with the server; the finished video it was for is still due.
+    if (run.state === "idle" && run.renderDue && !active && this.#tuning.renderIdleMs && !this.settling.has(productionId)) this.settle(productionId);
     const shown = run.state === "running" && !active ? { ...run, state: "interrupted" as const, reason: "the server stopped while this run was working; press Resume to go on" } : run;
     return { run: shown, active, report: await ledger.latestReport(), progress: e?.pass ? e.pass.progress() : null };
   }
@@ -658,7 +660,7 @@ export class AutopilotController {
     this.listening.set(productionId, timer);
   }
 
-  /** Makes the finished video once no edit has come for a while (#556). Lost with the server, like any pending pass: the next edit or Resume makes it. */
+  /** Makes the finished video once no edit has come for a while (#556). Lost with the server, and begun again when the run is next read (`status`). */
   private settle(productionId: string): void {
     this.stopSettling(productionId);
     if (this.closed) return;
@@ -747,7 +749,8 @@ export class AutopilotController {
             narration: (this.#tuning.narration ?? defaultNarration)(),
             ...(library ? { library } : {}),
             ...(this.#tuning.moments ? { moments: this.#tuning.moments } : {}),
-            followsEdit: () => trigger === "edit" || this.editWaits(productionId),
+            // A later pass that finishes what an edit asked for (after Resume, or once editing stopped) belongs to that edit too.
+            followsEdit: (last) => trigger === "edit" || this.editWaits(productionId) || (trigger !== "start" && last === "person"),
             ...(this.#tuning.renderIdleMs ? { deferRender: trigger === "edit", superseded: () => this.editWaits(productionId) } : {}),
           },
           run,

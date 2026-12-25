@@ -28,7 +28,7 @@ import { jsonObject, clean } from "../library/understanding/answer";
 import { claudeUnderstandingCaller, type UnderstandingCaller } from "../library/understanding/caller";
 import { MAX_CHANGES, narrationFor, readChange, work, type Change, type Finder, type FoundFilm, type Picks, type Refs } from "./changes";
 import { aboutOf, clock, digest, filmShown, refsOf } from "./digest";
-import { changedScenes, draftOf, draftOps, handmade, linesOf, type Draft } from "./draft";
+import { changedScenes, draftOf, draftOps, handmade, keptByHand, linesOf, type Draft } from "./draft";
 import { ASSISTANT_PROMPT, PICK_PROMPT, repairInput } from "./prompt";
 import { ASSISTANT_LIMITS, type AssistantContext, type AssistantTurn, type AssistantView, type WorkStage } from "./types";
 
@@ -53,6 +53,8 @@ interface Proposal {
   changes: Change[];
   picks: Array<[number, FoundFilm]>;
   refs: { scenes: Array<[string, string]>; lines: Array<[string, string]>; clips: Array<[string, string]> };
+  /** The scenes edited by hand when the question was put: a yes is to these being made again, and to no others. */
+  byHand: string[];
 }
 type StoredTurn = AssistantTurn & { pid: number; proposal?: Proposal; costUsd?: number };
 interface Stored {
@@ -78,6 +80,21 @@ export class AssistantRefused extends Error {
     super(message);
   }
 }
+/** Says of each turn whether its change is in the video, as the video's history has it: Undo and Redo above the player move it too. True when a turn changed. */
+function setUndone(turns: readonly StoredTurn[], history: { undo: ReadonlyArray<{ changeSetIds: string[] }>; redo: ReadonlyArray<{ changeSetIds: string[] }> }): boolean {
+  const [there, back] = [history.undo, history.redo].map((steps) => new Set(steps.flatMap((s) => s.changeSetIds)));
+  let changed = false;
+  for (const t of turns) {
+    if (!t.changeSetId || (!there.has(t.changeSetId) && !back.has(t.changeSetId))) continue;
+    const undone = !there.has(t.changeSetId);
+    if (undone === (t.undone === true)) continue;
+    if (undone) t.undone = true;
+    else delete t.undone;
+    changed = true;
+  }
+  return changed;
+}
+
 /** Told to the person as the answer; nothing changed. */
 class Unable extends Error {}
 
@@ -118,7 +135,16 @@ export class VideoAssistant {
         turns.splice(0, turns.length, ...stored.turns);
       });
     }
-    return { turns: turns.map(viewOf), undoable: turns.length > 0 ? await this.undoable(productionId, turns) : null };
+    if (turns.length === 0) return { turns: [], undoable: null };
+    const loaded = await this.deps.store.load(productionId);
+    if (loaded.status !== "ok") return { turns: turns.map(viewOf), undoable: null };
+    if (setUndone(structuredClone(turns), loaded.state.history)) {
+      await this.edit(productionId, (stored) => {
+        setUndone(stored.turns, loaded.state.history);
+        turns.splice(0, turns.length, ...stored.turns);
+      });
+    }
+    return { turns: turns.map(viewOf), undoable: this.undoable(loaded.state.history.undo.at(-1), turns) };
   }
 
   private lost(productionId: string, turn: StoredTurn): boolean {
@@ -126,10 +152,7 @@ export class VideoAssistant {
   }
 
   /** The turn whose change is the last step of the video's history. */
-  private async undoable(productionId: string, turns: readonly StoredTurn[]): Promise<string | null> {
-    const loaded = await this.deps.store.load(productionId);
-    if (loaded.status !== "ok") return null;
-    const last = loaded.state.history.undo.at(-1);
+  private undoable(last: { changeSetIds: string[] } | undefined, turns: readonly StoredTurn[]): string | null {
     return (last && turns.find((t) => t.changeSetId !== null && !t.undone && last.changeSetIds.includes(t.changeSetId))?.id) ?? null;
   }
 
@@ -154,9 +177,10 @@ export class VideoAssistant {
   async ask(productionId: string, asked: string, context: AssistantContext): Promise<AssistantTurn> {
     const controller = this.begin(productionId);
     try {
-      const { doc } = await this.read(productionId);
+      const { doc, history } = await this.read(productionId);
       const turn: StoredTurn = { id: this.deps.newId("turn"), at: this.deps.now(), asked, about: aboutOf(doc, context), state: "working", stage: "reading", reply: null, changes: [], missed: [], narration: null, asks: null, lesson: null, changeSetId: null, error: null, pid: process.pid };
       await this.edit(productionId, (stored) => {
+        setUndone(stored.turns, history);
         // What waited for a yes is answered by whatever is said next.
         for (const t of stored.turns) if (t.state === "asking") Object.assign(t, { state: "declined", proposal: undefined });
         stored.turns = [...stored.turns, turn].slice(-ASSISTANT_LIMITS.turns);
@@ -183,7 +207,7 @@ export class VideoAssistant {
       const { proposal } = turn;
       const refs: Refs = { scenes: new Map(proposal.refs.scenes), lines: new Map(proposal.refs.lines), clips: new Map(proposal.refs.clips) };
       await this.update(productionId, turnId, { state: "working", stage: "changing", pid: process.pid });
-      void this.run(productionId, turn, controller, () => this.change(productionId, turn, { changes: proposal.changes, picks: new Map(proposal.picks), refs, reply: turn.reply ?? "", lesson: turn.lesson }, true, controller.signal).then(() => undefined));
+      void this.run(productionId, turn, controller, () => this.change(productionId, turn, { changes: proposal.changes, picks: new Map(proposal.picks), refs, reply: turn.reply ?? "", lesson: turn.lesson }, new Set(proposal.byHand), controller.signal).then(() => undefined));
     } catch (error) {
       this.working.delete(productionId);
       throw error;
@@ -192,10 +216,14 @@ export class VideoAssistant {
 
   /** Takes back a turn's change while it is the last step. */
   async undo(productionId: string, turnId: string): Promise<void> {
-    const { turns } = await readDataSafe<Stored>(fileOf(productionId), { turns: [] });
-    if (!turns.some((t) => t.id === turnId) || (await this.undoable(productionId, turns)) !== turnId) throw new AssistantRefused("not_undoable", "The video changed since, so this cannot be taken back by itself. Use Undo above to step back.");
+    if ((await this.view(productionId)).undoable !== turnId) throw new AssistantRefused("not_undoable", "The video changed since, so this cannot be taken back by itself. Use Undo above to step back.");
     await this.stepBack(productionId);
     await this.update(productionId, turnId, { undone: true });
+  }
+
+  /** What the creator said to the lesson a turn offered, so it is not offered again. */
+  async lessonAnswered(productionId: string, turnId: string, answer: "kept" | "left"): Promise<void> {
+    await this.update(productionId, turnId, { lessonAnswer: answer });
   }
 
   /** Stops the request being worked on; a change already made stays. */
@@ -228,7 +256,7 @@ export class VideoAssistant {
     const doc = loaded.state.history.current;
     const status = await this.deps.autopilot.status(productionId);
     if (!status || !doc.storyboard || doc.storyboard.scenes.length === 0 || !doc.script) throw new AssistantRefused("no_video", "The assistant edits videos CreatorBrio made, once their script is written. This one has nothing for it to change yet.");
-    return { doc, status, last: loaded.state.history.undo.at(-1) ?? null, generation: loaded.state.generation };
+    return { doc, status, history: loaded.state.history, last: loaded.state.history.undo.at(-1) ?? null, generation: loaded.state.generation };
   }
 
   private async stepBack(productionId: string): Promise<void> {
@@ -273,7 +301,7 @@ export class VideoAssistant {
       const last = attempt >= REPAIRS;
       if (problems.length === 0 || last) {
         const picked = await this.pick(productionId, turn, doc, changes, reply, signal);
-        problems.push(...(await this.change(productionId, turn, { changes, picks: picked.picks, refs, reply: picked.reply, lesson }, false, signal, last ? problems : null)));
+        problems.push(...(await this.change(productionId, turn, { changes, picks: picked.picks, refs, reply: picked.reply, lesson }, null, signal, last ? problems : null)));
       }
       if (problems.length === 0 || last) return;
       ask = repairInput(input, JSON.stringify({ reply, changes: list }), problems);
@@ -287,7 +315,9 @@ export class VideoAssistant {
     await this.edit(productionId, (stored) => {
       for (const t of stored.turns) if (t.changeSetId && last.changeSetIds.includes(t.changeSetId)) t.undone = true;
       const turn = stored.turns.find((t) => t.id === turnId);
-      if (turn) Object.assign(turn, { state: "changed", stage: null, reply: reply || "Done, that is as it was before.", changes: [`Took back: ${last.label}`] });
+      // A step that is automatic production's alone holds no change of theirs, so it is not told as one.
+      const own = last.runId !== null;
+      if (turn) Object.assign(turn, { state: "changed", stage: null, reply: own ? "That took back only what automatic production did last. Say it again to take back the change before it." : reply || "Done, that is as it was before.", changes: [own ? "Took back what automatic production did last" : `Took back: ${last.label}`] });
     });
   }
 
@@ -338,17 +368,17 @@ export class VideoAssistant {
   }
 
   /** Works the changes into the plan as it is now. */
-  private async make(doc: Production, changes: readonly Change[], picks: Picks, refs: Refs, finder: Finder, agreed: boolean): Promise<Made> {
+  private async make(doc: Production, changes: readonly Change[], picks: Picks, refs: Refs, finder: Finder, agreed: ReadonlySet<string> | null): Promise<Made> {
     const draft = draftOf(doc);
     const worked = await work(draft, changes, refs, picks, finder, { newId: this.deps.newId, usedFilm: filmShown(doc), speechMs: (text) => speechMs(text, WPM) });
-    return { draft, ...worked, ops: draftOps(draft, new Set(agreed ? handmade(draft).map((h) => h.scene.id) : [])) };
+    return { draft, ...worked, ops: draftOps(draft, new Set(handmade(draft).map((h) => h.scene.id).filter((id) => agreed?.has(id)))) };
   }
 
   /**
-   * Tries the changes and commits them, or asks first. Returns what the model must put right, nothing when it is done.
+   * Tries the changes and commits them, or asks first. `agreed` holds the scenes edited by hand that a yes was given for, null before one. Returns what the model must put right, nothing when it is done.
    * `giveUp` holds what could not even be read, once no other answer is asked for: what can be done is done, and the rest is told.
    */
-  private async change(productionId: string, turn: StoredTurn, asked: { changes: Change[]; picks: Picks; refs: Refs; reply: string; lesson: string | null }, agreed: boolean, signal: AbortSignal, giveUp: string[] | null = null): Promise<string[]> {
+  private async change(productionId: string, turn: StoredTurn, asked: { changes: Change[]; picks: Picks; refs: Refs; reply: string; lesson: string | null }, agreed: ReadonlySet<string> | null, signal: AbortSignal, giveUp: string[] | null = null): Promise<string[]> {
     const missed = [...(giveUp ?? [])];
     const stage = (s: WorkStage) => this.update(productionId, turn.id, { stage: s });
     await stage("changing");
@@ -359,9 +389,9 @@ export class VideoAssistant {
       const { doc, status: now } = await this.read(productionId);
       const made = await this.make(doc, asked.changes, asked.picks, asked.refs, finder, agreed);
       if (signal.aborted) throw new Unable("Stopped.");
-      const last = giveUp !== null || agreed;
+      const last = giveUp !== null || agreed !== null;
       if (made.problems.length > 0 && !last) return made.problems;
-      const told = [...missed, ...made.problems].map((p) => sentence(p));
+      const told = [...missed, ...made.problems, ...keptByHand(made.draft)].map((p) => sentence(p));
       if (made.ops.length === 0) {
         if (!last) return ["the changes leave the video exactly as it is"];
         await this.update(productionId, turn.id, { state: "answered", stage: null, reply: "I could not do that with this video, so nothing changed.", missed: told, proposal: undefined });
@@ -381,14 +411,17 @@ export class VideoAssistant {
       const paid = (doc.voice?.engine ?? "elevenlabs") !== "local";
       const narration = speech.characters > 0 && (now.run.budget.narrationCapCharacters ?? 0) > 0 ? { characters: speech.characters, scenes: speech.scenes.length, paid } : null;
       const result: Partial<StoredTurn> = { stage: null, reply: asked.reply || null, changes: [...made.changes, ...(length ? [length] : [])], missed: told, narration, lesson: asked.lesson };
-      const asks = agreed ? null : askFirst(made.draft, narration, (now.run.budget.narrationCapCharacters ?? 0) - now.run.budget.narrationCharacters - (now.run.budget.narrationUncertainCharacters ?? 0));
+      const byHand = handmade(made.draft).map((h) => h.scene.id);
+      // A yes given before something else was edited by hand is not a yes to losing that too.
+      const asks = agreed && byHand.every((id) => agreed.has(id)) ? null : askFirst(made.draft, narration, (now.run.budget.narrationCapCharacters ?? 0) - now.run.budget.narrationCharacters - (now.run.budget.narrationUncertainCharacters ?? 0));
       if (asks) {
-        await this.update(productionId, turn.id, { ...result, state: "asking", asks, proposal: { changes: asked.changes, picks: [...asked.picks], refs: { scenes: [...asked.refs.scenes], lines: [...asked.refs.lines], clips: [...asked.refs.clips] } } });
+        await this.update(productionId, turn.id, { ...result, state: "asking", asks, proposal: { changes: asked.changes, picks: [...asked.picks], refs: { scenes: [...asked.refs.scenes], lines: [...asked.refs.lines], clips: [...asked.refs.clips] }, byHand } });
         return [];
       }
       const applied = await this.deps.store.apply(productionId, changeSet);
       if (applied.status === "applied") {
-        await this.deps.autopilot.acceptLength(productionId).catch(() => undefined);
+        // Told what is spoken again, they accept the length that comes of it; never narration held back until they decide about the length (#402).
+        if (narration && now.run.lengthWarning?.accepted !== false) await this.deps.autopilot.acceptLength(productionId).catch(() => undefined);
         this.deps.autopilot.notify(productionId, "edit", { soon: true });
         await this.update(productionId, turn.id, { ...result, state: "changed", asks: null, changeSetId: id, proposal: undefined });
         return [];

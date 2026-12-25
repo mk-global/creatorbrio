@@ -41,6 +41,8 @@ It asks before it
 - gives a video made before #554 the newer cut, which cuts all of it again,
 - has more than 1,200 characters or three scenes narrated again, or more than is left of the video's narration limit.
 
+A yes covers the scenes named in the question: if another was edited by hand meanwhile, it asks again.
+A setting of the whole video, such as the level of the film's sound, leaves a scene edited by hand as it is, and the answer says so.
 A request that waits for an answer is given up when something else is asked.
 
 ## What it costs
@@ -48,6 +50,7 @@ A request that waits for an answer is given up when something else is asked.
 A change of cut, picture, caption or level is not narrated again.
 A changed line has its scene narrated again and no other, and the number of characters is shown with the change.
 Narration is bought by automatic production under the video's own limit, as everywhere ([video-autopilot.md](video-autopilot.md#narration)).
+A change with words to speak says how many are spoken again, so the length that comes of it is accepted with it; narration that waits for the person's decision about the length (#402) goes on waiting.
 
 The calls run on the person's Claude subscription or not at all, with at most US$1 of usage a call and 240 seconds.
 What a turn used is kept with the conversation and does not count against the video's own production budget.
@@ -57,6 +60,7 @@ Measured on a five minute video, an answer took 3 to 20 seconds and about US$0.0
 
 *Take this back* undoes the change with everything automatic production did because of it, as one step, while it is the last step of the video's history.
 So does the editor's own Undo, and so does saying it.
+Whether a change is in the video is read from the video's history each time, so the conversation is right after an Undo or Redo made anywhere.
 Automatic production then waits, as after every undo, until the next change.
 
 ## The finished video
@@ -64,6 +68,7 @@ Automatic production then waits, as after every undo, until the next change.
 The preview follows each change.
 The finished file is not made after each: it follows once 45 seconds pass without another change, or at once with **Export**.
 A finished file still being made when another change comes is given up.
+Until it is made the editor says that the preview is up to date, not the video, and a restart of the server does not lose it: it is made once the video is opened again.
 
 ## The conversation
 
@@ -73,6 +78,7 @@ Logs hold ids, times and codes only.
 
 When a creator says something that is true of all their videos ("never do that"), the assistant offers it as a lesson.
 It is kept for the brand only when they press the button, in words they can change first ([video-playbook.md](video-playbook.md)); otherwise it stays in this video.
+What they answered is kept with the conversation, so a lesson is offered once.
 
 ## API
 
@@ -80,7 +86,7 @@ It is kept for the brand only when they press the button, in words they can chan
 |---|---|
 | `GET /api/video/productions/[id]/assistant` | the conversation, and which turn can be taken back |
 | `POST /api/video/productions/[id]/assistant` | asks: `{ text, context?: { frame?, clipId?, words? } }`, answered with 202 and the turn |
-| `POST /api/video/productions/[id]/assistant/[turnId]` | `{ action: "agree" \| "decline" \| "undo" \| "stop" }` |
+| `POST /api/video/productions/[id]/assistant/[turnId]` | `{ action: "agree" \| "decline" \| "undo" \| "stop" \| "lesson_kept" \| "lesson_left" }` |
 
 A person only; agents are refused.
 Refusals are `busy`, `nothing_to_decide` and `not_undoable` (409), `no_video` (409, a video with no script or no automatic run) and `not_found` (404).

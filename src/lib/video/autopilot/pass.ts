@@ -162,7 +162,7 @@ export interface PassDeps {
   /** Measures how blurred a preview file's frames are, to hold a clear one (#513); FFmpeg's unless a test replaces it. */
   measureFrames?: FrameMeasurer;
   /** Whether the pass follows an edit now (#556), made before it or while it runs: what it commits next is undone with the edit. */
-  followsEdit?(): boolean;
+  followsEdit?(last: "person" | "automatic" | null): boolean;
   /** Leaves the finished video to a later pass (#556): someone is editing, and a render holds up the next change. */
   deferRender?: boolean;
   /** Whether another edit is waiting for this pass to end; a render still being made is then out of date (#556). */
@@ -315,6 +315,7 @@ export class Pass {
   private lengthWarningWritten = false;
   /** Whether this pass used the person's word that a change may leave the target (#556). */
   private spentLengthGrant = false;
+  private readonly grantedBefore: boolean;
   private readonly startedAt: string;
   private state!: LoadedProduction;
 
@@ -325,6 +326,7 @@ export class Pass {
     private readonly trigger: string
   ) {
     this.startedAt = deps.now();
+    this.grantedBefore = run.lengthGranted === true;
   }
 
   private get doc(): Production {
@@ -501,7 +503,7 @@ export class Pass {
     await this.reload();
     const open = this.state.run;
     if (open && ProductionService.isServiceRun(open.runId)) {
-      const kept = open.ownedHere ? await this.deps.service.keepRun(this.productionId, open.runId) : await this.deps.service.keepInterruptedRun(this.productionId, open.runId);
+      const kept = open.ownedHere ? await this.deps.service.keepRun(this.productionId, open.runId, this.followsEdit()) : await this.deps.service.keepInterruptedRun(this.productionId, open.runId);
       if (kept.status === "owner_alive") throw new Stop("failed", "another CreatorBrio process may still be running this production; Resume tries again once it has stopped");
       if (kept.status !== "applied") throw new Stop("failed", "the interrupted automatic changes could not be kept");
       await this.reload();
@@ -580,12 +582,18 @@ export class Pass {
         this.committed += 1;
       }
     } finally {
-      const kept = await this.deps.service.keepRun(this.productionId, runId, this.deps.followsEdit?.() === true);
+      const kept = await this.deps.service.keepRun(this.productionId, runId, this.followsEdit());
       if (kept.status !== "applied") this.deps.log("keep_failed", { productionId: this.productionId, status: kept.status });
       this.run.openRunId = null;
       await this.save();
       await this.reload();
     }
+  }
+
+  /** Whether what is committed now is undone with the last step, an edit it follows (#556). */
+  private followsEdit(): boolean {
+    const last = this.state.history.undo.at(-1);
+    return this.deps.followsEdit?.(last ? (last.runId === null ? "person" : "automatic") : null) === true;
   }
 
   private async advanceStage(stage: ProductionStage, evidence: string[]): Promise<void> {
@@ -2489,6 +2497,12 @@ export class Pass {
       this.report("narrate", scene.id, "ran", retrying ? "tried once more, as you asked" : last ? `changed: ${changedInputs(last.inputs, fp.inputs).join(", ") || "take"}` : "not narrated yet", at);
     }
     if (!stoppedBuying) goPast(scenes.length - 1);
+    // A length accepted for a change that bought nothing is not kept for another.
+    if (!lengthChecked && this.grantedBefore) {
+      this.spentLengthGrant = true;
+      delete this.run.lengthGranted;
+      await this.save();
+    }
     // Nothing is placed that cannot export.
     const length = lengthFinding(this.doc, takes, pending);
     if (length?.severity === "material") return this.silent(length.code, length.message, started);
@@ -3787,6 +3801,8 @@ export class Pass {
   }
 
   private async renderAndCheck(): Promise<void> {
+    // Said again below only when the video is left for later, so a render that cannot be made is not waited for.
+    delete this.run.renderDue;
     const scenes = this.doc.storyboard?.scenes ?? [];
     if (scenes.length === 0 || !scenes.every((s) => s.realization)) return;
     // A dialogue scene is rendered only as the film saying its words (#483): one realized before it quoted the source, or
@@ -3810,7 +3826,6 @@ export class Pass {
     const fp = fingerprint({ kind: "render", unit: this.productionId, inputs: { plan: picture, profile: { id: profile.id, version: profile.version } } });
     let record = await this.deps.ledger.readStep(fp.fingerprint);
     let video: { renderId: string; sha256: string; path: string } | null = null;
-    delete this.run.renderDue;
     if (record?.status === "succeeded") video = await this.renderOutput(record.outputs.renderId);
     if (video && video.sha256 === record!.outputs.video) {
       this.report("render", this.productionId, "reused", "the plan is unchanged and its video is still there", started);

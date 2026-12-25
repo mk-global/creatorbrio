@@ -10,10 +10,10 @@ import { memo } from "react";
 import { Loader2, Undo2 } from "lucide-react";
 
 import type { AssistantTurn } from "@/lib/video/assistant/types";
-import { narrationLabel, workingLabel } from "@/lib/video/studio/assistant";
+import { narrationLabel, workingLabel, type AssistantAction } from "@/lib/video/studio/assistant";
 import { LessonOffer } from "./LessonOffer";
 
-export type TurnAction = "agree" | "decline" | "undo" | "stop";
+export type TurnAction = AssistantAction;
 interface Props {
   turns: readonly AssistantTurn[];
   undoable: string | null;
@@ -89,7 +89,7 @@ function Turn({ turn, last, ...p }: { turn: AssistantTurn; last: boolean } & Omi
             )}
             {turn.state === "declined" && <p className="mt-1.5 text-xs text-muted-foreground">Left as it was.</p>}
             {turn.undone && <p className="mt-1.5 text-xs text-muted-foreground">Taken back.</p>}
-            {turn.lesson && <LessonOffer lesson={turn.lesson} brandId={p.brandId} />}
+            {turn.lesson && <LessonOffer lesson={turn.lesson} answered={turn.lessonAnswer ?? null} brandId={p.brandId} onAnswer={(said) => p.onAnswer(turn.id, said === "kept" ? "lesson_kept" : "lesson_left")} />}
             {last && turn.state === "changed" && !turn.undone && p.following && <p className="mt-1.5 text-xs text-muted-foreground">{p.following}</p>}
             {p.undoable === turn.id && (
               <button type="button" className={`${button} btn-quiet mt-2`} disabled={p.disabled} onClick={() => p.onAnswer(turn.id, "undo")}>
