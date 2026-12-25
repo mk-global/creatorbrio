@@ -184,6 +184,21 @@ describe.skipIf(FFMPEG_MISSING)("choosing a video", () => {
     await rm(inside);
   });
 
+  it("takes a request for pictures the page dropped as no fault", async () => {
+    const { id } = await add();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const dropped = new AbortController();
+      const headers = { host: "127.0.0.1:3000", "sec-fetch-site": "same-origin", "x-creatorbrio-request": "studio" };
+      const asked = (await load.pictures()).GET(new Request(`${STUDIO_ORIGIN}/api/video/motion/x?startUs=0&endUs=2000000`, { headers, signal: dropped.signal }), { params: Promise.resolve({ id }) });
+      dropped.abort();
+      expect((await asked).status).toBe(499);
+      expect(logged).not.toHaveBeenCalled();
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
   it("plays it in parts, shows a stretch as pictures, and says so when the file is not the one that was chosen", async () => {
     const file = await own();
     const { id } = await add(file);

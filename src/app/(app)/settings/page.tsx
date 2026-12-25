@@ -226,7 +226,8 @@ export default function SettingsPage() {
           </p>
           <p>
             When you describe or change a motion graphic, your words, the graphic, the look of the brand you chose and drawings of the graphic go to Claude through
-            Claude Code.
+            Claude Code. When you ask it to learn from a video you choose, small still pictures of that video, what you asked for and the description you may have
+            corrected go to Claude too. The video file, its sound, its name and its place on this computer are not sent.
           </p>
           <p>
             Making a video automatically sends your instruction, your brand&apos;s name and Video Playbook, and the pages or transcripts it works from to Claude

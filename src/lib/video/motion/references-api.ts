@@ -98,7 +98,11 @@ export function showStretch(request: Request, id: string): Promise<Response> {
     const { file } = await getReference(id);
     const query = new URL(request.url).searchParams;
     const at = (name: string) => (/^\d{1,15}$/.test(query.get(name) ?? "") ? Number(query.get(name)) : undefined);
-    const picture = await stretchPicture(file, stretchOf(at("startUs"), at("endUs"), file.durationUs), request.signal);
+    const picture = await stretchPicture(file, stretchOf(at("startUs"), at("endUs"), file.durationUs), request.signal).catch((error: unknown) => {
+      // The page went on to another stretch, or away: nobody is waiting, and nothing went wrong.
+      if (request.signal.aborted) throw new HttpFailure(errorResponse(499, { code: "cancelled", message: "The pictures were not needed any more." }));
+      throw error;
+    });
     return new Response(new Uint8Array(picture), { headers: { "content-type": "image/jpeg", "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; sandbox" } });
   });
 }
