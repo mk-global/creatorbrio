@@ -696,10 +696,10 @@ describe("a video made from footage, with pictures", () => {
       { op: "splitClip", clipId: late.id, atFrame: late.start + 40, newClipId: "late-rest" },
     ]);
     expect([await captionsOf(second.id), await captionsOf(last.id)]).toEqual([before.paused, before.last]);
-    await change("cs-part", [{ op: "moveClip", clipId: "end-rest", start: end.start + 64 }, { op: "moveClip", clipId: "late-rest", start: late.start + 46 }]);
+    await change("cs-part", [{ op: "moveClip", clipId: "end-rest", start: end.start + 46 }, { op: "moveClip", clipId: "late-rest", start: late.start + 46 }]);
     expect(before.last.some((c) => c.start >= end.start + 40)).toBe(true);
     expect(before.paused.some((c) => c.start >= late.start + 40)).toBe(true);
-    expect(await captionsOf(last.id)).toEqual(later(before.last, end.start + 40, 24));
+    expect(await captionsOf(last.id)).toEqual(later(before.last, end.start + 40, 6));
     expect(await captionsOf(second.id)).toEqual(later(before.paused, late.start + 40, 6));
   });
 

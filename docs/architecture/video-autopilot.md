@@ -597,7 +597,7 @@ An existing video gets it only when someone turns it on.
 **Pauses buy nothing.**
 A take covers a scene, and a pause is made by playing it in pieces (`take-pieces.ts`), cut in the quiet the voice itself left between two lines, which is found in the audio.
 A pause longer than that quiet opens a gap, and a shorter one leaves some of it out.
-The words keep their times inside the pieces, so captions follow, and no caption stands through a silence.
+The words keep their times inside the pieces, so captions follow, and no caption stands through a silence, also one in the middle of a sentence: what comes after it has a caption of its own.
 The quiet is read from the audio, so the scene's realization keeps where each piece was laid (`realization.take`).
 Captions therefore follow a take that is moved, also when its clips were trimmed or split, and a time a person gave a caption stays theirs.
 
