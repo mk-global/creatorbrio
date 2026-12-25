@@ -129,12 +129,13 @@ async function startLeader(mode: "exit" | "hang") {
 
 // Stands in for a CLI whose command leaves a job behind that changes folder
 // and stays in the command's group, and then ends: the run ends by itself with
-// the job still running, working outside the run's folders.
+// the job still running, working outside the run's folders. The command ends once
+// a look at the processes has recorded the job, however long that look takes.
 const JOB_LEADER = `
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
 const [outside, record] = process.argv.slice(1);
-const command = spawn(process.execPath, ["-e", "const j = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', cwd: process.argv[1] }); require('node:fs').writeFileSync(process.argv[2], String(j.pid)); j.unref(); setTimeout(() => process.exit(0), 700);", outside, record + ".job"], { stdio: "ignore", detached: true, cwd: outside });
+const command = spawn(process.execPath, ["-e", "const j = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', cwd: process.argv[1] }); require('node:fs').writeFileSync(process.argv[2], String(j.pid)); j.unref(); setInterval(() => { if (require('node:fs').existsSync(process.argv[2] + '.seen')) process.exit(0); }, 20);", outside, record + ".job"], { stdio: "ignore", detached: true, cwd: outside });
 command.on("exit", () => {
   fs.writeFileSync(record, fs.readFileSync(record + ".job", "utf8"));
   setTimeout(() => process.exit(0), 100);
@@ -211,7 +212,20 @@ describe.skipIf(!posix)("a run that ends on its own", () => {
     const leader = spawn(process.execPath, ["-e", JOB_LEADER, outside, record], { cwd: folder, detached: true, stdio: "ignore" });
     children.push(leader);
     started.push(leader.pid!);
-    const tracked = trackRun({ leaderPid: leader.pid!, folders: [folder], abort: () => {}, recordEveryMs: 50 });
+    const real = defaultProbe();
+    let seen = false;
+    const probe: ProcessProbe = {
+      ...real,
+      async list() {
+        // One look at a time: the one that saw the job has been recorded when the next begins.
+        if (seen) await writeFile(`${record}.job.seen`, "");
+        const procs = await real.list();
+        const written = existsSync(`${record}.job`) ? Number(readFileSync(`${record}.job`, "utf8")) : 0;
+        seen ||= written > 0 && procs.some((p) => p.pid === written);
+        return procs;
+      },
+    };
+    const tracked = trackRun({ leaderPid: leader.pid!, folders: [folder], abort: () => {}, recordEveryMs: 50, probe });
     await once(leader, "exit");
     const job = Number(await readFile(record, "utf8"));
     started.push(job);
