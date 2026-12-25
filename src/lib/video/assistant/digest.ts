@@ -160,7 +160,7 @@ export function digest({ doc, context, refs, watched, turns, findings, asked, fo
   const direction = structure?.direction;
   out.push(`THE WHOLE CUT: ${direction ? `film sound under the narrator ${direction.filmSound}; the film's words ${direction.dialogueCaptions ? "captioned" : "not captioned"}; ${direction.ending ? `the last picture holds ${seconds(direction.ending.holdMs)} and fades over ${seconds(direction.ending.fadeMs)}` : "it ends on the last word"}` : "made before film sound, dialogue captions and endings could be directed, so it has none of them"}.${footage ? "" : " It has no source footage to search."}${tones ? "" : " The narrator's voice says nothing in a tone, so leave tones out."}`);
 
-  const pieces = [...refs.music].map(([label, m]) => `${label} "${cutAt(m.name, 120)}" (${runningTime(Math.round(m.seconds) * 1_000_000)})`);
+  const pieces = [...refs.music].map(([label, m]) => `${label} "${cutAt(flat(m.name), 120)}" (${runningTime(Math.round(m.seconds) * 1_000_000)})`);
   const playing = structure?.music;
   const placed = musicByHand(doc) ? "music placed by hand on the timeline" : playing ? `${nameOf(new Map([...refs.music].map(([l, m]) => [l, m.mediaId])), playing.mediaId) ?? "a piece that is not among those below"}, ${playing.level}, under ${playing.scenes ? playing.scenes.map((id) => nameOf(refs.scenes, id)).filter(Boolean).join(", ") || "scenes that are gone" : "every narrated scene"}` : "none";
   out.push(`MUSIC: now ${placed}. The creator's own pieces that can be used: ${pieces.length > 0 ? pieces.join("; ") : "none yet"}.`);

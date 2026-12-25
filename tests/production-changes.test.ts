@@ -367,11 +367,13 @@ describe("actors, agent runs and scope", () => {
     rejected(apply(doc, agent(doc, ripple(-15, -10)), scoped), "scope", "out_of_scope");
   });
 
-  it("lets a clip of no scene stay beside one that stays while later scenes move, and only then (#559)", () => {
+  it("lets a piece of music stay beside one that stays while later scenes move, and only then (#559)", () => {
     const scoped = { run: { runId: "run-1", scope: [sceneTarget("scene-h1")] } };
-    const withSound = (start: number, duration: number) => {
+    const withSound = (start: number, duration: number, role: "music" | "sfx" = "music") => {
       const doc = hybridProduction();
-      const track = doc.timeline.tracks.find((t) => t.id === "hx-sfx")!.clips as AudioClip[];
+      const sounds = doc.timeline.tracks.find((t) => t.id === "hx-sfx")!;
+      Object.assign(sounds, { role });
+      const track = sounds.clips as AudioClip[];
       track.unshift({ ...structuredClone(track[0]), id: "hx-before", start, duration, source: { ...track[0].source, inUs: 0, outUs: Math.round((duration * 1_000_000) / 30) } });
       return doc;
     };
@@ -384,8 +386,8 @@ describe("actors, agent runs and scope", () => {
     ];
     // It goes on from the one before it, or would run into it.
     for (const doc of [withSound(50, 20), withSound(50, 9)]) expect(clip(applied(apply(doc, agent(doc, ops(0)), scoped)), "hx-click").start).toBe(70);
-    // Nothing is in its way, or it moves by another amount.
-    for (const doc of [withSound(20, 9), hybridProduction()]) rejected(apply(doc, agent(doc, ops(0)), scoped), "scope", "out_of_scope");
+    // Nothing is in its way, it is no music, or it moves by another amount.
+    for (const doc of [withSound(20, 9), withSound(50, 9, "sfx"), hybridProduction()]) rejected(apply(doc, agent(doc, ops(0)), scoped), "scope", "out_of_scope");
     const doc = withSound(50, 9);
     rejected(apply(doc, agent(doc, ops(-10)), scoped), "scope", "out_of_scope");
   });
