@@ -267,6 +267,19 @@ describe("keeping what belongs to a video out of a description", () => {
     expect(held("Quillo", [], ["quillo"])).toEqual(["quillo"]);
   });
 
+  it("reads no more of an answer that never ends than it can use", () => {
+    const beyond = Array.from({ length: 1_000 }, () => ({
+      at: 1,
+      get what(): string {
+        throw new Error("read past the limit");
+      },
+    }));
+    const steps = [{ at: 0, what: " " }, ...Array.from({ length: 31 }, (_, i) => ({ at: 0, what: `Part ${i + 1} rises.` })), ...beyond];
+    const technique = readTechnique({ ...WEB_TECHNIQUE, steps, leftOut: { words: [], marks: [] } }, 5)!.technique;
+    expect(technique.steps).toHaveLength(16);
+    expect(technique.steps[0]).toBe("0.0 s: Part 1 rises.");
+  });
+
   it("keeps a measure that shares its figure with a name", () => {
     const said = read("The list Top 10 rises 10 pixels in 0.10 seconds and grows by 10%.", { words: [], marks: ["Top 10"] });
     expect(said).toContain("10 pixels");

@@ -195,12 +195,14 @@ function onItsOwnClock(technique: Record<string, unknown>, from: number, seconds
 export function readTechnique(value: Record<string, unknown>, seconds: number, channel = ""): { technique: Technique; leftOut: LeftOut } | null {
   const marks = asObject(value.leftOut);
   const leftOut: LeftOut = { words: texts(marks.words, 40, 160), marks: [...new Set([...texts(marks.marks, 40, 80), ...(channel ? [channel] : [])])] };
-  const whole = [value.name, value.summary, value.look, ...asList(value.steps).map((s) => asObject(s).what), ...asList(value.notes)].filter((t) => typeof t === "string").join("\n");
+  // Every name is looked for in all of it, so an answer that never ends is cut before it is read, not after.
+  const given = asList(value.steps).slice(0, 2 * REFERENCE_LIMITS.steps).map(asObject);
+  const remarks = asList(value.notes).slice(0, 10);
+  const whole = [value.name, value.summary, value.look, ...given.map((step) => step.what), ...remarks].map((t) => plainWords(t, 2_000)).filter(Boolean).join("\n");
   const free = (text: unknown, max: number) => withoutCopied(plainWords(text, max), leftOut, whole);
   const first = number(value.first, 0, seconds, 0);
   const last = number(value.last, first, seconds, seconds);
-  const steps = asList(value.steps)
-    .map(asObject)
+  const steps = given
     .flatMap((step) => {
       const what = free(step.what, REFERENCE_LIMITS.step - 10);
       return what ? [`${Math.max(0, number(step.at, 0, seconds, first) - first).toFixed(1)} s: ${what}`] : [];
@@ -217,7 +219,7 @@ export function readTechnique(value: Record<string, unknown>, seconds: number, c
       steps,
       look: free(value.look, 700),
       over: value.over === "full" ? "full" : "footage",
-      notes: texts(value.notes, 5, 240).map((note) => withoutCopied(note, leftOut, whole)),
+      notes: texts(remarks, 5, 240).map((note) => withoutCopied(note, leftOut, whole)),
       fromUs: us(first),
       // One picture is a moment, not an animation: there is always something to compare.
       toUs: us(Math.min(seconds, Math.max(last, first + 0.1))),
