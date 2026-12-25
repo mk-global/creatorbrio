@@ -1,5 +1,6 @@
 /** What the Motion Graphics Library keeps of a graphic, and what the page and the server exchange about it (#528). */
 import type { LayoutWarning } from "./layout";
+import type { LearnedFrom } from "./reference-types";
 import type { MotionDesign, MotionValues, StyleOverride } from "./types";
 
 export const CATEGORIES = ["character", "title", "lower-third", "timeline", "comparison", "statistic", "quote", "list", "explainer", "wellness", "transition", "other"] as const;
@@ -50,6 +51,8 @@ export interface LibraryGraphic {
   /** The graphic it is a variation of. */
   parentId: string | null;
   origin: "starter" | "created" | "variation";
+  /** The animation in a video its technique was learned from (#529). */
+  learnedFrom?: LearnedFrom;
   revision: number;
   content: MotionContent;
   /** How the current state came to be; absent for a graphic's first. */
@@ -83,8 +86,11 @@ export interface MotionPreviewView {
   warnings: LayoutWarning[];
 }
 
-export type JobKind = "create" | "change" | "variation";
-export type JobStage = "waiting" | "designing" | "checking" | "looking" | "saving";
+/** `study` reads one animation in a reference video; `search` finds the best ones in a whole video and makes each (#529). */
+export type JobKind = "create" | "change" | "variation" | "study" | "search";
+/** The kinds that make one graphic. */
+export type MakeKind = Exclude<JobKind, "study" | "search">;
+export type JobStage = "waiting" | "studying" | "finding" | "designing" | "checking" | "looking" | "saving";
 export interface MotionJob {
   id: string;
   kind: JobKind;
@@ -92,6 +98,12 @@ export interface MotionJob {
   brandId: string | null;
   /** The graphic it changes or varies. */
   graphicId: string | null;
+  /** The reference video it is about, and the animation in it; a search names no animation. */
+  reference?: { id: string; animationId: string | null };
+  /** It changes or varies a graphic that was learned from a video, and is compared with that video. */
+  compared?: true;
+  /** How many graphics a search makes, and how many are done with. */
+  progress?: { done: number; total: number };
   status: "running" | "done" | "failed" | "cancelled";
   stage: JobStage;
   /** The graphic it made or changed, once saved: before its last look, so it can already be used. */

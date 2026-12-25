@@ -134,6 +134,31 @@ export function parseRange(header: string | null, size: number): ByteRange {
   return { start, end };
 }
 
+/** A local file for the page's own media element, with HTTP Range support; the caller has checked who asks. */
+export function serveFile(request: Request, file: string, size: number, type: string): Response {
+  const headers: Record<string, string> = {
+    "content-type": type,
+    "accept-ranges": "bytes",
+    // Never cached: the browser's cache is shared by every port of this host, so a cached
+    // copy would let a page on another port, or a navigation, read it without this check.
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "content-security-policy": "default-src 'none'; sandbox",
+  };
+  const range = parseRange(request.headers.get("range"), size);
+  if (range === "unsatisfiable") {
+    return new Response(null, { status: 416, headers: { ...headers, "content-range": `bytes */${size}` } });
+  }
+  const head = request.method.toUpperCase() === "HEAD";
+  const { start, end } = range ?? { start: 0, end: size - 1 };
+  const length = size === 0 ? 0 : end - start + 1;
+  const body = head || length === 0 ? null : (Readable.toWeb(createReadStream(/*turbopackIgnore: true*/ file, { start, end })) as ReadableStream);
+  return new Response(body, {
+    status: range ? 206 : 200,
+    headers: { ...headers, "content-length": String(length), ...(range ? { "content-range": `bytes ${start}-${end}/${size}` } : {}) },
+  });
+}
+
 /** GET or HEAD of one derived file, with Range support. */
 export function readDerived(request: Request, rawId: string, rawName: string): Promise<Response> {
   return run(async () => {
@@ -155,26 +180,6 @@ export function readDerived(request: Request, rawId: string, rawName: string): P
       () => null
     );
     if (size === null) return errorResponse(409, { code: "not_ready", message: "this file is not available; see the media's derived state", derived: jobView(job) });
-    const headers: Record<string, string> = {
-      "content-type": DERIVED_FILES[name],
-      "accept-ranges": "bytes",
-      // Never cached: the browser's cache is shared by every port of this host, so a cached
-      // copy would let a page on another port, or a navigation, read it without this check.
-      "cache-control": "no-store",
-      "x-content-type-options": "nosniff",
-      "content-security-policy": "default-src 'none'; sandbox",
-    };
-    const range = parseRange(request.headers.get("range"), size);
-    if (range === "unsatisfiable") {
-      return new Response(null, { status: 416, headers: { ...headers, "content-range": `bytes */${size}` } });
-    }
-    const head = request.method.toUpperCase() === "HEAD";
-    const { start, end } = range ?? { start: 0, end: size - 1 };
-    const length = size === 0 ? 0 : end - start + 1;
-    const body = head || length === 0 ? null : (Readable.toWeb(createReadStream(file, { start, end })) as ReadableStream);
-    return new Response(body, {
-      status: range ? 206 : 200,
-      headers: { ...headers, "content-length": String(length), ...(range ? { "content-range": `bytes ${start}-${end}/${size}` } : {}) },
-    });
+    return serveFile(request, file, size, DERIVED_FILES[name]);
   });
 }

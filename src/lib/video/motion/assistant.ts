@@ -16,7 +16,7 @@
  * person's Claude subscription or not at all (`claude-subscription.ts`). What
  * each used is told to `onCall`. The caller is a seam for tests.
  */
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { runOnSubscription } from "@/lib/claude-subscription";
@@ -29,7 +29,9 @@ import { labelledAlone, readMotionDesign, shownDesign, withoutImages, withPictur
 import { contactSheet } from "./document";
 import { undrawable } from "./capability";
 import { layOut, type LayoutWarning } from "./layout";
-import { CATEGORIES, type JobKind, type JobStage, type MotionCategory, type MotionContent, type MotionEditorial } from "./library-types";
+import { CATEGORIES, type JobStage, type MakeKind, type MotionCategory, type MotionContent, type MotionEditorial } from "./library-types";
+import type { LeftOut, Technique } from "./reference-types";
+import { copiedFrom, shownOf, techniqueBrief, wordsOf } from "./technique";
 import { DESIGN_SCHEMA, DESIGNER_PROMPT, REVIEW_PROMPT, REVIEW_SCHEMA } from "./prompt";
 import { type CanvasLayout, type ImageValue, type MotionDesign, type MotionGraphic, type MotionValues } from "./types";
 
@@ -70,7 +72,7 @@ export type MotionCaller = (call: MotionCall) => Promise<unknown>;
 
 /** Why a graphic could not be made, in words for the person. */
 export class MotionFailure extends Error {
-  constructor(readonly code: "assistant_unavailable" | "assistant_failed" | "no_subscription" | "paid_usage" | "plan_limit" | "timed_out" | "design_refused" | "cancelled", message: string) {
+  constructor(readonly code: "assistant_unavailable" | "assistant_failed" | "no_subscription" | "paid_usage" | "plan_limit" | "timed_out" | "design_refused" | "pictures_refused" | "cancelled", message: string) {
     super(message);
   }
 }
@@ -84,7 +86,8 @@ const REFUSED = {
 
 /** The Claude CLI as the designer's caller: the chosen model and effort, the person's subscription, nothing from their settings. */
 export const claudeMotionCaller = (model = MOTION_MODEL): MotionCaller => async ({ system, schema, input, files, effort, signal, used }) => {
-  const workDir = await mkdtemp(path.join(/*turbopackIgnore: true*/ os.tmpdir(), "creatorbrio-motion-"));
+  // Resolved, because the CLI compares the pictures' real place with the folder it may read.
+  const workDir = await realpath(await mkdtemp(path.join(/*turbopackIgnore: true*/ os.tmpdir(), "creatorbrio-motion-")));
   try {
     for (const [name, bytes] of files) await writeFile(path.join(/*turbopackIgnore: true*/ workDir, name), bytes);
     const listed = [...files.keys()].map((name) => `- ${path.join(/*turbopackIgnore: true*/ workDir, name)}`);
@@ -104,6 +107,8 @@ export const claudeMotionCaller = (model = MOTION_MODEL): MotionCaller => async 
     if (outcome.cancelled) throw new MotionFailure("cancelled", "Stopped.");
     if (outcome.startError) throw new MotionFailure("assistant_unavailable", REFUSED.unavailable);
     if (outcome.timedOut) throw new MotionFailure("timed_out", "This took too long. Try again, or describe something simpler.");
+    // An answer about pictures it was not allowed to open is a guess.
+    if (files.size > 0 && (result?.permission_denials?.length ?? 0) > 0) throw new MotionFailure("pictures_refused", "Claude was not allowed to open the pictures, so nothing was taken from its answer. Try again, and update Claude Code if it happens again.");
     if (outcome.exitCode === 0 && result && !result.is_error && result.structured_output !== undefined) return result.structured_output;
     if (call.atLimit) throw new MotionFailure("plan_limit", "Your Claude plan is at its limit. Try again when it resets.");
     throw new MotionFailure(result && (result.total_cost_usd ?? 0) > 0 ? "assistant_failed" : "assistant_unavailable", result && (result.total_cost_usd ?? 0) > 0 ? "Claude did not finish this graphic. Try again." : "Claude did not answer. Check that Claude Code is signed in and has usage left.");
@@ -113,11 +118,20 @@ export const claudeMotionCaller = (model = MOTION_MODEL): MotionCaller => async 
 };
 
 export interface MotionRequest {
-  kind: JobKind;
+  kind: MakeKind;
   instruction: string;
   brand: Pick<Brand, "name" | "colors" | "fonts" | "styleKeywords"> | null;
   /** What it changes or varies, as it stands now. */
   from: { name: string; content: MotionContent } | null;
+  /** The animation it learns from (#529), as it was when it was asked for. */
+  reference?: MotionReferenceRequest;
+}
+
+export interface MotionReferenceRequest {
+  technique: Technique;
+  leftOut: LeftOut;
+  /** The reference at a design's own moments, too coarse to read; null when it cannot be shown. */
+  sheet(design: MotionDesign, moments: readonly number[], signal: AbortSignal): Promise<Buffer | null>;
 }
 
 export interface MotionResult {
@@ -130,6 +144,8 @@ export interface MotionResult {
   design: MotionDesign;
   /** Its lists that hold the person's pictures; a design itself names none. */
   values: MotionValues;
+  /** Why nobody looked at it after it was made, for the person; absent when it was looked at. */
+  unseen?: string;
 }
 
 type Made = Pick<MotionResult, "design" | "values">;
@@ -164,8 +180,9 @@ export async function makeGraphic(request: MotionRequest, hooks: MakerHooks, opt
     const input = attempt === 0 ? asked : `${asked}\n\nYOUR LAST DESIGN could not be drawn:\n${JSON.stringify(answer.design)}\n\nWHY:\n${problems.join("\n")}\n\nReturn the whole answer again with this put right.`;
     answer = asObject(await caller({ system: DESIGNER_PROMPT, schema: DESIGN_SCHEMA, input, files: new Map(), effort: request.kind === "change" ? "low" : "medium", signal }));
     const read = drawable(answer.design, pictures);
-    if (read.ok) made = read;
-    else problems = read.problems;
+    const copied = copiedBy(answer, request);
+    if (read.ok && copied.length === 0) made = read;
+    else problems = [...(read.ok ? [] : read.problems), ...copied];
   }
   if (!made) throw new MotionFailure("design_refused", "Claude could not turn this into a graphic that can be drawn. Try again, or describe it another way.");
 
@@ -175,13 +192,15 @@ export async function makeGraphic(request: MotionRequest, hooks: MakerHooks, opt
   for (let look = 0; look < LOOKS; look++) {
     try {
       hooks.onStage("looking");
-      const seen = await corrected(result, asked, pictures, request.from !== null, caller, options.sheet ?? contactSheet, signal);
+      const seen = await corrected(result, asked, pictures, request, caller, options.sheet ?? contactSheet, signal);
       if (!seen) break;
       result = { ...result, ...seen };
       await hooks.onDraft(result);
     } catch (error) {
       if (signal.aborted || (error instanceof MotionFailure && error.code === "cancelled")) break;
-      console.warn("[video motion] look_failed", { look, code: (error as { code?: string }).code ?? (error as Error).name });
+      const code = (error as { code?: string }).code ?? (error as Error).name;
+      console.warn("[video motion] look_failed", { look, code });
+      if (look === 0) result = { ...result, unseen: code === "pictures_refused" ? "Claude was not allowed to open the pictures of this graphic, so it was not looked at after it was made. Check it yourself, and update Claude Code if it happens again." : "This graphic could not be looked at after it was made, so check it yourself." };
       break;
     }
   }
@@ -204,19 +223,26 @@ function counted(caller: MotionCaller, hooks: MakerHooks): MotionCaller {
 }
 
 /** What the designer changed after seeing it, or null when it stands. */
-async function corrected({ design, values }: Made, asked: string, pictures: readonly ImageValue[], existing: boolean, caller: MotionCaller, sheet: typeof contactSheet, signal: AbortSignal): Promise<Made | null> {
+async function corrected({ design, values }: Made, asked: string, pictures: readonly ImageValue[], request: MotionRequest, caller: MotionCaller, sheet: typeof contactSheet, signal: AbortSignal): Promise<Made | null> {
   const shown = shownDesign(design, values, pictures);
   const graphic = { ...graphicOf(design), values };
   const files = new Map<string, Buffer>();
   const moments = momentsOf(design);
   files.set("wide.png", await sheet(graphic, { layout: "wide", at: moments, columns: 3, width: 560, signal }));
   files.set("tall.png", await sheet(graphic, { layout: "tall", at: moments, columns: 5, width: 330, signal }));
-  const warnings = warningsOf(graphic, existing);
+  const warnings = warningsOf(graphic, request.from !== null);
+  // A reference that cannot be read costs the comparison, never the look itself.
+  const reference = await request.reference?.sheet(design, moments, signal).catch((error: unknown) => {
+    if (signal.aborted) throw error;
+    console.warn("[video motion] reference_not_shown", { code: (error as { code?: string }).code ?? (error as Error).name });
+    return null;
+  });
+  if (reference) files.set("reference.jpg", reference);
   const answer = asObject(
     await caller({
       system: REVIEW_PROMPT,
       schema: REVIEW_SCHEMA,
-      input: `${asked}\n\nYOUR DESIGN:\n${JSON.stringify(shown.design)}${warnings.length > 0 ? `\n\nMEASURED BY THE STUDIO:\n${warnings.join("\n")}` : ""}`,
+      input: `${asked}\n\nYOUR DESIGN:\n${JSON.stringify(shown.design)}${warnings.length > 0 ? `\n\nMEASURED BY THE STUDIO:\n${warnings.join("\n")}` : ""}${reference ? `\n\n${COMPARED}` : ""}`,
       files,
       effort: "low",
       signal,
@@ -228,7 +254,22 @@ async function corrected({ design, values }: Made, asked: string, pictures: read
     console.warn("[video motion] correction_refused", { problems: read.problems.length });
     return null;
   }
+  const copied = copiedBy(answer, request);
+  if (copied.length > 0) {
+    console.warn("[video motion] correction_copied", { phrases: copied.length });
+    return null;
+  }
   return withPicturesOf({ design, values }, read);
+}
+
+const COMPARED = `ONE PICTURE FILE IS NOT YOUR WORK: "reference.jpg" is the video the technique was read from, in grey and blurred, at the moments of your own sheets and under your own times. Compare only the movement and the arrangement: does each thing arrive in the same order, with the same overlap and the same weight, and is the hold as calm? The description of the technique wins where the two differ. Never move closer to it in words, marks, faces, artwork or colour, and do not correct what is only different because your content is.`;
+
+/** What an answer took from the reference that is not its to use, as problems to put right. */
+function copiedBy(answer: Record<string, unknown>, { reference, instruction, from, brand }: MotionRequest): string[] {
+  if (!reference) return [];
+  // Of the description only what the person wrote is theirs: a name in small letters may have stayed in the rest.
+  const own = [instruction, brand?.name ?? "", ...(reference.technique.corrected ?? []), ...(from ? [from.name, ...wordsOf({ design: from.content.design }), JSON.stringify(from.content.values)] : [])].join("\n");
+  return copiedFrom(reference.leftOut, wordsOf(answer), own, shownOf(answer)).map((phrase) => `- the words "${phrase}" come from the video that was studied: use others of your own`);
 }
 
 /** Ten moments that show how it arrives, stands and leaves, as shares of its length. */
@@ -290,9 +331,10 @@ function resultOf(answer: Record<string, unknown>, { design, values }: Made, req
 }
 
 /** What is asked, with the brand and the graphic it starts from. */
-export function brief({ kind, instruction, brand, from }: MotionRequest): string {
+export function brief({ kind, instruction, brand, from, reference }: MotionRequest): string {
   const parts = [{ create: "Design a new motion graphic.", change: "Change an existing motion graphic.", variation: "Design a variation of an existing motion graphic: recognisably its sibling, with the difference that was asked for." }[kind]];
   parts.push(`THE REQUEST:\n${instruction}`);
+  if (reference) parts.push(kind === "create" ? techniqueBrief(reference.technique) : `${techniqueBrief(reference.technique)}\n\nThe existing graphic was made from this technique. Use it to understand what the request refers to; change only what the request asks.`);
   if (brand) {
     const style = brandStyle(brand);
     parts.push(`THE BRAND: ${brand.name || "unnamed"}${brand.styleKeywords.length > 0 ? `, ${brand.styleKeywords.join(", ")}` : ""}\nUse this style unless the request asks for something else: ${JSON.stringify(style)}. Let the brand's character show in shapes, pace and type as well as colour.`);

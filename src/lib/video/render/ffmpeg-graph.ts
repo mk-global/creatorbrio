@@ -197,6 +197,9 @@ function sourceInput(input: Pick<PlanInput, "dynamicRange" | "display" | "rotati
 /** The same for one moment of a video outside a timeline: a picture a motion graphic shows (#528). */
 export const momentInput = (input: Pick<PlanInput, "dynamicRange" | "display" | "rotation">, atUs: number, fps: number) => sourceInput(input, atUs, fps, true);
 
+/** The same for the frames of a video from a moment on, outside a timeline: a reference that is studied (#529). */
+export const stretchInput = (input: Pick<PlanInput, "dynamicRange" | "display" | "rotation">, fromUs: number, fps: number) => sourceInput(input, fromUs, fps, false);
+
 /** The filters that turn one layer's input into exactly its clip's frames, placed on the canvas, as yuva444p BT.709. */
 function layerChain(plan: RenderPlan, layer: VideoLayer, index: number, input: PlanInput): { options: string[]; chain: string } {
   const { width, height, fps } = plan.canvas;

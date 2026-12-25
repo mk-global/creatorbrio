@@ -1,0 +1,162 @@
+/**
+ * `/api/video/motion/references`: the videos animations are learned from
+ * (#529). A person's only, as the library is.
+ *
+ * | Operation                                         | Route                          |
+ * |---------------------------------------------------|--------------------------------|
+ * | the ones studied, a new one by its path           | `GET`, `POST references`       |
+ * | read, correct a description, forget               | `GET`, `PUT`, `DELETE references/[id]` |
+ * | play it; see a stretch as pictures                | `GET references/[id]/video`, `GET references/[id]/pictures` |
+ *
+ * Studying, searching and making are requests like any other (`POST jobs`).
+ * The video is read where it lies. The page is told its name; its path is
+ * never sent back, and neither is logged or sent to Claude.
+ */
+import { getBrandById } from "@/lib/brand";
+import { authorize } from "@/lib/video/production/api/handlers";
+import { errorResponse, HttpFailure, okResponse, readJsonObject, selectFields } from "@/lib/video/production/api/http";
+import { serveFile } from "@/lib/video/production/api/media-handlers";
+import { BeingSearched, motionJobs, NotStudied, type JobRequest } from "./jobs";
+import { inspectReference, sameFile, stretchPicture } from "./reference";
+import { addAnimations, animationOf, changeAnimation, changeReference, createReference, deleteReference, getReference, listReferences, newAnimation, ReferenceConflict, referenceView } from "./reference-store";
+import { DEFAULT_FINDS, REFERENCE_LIMITS } from "./reference-types";
+import { answering, refuse, words } from "./requests";
+
+export function listStudied(request: Request): Promise<Response> {
+  return answering(async () => {
+    await authorize(request, null, { human: true });
+    return okResponse({ references: await listReferences() });
+  });
+}
+
+/** `{ path }`: a video on this computer. The same file chosen again is the one there is. */
+export function addReference(request: Request): Promise<Response> {
+  return answering(async () => {
+    const { ctx } = await authorize(request, null, { human: true });
+    const { path } = selectFields(await readJsonObject(request), ["path"]);
+    const file = await inspectReference(ctx.media, path);
+    for (const { id } of await listReferences()) {
+      const known = await getReference(id).catch(() => null);
+      if (known && known.file.path === file.path && known.file.sizeBytes === file.sizeBytes && known.file.modifiedMs === file.modifiedMs) return okResponse({ reference: referenceView(known) });
+    }
+    return okResponse({ reference: referenceView(await createReference(file)) }, 201);
+  });
+}
+
+export function readReference(request: Request, id: string): Promise<Response> {
+  return answering(async () => {
+    await authorize(request, null, { human: true });
+    return okResponse({ reference: referenceView(await getReference(id)) });
+  });
+}
+
+/** `{ animationId, revision, summary, steps }`: the person's own words for an animation. Everything else about it is the server's. */
+export function correctReference(request: Request, id: string): Promise<Response> {
+  return answering(async () => {
+    await authorize(request, null, { human: true });
+    const f = selectFields(await readJsonObject(request), ["animationId", "revision", "summary", "steps"]);
+    if (typeof f.animationId !== "string" || typeof f.revision !== "number") throw refuse("name the animation and the revision the correction was made on");
+    const summary = words(f.summary, "the description", REFERENCE_LIMITS.summary);
+    if (!Array.isArray(f.steps) || f.steps.length < 1 || f.steps.length > REFERENCE_LIMITS.steps) throw refuse(`give 1 to ${REFERENCE_LIMITS.steps} lines`);
+    const steps = f.steps.map((step) => words(step, "a line", REFERENCE_LIMITS.step));
+    await changeAnimation(id, f.animationId, (animation) => {
+      if (!animation.technique) throw new NotStudied();
+      if (animation.revision !== f.revision) throw new ReferenceConflict();
+      const before = animation.technique;
+      const read = [before.summary, ...before.steps].filter((line) => !before.corrected?.includes(line));
+      animation.technique = { ...before, summary, steps, corrected: [summary, ...steps].filter((line) => !read.includes(line)) };
+      animation.revision += 1;
+    });
+    return okResponse({ reference: referenceView(await getReference(id)) });
+  });
+}
+
+/** Forgets a video and what was read from it. The file and the graphics made from it stay. */
+export function forgetReference(request: Request, id: string): Promise<Response> {
+  return answering(async () => {
+    await authorize(request, null, { human: true });
+    if (await motionJobs().searching(id)) throw new HttpFailure(errorResponse(409, { code: "being_studied", message: "This video is being looked through. Stop that first." }));
+    await deleteReference(id);
+    return okResponse({ deleted: true });
+  });
+}
+
+/** The video itself, for the page's own `<video>`. */
+export function playReference(request: Request, id: string): Promise<Response> {
+  return answering(async () => {
+    await authorize(request, null, { human: true, mediaRead: true });
+    const { file } = await getReference(id);
+    await sameFile(file);
+    return serveFile(request, file.path, file.sizeBytes, /\.webm$/i.test(file.path) ? "video/webm" : "video/mp4");
+  });
+}
+
+/** `?startUs=&endUs=`: a stretch as pictures, for a video the browser cannot play. Nothing is kept. */
+export function showStretch(request: Request, id: string): Promise<Response> {
+  return answering(async () => {
+    await authorize(request, null, { human: true, mediaRead: true });
+    const { file } = await getReference(id);
+    const query = new URL(request.url).searchParams;
+    const at = (name: string) => (/^\d{1,15}$/.test(query.get(name) ?? "") ? Number(query.get(name)) : undefined);
+    const picture = await stretchPicture(file, stretchOf(at("startUs"), at("endUs"), file.durationUs), request.signal).catch((error: unknown) => {
+      // The page went on to another stretch, or away: nobody is waiting, and nothing went wrong.
+      if (request.signal.aborted) throw new HttpFailure(errorResponse(499, { code: "cancelled", message: "The pictures were not needed any more." }));
+      throw error;
+    });
+    return new Response(new Uint8Array(picture), { headers: { "content-type": "image/jpeg", "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; sandbox" } });
+  });
+}
+
+function stretchOf(startUs: unknown, endUs: unknown, durationUs: number): { startUs: number; endUs: number } {
+  const whole = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+  if (!whole(startUs) || !whole(endUs)) throw refuse("startUs and endUs are whole microseconds");
+  const end = Math.min(endUs, durationUs);
+  if (end - startUs < REFERENCE_LIMITS.shortestUs) throw refuse("Choose at least a third of a second, inside the video.");
+  if (end - startUs > REFERENCE_LIMITS.stretchUs) throw refuse(`Choose at most ${REFERENCE_LIMITS.stretchUs / 1e6} seconds: one animation is looked at closely.`);
+  return { startUs, endUs: end };
+}
+
+/**
+ * What a request about a reference asks (`POST jobs`):
+ * - `study`: `{ referenceId, startUs, endUs }` for a stretch, or `{ referenceId, animationId }` to read one again, for what was asked the first time unless other words are given;
+ * - `search`: `{ referenceId, count? }`, its `instruction` being what to look for; `{ referenceId, resume: true }` goes on with one that stopped;
+ * - `create`: `{ referenceId, animationId }`, made from its description as it stands now.
+ *
+ * Nothing is written here: `prepare` does that once the request has its place.
+ */
+export async function referenceRequest(kind: JobRequest["kind"], f: Record<string, unknown>, instruction: string, brandId: string | null): Promise<{ request: Pick<JobRequest, "instruction" | "brandId"> & { reference: NonNullable<JobRequest["reference"]> }; prepare?: () => Promise<unknown> }> {
+  if (typeof f.referenceId !== "string") throw refuse("referenceId must be text");
+  const id = f.referenceId;
+  const reference = await getReference(id);
+  if (kind === "create") {
+    if (typeof f.animationId !== "string") throw refuse("name the animation to learn from");
+    if (!animationOf(reference, f.animationId).technique) throw new NotStudied();
+    return { request: { reference: { id, animationId: f.animationId }, instruction, brandId } };
+  }
+  await sameFile(reference.file);
+  if (kind === "study") {
+    if (typeof f.animationId === "string") {
+      const { ask = "" } = animationOf(reference, f.animationId);
+      return { request: { reference: { id, animationId: f.animationId }, instruction: instruction || ask, brandId } };
+    }
+    const added = newAnimation(stretchOf(f.startUs, f.endUs, reference.file.durationUs), null, instruction);
+    return { request: { reference: { id, animationId: added.id }, instruction, brandId }, prepare: () => changeReference(id, (r) => addAnimations(r, [added])) };
+  }
+  if (await motionJobs().searching(id)) throw new BeingSearched();
+  if (f.resume === true) {
+    if (!reference.search) throw refuse("there is nothing to go on with");
+    // For the brand it was begun for, whoever asks to go on; one that is gone leaves them for every brand.
+    const { ask, brandId: begunFor } = reference.search;
+    return { request: { reference: { id, animationId: null }, instruction: ask, brandId: begunFor && (await getBrandById(begunFor)) ? begunFor : null } };
+  }
+  const count = f.count ?? DEFAULT_FINDS;
+  if (!Number.isInteger(count) || (count as number) < 1 || (count as number) > REFERENCE_LIMITS.finds) throw refuse(`count is 1 to ${REFERENCE_LIMITS.finds}`);
+  return {
+    request: { reference: { id, animationId: null }, instruction, brandId },
+    prepare: () =>
+      changeReference(id, (r) => {
+        r.search = { count: count as number, ask: instruction, brandId, looked: false };
+        delete r.seen;
+      }),
+  };
+}

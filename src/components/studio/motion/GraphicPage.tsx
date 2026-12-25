@@ -23,10 +23,12 @@ import { AskBox } from "./AskBox";
 import { GraphicDetailsForm, VersionList } from "./GraphicDetails";
 import { GraphicPlayer } from "./GraphicPlayer";
 import { JobList } from "./JobList";
+import { LearnedFromLine } from "./learn/LearnedFromLine";
 import { MotionFields, type MotionByHandState } from "./MotionFields";
 import { UseInVideo, type OpenVideo } from "./UseInVideo";
 import { problemOf, useDraftPreview, type MotionLibraryState } from "./useMotion";
 import { VariationDialog } from "./VariationDialog";
+import { COMPARED_IF_THERE } from "./learn/sent";
 
 const LAYOUTS: { id: CanvasLayout; label: string }[] = [
   { id: "wide", label: "16:9" },
@@ -39,6 +41,7 @@ interface Props {
   onLibrary: () => void;
   onOpen: (id: string) => void;
   onOpenVideo: OpenVideo;
+  onLearn: (referenceId: string) => void;
 }
 
 const sameEdits = (a: MotionByHandState, b: MotionByHandState) => JSON.stringify([a.values, a.style, a.speed]) === JSON.stringify([b.values, b.style, b.speed]);
@@ -46,7 +49,7 @@ const sameEdits = (a: MotionByHandState, b: MotionByHandState) => JSON.stringify
 /** What was set by hand and not saved yet, and the graphic it was set on, by graphic, so leaving the page and coming back loses nothing. */
 const unsaved = new Map<string, { set: MotionByHandState; on: MotionContent }>();
 
-export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo }: Props) {
+export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo, onLearn }: Props) {
   const api = useStudioApi();
   const { toast, brands } = useApp();
   const [graphic, setGraphic] = useState<GraphicView | null>(null);
@@ -200,6 +203,7 @@ export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo }: Pro
             {brandName ? ` · For ${brandName}` : " · For every brand"}
             {graphic.collection && ` · ${graphic.collection}`}
           </p>
+          {graphic.learnedFrom && <LearnedFromLine from={graphic.learnedFrom} onLearn={onLearn} />}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" className="btn btn-ghost btn-icon" aria-pressed={graphic.favourite} aria-label={graphic.favourite ? "Remove from favourites" : "Add to favourites"} onClick={() => void file({ favourite: !graphic.favourite })}>
@@ -267,7 +271,7 @@ export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo }: Pro
             )}
             <LastAnswer jobs={jobs} />
             <AskBox label="Ask for a change" placeholder="Make this animation slower and more sophisticated." value={ask} onChange={setAsk} onSend={() => void request(ask)} sending={asking} error={askError} action="Change it" rows={2}>
-              <span className="text-[13px] text-graphite">{working ? "You can ask again; it is worked on next." : "The version you have now is kept."}</span>
+              <span className="text-[13px] text-graphite">{working ? "You can ask again; it is worked on next." : "The version you have now is kept."}{graphic.learnedFrom && ` ${COMPARED_IF_THERE}`}</span>
             </AskBox>
           </div>
         </div>

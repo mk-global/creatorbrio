@@ -390,6 +390,18 @@ export class MediaRegistry {
     }
   }
 
+  /**
+   * Looks at a local video without taking it in (#529): the same rules for a
+   * path as an import, and what ffprobe says of it. Nothing is recorded.
+   */
+  async inspectVideo(input: unknown): Promise<{ path: string; name: string; facts: MediaFacts }> {
+    const { source, real } = await this.resolveFile(input);
+    await this.refuseOwnData(real);
+    const facts = await probeOrFail(real);
+    if (facts.kind !== "video" || !facts.video || !facts.durationUs) throw new ImportFailure("unsupported_media", "the file is not a video");
+    return { path: real, name: path.basename(source).slice(0, 255), facts };
+  }
+
   /** A referenced media whose original has gone from its path, as when its drive was renamed, is read from where it was found again. */
   private async relocated(record: MediaRecord, found: MediaSource): Promise<MediaRecord> {
     if (!record.source || (await stat(record.source.path).catch(() => null))) return record;

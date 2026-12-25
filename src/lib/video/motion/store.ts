@@ -101,6 +101,7 @@ export interface NewGraphic {
   brandId: string | null;
   parentId: string | null;
   origin: "created" | "variation";
+  learnedFrom?: LibraryGraphic["learnedFrom"];
   collection?: string | null;
   content: MotionContent;
 }

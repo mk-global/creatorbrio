@@ -7,7 +7,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import sharp, { type OverlayOptions } from "sharp";
+import sharp, { type OverlayOptions, type Sharp } from "sharp";
 import { DEFAULT_CATALOG } from "@/lib/video/capabilities/catalog";
 import { chromeExecutable } from "@/lib/video/render/chrome";
 import { RenderFailure, type OverlayDocument, type OverlayPicture } from "@/lib/video/render/execute-types";
@@ -48,6 +48,28 @@ export interface SheetOptions {
   signal: AbortSignal;
 }
 
+const LABEL = 26;
+const GAP = 10;
+/** One picture of a sheet: an encoded image, or raw RGB of the cell's own size. */
+export interface SheetCell {
+  label: string;
+  picture: Buffer;
+  raw?: true;
+}
+/** Pictures of one size side by side on white, each under its label; `title` is printed above them. */
+export function sheetOf(cells: readonly SheetCell[], { columns, width, height, title }: { columns: number; width: number; height: number; title?: string }): Sharp {
+  const text = (words: string, w: number) => Buffer.from(`<svg width="${w}" height="${LABEL}"><text x="2" y="19" font-family="Helvetica, Arial, sans-serif" font-size="17" fill="#111">${words}</text></svg>`);
+  const down = title ? LABEL : 0;
+  const drawn: OverlayOptions[] = title ? [{ input: text(title, 400), left: GAP, top: GAP / 2 }] : [];
+  cells.forEach(({ label, picture, raw }, i) => {
+    const left = GAP + (i % columns) * (width + GAP);
+    const top = down + GAP + Math.floor(i / columns) * (height + LABEL + GAP);
+    drawn.push({ input: text(label, width), left, top }, { input: picture, left, top: top + LABEL, ...(raw ? { raw: { width, height, channels: 3 as const } } : {}) });
+  });
+  const rows = Math.ceil(cells.length / columns);
+  return sharp({ create: { width: GAP + columns * (width + GAP), height: down + GAP + rows * (height + LABEL + GAP), channels: 3, background: "#ffffff" } }).composite(drawn);
+}
+
 /** Moments of a graphic side by side in one PNG, each with its time, over a plain ground where it is see-through. */
 export async function contactSheet(graphic: MotionGraphic, options: SheetOptions): Promise<Buffer> {
   const { layout, at, columns, width, signal } = options;
@@ -58,23 +80,17 @@ export async function contactSheet(graphic: MotionGraphic, options: SheetOptions
   if (!executablePath) throw new RenderFailure("configuration", "browser_missing", "no Chromium is installed (npx puppeteer browsers install chrome)");
   const profileDir = await mkdtemp(path.join(/*turbopackIgnore: true*/ os.tmpdir(), "creatorbrio-motion-"));
   const height = Math.round((width * canvas.height) / canvas.width);
-  const label = 26;
-  const gap = 10;
   let browser: OverlayBrowser | null = null;
   try {
     browser = await OverlayBrowser.launch(0, { signal, executablePath, profileDir, canvas, fps: PREVIEW_FPS, frameDeadlineMs: DEFAULT_FRAME_DEADLINE_MS, loadDeadlineMs: DEFAULT_LOAD_DEADLINE_MS, served: servedFiles(overlay, fonts) });
-    const cells: OverlayOptions[] = [];
-    for (const [i, share] of at.entries()) {
+    const cells: SheetCell[] = [];
+    for (const share of at) {
       if (signal.aborted) throw new RenderFailure("transient", "interrupted", "the graphic was cancelled");
       const frame = Math.min(frames - 1, Math.round(share * frames));
       const shot = await sharp(await browser.capture(frame)).resize(width, height).flatten({ background: "#5b6472" }).png().toBuffer();
-      const left = gap + (i % columns) * (width + gap);
-      const top = gap + Math.floor(i / columns) * (height + label + gap);
-      const caption = Buffer.from(`<svg width="${width}" height="${label}"><text x="2" y="19" font-family="Helvetica, Arial, sans-serif" font-size="17" fill="#111">${(frame / PREVIEW_FPS).toFixed(2)} s</text></svg>`);
-      cells.push({ input: caption, left, top }, { input: shot, left, top: top + label });
+      cells.push({ label: `${(frame / PREVIEW_FPS).toFixed(2)} s`, picture: shot });
     }
-    const rows = Math.ceil(at.length / columns);
-    return await sharp({ create: { width: gap + columns * (width + gap), height: gap + rows * (height + label + gap), channels: 3, background: "#ffffff" } }).composite(cells).png().toBuffer();
+    return await sheetOf(cells, { columns, width, height }).png().toBuffer();
   } finally {
     await browser?.close();
     await rm(profileDir, { recursive: true, force: true });

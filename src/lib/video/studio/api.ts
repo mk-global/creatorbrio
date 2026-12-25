@@ -13,6 +13,7 @@ import type { Production } from "@/types/production";
 import type { PlaybookLesson, PlaybookMix } from "@/types/playbook";
 import type { AuditionBody } from "@/lib/voice-auditions";
 import type { GraphicDetails, GraphicSummary, GraphicView, JobKind, MonthUsage, MotionByHand, MotionJob, MotionPreviewView } from "@/lib/video/motion/library-types";
+import type { ReferenceView } from "@/lib/video/motion/reference-types";
 import type { CanvasLayout, ImageRef, MotionGraphic } from "@/lib/video/motion/types";
 import type {
   AppliedView,
@@ -58,6 +59,20 @@ export class StudioApiError extends Error {
 type Fetch = (input: string, init: RequestInit) => Promise<Response>;
 
 const enc = encodeURIComponent;
+
+/** A request to the motion designer. About a video that is studied, it names the video and what in it (`referenceRequest`). */
+export interface MotionAsk {
+  kind: JobKind;
+  instruction: string;
+  graphicId?: string;
+  brandId?: string | null;
+  referenceId?: string;
+  animationId?: string;
+  startUs?: number;
+  endUs?: number;
+  count?: number;
+  resume?: true;
+}
 
 export class StudioApi {
   constructor(private readonly fetchImpl: Fetch = (input, init) => fetch(input, init)) {}
@@ -292,7 +307,7 @@ export class StudioApi {
   }
 
   /** Asks for a graphic, a change or a variation; it is made in the background. */
-  async startMotionJob(request: { kind: JobKind; instruction: string; graphicId?: string; brandId?: string | null }): Promise<MotionJob> {
+  async startMotionJob(request: MotionAsk): Promise<MotionJob> {
     return (await this.call<{ job: MotionJob }>("POST", "/api/video/motion/jobs", request)).job;
   }
 
@@ -302,6 +317,35 @@ export class StudioApi {
 
   async controlMotionJob(id: string, action: "cancel" | "dismiss"): Promise<MotionJob[]> {
     return (await this.call<{ jobs: MotionJob[] }>("POST", `/api/video/motion/jobs/${enc(id)}`, { action })).jobs;
+  }
+
+  // -- learning from a video (#529) ------------------------------------------------
+
+  async studiedVideos(): Promise<ReferenceView[]> {
+    return (await this.call<{ references: ReferenceView[] }>("GET", "/api/video/motion/references")).references;
+  }
+
+  /** Names a video on this computer to learn from; it is read where it lies. */
+  async addReference(path: string): Promise<ReferenceView> {
+    return (await this.call<{ reference: ReferenceView }>("POST", "/api/video/motion/references", { path })).reference;
+  }
+
+  async reference(id: string): Promise<ReferenceView> {
+    return (await this.call<{ reference: ReferenceView }>("GET", `/api/video/motion/references/${enc(id)}`)).reference;
+  }
+
+  /** Refuses with the reason when a studied video is not where it was. */
+  async referenceIsThere(id: string): Promise<void> {
+    await (await this.send("GET", referenceVideoUrl(id))).body?.cancel();
+  }
+
+  /** The person's own words for how an animation works. */
+  async correctAnimation(id: string, correction: { animationId: string; revision: number; summary: string; steps: string[] }): Promise<ReferenceView> {
+    return (await this.call<{ reference: ReferenceView }>("PUT", `/api/video/motion/references/${enc(id)}`, correction)).reference;
+  }
+
+  forgetReference(id: string): Promise<unknown> {
+    return this.call("DELETE", `/api/video/motion/references/${enc(id)}`);
   }
 
   /** Adds a photograph from this computer to the media registry. */
@@ -413,6 +457,11 @@ export function personFaceUrl(mediaId: string, index: number): string {
 export function pictureUrl({ mediaId, frameUs }: ImageRef): string {
   return `/api/video/motion/pictures?mediaId=${enc(mediaId)}${frameUs === undefined ? "" : `&frameUs=${frameUs}`}`;
 }
+
+/** Where the page's `<video>` plays a video that is studied (#529). */
+export const referenceVideoUrl = (id: string): string => `/api/video/motion/references/${enc(id)}/video`;
+/** A stretch of it as pictures, for a video the browser cannot play. */
+export const referencePicturesUrl = (id: string, { startUs, endUs }: { startUs: number; endUs: number }): string => `/api/video/motion/references/${enc(id)}/pictures?startUs=${startUs}&endUs=${endUs}`;
 
 /** Where a render's file is downloaded (or, for `video.mp4`, played). */
 export function renderFileUrl(productionId: string, renderId: string, name: RenderView["files"][number]): string {

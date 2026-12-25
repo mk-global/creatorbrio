@@ -6,7 +6,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useApp } from "@/components/app/AppContext";
 import type { GraphicSummary, MotionByHand, MonthUsage, MotionJob, MotionPreviewView } from "@/lib/video/motion/library-types";
 import type { CanvasLayout } from "@/lib/video/motion/types";
-import { StudioApiError, type StudioApi } from "@/lib/video/studio/api";
+import { StudioApiError, type MotionAsk, type StudioApi } from "@/lib/video/studio/api";
+import { againOf } from "@/lib/video/studio/motion-library";
 import { useStudioApi } from "../workspace";
 
 /** How often requests being worked on are asked about. */
@@ -41,6 +42,7 @@ export function useMotionLibrary(): MotionLibraryState {
       for (const job of read.jobs) {
         if (job.status === "running") working.current.add(job.id);
         else if (working.current.delete(job.id) && job.status === "done") {
+          if (job.kind === "search" && job.note) toast(job.note);
           const name = read.graphics.find((g) => g.id === job.resultId)?.name;
           if (name) toast(`${name} is ready.`);
         }
@@ -64,7 +66,7 @@ export function useMotionLibrary(): MotionLibraryState {
     const timer = setInterval(() => {
       api.motionJobs().then(
         (next) => {
-          const now = next.map((j) => `${j.id}${j.status}${j.resultId}${j.note}`).join();
+          const now = next.map((j) => `${j.id}${j.status}${j.resultId}${j.note}${j.progress?.done}`).join();
           if (now !== seen.current && seen.current !== "") void reload();
           else setJobs(next);
           seen.current = now;
@@ -78,6 +80,29 @@ export function useMotionLibrary(): MotionLibraryState {
   }, [api, running, reload]);
 
   return { ...state, jobs, reload, setJobs };
+}
+
+/** Asking the designer, and what can be done about a request, for every page of the section. */
+export function useMotionRequests(library: MotionLibraryState) {
+  const api = useStudioApi();
+  const { toast } = useApp();
+  const ask = async (request: MotionAsk) => {
+    const job = await api.startMotionJob(request);
+    library.setJobs([job, ...library.jobs.filter((j) => j.id !== job.id)]);
+  };
+  return {
+    ask,
+    again: async (job: MotionJob) => {
+      try {
+        await ask(againOf(job));
+        library.setJobs(await api.controlMotionJob(job.id, "dismiss"));
+      } catch (e) {
+        toast(problemOf(e), { tone: "alert" });
+      }
+    },
+    cancel: (job: MotionJob) => void api.controlMotionJob(job.id, "cancel").then(library.reload, (e) => toast(problemOf(e), { tone: "alert" })),
+    dismiss: (job: MotionJob) => void api.controlMotionJob(job.id, "dismiss").then(library.setJobs, () => undefined),
+  };
 }
 
 const shown = new Map<string, Promise<MotionPreviewView>>();
