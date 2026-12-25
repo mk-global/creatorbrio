@@ -63,6 +63,8 @@ it("says beside every request that can be asked again what it sends of a video",
   expect(told({ kind: "change", compared: true })).toContain(COMPARED_IF_THERE);
   expect(told({ kind: "study", reference: { id: "reference-1", animationId: "animation-1" } })).toContain("it sends small pictures of the video to Claude again");
   expect(told({ kind: "search", reference: { id: "reference-1", animationId: null } }, lookedThrough(18))).toContain("in at most 18 calls");
+  // In the library, where the search itself is not known, the most any can make.
+  expect(told({ kind: "search", reference: { id: "reference-1", animationId: null } })).toContain("in at most 50 calls");
   // One that has nothing to do with a video says nothing of one.
   expect(told({})).not.toMatch(/pictures/);
   expect(told({ compared: true, status: "running" })).not.toMatch(/pictures/);

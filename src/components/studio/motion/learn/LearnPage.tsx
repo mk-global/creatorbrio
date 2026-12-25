@@ -86,7 +86,7 @@ function Studied({ id, library, onLibrary, onLearn, onOpen }: Props) {
   const graphicOf = (graphicId: string | null) => library.graphics?.find((g) => g.id === graphicId) ?? null;
   const left = animations.filter((a) => found.includes(a.id) && !a.graphicId && !a.problem);
   const stopped = search !== null && !searching && (!search.looked || left.length > 0) && !jobs.some((j) => j.kind === "search" && j.status === "failed");
-  const goingOn = search ? lookedThrough(callsLeft(search, left.length)) : undefined;
+  const goingOn = !search ? undefined : search.looked && left.length === 0 ? "Nothing of it is left to make." : lookedThrough(callsLeft(search, left.length));
   // How the last search ended, for a person who was not here when it did.
   const closing = !searching && found.length > 0 ? (jobs.find((j) => j.kind === "search" && j.status === "done")?.note ?? null) : null;
   const nothing = search?.looked === true && found.length === 0 && !searching;

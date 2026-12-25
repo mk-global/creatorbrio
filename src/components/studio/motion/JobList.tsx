@@ -5,9 +5,10 @@ import { Loader2, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 
 import type { MotionJob } from "@/lib/video/motion/library-types";
+import { mostCalls, REFERENCE_LIMITS } from "@/lib/video/motion/reference-types";
 import { jobStage } from "@/lib/video/studio/motion-library";
 import { cn } from "@/lib/utils";
-import { COMPARED_IF_THERE } from "./learn/sent";
+import { COMPARED_IF_THERE, lookedThrough } from "./learn/sent";
 
 const KIND: Record<MotionJob["kind"], string> = { create: "New graphic", change: "Change", variation: "Variation", study: "Study", search: "Look through a video" };
 
@@ -19,7 +20,7 @@ export function JobList({ jobs, onCancel, onDismiss, onAgain, onOpen, onOpenVide
     void onAgain(job).finally(() => setAsked((ids) => ids.filter((id) => id !== job.id)));
   };
   /** What asking again sends of a video. */
-  const sent = (job: MotionJob) => (job.compared ? COMPARED_IF_THERE : !job.reference ? null : job.kind === "search" && goingOn ? goingOn : "Asked again, it sends small pictures of the video to Claude again.");
+  const sent = (job: MotionJob) => (job.compared ? COMPARED_IF_THERE : !job.reference ? null : job.kind === "search" ? (goingOn ?? lookedThrough(mostCalls(REFERENCE_LIMITS.finds))) : "Asked again, it sends small pictures of the video to Claude again.");
   if (jobs.length === 0) return null;
   return (
     <ul className="space-y-2" aria-label="Being made">
