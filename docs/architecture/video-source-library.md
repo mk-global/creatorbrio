@@ -142,7 +142,7 @@ An unknown media, a range that is empty or lies outside its media, and a footage
 ### Verifying dialogue
 
 `createDialogueVerifier({ registry, hearer?, threshold? })` in `src/lib/video/library/dialogue-check.ts` returns the contract's `VerifyDialogue` (#462); the library holds no file paths, so the verifier is given the media registry that holds the originals.
-- It reads the anchor's words through `spanOf`, cuts the clip's own source range from the original's first audio stream with FFmpeg (16 kHz mono), and hears it with the source library's speech runner (`hearSpeech` in `speech.ts`: English, no text from one window conditioning the next, whisper.cpp's annotations of sounds left out), the same way every speech transcript is heard.
+- It reads the anchor's words through `spanOf`, cuts the clip's own source range from the original's [own film sound](video-media-registry.md#which-sound-track-is-used) with FFmpeg (16 kHz mono), and hears it with the source library's speech runner (`hearSpeech` in `speech.ts`: English, no text from one window conditioning the next, whisper.cpp's annotations of sounds left out), the same way every speech transcript is heard.
 - It compares the words heard with the anchored words by `wordDifference` (the narration check's: word edit distance over the anchored words' count) and passes a clip whose difference is at most `MAX_DIALOGUE_DIFFERENCE`, 0.5; the result carries what it expected and heard and `transcriber`, the tool and model.
 - It is `not-run`, never `passed`, when whisper.cpp or its model is not set up, when the registry does not hold the clip's media, or when FFmpeg cannot cut the clip's sound or the recognizer cannot hear it; a media without sound fails, since it says nothing.
   The reason names the tool and whether it is missing, took too long or failed, never the tool's own output, which can hold paths.
@@ -171,6 +171,7 @@ A version is published whole into `objects/<mediaId>/analysis/<analyser>@<versio
 | `creatorbrio.subtitles@1` | `transcript.json` | Reads the video's text subtitles as its transcript (below), or records that it has none. |
 | `creatorbrio.shots@1` | `shots.json` | FFmpeg's scene-change detection on frames scaled to 256 pixels wide, at a score above 0.3; the shots tile the video. |
 | `creatorbrio.speech@1` | `transcript.json` | Hears the speech of a video that has no text subtitles it could read, with whisper.cpp ([below](#speech-recognition)); a video with no sound, or in which no words were heard, gets a transcript with no words; a video with text subtitles is not transcribed. It runs last, because it is the slow one. |
+| `creatorbrio.speech@1.later-track` | `transcript.json` | The same, in place of `creatorbrio.speech@1`, for a video whose film sound is not its file's first track ([below](#which-sound-is-heard)). |
 
 `readLibrarySnapshot(registry, collections)` (`src/lib/video/library/snapshot.ts`) reads, for each media of the collections it is given, each analyser's newest published version, and a media is in the snapshot once it has both a transcript and shots.
 Its transcript is its text subtitles' when they hold one (`transcriptOrigin: "subtitles"`), and otherwise the speech recognized in it (`"speech-recognition"`), and `analysers.transcript` names the analyser it came from.
@@ -321,6 +322,7 @@ The types are in `src/types/understanding.ts`, everything else in `src/lib/video
   Paid extra usage is off in a Claude account unless the person turns it on, and that switch is what keeps its cost at nothing: with it on, a call that is found to use it is stopped at once, so the calls in hand may use a little.
   None follows until the plan resets, or until CreatorBrio restarts, after which one or two more, one for each video watched at a time, may be started and stopped the same way.
   At the plan's limit everything waits, and goes on by itself within an hour of the reset; Media Library says why it waits.
+  A story that lacks one of its sections, as when the model closes its answer early, is refused and asked for again; a section that is there and empty is kept.
   The answer is plain JSON the server reads as untrusted text: the CLI's structured output takes a second turn that sends every picture again and cost about a third more.
   Three whole episodes of 44 minutes, measured on 2026-12-25, took 15 to 17 minutes each and what would cost US$3.86 to 4.04 at API prices.
 - **It is an investment and is kept.**
@@ -328,6 +330,7 @@ The types are in `src/types/understanding.ts`, everything else in `src/lib/video
   The raw answers are there so that what a viewing said can be read again another way without paying for it again.
   The text of an answer that could not be used is there too, for a person to read and never read by the server: `part-<first shot>.refused-<n>.txt` or `whole.refused-<n>.txt`, the newest three at most of each part and of the whole, each at most 256 K characters.
   It is read as long as its own shots hold every stored cut and its moments tile them, whichever method or transcript made it, and a video that has one is never watched again by itself.
+  The one exception is an understanding made from a sound track that is not the film's ([below](#which-sound-is-heard)): it is not read, and the video is watched again.
   Another prompt, model or effort is another `METHOD_VERSION` or identity for videos still to come, never a reason to redo those done.
 - **Interruptions.**
   The cuts found and each finished part are kept in `analysis/.understanding-<version>/` until the whole is published by one rename, so a stop or a crash loses at most the calls under way.
@@ -365,6 +368,16 @@ The types are in `src/types/understanding.ts`, everything else in `src/lib/video
 | `GET /api/video/library/media/[id]/pictures/[name]` | a moment's picture (`m0001-1` is the first moment's best) or the face of the story's nth person (`p1`), also for a page's image |
 
 A person only; agents are refused.
+
+### Which sound is heard
+
+The media registry chooses which of a file's sound tracks is the film's own ([the rule](video-media-registry.md#which-sound-track-is-used), #544), and speech recognition hears that one.
+A transcript heard from the file's first track is `creatorbrio.speech@1`, as it always was, and one heard from a later track is `creatorbrio.speech@1.later-track`.
+The version is part of what everything made from a transcript is known by, so the summaries, the understanding and the library version of a video whose film sound comes first stay exactly what they are.
+A video has the job of one of the two, by the track its record names, and the library reads only that one's transcript.
+So once an older record's sound turns out to be a later track, what was heard before is no longer read: the video is out of the library until it has been heard again, and then its scenes are summarised and it is watched again by itself.
+Its old files stay where they are.
+No summary and no watching is paid for while a record does not say yet which track is the film's.
 
 ### Speech recognition
 
@@ -409,6 +422,63 @@ It reads what a person can already read in the Studio and returns no path.
 On both media routes a media id that is not a SHA-256 digest in lowercase hex is `invalid_id` (400), and one that is not registered is `media_not_found` (404).
 
 Neither route returns an analysis's content, a path or an owner.
+
+## Finding moments
+
+A person describes what happens, what is shown or what it should mean, or pastes a line of narration, and gets the moments of a collection's watched videos that answer it, with a reason for each (#535).
+`MomentFinder` (`src/lib/video/library/understanding/find.ts`) is the one way to do this, for a page or for the server itself:
+
+1. **Rephrase.** A request and a librarian's note rarely share words, so a model first writes three notes and some words such a moment's note would hold, with a note for each side of a request that has several.
+   It also says whether the request asks for printed words: a title, a caption, credits or a logo.
+2. **Propose.** A keyword index in memory (BM25, `moment-index.ts`) over every moment and over the parts of the [stories](#understanding-moments-and-stories) gives the 120 nearest.
+   A part of a story among them brings the moments it rests on, at most 40 more in all.
+3. **Choose.** A model reads those, with their times, and names the ones that truly answer, best first, at most 20, with why, and for a moment the one picture that answers best, when there is one.
+   It names them by number, so only stored moments and pictures that were offered are ever returned.
+   An answer that names nothing it was offered is refused rather than kept as finding nothing, and so is a rephrasing without any text.
+
+- **What a moment is found by** is its video and place, what is seen, the reading, the feeling, its kinds, how it is told, the words printed over it, and what its pictures show, are good for and could mean.
+  What is seen may only describe someone whom the moment's people name, so the names of its people and of its speakers are always there too, for the index and for the model that chooses.
+  Someone who may not be the speaker is said to be that, and so is a statement whose speaker is in doubt.
+- **Its weight in the story** (`worth`) leaves nothing out: a moment that carries nothing may have the very picture that is asked for.
+- **Titles and logos**, and pictures with words printed over them, are offered only when the request asks for printed words.
+  A scene under its opening credits is offered, without those pictures.
+- **How it is told** goes with every result: a memory, a dream, a recap or something imagined is never shown as if it happened.
+- **Parts of a story** are its links, relationships, themes and statements.
+  They are searched as moments are, from the stored story, and are shown with every moment they rest on.
+  Its storylines are not among them: each is dozens of moments, which are found by themselves.
+- **Across videos**, a request that asks how something changes or comes back, such as when two people trusted each other and when they no longer did, is answered from every video of the collection at once.
+  Its results are given in the order of the story (`inOrder`): by season and episode, or by name without them, then by time.
+  It is bound by the same 120 nearest entries and 20 results, so over a long series it gives the strongest instances and not every one.
+
+Both calls are `claude-sonnet-5-6` at low effort, through the same launcher as the understanding's (`caller.ts`): on the person's Claude subscription or not at all.
+Together they took 13 to 16 seconds and what would cost US$0.13 to 0.15 at list prices, in twelve requests over fifteen episodes on 2026-12-25; they read at most 160 entries, about 130,000 characters.
+An answer is kept in `data/video-media/moment-search/`, and the same request over the same notes is answered from there.
+An identical request made meanwhile joins the search under way.
+A search belongs to the server: it goes on to its end and its answer is kept when the page that asked is closed or reloaded.
+The cost kept and logged with an answer includes the calls for that request that failed before it; a call that reported no cost adds none.
+These costs are not in the library's spending ledgers.
+A video that is watched, or understood again, changes what can be found, so the next search is a new one, without a restart.
+A video read since the server started is still searched while its drive is away.
+The request and what is found are never logged.
+
+`POST /api/video/library/collections/[id]/find` with `{ request }` (1 to 600 characters, not blank) answers `{ found, inOrder, watched, videos }`: each result's moments with their times, place, how they are told, kinds, what is seen, its reading and who is there, why it answers, its `picture` with its place, time and what it shows or null, and for a part of a story its `part`, with what the story says.
+When no video was watched yet, or none that was can be read because its drive is away, it is 409 `nothing_watched`; Claude not answering is 503 `claude_unavailable` with why (no Claude subscription signed in, its limit reached, the CLI not found), an answer that cannot be used 502 `unusable_answer`, and more than three searches at once 429 `busy`, which counts neither one that joins another nor one already answered.
+A person only; agents are refused.
+
+**Why no embeddings.**
+The three ways to propose candidates were compared on 310 moments of three episodes with 24 requests, against a list of every good answer that a stronger model made by reading all of them.
+The moments were those of the first viewing method, without speakers, several pictures or the parts of a story other than links.
+
+| Candidates from | Good answers among the first 100 | After the model's choice: ranking (nDCG@10) | Results usable |
+|---|---|---|---|
+| The request's own words | 62% | not measured | not measured |
+| Rephrased, keywords | 82% | 0.78 | 98% |
+| Rephrased, keywords and local embeddings | 87% | 0.78 | 98% |
+
+The embeddings row and both columns after the model's choice were measured with an earlier rule for word endings, with which the first two rows had 59% and 81%.
+
+An embedding service would be one more thing to install, run and re-index, and changed nothing a person sees.
+The comparison is to be repeated once a collection of many episodes has been watched, where candidates compete with many more moments.
 
 ## Collections
 

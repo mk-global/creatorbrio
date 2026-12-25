@@ -44,7 +44,7 @@ import path from "node:path";
 import { parseStructuredResult, runStructuredClaude, structuredClaudeArgs } from "@/lib/structured-claude";
 import { OVERRIDE_VARIABLES } from "@/lib/video/autopilot/runtime";
 import { CollectionStore } from "../media/collections";
-import type { MediaLocation, MediaRegistry } from "../media/registry";
+import { soundChosen, type MediaLocation, type MediaRegistry } from "../media/registry";
 import { analysisDir, analyserKey } from "./analysers";
 import { readAnalysis } from "./snapshot";
 import { SceneRunLock } from "./scene-run-lock";
@@ -304,9 +304,11 @@ export class SceneSummaries {
       }
       // Dropped only as it is read, so a look that does not complete forgets no change.
       this.changed.delete(mediaId);
+      const record = await this.registry.get(mediaId);
       const analysis = await readAnalysis(this.registry, mediaId).catch(() => null);
-      if (!analysis) this.media.set(mediaId, { state: "waiting" });
-      else this.media.set(mediaId, analysis.analysers.scenes ? { state: "summarised", scenes: analysis.scenes.length } : { state: "pending" });
+      if (analysis?.analysers.scenes) this.media.set(mediaId, { state: "summarised", scenes: analysis.scenes.length });
+      // Nothing is paid for before its sound is known to be the film's (#544); the media jobs say when it is.
+      else this.media.set(mediaId, { state: record && analysis && soundChosen(record) ? "pending" : "waiting" });
     }
     this.surveyed = true;
   }

@@ -33,6 +33,7 @@ import { isServiceRunId } from "../../autopilot/run-ids";
 import { DEFAULT_CATALOG } from "../../capabilities/catalog";
 import { FolderIndexer } from "../../library/folder-index";
 import { SceneSummaries } from "../../library/scene-run";
+import { MomentFinder } from "../../library/understanding/find";
 import { Understandings } from "../../library/understanding/run";
 import { MediaJobs } from "../../media/jobs";
 import { MediaRegistry } from "../../media/registry";
@@ -58,6 +59,8 @@ export interface ApiContext {
   scenes: SceneSummaries;
   /** What the library understands of each collected video, made by itself in a lane of its own (#534). */
   understanding: Understandings;
+  /** Finds moments in what the library understands (#535). */
+  finder: MomentFinder;
   /** The one render job runner for this data directory, in its own lane beside `jobs`. */
   renders: RenderJobs;
   authority: AuthorityRegistry;
@@ -103,6 +106,7 @@ export function apiContext(dataDir = path.resolve(/*turbopackIgnore: true*/ proc
       folders,
       scenes,
       understanding,
+      finder: new MomentFinder(media),
       renders,
       authority: new AuthorityRegistry(path.join(/*turbopackIgnore: true*/ dataDir, "video-studio.key")),
       now: () => new Date().toISOString(),

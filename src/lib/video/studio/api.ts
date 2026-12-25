@@ -24,6 +24,7 @@ import type {
   CollectionScenesView,
   CollectionUnderstandingView,
   DerivedFileName,
+  FindView,
   FolderIndexView,
   FolderListingView,
   MediaAnalysisView,
@@ -210,6 +211,11 @@ export class StudioApi {
   /** Pauses or resumes it for every collection, or has this one's videos that need attention tried again. */
   changeUnderstanding(collectionId: string, action: "pause" | "resume" | "retry"): Promise<unknown> {
     return this.call("POST", `/api/video/library/collections/${enc(collectionId)}/understanding`, { action });
+  }
+
+  /** The moments of the collection's watched videos that answer a description (#535); takes some ten seconds and uses the person's Claude sign-in. */
+  findMoments(collectionId: string, request: string): Promise<FindView> {
+    return this.call("POST", `/api/video/library/collections/${enc(collectionId)}/find`, { request });
   }
 
   /** One video's moments and story. */

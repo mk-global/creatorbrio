@@ -206,6 +206,7 @@ How the page works is described in [docs/architecture/video-studio-page.md](docs
   Once a video in a Media Library collection has its transcript and shots, that transcript and the times of its shots go to Anthropic through Claude Code, by themselves, to have its scenes summarised (#519); `CREATORBRIO_SCENE_SUMMARIES=off` in the server's environment turns that off.
   Each such video is also watched, once (#534): small still pictures of its shots, about one for every two seconds, go to Anthropic with the transcript, so that its moments, who says what in them and its story can be found later; Media Library can pause it, and `CREATORBRIO_UNDERSTANDING=off` turns it off.
   It uses your Claude subscription, never an API key, and waits when the plan's limit is reached; if you have turned on paid extra usage in your Claude account, it stops as soon as a call is seen to use it.
+  When you describe a moment to find (#535), your words and the notes of up to 160 moments and story parts that may answer it go to Anthropic the same way, also while the watching is paused or off; searching for a line of dialogue sends nothing.
   A video CreatorBrio makes for you sends your instruction and the text it researches the same way.
 
 The server listens on this machine only (127.0.0.1), and its API refuses requests from other websites.
@@ -236,7 +237,7 @@ flowchart LR
 The **Visual Director** is a separate Claude CLI call that can only read copies of the carousel's own images; it returns a plan the server validates in full (slide count, each slide's treatment, which images go where, and any to generate).
 The plan's intent is stored on the carousel as its **Creative Brief**.
 The **design agent** then receives your message and the plan, and saves each slide by calling the app's own API.
-Today it runs with `--allowedTools Bash WebFetch Read` and your own Claude Code configuration, under local trust: it acts with your own permissions on your own computer ([design-agent.md](docs/architecture/design-agent.md#legacy)).
+Today it runs with `--allowedTools Bash WebFetch Read` and your own Claude Code configuration without its MCP servers, under local trust: it acts with your own permissions on your own computer ([design-agent.md](docs/architecture/design-agent.md#legacy)).
 A contained profile, which runs it inside Claude Code's sandbox with access to only its own carousel, is off by default, opt-in and not qualified (`CREATORBRIO_DESIGN_AGENT_PROFILE`, see [design-agent.md](docs/architecture/design-agent.md#profiles)).
 While a provider key is set, the default profile is refused and only the contained one runs ([design-agent.md](docs/architecture/design-agent.md#provider-keys-and-the-legacy-profile)).
 After it finishes, the server compares the slides with the plan and reports any differences without changing them.

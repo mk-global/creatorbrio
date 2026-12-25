@@ -182,9 +182,9 @@ const VIDEO_FACTS = {
     color: { primaries: "bt709", transfer: "bt709", matrix: "bt709", range: "tv" },
     dynamicRange: "sdr",
   },
-  audio: { codec: "aac", sampleRate: 48000, channels: 2 },
+  audio: { track: 0, codec: "aac", sampleRate: 48000, channels: 2 },
 };
-const AUDIO_FACTS = { kind: "audio", container: "mov,mp4", durationUs: 10_000_000, audio: { codec: "aac", sampleRate: 48000, channels: 2 } };
+const AUDIO_FACTS = { kind: "audio", container: "mov,mp4", durationUs: 10_000_000, audio: { track: 0, codec: "aac", sampleRate: 48000, channels: 2 } };
 
 /** Writes a local-file record as an import leaves it. */
 async function imported(mediaId: string, kind: "video" | "audio"): Promise<void> {

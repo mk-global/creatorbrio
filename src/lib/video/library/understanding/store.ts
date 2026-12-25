@@ -14,6 +14,7 @@
  * one. One made by an earlier method or from an earlier transcript stays the
  * video's, and is never made again by itself, so improving any part of the
  * library never costs the whole of it.
+ * Only one made from a sound track that is not the film's is not read (#544).
  */
 import { createHash } from "node:crypto";
 import { readdir, readFile, stat } from "node:fs/promises";
@@ -21,8 +22,8 @@ import path from "node:path";
 
 import type { AnalyserIdentity, MediaAnalysis, Shot } from "@/types/source-library";
 import type { MediaUnderstanding, Moment, MomentPicture, StoryPerson, VideoStory } from "@/types/understanding";
-import type { MediaLocation, MediaRegistry } from "../../media/registry";
-import { analyserKey, analysisDir } from "../analysers";
+import type { MediaLocation, MediaRecord, MediaRegistry } from "../../media/registry";
+import { analyserKey, analysisDir, hearsFilm } from "../analysers";
 import { shotsFit } from "./cuts";
 import { MAX_PICTURES } from "./watch";
 
@@ -128,7 +129,7 @@ export async function damagedUnderstanding(registry: MediaRegistry, record: Medi
 }
 
 /** The video's understanding: of those that fit its shots, the newest method's, then the one made from its present transcript; null when there is none. */
-export async function readUnderstanding(registry: MediaRegistry, record: MediaLocation, analysis: Pick<MediaAnalysis, "mediaId" | "analysers" | "shots">): Promise<MediaUnderstanding | null> {
+export async function readUnderstanding(registry: MediaRegistry, record: MediaRecord, analysis: Pick<MediaAnalysis, "mediaId" | "analysers" | "shots">): Promise<MediaUnderstanding | null> {
   const heard = analyserKey(analysis.analysers.transcript);
   const found: { output: UnderstandingOutput; by: AnalyserIdentity }[] = [];
   for (const { version, file } of await finished(registry, record).catch(() => [])) {
@@ -136,7 +137,7 @@ export async function readUnderstanding(registry: MediaRegistry, record: MediaLo
     const output = await storedUnderstanding(file).catch(() => null);
     // A file is read only from the folder its own contents name, so a copied or damaged one is passed over.
     if (!output || output === "damaged" || understandingIdentity(output.inputs, output.method, output.model, output.effort).version !== by.version) continue;
-    if (understandingFits(output, analysis.shots)) found.push({ output, by });
+    if (hearsFilm(output.inputs.transcript, record) && understandingFits(output, analysis.shots)) found.push({ output, by });
   }
   const fromPresent = (o: UnderstandingOutput) => Number(analyserKey(o.inputs.transcript) === heard);
   const best = found.sort((a, b) => b.output.method - a.output.method || fromPresent(b.output) - fromPresent(a.output) || b.output.writtenAt.localeCompare(a.output.writtenAt))[0];

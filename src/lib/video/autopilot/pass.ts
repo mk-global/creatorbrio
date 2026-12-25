@@ -57,7 +57,7 @@ import { claimBasis, currentVerification, lineNarratable, narratableClaimIds, ne
 import { isCaptionsClip } from "@/lib/video/capabilities/catalog";
 import { sceneCaption, sceneCaptionSource } from "@/lib/video/production/narration";
 import { isLineRevision, isScriptProposal, lineDigest, narratableClaims, parseScript, proposedLines, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, scriptBudget, scriptInput, scriptOps, type LinePicture, type NarratableClaim, type ScriptBudget, type ScriptLineProposal, type ScriptProposal } from "./script";
-import { parseSourceScript, resolveEvidence, sourceOffer, sourceScriptInput, sourceScriptInputs, SOURCE_SCRIPT_PROMPT_VERSION, SOURCE_SCRIPT_SCHEMA, SOURCE_SCRIPT_SYSTEM_PROMPT, type SourceOffer } from "./source-script";
+import { parseSourceScript, quotedSpan, resolveEvidence, sourceOffer, sourceScriptInput, sourceScriptInputs, SOURCE_SCRIPT_PROMPT_VERSION, SOURCE_SCRIPT_SCHEMA, SOURCE_SCRIPT_SYSTEM_PROMPT, type SourceOffer } from "./source-script";
 import { isStoryNotes, materialNotes, parseStoryNotes, STORY_REVIEW_SCHEMA, STORY_REVIEW_VERSION, STORY_REWRITE_VERSION, storyEditorPrompt, storyReviewInput, storyRewriteInput, storyRewritePrompt, storySeconds, type StoryNote } from "./story-review";
 import { expectedSceneMs, speechMs } from "./scene-length";
 import { DEFAULT_RATE, measuredRate, type VoiceRate } from "./voice-rate";
@@ -68,7 +68,7 @@ import { canCommit, isChapterRepair, linesWritten, parseRepair, REPAIR_SCHEMA, R
 import { chunksByBlob, citesTranscript, contextAround, isStoredVerification, isTranscriptSource, locateQuote, parseVerdict, sameVerification, TRANSCRIPT_LAYOUT_VERSION, TRANSCRIPT_VERIFIER_SYSTEM_PROMPT, transcriptWindow, unsupportedWithoutPassages, verificationOf, VERIFIER_SYSTEM_PROMPT, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, VERIFY_SCHEMA, verifyInput, evidenceSpan, type LocatedPassage, type TranscriptWindows } from "./verification";
 import { fit, hasResearch, isResearchProposal, parseResearch, RESEARCH_PROMPT_VERSION, RESEARCH_SCHEMA, RESEARCHER_SYSTEM_PROMPT, researchInput, researchOps, SEARCH_CAP_USD, storableUrl, type ResearchProposal } from "./research";
 import { parseSourceResearch, readCollection, SOURCE_RESEARCH_SCHEMA, SOURCE_RESEARCHER_SYSTEM_PROMPT, sourceResearchInputs, type SourceReading } from "./source-research";
-import type { SourceLibrary, TranscriptChunk } from "@/types/source-library";
+import type { SourceLibrary, TranscriptChunk, WordSpan } from "@/types/source-library";
 import { LIMITS } from "@/lib/video/production/limits";
 import { CLAIM_VERDICTS, PRODUCTION_STAGES, type Claim, type ClaimVerification, type NarrationEngineName, type Production, type ProductionStage, type Scene, type SourceRange, type VoiceSettings } from "@/types/production";
 import type { BrandNarration } from "@/types/brand";
@@ -251,6 +251,8 @@ export class Pass {
   private readonly editorialOpen = new Set<string>();
   /** The narrate fingerprint each scene the person holds would have now: a take it plays made otherwise is reported, never replaced (#348). */
   private readonly heldNarrate = new Map<string, string>();
+  /** The scenes whose quoted words are not where they were in their footage's transcript (#544). */
+  private readonly movedQuotes = new Set<string>();
   /** Presses of "Try once more" (scene to request) this pass used or passed over: saving clears them, keeping any made since (#366). */
   private readonly spentRetries = new Map<string, string>();
   /** The voice's measured rate, read once a pass when first needed (#396). */
@@ -2733,7 +2735,8 @@ export class Pass {
    * dialogue scene's quoted words resolved through the library into one range, snapped to whole sentences and shot cuts;
    * a narrator scene's footage near the evidence of the first observation it cites (a scene citing none uses the nearest
    * scene's), as long as the scene, from whole shots where it can be. Footage placed is not offered again. Empty in a run
-   * made from the web or without the library; a scene whose footage cannot be found keeps the brand background.
+   * made from the web or without the library; a scene whose footage cannot be found keeps the brand background, and one
+   * that quotes words the transcript no longer has where its anchor names them has none and is in `movedQuotes` (#544).
    * A narrator scene with pictures chosen for its lines (#513) is laid out around them (`pictureShots`), and as any other
    * when they cannot be shown. `held` is the videos pictures are held from, with their picture sizes (`heldVideos`).
    */
@@ -2747,15 +2750,12 @@ export class Pass {
     const claims = new Map((this.doc.research?.claims ?? []).map((c) => [c.id, c]));
     const sources = new Map((this.doc.research?.sources ?? []).map((s) => [s.id, s]));
     const chunks = chunksByBlob(library, collectionId);
-    const evidenceOf = (claimId: string): SourceRange | null => {
-      for (const e of claims.get(claimId)?.evidence ?? []) {
+    const passagesOf = (claimId: string): WordSpan[] =>
+      (claims.get(claimId)?.evidence ?? []).flatMap((e) => {
         const source = sources.get(e.sourceId);
-        if (!source || !isTranscriptSource(source)) continue;
-        const span = evidenceSpan(library, chunks, collectionId, source.blob, e.quote);
-        if (span) return span.range;
-      }
-      return null;
-    };
+        return (source && isTranscriptSource(source) && evidenceSpan(library, chunks, collectionId, source.blob, e.quote)) || [];
+      });
+    const evidenceOf = (claimId: string): SourceRange | null => passagesOf(claimId)[0]?.range ?? null;
     // The evidence of each narrator scene, then a scene citing none takes the nearest earlier one's, else the nearest later one's.
     const evidence = scenes.map((scene) => {
       if (hasQuotedLine(this.doc, scene)) return null;
@@ -2780,11 +2780,16 @@ export class Pass {
     scenes.forEach((scene, i) => {
       try {
         if (hasQuotedLine(this.doc, scene)) {
-          const spans = scene.scriptLineIds.flatMap((id) => {
-            const anchor = lines.get(id)?.spoken;
-            const span = anchor ? library.spanOf(anchor) : null;
-            return span ? [span.range] : [];
+          const quoted = scene.scriptLineIds.flatMap((id) => {
+            const line = lines.get(id);
+            return line?.spoken ? [{ mediaId: line.spoken.mediaId, span: quotedSpan(library, line, () => line.claimIds.flatMap(passagesOf)) }] : [];
           });
+          // Words not found where they were are never replaced by those there now, nor left out of the scene (#544).
+          if (quoted.some((q) => !q.span && library.analysis(q.mediaId))) {
+            this.movedQuotes.add(scene.id);
+            return;
+          }
+          const spans = quoted.flatMap((q) => (q.span ? [q.span.range] : []));
           if (spans.length === 0 || spans.some((r) => r.mediaId !== spans[0].mediaId)) return;
           const range = { mediaId: spans[0].mediaId, inUs: Math.min(...spans.map((r) => r.inUs)), outUs: Math.max(...spans.map((r) => r.outUs)) };
           const source = snapRange(library, range);
@@ -2929,7 +2934,7 @@ export class Pass {
         continue;
       }
       const narration = this.narration.get(scene.id) ?? null;
-      const blockers = realizeBlockers(this.doc, scene, narration, footage);
+      const blockers = realizeBlockers(this.doc, scene, narration, footage, this.movedQuotes.has(scene.id));
       if (blockers.length > 0) {
         this.findings.push(...blockers);
         this.report("realize", scene.id, "skipped", blockers.map((b) => b.code).join(", "), started);

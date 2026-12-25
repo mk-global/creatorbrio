@@ -28,7 +28,8 @@ import { PICTURE_NAME, picturePath, readUnderstanding } from "./store";
 
 const MEDIA_ID = /^[0-9a-f]{64}$/;
 
-async function collectionMedia(ctx: ApiContext, rawId: string): Promise<string[]> {
+/** The media of a collection a route names. Refused when it is malformed or not there. */
+export async function collectionMedia(ctx: ApiContext, rawId: string): Promise<string[]> {
   if (!isCollectionId(rawId)) throw new HttpFailure(errorResponse(400, { code: "invalid_id", message: "a collection id is lowercase letters, digits and single hyphens, at most 64 characters" }));
   const collection = await new CollectionStore(ctx.media).get(rawId);
   if (!collection) throw new HttpFailure(errorResponse(404, { code: "collection_not_found", message: "no collection with this id" }));

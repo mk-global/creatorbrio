@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { historyActions } from "@/lib/video/studio/history-labels";
 import { mediaDetail, previewState, thumbnailFile } from "@/lib/video/studio/media-library";
-import { createErrorMessage, editRefusalMessage, importErrorMessage, retryErrorMessage } from "@/lib/video/studio/studio-messages";
+import { createErrorMessage, editRefusalMessage, findErrorMessage, importErrorMessage, retryErrorMessage } from "@/lib/video/studio/studio-messages";
 import type { MediaView, ProductionView } from "@/lib/video/studio/types";
 
 const err = (code: string, details: Record<string, unknown> = {}, message = `server says ${code}`) => ({ code, message, details });
@@ -19,6 +19,15 @@ describe("error messages", () => {
     expect(new Set(messages).size).toBe(codes.length);
     for (const m of messages) expect(m).not.toMatch(/server says/);
     expect(importErrorMessage(err("contended"))).toBe("The file was not imported: server says contended");
+  });
+
+  it("explains why no moment was found by its description, each way apart", () => {
+    const messages = ["nothing_watched", "claude_unavailable", "unusable_answer", "busy", "network_error"].map((code) => findErrorMessage(err(code)));
+    expect(new Set(messages).size).toBe(messages.length);
+    // A video whose drive is away looks the same as one never watched, so neither is claimed alone.
+    expect(messages[0]).toContain("has been watched yet, or its drive is away");
+    // Why Claude did not answer is the server's to say: the sign-in and the plan's limit are different things to do.
+    expect(findErrorMessage(err("claude_unavailable", {}, "Claude did not answer: your Claude plan's usage limit is reached"))).toBe("Claude did not answer: your Claude plan's usage limit is reached. An exact line can still be searched.");
   });
 
   it("explains retry and create refusals", () => {

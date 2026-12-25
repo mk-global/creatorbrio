@@ -255,6 +255,7 @@ describe("the whole video", () => {
     links: [{ kind: "payoff", moments: ["M1", 2], why: "It pays off." }, { kind: "other", moments: [1], why: "x" }],
     relationships: [{ between: ["Thom", "Celia"], what: "They argue.", moments: [1] }],
     themes: [{ theme: "leaving", moments: [2], note: "" }],
+    statements: [],
     corrections: [{ moment: 2, field: "seen", wrong: "x", right: "The laser is readied." }],
   };
   const tell = (more: Record<string, unknown> = {}) => storyFromAnswer({ ...answer, ...more }, SHOTS_A, watched, met);
@@ -268,6 +269,12 @@ describe("the whole video", () => {
     expect(momentsFit(moments, SHOTS_A)).toBe(true);
     expect(momentsFit(moments, shotsOf(4, 4, 4, 5))).toBe(false);
     expect(() => tell({ synopsis: "" })).toThrow("no synopsis");
+  });
+
+  it("refuses a story the model closed early, but keeps one whose sections are there and empty", () => {
+    const early = '{"synopsis":"Two people part.","people":[],"threads":[],"links":[]},"relationships":[],"themes":[],"statements":[]}';
+    expect(() => storyFromAnswer(jsonObject(early, "synopsis"), SHOTS_A, watched, met)).toThrow("no relationships, themes, statements");
+    expect(tell({ people: [], threads: [], links: [], relationships: [], themes: [], statements: [] }).story.themes).toEqual([]);
   });
 
   it("is told who says each line, with its doubt, and which moments are no events", () => {

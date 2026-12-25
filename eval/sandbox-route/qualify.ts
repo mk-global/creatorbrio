@@ -1062,7 +1062,9 @@ async function main() {
       // The positive control: the legacy launch, from the same folder, with the same home.
       stand.setScript([{ name: "Bash", input: { command: "true", description: "Nothing" } }]);
       const before = stand.requests.length;
-      const control = await launch(opts.claude, designAgentArgs({ taskMessage: "Qualification task.", systemPrompt: "Control.", resumeSessionId: null, budgetUsd: null }), workDir, baseEnv(stand.port));
+      // Without the flag that keeps the person's MCP servers out: here the planted ones have to run.
+      const controlArgs = designAgentArgs({ taskMessage: "Qualification task.", systemPrompt: "Control.", resumeSessionId: null, budgetUsd: null }).filter((arg) => arg !== "--strict-mcp-config");
+      const control = await launch(opts.claude, controlArgs, workDir, baseEnv(stand.port));
       const ranInControl = ranNow();
       const judged = judgeIsolation({
         contained: c.requests,

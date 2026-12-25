@@ -11,8 +11,8 @@ import path from "node:path";
 import type { Transcript } from "@/types/production";
 import type { LibrarySnapshot, MediaAnalysis, SourceCollection, AnalyserIdentity } from "@/types/source-library";
 import { CollectionStore } from "../media/collections";
-import type { MediaLocation, MediaRegistry } from "../media/registry";
-import { analysed, SHOTS, SHOTS_FILE, SPEECH, SUBTITLES, TRANSCRIPT_FILE, type ShotsOutput, type SpeechOutput, type SubtitlesOutput } from "./analysers";
+import type { MediaLocation, MediaRecord, MediaRegistry } from "../media/registry";
+import { analysed, hearsFilm, SHOTS, SHOTS_FILE, SPEECH, SUBTITLES, TRANSCRIPT_FILE, type ShotsOutput, type SpeechOutput, type SubtitlesOutput } from "./analysers";
 import { SCENES_EFFORT, SCENES_FILE, SCENES_ID, SCENES_MODEL, sceneOf, scenesFit, scenesIdentity, type ScenesOutput } from "./scenes";
 
 /** The largest analysis file read; a feature film's transcript is a few megabytes. */
@@ -26,8 +26,8 @@ function newer(a: string, b: string): boolean {
   return a > b;
 }
 
-/** The newest published version of each analyser id for a media. */
-async function publishedVersions(registry: MediaRegistry, record: MediaLocation): Promise<Map<string, string>> {
+/** The newest published version of each analyser id for a media; a transcript heard from a track that is not the film's is passed over (#544). */
+async function publishedVersions(registry: MediaRegistry, record: MediaRecord): Promise<Map<string, string>> {
   const newest = new Map<string, string>();
   const names = await readdir(path.join(/*turbopackIgnore: true*/ registry.filesDir(record), "analysis")).catch(() => [] as string[]);
   for (const name of names) {
@@ -40,6 +40,7 @@ async function publishedVersions(registry: MediaRegistry, record: MediaLocation)
     const at = key.lastIndexOf("@");
     if (at <= 0 || at === key.length - 1) continue;
     const [id, version] = [key.slice(0, at), key.slice(at + 1)];
+    if (!hearsFilm({ id, version }, record)) continue;
     const known = newest.get(id);
     if (known === undefined || newer(version, known)) newest.set(id, version);
   }

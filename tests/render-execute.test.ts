@@ -30,6 +30,7 @@ import { coverPlacement, displaySize } from "@/lib/video/render/placement";
 import type { AudioSource, PlanInput, RenderPlan, VideoLayer } from "@/lib/video/render/plan";
 import { INSTAGRAM_PROFILE } from "@/lib/video/render/profile";
 import { FFMPEG_MISSING, HDR_MISSING, makeMedia } from "./helpers/media-fixtures";
+import { FILM_HZ, toneOf, twoTrackFilm } from "./helpers/two-track-film";
 
 const run = promisify(execFile);
 const CHROME_MISSING = chromeExecutable() ? null : "no Chromium is installed for Puppeteer (npx puppeteer browsers install chrome)";
@@ -350,6 +351,13 @@ describe.skipIf(MISSING)(`render executor (needs FFmpeg and Chromium${MISSING ? 
 
   // A track of more than one segment is joined with concat, which used to stamp it off the frame grid, so it
   // ended a frame early and the render failed with internal_error ("the encoder wrote 39 frames ...").
+  it.each(["commentary", "film"] as const)("mixes the film's own sound from a file whose %s track comes first (#544)", async (first) => {
+    const file = await twoTrackFilm(await scratch("two-tracks"), `${first}-first.mkv`, first);
+    await register(`${first}-first`, file, "video");
+    const { videoFile } = await executeRender(options(await scratch(`sound-${first}`), plan(90, [layer(`${first}-first`, 0, 90, 0)], [sound(`${first}-first`, 0, 90, 0, "voice")]), overlayDoc("", "", [])));
+    expect(Math.abs((await toneOf(videoFile)) - FILM_HZ)).toBeLessThan(FILM_HZ * 0.05);
+  }, 120_000);
+
   it("renders a track with leading and trailing gaps to every frame, the clip at its frames", async () => {
     const workDir = await scratch("gaps");
     const progress: RenderProgress[] = [];

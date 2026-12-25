@@ -24,10 +24,11 @@
  * for the library's version: a change to the collection that leaves them
  * where they were buys nothing again (`sourceScriptInputs`).
  */
+import { heardLaterTrack } from "@/lib/video/library/analysers";
 import { MAX_SEARCH_LIMIT } from "@/lib/video/library/source-library";
 import { spokenWords } from "@/lib/video/production/narration";
 import { STORY_PLAN_SCHEMA, storyPlanFrom } from "@/lib/story-plan";
-import { NARRATION_TONES, SECTION_ROLES, type NarrationTone, type Production } from "@/types/production";
+import { NARRATION_TONES, SECTION_ROLES, type NarrationTone, type Production, type ScriptLine } from "@/types/production";
 import type { SourceLibrary, TranscriptChunk, WordSpan } from "@/types/source-library";
 import {
   DIALOGUE_LIMITS,
@@ -300,6 +301,23 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 export function quotationIn(library: SourceLibrary, collectionId: string, quotation: string, span: WordSpan): WordSpan | null {
   const inside = (hit: WordSpan) => hit.mediaId === span.mediaId && hit.range.inUs >= span.range.inUs && hit.range.outUs <= span.range.outUs;
   return library.searchText(quotation, { collectionId, limit: MAX_SEARCH_LIMIT }).find((hit) => inside(hit) && wholeWords(quotation, hit.text)) ?? null;
+}
+
+/**
+ * Where a quoted line's words are said in the transcript as it is now, or null when its anchor names other words (#544):
+ * an anchor holds the places of words in one transcript, and in another, as after the film's sound was heard again, the
+ * same places hold something else. `passages` are what the line's claims cite, where they are now.
+ */
+export function quotedSpan(library: SourceLibrary, line: Pick<ScriptLine, "text" | "author" | "spoken">, passages: () => readonly WordSpan[]): WordSpan | null {
+  const span = line.spoken ? library.spanOf(line.spoken) : null;
+  if (!span || span.text === line.text) return span;
+  // Automatic production writes a quoted line in the transcript's own words, so other words are another transcript's.
+  if (line.author?.by === "system") return null;
+  // A person's wording of the line keeps its footage. It tells nothing about the transcript, so where that can have been
+  // heard again, the anchor must still be inside a passage the line's claims cite.
+  const heard = library.analysis(span.mediaId)?.analysers.transcript;
+  if (!heard || !heardLaterTrack(heard)) return span;
+  return passages().some((p) => p.mediaId === span.mediaId && p.range.inUs <= span.range.inUs && span.range.outUs <= p.range.outUs) ? span : null;
 }
 
 /**
