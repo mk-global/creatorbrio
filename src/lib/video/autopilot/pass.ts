@@ -39,7 +39,7 @@ import { CHECK_POLICY, checkRender, checkScene, RENDER_VALIDATOR, SCENE_VALIDATO
 import { changedInputs, clipSlice, digest, fingerprint, productionSlice, sceneSlice } from "./fingerprint";
 import { remainingNarrationCharacters, remainingUsd, type KeptTake, type Ledger } from "./ledger";
 import { expectedCharacters, hasQuotedLine, isNarratorLine, earlierNarrateInputs, joinTailMs, narrateInputs, narrationFile, narrationLabel, narrationText, NARRATION_GENERATOR, sectionDirection, spokenLines, takeTranscript, textSent, voiceToFix, writeNarration, type SceneNarration } from "./narration";
-import { expectedLengthFinding, expectedNarratedMs, lengthFinding, stillAccepted, timelineMs } from "./narration-length";
+import { expectedLengthFinding, expectedNarratedMs, lengthFinding, scenesMs, stillAccepted, takenFurther } from "./narration-length";
 import { MAX_WORD_DIFFERENCE, NARRATION_CHECK, wordDifference, type Transcriber } from "./narration-check";
 import { DEFAULT_NARRATION_MODELS, defaultEngine, LOCAL_ENGINE_ENV, NARRATION_ENGINE_CHARGES, requestChanges, voiceSnapshot, type NarrationInstallation } from "@/lib/video/narration/config";
 import { ELEVENLABS_DIALOGUE_VERSION } from "@/lib/video/narration/elevenlabs";
@@ -313,9 +313,9 @@ export class Pass {
   private chunks: ReadonlyMap<string, TranscriptChunk> | null = null;
   /** Whether this pass wrote the length warning (#402); until it does, the one on disk is adopted, Resume's acceptance included. */
   private lengthWarningWritten = false;
-  /** Whether this pass used the person's word that a change may leave the target (#556). */
-  private spentLengthGrant = false;
-  private readonly grantedBefore: boolean;
+  /** The person's word that a change may leave the target which this pass used (#556), and the one given before it began. */
+  private spentLengthGrant: string | null = null;
+  private readonly grantedBefore: string | null;
   private readonly startedAt: string;
   private state!: LoadedProduction;
 
@@ -326,7 +326,7 @@ export class Pass {
     private readonly trigger: string
   ) {
     this.startedAt = deps.now();
-    this.grantedBefore = run.lengthGranted === true;
+    this.grantedBefore = run.lengthGranted ?? null;
   }
 
   private get doc(): Production {
@@ -371,10 +371,13 @@ export class Pass {
       await this.enter("check-scene", () => this.verifyScenes());
       await this.enter("check-narration", () => this.checkNarration());
       await this.enter("render", () => this.renderAndCheck());
+      if (!this.run.renderDue) delete this.run.editOpen;
       await this.setState("idle", null);
     } catch (error) {
-      if (error instanceof Stop) await this.setState(error.state, error.reason);
-      else if (error instanceof Retry) retry = true;
+      if (error instanceof Stop) {
+        if (error.state === "paused_for_history") delete this.run.editOpen;
+        await this.setState(error.state, error.reason);
+      } else if (error instanceof Retry) retry = true;
       else {
         this.deps.log("pass_failed", { productionId: this.productionId, name: (error as Error)?.name });
         await this.setState("failed", "an unexpected error stopped this run; Resume tries again");
@@ -416,7 +419,7 @@ export class Pass {
         if (Object.keys(granted).length > 0) this.run.narrationRetries = granted;
         else delete this.run.narrationRetries;
         // The length warning (#402): the person accepts it with Resume, perhaps during this pass, so their acceptance of the warning this pass gave is kept.
-        if (onDisk.lengthGranted && !this.spentLengthGrant) this.run.lengthGranted = true;
+        if (onDisk.lengthGranted && onDisk.lengthGranted !== this.spentLengthGrant) this.run.lengthGranted = onDisk.lengthGranted;
         const warned = onDisk.lengthWarning;
         if (!this.lengthWarningWritten) {
           if (warned) this.run.lengthWarning = warned;
@@ -528,6 +531,9 @@ export class Pass {
    * keeps the pause. While an agent run is open nothing releases the hold, so
    * a later discard cannot slip past it. A history that cannot be read pauses,
    * and so does a journal gap the pass cannot see past with nothing changed.
+   *
+   * Taking back an edit that also holds what was made of the edit before it, as when two came quickly, is no pause
+   * (#556): nothing automatic production did is undone by it for good, and the earlier edit is still to be followed.
    */
   private async checkHistory(): Promise<void> {
     const s = this.state;
@@ -537,7 +543,9 @@ export class Pass {
     if (s.generation > from) {
       const history = await this.deps.service.historySince(this.productionId, from);
       if (history.status !== "ok") throw pause("the production's history could not be read, so automatic production paused; press Continue to go on");
-      if (history.latest) {
+      if (history.latest?.kind === "undo" && this.earlierEditWaits() && this.run.releasedHold !== content) {
+        this.run.historyHold = null;
+      } else if (history.latest) {
         this.run.historyHold = { generation: history.latest.generation, content: digest(productionSlice(history.latest.left)) };
       } else if (!history.complete && (digest(productionSlice(history.oldest)) === content || s.history.redo.length > 0)) {
         // A pending redo across a journal gap is an undo the pass never saw.
@@ -550,8 +558,16 @@ export class Pass {
     if (hold) {
       if (hold.content === content || hold.content === legacyHoldDigest(s.history.current)) throw pause();
       // Someone changed the production since: a forward change releases the hold.
+      this.run.releasedHold = hold.content;
       this.run.historyHold = null;
     }
+  }
+
+  /** Whether the edit just taken back had taken in automatic production's work, and the step before it is an edit that has none of its own. */
+  private earlierEditWaits(): boolean {
+    const { undo, redo } = this.state.history;
+    const [before, taken] = [undo.at(-1), redo.at(-1)];
+    return !!before && !!taken && before.runId === null && before.changeSetIds.length === 1 && taken.runId === null && taken.changeSetIds.length > 1;
   }
 
   // -- committing ----------------------------------------------------------------
@@ -2499,7 +2515,7 @@ export class Pass {
     if (!stoppedBuying) goPast(scenes.length - 1);
     // A length accepted for a change that bought nothing is not kept for another.
     if (!lengthChecked && this.grantedBefore) {
-      this.spentLengthGrant = true;
+      this.spentLengthGrant = this.grantedBefore;
       delete this.run.lengthGranted;
       await this.save();
     }
@@ -2560,7 +2576,7 @@ export class Pass {
     const onDisk = await this.deps.ledger.readRun();
     // The person asked for this change and was told what it does to the length (#556): it is the acceptance.
     if (onDisk?.lengthGranted) {
-      this.spentLengthGrant = true;
+      this.spentLengthGrant = onDisk.lengthGranted;
       delete this.run.lengthGranted;
       this.run.lengthWarning = { key: "", pass: this.run.passes + 1, accepted: true, expectedMs: Math.round(ms), target: bounds };
       this.lengthWarningWritten = true;
@@ -2578,8 +2594,8 @@ export class Pass {
     }
     const key = digest({ scenes: speaking.map((o) => [o.scene.id, o.text]), target: [target.min, target.max] });
     const standing = onDisk?.lengthWarning;
-    // Accepted for these very words and target, or for a miss at least as long: the one shown, or the one the video already has, since takes seldom last exactly what was estimated.
-    if (standing?.accepted && (standing.key === key || (standing.target && [standing.expectedMs, timelineMs(this.doc)].some((was) => was !== undefined && stillAccepted({ expectedMs: was, target: standing.target! }, ms, bounds))))) return null;
+    // Accepted for these very words and target; for a miss no longer than the one shown, with a tolerance; or for one no longer than the video already has.
+    if (standing?.accepted && (standing.key === key || (standing.target && standing.expectedMs !== undefined && (stillAccepted({ expectedMs: standing.expectedMs, target: standing.target }, ms, bounds) || !takenFurther(standing.target, scenesMs(this.doc), ms, bounds))))) return null;
     // Named by this pass, whose report shows it; Resume accepts it only once that report is the latest.
     this.run.lengthWarning = { key, pass: this.run.passes + 1, accepted: false, expectedMs: Math.round(ms), target: bounds };
     this.lengthWarningWritten = true;
@@ -2928,9 +2944,11 @@ export class Pass {
       const take = this.narration.get(scene.id);
       if (!take) continue;
       const at = Date.now();
-      // A take that lost some of its lines was checked with all of them (#556).
+      // A take that lost some of its lines was checked with all of them (#556), and what was found then still holds.
       if (take.shortened) {
-        this.report("check-narration", scene.id, "reused", "checked before a line was removed", at);
+        const checked = (await this.deps.ledger.listSteps()).filter((s) => s.kind === "check-narration" && s.unit === scene.id && s.status === "succeeded" && s.inputs.mediaId === digest(take.mediaId)).reduce<StepRecord | null>((last, s) => (last === null || s.at > last.at ? s : last), null);
+        if (checked) this.findings.push(...checked.findings);
+        this.report("check-narration", scene.id, checked ? "reused" : "skipped", checked ? "checked before a line was removed" : "not run: it was not checked before a line was removed", at);
         continue;
       }
       const text = narrationText(this.doc, scene, ok);
@@ -3731,6 +3749,7 @@ export class Pass {
       // Later scenes start after this one's clips: account for them without committing yet.
       working = provisional(working, ops);
     }
+    const fresh = new Set(pending.filter((p) => ownedClips(this.doc, p.sceneId).length === 0).map((p) => p.sceneId));
     // Realizing is deterministic and spends nothing, so it needs no committing record: after a crash the
     // next pass finds the clips already as they would be made and records them, or makes them again.
     await this.commit("Realize scenes", batches);
@@ -3740,7 +3759,7 @@ export class Pass {
       await this.deps.ledger.writeStep(this.record("realize", p.sceneId, p.fp, { ...p.film, outputs: { ...p.film.outputs, realization: scene?.realization?.fingerprint ?? "" }, changeSetId: p.changeSetId }));
       this.report("realize", p.sceneId, "ran", p.why, p.started);
     }
-    await this.layout();
+    await this.layout(fresh);
     const all = (this.doc.storyboard?.scenes ?? []).every((s) => s.realization);
     if (all) await this.advanceStage("assembly", (this.doc.storyboard?.scenes ?? []).map((s) => s.realization!.fingerprint));
   }
@@ -3757,14 +3776,15 @@ export class Pass {
     }
   }
 
-  private async layout(): Promise<void> {
+  /** `fresh`: the scenes this pass realized for the first time, which it put after everything else. */
+  private async layout(fresh: ReadonlySet<string>): Promise<void> {
     const started = Date.now();
-    const { ops, moved } = layoutOps(this.doc);
+    const { ops, moved, apart } = layoutOps(this.doc, { fresh });
     if (ops.length === 0) {
       this.report("layout", this.productionId, "reused", "scenes already follow one another", started);
       return;
     }
-    await this.commit("Lay scenes out in order", [{ id: `cs-layout-${digest(ops).slice(0, 16)}`, ops, scope: { sceneIds: moved } }]);
+    await this.commit("Lay scenes out in order", [{ id: `cs-layout-${digest(ops).slice(0, 16)}`, ops, ...(apart.length > 0 ? {} : { scope: { sceneIds: moved } }) }]);
     this.report("layout", this.productionId, "ran", `moved ${moved.join(", ")}`, started);
   }
 
@@ -3837,7 +3857,10 @@ export class Pass {
       this.checkAbort();
       // A render already in progress for this revision is joined, not duplicated: after a restart it is
       // usually this run's own, queued again, so stopping cancels whichever render the pass waits for.
-      const { created, job } = await this.deps.service.requestRender(this.doc);
+      // One the person exported of this very document is the finished video, so it is not made again (#556).
+      const exported = await this.deps.service.finishedRender(this.doc);
+      const ready = exported && (await this.renderOutput(exported.renderId)) ? exported : null;
+      const { created, job } = ready ? { created: false, job: ready } : await this.deps.service.requestRender(this.doc);
       const done = await this.waitForRender(job.renderId, created);
       if (done.state === "superseded") {
         this.run.renderDue = true;
@@ -3922,7 +3945,7 @@ export class Pass {
       }
       if (this.deps.superseded?.()) {
         // One the person asked for is theirs, whatever they changed since.
-        if (own) await this.deps.service.cancelRender(this.productionId, renderId);
+        if (own && !this.deps.service.renderAskedAgain(renderId)) await this.deps.service.cancelRender(this.productionId, renderId);
         return { state: "superseded" };
       }
       await new Promise((r) => setTimeout(r, this.deps.pollMs ?? RENDER_POLL_MS));

@@ -131,8 +131,12 @@ export interface RunRecord {
    * accepted is cleared when the expected length is inside the target.
    */
   lengthWarning?: { key: string; pass: number; accepted: boolean; expectedMs?: number; target?: { min: number; max: number } };
-  /** The person asked for a change after being told what it does to the length (#556): the next length warning is accepted as it is found. Used once. */
-  lengthGranted?: true;
+  /** The person asked for a change after being told what it does to the length (#556): the next length warning is accepted as it is found. Used once, and named so that one given meanwhile stays. */
+  lengthGranted?: string;
+  /** An edit's follow-up is not finished (#556): what a later pass makes of it is undone with the edit. */
+  editOpen?: true;
+  /** The content of the last pause for the version history that an edit ended, so taking that edit back pauses again (#556). */
+  releasedHold?: string;
   /** The finished video is out of date and waits until the person stops editing (#556). */
   renderDue?: true;
   createdAt: string;

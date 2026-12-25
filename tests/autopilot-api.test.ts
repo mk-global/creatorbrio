@@ -1023,13 +1023,13 @@ describe("a video starts from its brand's playbook (#512)", () => {
 });
 
 describe("the assistant beside the editor (#556)", () => {
-  const said = (answer: unknown) => useAssistantCaller(async () => ({ status: "succeeded", costUsd: 0.05, output: JSON.stringify(answer) }));
-  let useAssistantCaller: typeof import("@/lib/video/assistant/api").useAssistantCaller;
+  const said = (answer: unknown) => setAssistantCaller(async () => ({ status: "succeeded", costUsd: 0.05, output: JSON.stringify(answer) }));
+  let setAssistantCaller: typeof import("@/lib/video/assistant/api").setAssistantCaller;
   let assistantFor: typeof import("@/lib/video/assistant/api").assistantFor;
   beforeAll(async () => {
-    ({ useAssistantCaller, assistantFor } = await import("@/lib/video/assistant/api"));
+    ({ setAssistantCaller, assistantFor } = await import("@/lib/video/assistant/api"));
   });
-  afterAll(() => useAssistantCaller(undefined));
+  afterAll(() => setAssistantCaller(undefined));
 
   it("is a person's only, reads input strictly and has nothing to change in a video without a script or a run", async () => {
     const at = of("prod-footage");

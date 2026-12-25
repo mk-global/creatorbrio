@@ -445,7 +445,7 @@ export class AutopilotController {
   /** The person asked for a change after being told what it does to the length (#556): the length warning it leads to is accepted as it is found. */
   async acceptLength(productionId: string): Promise<void> {
     const ledger = this.ledger(productionId);
-    if (await ledger.readRun()) await ledger.updateRun((r) => ({ ...r!, lengthGranted: true, updatedAt: this.now() }));
+    if (await ledger.readRun()) await ledger.updateRun((r) => ({ ...r!, lengthGranted: randomUUID(), updatedAt: this.now() }));
   }
 
   /** Whether a forward edit is followed by itself in this state; anything else waits for the person's Resume. */
@@ -701,7 +701,7 @@ export class AutopilotController {
         const onDisk = await ledger.readRun();
         if (!onDisk || signal.aborted) return;
         // Stop is checked inside the record's own update, so a Stop written in between is never overwritten.
-        const run = await ledger.updateRun((r) => (r!.state === "stopped" || (!REVIVES.has(trigger) && !LISTENING.has(r!.state)) ? r! : { ...r!, state: "running", reason: null }));
+        const run = await ledger.updateRun((r) => (r!.state === "stopped" || (!REVIVES.has(trigger) && !LISTENING.has(r!.state)) ? r! : { ...r!, state: "running", reason: null, ...(trigger === "edit" ? { editOpen: true as const } : {}) }));
         if (run.state !== "running") return;
         const routes = await this.routes();
         if (!routes.ok) {
@@ -749,9 +749,10 @@ export class AutopilotController {
             narration: (this.#tuning.narration ?? defaultNarration)(),
             ...(library ? { library } : {}),
             ...(this.#tuning.moments ? { moments: this.#tuning.moments } : {}),
-            // A later pass that finishes what an edit asked for (after Resume, or once editing stopped) belongs to that edit too.
-            followsEdit: (last) => trigger === "edit" || this.editWaits(productionId) || (trigger !== "start" && last === "person"),
-            ...(this.#tuning.renderIdleMs ? { deferRender: trigger === "edit", superseded: () => this.editWaits(productionId) } : {}),
+            // A later pass that finishes what an edit asked for (after Resume, or once editing stopped) belongs to that edit too;
+            // what the person asks for otherwise, as narration by its budget, is a step of its own.
+            followsEdit: (last) => trigger === "edit" || this.editWaits(productionId) || (last === "person" && (trigger === "history" || (run.editOpen === true && trigger !== "start" && trigger !== "narration_budget"))),
+            ...(this.#tuning.renderIdleMs ? { deferRender: trigger === "edit" || trigger === "history", superseded: () => this.editWaits(productionId) } : {}),
           },
           run,
           productionId,

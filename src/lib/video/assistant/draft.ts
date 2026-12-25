@@ -7,6 +7,7 @@
  * left alone unless they agreed to have it made again (`replace`).
  */
 import { heldBy, type ProductionOp, type ScenePatch } from "@/lib/video/production/changes";
+import { layoutOps, type Layout } from "../autopilot/materialize";
 import type { Clip, Production, Scene, Script, ScriptLine, StoryStructure } from "@/types/production";
 
 export interface Draft {
@@ -76,6 +77,25 @@ export function keptByHand(draft: Draft): string[] {
   });
 }
 
+/** The clips that go with the draft: those asked to go, and those of the scenes that go or are made again. */
+function clipsRemoved(draft: Draft, replace: ReadonlySet<string>): Set<string> {
+  const kept = new Set(draft.scenes.map((s) => s.id));
+  return new Set([...draft.clips, ...(draft.doc.storyboard?.scenes ?? []).filter((s) => !kept.has(s.id) || replace.has(s.id)).flatMap((s) => clipsOf(draft.doc, s.id))]);
+}
+
+/**
+ * How the scenes follow one another once some go or change places, and with them what a person placed outside them; null
+ * when neither happens. Done with the change itself: afterwards nothing says where a scene that is gone was.
+ */
+export function relaid(draft: Draft, replace: ReadonlySet<string> = new Set()): Layout | null {
+  const before = (draft.doc.storyboard?.scenes ?? []).map((s) => s.id);
+  const order = draft.scenes.map((s) => s.id);
+  const stays = new Set(order);
+  const was = new Set(before);
+  if (before.every((id) => stays.has(id)) && same(before, order.filter((id) => was.has(id)))) return null;
+  return layoutOps(draft.doc, { order, without: clipsRemoved(draft, replace) });
+}
+
 /** The operations that make the stored plan the drafted one. `replace` names the scenes whose hand edits the person agreed to give up. */
 export function draftOps(draft: Draft, replace: ReadonlySet<string> = new Set()): ProductionOp[] {
   const { doc } = draft;
@@ -84,8 +104,7 @@ export function draftOps(draft: Draft, replace: ReadonlySet<string> = new Set())
   const kept = new Set(draft.scenes.map((s) => s.id));
   const gone = before.filter((s) => !kept.has(s.id));
   const cleared = before.filter((s) => kept.has(s.id) && replace.has(s.id));
-  const removed = new Set([...draft.clips, ...[...gone, ...cleared].flatMap((s) => clipsOf(doc, s.id))]);
-  for (const clipId of removed) ops.push({ op: "removeClip", clipId, ripple: false });
+  for (const clipId of clipsRemoved(draft, replace)) ops.push({ op: "removeClip", clipId, ripple: false });
   for (const s of cleared) if (s.realization) ops.push({ op: "setSceneRealization", sceneId: s.id, realization: null });
 
   // Footage quoted for the first time joins the production before the line that quotes it.

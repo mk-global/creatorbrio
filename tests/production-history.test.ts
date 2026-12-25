@@ -226,9 +226,17 @@ describe("an automatic follow-up kept as part of the edit it followed (#556)", (
     expect(keep(followUp(start(), "run-1"), "run-1", true).undo).toHaveLength(1);
     const edited = ok(rename(start(), "Edited"));
     expect(keep(followUp(edited, "run-1"), "run-1", false).undo).toHaveLength(2);
-    // After an undo the step now last was not the last thing that happened.
-    const undone = ok(undo(ok(rename(edited, "Again")), restoreArgs()));
-    expect(keep(followUp(undone, "run-1"), "run-1", true).undo).toHaveLength(2);
+  });
+
+  it("is part of the edit left standing when the one after it was undone", () => {
+    const h0 = start();
+    const edited = ok(rename(h0, "Edited"));
+    const kept = keep(followUp(ok(undo(ok(rename(edited, "Again")), restoreArgs())), "run-1"), "run-1", true);
+    expect(kept.undo).toHaveLength(1);
+    expect(kept.redo).toHaveLength(0);
+    const back = ok(undo(kept, restoreArgs()));
+    expect(content(back.current)).toBe(content(h0.current));
+    expect(content(ok(redo(back, restoreArgs())).current)).toBe(content(kept.current));
   });
 });
 

@@ -277,7 +277,8 @@ export function endRun(
   if (args.decision === "keep") {
     if (unchanged) return { history: closed, result: noop };
     const edit = history.undo.at(-1);
-    if (args.fold && edit && edit.after.revision === run.base.revision) {
+    // What the last step left is always what the run began from, under a later revision when a step after it was undone.
+    if (args.fold && edit) {
       return { history: { ...closed, undo: [...history.undo.slice(0, -1), { ...edit, changeSetIds: [...edit.changeSetIds, ...run.changeSetIds], after: history.current }], redo: [] }, result: noop };
     }
     const step: HistoryStep = { label: `Agent run ${run.runId}`, changeSetIds: run.changeSetIds, runId: run.runId, before: run.base, after: history.current };

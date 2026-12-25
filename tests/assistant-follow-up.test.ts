@@ -1,0 +1,362 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// What automatic production makes of a request to the editing assistant (#556), with the real run controller, production
+// store, media registry and render jobs (helpers/autopilot-fixtures.ts). The model, the voice and the renderer are
+// stand-ins, so no network, model or provider is needed.
+
+const cli = vi.hoisted(() => ({ path: "" }));
+vi.mock("@/lib/claude-path", () => ({ isClaudeAvailable: () => true, getClaudePath: () => cli.path }));
+const providers = vi.hoisted(() => ({ urls: [] as string[] }));
+vi.mock("@/lib/research/providers", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/research/providers")>();
+  return { ...actual, configuredSearchProviders: () => [{ name: "brave" as const, search: async () => ({ ok: true as const, urls: providers.urls }) }] };
+});
+vi.mock("@/lib/video/media/facts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/video/media/facts")>();
+  const { toolPath } = await vi.importActual<typeof import("@/lib/video/media/tools")>("@/lib/video/media/tools");
+  if (toolPath("ffprobe")) return actual;
+  const { probeGenerated } = await import("./helpers/probe-stand-in");
+  return { ...actual, probeFile: (file: string) => probeGenerated(file, actual.UnsupportedMedia) };
+});
+
+import { VideoAssistant, type AssistantDeps } from "@/lib/video/assistant/editor";
+import { AutopilotController } from "@/lib/video/autopilot/controller";
+import { DEFAULT_ROUTES } from "@/lib/video/autopilot/runtime";
+import { ProductionService } from "@/lib/video/autopilot/service";
+import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
+import { RenderJobs } from "@/lib/video/render/jobs";
+import type { Clip, Production } from "@/types/production";
+import { BRAND, NARRATED_PAGE, NARRATED_RESEARCH, PRODUCTION_ID as ID, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
+import { fakePipeline, untilAborted } from "./helpers/render-fixtures";
+
+type Options = Partial<ConstructorParameters<typeof AutopilotController>[0]>;
+let ws: AutopilotWorkspace;
+let engine: StandInNarrationEngine;
+let control: AutopilotController;
+let assistant: VideoAssistant;
+let answers: unknown[] = [];
+const cwd = process.cwd();
+let n = 0;
+
+beforeEach(async () => {
+  ws = await autopilotWorkspace();
+  cli.path = ws.claudePath;
+  providers.urls = [NARRATED_PAGE.url];
+  await writeFile(path.join(ws.fakeDir, "output-researcher.json"), JSON.stringify(NARRATED_RESEARCH));
+  await ws.create("Explain why morning light helps you sleep");
+  await mkdir(path.join(ws.workdir, "data"), { recursive: true });
+  process.chdir(ws.workdir);
+  engine = new StandInNarrationEngine({ plan: "creator" });
+});
+afterEach(async () => {
+  process.chdir(cwd);
+  await control.stop(ID).catch(() => undefined);
+  await control.idle(ID);
+  vi.restoreAllMocks();
+  await ws.dispose();
+});
+
+const history = async () => {
+  const loaded = await ws.store.load(ID);
+  if (loaded.status !== "ok") throw new Error(loaded.status);
+  return loaded.state.history;
+};
+const doc = async (): Promise<Production> => (await history()).current;
+const steps = async () => (await history()).undo.map((s) => s.changeSetIds.length);
+const clips = (d: Production): Clip[] => d.timeline.tracks.flatMap((t): Clip[] => t.clips);
+const range = (d: Production, sceneId: string) => {
+  const own = clips(d).filter((c) => c.sceneId === sceneId);
+  return { start: Math.min(...own.map((c) => c.start)), end: Math.max(...own.map((c) => c.start + c.duration)) };
+};
+const lineTexts = (d: Production) => d.script!.sections.flatMap((s) => s.lines).map((l) => l.text);
+const until = async (done: () => Promise<boolean>) => {
+  for (let i = 0; i < 800 && !(await done()); i++) await new Promise((r) => setTimeout(r, 10));
+  expect(await done()).toBe(true);
+};
+async function settled() {
+  await control.idle(ID);
+  await new Promise((r) => setTimeout(r, 50));
+  await control.idle(ID);
+  return (await control.status(ID))!;
+}
+async function personEdit(...ops: unknown[]) {
+  const result = await ws.store.apply(ID, { id: `cs-hand-${++n}`, baseRevision: (await doc()).revision, at: new Date().toISOString(), by: "user", summary: "By hand", ops } as never);
+  expect(result.status, JSON.stringify(result).slice(0, 400)).toBe("applied");
+  control.notify(ID);
+  return settled();
+}
+function assistantWith(extra: Partial<AssistantDeps> = {}) {
+  return new VideoAssistant({
+    store: ws.store, autopilot: control, follows: (s) => AutopilotController.follows(s as never), understood: async () => [],
+    finder: () => ({ film: async () => [], wordless: async () => null, words: async () => null }),
+    now: () => new Date().toISOString(), newId: (prefix) => `${prefix}-${++n}`,
+    caller: async () => ({ status: "succeeded", costUsd: 0, output: JSON.stringify(answers.shift()) }) as never,
+    ...extra,
+  });
+}
+const reply = (...changes: unknown[]) => ({ reply: "Done.", question: null, changes, lesson: null });
+async function ask(text: string, ...changes: unknown[]) {
+  answers = [reply(...changes)];
+  await assistant.ask(ID, text, {});
+  await assistant.idle(ID);
+  return (await assistant.view(ID)).turns.at(-1)!;
+}
+/** A finished video without narration, or with it, and the assistant beside it. */
+async function video(narrated: boolean, options: Options = {}) {
+  control = new AutopilotController({
+    dataDir: ws.workdir, store: ws.store, media: ws.media, renders: ws.renders, now: () => new Date().toISOString(),
+    brand: async () => ({ ...BRAND, narration: { engine: "elevenlabs" as const, voiceId: "voice-1" } }),
+    routes: async () => ({ ok: true, routes: DEFAULT_ROUTES }), debounceMs: 10, pollMs: 10, checkRender: async () => [],
+    retrieve: async (urls) => urls.map((url) => ({ url, host: NARRATED_PAGE.host, ok: true as const, title: NARRATED_PAGE.title, text: NARRATED_PAGE.text, truncated: false })),
+    narration: () => ({ installation: { elevenlabs: { configured: true }, local: { configured: false } }, engine: () => engine, transcriber: { ready: async () => ({ ok: false as const, reason: "no check in this test" }), transcribe: async () => "" } }),
+    ...options,
+  });
+  assistant = assistantWith();
+  await control.start(ID, 5, { pipeline: "narrated" });
+  await settled();
+  await personEdit({ op: "updateBrief", patch: { targetDurationMs: { min: 5_000, max: 600_000 } } });
+  if (narrated) await control.setNarrationBudget(ID, 100_000);
+  const status = await settled();
+  expect(status.run.state, status.run.reason ?? "").toBe("idle");
+}
+const caption = (id: string, start: number, duration: number, text = "Shot on a phone") => ({ op: "insertClip", trackId: "t-captions", clip: { kind: "graphics", id, start, duration, layer: "front", capability: { id: "captions.timed", version: "1.0.0", params: { preset: "sentence", position: "lower", cues: [{ start: 0, end: duration, text }] } } } });
+/** The next narration waits until it is let go. */
+function holdNarration(): { asked: () => boolean; go: () => void } {
+  const inner = engine.narrate.bind(engine);
+  let go = () => undefined as void;
+  let asked = false;
+  const held = new Promise<void>((resolve) => (go = resolve));
+  engine.narrate = async (...args) => {
+    if (!asked) {
+      asked = true;
+      await held;
+    }
+    return inner(...args);
+  };
+  return { asked: () => asked, go };
+}
+
+describe("what a person placed outside the scenes, when scenes go or change places (#556)", { timeout: 180_000 }, () => {
+  it("keeps its place in the film, and stops nothing", async () => {
+    await video(false);
+    await ask("No captions here", { do: "captions", scene: "S3", show: false });
+    await settled();
+    const before = await doc();
+    const [, , third] = before.storyboard!.scenes;
+    const end = Math.max(...before.storyboard!.scenes.map((s) => range(before, s.id).end));
+    await personEdit(caption("mine", range(before, third.id).start + 5, 40), caption("end-card", end, 60, "Thank you"));
+    const at = async (id: string, sceneId: string | null) => {
+      const d = await doc();
+      const clip = clips(d).find((c) => c.id === id)!;
+      return clip.start - (sceneId ? range(d, sceneId).start : Math.max(...d.storyboard!.scenes.map((s) => range(d, s.id).end)));
+    };
+    const whole = async (state: { run: { state: string; reason: string | null } }) => {
+      expect(state.run.state, state.run.reason ?? "").toBe("idle");
+      expect([await at("mine", third.id), await at("end-card", null)]).toEqual([5, 0]);
+      const d = await doc();
+      // The scenes follow one another from the first frame, with no hole where one was.
+      let next = 0;
+      for (const s of d.storyboard!.scenes) {
+        expect(range(d, s.id).start, s.id).toBe(next);
+        next = range(d, s.id).end;
+      }
+    };
+    expect((await ask("Cut the second scene", { do: "remove_scene", scene: "S2" })).state).toBe("changed");
+    await whole(await settled());
+    expect((await ask("Start with the last one", { do: "move_scene", scene: "S3", after: null })).state).toBe("changed");
+    await whole(await settled());
+    await ask("A longer end", { do: "add_line", line: "L1", place: "after", text: "And then do the same again tomorrow, and the day after that.", tone: null });
+    await whole(await settled());
+    // Taken back, everything is where it was.
+    for (let i = 0; i < 3; i++) await ask("undo that");
+    expect(clips(await doc()).find((c) => c.id === "mine")!.start).toBe(range(await doc(), third.id).start + 5);
+    expect((await doc()).storyboard!.scenes).toHaveLength(before.storyboard!.scenes.length);
+  });
+
+  it("says where it went when its own scene goes, and changes nothing when it has nowhere to go", async () => {
+    await video(false);
+    await ask("No captions here", { do: "captions", scene: "S2", show: false });
+    await settled();
+    const before = await doc();
+    const [, second, third] = before.storyboard!.scenes;
+    await personEdit(caption("mine", range(before, second.id).start + 5, 30));
+    const refused = await ask("Cut the second scene", { do: "remove_scene", scene: "S2" });
+    expect(refused).toMatchObject({ state: "failed", changes: [], changeSetId: null, error: expect.stringMatching(/^Nothing changed: a caption that reads “Shot on a phone”, which you placed by hand at 0:\d\d(\.\d)?, would then lie on something else/) });
+    expect((await doc()).storyboard!.scenes).toHaveLength(before.storyboard!.scenes.length);
+    await ask("No captions there either", { do: "captions", scene: "S3", show: false });
+    await settled();
+    const turn = await ask("Cut the second scene", { do: "remove_scene", scene: "S2" });
+    expect(turn.changes.at(-1)).toMatch(/^What you placed over “.*” by hand, a caption that reads “Shot on a phone”, now starts at 0:\d\d(\.\d)?$/);
+    expect((await settled()).run.state).toBe("idle");
+    expect(clips(await doc()).find((c) => c.id === "mine")!.start).toBe(range(await doc(), third.id).start);
+  });
+});
+
+describe("what is undone with an edit (#556)", { timeout: 180_000 }, () => {
+  it("is not what the person asked for otherwise afterwards", async () => {
+    await video(false);
+    await personEdit({ op: "renameProduction", name: "Another name" });
+    const before = await steps();
+    await control.setNarrationBudget(ID, 100_000);
+    await settled();
+    expect(engine.requests.length).toBeGreaterThan(0);
+    const after = await steps();
+    expect(after.length).toBeGreaterThan(before.length);
+    expect(after.slice(0, before.length)).toEqual(before);
+  });
+
+  it("never leaves the edit before it unfinished: what that one still needs is made again without buying it", async () => {
+    await video(true);
+    const waiting = holdNarration();
+    const first = await ask("Say it otherwise", { do: "rewrite", line: "L4", text: "In one small study, people who saw early light fell asleep sooner that same night.", tone: null });
+    await until(async () => waiting.asked());
+    const second = await ask("A better title", { do: "title", scene: "S1", text: "A better title" });
+    waiting.go();
+    await settled();
+    const heard = async () => {
+      const seen = await new ProductionService(ws.store, ws.media, ws.renders).preview(await doc());
+      return seen.ok ? seen.plan.audio.length : seen.issues;
+    };
+    const all = await heard();
+    const bought = engine.requests.length;
+    expect((await assistant.view(ID)).undoable).toBe(second.id);
+    await assistant.undo(ID, second.id);
+    expect((await settled()).run.state).toBe("idle");
+    expect(await heard()).toBe(all);
+    expect(engine.requests.length).toBe(bought);
+    const view = await assistant.view(ID);
+    expect(view.undoable).toBe(first.id);
+    expect(view.turns.map((t) => t.undone ?? false)).toEqual([false, true]);
+    expect((await doc()).storyboard!.scenes[0].title).not.toBe("A better title");
+    // Taking back the only edit left pauses, as it always has.
+    await assistant.undo(ID, first.id);
+    expect((await settled()).run.state).toBe("paused_for_history");
+  });
+});
+
+describe("a request and the run it relies on (#556)", { timeout: 180_000 }, () => {
+  it("keeps a question waiting while production is stopped, and the scene edited by hand as it is", async () => {
+    await video(false);
+    const scene = (await doc()).storyboard!.scenes[1];
+    const title = clips(await doc()).find((c) => c.id === `${scene.id}-title`) as Extract<Clip, { kind: "graphics" }>;
+    await personEdit({ op: "setGraphicParams", clipId: title.id, params: { ...(title.capability.params as Record<string, unknown>), title: "By hand" } });
+    const turn = await ask("A breath", { do: "pause", line: "L2", seconds: 2 });
+    expect(turn.state).toBe("asking");
+    await control.stop(ID);
+    const before = JSON.stringify(await doc());
+    await expect(assistant.decide(ID, turn.id, true)).rejects.toMatchObject({ code: "not_following", message: expect.stringContaining("Press Resume above, then answer this.") });
+    expect(JSON.stringify(await doc())).toBe(before);
+    expect((await assistant.view(ID)).turns.at(-1)!.state).toBe("asking");
+    await control.resume(ID);
+    await settled();
+    await assistant.decide(ID, turn.id, true);
+    await assistant.idle(ID);
+    await settled();
+    expect(clips(await doc()).filter((c) => c.sceneId === scene.id).length).toBeGreaterThan(0);
+  });
+
+  it("knows after a restart that a change was made, and offers to take it back", async () => {
+    await video(false);
+    let applied = false;
+    const apply = ws.store.apply.bind(ws.store);
+    const store = vi.spyOn(ws.store, "apply").mockImplementation(async (...args) => {
+      await apply(...args);
+      applied = true;
+      // The server ends here: nothing more of the request is written.
+      return new Promise(() => undefined);
+    });
+    const ending = assistantWith();
+    answers = [reply({ do: "rewrite", line: "L1", text: "Light in the morning helps you sleep at night.", tone: null })];
+    const turn = await ending.ask(ID, "Say it otherwise", {});
+    await until(async () => applied);
+    store.mockRestore();
+    const view = await assistantWith().view(ID);
+    expect(view.turns.at(-1)).toMatchObject({ id: turn.id, state: "changed", error: null, changes: [expect.stringContaining("Light in the morning")] });
+    expect(view.undoable).toBe(turn.id);
+    expect(lineTexts(await doc())[0]).toBe("Light in the morning helps you sleep at night.");
+  });
+
+  it("accepts the length of each of two requests made one after the other", async () => {
+    await video(true);
+    await personEdit({ op: "updateBrief", patch: { targetDurationMs: { min: 5_000, max: 14_000 } } });
+    const waiting = holdNarration();
+    await ask("Longer", { do: "add_line", line: "L2", place: "after", text: "And there is a good deal more to it than most people ever stop to think about.", tone: null });
+    await until(async () => waiting.asked());
+    await ask("Longer still", { do: "add_line", line: "L5", place: "after", text: "It costs nothing, it needs no equipment at all, and you will notice the difference within a week or two of trying it.", tone: null });
+    waiting.go();
+    const status = await settled();
+    expect(status.run.state, status.run.reason ?? "").toBe("idle");
+    expect(status.report!.findings.map((f) => f.code)).not.toContain("narration_expected_off_target");
+    expect(status.run.lengthGranted).toBeUndefined();
+    expect((await doc()).timeline.tracks.find((t) => t.id === "t-narration")!.clips).toHaveLength((await doc()).storyboard!.scenes.length);
+  });
+
+  it("goes on saying what the check of a take found when a line of it is removed", async () => {
+    const heard = { ready: async () => ({ ok: true as const, identity: "stand-in@1" }), transcribe: async () => "nothing like the words at all" };
+    await video(true, { narration: () => ({ installation: { elevenlabs: { configured: true }, local: { configured: false } }, engine: () => engine, transcriber: heard }) });
+    const found = async () => (await control.status(ID))!.report!.findings.filter((f) => f.code === "narration_mismatch").map((f) => f.sceneId);
+    const d = await doc();
+    const scene = d.storyboard!.scenes.find((s) => s.scriptLineIds.length > 1)!;
+    const label = `L${d.storyboard!.scenes.flatMap((s) => s.scriptLineIds).indexOf(scene.scriptLineIds[1]) + 1}`;
+    expect(await found()).toContain(scene.id);
+    const bought = engine.requests.length;
+    expect((await ask("Cut that sentence", { do: "remove_line", line: label })).state).toBe("changed");
+    await settled();
+    expect(engine.requests.length).toBe(bought);
+    expect(await found()).toContain(scene.id);
+  });
+});
+
+describe("the finished video and Export (#556)", { timeout: 180_000 }, () => {
+  it("never gives up a render the person exported, whatever is changed meanwhile", async () => {
+    let slow = false;
+    const renders = new RenderJobs({
+      root: path.join(ws.workdir, "video-renders-2"),
+      pipeline: fakePipeline(async (input) => {
+        if (slow) await untilAborted((input as unknown as { signal: AbortSignal }).signal);
+      }),
+      backoff: () => 0,
+    });
+    await renders.start();
+    await video(false, { renders, renderIdleMs: 150 });
+    const profile = (await renders.list(ID))[0].profileId;
+    const running = async () => (await renders.list(ID)).find((j) => j.state === "running") ?? null;
+    slow = true;
+    // Its own render, which nobody else asked for, is given up for the next edit.
+    await ask("A title", { do: "title", scene: "S1", text: "A better title" });
+    await until(async () => (await running()) !== null);
+    const own = (await running())!.renderId;
+    await ask("Another", { do: "title", scene: "S2", text: "Another title" });
+    await until(async () => (await renders.read(ID, own))!.state === "cancelled");
+    // The next one is exported too, and stays.
+    await until(async () => (await running()) !== null);
+    const joined = await renders.request(await doc(), profile);
+    expect(joined.created).toBe(false);
+    const { passes } = (await control.status(ID))!.run;
+    await ask("One more", { do: "title", scene: "S3", text: "A third title" });
+    await until(async () => (await control.status(ID))!.run.passes > passes + 1);
+    expect(renders.cancelPending(joined.job.renderId)).toBe(false);
+    expect((await renders.read(ID, joined.job.renderId))!.state).toBe("running");
+    slow = false;
+    await renders.cancel(ID, joined.job.renderId);
+    await settled();
+    renders.stop();
+    await renders.idle();
+  });
+
+  it("takes what the person exported while editing went on as the finished video, and does not make it twice", async () => {
+    await video(false, { renderIdleMs: 1_500 });
+    await ask("A title", { do: "title", scene: "S1", text: "A better title" });
+    await control.idle(ID);
+    await until(async () => (await control.status(ID))!.run.renderDue === true);
+    const exported = await ws.renders.request(await doc(), (await ws.renders.list(ID))[0].profileId);
+    expect(exported.created).toBe(true);
+    await until(async () => (await ws.renders.read(ID, exported.job.renderId))!.state === "succeeded");
+    expect((await control.status(ID))!.run.renderDue).toBe(true);
+    await until(async () => (await control.status(ID))!.run.renderDue === undefined);
+    await settled();
+    expect((await ws.renders.list(ID)).filter((j) => j.snapshotSha256 === exported.job.snapshotSha256)).toHaveLength(1);
+  });
+});

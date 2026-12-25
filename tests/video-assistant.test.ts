@@ -8,9 +8,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Finder } from "@/lib/video/assistant/changes";
+import type { Change, Finder } from "@/lib/video/assistant/changes";
+import { refsOf } from "@/lib/video/assistant/digest";
 import { VideoAssistant, type AssistantDeps } from "@/lib/video/assistant/editor";
 import type { AssistantTurn } from "@/lib/video/assistant/types";
+import { replacedBy, unchanged } from "@/lib/video/assistant/unchanged";
 import { applyToHistory, beginRun, createHistory, endRun, redo, undo, type ProductionHistory, type ProductionOp } from "@/lib/video/production/changes";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
 import type { Production, Scene } from "@/types/production";
@@ -351,6 +353,24 @@ describe("what waits for the creator's yes (#556)", () => {
     expect((await assistant.view(ID)).turns.at(-1)!.state).toBe("changed");
   });
 
+  it("never puts what waited for a yes over words the creator wrote meanwhile, and still makes it when something else changed", async () => {
+    cap = 10;
+    const long = reply({ do: "rewrite", line: "L2", text: "The owner has been awake since three, as on every day of the year.", tone: null });
+    const turn = await ask("Say more there", long);
+    expect(turn.state).toBe("asking");
+    edit([{ op: "editScriptLine", lineId: "line-2", text: "My own words." }]);
+    await assistant.decide(ID, turn.id, true);
+    await assistant.idle(ID);
+    expect((await assistant.view(ID)).turns.at(-1)).toMatchObject({ state: "failed", changes: [], error: expect.stringContaining("nothing was put over it") });
+    expect(line("line-2")!.text).toBe("My own words.");
+    const next = await ask("Say more there", long);
+    edit([{ op: "editScriptLine", lineId: "line-1", text: "Four, and dark." }]);
+    await assistant.decide(ID, next.id, true);
+    await assistant.idle(ID);
+    expect((await assistant.view(ID)).turns.at(-1)!.state).toBe("changed");
+    expect(line("line-1")!.text).toBe("Four, and dark.");
+  });
+
   it("asks before the ending of a last scene edited by hand, and says which such scenes keep their film sound", async () => {
     edit([{ op: "insertClip", trackId: doc().timeline.tracks.find((t) => t.kind === "graphics")!.id, clip: { kind: "graphics", id: "by-hand", start: 0, duration: 60, capability: { id: "captions.timed", version: "1.0.0", params: { preset: "sentence", position: "lower", cues: [{ start: 0, end: 60, text: "Mine" }] } }, layer: "front", sceneId: "scene-2" } as never }]);
     expect((await ask("End softly", reply({ do: "ending", hold: 3, fade: 1 }))).asks).toContain("You edited “The oven” by hand");
@@ -364,6 +384,42 @@ describe("what waits for the creator's yes (#556)", () => {
     edit([{ op: "setStoryStructure", structure }]);
     const turn = await ask("End softly", reply({ do: "ending", hold: 2, fade: 1 }));
     expect(turn.asks).toContain("cuts the whole video again the newer way");
+  });
+});
+
+describe("whether what a change is about is still what it was (#556)", () => {
+  const refs = () => refsOf(doc(), {});
+  /** Whether a change thought of now still holds after `later`. */
+  const holds = (change: Change, ...later: ProductionOp[]): boolean => {
+    const [labels, was] = [refs(), replacedBy(doc(), change, refs())];
+    edit(later);
+    return unchanged(doc(), change, labels, was);
+  };
+  const cut = (sceneId: string, patch: object): ProductionOp => ({ op: "editScene", sceneId, patch: { cut: { ...scenes().find((s) => s.id === sceneId)?.cut, ...patch } } });
+  const extra = (id: string, afterSceneId: string | null): ProductionOp => ({ op: "addScene", scene: scene(id, id, []), afterSceneId });
+
+  it("is not touched by the same kind of change beside it, or by a scene that came since", () => {
+    expect(holds({ do: "pause", line: "L2", seconds: 1 }, cut("scene-1", { pauses: [{ lineId: "line-1", ms: 2_000 }] }))).toBe(true);
+    expect(holds({ do: "pause", line: "L1", seconds: 1 }, cut("scene-1", { pauses: [{ lineId: "line-1", ms: 900 }] }))).toBe(false);
+    expect(holds({ do: "voice", scene: null, level: "quieter" }, extra("scene-3", "scene-1"))).toBe(true);
+    expect(holds({ do: "voice", scene: null, level: "quieter" }, cut("scene-2", { voiceDb: -6 }))).toBe(false);
+  });
+
+  it("knows a scene that was given silence, another tone or its own level from one whose whole video was made quieter", () => {
+    const gone: Change = { do: "remove_scene", scene: "S2" };
+    expect(holds(gone, cut("scene-1", { voiceDb: -3 }), cut("scene-2", { voiceDb: -3 }))).toBe(true);
+    expect(holds(gone, cut("scene-2", { pauses: [{ lineId: "line-3", ms: 4_000 }] }))).toBe(false);
+    expect(holds(gone, { op: "editScriptLine", lineId: "line-4", delivery: { rate: 1, tone: "reflective" } } as ProductionOp)).toBe(false);
+    expect(holds(gone, cut("scene-2", { voiceDb: -8 }))).toBe(false);
+  });
+
+  it("moves a scene only while the places it leaves and goes to are as they were", () => {
+    edit([extra("scene-3", "scene-2"), extra("scene-4", "scene-3")]);
+    const open: Change = { do: "move_scene", scene: "S3", after: null };
+    expect(holds(open, { op: "renameProduction", name: "Another" })).toBe(true);
+    expect(holds(open, extra("scene-5", "scene-1"))).toBe(true);
+    expect(holds(open, { op: "removeScene", sceneId: "scene-5" })).toBe(true);
+    expect(holds(open, { op: "reorderScenes", sceneIds: ["scene-2", "scene-1", "scene-3", "scene-4"] })).toBe(false);
   });
 });
 
@@ -423,6 +479,22 @@ describe("when nothing can be changed (#556)", () => {
     expect(turn).toMatchObject({ state: "changed", changes: ["Took back: By hand"] });
     expect(doc().name).not.toBe("Another name");
     expect(heard).toHaveLength(0);
+  });
+
+  it("reads only words that ask for it as taking back, and never a hand edit for its own change", async () => {
+    await ask("A breath here", reply({ do: "pause", line: "L1", seconds: 2 }));
+    for (const said of ["Take the last", "take that", "Take it", "take the previous, please"]) {
+      const turn = await ask(said, reply({ do: "title", scene: "S1", text: said }));
+      expect(turn.changes, said).toEqual([expect.stringContaining(said)]);
+    }
+    expect(scenes()[0].cut).toBeDefined();
+    edit([{ op: "renameProduction", name: "Another name" }]);
+    const asked = heard.length;
+    expect(await ask("Undo your last change")).toMatchObject({ state: "answered", reply: expect.stringContaining("cannot be taken back by itself"), changes: [] });
+    expect(doc().name).toBe("Another name");
+    expect(await ask("Please take that back.")).toMatchObject({ changes: ["Took back: By hand"] });
+    expect(await ask("undo your last change")).toMatchObject({ changes: [expect.stringContaining("Took back: ")] });
+    expect(heard.length).toBe(asked);
   });
 
   it("works on one request at a time, stops when told, and tells what a stopped server left", async () => {

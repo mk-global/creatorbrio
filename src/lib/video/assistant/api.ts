@@ -24,7 +24,7 @@ import { ASSISTANT_LIMITS, type AssistantContext } from "./types";
 const assistants = new Map<string, VideoAssistant>();
 let testCaller: AssistantDeps["caller"];
 /** A stand-in for the model, for tests of the routes. */
-export const useAssistantCaller = (caller: AssistantDeps["caller"]): void => {
+export const setAssistantCaller = (caller: AssistantDeps["caller"]): void => {
   testCaller = caller;
   assistants.clear();
 };
@@ -58,7 +58,7 @@ export function assistantFor(ctx: ApiContext): VideoAssistant {
   return assistant;
 }
 
-const STATUS = { busy: 409, not_found: 404, nothing_to_decide: 409, not_undoable: 409, no_video: 409 } as const;
+const STATUS = { busy: 409, not_found: 404, nothing_to_decide: 409, not_undoable: 409, not_following: 409, no_video: 409 } as const;
 const invalid = (message: string) => new HttpFailure(errorResponse(400, { code: "invalid_field", message }));
 
 const answering = (work: () => Promise<Response>): Promise<Response> =>

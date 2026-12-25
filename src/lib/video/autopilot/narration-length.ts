@@ -47,9 +47,13 @@ export function expectedNarratedMs(doc: Production, takes: ReadonlyMap<string, S
 
 const seconds = (ms: number) => String(Math.round(ms / 100) / 10);
 
-/** How long the video is as its timeline stands, in milliseconds. */
-export function timelineMs(doc: Production): number {
-  return (Math.max(0, ...doc.timeline.tracks.flatMap((t) => t.clips.map((c) => c.start + c.duration))) * 1000) / doc.format.fps;
+/** How long the scenes last as they stand, in milliseconds: not what a person placed beyond them. */
+export function scenesMs(doc: Production): number {
+  const frames = (doc.storyboard?.scenes ?? []).reduce((sum, s) => {
+    const owned = ownedClips(doc, s.id).map((o) => o.clip);
+    return owned.length === 0 ? sum : sum + Math.max(...owned.map((c) => c.start + c.duration)) - Math.min(...owned.map((c) => c.start));
+  }, 0);
+  return (frames * 1000) / doc.format.fps;
 }
 
 /** How much longer than the accepted miss a new one may be: a tenth of it, at least a second (#451). */
@@ -62,10 +66,22 @@ const missTolerance = (missMs: number) => Math.max(1000, missMs * 0.1);
  */
 export function stillAccepted(accepted: { expectedMs: number; target: { min: number; max: number } }, ms: number, target: { min: number; max: number }): boolean {
   if (accepted.target.min !== target.min || accepted.target.max !== target.max) return false;
-  const miss = (at: number) => (at < target.min ? at - target.min : at > target.max ? at - target.max : 0);
-  const [was, now] = [miss(accepted.expectedMs), miss(ms)];
+  const [was, now] = [missOf(accepted.expectedMs, target), missOf(ms, target)];
   if (now === 0) return true;
   return Math.sign(was) === Math.sign(now) && Math.abs(now) <= Math.abs(was) + missTolerance(Math.abs(was));
+}
+
+const missOf = (ms: number, target: { min: number; max: number }) => (ms < target.min ? ms - target.min : ms > target.max ? ms - target.max : 0);
+
+/**
+ * Whether a video that already misses the accepted target, `was` long now, is taken further from it: takes seldom last
+ * exactly what was estimated, so the video may miss it by more than was shown, and a change that adds nothing to that is
+ * covered. No tolerance here, so small edits cannot add up (#451).
+ */
+export function takenFurther(accepted: { min: number; max: number }, was: number, ms: number, target: { min: number; max: number }): boolean {
+  if (accepted.min !== target.min || accepted.max !== target.max) return true;
+  const [before, now] = [missOf(was, target), missOf(ms, target)];
+  return now !== 0 && (Math.sign(before) !== Math.sign(now) || Math.abs(now) > Math.abs(before));
 }
 
 /** The code of the warning before narration is bought (#402), which Resume accepts once a report shows it. */
