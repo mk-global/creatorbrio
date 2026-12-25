@@ -1402,7 +1402,7 @@ export class Pass {
     let why = claims.length === 0 ? "no script yet; no claim may be narrated, so it states no facts" : "no script yet";
     // A record of these exact inputs is used again whatever it holds: a damaged one is stopped on below, never replaced by a new paid call.
     const reusable = record?.status === "committing" || record?.status === "succeeded";
-    const budget = scriptBudget(this.doc, rate);
+    const budget = scriptBudget(this.doc, rate, source ? DEFAULT_DIRECTION.ending : undefined);
     if (!reusable) {
       const bought = await this.callModel({
         role: "director.script",

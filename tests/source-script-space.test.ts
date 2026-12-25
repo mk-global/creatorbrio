@@ -5,7 +5,8 @@ import { describe, expect, it } from "vitest";
 // to be, and the scenes it becomes. The library is the synthetic fixture: no model and no film.
 import { FOOTAGE } from "./helpers/source-space";
 import { scriptBudget, scriptOps, expectedSectionMs, isScriptProposal, type NarratableClaim, type ScriptProposal } from "@/lib/video/autopilot/script";
-import { wordlessAround } from "@/lib/video/autopilot/scene-cut";
+import { DEFAULT_DIRECTION, wordlessAround } from "@/lib/video/autopilot/scene-cut";
+import { expectedSceneMs } from "@/lib/video/autopilot/scene-length";
 import { parseSourceScript, sourceOffer, sourceScriptInput } from "@/lib/video/autopilot/source-script";
 import { storyReviewInput } from "@/lib/video/autopilot/story-review";
 import { joinTailMs } from "@/lib/video/autopilot/narration";
@@ -56,7 +57,34 @@ describe("the room a source script asks for", () => {
     expect(length(says({ text: LINE }), moment()) - line).toBeCloseTo(2_000, -2);
     // Outside its target it is refused, and what fills the time besides words is named.
     const long = parseSourceScript(answer([says({ text: LINE, pause: 4 }), plays(3)]), CLAIMS, offer, library, COLLECTION, { wpm: 150, targetMs: { min: 1_000, max: 5_000 } }, { maxDurationMs: 3_600_000, fps: 30 });
-    expect(long.ok ? "" : long.message).toContain("seconds of quoted footage, wordless moments and pauses");
+    expect(long.ok ? "" : long.message).toContain("seconds of quoted footage, wordless moments and silence");
+  });
+
+  it("counts the last picture's hold, so a Reel written to its limit still fits once it is narrated", () => {
+    const reel = { ...newAutopilotProduction({ id: "auto-reel", name: "Reel", at: AT, format: "instagram-reel", instruction: "She waits at the door", fromCollection: true }) };
+    reel.brief = { ...reel.brief, targetDurationMs: { min: 75_000, max: 90_000 } };
+    const rate = { wpm: 150, takes: 0 } as never;
+    const ending = DEFAULT_DIRECTION.ending;
+    const [plain, held] = [scriptBudget(reel, rate), scriptBudget(reel, rate, ending)];
+    // 1.4 seconds beyond the breath every section keeps, at 2.5 words a second.
+    expect(plain.acceptedWords.max - held.acceptedWords.max).toBeGreaterThanOrEqual(3);
+    const words = (n: number) => Array.from({ length: n }, () => "door").join(" ") + ".";
+    const written = (total: number) => {
+      const lines = Array.from({ length: held.sections }, (_, i) => says({ text: words(Math.floor(total / held.sections) + (i < total % held.sections ? 1 : 0)) }));
+      return parseSourceScript(answer(lines.slice(0, 3), lines.slice(3)), CLAIMS, offer, library, COLLECTION, held, { maxDurationMs: 90_000, fps: 30 });
+    };
+    expect(written(held.acceptedWords.max).ok).toBe(true);
+    expect(written(plain.acceptedWords.max).ok).toBe(false);
+  });
+
+  it("counts the hold in the last scene before its narration is bought, and a pause its last line asks for in its place", () => {
+    const line = (id: string) => ({ id, text: "And that is where it ends, for now.", claimIds: [], speaker: "narrator" });
+    const scene = (id: string, lineId: string, cut?: object) => ({ id, scriptLineIds: [lineId], ...(cut ? { cut } : {}) });
+    const doc = (direction?: object, cut?: object) => ({ script: { sections: [{ id: "sec-1", lines: [line("a"), line("b")] }] }, storyboard: { structure: direction ? { direction } : {}, scenes: [scene("s1", "a"), scene("s2", "b", cut)] } }) as unknown as Production;
+    const ms = (d: Production) => d.storyboard!.scenes.map((s) => expectedSceneMs(d, s, new Set(), 150));
+    const [plain] = ms(doc());
+    expect(ms(doc(DEFAULT_DIRECTION))).toEqual([plain, plain + 1_400]);
+    expect(ms(doc(DEFAULT_DIRECTION, { pauses: [{ lineId: "b", ms: 1_000 }] }))).toEqual([plain, plain + 600]);
   });
 
   it("plays a moment where nobody speaks, inside what is seen, and leaves out one it cannot place without refusing the script", () => {

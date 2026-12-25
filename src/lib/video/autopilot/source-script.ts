@@ -524,7 +524,7 @@ export function parseSourceScript(
   offer: SourceOffer,
   library: SourceLibrary,
   collectionId: string,
-  budget: Pick<ScriptBudget, "wpm" | "targetMs">,
+  budget: Pick<ScriptBudget, "wpm" | "targetMs" | "holdMs">,
   format: { maxDurationMs: number; fps: number },
 ): ParsedScript {
   const byRef = new Map(claims.map((c) => [c.ref, c.id]));

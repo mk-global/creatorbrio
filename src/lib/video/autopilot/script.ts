@@ -41,7 +41,7 @@ import {
   type VideoDirection,
 } from "@/types/production";
 import { NARRATION_TAIL_MS } from "./narration";
-import { DEFAULT_ROOM } from "./scene-cut";
+import { DEFAULT_ROOM, holdOf } from "./scene-cut";
 import { dialogueSceneMs, MIN_SECTION_MS, narratorSceneMs, sectionMs, speechMs } from "./scene-length";
 import { SCRIPT_LIMITS } from "./script-limits";
 import type { VoiceRate } from "./voice-rate";
@@ -100,6 +100,14 @@ export interface ScriptBudget {
   words: { min: number; max: number };
   /** The words at which the expected narrated length at `wpm` reaches the target's ends: fewer or more are refused. */
   acceptedWords: { min: number; max: number };
+  /** How long the video's ending holds its last picture after the last word, when its cut has an ending (#554): counted in the words above and in a script's expected length. */
+  holdMs?: number;
+}
+
+/** What the closing hold adds to a script whose words end in `last`, beyond the breath or the film already counted there; a pause its last line asks for stands in its place. */
+function closingMs(last: ScriptSectionProposal | undefined, holdMs: number): number {
+  if (!last || last.lines.at(-1)?.pauseMs !== undefined) return 0;
+  return Math.max(0, holdMs - (last.kind === "dialogue" ? (last.roomMs ?? DEFAULT_ROOM.afterMs) : NARRATION_TAIL_MS));
 }
 
 /** About one scene in this long a video, to allow for each scene's tail in the words the director is given. */
@@ -131,9 +139,10 @@ export const MEASURED_PACE_UNCERTAINTY = 0.05;
  * inside the target's end at the slowest pace, because a script that runs
  * past a target whose end is the format's maximum leaves the video silent
  * after its takes were paid for, and never fewer than the target's start
- * asks for at the rate itself, which is where a script is accepted.
+ * asks for at the rate itself, which is where a script is accepted. `ending`
+ * is how the video will end, when its cut has an ending: its hold takes words.
  */
-export function scriptBudget(doc: Production, rate: VoiceRate): ScriptBudget {
+export function scriptBudget(doc: Production, rate: VoiceRate, ending?: VideoDirection["ending"]): ScriptBudget {
   const { wpm } = rate;
   const { min, max } = doc.brief.targetDurationMs;
   const quarter = (max - min) / 4;
@@ -141,8 +150,9 @@ export function scriptBudget(doc: Production, rate: VoiceRate): ScriptBudget {
     SCRIPT_LIMITS.chaptersMax * SCRIPT_LIMITS.sectionsPerChapter,
     Math.max(SCRIPT_LIMITS.chaptersMin, Math.round((min + max) / 2 / SCENE_EVERY_MS)),
   );
-  // The words a voice of `pace` words a minute says in `ms` of narration, after the tail each scene keeps.
-  const wordsIn = (ms: number, pace = wpm) => ((ms - scenes * NARRATION_TAIL_MS) / 60_000) * pace;
+  const holdMs = ending ? holdOf(ending) : 0;
+  // The words a voice of `pace` words a minute says in `ms` of narration, after the tail each scene keeps and the closing hold.
+  const wordsIn = (ms: number, pace = wpm) => ((ms - scenes * NARRATION_TAIL_MS - Math.max(0, holdMs - NARRATION_TAIL_MS)) / 60_000) * pace;
   const aim = (ms: number) => Math.max(1, Math.round(wordsIn(ms)));
   const uncertainty = rate.takes > 0 ? MEASURED_PACE_UNCERTAINTY : DEFAULT_PACE_UNCERTAINTY;
   // Fewest words that reach the target's start at the fastest pace, and most that stay inside its end at the slowest.
@@ -159,6 +169,7 @@ export function scriptBudget(doc: Production, rate: VoiceRate): ScriptBudget {
     wordsPerPause: Math.round((wpm * NARRATION_TAIL_MS) / 600) / 100,
     words: lowest <= highest ? { min: lowest, max: highest } : { min: one, max: one },
     acceptedWords,
+    ...(holdMs > 0 ? { holdMs } : {}),
   };
 }
 
@@ -422,7 +433,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 export function parseScript(
   output: unknown,
   claims: readonly NarratableClaim[],
-  budget: Pick<ScriptBudget, "wpm" | "targetMs">,
+  budget: Pick<ScriptBudget, "wpm" | "targetMs" | "holdMs">,
   format?: { maxDurationMs: number; fps: number },
 ): ParsedScript {
   const byRef = new Map(claims.map((c) => [c.ref, c.id]));
@@ -496,7 +507,7 @@ export function parseNarratorSection(s: unknown, byRef: ReadonlyMap<string, stri
 export function parseScriptWith(
   output: unknown,
   section: (s: unknown) => ParsedSection,
-  budget: Pick<ScriptBudget, "wpm" | "targetMs">,
+  budget: Pick<ScriptBudget, "wpm" | "targetMs" | "holdMs">,
   format?: { maxDurationMs: number; fps: number },
 ): ParsedScript {
   if (
@@ -584,13 +595,14 @@ export function parseScriptWith(
   const sections = chapters.flatMap((c) => c.sections);
   // A dialogue section only comes with the format, whose frames its planned length is counted in (#477).
   const fps = format?.fps ?? 1;
-  const expected = sections.reduce((sum, section) => sum + expectedSectionMs(section, budget.wpm, fps), 0);
+  const closing = closingMs(sections.at(-1), budget.holdMs ?? 0);
+  const expected = sections.reduce((sum, section) => sum + expectedSectionMs(section, budget.wpm, fps), closing);
   const { min, max } = budget.targetMs;
   if (expected < min || expected > max) {
     const narrated = sections.filter((s) => s.kind === undefined);
     const words = narrated.flatMap((s) => s.lines).reduce((sum, l) => sum + spokenWords(l.text).length, 0);
     const quotedMs = expected - narrated.reduce((sum, s) => sum + narratorSceneMs(s.lines, budget.wpm), 0);
-    const quoted = narrated.length < sections.length || quotedMs > 0 ? ` and about ${Math.round(quotedMs / 1000)} seconds of quoted footage, wordless moments and pauses` : "";
+    const quoted = narrated.length < sections.length || quotedMs > 0 ? ` and about ${Math.round(quotedMs / 1000)} seconds of quoted footage, wordless moments and silence` : "";
     return {
       ok: false,
       message: `the script has ${words} words${quoted}, about ${Math.round(expected / 1000)} seconds at ${budget.wpm} words a minute with the pause after each section, outside the target of ${Math.round(min / 1000)} to ${Math.round(max / 1000)} seconds`,
@@ -606,7 +618,7 @@ export function parseScriptWith(
         (sum, section) =>
           sum +
           Math.max(1, Math.round((plannedSectionMs(section, budget.wpm, format.fps) * format.fps) / 1000)),
-        0,
+        Math.round((closing * format.fps) / 1000),
       );
     const scenesMs = Math.round((frames * 1000) / format.fps);
     if (scenesMs > format.maxDurationMs) {
