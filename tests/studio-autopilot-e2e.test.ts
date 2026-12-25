@@ -59,6 +59,12 @@ let input = "";
 process.stdin.on("data", (c) => (input += c));
 process.stdin.on("end", () => {
   const argv = process.argv.join(" ");
+  if (argv.includes("You are a creative director watching a finished cut")) {
+    const idea = (title, change) => ({ title, scene: "S2", problem: "It is over before it is felt.", fix: "Give it time.", changes: [change] });
+    const answer = { works: "The opening asks a real question.", ideas: [idea("Let the point land", { do: "pause", line: "L2", seconds: 2 }), idea("A plainer title", { do: "title", scene: "S2", text: "Plainly said" })] };
+    process.stdout.write(JSON.stringify({ type: "system", subtype: "init", apiKeySource: "none" }) + "\\n" + JSON.stringify({ type: "result", is_error: false, total_cost_usd: 0.3, result: JSON.stringify(answer) }) + "\\n");
+    return;
+  }
   if (argv.includes("You are the editor sitting beside a video creator")) {
     const calm = !input.includes("Add some music");
     const answer = calm
@@ -353,6 +359,28 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
       });
       await api(`/api/video/productions/${id}/autopilot/resume`, {});
       expect((await settled(waited.passes)).state).toBe("idle");
+
+      // A review of the whole video proposes, and only what is ticked is made (#557).
+      const reviewed = await production();
+      const kept = (await run()).passes;
+      await press("Review my video");
+      await shows("The opening asks a real question.");
+      await shows("Make all 2 improvements");
+      expect((await production()).revision).toBe(reviewed.revision);
+      await (await tab.waitForSelector('::-p-aria([name="Let the point land"][role="checkbox"])', { timeout: 30_000 }))!.click();
+      await press("Make 1 improvement");
+      await until("the improvement", async () => (await production()).production.storyboard.scenes[1].title === "Plainly said");
+      expect((await production()).production.storyboard.scenes[1].cut).toEqual(reviewed.production.storyboard.scenes[1].cut);
+      expect((await settled(kept)).state).toBe("idle");
+      await press("Take this back");
+      await shows("Make 1 improvement");
+      expect((await production()).production.storyboard).toEqual(reviewed.production.storyboard);
+      const again = await until("the pause", async () => {
+        const r = await run();
+        return r.state === "paused_for_history" && !r.active ? r : null;
+      });
+      await api(`/api/video/productions/${id}/autopilot/resume`, {});
+      expect((await settled(again.passes)).state).toBe("idle");
     } finally {
       await tab.close();
     }

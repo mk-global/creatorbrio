@@ -35,6 +35,27 @@ Music is not among them yet (#559), and the assistant says so.
 A new kind of change is added to `Change`, `readChange` and `work` in `changes.ts` and to `prompt.ts` together.
 The list is the boundary: no operation, id or path from the model reaches the store, which checks the change set as it does every other.
 
+## A review of the whole video
+
+**Review my video** has the whole cut looked at as a creative director would, and **Improve it for me** makes what that finds at once (#557).
+Both are asked for by a person and never run by themselves; a video nobody asks about is never reviewed or changed.
+
+A review is one more message of the conversation.
+It is given what a request is given and also what can be counted in the cut (`measures.ts`): how long the narrator goes on without a rest, every rest, the pace of each scene, how long pictures stay, and film whose words have no captions.
+It answers with what works, and at most seven improvements, the most useful first, each with its place, what is wrong for a viewer, what would be done and the changes that do it, from the same closed list.
+Every improvement is worked into a copy of the plan and tried before it is shown, alone; one that cannot be made is asked for once more and otherwise left out, so what is offered can be done.
+
+The person makes one, several or all.
+They are one change, made like any request, with the same questions first, and it is one step to undo.
+An improvement is left out and told when the words, scene, picture or setting it would replace was changed since the review, so nothing is put over newer work.
+One that no longer fits with the others, for example because its scene is removed by another, is told by its title and stays on offer.
+A review clears a graphic only when it still shows the words a new one starts with; what a person wrote or placed is taken away only when they ask.
+Before it is made the video is kept as a named version (`before-<turn>`), and **Go back to the video before this** brings it back after any number of later changes, also after the video was closed; that too is one step, which can be undone.
+
+It judges from the script, the timing and notes on the footage.
+It does not hear the voice or see the film move, and says so under every review.
+On a five minute video a review took a little over two minutes and about US$0.32 at API prices.
+
 ## When it asks first
 
 Most changes are made at once, because they cost nothing and one press takes them back.
@@ -59,7 +80,7 @@ A changed line has its scene narrated again and no other, and the number of char
 Narration is bought by automatic production under the video's own limit, as everywhere ([video-autopilot.md](video-autopilot.md#narration)).
 A change with words to speak says how many are spoken again, so the length that comes of speaking those scenes is accepted with it, and of no others; narration that waits for the person's decision about the length (#402) goes on waiting.
 
-The calls run on the person's Claude subscription or not at all, with at most US$1 of usage a call and 240 seconds.
+The calls run on the person's Claude subscription or not at all, with at most US$1 of usage a call and 240 seconds, and US$2 and 600 seconds for the reading of the whole video a review begins with.
 What a turn used is kept with the conversation and does not count against the video's own production budget.
 Measured on a five minute video, an answer took 3 to 20 seconds and about US$0.05 to US$0.09 at API prices, a whole new opening with new footage under a minute, and the preview followed two to four seconds later.
 
@@ -96,7 +117,8 @@ What they answered is kept with the conversation, so a lesson is offered once.
 |---|---|
 | `GET /api/video/productions/[id]/assistant` | the conversation, and which turn can be taken back |
 | `POST /api/video/productions/[id]/assistant` | asks: `{ text, context?: { frame?, clipId?, words? } }`, answered with 202 and the turn |
-| `POST /api/video/productions/[id]/assistant/[turnId]` | `{ action: "agree" \| "decline" \| "undo" \| "stop" \| "lesson_kept" \| "lesson_left" }` |
+| `POST /api/video/productions/[id]/assistant` | a review: `{ review: "suggest" \| "improve" }`, answered with 202 and the turn |
+| `POST /api/video/productions/[id]/assistant/[turnId]` | `{ action: "agree" \| "decline" \| "undo" \| "stop" \| "go_back" \| "lesson_kept" \| "lesson_left" }`, or `{ action: "apply", ideas }` with the ids of a review's improvements |
 
 A person only; agents are refused.
 Refusals are `busy`, `nothing_to_decide`, `not_undoable` and `not_following` (409, a yes while automatic production is stopped; the question goes on waiting), `no_video` (409, a video with no script or no automatic run) and `not_found` (404).

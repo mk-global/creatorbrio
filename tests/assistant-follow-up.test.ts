@@ -306,6 +306,61 @@ describe("what is undone with an edit (#556)", { timeout: 180_000 }, () => {
   });
 });
 
+describe("a review's improvements and the run (#557)", { timeout: 180_000 }, () => {
+  const idea = (title: string, ...changes: unknown[]) => ({ title, scene: "S1", problem: "It is over before it is felt.", fix: "Give it time.", changes });
+  const reviewed = async (...ideas: unknown[]) => {
+    answers = [{ works: "The first line.", ideas }];
+    await assistant.review(ID, false);
+    await assistant.idle(ID);
+    return (await assistant.view(ID)).turns.at(-1)!;
+  };
+
+  it("finishes the edit before them when the video goes back to what was kept while it was still worked on", async () => {
+    await video(true);
+    const review = await reviewed(
+      idea("Say it plainly", { do: "rewrite", line: "L4", text: "In one small study, people who saw early light fell asleep sooner that same night.", tone: null }),
+      idea("A better title", { do: "title", scene: "S1", text: "A better title" })
+    );
+    const takes = (d: Production) => d.timeline.tracks.find((t) => t.id === "t-narration")!.clips.length;
+    const all = takes(await doc());
+    const waiting = holdNarration();
+    await assistant.apply(ID, review.id, ["idea-1"]);
+    await until(async () => waiting.asked());
+    const second = await assistant.apply(ID, review.id, ["idea-2"]);
+    await assistant.idle(ID);
+    waiting.go();
+    await settled();
+    const bought = engine.requests.length;
+    await assistant.goBack(ID, second.id);
+    expect((await settled()).run.state).toBe("idle");
+    expect(takes(await doc())).toBe(all);
+    expect(engine.requests.length).toBe(bought);
+    expect((await assistant.view(ID)).turns[0].review!.ideas.map((i) => i.made)).toEqual([true, false]);
+  });
+
+  it("offers the version kept before them after a server that ended just as they were stored", async () => {
+    await video(false);
+    const review = await reviewed(idea("A better title", { do: "title", scene: "S1", text: "A better title" }));
+    const title = (await doc()).storyboard!.scenes[0].title;
+    let applied = false;
+    const apply = ws.store.apply.bind(ws.store);
+    const store = vi.spyOn(ws.store, "apply").mockImplementation(async (...args) => {
+      await apply(...args);
+      applied = true;
+      return new Promise(() => undefined);
+    });
+    const turn = await assistantWith().apply(ID, review.id, ["idea-1"]);
+    await until(async () => applied);
+    store.mockRestore();
+    const again = assistantWith();
+    const { turns } = await again.view(ID);
+    expect(turns.at(-1)).toMatchObject({ id: turn.id, state: "changed", kept: true });
+    expect(turns[0].review!.ideas[0].made).toBe(true);
+    await again.goBack(ID, turn.id);
+    expect((await doc()).storyboard!.scenes[0].title).toBe(title);
+  });
+});
+
 describe("a request and the run it relies on (#556)", { timeout: 180_000 }, () => {
   it("keeps a question waiting while production is stopped, and the scene edited by hand as it is", async () => {
     await video(false);

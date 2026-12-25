@@ -1103,5 +1103,28 @@ describe("the assistant beside the editor (#556)", () => {
     expect(undone.body.assistant).toMatchObject({ undoable: null, turns: [{ undone: true }] });
     expect((await history()).current.storyboard!.scenes[0].title).toBe(title);
     expect(JSON.stringify(undone.body)).not.toMatch(/costUsd|proposal|"pid"/);
+
+    // A review (#557) proposes, and a person makes what they choose, keeping the video as it was.
+    expect((await call("assistant", { ...of(id), body: { review: "suggest" } })).status).toBe(401);
+    for (const body of [{ review: "all" }, { review: "suggest", text: "x" }]) expect((await human("assistant", { ...of(id), body })).status).toBe(400);
+    said({ works: "The opening.", ideas: [{ title: "A plainer title", scene: "S1", problem: "It says little.", fix: "Say it.", changes: [{ do: "title", scene: "S1", text: "Said plainly" }] }] });
+    expect((await human("assistant", { ...of(id), body: { review: "suggest" } })).status).toBe(202);
+    await assistantFor(handlers.apiContext()).idle(id);
+    const review = (await human("assistant", of(id))).body.assistant.turns.at(-1);
+    expect(review.review.ideas).toMatchObject([{ id: "idea-1", made: false }]);
+    const at = { params: { id, turnId: review.id } };
+    for (const body of [{ action: "apply" }, { action: "apply", ideas: [] }, { action: "apply", ideas: ["../x"] }, { action: "undo", ideas: ["idea-1"] }]) expect((await human("turn", { ...at, body })).status, JSON.stringify(body)).toBe(400);
+    expect((await human("turn", { ...at, body: { action: "apply", ideas: ["idea-9"] } })).body.error.code).toBe("nothing_to_decide");
+    expect((await human("turn", { ...at, body: { action: "go_back" } })).body.error.code).toBe("not_undoable");
+    await controller().resume(id);
+    await controller().idle(id);
+    expect((await human("turn", { ...at, body: { action: "apply", ideas: ["idea-1"] } })).status).toBe(202);
+    await assistantFor(handlers.apiContext()).idle(id);
+    const made = (await human("assistant", of(id))).body.assistant.turns.at(-1);
+    expect(made, JSON.stringify(made)).toMatchObject({ state: "changed", kept: true });
+    expect((await history()).current.storyboard!.scenes[0].title).toBe("Said plainly");
+    await controller().idle(id);
+    expect((await human("turn", { params: { id, turnId: made.id }, body: { action: "go_back" } })).status).toBe(200);
+    expect((await history()).current.storyboard!.scenes[0].title).toBe(title);
   });
 });

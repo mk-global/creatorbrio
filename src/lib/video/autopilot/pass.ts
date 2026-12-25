@@ -23,7 +23,7 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 
-import { AUTO_LABEL_PREFIX, heldBy, type ProductionOp, type ScopeTarget } from "@/lib/video/production/changes";
+import { AUTO_LABEL_PREFIX, heldBy, isGoingBack, type ProductionOp, type ScopeTarget } from "@/lib/video/production/changes";
 import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, sceneMs, writeBackground, FOOTAGE_PIECE_MS, footagePieces, framesFor, type SceneFootage } from "./materialize";
 import { playbookFacts, withPlaybookJudgeRule, withPlaybookRule } from "@/lib/video-playbook";
 import { footageCandidates } from "@/lib/video/library/composition";
@@ -534,6 +534,8 @@ export class Pass {
    *
    * Taking back an edit that also holds what was made of the edit before it, as when two came quickly, is no pause
    * (#556): nothing automatic production did is undone by it for good, and the earlier edit is still to be followed.
+   * Nor is going back to the video before a review's improvements (#557), which may have been kept while an edit before
+   * them was still being followed.
    */
   private async checkHistory(): Promise<void> {
     const s = this.state;
@@ -543,7 +545,7 @@ export class Pass {
     if (s.generation > from) {
       const history = await this.deps.service.historySince(this.productionId, from);
       if (history.status !== "ok") throw pause("the production's history could not be read, so automatic production paused; press Continue to go on");
-      if (history.latest?.kind === "undo" && this.earlierEditWaits() && this.run.releasedHold !== content) {
+      if (((history.latest?.kind === "undo" && this.earlierEditWaits()) || (history.latest?.kind === "restore_label" && this.wentBack())) && this.run.releasedHold !== content) {
         this.run.historyHold = null;
       } else if (history.latest) {
         this.run.historyHold = { generation: history.latest.generation, content: digest(productionSlice(history.latest.left)) };
@@ -561,6 +563,12 @@ export class Pass {
       this.run.releasedHold = hold.content;
       this.run.historyHold = null;
     }
+  }
+
+  /** Whether the last step went back to the video before a review's improvements. */
+  private wentBack(): boolean {
+    const last = this.state.history.undo.at(-1);
+    return last !== undefined && isGoingBack(last);
   }
 
   /** Whether the edit just taken back had taken in automatic production's work, and the step before it is an edit that has none of its own. */

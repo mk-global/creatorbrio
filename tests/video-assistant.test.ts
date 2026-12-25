@@ -10,11 +10,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Change, Finder } from "@/lib/video/assistant/changes";
 import { refsOf } from "@/lib/video/assistant/digest";
+import { measuresOf } from "@/lib/video/assistant/measures";
 import { VideoAssistant, type AssistantDeps } from "@/lib/video/assistant/editor";
 import type { AssistantTurn } from "@/lib/video/assistant/types";
 import { replacedBy, unchanged } from "@/lib/video/assistant/unchanged";
-import { applyToHistory, beginRun, createHistory, endRun, heldBy, redo, undo, type ProductionHistory, type ProductionOp } from "@/lib/video/production/changes";
+import { applyToHistory, beginRun, createHistory, endRun, heldBy, labelRevision, redo, restoreLabel, undo, type ProductionHistory, type ProductionOp } from "@/lib/video/production/changes";
 import { ELEVENLABS_V4_MODEL } from "@/lib/video/narration/models";
+import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
+import { stepLabel } from "@/lib/video/studio/history-labels";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
 import type { Production, Scene } from "@/types/production";
 
@@ -121,6 +124,16 @@ beforeEach(async () => {
         await beforeUndo?.();
         if (pre.expectedGeneration !== generation) return { status: "generation_mismatch" };
         const out = undo(history, args);
+        history = out.history;
+        return { ...out.result, generation: ++generation };
+      },
+      label: async (_id: string, name: string) => {
+        const out = labelRevision(history, name);
+        history = out.history;
+        return { ...out.result, generation: ++generation };
+      },
+      restoreLabel: async (_id: string, name: string, args: { changeSetId: string; at: string }) => {
+        const out = restoreLabel(history, name, args);
         history = out.history;
         return { ...out.result, generation: ++generation };
       },
@@ -623,5 +636,233 @@ describe("when nothing can be changed (#556)", () => {
     const left = doc().timeline.tracks.flatMap((t) => t.clips.map((c) => c.id));
     expect(left).toContain("mine");
     expect(left).not.toContain("filler");
+  });
+});
+
+describe("a review of the whole video (#557)", () => {
+  const plan = () => JSON.stringify([doc().script, doc().storyboard]);
+  const idea = (title: string, ...changes: unknown[]) => ({ title, scene: "S1", problem: "It is over before it is felt.", fix: "Give it time.", changes });
+  const review = async (improve: boolean, ...replies: unknown[]) => {
+    answers.push(...replies);
+    await assistant.review(ID, improve);
+    await assistant.idle(ID);
+    return (await assistant.view(ID)).turns.at(-1)!;
+  };
+  const settle = async () => {
+    await assistant.idle(ID);
+    return (await assistant.view(ID)).turns;
+  };
+  const LAND = idea("Let it land", { do: "pause", line: "L2", seconds: 2 });
+  const NAME = idea("A better title", { do: "title", scene: "S1", text: "Before dawn" });
+
+  it("counts in the cut what the script does not show: rests, pace, how long pictures stay, and film without captions", () => {
+    const at = structuredClone(doc());
+    const track = (id: string): unknown[] => {
+      if (!at.timeline.tracks.some((t) => t.id === id)) at.timeline.tracks.push({ id, kind: "audio", role: "voice", muted: false, clips: [] } as never);
+      return at.timeline.tracks.find((t) => t.id === id)!.clips;
+    };
+    const fps = at.format.fps;
+    const clip = (kind: string, from: number, to: number, more: object = {}) => ({ kind, id: `${kind}-${from}`, start: from * fps, duration: (to - from) * fps, sceneId: "scene-1", ...more });
+    expect(measuresOf(at)).toEqual([]);
+    track(STUDIO_TRACKS.narration).push(clip("audio", 0, 4), clip("audio", 4.2, 6), clip("audio", 8, 10));
+    track(STUDIO_TRACKS.footage).push(clip("video", 0, 8), clip("video", 8, 12));
+    track(STUDIO_TRACKS.captions).push(clip("graphics", 0, 6, { capability: { id: "captions.timed", version: "1", params: { cues: [{ start: 0, end: 30, text: "x".repeat(90) }] } } }));
+    const told = measuresOf(at).join("\n");
+    expect(told).toContain("Longest without a rest of 0.8 s: 0:00.0-0:06.0 (6 s)");
+    expect(told).toContain("Rests from the narrator: 0:06.0-0:08.0 (2 s). After the last word: 2 s.");
+    expect(told).toContain("2 pictures, 0 of them stills, 6 s each on average. The longest: 0:00.0-0:08.0 (8 s)");
+    expect(told).toContain("1 captions, 90 characters each on average, 1 of more than two short lines.");
+    expect(told).toContain("no music");
+  });
+
+  it("proposes only what can be made, changes nothing by itself, and leaves out what cannot be made", async () => {
+    const before = plan();
+    // One idea names a line that is not there; it is asked for once more, alone, and then left out.
+    const wrong = idea("A line that is not there", { do: "remove_line", line: "L99" });
+    const turn = await review(false, { works: "The first line.", ideas: [LAND, wrong, NAME] }, { ideas: [wrong] });
+    expect(turn).toMatchObject({ state: "answered", reply: "The first line.", review: { works: "The first line." }, changes: [], changeSetId: null });
+    expect(turn.review!.ideas.map((i) => [i.title, i.made, i.changes.length])).toEqual([["Let it land", false, 1], ["A better title", false, 1]]);
+    expect(turn.review!.ideas[0].sceneId).toBe("scene-1");
+    expect(plan()).toBe(before);
+    expect(notified).toEqual([]);
+    expect(heard[1]).toContain("COULD NOT BE MADE");
+    // What is only the server's stays there.
+    expect(JSON.stringify(turn)).not.toMatch(/"work"|"from"|"picks"|costUsd/);
+  });
+
+  it("makes one idea alone and the others later, each as one step, and offers a made one again once it is taken back", async () => {
+    const { id } = await review(false, { works: "The first line.", ideas: [LAND, NAME] });
+    const before = plan();
+    await assistant.apply(ID, id, ["idea-2"]);
+    let turns = await settle();
+    expect(turns.at(-1)).toMatchObject({ state: "changed", asked: "Make this improvement: A better title", kept: true });
+    expect(turns[0].review!.ideas.map((i) => i.made)).toEqual([false, true]);
+    expect(scenes()[0].title).toBe("Before dawn");
+    expect(scenes()[0].cut?.pauses).toBeUndefined();
+    await expect(assistant.apply(ID, id, ["idea-2"])).rejects.toMatchObject({ code: "nothing_to_decide" });
+    await assistant.undo(ID, turns.at(-1)!.id);
+    expect(plan()).toBe(before);
+    turns = await settle();
+    expect(turns[0].review!.ideas.map((i) => i.made)).toEqual([false, false]);
+    await assistant.apply(ID, id, ["idea-1", "idea-2"]);
+    turns = await settle();
+    expect(turns.at(-1)!.changes).toHaveLength(2);
+    expect(turns[0].review!.ideas.every((i) => i.made)).toBe(true);
+  });
+
+  it("improves a video in one press, and goes back to the version before it after later edits too", async () => {
+    const before = plan();
+    const turn = await review(true, { works: "The first line.", ideas: [LAND, NAME] });
+    expect(turn).toMatchObject({ state: "changed", kept: true, reply: "The first line." });
+    expect(turn.review!.ideas.every((i) => i.made)).toBe(true);
+    await ask("And quieter", reply({ do: "voice", scene: "S1", level: "quieter" }));
+    expect((await assistant.view(ID)).undoable).not.toBe(turn.id);
+    await assistant.goBack(ID, turn.id);
+    expect(plan()).toBe(before);
+    const turns = await settle();
+    expect(turns.map((t) => t.undone)).toEqual([true, true]);
+    expect(turns[0].review!.ideas.some((i) => i.made)).toBe(false);
+    // Going back is a step like any other.
+    expect(stepLabel(history.undo.at(-1)!)).toBe("Going back to the video before the improvements");
+    await expect(assistant.goBack(ID, turns[1].id)).rejects.toMatchObject({ code: "not_undoable" });
+  });
+
+  it("never puts an idea over words changed since the review, and still makes the others", async () => {
+    const { id } = await review(false, { works: "The first line.", ideas: [LAND, NAME] });
+    await ask("Shorter", reply({ do: "rewrite", line: "L2", text: "The owner never sleeps in.", tone: null }));
+    await assistant.apply(ID, id, ["idea-1", "idea-2"]);
+    const turn = (await settle()).at(-1)!;
+    expect(turn).toMatchObject({ state: "changed", changes: [expect.stringContaining("Before dawn")] });
+    expect(turn.missed.join()).toContain("Let it land");
+    expect((await settle())[0].review!.ideas.map((i) => i.made)).toEqual([false, true]);
+  });
+
+  it("asks before an idea replaces words the creator wrote, even when that is all it does", async () => {
+    edit([{ op: "editScriptLine", lineId: "line-2", text: "My own words." }]);
+    const PLAIN = idea("Say it plainly", { do: "rewrite", line: "L2", text: "The owner never sleeps in.", tone: null });
+    const turn = await review(true, { works: "The first line.", ideas: [PLAIN] });
+    expect(turn).toMatchObject({ state: "asking", asks: expect.stringContaining("You wrote “My own words.” yourself") });
+    expect(line("line-2")!.text).toBe("My own words.");
+    await assistant.decide(ID, turn.id, true);
+    expect((await settle()).at(-1)).toMatchObject({ state: "changed" });
+    expect(line("line-2")!.text).toBe("The owner never sleeps in.");
+  });
+
+  it("makes the ideas about one scene, or about the whole video, one after the other", async () => {
+    const REST = idea("Another rest", { do: "pause", line: "L1", seconds: 1 });
+    const OPEN = idea("Open on the street", { do: "moment", scene: null, find: "a street", seconds: 3 });
+    const SOFT = idea("Softer throughout", { do: "voice", scene: null, level: "quieter" });
+    const { id, review: found } = await review(false, { works: "The first line.", ideas: [LAND, REST, OPEN, SOFT] }, { picks: { 1: 1 }, fixes: {} });
+    expect(found!.ideas).toHaveLength(4);
+    for (const { id: one } of found!.ideas) {
+      await assistant.apply(ID, id, [one]);
+      expect((await settle()).at(-1)).toMatchObject({ state: "changed", missed: [] });
+    }
+    expect((await settle())[0].review!.ideas.every((i) => i.made)).toBe(true);
+  });
+
+  it("leaves out what was changed while its question waited, and goes on telling it after the yes", async () => {
+    cap = 10;
+    const SAY = idea("Say it plainly", { do: "rewrite", line: "L2", text: "The owner has been awake since three, as on every day of the year.", tone: null });
+    const MORE = idea("Say more", { do: "rewrite", line: "L3", text: "Then, at the worst moment of the morning, the oven fails.", tone: null });
+    const { id } = await review(false, { works: "The first line.", ideas: [SAY, MORE, NAME] });
+    edit([{ op: "editScene", sceneId: "scene-1", patch: { title: "Mine" } }]);
+    await assistant.apply(ID, id, ["idea-1", "idea-2", "idea-3"]);
+    const asking = (await settle()).at(-1)!;
+    expect(asking).toMatchObject({ state: "asking", missed: [expect.stringContaining("A better title")] });
+    edit([{ op: "editScriptLine", lineId: "line-2", text: "My own words." }]);
+    await assistant.decide(ID, asking.id, true);
+    const turns = await settle();
+    expect(turns.at(-1)).toMatchObject({ state: "changed", kept: true, missed: [expect.stringContaining("Say it plainly"), expect.stringContaining("A better title")] });
+    expect([line("line-2")!.text, scenes()[0].title]).toEqual(["My own words.", "Mine"]);
+    expect(turns[0].review!.ideas.map((i) => i.made)).toEqual([false, true, false]);
+  });
+
+  it("knows which ideas are in the video from its history, whoever undid or went back", async () => {
+    const { id } = await review(false, { works: "The first line.", ideas: [LAND, NAME] });
+    await assistant.apply(ID, id, ["idea-1", "idea-2"]);
+    const made = (await settle()).at(-1)!;
+    const ideas = async () => (await assistant.view(ID)).turns[0].review!.ideas.map((i) => i.made);
+    history = undo(history, { changeSetId: "cs-u1", at: AT }).history;
+    expect(await ideas()).toEqual([false, false]);
+    history = redo(history, { changeSetId: "cs-r1", at: AT }).history;
+    expect(await ideas()).toEqual([true, true]);
+    await assistant.goBack(ID, made.id);
+    expect(await ideas()).toEqual([false, false]);
+    // Going back is undone: what it took away is there again.
+    history = undo(history, { changeSetId: "cs-u2", at: AT }).history;
+    expect(await ideas()).toEqual([true, true]);
+    await expect(assistant.apply(ID, id, ["idea-1"])).rejects.toMatchObject({ code: "nothing_to_decide" });
+  });
+
+  it("leaves out an idea whose scene, picture or ending was changed since, and says which", async () => {
+    const GONE = idea("Leave the oven out", { do: "remove_scene", scene: "S2" });
+    const STREET = idea("Show the street", { do: "footage", line: "L1", find: "a street", still: false });
+    const END = idea("End sooner", { do: "ending", hold: 1, fade: 0.5 });
+    const { id, review: found } = await review(false, { works: "The first line.", ideas: [GONE, STREET, END, NAME] }, { picks: { 1: 1 }, fixes: {} });
+    expect(found!.ideas).toHaveLength(4);
+    await ask("Mine", reply({ do: "rewrite", line: "L3", text: "The oven has gone cold again.", tone: null }, { do: "card", line: "L1", text: "4:00" }, { do: "ending", hold: 5, fade: 1 }));
+    await assistant.apply(ID, id, found!.ideas.map((i) => i.id));
+    const turn = (await settle()).at(-1)!;
+    expect(turn).toMatchObject({ state: "changed", changes: ["The title “Before dawn”"] });
+    expect(turn.missed).toHaveLength(3);
+    for (const title of ["Leave the oven out", "Show the street", "End sooner"]) expect(turn.missed.join()).toContain(title);
+    expect(scenes()).toHaveLength(2);
+    expect(doc().storyboard!.structure!.direction!.ending).toEqual({ holdMs: 5_000, fadeMs: 1_000 });
+  });
+
+  it("tells by its title an idea that no longer fits with the others, and offers it again", async () => {
+    const GONE = idea("Leave the oven out", { do: "remove_scene", scene: "S2" });
+    const REST = idea("Rest on the oven", { do: "pause", line: "L3", seconds: 2 });
+    const { id } = await review(false, { works: "The first line.", ideas: [GONE, REST, LAND] });
+    await assistant.apply(ID, id, ["idea-1", "idea-2", "idea-3"]);
+    const turns = await settle();
+    expect(turns.at(-1)!.missed).toEqual([expect.stringContaining("“Rest on the oven”, because it no longer fits")]);
+    expect(turns[0].review!.ideas.map((i) => i.made)).toEqual([true, false, true]);
+  });
+
+  it("clears only the words nobody wrote, never what a person placed, and copes when they are gone", async () => {
+    const track = () => doc().timeline.tracks.find((t) => t.kind === "graphics")!.id;
+    const caption = (id: string, text: string) => ({ op: "insertClip", trackId: track(), clip: { kind: "graphics", id, start: 0, duration: 60, capability: { id: "captions.timed", version: "1.0.0", params: { preset: "sentence", position: "lower", cues: [{ start: 0, end: 60, text }] } }, layer: "front" } }) as never;
+    edit([caption("left-over", "Your caption")]);
+    const CLEAR = idea("Clear the leftover words", { do: "remove_clip", clip: "C1" });
+    const { id } = await review(false, { works: "The first line.", ideas: [CLEAR, NAME] });
+    edit([{ op: "removeClip", clipId: "left-over", ripple: false }]);
+    await assistant.apply(ID, id, ["idea-1", "idea-2"]);
+    expect((await settle()).at(-1)).toMatchObject({ state: "changed", missed: [expect.stringContaining("Clear the leftover words")] });
+    edit([caption("mine", "She came back")]);
+    const again = await review(false, { works: "The first line.", ideas: [CLEAR] }, { ideas: [] });
+    expect(again.review!.ideas).toEqual([]);
+    expect(heard.at(-1)).toContain("was placed by the creator");
+    // Asked for in words, it is taken away.
+    expect((await ask("Remove my caption", reply({ do: "remove_clip", clip: "C1" }))).changes).toEqual(["Removed a caption that reads “She came back”"]);
+  });
+
+  it("keeps the ideas it has when the rest cannot be asked for again, or a search fails", async () => {
+    const wrong = idea("A line that is not there", { do: "remove_line", line: "L99" });
+    const turn = await review(false, { works: "The first line.", ideas: [LAND, wrong] });
+    expect([turn.state, turn.review!.ideas.map((i) => i.title)]).toEqual(["answered", ["Let it land"]]);
+    film.film = async () => Promise.reject(new Error("no search"));
+    const next = await review(false, { works: "The first line.", ideas: [LAND, idea("Show the street", { do: "footage", line: "L1", find: "a street", still: false })] }, { ideas: [] });
+    expect(next.review!.ideas.map((i) => i.title)).toEqual(["Let it land"]);
+  });
+
+  it("is worked on until its ideas are made when it improves the video at once", async () => {
+    const seen: string[] = [];
+    const file = path.join(workdir, "data", "video-assistant", `${ID}.json`);
+    answers.push({ works: "The first line.", ideas: [LAND] });
+    await assistant.review(ID, true);
+    const watch = setInterval(() => void readFile(file, "utf8").then((t) => seen.push(JSON.parse(t).turns[0].state)).catch(() => undefined), 1);
+    await assistant.idle(ID);
+    clearInterval(watch);
+    expect(seen).not.toContain("answered");
+    expect((await assistant.view(ID)).turns[0].state).toBe("changed");
+  });
+
+  it("says so when nothing would make the video better, and offers nothing", async () => {
+    const steps = history.undo.length;
+    const turn = await review(true, { works: "It works as it is.", ideas: [] });
+    expect(turn).toMatchObject({ state: "answered", reply: "It works as it is.", review: { ideas: [] }, changeSetId: null });
+    expect(history.undo).toHaveLength(steps);
   });
 });

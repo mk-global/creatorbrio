@@ -70,12 +70,13 @@ export function typedLines(doc: Production, assistants: ReadonlySet<string>): Se
 
 /**
  * The words a creator wrote themselves that the draft would change or take away without their having asked about them:
- * a request that comes to one line, or that highlighted it, is about that line.
+ * a request that comes to one line, or that highlighted it, is about that line; an idea of a review (`broad`) never is.
  */
-export function typedLost(draft: Draft, typed: ReadonlySet<string>, highlighted?: string): string[] {
+export function typedLost(draft: Draft, typed: ReadonlySet<string>, about: "broad" | { highlighted?: string }): string[] {
+  const highlighted = about === "broad" ? undefined : about.highlighted;
   const now = linesOf(draft.sections);
   const lost = [...linesOf(draft.doc.script?.sections ?? []).values()].filter((l) => now.get(l.id)?.text !== l.text);
-  if (lost.length < 2) return [];
+  if (about !== "broad" && lost.length < 2) return [];
   return lost.filter((l) => typed.has(l.id) && !(highlighted && (l.text.includes(highlighted) || highlighted.includes(l.text)))).map((l) => l.text);
 }
 

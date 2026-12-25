@@ -10,10 +10,10 @@ import { memo } from "react";
 import { Loader2, Undo2 } from "lucide-react";
 
 import type { AssistantTurn } from "@/lib/video/assistant/types";
-import { narrationLabel, workingLabel, type AssistantAction } from "@/lib/video/studio/assistant";
+import { narrationLabel, workingLabel, type TurnAction } from "@/lib/video/studio/assistant";
 import { LessonOffer } from "./LessonOffer";
+import { ReviewView } from "./ReviewView";
 
-export type TurnAction = AssistantAction;
 interface Props {
   turns: readonly AssistantTurn[];
   undoable: string | null;
@@ -21,7 +21,9 @@ interface Props {
   /** What automatic production is doing with the last change. */
   following: string | null;
   disabled: boolean;
-  onAnswer(turnId: string, action: TurnAction): void;
+  /** A request is worked on: only it can be answered, by stopping it. */
+  busy: boolean;
+  onAnswer(turnId: string, action: TurnAction, ideas?: string[]): void;
 }
 
 const SHOWN = 4;
@@ -65,6 +67,7 @@ function Turn({ turn, last, ...p }: { turn: AssistantTurn; last: boolean } & Omi
           <>
             {turn.reply && <p className="whitespace-pre-wrap break-words">{turn.reply}</p>}
             {turn.error && <p className="text-destructive">{turn.error}</p>}
+            {turn.review && <ReviewView review={turn.review} disabled={p.disabled || p.busy || turn.state === "asking"} onApply={(ideas) => p.onAnswer(turn.id, "apply", ideas)} />}
             <Changes changes={turn.changes} />
             {turn.missed.length > 0 && (
               <ul className="mt-1.5 space-y-1 text-xs text-foreground">
@@ -91,10 +94,16 @@ function Turn({ turn, last, ...p }: { turn: AssistantTurn; last: boolean } & Omi
             {turn.undone && <p className="mt-1.5 text-xs text-muted-foreground">Taken back.</p>}
             {turn.lesson && <LessonOffer lesson={turn.lesson} answered={turn.lessonAnswer ?? null} brandId={p.brandId} onAnswer={(said) => p.onAnswer(turn.id, said === "kept" ? "lesson_kept" : "lesson_left")} />}
             {last && turn.state === "changed" && !turn.undone && p.following && <p className="mt-1.5 text-xs text-muted-foreground">{p.following}</p>}
-            {p.undoable === turn.id && (
+            {p.undoable === turn.id && !p.busy && (
               <button type="button" className={`${button} btn-quiet mt-2`} disabled={p.disabled} onClick={() => p.onAnswer(turn.id, "undo")}>
                 <Undo2 className="h-3.5 w-3.5" aria-hidden />
                 Take this back
+              </button>
+            )}
+            {turn.kept && !turn.undone && p.undoable !== turn.id && !p.busy && (
+              <button type="button" className={`${button} btn-quiet mt-2`} disabled={p.disabled} onClick={() => p.onAnswer(turn.id, "go_back")}>
+                <Undo2 className="h-3.5 w-3.5" aria-hidden />
+                Go back to the video before this
               </button>
             )}
           </>
