@@ -13,7 +13,7 @@ import type { Stretch } from "./held-frames";
 
 /** One shot of a scene laid out with pictures, `frames` long: moving footage, a held frame, or a card's words on the brand background. */
 export type SceneShot =
-  | { kind: "film"; frames: number; source: SourceRange }
+  | { kind: "film"; frames: number; source: SourceRange; /** The film's own sound under the narration (#554); absent leaves it silent. */ gainDb?: Keyframe<number>[]; /** It moves on from a frame held before it, let go in a silence (#554). */ released?: true }
   | { kind: "hold"; frames: number; mediaId: string; frameUs: number; framing?: Keyframe<Rect>[] }
   | { kind: "card"; frames: number; text: string };
 
@@ -58,12 +58,12 @@ export interface PictureLayout {
   /** The scene's length, which the shots fill exactly. */
   frames: number;
   pictures: ReadonlyArray<LineTime & { shows: ShownPicture }>;
-  /** The longest piece of moving footage, in frames, and the lengths a stretch of it is cut into. */
+  /** The longest piece of moving footage, in frames, and the lengths a stretch of it, starting so many frames into the scene, is cut into. */
   longest: number;
-  pieces: (frames: number) => number[];
+  pieces: (frames: number, at: number) => number[];
   /** What the film beside a held frame must not show of its video: it stops there. The frame itself is shown all the same. */
   avoid: (mediaId: string) => readonly SourceRange[];
-  /** What else is shown for a length, given what the scene shows already and how many frames into the scene it starts; null when there is nothing. */
+  /** What else is shown for a length or the start of it, given what the scene shows already and how many frames into the scene it starts; null when there is nothing. */
   film: (frames: number, used: readonly SourceRange[], at: number) => SceneShot | null;
 }
 
@@ -125,6 +125,18 @@ function share(gap: number, after: number, before: number, least: number): { aft
 export const shotRanges = (shots: readonly SceneShot[]): SourceRange[] =>
   shots.flatMap((s) => (s.kind === "film" ? [s.source] : s.kind === "hold" ? [{ mediaId: s.mediaId, inUs: s.frameUs, outUs: s.frameUs + 1 }] : []));
 
+/** A time filled with film: one shot, or several where the one chosen is shorter than the time (#554); null when nothing can fill it. */
+export function fillTime(frames: number, at: number, used: readonly SourceRange[], film: PictureLayout["film"]): SceneShot[] | null {
+  const shots: SceneShot[] = [];
+  for (let left = frames; left > 0; ) {
+    const shot = film(left, [...used, ...shotRanges(shots)], at + frames - left);
+    if (!shot || shot.frames < 1) return null;
+    shots.push(shot);
+    left -= shot.frames;
+  }
+  return shots;
+}
+
 /** The shots of a scene with pictures, in order, or null when none can be shown or the rest of the scene cannot be filled. */
 export function layoutPictures(layout: PictureLayout): SceneShot[] | null {
   const { fps, frames } = layout;
@@ -167,11 +179,14 @@ export function layoutPictures(layout: PictureLayout): SceneShot[] | null {
   const shots: SceneShot[] = [];
   for (const [i, gap] of gaps.entries()) {
     if (gap.after) shots.push({ kind: "film", frames: gap.afterFrames, source: gap.after });
-    for (const length of gap.fill > 0 ? layout.pieces(gap.fill) : []) {
-      const shot = layout.film(length, used, shots.reduce((sum, s) => sum + s.frames, 0));
-      if (!shot) return null;
-      used.push(...shotRanges([shot]));
-      shots.push(shot);
+    const before = shots.reduce((sum, s) => sum + s.frames, 0);
+    let at = before;
+    for (const length of gap.fill > 0 ? layout.pieces(gap.fill, before) : []) {
+      const filled = fillTime(length, at, used, layout.film);
+      if (!filled) return null;
+      at += length;
+      used.push(...shotRanges(filled));
+      shots.push(...filled);
     }
     if (gap.before) shots.push({ kind: "film", frames: gap.beforeFrames, source: gap.before });
     const window = windows[i];

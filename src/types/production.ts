@@ -31,9 +31,11 @@ import type { ResearchDossier } from "./research";
  * (`VisualPlan.pictures`); version 10 (#514) adds the picture shares to the
  * playbook's mix (`brief.playbook.mix.pictures`); version 11 (#537) adds
  * research sources made from notes of what is seen in footage
- * (`ResearchSource.retrievedBy`). Older documents migrate unchanged.
+ * (`ResearchSource.retrievedBy`); version 12 (#554) adds a video's direction
+ * (`StoryStructure.direction`) and a scene's cut (`Scene.cut`). Older
+ * documents migrate unchanged.
  */
-export const PRODUCTION_SCHEMA_VERSION = 11 as const;
+export const PRODUCTION_SCHEMA_VERSION = 12 as const;
 
 export const WORKFLOWS = ["footage", "script", "hybrid"] as const;
 export type Workflow = (typeof WORKFLOWS)[number];
@@ -402,6 +404,47 @@ export interface StoryStructure {
   rationale: string;
   /** What the video's story is, as its writer planned it (#515); absent when no story was planned. */
   plan?: StoryPlan;
+  /** How the whole video is cut and sounds (#554); absent for a video made before it, which keeps the cut it has. */
+  direction?: VideoDirection;
+}
+
+/** How much of the film's own sound is heard under narration: none, a room tone, or a presence. */
+export const FILM_SOUNDS = ["off", "quiet", "present"] as const;
+export type FilmSound = (typeof FILM_SOUNDS)[number];
+
+/** How a whole video is cut and sounds (#554), realized scene by scene; a scene's own `cut` comes before it. */
+export interface VideoDirection {
+  filmSound: FilmSound;
+  /** Whether the film's own words are captioned while they are heard. */
+  dialogueCaptions: boolean;
+  /** How long the last picture stays after the last word, and how much of that fades to black; null ends as before. */
+  ending: { holdMs: number; fadeMs: number } | null;
+}
+
+/**
+ * How one scene is cut (#554), in the plan and not on its clips, so automatic
+ * production realizes it and keeps it through every later pass. Lines it
+ * names that are gone, or not narrated, are passed over.
+ */
+export interface SceneCut {
+  /** The silence the viewer hears after a narrated line, in place of the voice's own; after the scene's last line, before the next scene. */
+  pauses?: Array<{ lineId: string; ms: number }>;
+  /** A stretch of film that plays by itself, with its own sound: for a scene without lines. */
+  moment?: SourceRange;
+  /** Film kept before and after the words a scene quotes. */
+  room?: { beforeMs: number; afterMs: number };
+  /** The film's sound under this scene's narration, in place of the video's. */
+  filmSound?: FilmSound;
+  /** The film to show while a line is said, in place of what was chosen for it. */
+  footage?: PinnedFootage[];
+}
+
+/** A moment of film for a narrated line: the stretch it lies in, its picture, and whether that picture is held. */
+export interface PinnedFootage {
+  lineId: string;
+  source: SourceRange;
+  atUs: number;
+  hold?: true;
 }
 
 /** How a beat follows from the one before it; the first one opens. */
@@ -430,6 +473,8 @@ export interface Scene {
   audio: AudioPlan;
   captions: { presetId?: string; emphasisWordIds: string[]; hidden?: boolean };
   transitionIn?: TransitionRef;
+  /** How it is cut (#554); absent leaves every choice to automatic production. */
+  cut?: SceneCut;
   slots: AssetSlot[];
   status: SceneStatus;
   approvals: Approval[];
@@ -509,6 +554,14 @@ export interface Realization {
   materializedAtRevision: number;
   fingerprint: string;
   diverged: boolean;
+  /** How a narrated scene cut the new way (#554) laid its take, so its captions can follow the take however its clips are trimmed, split or moved since. */
+  take?: LaidTake;
+}
+
+/** A take as realization laid it: each clip that played it, `at` frames after the scene's start, with the part of the take it played. */
+export interface LaidTake {
+  mediaId: string;
+  pieces: Array<{ at: number; inUs: number; outUs: number }>;
 }
 
 export interface StoryboardFrame {

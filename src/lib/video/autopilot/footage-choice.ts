@@ -76,6 +76,8 @@ export interface LineFootage {
   lineId: string;
   moments: ChosenMoment[];
   why: string;
+  /** Put there by the scene's plan (#554): shown while its own line is said, and under no other. */
+  pinned?: true;
 }
 
 export const FOOTAGE_SEARCH_SYSTEM_PROMPT = `You prepare a search for footage. A video is made from films, and under its narration the viewer sees moments of those films. Each moment is filed as a librarian's note of what is seen, who is there and who speaks, by name, an interpretation, the feeling, how it is told (as it happens, or as a memory, a dream or a recap) and its pictures: what each shows and what it could stand for elsewhere.
@@ -380,21 +382,26 @@ export interface FilmRules {
   shotsOf: ShotsOf;
   /** Every moment chosen in the video, kept for its own line while there is other footage, or at least its picture. */
   all?: readonly ChosenMoment[];
+  /** Whether a shot shorter than the time is shown for as long as it lasts (#554), in a video or a scene whose plan directs its cut; otherwise its picture is held, as before. */
+  shorter?: boolean;
 }
 
 /**
- * What is shown for a time in a scene: `frames` long, `at` frames after its start. The line said in the middle of it
+ * What is shown for a time in a scene: `frames` long, or less where the shot chosen is shorter (the caller asks again for the rest), `at` frames after its start. The line said in the middle of it
  * gives the moments, in turn, a line without any the nearest earlier line's, else the next one's. A moment is shown by
  * the shot around its picture (`aroundPicture`), or by the picture itself, held, where that was chosen or no stretch
  * around it is clear of what must not be shown; once it is on screen already, by the footage nearest it in its scene.
  * A moment of a video the library cannot read now, as when its drive is away, is passed over, never held as a picture.
  */
-export function chosenFilm(library: SourceLibrary, chosen: readonly LineFootage[], times: ReadonlyArray<LineTime & { lineId: string }>, fps: FrameRate, { never, asides = () => [], shotsOf, all = [] }: FilmRules): (frames: number, used: readonly SourceRange[], at: number) => Exclude<SceneShot, { kind: "card" }> | null {
+export function chosenFilm(library: SourceLibrary, chosen: readonly LineFootage[], times: ReadonlyArray<LineTime & { lineId: string }>, fps: FrameRate, { never, asides = () => [], shotsOf, all = [], shorter = false }: FilmRules): (frames: number, used: readonly SourceRange[], at: number) => Exclude<SceneShot, { kind: "card" }> | null {
   const byLine = new Map(chosen.map((l) => [l.lineId, l.moments]));
   const own = times.map((t) => byLine.get(t.lineId) ?? []);
+  const pinned = new Set(chosen.filter((l) => l.pinned).map((l) => l.lineId));
+  /** What a line shares with those without their own. */
+  const lent = times.map((t, i) => (pinned.has(t.lineId) ? [] : own[i]));
   const momentsAt = (frame: number): ChosenMoment[] => {
     const i = Math.max(0, times.findLastIndex((t) => t.from <= frame));
-    return own[i]?.length ? own[i] : (own.slice(0, i).findLast((m) => m.length > 0) ?? own.slice(i).find((m) => m.length > 0) ?? []);
+    return own[i]?.length ? own[i] : (lent.slice(0, i).findLast((m) => m.length > 0) ?? lent.slice(i).find((m) => m.length > 0) ?? []);
   };
   return (frames, used, at) => {
     const durationUs = framesToSourceSpanUs(frames, fps);
@@ -416,6 +423,12 @@ export function chosenFilm(library: SourceLibrary, chosen: readonly LineFootage[
       for (const kept of [[...keep(m), ...aside(m)], [...picturesOf(others(m)), ...aside(m)], []]) {
         const source = aroundPicture(library, m, durationUs, [...exclude, ...kept], shotsOf);
         if (source) return { kind: "film", frames, source };
+      }
+      // Its shot is shorter than the time: it is shown for as long as it lasts, and the rest of the time is asked for again.
+      const least = Math.ceil(LEAST_SECONDS * fps);
+      for (let part = frames - least; shorter && part >= least; part -= Math.ceil(fps / 4)) {
+        const source = aroundPicture(library, m, framesToSourceSpanUs(part, fps), [...exclude, ...picturesOf(others(m)), ...aside(m)], shotsOf);
+        if (source) return { kind: "film", frames: part, source };
       }
       const around = aroundUs(shotsOf(m.mediaId), m.atUs);
       if (!exclude.some((r) => overlaps(around, r))) return held;
@@ -441,17 +454,18 @@ export function chosenFilm(library: SourceLibrary, chosen: readonly LineFootage[
 export function footageCuts(times: ReadonlyArray<LineTime & { lineId: string }>, chosen: readonly LineFootage[], frames: number, longest: number, fps: FrameRate): number[] {
   const least = Math.min(frames, Math.ceil(LEAST_SECONDS * fps));
   const count = new Map(chosen.map((l) => [l.lineId, l.moments.length]));
-  const windows: Array<{ from: number; to: number; moments: number }> = [];
+  const pinned = new Set(chosen.filter((l) => l.pinned).map((l) => l.lineId));
+  const windows: Array<{ from: number; to: number; moments: number; pinned: boolean }> = [];
   times.forEach((t, i) => {
     const from = i === 0 ? 0 : t.from;
     const to = i === times.length - 1 ? frames : t.to;
     const last = windows.at(-1);
     const moments = count.get(t.lineId) ?? 0;
     // A line without its own moments goes on with the pictures before it, and one too short to be seen shares them.
-    if (last && (moments === 0 || to - from < least || last.to - last.from < least)) {
+    if (last && ((moments === 0 && !last.pinned) || to - from < least || last.to - last.from < least)) {
       last.to = to;
       last.moments = Math.max(last.moments, moments);
-    } else windows.push({ from, to, moments });
+    } else windows.push({ from, to, moments, pinned: pinned.has(t.lineId) });
   });
   return windows.flatMap(({ from, to, moments }) => {
     const length = to - from;

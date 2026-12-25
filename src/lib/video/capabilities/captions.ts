@@ -12,6 +12,8 @@
  *   position  "lower": the box sits at the bottom of the safe zone (the
  *             caption band); "center": the box is centred in the safe zone.
  *   accent    optional `#rrggbb`, default `#ffd23f` (warm yellow).
+ *   wrap      optional "balanced": lines of about the same length, so a last
+ *             word is not left alone on one (#554).
  *   cues      at most 500 cues `{ start, end, text }`: `start` a whole frame
  *             from 0, `end` a whole frame after `start` and at most the
  *             clip's length, `text` 1 to 120 characters (code points) once
@@ -45,16 +47,19 @@ export interface TimedCaptions {
   preset: "kinetic" | "sentence";
   position: "lower" | "center";
   accent: string;
+  /** Lines of about the same length, so a last word is never left alone on one; absent, a line is filled before the next begins (#554). */
+  wrap?: "balanced";
   cues: ClipCaptionCue[];
 }
 
 function parse(params: JsonValue, clip: ClipFrame): ParseResult<TimedCaptions> {
   const r = new Reader();
-  const o = r.object(params, "", ["preset", "position", "cues"], ["accent"]);
+  const o = r.object(params, "", ["preset", "position", "cues"], ["accent", "wrap"]);
   if (!o) return { ok: false, issues: r.issues };
   const preset = "preset" in o ? r.oneOf(o.preset, "/preset", ["kinetic", "sentence"] as const) : null;
   const position = "position" in o ? r.oneOf(o.position, "/position", ["lower", "center"] as const) : null;
   const accent = "accent" in o ? r.color(o.accent, "/accent") : DEFAULT_ACCENT;
+  const wrap = "wrap" in o ? r.oneOf(o.wrap, "/wrap", ["balanced"] as const) : null;
   const cues: ClipCaptionCue[] = [];
   const list = "cues" in o ? r.array(o.cues, "/cues", CAPTION_LIMITS.cues) : null;
   let words = 0;
@@ -75,7 +80,7 @@ function parse(params: JsonValue, clip: ClipFrame): ParseResult<TimedCaptions> {
   });
   if (words > CAPTION_LIMITS.words) r.add("/cues", `at most ${CAPTION_LIMITS.words} words in all are allowed`);
   if (!r.ok || preset === null || position === null || accent === null) return { ok: false, issues: r.issues };
-  return { ok: true, value: { preset, position, accent, cues } };
+  return { ok: true, value: { preset, position, accent, ...(wrap ? { wrap } : {}), cues } };
 }
 
 /**
@@ -161,7 +166,7 @@ function emit(params: TimedCaptions, ctx: EmitContext): Emitted {
     showKeyframes(`${c}-show`),
     `.${c} { position: absolute; left: 0; top: 0; width: ${ctx.canvas.width}px; height: ${ctx.canvas.height}px; visibility: hidden; animation: ${showWindow(`${c}-show`, startFrame, ctx.durationFrames, fps)} }`,
     `.${c}-q { position: absolute; left: ${ctx.safeZone.left}px; width: ${zone.width}px; ${box}; box-sizing: border-box; padding: ${padY}px ${padX}px; display: flex; flex-direction: column; align-items: center; visibility: hidden }`,
-    `.${c}-l { max-height: ${CAPTION_LAYOUT.lines * lineHeight}px; overflow: hidden; width: 100%; text-align: center; font-family: ${ctx.fontFamily}; font-weight: ${kinetic ? 800 : 700}; font-size: ${size}px; line-height: ${lineHeight}px; overflow-wrap: anywhere; ${OUTLINED_TEXT} }`,
+    `.${c}-l { max-height: ${CAPTION_LAYOUT.lines * lineHeight}px; overflow: hidden; width: 100%; text-align: center; font-family: ${ctx.fontFamily}; font-weight: ${kinetic ? 800 : 700}; font-size: ${size}px; line-height: ${lineHeight}px; overflow-wrap: anywhere;${params.wrap ? " text-wrap: balance;" : ""} ${OUTLINED_TEXT} }`,
   ];
   if (kinetic) {
     css.push(
@@ -210,7 +215,7 @@ export const TIMED_CAPTIONS: CapabilityDefinition<TimedCaptions> = {
   describe: "Captions from timed cues of text, word by word (kinetic) or a sentence at a time, inside the safe zone.",
   parse,
   captionCues: (params) => params.cues.map((cue) => ({ ...cue })),
-  recaption: (params, text, durationFrames) => ({ preset: params.preset, position: params.position, accent: params.accent, cues: cuesOfText(text, durationFrames) }),
-  retime: (params, cues) => ({ preset: params.preset, position: params.position, accent: params.accent, cues: cues.map((c) => ({ start: c.start, end: c.end, text: c.text })) }),
+  recaption: (params, text, durationFrames) => ({ preset: params.preset, position: params.position, accent: params.accent, ...(params.wrap ? { wrap: params.wrap } : {}), cues: cuesOfText(text, durationFrames) }),
+  retime: (params, cues) => ({ preset: params.preset, position: params.position, accent: params.accent, ...(params.wrap ? { wrap: params.wrap } : {}), cues: cues.map((c) => ({ start: c.start, end: c.end, text: c.text })) }),
   emit,
 };

@@ -64,10 +64,10 @@
  */
 import type { CapabilityCatalog, CapabilityDefinition, MediaPicture } from "@/lib/video/capabilities/types";
 import type { MediaRecord } from "@/lib/video/media/registry";
-import { captionShown, isAutomaticCaption, NARRATION_GENERATOR_ID, playedWords, sceneLines, takeSaysOnly, wordCues, type CaptionShown, type TakeWord, type TakeWords, type TimedWord } from "@/lib/video/production/narration";
+import { captionShown, directsCut, isAutomaticCaption, NARRATION_GENERATOR_ID, playedWords, sceneLines, takeSaysOnly, wordCues, type CaptionShown, type TakeWord, type TakeWords, type TimedWord } from "@/lib/video/production/narration";
 import { narratableClaimIds } from "@/lib/video/production/claims";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
-import type { AudioClip, FrameRate, GraphicsClip, Keyframe, MediaKind, Production, StillClip, Track, VideoClip } from "@/types/production";
+import type { AudioClip, FrameRate, GraphicsClip, Keyframe, LaidTake, MediaKind, Production, StillClip, Track, VideoClip } from "@/types/production";
 import { buildEnvelope, type Interval } from "./audio-envelope";
 import { coverPlacement, displaySize, framingWindows } from "./placement";
 import {
@@ -146,12 +146,19 @@ function inTimelineOrder<C extends { start: number }>(clips: readonly C[]): { cl
   return clips.map((clip, index) => ({ clip, index })).sort((a, b) => a.clip.start - b.clip.start || a.index - b.index);
 }
 
+/** A word said at a timeline frame, with the word of its take it is. */
+type SpokenWord = TimedWord & { from: TakeWord };
+
 /** What a narrated scene's heard takes say (#348): their words at the frames they are said, the scene's take as made, and whether a person moved a take. */
 interface SceneSpeech {
-  /** The words the scene's heard takes play, by frame, each with the word of its take it plays. */
-  words: Array<TimedWord & { from: TakeWord }>;
+  /** The words the scene's heard takes play, by frame. */
+  words: SpokenWord[];
   take: readonly TakeWord[];
   moved: boolean;
+  /** How this scene's captions are broken when made again, as realization breaks them (#554). */
+  phrased: { fps: number } | null;
+  /** How realization laid this take, when its scene records it (#554). */
+  laid?: LaidTake;
 }
 
 /** Whether two parsed parameter sets of one captions capability carry the same cues, which is what a caption shows. */
@@ -316,7 +323,7 @@ class Compilation {
       if (!definition.captionCues || !definition.retime) return;
       const words = this.remadeFrom(clip, definition.captionCues(value), said);
       if (words) {
-        const timed = wordCues(words, clip.start, clip.start + clip.duration);
+        const timed = wordCues(words, clip.start, clip.start + clip.duration, said.phrased);
         if (timed === null || timed.length === 0) return;
         const again = { ...clip.capability, params: definition.retime(value, timed) };
         const reparsed = definition.parse(again.params, frame);
@@ -396,18 +403,32 @@ class Compilation {
     if (played.length === 0) return said.words;
     if (!said.moved) return null;
     const end = clip.start + clip.duration;
-    // Realization's cues for this window: of the whole take laid from the clip's start, or, for the later half of a
-    // clip split where a cue began, of the take laid so that half's first word is said at its start (#366).
+    // Realization's words with the take's start at `origin`: in the pieces it was laid in, whatever became of their clips
+    // since (#554), else whole.
+    const { laid } = said;
+    const realizedAt = (origin: number) =>
+      laid
+        ? laid.pieces.flatMap((p) => this.spoken({ start: origin + p.at, source: p }, said.take, "clip"))
+        : this.spoken({ start: origin, source: { inUs: 0, outUs: Number.POSITIVE_INFINITY } }, said.take, null);
+    // Realization's cues for this window: of the take laid from the clip's start, or, for the later half of a clip split
+    // where a cue began, of the take laid so that half's first word is said at its start (#366).
     // Each layout names the take's word its window begins with.
-    const origins = [{ origin: clip.start, first: 0 }, ...startsIn(said.take).filter((i) => i > 0).map((i) => ({ origin: clip.start - Math.round((said.take[i].startUs * this.fps) / 1_000_000), first: i }))];
+    const whole = realizedAt(0);
+    const origins = [{ origin: clip.start, first: said.take[0] }, ...startsIn(whole).filter((i) => i > 0).map((i) => ({ origin: clip.start - whole[i].frame, first: whole[i].from }))];
     const own = JSON.stringify(cues.map((c) => ({ start: c.startFrame, end: c.endFrame, text: c.text })));
-    const realized = origins.find(({ origin }) => JSON.stringify(wordCues(playedWords({ start: origin, source: { inUs: 0, outUs: Number.POSITIVE_INFINITY } }, said.take, this.fps), clip.start, end)) === own);
+    const phrased = laid ? { fps: this.fps } : null;
+    const realized = origins.find(({ origin }) => JSON.stringify(wordCues(realizedAt(origin), clip.start, end, phrased)) === own);
     if (!realized) return null;
     // This clip's words are where that word is played now; when it no longer begins them, the place said nearest the clip's start.
     const at =
-      played.find((i) => said.words[i].from === said.take[realized.first]) ??
+      played.find((i) => said.words[i].from === realized.first) ??
       played.reduce((best, i) => (Math.abs(said.words[i].frame - clip.start) < Math.abs(said.words[best].frame - clip.start) ? i : best));
-    return said.words.slice(at, at + stored.length).map((w) => ({ text: w.text, frame: Math.min(Math.max(w.frame, clip.start), end - 1) }));
+    return said.words.slice(at, at + stored.length).map((w) => ({ text: w.text, frame: Math.min(Math.max(w.frame, clip.start), end - 1), ...(w.until !== undefined ? { until: w.until } : {}) }));
+  }
+
+  /** The words of a take that a clip plays, each with the word of the take it is. */
+  private spoken(clip: Parameters<typeof playedWords>[0], take: readonly TakeWord[], until: "clip" | null): SpokenWord[] {
+    return take.flatMap((from) => playedWords(clip, [from], this.fps, until).map((w) => ({ ...w, from })));
   }
 
   /** Which takes are heard, by the narration rule, and the words each scene's heard takes play (#348). */
@@ -436,11 +457,15 @@ class Compilation {
           return;
         }
         if (track.muted) return;
-        const speech: SceneSpeech = heard.get(scene!.id) ?? { words: [], take: words!, moved: false };
-        speech.words.push(...words!.flatMap((from: TakeWord) => playedWords(clip, [from], this.fps).map((w) => ({ ...w, from }))));
-        // A person moved it if its words are no longer said from where its scene's other clips begin.
+        const directed = directsCut(this.production, scene!);
+        const speech: SceneSpeech = heard.get(scene!.id) ?? { words: [], take: words!, moved: false, phrased: directed ? { fps: this.fps } : null, laid: scene!.realization?.take?.mediaId === clip.source.mediaId ? scene!.realization.take : undefined };
+        speech.words.push(...this.spoken(clip, words!, directed ? "clip" : null));
+        // A person moved it if its words are no longer said from where its scene's other clips begin, or, for a take
+        // laid in pieces, from where its piece was laid after them: a trim, a split or a fade leaves that as it was (#554).
         const begins = Math.min(...this.production.timeline.tracks.flatMap((t) => t.clips.filter((c) => c.sceneId === scene!.id && c !== clip).map((c) => c.start)));
-        speech.moved ||= clip.provenance.by !== "system" && clip.start - Math.round((clip.source.inUs * this.fps) / 1_000_000) !== begins;
+        const frameOf = (us: number) => Math.round((us * this.fps) / 1_000_000);
+        const piece = speech.laid?.pieces.findLast((p) => p.inUs <= clip.source.inUs);
+        speech.moved ||= clip.provenance.by !== "system" && clip.start - frameOf(clip.source.inUs) !== begins + (piece ? piece.at - frameOf(piece.inUs) : 0);
         heard.set(scene!.id, speech);
       });
     });

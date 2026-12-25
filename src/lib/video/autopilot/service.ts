@@ -27,7 +27,7 @@
  * and admission, so this object adds no authority the engine does not grant.
  */
 import { randomUUID } from "node:crypto";
-import { access } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 
 import { compile } from "@/lib/video/render/compile";
 import type { CompileResult } from "@/lib/video/render/plan";
@@ -185,6 +185,13 @@ export class ProductionService {
     if (record?.kind !== "video") return null;
     const file = this.#media.derivedPath(record, "proxy.mp4");
     return access(file).then(() => file, () => null);
+  }
+
+  /** A narration take's audio, or null when it is not there to read (#554). */
+  async narrationAudio(mediaId: string): Promise<Buffer | null> {
+    const record = await this.#media.get(mediaId);
+    if (record?.provenance.origin.kind !== "generated") return null;
+    return readFile(this.#media.originalPath(record)).catch(() => null);
   }
 
   /** The upright size of a registered video's picture, which a held frame is framed in (#513); null when it has none on record. */

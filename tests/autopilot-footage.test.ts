@@ -164,12 +164,12 @@ describe("footage chosen for what the narration means", { timeout: 120_000 }, ()
     const said = d.timeline.tracks.find((t) => t.id === "t-images")!.clips.filter((c) => c.sceneId === second.id);
     expect(lantern.start - said[0].start).toBeGreaterThan(5 * d.format.fps);
     expect(shows(film(d, third.id)[0], 34)).toBe(true);
-    // The pictures fill each scene exactly, muted under the narration, and never show the title from 4 to 8 s.
+    // The pictures fill each scene exactly, never as loud as the narration, and never show the title from 4 to 8 s.
     for (const scene of [second, third]) {
       const clips = film(d, scene.id);
       for (const [i, c] of clips.entries()) {
         if (i > 0) expect(c.start).toBe(clips[i - 1].start + clips[i - 1].duration);
-        expect(c.audio?.gainDb).toEqual([{ frame: 0, value: -96 }]);
+        expect(c.audio?.gainDb.every((k) => k.value <= -10)).toBe(true);
         expect(c.source.outUs <= 4 * S || c.source.inUs >= 8 * S).toBe(true);
       }
     }
@@ -634,7 +634,7 @@ describe("footage chosen for what the narration means", { timeout: 120_000 }, ()
     const earlier = await pass({ chooses: false });
     expect([bought("footage.search"), earlier.report.footage]).toEqual([0, undefined]);
     const nearness = film(await doc(), "scene-2").map((c) => c.id);
-    expect(nearness[0]).toBe("scene-2-footage-1");
+    expect(nearness[0]).toBe("scene-2-shot-1");
 
     const l = ledger();
     await l.updateRun((r) => ({ ...r!, source: { collectionId: COLLECTION, choosesFootage: true } }));

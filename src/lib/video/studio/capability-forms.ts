@@ -100,6 +100,8 @@ export interface CaptionsDraft {
   preset: "kinetic" | "sentence";
   position: "lower" | "center";
   accent: string;
+  /** How automatic production wraps its lines: no field of the form, and kept by a Save. */
+  wrap?: JsonValue;
   cues: CueDraft[];
 }
 
@@ -152,7 +154,7 @@ export function draftFromParams(kind: GraphicKind, params: JsonValue): GraphicDr
         if (!isObj(cue) || typeof cue.text !== "string") return null;
         cues.push({ start: frameText(cue.start), end: frameText(cue.end), text: cue.text });
       }
-      return { kind, preset, position, accent, cues };
+      return { kind, preset, position, accent, ...(params.wrap === undefined ? {} : { wrap: params.wrap }), cues };
     }
   }
 }
@@ -179,6 +181,7 @@ export function paramsFromDraft(draft: GraphicDraft): JsonValue {
         preset: draft.preset,
         position: draft.position,
         accent: draft.accent,
+        ...(draft.wrap === undefined ? {} : { wrap: draft.wrap }),
         cues: draft.cues.map((cue) => ({ start: frameValue(cue.start), end: frameValue(cue.end), text: cue.text })),
       };
   }
