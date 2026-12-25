@@ -14,7 +14,7 @@ import { newEditProduction, STUDIO_TRACKS } from "@/lib/video/production/new-pro
 import { durationMatchesSourceSpan } from "@/lib/video/production/time";
 import type { LedgerMedia } from "@/lib/video/production/invariants";
 import { libraryOrder } from "@/lib/video/studio/media-library";
-import { mediaInProduction, mediaLabel, mediaName, placeMedia, STILL_SECONDS, trackEnd, wholeFrames } from "@/lib/video/studio/media-placement";
+import { mediaInProduction, mediaLabel, mediaName, placeMedia, planMusic, STILL_SECONDS, trackEnd, wholeFrames } from "@/lib/video/studio/media-placement";
 import type { MediaView, ProductionOp } from "@/lib/video/studio/types";
 import type { FrameRate, Production } from "@/types/production";
 
@@ -63,6 +63,29 @@ function place(production: Production, m: MediaView, clipId: string): { summary:
 }
 
 const clipsOn = (p: Production, trackId: string) => p.timeline.tracks.find((t) => t.id === trackId)!.clips;
+
+describe("using a file as music (#559)", () => {
+  const SONG = media("audio", hex("d"), 90_000_000, "slow.m4a");
+  const planned = (): Production => ({ ...fresh(), storyboard: { structure: { formula: "x", hook: "", payoff: "", cta: null }, scenes: [], approvedAt: null } as unknown as Production["storyboard"] });
+
+  it("puts it in the plan for the whole video, and takes away what was placed by hand", () => {
+    const { ops } = planMusic(planned(), SONG)!;
+    expect(ops).toEqual([
+      { op: "addMedia", media: { mediaId: SONG.mediaId, role: "music", label: "slow.m4a" } },
+      { op: "setStoryStructure", structure: expect.objectContaining({ music: { mediaId: SONG.mediaId, level: "quiet", scenes: null } }) },
+    ]);
+    const byHand = commit(fresh(), place(fresh(), AUDIO, "mine").ops, AUDIO);
+    expect(planMusic({ ...byHand, storyboard: planned().storyboard }, SONG)!.ops).toContainEqual({ op: "removeClip", clipId: "mine", ripple: false });
+  });
+
+  it("offers it only in a video with a plan, for a person's own file whose use is on record and that is long enough", () => {
+    expect(planMusic(fresh(), SONG)).toBeNull();
+    expect(planMusic(planned(), AUDIO)).toBeNull();
+    expect(planMusic(planned(), VIDEO)).toBeNull();
+    expect(planMusic(planned(), { ...SONG, provenance: { ...SONG.provenance, rights: { ...SONG.provenance.rights, status: "unknown" } } } as MediaView)).toBeNull();
+    expect(planMusic(planned(), { ...SONG, provenance: { ...SONG.provenance, origin: { kind: "generated" } } } as unknown as MediaView)).toBeNull();
+  });
+});
 
 describe("adding media to the timeline", () => {
   it("lists a video as a-roll and places it on the footage track over the whole media", () => {

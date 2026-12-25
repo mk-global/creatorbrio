@@ -23,14 +23,15 @@ What is listed as changed is written by the server from the change itself, never
 
 ## What it can change
 
-Pauses, the room around a quotation, film that plays by itself, quotations from the film, the words of a line and how it is said, lines and scenes added, removed or moved, footage and cards under a line, titles, captions, the level of the narrator and of the film's sound, and how the video ends.
+Pauses, the room around a quotation, film that plays by itself, quotations from the film, the words of a line and how it is said, lines and scenes added, removed or moved, footage and cards under a line, titles, captions, the level of the narrator and of the film's sound, the creator's own music (#559), and how the video ends.
 
 Everything is a change to the plan, never to clips, so a scene stays one that automatic production can cut again.
 Clips placed by hand outside scenes can be removed, and are otherwise never changed.
 When scenes go or change places, such a clip keeps its place in the film: it moves with the scene it starts in, or with the end when it comes after the last one.
 Over a scene that is taken out it starts where the film goes on, and the answer says so.
 When it would then lie on another clip of its track, nothing is changed and the answer names it.
-Music is not among them yet (#559), and the assistant says so.
+Music is only ever a file the creator brought to the media library, whose names and lengths the model is told; it cannot find or make any, nor hear what one sounds like.
+Asking for music replaces what was placed on the music track by hand, and says so.
 
 A new kind of change is added to `Change`, `readChange` and `work` in `changes.ts` and to `prompt.ts` together.
 The list is the boundary: no operation, id or path from the model reaches the store, which checks the change set as it does every other.

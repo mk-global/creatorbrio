@@ -12,7 +12,7 @@ import { readBrandNarration } from "@/lib/brand-narration";
 import { ELEVENLABS_V4_MODEL } from "@/lib/video/narration/models";
 import { maxOf, MIX_SECONDS, pickBrandLessons, pickBrandPlaybook, PLAYBOOK_LIMITS } from "@/lib/video-playbook";
 import { DEFAULT_BRAND, type BrandColors, type BrandConfig, type BrandFonts, type BrandNarration, type BrandNarrationDirection, type CustomFont } from "@/types/brand";
-import { PICTURE_KEYS, PLAYBOOK_KEYS, type BrandPlaybook, type LessonNote, type PictureKey, type PlaybookKey, type PlaybookMix } from "@/types/playbook";
+import { PICTURE_KEYS, PLAYBOOK_KEYS, type BrandPlaybook, type LessonNote, type PictureKey, type PlaybookKey, type PlaybookMix, type PlaybookMusic } from "@/types/playbook";
 import { NARRATION_ENGINES, NARRATION_TONES } from "@/types/production";
 
 export const BRAND_FILE_VERSION = 1;
@@ -71,6 +71,7 @@ export function brandFile({ name, colors, fonts, customFonts, logoPath, styleKey
         channelUrl: playbook?.channelUrl ?? "",
         ...(Object.fromEntries(PLAYBOOK_KEYS.map((key) => [key, playbook?.[key] ?? ""])) as Record<PlaybookKey, string>),
         mix: { dialogueSeconds, breathingSeconds, pictures } satisfies Every<PlaybookMix>,
+        music: { mediaId: playbook?.music?.mediaId ?? "", name: playbook?.music?.name ?? "", level: playbook?.music?.level ?? "quiet" } satisfies Every<PlaybookMusic>,
         lessons: (playbook?.lessons ?? []).map((l) => ({ text: l.text, example: l.example ?? "" }) satisfies Every<LessonNote>),
       } satisfies Every<BrandPlaybook>,
     } satisfies Every<BrandSettings>),
@@ -201,7 +202,9 @@ function readNarration(value: Json | undefined): BrandNarration | string | undef
 
 /** The file's playbook with its lessons, naming each part by its name in the file. */
 function readPlaybook(value: Json, refuse: (problem: string) => void): NonNullable<BrandSettings["playbook"]> {
-  const { lessons, ...parts } = value;
+  const { lessons, music, ...parts } = value;
+  // A level without a file is where music would start, as in an empty file.
+  if (isObject(music) && music.mediaId !== undefined) parts.music = music;
   let wrong = false;
   for (const key of PLAYBOOK_KEYS) {
     const part = parts[key];

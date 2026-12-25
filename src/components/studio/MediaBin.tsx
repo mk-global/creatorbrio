@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { StudioApiError } from "@/lib/video/studio/api";
 import { momentOnScreen, planUseFrame } from "@/lib/video/studio/hold-edits";
 import { libraryOrder } from "@/lib/video/studio/media-library";
-import { mediaInProduction, placeMedia } from "@/lib/video/studio/media-placement";
+import { mediaInProduction, placeMedia, planMusic } from "@/lib/video/studio/media-placement";
 import { cryptoRandom, newClipId, usedIds } from "@/lib/video/studio/production-ids";
 import { retryErrorMessage } from "@/lib/video/studio/studio-messages";
 import type { MediaView } from "@/lib/video/studio/types";
@@ -41,6 +41,12 @@ export function MediaBin() {
     }
     // A refusal is shown by the workspace's banner, with the stored state kept.
     if ((await session.apply(placement.summary, placement.ops)) === "applied") select(placement.clipId, { keepPanel: true });
+  }
+
+  async function music(item: MediaView) {
+    setNotice(null);
+    const plan = planMusic(production, item);
+    if (plan) await session.apply(plan.summary, plan.ops);
   }
 
   async function placeFrame(item: MediaView, frameUs: number) {
@@ -106,6 +112,7 @@ export function MediaBin() {
                 busy={state.busy}
                 retrying={retrying.has(item.mediaId)}
                 onAdd={() => void add(item)}
+                onUseAsMusic={planMusic(production, item) ? () => void music(item) : undefined}
                 onUseFrame={() => {
                   playhead.pause();
                   setPicking({ media: item, startUs: momentOnScreen(production, item.mediaId, playhead.currentFrame()) });

@@ -34,7 +34,7 @@ import { stepLabel } from "../studio/history-labels";
 import { jsonObject, clean } from "../library/understanding/answer";
 import { claudeUnderstandingCaller, type UnderstandingCaller } from "../library/understanding/caller";
 import { sceneAt, sceneRanges } from "../studio/story";
-import { MAX_CHANGES, narrationFor, readChange, work, type Change, type Finder, type FoundFilm, type Picks, type Refs } from "./changes";
+import { MAX_CHANGES, narrationFor, readChange, work, type Change, type Finder, type FoundFilm, type MusicFile, type Picks, type Refs } from "./changes";
 import { aboutOf, clipInWords, clock, digest, filmShown, neverWrittenOver, refsOf } from "./digest";
 import { changedScenes, draftOf, draftOps, flat, handmade, keptByHand, linesOf, relaid, titleOf, typedLines, typedLost, typedTitles, type Draft } from "./draft";
 import { measuresOf } from "./measures";
@@ -44,6 +44,8 @@ import { replacedBy, unchanged } from "./unchanged";
 
 export const ASSISTANT_MODEL = "claude-opus-5-6";
 export const ASSISTANT_EFFORT = "low";
+/** How many of the creator's pieces of music the model is told of. */
+const MUSIC_READ = 20;
 const CAP_USD = 1;
 const TIMEOUT_MS = 240_000;
 /** A review reads the whole video and thinks longer than a request about one place (#557). */
@@ -64,7 +66,7 @@ const LENGTH_TOLERANCE = 0.05;
 interface Proposal {
   changes: Change[];
   picks: Array<[number, FoundFilm]>;
-  refs: { scenes: Array<[string, string]>; lines: Array<[string, string]>; clips: Array<[string, string]> };
+  refs: { scenes: Array<[string, string]>; lines: Array<[string, string]>; clips: Array<[string, string]>; music?: Array<[string, MusicFile]> };
   /** The scenes edited by hand when the question was put: a yes is to these being made again, and to no others. */
   byHand: string[];
   /** What each change would replace as it was when it was thought of, so a yes never puts it over newer work. */
@@ -109,8 +111,8 @@ function viewOf(stored: StoredTurn, all: readonly StoredTurn[] = []): AssistantT
   return turn as AssistantTurn;
 }
 const titleIn = (review: StoredTurn, ideaId: string) => review.review?.ideas.find((i) => i.id === ideaId)?.title ?? "One improvement";
-const refsIn = (stored: Proposal["refs"]): Refs => ({ scenes: new Map(stored.scenes), lines: new Map(stored.lines), clips: new Map(stored.clips) });
-const refsOut = (refs: Refs): Proposal["refs"] => ({ scenes: [...refs.scenes], lines: [...refs.lines], clips: [...refs.clips] });
+const refsIn = (stored: Proposal["refs"]): Refs => ({ scenes: new Map(stored.scenes), lines: new Map(stored.lines), clips: new Map(stored.clips), music: new Map(stored.music ?? []) });
+const refsOut = (refs: Refs): Proposal["refs"] => ({ scenes: [...refs.scenes], lines: [...refs.lines], clips: [...refs.clips], music: [...refs.music] });
 const UNDO = /^(please\s+)?((undo|revert)(\s+(that|it|this))?|take(\s+(that|it|this))?\s+back)(\s+(that|it|this|the|my|your|last|change|edit|previous))*(,?\s*please)?[.!]?$/i;
 /** The assistant's own change is meant, not whatever was done last. */
 const YOURS = /\byour\b/i;
@@ -200,6 +202,8 @@ export interface AssistantDeps {
   understood(mediaIds: readonly string[]): Promise<MediaUnderstanding[]>;
   /** What looks through the video's own source, made when a change first needs it; null for a video without one. */
   finder(run: { collectionId: string; mediaIds: string[] | null }): Finder;
+  /** The creator's own music that can be used, the newest first (#559). */
+  music(): Promise<MusicFile[]>;
   now(): string;
   newId(prefix: string): string;
   caller?: UnderstandingCaller;
@@ -505,7 +509,7 @@ export class VideoAssistant {
     const turns = await this.stored(productionId);
     const own = ownChanges(turns);
     const last = step && (step.changeSetIds.some((id) => own.has(id)) ? ("yours" as const) : step.runId !== null ? ("automatic" as const) : ("by hand" as const));
-    const refs = refsOf(doc, context);
+    const refs = refsOf(doc, context, (await this.deps.music().catch(() => [])).slice(0, MUSIC_READ));
     const used = [...new Set(filmShown(doc).map((r) => r.mediaId))];
     const watched = await this.deps.understood(used).catch(() => []);
     const input = digest({ doc, context, refs, watched, turns: turns.filter((t) => t.id !== turn.id).map((t) => viewOf(t, turns)), findings: status.report?.findings ?? [], asked: whole ? REVIEW_ASK : turn.asked, footage: status.run.source !== undefined, tones: saysTones(doc), typed: new Set([...typedLines(doc, own), ...typedTitles(history.undo, own)]), last: whole ? null : last, ...(whole ? { measured: measuresOf(doc) } : {}) });

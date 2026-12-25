@@ -23,6 +23,14 @@ export interface PlaybookMix {
   pictures?: PlaybookPictures;
 }
 
+/** Music the creator brought and keeps for the brand's videos (#559): a file of the media library, by its content. */
+export interface PlaybookMusic {
+  mediaId: string;
+  /** The file's name, as it was when it was chosen. */
+  name: string;
+  level: "quiet" | "present";
+}
+
 /** What a lesson says, without the record of when it was kept. */
 export interface LessonNote {
   text: string;
@@ -39,6 +47,7 @@ export interface PlaybookLesson extends LessonNote {
 /** What a video is made with: a copy taken when it is created, so changing the brand never changes it. */
 export type VideoPlaybook = Partial<Record<PlaybookKey, string>> & {
   mix?: PlaybookMix;
+  music?: PlaybookMusic;
   lessons?: PlaybookLesson[];
 };
 

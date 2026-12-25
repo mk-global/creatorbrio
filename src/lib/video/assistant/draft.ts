@@ -18,6 +18,8 @@ export interface Draft {
   structure: StoryStructure | null;
   /** Clips the person made that they asked to take away. */
   clips: Set<string>;
+  /** Media the plan now needs in the production, with its label (#559). */
+  media: Map<string, string>;
 }
 
 export function draftOf(doc: Production): Draft {
@@ -28,6 +30,7 @@ export function draftOf(doc: Production): Draft {
     scenes: structuredClone(doc.storyboard?.scenes ?? []),
     structure: structuredClone(doc.storyboard?.structure ?? null),
     clips: new Set(),
+    media: new Map(),
   };
 }
 
@@ -210,6 +213,7 @@ export function draftOps(draft: Draft, replace: ReadonlySet<string> = new Set())
   const wanted = draft.scenes.map((s) => s.id);
   if (!same(order, wanted)) ops.push({ op: "reorderScenes", sceneIds: wanted });
   if (!same(doc.script?.chapters ?? [], draft.chapters)) ops.push({ op: "setScriptChapters", chapters: draft.chapters });
+  for (const [mediaId, label] of draft.media) if (!doc.media.some((m) => m.mediaId === mediaId)) ops.push({ op: "addMedia", media: { mediaId, role: "music", label } });
   if (!same(doc.storyboard?.structure ?? null, draft.structure)) ops.push({ op: "setStoryStructure", structure: draft.structure });
   return ops;
 }

@@ -69,7 +69,7 @@ process.stdin.on("end", () => {
     const calm = !input.includes("Add some music");
     const answer = calm
       ? { reply: "It has room to land now.", question: null, changes: [{ do: "pause", line: "L2", seconds: 1.5 }, { do: "title", scene: "S2", text: "With room" }], lesson: "Leave a silence after the main point." }
-      : { reply: "I cannot add music yet.", question: null, changes: [], lesson: null };
+      : { reply: "There is no music of yours to add yet.", question: null, changes: [], lesson: null };
     process.stdout.write(JSON.stringify({ type: "system", subtype: "init", apiKeySource: "none" }) + "\\n" + JSON.stringify({ type: "result", is_error: false, total_cost_usd: 0.05, result: JSON.stringify(answer) }) + "\\n");
     return;
   }
@@ -352,12 +352,12 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
       // Only an answer changes nothing, and the conversation is there after a reload.
       await field.type("Add some music");
       await press("Send");
-      await shows("I cannot add music yet.");
+      await shows("There is no music of yours to add yet.");
       expect((await production()).revision).toBe(back.revision);
       await tab.reload({ waitUntil: "networkidle0" });
       await (await tab.waitForSelector('[role="tab"][data-tab="assistant"]', { timeout: 30_000 }))!.click();
       await shows("Let it breathe");
-      await shows("I cannot add music yet.");
+      await shows("There is no music of yours to add yet.");
 
       // After an undo automatic production waits for the person; Continue has it on again for what follows.
       const waited = await until("the pause", async () => {

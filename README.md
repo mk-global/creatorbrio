@@ -286,7 +286,7 @@ Merged so far:
 Still to come before a creator can go from raw footage to a finished video:
 
 - Transcripts and editing by words, a storyboard, and AI-assisted rough cuts and B-roll.
-- Sound: music, effects and cleanup; more graphics; reframing of moving clips.
+- Sound: effects and cleanup; more graphics; reframing of moving clips.
 - Rights and quality checks, more export profiles, and browser upload ([#141](https://github.com/mk-global/creatorbrio/issues/141)).
 - Creative acceptance on real footage. So far the Studio has been verified only with synthetic media, and two qualification gates remain conditional (HDR iPhone footage, G2) or partly complete (licence review, G9).
 

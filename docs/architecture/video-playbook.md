@@ -30,6 +30,8 @@ Every part is optional.
 - **Mix**: seconds of dialogue and of breathing room in a five-minute video, the rest being narration, scaled to each video's length (`mixFor`).
   With it, optionally, what is on screen (`mix.pictures`, #514): five whole percents that add up to 100, for the film with its own words (`dialogue`), the film moving with the sound off (`moving`), still frames of the film (`stills`), original cards and drawings (`graphics`) and other original or licensed pictures (`other`).
   Both are preferences, never quotas.
+- **Music** (`music`, #559): a file of the media library, by its content, and how present it is.
+  A new video has it under its narrator from the first pass ([Music](video-autopilot.md#music)); no model is told of it.
   A brand saved before the picture shares has none until the creator fills them in; **Use the starting values** on the Brands screen puts the starter's there.
 - **Lessons**: up to 30 notes the creator chose to keep, each with an optional example.
 - **Channel name and link**: for the creator's reference.

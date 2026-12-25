@@ -7,6 +7,7 @@ import { useApp } from "@/components/app/AppContext";
 import { fillWithStarter, type PlaybookForm } from "@/lib/playbook-form";
 import { maxOf, PLAYBOOK_GROUPS, PLAYBOOK_LIMITS } from "@/lib/video-playbook";
 import { PLAYBOOK_KEYS, type LessonNote, type PlaybookLesson } from "@/types/playbook";
+import { BrandMusicField } from "./BrandMusicField";
 import { MixFields } from "./MixFields";
 
 const label = "mb-1.5 block text-[14px] font-semibold";
@@ -58,6 +59,7 @@ export function PlaybookFields({ brandId, form, onChange, lessons, onRemoveImpor
           {group.id === "edit" && (
             <div className="mt-4">
               <MixFields id="playbook" form={form} onChange={onChange} />
+              <BrandMusicField music={form.music} onChange={(music) => onChange({ ...form, music })} />
             </div>
           )}
           {group.id === "learned" && (onRemoveImported ? <LessonList lessons={lessons} onRemove={onRemoveImported} /> : brandId && <Lessons brandId={brandId} lessons={lessons as readonly PlaybookLesson[]} />)}

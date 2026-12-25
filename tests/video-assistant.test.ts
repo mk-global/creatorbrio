@@ -26,6 +26,8 @@ const ID = "prod-bakery";
 const AT = "2026-12-20T10:00:00.000Z";
 const FILM = "a".repeat(64);
 
+const MUSIC = [{ mediaId: "b".repeat(64), name: "Slow morning.wav", seconds: 95 }];
+
 const LINES: Array<[string, string]> = [
   ["line-1", "The bakery opens at four, before anyone is awake."],
   ["line-2", "Its owner has not slept in through a winter yet."],
@@ -145,7 +147,7 @@ beforeEach(async () => {
       notify: (_id: string, cause: string) => void notified.push(cause),
       acceptLength: async (_id: string, words: Record<string, string>) => void accepted.push(words),
     } as never,
-    follows: (s) => s === "idle",
+    music: async () => MUSIC, follows: (s) => s === "idle",
     understood: async () => [],
     finder: () => film,
     now: () => AT,
@@ -206,6 +208,27 @@ describe("a request changes the video's plan (#556)", () => {
     await assistant.decide(ID, turn.id, true);
     await assistant.idle(ID);
     expect(doc().storyboard!.structure!.direction).toMatchObject({ dialogueCaptions: true, filmSound: "quiet" });
+  });
+
+  it("puts the creator's own music in the plan, only where it is asked for, and takes it away again (#559)", async () => {
+    const added = await ask("A soft score at the start, please", reply({ do: "music", file: "M1", level: "quiet", scenes: ["S1"] }));
+    expect(added.changes).toEqual(["“Slow morning.wav” plays quietly under the narrator in one scene"]);
+    expect(doc().storyboard!.structure!.music).toEqual({ mediaId: MUSIC[0].mediaId, level: "quiet", scenes: ["scene-1"] });
+    expect(doc().media).toContainEqual(expect.objectContaining({ mediaId: MUSIC[0].mediaId, role: "music", label: "Slow morning.wav" }));
+    // Nothing is bought or asked first for music, and the model is told what plays and where.
+    expect(added.asks).toBeNull();
+    expect(added.narration).toBeNull();
+    const gone = await ask("No music after all", reply({ do: "music", file: null, level: null, scenes: null }));
+    expect(heard.at(-1)).toContain('MUSIC: now M1, quiet, under S1. The creator\'s own pieces that can be used: M1 "Slow morning.wav"');
+    expect(gone.changes).toEqual(["The music is gone"]);
+    expect(doc().storyboard!.structure!.music).toBeUndefined();
+  });
+
+  it("never names music the creator does not have (#559)", async () => {
+    const before = doc();
+    const turn = await ask("Put a film score under it", reply({ do: "music", file: "M4", level: "quiet", scenes: null }), reply({ do: "music", file: "M4", level: "quiet", scenes: null }), reply({ do: "music", file: "M4", level: "quiet", scenes: null }));
+    expect(turn.missed.join(" ")).toContain("There is no music M4");
+    expect(doc()).toEqual(before);
   });
 
   it("tells a rewritten line from where it differs, so two long lines that begin alike do not read the same", async () => {

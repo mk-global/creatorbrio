@@ -75,13 +75,15 @@ import { isPictureRange, isSeenSource, SEEN_LAYOUT_VERSION, SeenNotes, seenRange
 import type { ResearchSource } from "@/types/research";
 import type { Shot, SourceLibrary, TranscriptChunk } from "@/types/source-library";
 import { LIMITS } from "@/lib/video/production/limits";
-import { CLAIM_VERDICTS, PRODUCTION_STAGES, type Claim, type ClaimVerification, type Clip, type FilmSound, type Keyframe, type NarrationEngineName, type Production, type ProductionStage, type Rect, type Scene, type SourceRange, type VoiceSettings } from "@/types/production";
+import { CLAIM_VERDICTS, PRODUCTION_STAGES, type Claim, type ClaimVerification, type Clip, type FilmSound, type Keyframe, type NarrationEngineName, type Production, type ProductionStage, type Rect, type Scene, type SourceRange, type VideoMusic, type VoiceSettings } from "@/types/production";
 import type { BrandNarration } from "@/types/brand";
 import type { MomentIndex } from "@/lib/video/library/understanding/moment-index";
 import type { LoadedProduction } from "@/lib/video/production/store/store";
 import { captionTexts } from "@/lib/video/production/caption-source";
 import { filmGain, releaseHolds, voiceSpans } from "./film-sound";
 import { afterWordsMs, DEFAULT_DIRECTION, directionOf, holdOf, momentOf, pausesOf, quotedFilm, roomOf, withPinned, wordsSaid } from "./scene-cut";
+import { mediaLabel } from "@/lib/video/studio/media-placement";
+import { musicByHand, musicOps } from "./music";
 import { earlierScenes, sameSubject, spansFrom, spansKept, spansText } from "./earlier-work";
 import { piecesUs, quietIn, takePieces, wordsInPieces, type Quiet, type WordSpan } from "./take-pieces";
 
@@ -1486,7 +1488,7 @@ export class Pass {
     const outputs = this.lineOutputsOf(record!, this.knownClaimIds());
     if (claims.length === 0) this.findings.push({ code: "no_narratable_claims", severity: "info", message: "no claim was assessed as supported by its sources, so the script states no facts" });
     // A quoted line's footage is registered as the production's a-roll in the same change set; a commit reads no library (#477).
-    await this.commit("Narrated script", [{ id: record!.changeSetId!, ops: scriptOps(proposal, rate.wpm, { fps: this.doc.format.fps, present: new Set(this.doc.media.map((m) => m.mediaId)) }, source ? DEFAULT_DIRECTION : undefined) }]);
+    await this.commit("Narrated script", [{ id: record!.changeSetId!, ops: scriptOps(proposal, rate.wpm, { fps: this.doc.format.fps, present: new Set(this.doc.media.map((m) => m.mediaId)) }, source ? DEFAULT_DIRECTION : undefined, this.plannedMusic()) }]);
     await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs: { ...outputs, scenes: digest(this.sceneIds()) }, at: this.deps.now() });
     if (source) {
       const { total, dialogue } = storySeconds(proposal, rate.wpm, this.doc.format.fps);
@@ -2972,6 +2974,33 @@ export class Pass {
     await this.commit("Closing fade", [{ id: `cs-fade-track-${digest(this.doc.timeline.tracks.map((t) => t.id)).slice(0, 16)}`, ops: [{ op: "addTrack", track: { id: STUDIO_TRACKS.fade, kind: "graphics", hidden: false, clips: [] }, index: this.doc.timeline.tracks.length }] }]);
   }
 
+  /** The music a new plan has (#559): what the video already has, or what the brand keeps for its videos. */
+  private plannedMusic(): VideoMusic | undefined {
+    const before = this.doc.storyboard?.structure;
+    if (before) return before.music && { ...before.music, scenes: null };
+    const kept = this.doc.brief.playbook?.music;
+    return kept && { mediaId: kept.mediaId, level: kept.level, scenes: null };
+  }
+
+  /** Fits the plan's music to the scenes as they now stand (#559). A piece that is gone leaves a video without music, and says so. */
+  private async placeMusic(): Promise<void> {
+    const music = this.doc.storyboard?.structure?.music;
+    const started = Date.now();
+    if (music && musicByHand(this.doc)) {
+      this.findings.push({ code: "music_by_hand", severity: "info", message: "The music on the timeline was placed or changed by hand, so it stays as it is when the video's length changes" });
+      return;
+    }
+    const piece = music ? await this.deps.service.musicPiece(music.mediaId) : null;
+    if (music && !piece) this.findings.push({ code: "music_missing", severity: "info", message: "The video's music is not in the media library any more, or is too short, so the video has none; import the file again or choose another" });
+    const takes = [...new Set([...this.narration.values()].map((n) => n.mediaId))].slice(0, 3);
+    const heard = piece ? (await Promise.all(takes.map((id) => this.deps.service.loudness(id)))).filter((l): l is number => l !== null) : [];
+    const ops = musicOps(this.doc, piece, heard.length > 0 ? heard.reduce((a, b) => a + b, 0) / heard.length : null);
+    if (ops.length === 0) return;
+    if (piece && !this.doc.media.some((m) => m.mediaId === piece.mediaId)) ops.unshift({ op: "addMedia", media: { mediaId: piece.mediaId, role: "music", label: mediaLabel(piece.name) } });
+    await this.commit("Music", [{ id: `cs-music-${digest([this.doc.revision, ops]).slice(0, 16)}`, ops }]);
+    this.report("layout", this.productionId, "ran", piece ? "fitted the music" : "took the music away", started);
+  }
+
   /** Transcribes each placed take and compares it with its words, respelled or as written, the closer counting (#348); a check that cannot run here is never passed. */
   private async checkNarration(): Promise<void> {
     if (this.narration.size === 0) return;
@@ -3814,6 +3843,7 @@ export class Pass {
       this.report("realize", p.sceneId, "ran", p.why, p.started);
     }
     await this.layout(fresh);
+    await this.placeMusic();
     const all = (this.doc.storyboard?.scenes ?? []).every((s) => s.realization);
     if (all) await this.advanceStage("assembly", (this.doc.storyboard?.scenes ?? []).map((s) => s.realization!.fingerprint));
   }

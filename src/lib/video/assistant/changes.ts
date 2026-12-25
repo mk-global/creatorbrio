@@ -7,7 +7,10 @@
  * model can put it right or the person is told.
  */
 import { SCRIPT_LIMITS } from "@/lib/video/autopilot/script-limits";
-import { NARRATION_TONES, FILM_SOUNDS, type Clip, type FilmSound, type NarrationTone, type PinnedFootage, type Scene, type SceneCut, type ScriptLine, type SourceRange, type SpokenAnchor, type VideoDirection } from "@/types/production";
+import { musicByHand } from "@/lib/video/autopilot/music";
+import { mediaLabel } from "@/lib/video/studio/media-placement";
+import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
+import { MUSIC_LEVELS, NARRATION_TONES, FILM_SOUNDS, type Clip, type FilmSound, type MusicLevel, type NarrationTone, type PinnedFootage, type Scene, type SceneCut, type ScriptLine, type SourceRange, type SpokenAnchor, type VideoDirection } from "@/types/production";
 import { clipInWords } from "./digest";
 import { changedScenes, flat, linesOf, type Draft } from "./draft";
 
@@ -36,6 +39,7 @@ export type Change =
   | { do: "voice"; scene: string | null; level: VoiceLevel }
   | { do: "captions"; scene: string | null; show: boolean }
   | { do: "ending"; hold: number; fade: number }
+  | { do: "music"; file: string | null; level: MusicLevel; scenes: string[] | null }
   | { do: "remove_clip"; clip: string };
 
 const FIELDS: Record<Change["do"], readonly string[]> = {
@@ -57,6 +61,7 @@ const FIELDS: Record<Change["do"], readonly string[]> = {
   voice: ["scene", "level"],
   captions: ["scene", "show"],
   ending: ["hold", "fade"],
+  music: ["file", "level", "scenes"],
   remove_clip: ["clip"],
 };
 /** Changes that name no scene when they are about the whole video, and those that then come first. */
@@ -136,9 +141,21 @@ export function readChange(value: unknown): { ok: true; change: Change } | { ok:
         if (typeof v !== "boolean") return wrong("is true or false");
         out.show = v;
         break;
-      case "level":
-        if (!(kind === "voice" ? Object.keys(VOICE_LEVELS) : (FILM_SOUNDS as readonly string[])).includes(v as string)) return wrong(`is one of: ${(kind === "voice" ? Object.keys(VOICE_LEVELS) : FILM_SOUNDS).join(", ")}`);
-        out.level = v;
+      case "level": {
+        const levels: readonly string[] = kind === "voice" ? Object.keys(VOICE_LEVELS) : kind === "music" ? MUSIC_LEVELS : FILM_SOUNDS;
+        // Music taken away has no level.
+        if (kind === "music" && out.file === null) out.level = "quiet";
+        else if (!levels.includes(v as string)) return wrong(`is one of: ${levels.join(", ")}`);
+        else out.level = v;
+        break;
+      }
+      case "file":
+        if (v !== null && typeof v !== "string") return wrong("names one of the creator's pieces by its label, or is null for no music");
+        out.file = typeof v === "string" ? v.trim() : null;
+        break;
+      case "scenes":
+        if (v !== null && v !== undefined && !(Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === "string"))) return wrong("is a list of scene labels, or null for every narrated scene");
+        out.scenes = Array.isArray(v) ? v.map((x: string) => x.trim()) : null;
         break;
     }
   }
@@ -151,6 +168,14 @@ export interface Refs {
   scenes: ReadonlyMap<string, string>;
   lines: ReadonlyMap<string, string>;
   clips: ReadonlyMap<string, string>;
+  /** The creator's own pieces of music that can be used (#559). */
+  music: ReadonlyMap<string, MusicFile>;
+}
+
+export interface MusicFile {
+  mediaId: string;
+  name: string;
+  seconds: number;
 }
 
 /** A moment of film found for some words. */
@@ -498,6 +523,37 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
         }
         done.push(change.hold === 0 ? "The video ends on its last word" : `The last picture stays ${secs(change.hold)}${change.fade > 0 ? ` and fades over ${secs(change.fade)}` : ""}`);
         break;
+      case "music": {
+        if (!draft.structure) {
+          bad("this video has no plan to change");
+          break;
+        }
+        const piece = change.file === null ? null : refs.music.get(change.file);
+        if (piece === undefined) {
+          bad(refs.music.size === 0 ? "the creator has no music in the media library; they import a file they may use in the Media tab first" : `there is no music ${change.file}; the creator has ${[...refs.music.keys()].join(", ")}`);
+          break;
+        }
+        const scenes = change.scenes?.map((ref) => ({ ref, scene: sceneOf(ref) })) ?? null;
+        const unknown = scenes?.filter((s) => !s.scene).map((s) => s.ref) ?? [];
+        if (unknown.length > 0) {
+          bad(`there is no scene ${unknown.join(", ")} in the video`);
+          break;
+        }
+        const had = draft.structure.music !== undefined || draft.doc.timeline.tracks.some((t) => t.id === STUDIO_TRACKS.music && t.clips.length > 0);
+        if (!piece && !had) {
+          bad("the video has no music to take away");
+          break;
+        }
+        // Music laid by hand gives way, so that what is asked for here is the music the video has.
+        const byHand = musicByHand(draft.doc);
+        if (byHand) for (const t of draft.doc.timeline.tracks) if (t.id === STUDIO_TRACKS.music) for (const c of t.clips) draft.clips.add(c.id);
+        if (piece) {
+          draft.structure.music = { mediaId: piece.mediaId, level: change.level, scenes: scenes && scenes.map((s) => s.scene!.id) };
+          draft.media.set(piece.mediaId, mediaLabel(piece.name));
+        } else delete draft.structure.music;
+        done.push(piece ? `${quoted(mediaLabel(piece.name))} plays ${change.level === "quiet" ? "quietly " : ""}under the narrator ${scenes ? `in ${scenes.length === 1 ? "one scene" : `${scenes.length} scenes`}` : "throughout"}${byHand ? ", in place of the music placed by hand" : ""}` : "The music is gone");
+        break;
+      }
       case "remove_clip": {
         const clipId = refs.clips.get(change.clip);
         if (!clipId) {

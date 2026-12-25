@@ -39,6 +39,7 @@ import {
   type SpokenAnchor,
   type StoryPlan,
   type VideoDirection,
+  type VideoMusic,
 } from "@/types/production";
 import { NARRATION_TAIL_MS } from "./narration";
 import { DEFAULT_ROOM, holdOf } from "./scene-cut";
@@ -842,6 +843,7 @@ export function scriptOps(
   wpm: number,
   footage?: { fps: number; present: ReadonlySet<string> },
   direction?: VideoDirection,
+  music?: VideoMusic,
 ): ProductionOp[] {
   const quoted = [...new Set(proposal.chapters.flatMap((c) => c.sections).flatMap((s) => [...s.lines.flatMap((l) => (l.quote ? [l.quote.spoken.mediaId] : [])), ...(s.moment ? [s.moment.source.mediaId] : [])]))];
   if (quoted.length > 0 && !footage) throw new Error("a script that quotes footage needs the format's frame rate");
@@ -978,6 +980,7 @@ export function scriptOps(
       rationale: "Narrated script in chapters, one scene per section",
       ...(proposal.story ? { plan: proposal.story } : {}),
       ...(direction ? { direction } : {}),
+      ...(music ? { music } : {}),
     },
   });
   return ops;

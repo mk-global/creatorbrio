@@ -642,6 +642,26 @@ A scene that would lie on a clip a person placed by hand, or push one onto anoth
 The film's own words are captioned from the first one said and are gone soon after the last, so none stands through its silence.
 Where a person put a caption of their own over a dialogue scene, theirs stays, and the film's words are captioned beside it.
 
+### Music
+
+Music is the creator's own file, in the plan as `storyboard.structure.music` (#559, schema 14): the media, how present it is (`quiet` or `present`) and the scenes it plays under, or null for every narrated one.
+CreatorBrio never finds, buys or makes music.
+A file can be used when it was imported by a person, its use is on record and it lasts at least 15 seconds.
+
+After the scenes are laid out, every pass fits it to them (`music.ts`):
+
+- It plays under narrated scenes and leaves wherever the film speaks or plays by itself, which has its own sound and score.
+  A passage of less than six seconds has none.
+- After film it goes on from where it was, begins again when it runs out, with a soft join, and fades out with the video.
+- Its level is set from what FFmpeg measures on this computer, 9 LU under the narrator's own loudness for `quiet` and 5 LU for `present`, and the mix lowers it by a further 12 dB while a voice is heard.
+  A mastered song is far louder than a recorded voice, so a fixed gain would bury one narrator and be lost under another.
+
+It is separate from `direction`, so music on an older video never cuts it again.
+A plan written again keeps the video's music; a new video has its brand's ([Video Playbook](video-playbook.md)).
+Music a person placed or changed by hand on the timeline is theirs: it stays as it is, with an information finding (`music_by_hand`), until they use a file as music again or ask the assistant.
+Deleting one of the plan's pieces takes the scenes it was under out of the plan's music, so it does not come back.
+A file that is gone from the library leaves the video without music and is reported (`music_missing`); it never stops a run.
+
 ### The story as a whole
 
 A source script can have good chapters and still not be a story (#515).

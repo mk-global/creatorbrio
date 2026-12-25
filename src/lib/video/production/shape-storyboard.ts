@@ -10,6 +10,7 @@
 import {
   CAMERA_MOVES,
   FILM_SOUNDS,
+  MUSIC_LEVELS,
   SCENE_PURPOSES,
   SCENE_STATUSES,
   SLOT_KINDS,
@@ -54,7 +55,7 @@ export function checkStoryboard(issues: Issues, value: unknown, path: string): v
   array(issues, o.scenes, at(path, "scenes"), C.scenes)?.forEach((s, i) => checkScene(issues, s, at(at(path, "scenes"), i)));
   if (o.structure !== null) {
     const sp = at(path, "structure");
-    const st = shape(issues, o.structure, sp, ["pattern", "hookSceneId", "targetDurationMs", "rationale"], ["plan", "direction"]);
+    const st = shape(issues, o.structure, sp, ["pattern", "hookSceneId", "targetDurationMs", "rationale"], ["plan", "direction", "music"]);
     if (st) {
       oneOf(issues, st.pattern, at(sp, "pattern"), STORY_PATTERNS);
       id(issues, st.hookSceneId, at(sp, "hookSceneId"));
@@ -65,6 +66,7 @@ export function checkStoryboard(issues: Issues, value: unknown, path: string): v
         if (problem) issues.add(at(sp, "plan"), "invalid_value", problem);
       }
       if (has(st, "direction")) checkDirection(issues, st.direction, at(sp, "direction"));
+      if (has(st, "music")) checkMusic(issues, st.music, at(sp, "music"));
     }
   }
   oneOf(issues, o.status, at(path, "status"), ["draft", "in-review", "approved", "locked"]);
@@ -216,6 +218,15 @@ function checkDirection(issues: Issues, value: unknown, path: string): void {
   if (!ending) return;
   int(issues, ending.holdMs, at(p, "holdMs"), 0, CUT_LIMITS.holdMs);
   int(issues, ending.fadeMs, at(p, "fadeMs"), 0, CUT_LIMITS.fadeMs);
+}
+
+/** The plan's music (#559). A scene it names, like a line a cut names, is not checked to exist. */
+function checkMusic(issues: Issues, value: unknown, path: string): void {
+  const o = shape(issues, value, path, ["mediaId", "level", "scenes"]);
+  if (!o) return;
+  sha256(issues, o.mediaId, at(path, "mediaId"));
+  oneOf(issues, o.level, at(path, "level"), MUSIC_LEVELS);
+  if (o.scenes !== null) array(issues, o.scenes, at(path, "scenes"), C.scenes)?.forEach((s, i) => id(issues, s, at(at(path, "scenes"), i)));
 }
 
 function checkFilm(issues: Issues, value: unknown, path: string): { inUs: number; outUs: number } | null {

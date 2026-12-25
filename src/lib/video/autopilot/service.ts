@@ -40,6 +40,7 @@ import type { GeneratedOrigin, ImportResult, MediaRegistry } from "@/lib/video/m
 import { mediaLabel } from "@/lib/video/studio/media-labels";
 import { AUTO_LABEL_PREFIX, type ProductionOp, type ScopeTarget } from "@/lib/video/production/changes";
 import type { LoadResult, MutationResult, ProductionStore } from "@/lib/video/production/store/store";
+import { measureLoudness, SHORTEST_MUSIC_US, type MusicPiece } from "./music";
 import { readTranscript, takeWordsOf, writeTranscript } from "@/lib/video/narration/transcripts";
 import type { MediaKind, Production, Transcript } from "@/types/production";
 
@@ -55,6 +56,7 @@ export class ProductionService {
   readonly #media: MediaRegistry;
   readonly #renders: RenderJobs;
   readonly #now: () => string;
+  readonly #loudness = new Map<string, number>();
 
   constructor(store: ProductionStore, media: MediaRegistry, renders: RenderJobs, now: () => string = () => new Date().toISOString()) {
     this.#store = store;
@@ -192,6 +194,28 @@ export class ProductionService {
     const record = await this.#media.get(mediaId);
     if (record?.provenance.origin.kind !== "generated") return null;
     return readFile(this.#media.originalPath(record)).catch(() => null);
+  }
+
+  /**
+   * A sound file the creator brought, to play under a video (#559), or null when it cannot be: it is not registered, its
+   * use is not on record, or it is too short to carry one.
+   */
+  async musicPiece(mediaId: string): Promise<(MusicPiece & { name: string }) | null> {
+    const record = await this.#media.get(mediaId);
+    if (record?.kind !== "audio" || record.provenance.origin.kind !== "local-file" || record.provenance.rights.status !== "usable") return null;
+    const durationUs = record.facts.durationUs ?? 0;
+    if (durationUs < SHORTEST_MUSIC_US) return null;
+    return { mediaId, durationUs, lufs: await this.loudness(mediaId), name: record.originalName };
+  }
+
+  /** How loud a registered sound is, in LUFS, measured once while the server runs; null when it cannot be measured here. */
+  async loudness(mediaId: string): Promise<number | null> {
+    const known = this.#loudness.get(mediaId);
+    if (known !== undefined) return known;
+    const record = await this.#media.get(mediaId);
+    const lufs = record ? await measureLoudness(this.#media.originalPath(record)).catch(() => null) : null;
+    if (lufs !== null) this.#loudness.set(mediaId, lufs);
+    return lufs;
   }
 
   /** The upright size of a registered video's picture, which a held frame is framed in (#513); null when it has none on record. */

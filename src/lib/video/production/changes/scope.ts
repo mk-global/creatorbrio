@@ -15,7 +15,9 @@
  *   field is that field of its deliverable. The one exception is a single
  *   ripple: clips of other scenes that start after some point may all shift by
  *   the same number of frames, which is what shortening or lengthening a
- *   targeted scene does downstream. Media may be added, but no listed media
+ *   targeted scene does downstream. A clip of no scene that goes on
+ *   from one that stays, such as the next piece of music, or would be moved
+ *   into it, stays too (#559). Media may be added, but no listed media
  *   may change or disappear.
  */
 
@@ -155,6 +157,14 @@ function outside(doc: Production, targets: readonly ScopeTarget[]) {
   return { view: JSON.stringify(view), starts, planTouched };
 }
 
+/** Whether a clip of no scene goes on from a clip of its track that stays, or would run into it if it moved by `delta` (#559). */
+function staysBeside(doc: Production, clipId: string, delta: number, stays: (clipId: string) => boolean): boolean {
+  const clips = doc.timeline.tracks.map((t) => t.clips as Clip[]).find((all) => all.some((c) => c.id === clipId)) ?? [];
+  const clip = clips.find((c) => c.id === clipId);
+  if (!clip || clip.sceneId !== undefined) return false;
+  return clips.some((c) => c.start < clip.start && stays(c.id) && (c.start + c.duration === clip.start || c.start + c.duration > clip.start + delta));
+}
+
 export function checkScope(before: Production, after: Production, targets: readonly ScopeTarget[]): ChangeIssue[] {
   const issues: ChangeIssue[] = [];
   const a = outside(before, targets);
@@ -176,10 +186,10 @@ export function checkScope(before: Production, after: Production, targets: reado
   const moved = [...a.starts.entries()]
     .filter(([id]) => b.starts.has(id))
     .sort((x, y) => x[1] - y[1])
-    .map(([id, start]) => b.starts.get(id)! - start);
+    .map(([id, start]) => ({ id, d: b.starts.get(id)! - start }));
   let delta = 0;
-  for (const d of moved) {
-    if (d === delta) continue;
+  for (const { id, d } of moved) {
+    if (d === delta || (d === 0 && staysBeside(before, id, delta, (other) => a.starts.has(other) && a.starts.get(other) === b.starts.get(other)))) continue;
     if (delta === 0 && d !== 0) {
       delta = d;
       continue;

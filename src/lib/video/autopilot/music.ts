@@ -1,0 +1,130 @@
+/**
+ * The creator's own music under a video (#559), as the plan says it
+ * (`StoryStructure.music`) and never as clips made by hand. It plays under
+ * narrated scenes and goes where the film speaks for itself, with its own
+ * score, so two pieces are never heard at once. After a passage of film it
+ * goes on from where it was, begins again when it runs out, and leaves with
+ * the video. Laid out again whenever the scenes move, so it always fits.
+ *
+ * Its level is set from what is measured: a mastered song is far louder than
+ * a recorded voice, so a fixed gain would bury one narrator and lose under
+ * another. The mix lowers it further while a voice is heard
+ * (`timeline.audio.ducking`).
+ */
+import { canonicalJson, type ProductionOp } from "@/lib/video/production/changes";
+import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
+import { framesToSourceSpanUs, MICROSECONDS_PER_SECOND } from "@/lib/video/production/time";
+import { runTool } from "@/lib/video/media/tools";
+import { SHORTEST_MUSIC_SECONDS } from "@/lib/video/studio/media-placement";
+import type { AudioClip, Clip, MusicLevel, Production } from "@/types/production";
+import { clipSlice } from "./fingerprint";
+import { hasQuotedLine } from "./narration";
+import { momentOf } from "./scene-cut";
+
+/** How far under the narrator's own loudness the music is where nobody speaks, in LU; the ducking comes on top. */
+const UNDER_VOICE: Record<MusicLevel, number> = { quiet: 9, present: 5 };
+/** A narrator's usual loudness, for a video without a take to measure, and a mastered piece's, for one that cannot be measured. */
+const USUAL_VOICE_LUFS = -24;
+const USUAL_MUSIC_LUFS = -14;
+const GAIN = { min: -40, max: 6 } as const;
+/** The shortest passage worth music, how long it takes to come and go, how long to leave with the video, and the join where a piece begins again, in seconds. */
+const LEAST = 6;
+const FADE = 1.5;
+const LAST_FADE = 3;
+const JOIN = 0.8;
+/** The shortest piece that can carry a video, in microseconds. */
+export const SHORTEST_MUSIC_US = SHORTEST_MUSIC_SECONDS * MICROSECONDS_PER_SECOND;
+const PREFIX = "music-";
+
+export interface MusicPiece {
+  mediaId: string;
+  durationUs: number;
+  /** Its measured loudness, or null when it could not be measured. */
+  lufs: number | null;
+}
+
+interface Stretch {
+  from: number;
+  to: number;
+}
+
+const musicClips = (doc: Production): AudioClip[] => doc.timeline.tracks.filter((t) => t.id === STUDIO_TRACKS.music).flatMap((t) => t.clips as AudioClip[]);
+
+/** Whether the person has put music on the timeline, or changed what automatic production put there: it is then theirs, and left alone. */
+export const musicByHand = (doc: Production): boolean => musicClips(doc).some((c) => c.provenance.by !== "system" || !c.id.startsWith(PREFIX));
+
+/** The passages music plays under: runs of narrated scenes the plan gives it, in the order they are seen. */
+export function musicStretches(doc: Production): Stretch[] {
+  const music = doc.storyboard?.structure?.music;
+  if (!music) return [];
+  const only = music.scenes ? new Set(music.scenes) : null;
+  const out: Stretch[] = [];
+  let open = false;
+  for (const scene of doc.storyboard?.scenes ?? []) {
+    const clips = doc.timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter((c) => c.sceneId === scene.id));
+    if (clips.length === 0) continue;
+    const from = Math.min(...clips.map((c) => c.start));
+    const to = Math.max(...clips.map((c) => c.start + c.duration));
+    const plays = (!only || only.has(scene.id)) && !hasQuotedLine(doc, scene) && !momentOf(scene);
+    if (plays && open) out[out.length - 1].to = to;
+    else if (plays) out.push({ from, to });
+    open = plays;
+  }
+  return out.filter((s) => s.to - s.from >= LEAST * doc.format.fps);
+}
+
+/** The music clips the plan asks for now. */
+function desired(doc: Production, piece: MusicPiece, level: MusicLevel, voiceLufs: number | null): Array<Omit<AudioClip, "provenance">> {
+  const fps = doc.format.fps;
+  const frames = (seconds: number) => Math.round(seconds * fps);
+  const length = Math.floor((piece.durationUs * fps) / MICROSECONDS_PER_SECOND);
+  const gain = Math.round(Math.max(GAIN.min, Math.min(GAIN.max, (voiceLufs ?? USUAL_VOICE_LUFS) - UNDER_VOICE[level] - (piece.lufs ?? USUAL_MUSIC_LUFS))) * 10) / 10;
+  const end = Math.max(0, ...doc.timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter((c) => !c.id.startsWith(PREFIX)).map((c) => c.start + c.duration)));
+  const out: Array<Omit<AudioClip, "provenance">> = [];
+  let at = 0;
+  for (const stretch of musicStretches(doc)) {
+    // What is left of the piece is not worth coming in for.
+    if (length - at < frames(LEAST)) at = 0;
+    for (let from = stretch.from; from < stretch.to; ) {
+      const duration = Math.min(stretch.to - from, length - at);
+      const inUs = framesToSourceSpanUs(at, fps);
+      const first = from === stretch.from;
+      const last = from + duration >= stretch.to;
+      const fades = [first ? (from === 0 && at === 0 ? 0 : FADE) : JOIN, last ? (stretch.to >= end ? LAST_FADE : FADE) : JOIN].map((s) => Math.min(frames(s), Math.floor(duration / 2)));
+      out.push({
+        kind: "audio",
+        id: `${PREFIX}${out.length + 1}`,
+        start: from,
+        duration,
+        source: { mediaId: piece.mediaId, inUs, outUs: inUs + framesToSourceSpanUs(duration, fps) },
+        gainDb: [{ frame: 0, value: gain }],
+        ...(fades[0] > 0 ? { fadeInFrames: fades[0] } : {}),
+        ...(fades[1] > 0 ? { fadeOutFrames: fades[1] } : {}),
+      });
+      from += duration;
+      at = (at + duration) % length;
+    }
+  }
+  return out;
+}
+
+/** What makes the timeline's music the plan's: nothing when it already is, or when the person's own hand is on it. */
+export function musicOps(doc: Production, piece: MusicPiece | null, voiceLufs: number | null): ProductionOp[] {
+  if (musicByHand(doc)) return [];
+  const music = doc.storyboard?.structure?.music;
+  const wanted = music && piece ? desired(doc, piece, music.level, voiceLufs) : [];
+  const have = musicClips(doc);
+  const same = new Set(have.filter((c) => wanted.some((w) => canonicalJson(w) === canonicalJson(clipSlice(c)))).map((c) => c.id));
+  const ops: ProductionOp[] = have.filter((c) => !same.has(c.id)).map((c) => ({ op: "removeClip", clipId: c.id, ripple: false }));
+  const added = wanted.filter((w) => !same.has(w.id));
+  if (added.length > 0 && !doc.timeline.tracks.some((t) => t.id === STUDIO_TRACKS.music)) ops.push({ op: "addTrack", track: { id: STUDIO_TRACKS.music, kind: "audio", role: "music", muted: false, clips: [] }, index: doc.timeline.tracks.length });
+  return [...ops, ...added.map((clip): ProductionOp => ({ op: "insertClip", trackId: STUDIO_TRACKS.music, clip }))];
+}
+
+/** A sound file's integrated loudness in LUFS, measured on this computer, or null when it is silent. */
+export async function measureLoudness(file: string, signal?: AbortSignal): Promise<number | null> {
+  const { stderrTail } = await runTool("ffmpeg", ["-hide_banner", "-nostats", "-i", file, "-map", "0:a:0", "-af", "ebur128=framelog=quiet", "-f", "null", "-"], { timeoutMs: 120_000, ...(signal ? { signal } : {}) });
+  const found = [...stderrTail.matchAll(/I:\s+(-?\d+(?:\.\d+)?) LUFS/g)].at(-1);
+  const lufs = found ? Number(found[1]) : Number.NaN;
+  return lufs > -70 ? lufs : null;
+}

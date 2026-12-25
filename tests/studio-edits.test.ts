@@ -324,6 +324,15 @@ describe("delete and reorder", () => {
     expect(planRemove(p, "missing")).toBeNull();
   });
 
+  it("takes the scenes a deleted piece of the plan's music was under out of its music, so it does not come back (#559)", () => {
+    const music = { mediaId: MEDIA_A, level: "quiet" as const, scenes: null as string[] | null };
+    const p = production({ footage: [{ ...video("a", 0, 30), sceneId: "s1" }, { ...video("b", 30, 30), sceneId: "s2" }], music: [{ ...audio("music-1", 0, 30), provenance: { by: "system", changeSetId: "cs-0" } }] });
+    const planned = (scenes: string[] | null): Production => ({ ...p, storyboard: { structure: { hook: "h", music: { ...music, scenes } }, scenes: [{ id: "s1" }, { id: "s2" }] } as unknown as Production["storyboard"] });
+    const left = (q: Production) => planRemove(q, "music-1")!.ops.at(-1);
+    expect(left(planned(null))).toEqual({ op: "setStoryStructure", structure: { hook: "h", music: { ...music, scenes: ["s2"] } } });
+    expect(left(planned(["s1"]))).toEqual({ op: "setStoryStructure", structure: { hook: "h" } });
+  });
+
   it("swaps a clip with its later neighbour, keeping the pair's span and the gap", () => {
     const p = production({ footage: [video("a", 10, 30), video("b", 50, 20), video("c", 70, 10)] });
     const edit = planReorder(p, "a", "later")!;

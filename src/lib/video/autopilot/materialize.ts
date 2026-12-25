@@ -353,6 +353,8 @@ export function realizeOps(doc: Production, scene: Scene, backgroundId: string, 
   // A scene that changes length moves every later clip by the same amount in
   // the same change set: the one uniform ripple a scene's scope allows, so
   // later scenes never overlap it and keep their scene-relative evidence.
+  // A clip of no scene, such as the next piece of music, stays where it is
+  // when it goes on from one that began earlier, or would run into it (#559).
   if (owned.length > 0) {
     const oldEnd = Math.max(...owned.map((o) => o.clip.start + o.clip.duration));
     const newEnd = Math.max(start, ...desired.map((d) => d.clip.start + d.clip.duration));
@@ -360,7 +362,12 @@ export function realizeOps(doc: Production, scene: Scene, backgroundId: string, 
     if (delta !== 0) {
       const own = new Set(owned.map((o) => o.clip.id));
       for (const track of doc.timeline.tracks) {
-        for (const clip of track.clips) if (!own.has(clip.id) && clip.start >= oldEnd) ops.push({ op: "moveClip", clipId: clip.id, start: clip.start + delta });
+        const others = (track.clips as Clip[]).filter((c) => !own.has(c.id)).sort((a, b) => a.start - b.start);
+        let until = Math.max(-1, ...others.filter((c) => c.start < oldEnd).map((c) => c.start + c.duration));
+        for (const clip of others.filter((c) => c.start >= oldEnd)) {
+          if (clip.sceneId === undefined && (clip.start === until || clip.start + delta < until)) until = clip.start + clip.duration;
+          else ops.push({ op: "moveClip", clipId: clip.id, start: clip.start + delta });
+        }
       }
     }
   }

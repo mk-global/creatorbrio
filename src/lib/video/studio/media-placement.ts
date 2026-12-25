@@ -17,7 +17,7 @@
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import { LIMITS } from "@/lib/video/production/limits";
 import { framesToSourceSpanUs, MICROSECONDS_PER_SECOND } from "@/lib/video/production/time";
-import type { MediaKind, MediaRole, Production } from "@/types/production";
+import type { Clip, MediaKind, MediaRole, Production } from "@/types/production";
 import { hasControlCharacter } from "./production-ids";
 import type { MediaView, ProductionOp } from "./types";
 
@@ -100,4 +100,31 @@ export function placeMedia(production: Production, media: MediaView, clipId: str
   if (!production.media.some((m) => m.mediaId === media.mediaId)) ops.push({ op: "addMedia", media: { mediaId: media.mediaId, role: place.role, label } });
   ops.push({ op: "insertClip", trackId: place.trackId, clip });
   return { ok: true, summary: `Add ${label.length > 60 ? `${label.slice(0, 59)}…` : label}`, clipId, ops };
+}
+
+/** The shortest sound worth laying under a video as its music (#559), in seconds. */
+export const SHORTEST_MUSIC_SECONDS = 15;
+
+/** Whether a media is music a video or a brand can have (#559): a sound the person brought, long enough to carry one. */
+export const usableAsMusic = (media: MediaView): boolean =>
+  media.kind === "audio" && media.provenance.origin.kind === "local-file" && media.provenance.rights.status === "usable" && (media.facts.durationUs ?? 0) >= SHORTEST_MUSIC_SECONDS * MICROSECONDS_PER_SECOND;
+
+/**
+ * "Use as music" (#559): the plan's music, which automatic production lays under the narrator and keeps fitting the
+ * video. Music already on the timeline by hand gives way. Null in a video without a plan, where music is a clip.
+ */
+export function planMusic(production: Production, media: MediaView): { summary: string; ops: ProductionOp[] } | null {
+  const structure = production.storyboard?.structure;
+  if (!structure || !usableAsMusic(media)) return null;
+  const label = mediaLabel(media.originalName);
+  const laid = production.timeline.tracks.filter((t) => t.id === STUDIO_TRACKS.music).flatMap((t): readonly Clip[] => t.clips);
+  const byHand = laid.some((c) => c.provenance.by !== "system");
+  return {
+    summary: "Use as music",
+    ops: [
+      ...(production.media.some((m) => m.mediaId === media.mediaId) ? [] : [{ op: "addMedia" as const, media: { mediaId: media.mediaId, role: "music" as const, label } }]),
+      ...(byHand ? laid.map((c) => ({ op: "removeClip" as const, clipId: c.id, ripple: false })) : []),
+      { op: "setStoryStructure", structure: { ...structure, music: { mediaId: media.mediaId, level: structure.music?.level ?? "quiet", scenes: null } } },
+    ],
+  };
 }

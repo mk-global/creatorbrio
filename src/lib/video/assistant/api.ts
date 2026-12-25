@@ -15,6 +15,7 @@ import { authorize, run, type ApiContext } from "@/lib/video/production/api/hand
 import { errorResponse, HttpFailure, okResponse, readJsonObject, selectFields } from "@/lib/video/production/api/http";
 import { ID_PATTERN } from "@/lib/video/production/primitives";
 import { AutopilotController, readCollectionLibrary } from "../autopilot/controller";
+import { SHORTEST_MUSIC_US } from "../autopilot/music";
 import { CollectionStore } from "../media/collections";
 import { scopeLibrary } from "../library/scoped";
 import { AssistantRefused, VideoAssistant, type AssistantDeps } from "./editor";
@@ -50,6 +51,11 @@ export function assistantFor(ctx: ApiContext): VideoAssistant {
           },
         });
       },
+      music: async () =>
+        (await ctx.media.list())
+          .filter((m) => m.kind === "audio" && m.provenance.origin.kind === "local-file" && m.provenance.rights.status === "usable" && (m.facts.durationUs ?? 0) >= SHORTEST_MUSIC_US)
+          .sort((a, b) => b.importedAt.localeCompare(a.importedAt))
+          .map((m) => ({ mediaId: m.mediaId, name: m.originalName, seconds: m.facts.durationUs! / 1e6 })),
       now: ctx.now,
       newId: ctx.newId,
       ...(testCaller ? { caller: testCaller } : {}),

@@ -280,6 +280,13 @@ describe("what a plan may say about its cut", () => {
     expect([direction(good), direction({ ...good, ending: null })]).toEqual([[], []]);
     for (const bad of [{}, { ...good, filmSound: "loud" }, { ...good, dialogueCaptions: 1 }, { ...good, ending: { holdMs: 8_001, fadeMs: 0 } }, { ...good, ending: { holdMs: 0, fadeMs: 4_001 } }, { ...good, ending: { holdMs: 0 } }, { ...good, more: 1 }]) expect(direction(bad), JSON.stringify(bad)).not.toEqual([]);
   });
+
+  it("takes music that names its file, its level and its scenes, and refuses any other (#559)", () => {
+    const music = (value: unknown) => refused((doc) => ((doc as never as { storyboard: { structure?: unknown } }).storyboard.structure = { chapters: [], tensionCurve: [], music: value })).filter((p) => p.includes(".music"));
+    const good = { mediaId: FILM, level: "quiet", scenes: null };
+    expect([music(good), music({ ...good, level: "present", scenes: ["scene-hook"] })]).toEqual([[], []]);
+    for (const bad of [{}, { ...good, mediaId: "song.mp3" }, { ...good, level: "loud" }, { ...good, scenes: "all" }, { mediaId: FILM, level: "quiet" }, { ...good, more: 1 }]) expect(music(bad), JSON.stringify(bad)).not.toEqual([]);
+  });
 });
 
 describe("the closing fade", () => {

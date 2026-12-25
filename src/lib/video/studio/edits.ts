@@ -359,8 +359,21 @@ export function planSplit(production: Production, clipId: string, atFrame: numbe
 
 /** Deletes a clip and leaves its space empty (no ripple). */
 export function planRemove(production: Production, clipId: string): Edit | null {
-  if (!findClip(production, clipId)) return null;
-  return { summary: "Delete clip", ops: [{ op: "removeClip", clipId, ripple: false }] };
+  const found = findClip(production, clipId);
+  if (!found) return null;
+  const ops: ProductionOp[] = [{ op: "removeClip", clipId, ripple: false }];
+  // A piece of the plan's music (#559) stays away only when the plan leaves out the scenes it was under.
+  const board = production.storyboard;
+  const music = board?.structure?.music;
+  if (music && found.track.id === STUDIO_TRACKS.music && found.clip.provenance.by === "system") {
+    const { start } = found.clip;
+    const under = new Set(production.timeline.tracks.flatMap((t) => t.clips.filter((c) => c.sceneId && c.start < start + found.clip.duration && start < c.start + c.duration).map((c) => c.sceneId!)));
+    const left = board.scenes.map((s) => s.id).filter((id) => !under.has(id) && (!music.scenes || music.scenes.includes(id)));
+    const { music: _gone, ...rest } = board.structure!;
+    void _gone;
+    ops.push({ op: "setStoryStructure", structure: left.length === 0 ? rest : { ...rest, music: { ...music, scenes: left } } });
+  }
+  return { summary: "Delete clip", ops };
 }
 
 /**
