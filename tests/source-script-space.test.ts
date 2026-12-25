@@ -5,9 +5,9 @@ import { describe, expect, it } from "vitest";
 // to be, and the scenes it becomes. The library is the synthetic fixture: no model and no film.
 import { FOOTAGE } from "./helpers/source-space";
 import { scriptBudget, scriptOps, expectedSectionMs, isScriptProposal, type NarratableClaim, type ScriptProposal } from "@/lib/video/autopilot/script";
-import { DEFAULT_DIRECTION, wordlessAround } from "@/lib/video/autopilot/scene-cut";
+import { DEFAULT_DIRECTION, DEFAULT_ROOM, wordlessAround } from "@/lib/video/autopilot/scene-cut";
 import { expectedSceneMs } from "@/lib/video/autopilot/scene-length";
-import { parseSourceScript, sourceOffer, sourceScriptInput } from "@/lib/video/autopilot/source-script";
+import { parseSourceScript, SOURCE_SCRIPT_SYSTEM_PROMPT, sourceOffer, sourceScriptInput } from "@/lib/video/autopilot/source-script";
 import { storyReviewInput } from "@/lib/video/autopilot/story-review";
 import { joinTailMs } from "@/lib/video/autopilot/narration";
 import { applyChangeSet } from "@/lib/video/production/changes";
@@ -22,7 +22,7 @@ const CLAIMS: NarratableClaim[] = [
   { ref: "C2", id: "claim-look", text: "She waits at the door and nobody answers.", basis: "assessed" },
 ];
 const offer = sourceOffer(passages, () => true, (id) => (id === "claim-look" ? [seen] : []));
-const BUDGET = { wpm: 150, targetMs: { min: 5_000, max: 600_000 } };
+const BUDGET = { wpm: 150, targetMs: { min: 1_000, max: 600_000 } };
 const says = (...lines: Array<{ text: string; tone?: string; pause?: number | null }>) => ({ kind: "narrator", role: "point", lines: lines.map((l) => ({ claims: [], tone: null, pause: null, picture: null, ...l })) });
 const plays = (room: number | null) => ({ kind: "dialogue", role: "point", room, lines: [{ claim: "C1", quotation: "Open the door, Theo." }] });
 const moment = (more: object = {}) => ({ kind: "moment", role: "point", claim: "C2", words: null, seconds: 2, purpose: "She waits.", ...more });
@@ -99,8 +99,61 @@ describe("the room a source script asks for", () => {
     expect(kinds([says({ text: LINE }), moment({ claim: "C1" })])).toEqual(["narrator", "narrator"]);
     expect(kinds([says({ text: LINE }), moment(), plays(3)])).toEqual(["narrator", "dialogue", "narrator"]);
     expect(kinds([says({ text: LINE }), moment(), moment()])).toEqual(["narrator", "moment", "narrator"]);
-    const alone = parseSourceScript(answer([moment()]), CLAIMS, offer, library, COLLECTION, BUDGET, { maxDurationMs: 3_600_000, fps: 30 });
-    expect(alone.ok ? "" : alone.message).toContain("no section that says anything");
+  });
+
+  const FORMAT = { maxDurationMs: 3_600_000, fps: 30 };
+  const read = (output: unknown, budget: Parameters<typeof parseSourceScript>[5] = BUDGET) => parseSourceScript(output, CLAIMS, offer, library, COLLECTION, budget, FORMAT);
+  const total = (p: ScriptProposal) => sections(p).reduce((sum, s) => sum + expectedSectionMs(s, 150, 30), 0);
+
+  it("joins a chapter in which nothing is said to the one beside it, and refuses only a script that says nothing", () => {
+    const chapters = (p: ScriptProposal) => p.chapters.map((c) => [c.title, c.sections.map((s) => s.kind ?? "narrator")]);
+    expect(chapters(parsed(answer([says({ text: LINE })], [moment()])))).toEqual([["At the door", ["narrator", "moment"]]]);
+    expect(chapters(parsed(answer([moment()])))).toEqual([["After", ["moment", "narrator"]]]);
+    // One that could not be placed leaves an empty chapter, which goes; a chapter with no room left leaves the moment out.
+    expect(chapters(parsed(answer([says({ text: LINE })], [moment({ claim: "C1" })])))).toEqual([["At the door", ["narrator"]]]);
+    const full = Array.from({ length: 4 }, () => says({ text: LINE }));
+    expect(chapters(parsed(answer(full, [moment()])))).toEqual([["At the door", full.map(() => "narrator")]]);
+    const silent = read(answer([moment()], [moment({ claim: "C1" })]));
+    expect(silent.ok ? "" : silent.message).toContain("no section that says anything");
+  });
+
+  it("does not refuse a script as too short for the time a moment could not be given", () => {
+    const first = (m: object) => answer([says({ text: LINE }, { text: LINE }), m]);
+    // Two seconds of quiet where eight were asked for, and none for something nobody saw.
+    for (const m of [moment({ seconds: 8 }), moment({ claim: "C1", seconds: 8 })]) {
+      const length = total(parsed(first(m)));
+      const placed = sections(parsed(first(m))).find((s) => s.moment)?.moment!.source;
+      const lost = 8_000 - (placed ? Math.round((placed.outUs - placed.inUs) / 1000) : 0);
+      expect(lost).toBeGreaterThan(3_000);
+      expect(read(first(m), { wpm: 150, targetMs: { min: length + lost - 100, max: 600_000 } }).ok).toBe(true);
+      expect(read(first(m), { wpm: 150, targetMs: { min: length + lost + 100, max: 600_000 } }).ok).toBe(false);
+    }
+  });
+
+  it("counts what the last picture is held for after a quotation, and nothing after a moment", () => {
+    const held = { ...BUDGET, holdMs: 1_800 };
+    const ends = (last: unknown, budget = held) => {
+      const result = read(answer([says({ text: LINE })], [says({ text: LINE }), last]), budget);
+      if (!result.ok) throw new Error(result.message);
+      return result.proposal;
+    };
+    const plain = (last: unknown) => total(ends(last, { ...BUDGET, holdMs: 0 }));
+    // The film stays for its room; the rest of the hold is a held picture, in the length its scene is planned at.
+    expect(total(ends(plays(null))) - plain(plays(null))).toBe(1_800 - DEFAULT_ROOM.afterMs);
+    expect(total(ends(plays(0))) - plain(plays(0))).toBe(1_800);
+    // Where another line of the film follows before the room asked for is over, what the film really keeps counts.
+    const kept = ends(plays(3)).chapters[1].sections[1].playsMs! - ends(plays(0)).chapters[1].sections[1].playsMs!;
+    expect(kept).toBeGreaterThan(300);
+    expect(kept).toBeLessThan(1_200);
+    expect(total(ends(moment()))).toBe(plain(moment()));
+    const exact = { ...held, targetMs: { min: 1_000, max: plain(moment()) } };
+    expect(read(answer([says({ text: LINE })], [says({ text: LINE }), moment()]), exact).ok).toBe(true);
+  });
+
+  it("tells the writer to count a pause as the check does", () => {
+    expect(SOURCE_SCRIPT_SYSTEM_PROMPT).toContain("each second of a line's pause beyond the first 0.4, take");
+    expect(SOURCE_SCRIPT_SYSTEM_PROMPT).toContain("Both already leave 1.8 seconds of silence at the very end");
+    expect(SOURCE_SCRIPT_SYSTEM_PROMPT).toContain("at least one of them a narrator or a dialogue section");
   });
 
   it("finds the nearest quiet stretch, never starting or ending on a flash of another shot", () => {

@@ -4,9 +4,10 @@
  * of it, and the footage a person's or an editor's choice puts under a line.
  * Pure over the production and the source library.
  */
+import { snapRange } from "@/lib/video/library/composition";
 import type { TakeWord } from "@/lib/video/production/narration";
 import type { Production, Scene, SourceRange, VideoDirection } from "@/types/production";
-import type { MediaAnalysis } from "@/types/source-library";
+import type { MediaAnalysis, SourceLibrary } from "@/types/source-library";
 import type { LineFootage } from "./footage-choice";
 
 /** How a new video made from a source library is cut unless its plan says otherwise. */
@@ -49,6 +50,19 @@ export function withRoom(analysis: MediaAnalysis, range: SourceRange, room: { be
   const ending = cuts.filter((c) => c >= last && c < outUs && outUs - c < FLASH_US);
   if (ending.length > 0) outUs = Math.min(...ending);
   return { mediaId: range.mediaId, inUs, outUs };
+}
+
+/** The film a dialogue scene plays for the words it quotes, `said`: the whole sentences they are in, with `room` around those, or as before #554 without one. */
+export function quotedFilm(library: SourceLibrary, said: SourceRange, room: { beforeMs: number; afterMs: number } | null): SourceRange {
+  const snapped = snapRange(library, said);
+  const analysis = library.analysis(snapped.mediaId);
+  return room && analysis ? withRoom(analysis, snapped, room) : snapped;
+}
+
+/** How long a stretch of film goes on after the last word said in it, in milliseconds; null when nobody speaks in it. */
+export function afterWordsMs(analysis: MediaAnalysis, source: { inUs: number; outUs: number }): number | null {
+  const ends = analysis.transcript.words.filter((w) => w.kind === "word" && w.startUs < source.outUs && w.endUs > source.inUs).map((w) => w.endUs);
+  return ends.length > 0 ? Math.round(Math.max(0, source.outUs - Math.max(...ends)) / 1000) : null;
 }
 
 /**

@@ -483,8 +483,8 @@ The numbers are bounds, never quotas: the prompt asks for them where the story n
 
 The writer never supplies a time in the footage.
 The server places a moment (`parseMoment`, `wordlessAround`): inside a watched moment the claim rests on, in the nearest stretch where nobody speaks, starting where the words it was given end when it was given some, and never over film a dialogue section or another moment of the script plays.
-A moment that cannot be placed is left out and the script goes on; it is never a reason to refuse one.
-A chapter still needs a section that says something.
+A moment that cannot be placed is left out, or is shorter where the film has less room, and the script goes on; the time it was to take is not held against the script's shortest length, so it is never a reason to refuse one.
+A chapter in which nothing is said joins the one before it, or the next when it comes first, up to the sections a chapter may have.
 
 ### Pictures
 
@@ -666,8 +666,9 @@ Before a take exists, one estimator gives a narrator scene's expected length (`s
 The same module gives a scene's planned length (`durationTargetMs`), the length of its title card while it has no take and of the silent version: its words at the same rate, at least three seconds, without the 400 ms.
 Both are built on one estimate of a line's words at the rate.
 A measured length always replaces the estimate.
-A dialogue scene (#477) plays a stretch of its source at the source's own pace: its planned length is that stretch, from its first quoted line's start to its last line's end, in whole frames (`dialogueSceneMs`), with no three-second minimum and no 400 ms, and a new script's length is checked counting it so.
-Since #555 that check also counts the room the film keeps around a quotation, each moment, and what each pause adds to an ordinary breath.
+A dialogue scene (#477) plays a stretch of its source at the source's own pace: its planned length is that stretch, in whole frames (`dialogueSceneMs`), with no three-second minimum and no 400 ms, and a new script's length is checked counting it so.
+Since #555 a dialogue section is planned and checked at the film its scene really plays (`quotedFilm`, the same for both): the whole sentences its words are in, with the room kept around them, and, when it ends the video, the hold its film does not give.
+The check also counts each moment, what each pause adds to an ordinary breath, and the closing hold after a last narrated line.
 A beat scene keeps its planned length, so there is no second timing system.
 
 The voice's rate is measured, never assumed (`voice-rate.ts`): the median words a minute of the takes this installation already bought with the same engine, voice and model, each timed by its registered audio.
@@ -714,6 +715,7 @@ New lines' estimated lengths (`estimatedMs`) and new scenes' planned lengths (`d
 The rate only sizes what is newly written or shown: no narration, line-revision or editorial fingerprint includes it, and a step reads it only when it is about to write lines or buy a call, so a pass over an unchanged production never reads it, and a change of the rate alone buys, revises, reviews and commits nothing.
 The script's fingerprint includes it, so a script still to be written is sized at the rate of the moment.
 A script already bought for the same inputs at another rate is committed without a new call, its lines and scenes planned at the rate of the moment and its length not checked again, and the script's attempts are counted without the rate, so a moving rate never allows more than three.
+So is a source script bought before its writer could ask for silences and moments (#555) and not yet committed.
 
 ## Editorial review
 

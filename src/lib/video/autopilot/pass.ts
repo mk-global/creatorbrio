@@ -26,7 +26,7 @@ import { readFile } from "node:fs/promises";
 import { AUTO_LABEL_PREFIX, heldBy, type ProductionOp, type ScopeTarget } from "@/lib/video/production/changes";
 import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, sceneMs, writeBackground, FOOTAGE_PIECE_MS, footagePieces, framesFor, type SceneFootage } from "./materialize";
 import { playbookFacts, withPlaybookJudgeRule, withPlaybookRule } from "@/lib/video-playbook";
-import { footageCandidates, snapRange } from "@/lib/video/library/composition";
+import { footageCandidates } from "@/lib/video/library/composition";
 import { DEFAULT_FOCUS, framingFor, type PictureSize, type StillMove } from "@/lib/video/still-motion";
 import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
 import { FORBIDDEN_TEXT, textLength } from "@/lib/video/capabilities/params";
@@ -59,7 +59,7 @@ import { claimBasis, currentVerification, lineNarratable, narratableClaimIds, ne
 import { isCaptionsClip } from "@/lib/video/capabilities/catalog";
 import { directsCut, sceneCaption, sceneCaptionSource, type TakeWord } from "@/lib/video/production/narration";
 import { isLineRevision, isScriptProposal, lineDigest, narratableClaims, parseScript, proposedLines, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, scriptBudget, scriptInput, scriptOps, type LinePicture, type NarratableClaim, type ScriptBudget, type ScriptLineProposal, type ScriptProposal } from "./script";
-import { parseSourceScript, quotedSpan, resolveEvidence, sourceOffer, sourceScriptInput, sourceScriptInputs, sourceScriptPrompt, SOURCE_SCRIPT_PROMPT_VERSION, SOURCE_SCRIPT_SCHEMA, type SourceOffer } from "./source-script";
+import { parseSourceScript, quotedSpan, resolveEvidence, sourceOffer, sourceScriptInput, sourceScriptInputs, sourceScriptPrompt, SOURCE_SCRIPT_BEFORE_SPACE, SOURCE_SCRIPT_PROMPT_VERSION, SOURCE_SCRIPT_SCHEMA, type SourceOffer } from "./source-script";
 import { isStoryNotes, materialNotes, parseStoryNotes, STORY_REVIEW_SCHEMA, STORY_REVIEW_VERSION, STORY_REWRITE_VERSION, storyEditorPrompt, storyReviewInput, storyRewriteInput, storyRewritePrompt, storySeconds, type StoryNote } from "./story-review";
 import { expectedSceneMs, speechMs } from "./scene-length";
 import { DEFAULT_RATE, measuredRate, type VoiceRate } from "./voice-rate";
@@ -81,7 +81,7 @@ import type { MomentIndex } from "@/lib/video/library/understanding/moment-index
 import type { LoadedProduction } from "@/lib/video/production/store/store";
 import { captionTexts } from "@/lib/video/production/caption-source";
 import { filmGain, releaseHolds, voiceSpans } from "./film-sound";
-import { DEFAULT_DIRECTION, directionOf, holdOf, momentOf, pausesOf, roomOf, withPinned, withRoom, wordsSaid } from "./scene-cut";
+import { afterWordsMs, DEFAULT_DIRECTION, directionOf, holdOf, momentOf, pausesOf, quotedFilm, roomOf, withPinned, wordsSaid } from "./scene-cut";
 import { piecesUs, quietIn, takePieces, wordsInPieces, type Quiet } from "./take-pieces";
 
 /** Whether a locked scene shows this script line, which then cannot change (the engine refuses it, #372). */
@@ -1392,7 +1392,8 @@ export class Pass {
     if (!brief.objective?.value) throw new Stop("failed", "the production has no instruction to start from");
     const source = collectionId === null ? null : await this.sourceOffer(claims, collectionId, started);
     const all: Record<string, unknown> = source ? { ...inputs, ...sourceScriptInputs(source.offer) } : inputs;
-    const sameAll = (record: StepRecord) => keysMatch(record, all);
+    // One bought under the instructions before #555 and not yet committed is committed as it is, never bought again.
+    const sameAll = (record: StepRecord) => keysMatch(record, all) || (source !== null && keysMatch(record, { ...all, source: SOURCE_SCRIPT_BEFORE_SPACE }));
     const rate = await this.voiceRate();
     const fp = fingerprint({ kind: "script", unit, inputs: { ...all, rate: rate.wpm } });
     // A script bought for these inputs at another rate is committed, never bought again: the rate moves as takes are bought (#396).
@@ -3013,10 +3014,7 @@ export class Pass {
     if (quoted.some((q) => !q.span && library.analysis(q.mediaId))) return "moved";
     const spans = quoted.flatMap((q) => (q.span ? [q.span.range] : []));
     if (spans.length === 0 || spans.some((r) => r.mediaId !== spans[0].mediaId)) return null;
-    const snapped = snapRange(library, { mediaId: spans[0].mediaId, inUs: Math.min(...spans.map((r) => r.inUs)), outUs: Math.max(...spans.map((r) => r.outUs)) });
-    const room = roomOf(this.doc, scene);
-    const analysis = library.analysis(snapped.mediaId);
-    return room && analysis ? withRoom(analysis, snapped, room) : snapped;
+    return quotedFilm(library, { mediaId: spans[0].mediaId, inUs: Math.min(...spans.map((r) => r.inUs)), outUs: Math.max(...spans.map((r) => r.outUs)) }, roomOf(this.doc, scene));
   }
 
   /** What is said in film a scene plays with its own sound, when this video captions it (#554): a dialogue scene's quoted words, or everything said in a moment of film. */
@@ -3039,9 +3037,10 @@ export class Pass {
   private endsOn(scene: Scene, source: SourceRange, library: SourceLibrary): { still?: { frameUs: number; ms: number } } {
     const ending = directionOf(this.doc)?.ending;
     if (!ending || this.doc.storyboard?.scenes.at(-1)?.id !== scene.id) return {};
-    const words = (library.analysis(source.mediaId)?.transcript.words ?? []).filter((w) => w.kind === "word" && w.startUs < source.outUs && w.endUs > source.inUs);
-    if (words.length === 0) return {};
-    const ms = holdOf(ending) - Math.round(Math.max(0, source.outUs - Math.max(...words.map((w) => w.endUs))) / 1000);
+    const analysis = library.analysis(source.mediaId);
+    const kept = analysis ? afterWordsMs(analysis, source) : null;
+    if (kept === null) return {};
+    const ms = holdOf(ending) - kept;
     return ms > 0 ? { still: { frameUs: Math.max(source.inUs, source.outUs - framesToSourceSpanUs(1, this.doc.format.fps)), ms } } : {};
   }
 

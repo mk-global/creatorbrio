@@ -104,10 +104,10 @@ export interface ScriptBudget {
   holdMs?: number;
 }
 
-/** What the closing hold adds to a script whose words end in `last`, beyond the breath or the film already counted there; a pause its last line asks for stands in its place. */
+/** What the closing hold adds to a script that ends in `last`, beyond the breath already counted there. A pause its last line asks for stands in its place, a dialogue section's own length holds it, and a moment, where nobody speaks, has none. */
 function closingMs(last: ScriptSectionProposal | undefined, holdMs: number): number {
-  if (!last || last.lines.at(-1)?.pauseMs !== undefined) return 0;
-  return Math.max(0, holdMs - (last.kind === "dialogue" ? (last.roomMs ?? DEFAULT_ROOM.afterMs) : NARRATION_TAIL_MS));
+  if (!last || last.kind || last.lines.at(-1)?.pauseMs !== undefined) return 0;
+  return Math.max(0, holdMs - NARRATION_TAIL_MS);
 }
 
 /** About one scene in this long a video, to allow for each scene's tail in the words the director is given. */
@@ -358,7 +358,7 @@ export interface ScriptSectionProposal {
   lines: ScriptLineProposal[];
   /** Only on a dialogue section (#555): how long the film stays after its last word, where the writer chose it, in milliseconds. */
   roomMs?: number;
-  /** Only on a dialogue section (#555): how long it plays with the film kept around its words, as measured when it was bought. */
+  /** Only on a dialogue section (#555): how long it plays with the film kept around its words, and the hold its last picture adds when it ends the video, as measured when it was bought. */
   playsMs?: number;
   /** What a moment plays, and what it is there for. */
   moment?: { source: SourceRange; purpose: string };
@@ -441,8 +441,11 @@ export function parseScript(
 }
 
 export type ParsedScript = { ok: true; proposal: ScriptProposal } | { ok: false; message: string };
-/** `section` is null for one that is left out of the script without refusing it (#555). */
-export type ParsedSection = { ok: true; section: ScriptSectionProposal | null } | { ok: false; message: string };
+/**
+ * `section` is null for one that is left out of the script without refusing it (#555), and `lostMs` the time it or a
+ * shortened one was to take. `keptMs` is how long a dialogue section's film goes on after its last word.
+ */
+export type ParsedSection = { ok: true; section: ScriptSectionProposal | null; lostMs?: number; keptMs?: number } | { ok: false; message: string };
 /** A section that is always there when it is read. */
 export type ParsedLines = { ok: true; section: ScriptSectionProposal } | { ok: false; message: string };
 
@@ -555,6 +558,16 @@ export function parseScriptWith(
       message: `the script needs ${SCRIPT_LIMITS.chaptersMin} to ${SCRIPT_LIMITS.chaptersMax} chapters`,
     };
   const chapters: ScriptProposal["chapters"] = [];
+  let lostMs = 0;
+  const kept = new Map<ScriptSectionProposal, number>();
+  /** Moments before the first chapter that says something, which it opens with. */
+  let before: ScriptSectionProposal[] = [];
+  /** Puts moments beside a chapter's own sections, as many as it has room for. */
+  const room = (own: number, moments: ScriptSectionProposal[]) => {
+    const fit = moments.slice(0, SCRIPT_LIMITS.sectionsPerChapter - own);
+    for (const m of moments.slice(fit.length)) lostMs += plannedSectionMs(m, budget.wpm, format?.fps ?? 1);
+    return fit;
+  };
   for (const c of output.chapters) {
     if (
       !isRecord(c) ||
@@ -587,18 +600,32 @@ export function parseScriptWith(
     for (const s of c.sections) {
       const parsed = section(s);
       if (!parsed.ok) return parsed;
+      lostMs += parsed.lostMs ?? 0;
       if (parsed.section) sections.push(parsed.section);
+      if (parsed.section && parsed.keptMs !== undefined) kept.set(parsed.section, parsed.keptMs);
     }
-    if (!sections.some((s) => s.lines.length > 0)) return { ok: false, message: "a chapter has no section that says anything" };
-    chapters.push({ title, sections });
+    if (sections.some((s) => s.lines.length > 0)) {
+      chapters.push({ title, sections: [...room(sections.length, before), ...sections] });
+      before = [];
+      continue;
+    }
+    // A chapter in which nothing is said is part of the one before it, or of the next when it comes first (#555).
+    const last = chapters.at(-1);
+    if (last) last.sections.push(...room(last.sections.length, sections));
+    else before.push(...sections);
   }
+  if (chapters.length === 0) return { ok: false, message: "the script has no section that says anything" };
   const sections = chapters.flatMap((c) => c.sections);
   // A dialogue section only comes with the format, whose frames its planned length is counted in (#477).
   const fps = format?.fps ?? 1;
-  const closing = closingMs(sections.at(-1), budget.holdMs ?? 0);
+  const end = sections.at(-1)!;
+  // The hold its film does not give is part of the scene a quotation ends the video on, as the pass makes it.
+  if (kept.has(end) && end.playsMs !== undefined) end.playsMs += Math.max(0, (budget.holdMs ?? 0) - kept.get(end)!);
+  const closing = closingMs(end, budget.holdMs ?? 0);
   const expected = sections.reduce((sum, section) => sum + expectedSectionMs(section, budget.wpm, fps), closing);
   const { min, max } = budget.targetMs;
-  if (expected < min || expected > max) {
+  // Time the writer left for a moment the film could not give never makes a script too short.
+  if (expected + lostMs < min || expected > max) {
     const narrated = sections.filter((s) => s.kind === undefined);
     const words = narrated.flatMap((s) => s.lines).reduce((sum, l) => sum + spokenWords(l.text).length, 0);
     const quotedMs = expected - narrated.reduce((sum, s) => sum + narratorSceneMs(s.lines, budget.wpm), 0);
@@ -654,7 +681,8 @@ export function isScriptProposal(
     )
       return false;
   }
-  if (value.chapters.length < SCRIPT_LIMITS.chaptersMin || value.chapters.length > SCRIPT_LIMITS.chaptersMax) return false;
+  // Fewer chapters than an answer must have are left when one in which nothing is said joined another (#555).
+  if (value.chapters.length < 1 || value.chapters.length > SCRIPT_LIMITS.chaptersMax) return false;
   for (const c of value.chapters) {
     if (
       !isRecord(c) ||
@@ -689,13 +717,16 @@ export function isScriptProposal(
         if (l.picture !== undefined && (dialogue || !isLinePicture(l.picture))) return false;
         if (l.pauseMs !== undefined && (dialogue || !isWithin(l.pauseMs, SPACE_LIMITS.pauseMs))) return false;
       }
-      if (sec.moment !== undefined || (sec.roomMs !== undefined && (!dialogue || !isWithin(sec.roomMs, SPACE_LIMITS.roomMs))) || (sec.playsMs !== undefined && (!dialogue || !isWithin(sec.playsMs, { min: 1, max: 60_000 })))) return false;
+      if (sec.moment !== undefined || (sec.roomMs !== undefined && (!dialogue || !isWithin(sec.roomMs, SPACE_LIMITS.roomMs))) || (sec.playsMs !== undefined && (!dialogue || !isWithin(sec.playsMs, { min: 1, max: MAX_PLAYS_MS })))) return false;
       if (dialogue && dialogueBoundsBroken((sec.lines as ScriptLineProposal[]).map((l) => l.quote!)) !== null) return false;
     }
     if (!c.sections.some((sec) => (sec as ScriptSectionProposal).lines.length > 0)) return false;
   }
   return true;
 }
+
+/** The longest a stored dialogue section may play: a transcript without sentence ends can make one long; its script's own length is checked when it is written. */
+const MAX_PLAYS_MS = 3_600_000;
 
 const isWithin = (v: unknown, { min, max }: { min: number; max: number }): boolean => typeof v === "number" && Number.isSafeInteger(v) && v >= min && v <= max;
 

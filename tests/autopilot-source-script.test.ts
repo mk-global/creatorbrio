@@ -33,6 +33,7 @@ import { parseSourceScript, quotationIn, quotedSpan, resolveEvidence, sourceOffe
 import { chunksByBlob } from "@/lib/video/autopilot/verification";
 import { SPEECH_LATER_TRACK } from "@/lib/video/library/analysers";
 import { createSourceLibrary } from "@/lib/video/library/source-library";
+import { snapRange } from "@/lib/video/library/composition";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
 import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
 import { textHash } from "@/lib/research/synthesis";
@@ -54,8 +55,8 @@ const LAST = "Then we don’t close it.";
 const OURS = "The signal is ours now.";
 
 const library = (snapshot: LibrarySnapshot = fixtureSnapshot()) => createSourceLibrary(snapshot);
-/** How long a dialogue section plays its quotations: from the first to the last, with the film kept around them (#554, #555). */
-const playsFor = (lib: SourceLibrary, from: WordSpan, to: WordSpan, fps: number) => dialogueSceneMs([{ range: withRoom(lib.analysis(from.mediaId)!, { ...from.range, outUs: to.range.outUs }, DEFAULT_ROOM) }], fps);
+/** How long a dialogue section plays its quotations: their whole sentences from the first to the last, with the film kept around them (#554, #555). */
+const playsFor = (lib: SourceLibrary, from: WordSpan, to: WordSpan, fps: number) => dialogueSceneMs([{ range: withRoom(lib.analysis(from.mediaId)!, snapRange(lib, { ...from.range, outUs: to.range.outUs }), DEFAULT_ROOM) }], fps);
 /** The snapshot with one media's word rewritten. */
 function reworded(snapshot: LibrarySnapshot, from: string, to: string): LibrarySnapshot {
   return { ...snapshot, analyses: snapshot.analyses.map((a) => (a.mediaId === CLIP ? { ...a, transcript: { ...a.transcript, words: a.transcript.words.map((w) => (w.text === from ? { ...w, text: to } : w)) } } : a)) };
@@ -221,6 +222,17 @@ describe("a source script's answer", () => {
     const short = parse(scriptWith(quoted), lib, undefined, undefined, { wpm: 150, targetMs: { min: narrated + stretch + 1_000, max: 600_000 } });
     expect(short.ok).toBe(false);
     expect((short as { message: string }).message).toContain("seconds of quoted footage");
+  });
+});
+
+describe("a quotation of part of a sentence", () => {
+  it("is counted at the whole sentence its scene plays (#555)", () => {
+    const parsed = parse(scriptWith(dialogue(["C2", "we can’t close it again."])));
+    expect(parsed.ok, JSON.stringify(parsed)).toBe(true);
+    const section = (parsed as Extract<typeof parsed, { ok: true }>).proposal.chapters[0].sections[1];
+    const again = spanOf(library(), AGAIN);
+    expect(section.lines[0].quote!.range.inUs).toBeGreaterThan(again.range.inUs);
+    expect(section.playsMs).toBe(playsFor(library(), again, again, FORMAT.fps));
   });
 });
 
@@ -570,6 +582,19 @@ describe("a run made from a source collection", () => {
     expect(await directorCalls()).toBe(1);
     expect((await scriptRecord())!.status).toBe("succeeded");
     expect(lines(await doc()).find((l) => l.speaker === "on-camera")!.spoken).toEqual(spanOf(library(), DOOR).anchor);
+  });
+
+  it("commits a script bought under the instructions before #555 and left committing, without buying another", { timeout: 120_000 }, async () => {
+    failScriptCommitOnce();
+    await pass();
+    vi.restoreAllMocks();
+    const { fingerprint, ...bought } = (await scriptRecord())!;
+    await rm(path.join(ledger().dir, "steps", `${fingerprint}.json`));
+    await ledger().writeStep({ ...bought, fingerprint: "4".repeat(64), inputs: { ...bought.inputs, source: digest(4) } });
+    await pass();
+    expect(await directorCalls()).toBe(1);
+    expect((await scriptRecord())!).toMatchObject({ status: "succeeded", fingerprint: "4".repeat(64) });
+    expect((await doc()).script).not.toBeNull();
   });
 
   it("never commits a script left committing with its old anchors once a passage it may quote moved", { timeout: 120_000 }, async () => {
