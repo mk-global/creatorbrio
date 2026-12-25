@@ -157,9 +157,9 @@ function outside(doc: Production, targets: readonly ScopeTarget[]) {
   return { view: JSON.stringify(view), starts, planTouched };
 }
 
-/** Whether a clip of no scene goes on from a clip of its track that stays, or would run into it if it moved by `delta` (#559). */
+/** Whether a piece of music goes on from one of its track that stays, or would run into it if it moved by `delta` (#559). Anything else moves with the film. */
 function staysBeside(doc: Production, clipId: string, delta: number, stays: (clipId: string) => boolean): boolean {
-  const clips = doc.timeline.tracks.map((t) => t.clips as Clip[]).find((all) => all.some((c) => c.id === clipId)) ?? [];
+  const clips = doc.timeline.tracks.filter((t) => t.kind === "audio" && t.role === "music").map((t) => t.clips as Clip[]).find((all) => all.some((c) => c.id === clipId)) ?? [];
   const clip = clips.find((c) => c.id === clipId);
   if (!clip || clip.sceneId !== undefined) return false;
   return clips.some((c) => c.start < clip.start && stays(c.id) && (c.start + c.duration === clip.start || c.start + c.duration > clip.start + delta));

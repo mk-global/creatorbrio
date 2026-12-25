@@ -7,9 +7,8 @@
  * model can put it right or the person is told.
  */
 import { SCRIPT_LIMITS } from "@/lib/video/autopilot/script-limits";
-import { musicByHand } from "@/lib/video/autopilot/music";
 import { momentOf } from "@/lib/video/autopilot/scene-cut";
-import { mediaLabel, musicWithout } from "@/lib/video/studio/media-placement";
+import { mediaLabel, musicByHand, musicWithout } from "@/lib/video/studio/media-placement";
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import { MUSIC_LEVELS, NARRATION_TONES, FILM_SOUNDS, type Clip, type FilmSound, type MusicLevel, type NarrationTone, type PinnedFootage, type Scene, type SceneCut, type ScriptLine, type SourceRange, type SpokenAnchor, type VideoDirection } from "@/types/production";
 import { clipInWords } from "./digest";

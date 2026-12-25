@@ -9,14 +9,15 @@
  * Its level is set from what is measured: a mastered song is far louder than
  * a recorded voice, so a fixed gain would bury one narrator and lose under
  * another. The mix lowers it further while a voice is heard
- * (`timeline.audio.ducking`).
+ * (`timeline.audio.ducking`), and it is laid as low where a silence was left to
+ * the film.
  */
 import { canonicalJson, type ProductionOp } from "@/lib/video/production/changes";
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import { framesToSourceSpanUs, MICROSECONDS_PER_SECOND } from "@/lib/video/production/time";
 import { runTool } from "@/lib/video/media/tools";
-import { isLaidMusic, LAID_MUSIC, SHORTEST_MUSIC_SECONDS } from "@/lib/video/studio/media-placement";
-import type { AudioClip, Clip, MusicLevel, Production } from "@/types/production";
+import { LAID_MUSIC, musicByHand, SHORTEST_MUSIC_SECONDS } from "@/lib/video/studio/media-placement";
+import type { AudioClip, Clip, Keyframe, MusicLevel, Production } from "@/types/production";
 import { clipSlice } from "./fingerprint";
 import { hasQuotedLine } from "./narration";
 import { momentOf } from "./scene-cut";
@@ -33,6 +34,8 @@ const LEAST_ASKED = 2;
 const FADE = 1.5;
 const LAST_FADE = 3;
 const JOIN = 0.8;
+/** How long the music takes to make room for the film, and to come back, in seconds. */
+const DIP = 0.3;
 /** The shortest piece that can carry a video, in microseconds. */
 export const SHORTEST_MUSIC_US = SHORTEST_MUSIC_SECONDS * MICROSECONDS_PER_SECOND;
 
@@ -50,8 +53,56 @@ interface Stretch {
 
 const musicClips = (doc: Production): AudioClip[] => doc.timeline.tracks.filter((t) => t.id === STUDIO_TRACKS.music).flatMap((t) => t.clips as AudioClip[]);
 
-/** Whether the person has put music on the timeline, or changed what automatic production put there: it is then theirs, and left alone. */
-export const musicByHand = (doc: Production): boolean => musicClips(doc).some((c) => !isLaidMusic(c));
+/** At and above this level the film's own sound was opened for a silence, and the shortest such stretch, in seconds, that is the film's and not a breath between two lines (`film-sound.ts`). */
+const OPENED_DB = -12;
+const LEAST_OPENED = 0.8;
+
+/**
+ * Where a silence inside a narrated scene was left to the film, whose own sound was opened for it (#554): its words, its
+ * score or its quiet are what is meant to be heard there, so the music does not come up.
+ */
+export function filmsOwn(doc: Production): Stretch[] {
+  const { fps } = doc.format;
+  const open: Stretch[] = [];
+  for (const track of doc.timeline.tracks) {
+    // What is on the film's own track is a voice, which the mix lowers the music for by itself.
+    if (track.kind !== "video" || track.role === "a-roll") continue;
+    for (const clip of track.clips) {
+      if (clip.kind !== "video" || !clip.audio) continue;
+      const keys = clip.audio.gainDb;
+      keys.forEach((k, i) => {
+        const next = keys[i + 1];
+        if (k.value >= OPENED_DB && (next === undefined || next.value >= OPENED_DB)) open.push({ from: clip.start + k.frame, to: clip.start + (next?.frame ?? clip.duration) });
+      });
+    }
+  }
+  const joined: Stretch[] = [];
+  for (const o of open.sort((a, b) => a.from - b.from)) {
+    const last = joined.at(-1);
+    if (last && o.from - last.to <= fps / 2) last.to = Math.max(last.to, o.to);
+    else joined.push({ ...o });
+  }
+  return joined.filter((o) => o.to - o.from >= LEAST_OPENED * fps);
+}
+
+/** A piece's level from `from` for `duration` frames: `gain`, and `depth` lower in the stretches the film has to itself. */
+function levels(gain: number, depth: number, from: number, duration: number, films: readonly Stretch[], fps: number): Keyframe<number>[] {
+  const keys = new Map<number, number>([[0, gain]]);
+  const ramp = Math.round(DIP * fps);
+  for (const f of films) {
+    const start = f.from - from;
+    const end = f.to - from;
+    if (end <= 0 || start >= duration) continue;
+    if (start > 0) {
+      const before = Math.max(0, start - ramp);
+      if (!keys.has(before)) keys.set(before, gain);
+    }
+    keys.set(Math.max(0, start), gain - depth);
+    if (end < duration) keys.set(end, gain - depth);
+    if (end + ramp < duration) keys.set(end + ramp, gain);
+  }
+  return [...keys].sort((a, b) => a[0] - b[0]).map(([frame, value]) => ({ frame, value }));
+}
 
 /** The passages music plays under: runs of narrated scenes the plan gives it, in the order they are seen. */
 export function musicStretches(doc: Production): Stretch[] {
@@ -81,6 +132,7 @@ function desired(doc: Production, piece: MusicPiece, level: MusicLevel, voiceLuf
   const gain = Math.round(Math.max(GAIN.min, Math.min(GAIN.max, (voiceLufs ?? USUAL_VOICE_LUFS) - UNDER_VOICE[level] - (piece.lufs ?? USUAL_MUSIC_LUFS))) * 10) / 10;
   const end = Math.max(0, ...doc.timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter((c) => !c.id.startsWith(LAID_MUSIC)).map((c) => c.start + c.duration)));
   const out: Array<Omit<AudioClip, "provenance">> = [];
+  const films = filmsOwn(doc);
   let at = 0;
   for (const stretch of musicStretches(doc)) {
     // What is left of the piece is not worth coming in for.
@@ -98,7 +150,7 @@ function desired(doc: Production, piece: MusicPiece, level: MusicLevel, voiceLuf
         start: from,
         duration,
         source: { mediaId: piece.mediaId, inUs, outUs: inUs + framesToSourceSpanUs(duration, fps) },
-        gainDb: [{ frame: 0, value: gain }],
+        gainDb: levels(gain, doc.timeline.audio.ducking.depthDb, from, duration, films, fps),
         ...(fades[0] > 0 ? { fadeInFrames: fades[0] } : {}),
         ...(fades[1] > 0 ? { fadeOutFrames: fades[1] } : {}),
       });

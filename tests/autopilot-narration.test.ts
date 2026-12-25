@@ -351,7 +351,10 @@ describe("a narrated run", () => {
     await personChange([{ op: "editScene", sceneId: scene.id, patch: { cut: { ...scene.cut, pauses: [] } } }]);
     const { report: after, run: last } = await pass();
     expect(last.state).toBe("idle");
-    expect(musicOf(await doc())).toEqual(touched);
+    const kept = await doc();
+    expect(musicOf(kept)[0]).toEqual(touched[0]);
+    // What automatic production laid beside it is not heard after the shorter video.
+    expect(musicOf(kept).at(-1)!.start + musicOf(kept).at(-1)!.duration).toBe(endOf(kept));
     expect(after.findings.map((f) => f.code)).toContain("music_by_hand");
   });
 

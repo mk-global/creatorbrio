@@ -33,6 +33,7 @@ import path from "node:path";
 import sharp from "sharp";
 
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
+import { isLaidMusic, musicByHand } from "@/lib/video/studio/media-placement";
 import type { ProductionOp } from "@/lib/video/production/changes";
 import { CAPTION_LIMITS, captionWords, cuesOfText } from "@/lib/video/capabilities/captions";
 import { FORBIDDEN_TEXT, textLength } from "@/lib/video/capabilities/params";
@@ -353,8 +354,8 @@ export function realizeOps(doc: Production, scene: Scene, backgroundId: string, 
   // A scene that changes length moves every later clip by the same amount in
   // the same change set: the one uniform ripple a scene's scope allows, so
   // later scenes never overlap it and keep their scene-relative evidence.
-  // A clip of no scene, such as the next piece of music, stays where it is
-  // when it goes on from one that began earlier, or would run into it (#559).
+  // The next piece of music stays where it is when it goes on from one that
+  // began earlier, or would run into it (#559); so does no other clip.
   if (owned.length > 0) {
     const oldEnd = Math.max(...owned.map((o) => o.clip.start + o.clip.duration));
     const newEnd = Math.max(start, ...desired.map((d) => d.clip.start + d.clip.duration));
@@ -365,7 +366,7 @@ export function realizeOps(doc: Production, scene: Scene, backgroundId: string, 
         const others = (track.clips as Clip[]).filter((c) => !own.has(c.id)).sort((a, b) => a.start - b.start);
         let until = Math.max(-1, ...others.filter((c) => c.start < oldEnd).map((c) => c.start + c.duration));
         for (const clip of others.filter((c) => c.start >= oldEnd)) {
-          if (clip.sceneId === undefined && (clip.start === until || clip.start + delta < until)) until = clip.start + clip.duration;
+          if (track.kind === "audio" && track.role === "music" && clip.sceneId === undefined && (clip.start === until || clip.start + delta < until)) until = clip.start + clip.duration;
           else ops.push({ op: "moveClip", clipId: clip.id, start: clip.start + delta });
         }
       }
@@ -428,6 +429,8 @@ export interface Layout {
   apart: Array<{ clip: Clip; start: number }>;
   /** Of those, the ones that would then lie on another clip of their track. */
   blocked: Clip[];
+  /** Whether pieces of the plan's music move or are cut short, which no scene's scope covers (#559). */
+  music: boolean;
 }
 
 /**
@@ -439,6 +442,9 @@ export interface Layout {
  *
  * `order` lays them out in another order, or without the scenes it leaves out; `without` are clips about to be removed,
  * whose scene keeps its room; `fresh` are scenes put after everything else a moment ago, which no clip was placed over.
+ *
+ * The plan's music is laid again by every pass, so it is left alone here, until a person changes a piece of it: then no
+ * pass does, and what is left of it keeps its place in the film too (#559).
  */
 export function layoutOps(doc: Production, options: { order?: readonly string[]; without?: ReadonlySet<string>; fresh?: ReadonlySet<string> } = {}): Layout {
   const ops: ProductionOp[] = [];
@@ -471,7 +477,42 @@ export function layoutOps(doc: Production, options: { order?: readonly string[];
     apart.push({ clip, start });
     ops.push({ op: "moveClip", clipId: clip.id, start });
   }
-  return { ops, moved, apart, blocked: blockedBy(doc, ops, options) };
+  const music = last && musicByHand(doc) ? keptMusic(doc, (clip) => placeOf(clip, settled, to, cursor), cursor, new Map(apart.map((a) => [a.clip.id, a.start])), options.without) : [];
+  return { ops: [...ops, ...music], moved, apart, blocked: blockedBy(doc, ops, options), music: music.length > 0 };
+}
+
+/**
+ * The pieces of the plan's music a person did not change, beside one they did: each moves with the film like theirs, and
+ * gives way to what it would then lie on, and to the end of the video, instead of keeping an edit from being made.
+ */
+function keptMusic(doc: Production, placeIn: (clip: Clip) => number, end: number, moved: ReadonlyMap<string, number>, without?: ReadonlySet<string>): ProductionOp[] {
+  const { fps } = doc.format;
+  return doc.timeline.tracks.flatMap((track): ProductionOp[] => {
+    const clips = (track.clips as Clip[]).filter((c) => !without?.has(c.id));
+    const theirs = clips.filter((c) => !isLaidMusic(c)).map((c) => ({ from: moved.get(c.id) ?? c.start, to: (moved.get(c.id) ?? c.start) + c.duration }));
+    let free = 0;
+    return clips.filter(isLaidMusic).sort((a, b) => a.start - b.start).flatMap((clip): ProductionOp[] => {
+      const { provenance: _provenance, ...piece } = clip as AudioClip;
+      void _provenance;
+      let start = Math.max(placeIn(clip), free);
+      for (const t of [...theirs].sort((a, b) => a.from - b.from)) if (t.from <= start && start < t.to) start = t.to;
+      const until = Math.min(start + clip.duration, end, ...theirs.filter((t) => t.from >= start).map((t) => t.from));
+      const duration = until - start;
+      if (start === clip.start && duration === clip.duration) {
+        free = until;
+        return [];
+      }
+      const gone: ProductionOp = { op: "removeClip", clipId: clip.id, ripple: false };
+      // Less than a second of it is a sound that starts by mistake.
+      if (duration < fps) return [gone];
+      free = until;
+      if (duration === clip.duration) return [{ op: "moveClip", clipId: clip.id, start }];
+      const fade = (frames: number | undefined) => Math.min(frames ?? 0, Math.floor(duration / 2));
+      const [fadeInFrames, fadeOutFrames] = [fade(piece.fadeInFrames), fade(piece.fadeOutFrames || Math.round(fps * 1.5))];
+      const cut = { ...piece, start, duration, source: { ...piece.source, outUs: piece.source.inUs + framesToSourceSpanUs(duration, fps) }, gainDb: piece.gainDb.filter((k) => k.frame < duration), fadeOutFrames, ...(fadeInFrames > 0 ? { fadeInFrames } : {}) };
+      return [gone, { op: "insertClip", trackId: track.id, clip: cut }];
+    });
+  });
 }
 
 /** Where a clip outside the scenes starts once they are laid out at `to`, ending at `end`. */
@@ -493,13 +534,13 @@ function placeOf(clip: Clip, settled: ReadonlyArray<{ id: string; start: number;
   return to.has(before.id) ? Math.max(0, clip.start + shift(before)) : clip.start;
 }
 
-/** The clips a person placed outside the scenes that would lie on another clip of their track after `ops`. */
+/** The clips a person placed outside the scenes that would lie on another clip of their track after `ops`, but for the plan's music, which gives way. */
 function blockedBy(doc: Production, ops: readonly ProductionOp[], options: { order?: readonly string[]; without?: ReadonlySet<string> }): Clip[] {
   const starts = new Map(ops.flatMap((op) => (op.op === "moveClip" ? [[op.clipId, op.start] as const] : [])));
   const kept = options.order && new Set(options.order);
   const mine = new Set(placedApart(doc).map((o) => o.clip.id));
   return doc.timeline.tracks.flatMap((t) => {
-    const clips = (t.clips as Clip[]).filter((c) => !options.without?.has(c.id) && (!c.sceneId || !kept || kept.has(c.sceneId)));
+    const clips = (t.clips as Clip[]).filter((c) => !isLaidMusic(c) && !options.without?.has(c.id) && (!c.sceneId || !kept || kept.has(c.sceneId)));
     const at = (c: Clip) => starts.get(c.id) ?? c.start;
     return clips.filter((c) => mine.has(c.id) && clips.some((o) => o !== c && at(o) < at(c) + c.duration && at(c) < at(o) + o.duration));
   });

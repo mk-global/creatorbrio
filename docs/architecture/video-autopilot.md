@@ -656,12 +656,16 @@ After the scenes are laid out, every pass fits it to them (`music.ts`):
   When it runs out within six seconds of a passage's end it ends there, instead of beginning again for a moment.
 - Its level is set from what FFmpeg measures on this computer, 9 LU under the narrator's own loudness for `quiet` and 5 LU for `present`, and the mix lowers it by a further 12 dB while a voice is heard.
   A mastered song is far louder than a recorded voice, so a fixed gain would bury one narrator and be lost under another.
+- It comes up in the breaths between lines, and stays down in a silence that was left to the film (about a second or more with the film's own sound opened, `filmsOwn`), whose words, score or quiet are what is meant to be heard.
 
 It is separate from `direction`, so music on an older video never cuts it again.
 A plan written again keeps the video's music; a new video has its brand's ([Video Playbook](video-playbook.md)).
-Music a person placed or changed by hand on the timeline is theirs: it stays as it is, with an information finding (`music_by_hand`), until they use a file as music again or ask the assistant.
-Deleting a piece of the plan's music, as it was laid or changed by hand since, takes the scenes it was under out of the plan's music, so it does not come back; with the last piece the plan has no music.
-Holding a frame of film that is heard moves what follows, but never the pieces automatic production laid: it fits them again itself.
+Music a person placed or changed by hand on the timeline is theirs: no pass lays the plan's music again, with an information finding (`music_by_hand`), until they use a file as music again or ask the assistant.
+The pieces beside it that they did not change then keep their place in the film like clips placed by hand, and are cut short for what they would lie on and at the end of the video.
+Deleting a piece of the plan's music, as it was laid or changed by hand since, takes the scenes it was under for as long as any other piece out of the plan's music, and at least the one it was under longest, so it does not come back; with the last scene the plan has no music.
+The plan names scenes and not moments, so in a scene longer than the piece the rest of that scene's music goes too.
+Holding a frame of film that is heard moves what follows, but not the pieces automatic production laid while it still fits them itself.
+**Use as music** is refused with a message while the run does not follow edits, because nothing would lay the new music.
 A file that is gone from the library leaves the video without music and is reported (`music_missing`), as is music that has no passage to play under (`music_nowhere`); neither stops a run.
 
 ### The story as a whole

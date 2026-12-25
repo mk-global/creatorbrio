@@ -7,7 +7,7 @@ How the product works now is in the architecture documents it links to.
 
 | Ticket | What it delivers | Merged as |
 |---|---|---|
-| [#554](https://github.com/mk-global/creatorbrio/issues/554) | How a video is cut, in its plan: silences, moments of film, film sound, captions as thoughts, an ending | its pull request, linked from the ticket |
+| [#554](https://github.com/mk-global/creatorbrio/issues/554) | How a video is cut, in its plan: silences, moments of film, film sound, captions as thoughts, an ending | [PR #561](https://github.com/mk-global/creatorbrio/pull/561), `f40eb08` |
 | [#555](https://github.com/mk-global/creatorbrio/issues/555) | Scripts that leave room, and a voice that keeps its context and tone | its pull request, linked from the ticket |
 | [#556](https://github.com/mk-global/creatorbrio/issues/556), with [#451](https://github.com/mk-global/creatorbrio/issues/451) | Changing a video by talking to it; an accepted length stays accepted | its pull request, linked from the ticket |
 | [#557](https://github.com/mk-global/creatorbrio/issues/557) | A review of the whole video, whose ideas can be made | its pull request, linked from the ticket |
@@ -94,7 +94,7 @@ The evaluated video was never opened for writing, and its files were compared wi
 | 16 requests in ordinary words, real model | 3 to 20 seconds each for a local change, about a minute to rewrite an opening |
 | One pause asked for in the editor | Answer in 6 seconds, preview in 10, settled in 17, no narration bought |
 | A review of the untouched video, without telling it what the founder had said | 98 to 135 seconds, 7 ideas; it found nearly all of the founder's points by itself, the missing shot included, and a starting text left on screen by hand that nobody had noticed |
-| "Put my music quietly under the narrator, and show captions on the film's own words too", with an original test piece | Answered in 13 seconds; the music lies under 13 scenes, about 17 dB under the voice and 5 dB under it in its pauses, and is absent wherever the film speaks, where the level is the same as before; the export passed its checks at -14.1 LUFS |
+| "Put my music quietly under the narrator, and show captions on the film's own words too", with an original test piece | Answered in 13 seconds; the music lies under 13 scenes, at the level `quiet`: measured at -10.7 LUFS against a voice near -25.3, it was set 9 dB under the voice in its pauses, and the mix takes it 12 dB lower while the voice speaks; it is absent wherever the film speaks, where the level is the same as before; the export passed its checks at -14.1 LUFS. Measured before the music also stayed down in silences left to the film |
 | Four of its free ideas made in one press | Preview current after 38 seconds, 276 to 284 seconds long, nothing bought, one step to undo |
 
 ### What it costs

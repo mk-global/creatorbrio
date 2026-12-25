@@ -111,19 +111,32 @@ export const LAID_MUSIC = "music-";
 /** Whether a clip is a piece of the plan's music as automatic production laid it: every pass lays it again to fit, so no edit moves it. */
 export const isLaidMusic = (clip: Clip): boolean => clip.kind === "audio" && clip.id.startsWith(LAID_MUSIC) && clip.provenance.by === "system";
 
+/** Whether the person has put music on the timeline, or changed what automatic production put there: all of it is then left as it is, and no pass lays the plan's again. */
+export const musicByHand = (doc: Production): boolean => doc.timeline.tracks.some((t) => t.id === STUDIO_TRACKS.music && (t.clips as Clip[]).some((c) => !isLaidMusic(c)));
+
 /**
  * The plan's music once the clips in `gone` are deleted (#559), so that what the person took away, as it was laid or
- * changed by hand since, is not laid again: only the scenes a piece still plays over keep it. Null when none does, and
- * undefined when the plan's music is not touched.
+ * changed by hand since, is not laid again: the plan can only name scenes, so those it was under for as long as any other
+ * piece lose their music, and at least the one it was under longest. Null when none has any left, and undefined when the
+ * plan's music is not touched.
  */
 export function musicWithout(production: Production, gone: ReadonlySet<string>): VideoMusic | null | undefined {
   const music = production.storyboard?.structure?.music;
   const pieces = production.timeline.tracks.filter((t) => t.id === STUDIO_TRACKS.music).flatMap((t) => t.clips as Clip[]);
   if (!music || !pieces.some((c) => gone.has(c.id) && c.kind === "audio" && c.source.mediaId === music.mediaId)) return undefined;
-  const over = (a: Clip, b: Clip) => a.start < b.start + b.duration && b.start < a.start + a.duration;
-  const left = pieces.filter((c) => !gone.has(c.id));
-  const heard = new Set(production.timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter((c) => c.sceneId && left.some((p) => over(p, c))).map((c) => c.sceneId!)));
-  const scenes = production.storyboard!.scenes.map((s) => s.id).filter((id) => heard.has(id) && (!music.scenes || music.scenes.includes(id)));
+  const clips = production.timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter((c) => c.sceneId));
+  const heard = production.storyboard!.scenes.flatMap(({ id }) => {
+    const own = clips.filter((c) => c.sceneId === id);
+    if (own.length === 0 || (music.scenes && !music.scenes.includes(id))) return [];
+    const from = Math.min(...own.map((c) => c.start));
+    const to = Math.max(...own.map((c) => c.start + c.duration));
+    const under = (of: readonly Clip[]) => of.reduce((sum, p) => sum + Math.max(0, Math.min(to, p.start + p.duration) - Math.max(from, p.start)), 0);
+    const [taken, left] = [under(pieces.filter((p) => gone.has(p.id))), under(pieces.filter((p) => !gone.has(p.id)))];
+    return taken + left > 0 ? [{ id, taken, left }] : [];
+  });
+  const most = Math.max(...heard.map((s) => s.taken));
+  const loses = heard.some((s) => s.taken >= s.left) ? (s: (typeof heard)[number]) => s.taken >= s.left : (s: (typeof heard)[number]) => most > 0 && s.taken === most;
+  const scenes = heard.filter((s) => !loses(s)).map((s) => s.id);
   return scenes.length > 0 ? { ...music, scenes } : null;
 }
 

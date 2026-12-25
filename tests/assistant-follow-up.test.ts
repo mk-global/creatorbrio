@@ -1,4 +1,5 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -26,6 +27,7 @@ import { AutopilotController } from "@/lib/video/autopilot/controller";
 import { DEFAULT_ROUTES } from "@/lib/video/autopilot/runtime";
 import { ProductionService } from "@/lib/video/autopilot/service";
 import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
+import { writeWav } from "@/lib/video/narration/wav";
 import { RenderJobs } from "@/lib/video/render/jobs";
 import type { Clip, Production } from "@/types/production";
 import { BRAND, NARRATED_PAGE, NARRATED_RESEARCH, PRODUCTION_ID as ID, autopilotWorkspace, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
@@ -479,6 +481,49 @@ describe("a review's improvements and the run (#557)", { timeout: 180_000 }, () 
     expect(turns[0].review!.ideas[0].made).toBe(true);
     await again.goBack(ID, turn.id);
     expect((await doc()).storyboard!.scenes[0].title).toBe(title);
+  });
+});
+
+describe("clips that touch, and music changed by hand (#559)", { timeout: 180_000 }, () => {
+  it("moves a caption with its scene when the scene before it grows, also where it touches another", async () => {
+    await video(true);
+    for (const scene of ["S2", "S3"]) await ask("No captions here", { do: "captions", scene, show: false });
+    await settled();
+    const third = (await doc()).storyboard!.scenes[2].id;
+    const { start } = range(await doc(), third);
+    await personEdit(caption("mine-a", start - 40, 40), caption("mine-b", start, 30));
+    const line = (await doc()).storyboard!.scenes[1].scriptLineIds[0];
+    const label = `L${(await doc()).script!.sections.flatMap((s) => s.lines).findIndex((l) => l.id === line) + 1}`;
+    expect((await ask("Let it rest", { do: "pause", line: label, seconds: 3 })).state).toBe("changed");
+    expect((await settled()).run.state).toBe("idle");
+    const now = await doc();
+    expect(range(now, third).start).toBeGreaterThan(start);
+    expect(clips(now).find((c) => c.id === "mine-b")!.start).toBe(range(now, third).start);
+  });
+
+  it("never leaves the music that was not touched under other scenes, or after the video", async () => {
+    await video(true);
+    const file = path.join(await mkdtemp(path.join(tmpdir(), "music-")), "Slow morning.wav");
+    await writeFile(file, writeWav(Int16Array.from({ length: 120 * 16_000 }, (_, i) => Math.round(Math.sin(i / 9) * 16_000)), 16_000));
+    const { record: song } = await ws.media.importPath(file);
+    const before = await doc();
+    const [first, second, third] = before.storyboard!.scenes.map((s) => s.id);
+    await personEdit({ op: "setStoryStructure", structure: { ...before.storyboard!.structure!, music: { mediaId: song.mediaId, level: "quiet", scenes: [first, third] } } });
+    const music = async () => (await doc()).timeline.tracks.find((t) => t.id === "t-music")!.clips as Clip[];
+    const over = async (clip: Clip, sceneId: string) => {
+      const at = range(await doc(), sceneId);
+      expect([clip.start, clip.start + clip.duration]).toEqual([at.start, at.end]);
+    };
+    expect(await music()).toHaveLength(2);
+    await over((await music())[1], third);
+
+    await personEdit({ op: "setClipFades", clipId: (await music())[0].id, fadeInFrames: 12, fadeOutFrames: 0 });
+    expect((await ask("Cut the second scene", { do: "remove_scene", scene: "S2" })).state).toBe("changed");
+    const { run } = await settled();
+    expect(run.state, run.reason ?? "").toBe("idle");
+    expect((await doc()).storyboard!.scenes.map((s) => s.id)).not.toContain(second);
+    await over((await music())[0], first);
+    await over((await music())[1], third);
   });
 });
 

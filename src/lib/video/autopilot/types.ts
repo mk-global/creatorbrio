@@ -22,6 +22,9 @@ export type RunState =
   | "interrupted" // the server stopped while the run was working; waits for Resume
   | "failed"; // a step failed in a way retrying will not fix; the report says which
 
+/** States in which an edit is followed by itself; in any other the plan waits for the person's Resume. The page asks it too. */
+export const FOLLOWS_EDITS: ReadonlySet<RunState> = new Set<RunState>(["idle", "waiting", "paused_for_history", "running"]);
+
 export interface Budget {
   /** The cap on estimated model spend, in US dollars. */
   capUsd: number;

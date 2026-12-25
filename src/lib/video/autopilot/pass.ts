@@ -82,8 +82,8 @@ import type { LoadedProduction } from "@/lib/video/production/store/store";
 import { captionTexts } from "@/lib/video/production/caption-source";
 import { filmGain, releaseHolds, voiceSpans } from "./film-sound";
 import { afterWordsMs, DEFAULT_DIRECTION, directionOf, holdOf, momentOf, pausesOf, quotedFilm, roomOf, withPinned, wordsSaid } from "./scene-cut";
-import { mediaLabel } from "@/lib/video/studio/media-placement";
-import { musicByHand, musicOps, musicStretches } from "./music";
+import { mediaLabel, musicByHand } from "@/lib/video/studio/media-placement";
+import { musicOps, musicStretches } from "./music";
 import { earlierScenes, sameSubject, spansFrom, spansKept, spansText } from "./earlier-work";
 import { piecesUs, quietIn, takePieces, wordsInPieces, type Quiet, type WordSpan } from "./take-pieces";
 
@@ -3869,7 +3869,7 @@ export class Pass {
   /** `fresh`: the scenes this pass realized for the first time, which it put after everything else. */
   private async layout(fresh: ReadonlySet<string>): Promise<void> {
     const started = Date.now();
-    const { ops, moved, apart } = layoutOps(this.doc, { fresh });
+    const { ops, moved, apart, music } = layoutOps(this.doc, { fresh });
     if (ops.length === 0) {
       this.report("layout", this.productionId, "reused", "scenes already follow one another", started);
       return;
@@ -3880,8 +3880,8 @@ export class Pass {
       this.report("layout", this.productionId, "skipped", "clip_in_the_way", started);
       return;
     }
-    await this.commit("Lay scenes out in order", [{ id: `cs-layout-${digest(ops).slice(0, 16)}`, ops, ...(apart.length > 0 ? {} : { scope: { sceneIds: moved } }) }]);
-    this.report("layout", this.productionId, "ran", `moved ${moved.join(", ")}`, started);
+    await this.commit("Lay scenes out in order", [{ id: `cs-layout-${digest(ops).slice(0, 16)}`, ops, ...(apart.length > 0 || music ? {} : { scope: { sceneIds: moved } }) }]);
+    this.report("layout", this.productionId, "ran", moved.length > 0 ? `moved ${moved.join(", ")}` : "kept what was placed by hand, and its music, in place", started);
   }
 
   // -- verification --------------------------------------------------------------

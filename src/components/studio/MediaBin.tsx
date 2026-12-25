@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { StudioApiError } from "@/lib/video/studio/api";
 import { momentOnScreen, planUseFrame } from "@/lib/video/studio/hold-edits";
 import { libraryOrder } from "@/lib/video/studio/media-library";
+import { musicRefused } from "@/lib/video/studio/autopilot-status";
 import { mediaInProduction, placeMedia, planMusic } from "@/lib/video/studio/media-placement";
 import { cryptoRandom, newClipId, usedIds } from "@/lib/video/studio/production-ids";
 import { retryErrorMessage } from "@/lib/video/studio/studio-messages";
@@ -23,9 +24,10 @@ import type { MediaView } from "@/lib/video/studio/types";
 import { FramePicker } from "./FramePicker";
 import { MediaBinImport } from "./MediaBinImport";
 import { MediaBinItem } from "./MediaBinItem";
+import type { AutopilotRunState } from "./useAutopilotRun";
 import { useWorkspace } from "./workspace";
 
-export function MediaBin() {
+export function MediaBin({ run }: { run: AutopilotRunState }) {
   const { api, session, state, media, playhead, refreshMedia, select } = useWorkspace();
   const [retrying, setRetrying] = useState<ReadonlySet<string>>(new Set());
   const [notice, setNotice] = useState<string | null>(null);
@@ -44,7 +46,9 @@ export function MediaBin() {
   }
 
   async function music(item: MediaView) {
-    setNotice(null);
+    const stopped = run.status === "ready" ? musicRefused(run.run.state) : null;
+    setNotice(stopped);
+    if (stopped) return;
     const plan = planMusic(production, item);
     if (plan) await session.apply(plan.summary, plan.ops);
   }
@@ -112,7 +116,7 @@ export function MediaBin() {
                 busy={state.busy}
                 retrying={retrying.has(item.mediaId)}
                 onAdd={() => void add(item)}
-                onUseAsMusic={planMusic(production, item) ? () => void music(item) : undefined}
+                onUseAsMusic={run.status === "ready" && planMusic(production, item) ? () => void music(item) : undefined}
                 onUseFrame={() => {
                   playhead.pause();
                   setPicking({ media: item, startUs: momentOnScreen(production, item.mediaId, playhead.currentFrame()) });
