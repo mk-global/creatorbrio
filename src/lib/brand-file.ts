@@ -205,6 +205,7 @@ function readPlaybook(value: Json, refuse: (problem: string) => void): NonNullab
   const { lessons, music, ...parts } = value;
   // A level without a file is where music would start, as in an empty file.
   if (isObject(music) && music.mediaId !== undefined) parts.music = music;
+  else if (isObject(music) && typeof music.name === "string" && music.name.trim() !== "") refuse("playbook.music has a name but no mediaId: choose the file on the Brands screen after the import, and empty name.");
   let wrong = false;
   for (const key of PLAYBOOK_KEYS) {
     const part = parts[key];

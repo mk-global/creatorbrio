@@ -647,6 +647,7 @@ Where a person put a caption of their own over a dialogue scene, theirs stays, a
 Music is the creator's own file, in the plan as `storyboard.structure.music` (#559, schema 14): the media, how present it is (`quiet` or `present`) and the scenes it plays under, or null for every narrated one.
 CreatorBrio never finds, buys or makes music.
 A file can be used when it was imported by a person, its use is on record and it lasts at least 15 seconds.
+Importing a file records that the person may use it, which the import form and **Use as music** say; CreatorBrio cannot check it.
 
 After the scenes are laid out, every pass fits it to them (`music.ts`):
 
@@ -660,11 +661,12 @@ After the scenes are laid out, every pass fits it to them (`music.ts`):
 
 It is separate from `direction`, so music on an older video never cuts it again.
 A plan written again keeps the video's music; a new video has its brand's ([Video Playbook](video-playbook.md)).
-Music a person placed or changed by hand on the timeline is theirs: no pass lays the plan's music again, with an information finding (`music_by_hand`), until they use a file as music again or ask the assistant.
+Music a person placed or changed by hand on the timeline is theirs: no pass lays the plan's music again, with an information finding (`music_by_hand`), until they use a file as music again, which replaces it, or agree to the assistant replacing it.
+A sound that is not music, because it is shorter than 15 seconds or was made by CreatorBrio, goes on a track of its own (`t-sounds`) when it is added to the timeline, so an effect never counts as the music.
 The pieces beside it that they did not change then keep their place in the film like clips placed by hand, and are cut short for what they would lie on and at the end of the video.
 Deleting a piece of the plan's music, as it was laid or changed by hand since, takes the scenes it was under for as long as any other piece out of the plan's music, and at least the one it was under longest, so it does not come back; with the last scene the plan has no music.
 The plan names scenes and not moments, so in a scene longer than the piece the rest of that scene's music goes too.
-Holding a frame of film that is heard moves what follows, but not the pieces automatic production laid while it still fits them itself.
+Holding a frame of film that is heard moves what follows, but not the pieces automatic production laid, which it fits again in its next pass; while production is stopped they wait for **Resume**, and may until then be heard under film that speaks.
 **Use as music** is refused with a message while the run does not follow edits, because nothing would lay the new music.
 A file that is gone from the library leaves the video without music and is reported (`music_missing`), as is music that has no passage to play under (`music_nowhere`); neither stops a run.
 

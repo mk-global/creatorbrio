@@ -8,7 +8,7 @@
  */
 import { SCRIPT_LIMITS } from "@/lib/video/autopilot/script-limits";
 import { momentOf } from "@/lib/video/autopilot/scene-cut";
-import { mediaLabel, musicByHand, musicWithout } from "@/lib/video/studio/media-placement";
+import { handMusic, mediaLabel, musicWithout } from "@/lib/video/studio/media-placement";
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import { MUSIC_LEVELS, NARRATION_TONES, FILM_SOUNDS, type Clip, type FilmSound, type MusicLevel, type NarrationTone, type PinnedFootage, type Scene, type SceneCut, type ScriptLine, type SourceRange, type SpokenAnchor, type VideoDirection } from "@/types/production";
 import { clipInWords } from "./digest";
@@ -550,7 +550,25 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
           break;
         }
         // Music laid by hand gives way, so that what is asked for here is the music the video has.
-        const byHand = musicByHand(draft.doc);
+        const byHand = handMusic(draft.doc).length > 0;
+        const all = draft.scenes.filter((s) => !momentOf(s) && !s.scriptLineIds.some((id) => lines.get(id)?.spoken)).map((s) => s.id);
+        if (!piece && scenes) {
+          const music = draft.structure.music;
+          if (!music || byHand) {
+            bad(`${byHand ? "the music there was placed by hand" : "the video has no music to take away"}, so it cannot be taken out of some scenes; name its clip instead`);
+            break;
+          }
+          const playing = music.scenes ?? all;
+          const left = playing.filter((id) => !scenes.some((s) => s.scene!.id === id));
+          if (left.length === playing.length) {
+            bad("no music plays in the scenes named");
+            break;
+          }
+          if (left.length > 0) draft.structure.music = { ...music, scenes: left };
+          else delete draft.structure.music;
+          done.push(left.length > 0 ? `No music in ${scenes.length === 1 ? "that scene" : `those ${scenes.length} scenes`}` : "The music is gone");
+          break;
+        }
         if (byHand) for (const t of draft.doc.timeline.tracks) if (t.id === STUDIO_TRACKS.music) for (const c of t.clips) draft.clips.add(c.id);
         if (piece) {
           draft.structure.music = { mediaId: piece.mediaId, level: change.level, scenes: scenes && scenes.map((s) => s.scene!.id) };
@@ -573,7 +591,7 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
         draft.clips.add(clipId);
         // A piece of the plan's music leaves the plan too, or the next pass would lay it again (#559).
         const music = draft.structure?.music?.mediaId === draft.doc.storyboard?.structure?.music?.mediaId ? musicWithout(draft.doc, draft.clips) : undefined;
-        if (music) draft.structure!.music = music;
+        if (music) draft.structure!.music = { ...draft.structure!.music!, scenes: music.scenes };
         else if (music === null) delete draft.structure!.music;
         done.push(music === undefined ? `Removed ${clipInWords(clip).replace(/ \(.*\)$/, "")}` : music ? "The music is gone there" : "The music is gone");
         break;

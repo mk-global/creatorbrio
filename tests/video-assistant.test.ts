@@ -263,6 +263,49 @@ describe("a request changes the video's plan (#556)", () => {
     expect(doc().storyboard!.structure!.music).toMatchObject({ mediaId: MUSIC[0].mediaId, level: "present" });
   });
 
+  /** A song on the music track, as a person puts it there. */
+  const placeSong = (id = "mine") => edit([...(doc().media.some((m) => m.mediaId === MUSIC[0].mediaId) ? [] : [{ op: "addMedia", media: { mediaId: MUSIC[0].mediaId, role: "music", label: "Song" } } as ProductionOp]), { op: "insertClip", trackId: "t-music", clip: { kind: "audio", id, start: 0, duration: 200, source: { mediaId: MUSIC[0].mediaId, inUs: 0, outUs: 6_666_667 }, gainDb: [] } } as ProductionOp]);
+  const onMusic = () => doc().timeline.tracks.find((t) => t.id === "t-music")!.clips.map((c) => c.id);
+
+  it("asks before it takes away music a person placed, and no review does (#559)", async () => {
+    const IDEA = { title: "A soft score", scene: null, problem: "It is dry.", fix: "Music.", changes: [{ do: "music", file: "M1", level: "quiet", scenes: null }] };
+    answers = [{ works: "The first line.", ideas: [IDEA] }];
+    const { id } = await assistant.review(ID, false);
+    await assistant.idle(ID);
+    expect((await assistant.view(ID)).turns.at(-1)!.review!.ideas).toHaveLength(1);
+    // Placed after the idea was offered: it is newer, so it stays.
+    placeSong();
+    await assistant.apply(ID, id, ["idea-1"]);
+    await assistant.idle(ID);
+    expect((await assistant.view(ID)).turns.at(-1)).toMatchObject({ state: "failed", error: expect.stringContaining("changed since this review") });
+    expect(onMusic()).toEqual(["mine"]);
+    // There from the start: never offered.
+    answers = [{ works: "The first line.", ideas: [IDEA] }, { ideas: [] }];
+    await assistant.review(ID, true);
+    await assistant.idle(ID);
+    expect((await assistant.view(ID)).turns.at(-1)!.review!.ideas).toEqual([]);
+    expect(heard.at(-1)).toContain("placed or changed the music by hand");
+    // Asked for in words, it asks first.
+    const turn = await ask("Put my score under it", reply({ do: "music", file: "M1", level: "quiet", scenes: null }));
+    expect(turn).toMatchObject({ state: "asking", asks: expect.stringContaining("music on the timeline by hand") });
+    expect(onMusic()).toEqual(["mine"]);
+    await assistant.decide(ID, turn.id, true);
+    await assistant.idle(ID);
+    expect(onMusic()).toEqual([]);
+  });
+
+  it("takes the music out of the scenes named and leaves it in the others, at the level asked for with it (#559)", async () => {
+    await ask("Some music", reply({ do: "music", file: "M1", level: "quiet", scenes: null }));
+    const out = await ask("No music in the second scene", reply({ do: "music", file: null, level: null, scenes: ["S2"] }));
+    expect(out.changes).toEqual(["No music in that scene"]);
+    expect(doc().storyboard!.structure!.music).toEqual({ mediaId: MUSIC[0].mediaId, level: "quiet", scenes: ["scene-1"] });
+    const both = await ask("Louder, and none at the start either", reply({ do: "music", file: "M1", level: "present", scenes: null }, { do: "music", file: null, level: null, scenes: ["S1"] }));
+    expect(both.state).toBe("changed");
+    expect(doc().storyboard!.structure!.music).toMatchObject({ level: "present", scenes: ["scene-2"] });
+    expect((await ask("And none there", reply({ do: "music", file: null, level: null, scenes: ["S2"] }))).changes).toEqual(["The music is gone"]);
+    expect(doc().storyboard!.structure!.music).toBeUndefined();
+  });
+
   it("never names music the creator does not have (#559)", async () => {
     const before = doc();
     const turn = await ask("Put a film score under it", reply({ do: "music", file: "M4", level: "quiet", scenes: null }), reply({ do: "music", file: "M4", level: "quiet", scenes: null }), reply({ do: "music", file: "M4", level: "quiet", scenes: null }));

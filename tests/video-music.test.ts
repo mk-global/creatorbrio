@@ -13,7 +13,7 @@ const SONG = "a".repeat(64);
 const piece = (seconds: number): MusicPiece => ({ mediaId: SONG, durationUs: seconds * 1_000_000, lufs: -14 });
 
 /** Scenes one after another: narrated for so many seconds, or a moment of film. */
-function video(scenes: Array<{ seconds: number; film?: boolean }>, only: string[] | null = null): Production {
+function video(scenes: Array<{ seconds: number; film?: boolean; quotes?: boolean }>, only: string[] | null = null): Production {
   let at = 0;
   const clips = scenes.map((s, i) => {
     const clip = { kind: "still", id: `still-${i + 1}`, sceneId: `s${i + 1}`, start: at, duration: s.seconds * FPS };
@@ -22,7 +22,7 @@ function video(scenes: Array<{ seconds: number; film?: boolean }>, only: string[
   });
   return {
     format: { fps: FPS },
-    script: { sections: [{ id: "sec", lines: scenes.map((_, i) => ({ id: `l${i + 1}`, speaker: "narrator", text: "Words.", claimIds: [] })) }] },
+    script: { sections: [{ id: "sec", lines: scenes.map((_, i) => ({ id: `l${i + 1}`, speaker: "narrator", text: "Words.", claimIds: [], ...(scenes[i].quotes ? { spoken: { mediaId: "f".repeat(64), inUs: 0, outUs: 1 } } : {}) })) }] },
     storyboard: { structure: { music: { mediaId: SONG, level: "quiet", scenes: only } }, scenes: scenes.map((s, i) => ({ id: `s${i + 1}`, scriptLineIds: s.film ? [] : [`l${i + 1}`], ...(s.film ? { cut: { moment: { mediaId: "f".repeat(64), inUs: 0, outUs: 1 } } } : {}) })) },
     timeline: { tracks: [{ id: STUDIO_TRACKS.images, kind: "video", clips }, { id: STUDIO_TRACKS.music, kind: "audio", role: "music", clips: [] }], audio: { masterLufs: -14, ducking: { depthDb: 12, attackMs: 80, releaseMs: 300 } } },
   } as unknown as Production;
@@ -34,6 +34,9 @@ describe("the plan's music under a video (#559)", () => {
     expect(musicStretches(video([{ seconds: 5 }, { seconds: 4, film: true }, { seconds: 20 }]))).toEqual([{ from: 270, to: 870 }]);
     expect(musicStretches(video([{ seconds: 5 }, { seconds: 20 }], ["s1"]))).toEqual([{ from: 0, to: 150 }]);
     expect(musicStretches(video([{ seconds: 20, film: true }]))).toEqual([]);
+    // Nor under the film's own words, also when its scene is asked for.
+    expect(musicStretches(video([{ seconds: 10 }, { seconds: 8, quotes: true }, { seconds: 10 }]))).toEqual([{ from: 0, to: 300 }, { from: 540, to: 840 }]);
+    expect(musicStretches(video([{ seconds: 10 }, { seconds: 8, quotes: true }], ["s2"]))).toEqual([]);
   });
 
   it("ends with the piece when it runs out just before the passage does, instead of beginning again for a moment", () => {

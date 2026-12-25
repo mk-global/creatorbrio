@@ -124,6 +124,7 @@ describe("a brand file", () => {
     ["a mix longer than the video", { playbook: { mix: { dialogueSeconds: 299, breathingSeconds: 200 } } }, "leave at least"],
     ["picture shares that are not a whole", { playbook: { mix: { dialogueSeconds: 30, breathingSeconds: 15, pictures: { dialogue: 10, moving: 25, stills: 30, graphics: 20, other: 5 } } } }, "add up to 90%"],
     ["a picture share left empty", { playbook: { mix: { dialogueSeconds: 30, breathingSeconds: 15, pictures: { dialogue: 50, moving: 50, stills: null, graphics: null, other: null } } } }, "one each for"],
+    ["music without its file", { playbook: { music: { name: "Slow morning.wav" } } }, "playbook.music has a name but no mediaId"],
     ["an unknown kind of picture", { playbook: { mix: { pictures: { music: 100 } } } }, '"playbook.mix.pictures.music" is not a brand setting'],
     ["a lesson without words", { playbook: { lessons: [{ example: "x" }] } }, "lesson 1"],
     ["too many lessons", { playbook: { lessons: Array.from({ length: 31 }, (_, i) => ({ text: `L${i}` })) } }, "at most 30"],

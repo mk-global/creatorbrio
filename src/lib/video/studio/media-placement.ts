@@ -5,6 +5,8 @@
  * - The production must reference the media before a clip may use it, so
  *   the change set lists it first (`addMedia`, role by kind: `a-roll` for
  *   video, `image` for stills, `music` for audio) unless it already does.
+ * - A sound that cannot carry a video as its music (`usableAsMusic`), such as
+ *   an effect or a narration take, goes on a track of its own (#559).
  * - Video and audio clips span the whole media: `source.inUs` is 0 and the
  *   clip lasts the whole frames the media covers, rounded down, with
  *   `outUs` the exact source span of those frames, so the source range
@@ -24,11 +26,14 @@ import type { MediaView, ProductionOp } from "./types";
 /** How long a still lasts when it is added, in seconds. */
 export const STILL_SECONDS = 3;
 
-const PLACEMENT: Record<MediaKind, { role: MediaRole; trackId: string; what: string }> = {
+type Place = { role: MediaRole; trackId: string; what: string };
+const PLACEMENT: Record<MediaKind, Place> = {
   video: { role: "a-roll", trackId: STUDIO_TRACKS.footage, what: "footage" },
   image: { role: "image", trackId: STUDIO_TRACKS.images, what: "images" },
   audio: { role: "music", trackId: STUDIO_TRACKS.music, what: "music" },
 };
+
+const SOUND: Place = { role: "sfx", trackId: STUDIO_TRACKS.sounds, what: "sound" };
 
 export type Placement = { ok: true; summary: string; clipId: string; ops: ProductionOp[] } | { ok: false; reason: string };
 
@@ -76,9 +81,10 @@ export function mediaInProduction(production: Production, mediaId: string): bool
 
 /** The change set that adds `media` to the end of its Studio track, or why it cannot be added. */
 export function placeMedia(production: Production, media: MediaView, clipId: string): Placement {
-  const place = PLACEMENT[media.kind];
+  const place = media.kind === "audio" && !usableAsMusic(media) ? SOUND : PLACEMENT[media.kind];
   if (!place) return { ok: false, reason: "This kind of media cannot be placed." };
-  if (!production.timeline.tracks.some((t) => t.id === place.trackId)) {
+  const there = production.timeline.tracks.some((t) => t.id === place.trackId);
+  if (!there && place !== SOUND) {
     return { ok: false, reason: `This production has no ${place.what} track, so the Studio cannot place it.` };
   }
   const fps = production.format.fps;
@@ -98,6 +104,7 @@ export function placeMedia(production: Production, media: MediaView, clipId: str
 
   const ops: ProductionOp[] = [];
   if (!production.media.some((m) => m.mediaId === media.mediaId)) ops.push({ op: "addMedia", media: { mediaId: media.mediaId, role: place.role, label } });
+  if (!there) ops.push({ op: "addTrack", track: { id: place.trackId, kind: "audio", role: "sfx", muted: false, clips: [] }, index: production.timeline.tracks.length });
   ops.push({ op: "insertClip", trackId: place.trackId, clip });
   return { ok: true, summary: `Add ${label.length > 60 ? `${label.slice(0, 59)}…` : label}`, clipId, ops };
 }
@@ -112,7 +119,10 @@ export const LAID_MUSIC = "music-";
 export const isLaidMusic = (clip: Clip): boolean => clip.kind === "audio" && clip.id.startsWith(LAID_MUSIC) && clip.provenance.by === "system";
 
 /** Whether the person has put music on the timeline, or changed what automatic production put there: all of it is then left as it is, and no pass lays the plan's again. */
-export const musicByHand = (doc: Production): boolean => doc.timeline.tracks.some((t) => t.id === STUDIO_TRACKS.music && (t.clips as Clip[]).some((c) => !isLaidMusic(c)));
+export const musicByHand = (doc: Production): boolean => handMusic(doc).length > 0;
+
+/** The clips on the music track that a person placed or changed. */
+export const handMusic = (doc: Production): Clip[] => doc.timeline.tracks.filter((t) => t.id === STUDIO_TRACKS.music).flatMap((t) => (t.clips as Clip[]).filter((c) => !isLaidMusic(c)));
 
 /**
  * The plan's music once the clips in `gone` are deleted (#559), so that what the person took away, as it was laid or
@@ -155,7 +165,7 @@ export function planMusic(production: Production, media: MediaView): { summary: 
   const laid = production.timeline.tracks.filter((t) => t.id === STUDIO_TRACKS.music).flatMap((t): readonly Clip[] => t.clips);
   const byHand = laid.some((c) => c.provenance.by !== "system");
   return {
-    summary: "Use as music",
+    summary: byHand ? "Use as music, in place of the music there" : "Use as music",
     ops: [
       ...(production.media.some((m) => m.mediaId === media.mediaId) ? [] : [{ op: "addMedia" as const, media: { mediaId: media.mediaId, role: "music" as const, label } }]),
       ...(byHand ? laid.map((c) => ({ op: "removeClip" as const, clipId: c.id, ripple: false })) : []),

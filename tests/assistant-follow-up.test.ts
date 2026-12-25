@@ -501,6 +501,27 @@ describe("clips that touch, and music changed by hand (#559)", { timeout: 180_00
     expect(clips(now).find((c) => c.id === "mine-b")!.start).toBe(range(now, third).start);
   });
 
+  it("moves a song placed by hand with the scene it starts in, also when it begins where another ends (#559)", async () => {
+    await video(true);
+    const file = path.join(await mkdtemp(path.join(tmpdir(), "music-")), "Slow morning.wav");
+    await writeFile(file, writeWav(Int16Array.from({ length: 60 * 16_000 }, (_, i) => Math.round(Math.sin(i / 9) * 16_000)), 16_000));
+    const { record: song } = await ws.media.importPath(file);
+    const before = await doc();
+    const [, second, third] = before.storyboard!.scenes.map((s) => s.id);
+    const { start } = range(before, third);
+    const frames = (n: number) => Math.round((n * 1_000_000) / before.format.fps);
+    const clip = (id: string, at: number, duration: number) => ({ op: "insertClip" as const, trackId: "t-music", clip: { kind: "audio" as const, id, start: at, duration, source: { mediaId: song.mediaId, inUs: 0, outUs: frames(duration) }, gainDb: [] } });
+    await personEdit({ op: "addMedia", media: { mediaId: song.mediaId, role: "music", label: "Slow morning" } }, clip("song-a", 0, start), clip("song-b", start, 60));
+    const line = before.storyboard!.scenes.find((s) => s.id === second)!.scriptLineIds.at(-1);
+    const label = `L${before.script!.sections.flatMap((s) => s.lines).findIndex((l) => l.id === line) + 1}`;
+    expect((await ask("Let it rest", { do: "pause", line: label, seconds: 3 })).state).toBe("changed");
+    expect((await settled()).run.state).toBe("idle");
+    const now = await doc();
+    expect(range(now, third).start).toBeGreaterThan(start);
+    expect(clips(now).find((c) => c.id === "song-b")!.start).toBe(range(now, third).start);
+    expect(clips(now).find((c) => c.id === "song-a")!.start).toBe(0);
+  });
+
   it("never leaves the music that was not touched under other scenes, or after the video", async () => {
     await video(true);
     const file = path.join(await mkdtemp(path.join(tmpdir(), "music-")), "Slow morning.wav");

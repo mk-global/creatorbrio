@@ -35,6 +35,7 @@ import { jsonObject, clean } from "../library/understanding/answer";
 import { claudeUnderstandingCaller, type UnderstandingCaller } from "../library/understanding/caller";
 import { sceneAt, sceneRanges } from "../studio/story";
 import { MAX_CHANGES, narrationFor, readChange, work, type Change, type Finder, type FoundFilm, type MusicFile, type Picks, type Refs } from "./changes";
+import { musicByHand } from "@/lib/video/studio/media-placement";
 import { aboutOf, clipInWords, clock, digest, filmShown, neverWrittenOver, refsOf } from "./digest";
 import { changedScenes, draftOf, draftOps, flat, handmade, keptByHand, linesOf, relaid, titleOf, typedLines, typedLost, typedTitles, type Draft } from "./draft";
 import { measuresOf } from "./measures";
@@ -561,6 +562,7 @@ export class VideoAssistant {
         if (idea.title === "" || idea.problem === "") why.push("an idea has a title and a problem");
         // What a person placed is theirs to take away; a review clears only what nobody wrote.
         for (const c of idea.changes) if (c.do === "remove_clip" && !doc.timeline.tracks.some((t) => (t.clips as Clip[]).some((clip) => clip.id === refs.clips.get(c.clip) && neverWrittenOver(clip)))) why.push(`${c.clip} was placed by the creator, so it stays`);
+        if (idea.changes.some((c) => c.do === "music") && musicByHand(doc)) why.push("the creator placed or changed the music by hand, so it stays");
         if (why.length === 0 && made.ops.length === 0) why.push("its changes leave the video exactly as it is");
         if (why.length === 0) {
           const tried = applyChangeSet(doc, { id: this.deps.newId("cs"), baseRevision: doc.revision, at: this.deps.now(), by: "user", summary: "An idea", ops: made.ops });
@@ -804,7 +806,7 @@ export class VideoAssistant {
       const own = ownChanges(await this.stored(productionId));
       const typed = typedLost(made.draft, new Set([...typedLines(doc, own), ...typedTitles(history.undo, own)]), asked.owners ? {} : { only: pointedAt(doc, asked, turn.asked), highlighted: asked.words });
       // A yes given before something else was edited by hand is not a yes to losing that too.
-      const asks = agreed && byHand.every((id) => agreed.has(id)) ? null : askFirst(made.draft, typed, narration, (now.run.budget.narrationCapCharacters ?? 0) - now.run.budget.narrationCharacters - (now.run.budget.narrationUncertainCharacters ?? 0));
+      const asks = agreed && byHand.every((id) => agreed.has(id)) ? null : askFirst(made.draft, asked.changes.some((c) => c.do === "music") && musicByHand(doc), typed, narration, (now.run.budget.narrationCapCharacters ?? 0) - now.run.budget.narrationCharacters - (now.run.budget.narrationUncertainCharacters ?? 0));
       if (asks) {
         await this.update(productionId, turn.id, { ...result, state: "asking", asks, proposal: { changes: asked.changes, picks: [...asked.picks], refs: refsOut(asked.refs), byHand, was: asked.was, missed, ...(asked.words ? { words: asked.words } : {}), ...(asked.owners ? { owners: asked.owners } : {}) } });
         return [];
@@ -871,11 +873,12 @@ const sentence = (problem: string): string => {
 };
 
 /** Why a change waits for the person's yes, or null when it does not. */
-function askFirst(draft: Draft, typed: readonly string[], narration: AssistantTurn["narration"], left: number): string | null {
+function askFirst(draft: Draft, music: boolean, typed: readonly string[], narration: AssistantTurn["narration"], left: number): string | null {
   const byHand = handmade(draft);
   const why: string[] = [];
   if (byHand.length > 0) why.push(`${byHand.length === 1 ? (byHand[0].why.startsWith("marked ") ? `You marked “${flat(byHand[0].scene.title)}” ${byHand[0].why.replace(/^marked (.*) by the person$/, "$1")}` : `You edited “${flat(byHand[0].scene.title)}” by hand`) : `You edited ${byHand.length} of these scenes by hand`}. To do this, ${byHand.length === 1 ? "it is" : "they are"} made again${byHand.length === 1 && byHand[0].why.startsWith("marked ") ? ", and no longer marked" : " and those edits are lost"}.`);
   if (typed.length > 0) why.push(typed.length === 1 ? `You wrote “${clean(flat(typed[0]), 160)}” yourself, and this changes it or takes it away.` : `You wrote ${typed.length} of these lines and titles yourself, and this changes them or takes them away.`);
+  if (music) why.push("You placed or changed the music on the timeline by hand, and this replaces it or takes it away.");
   const before = draft.doc.storyboard?.structure?.direction;
   if (!before && draft.structure?.direction) why.push("This video was made before film sound, dialogue captions and endings could be set. Doing this cuts the whole video again the newer way. The words and the voice stay, except where the changes listed say otherwise.");
   if (narration) {

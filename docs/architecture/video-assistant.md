@@ -31,7 +31,8 @@ When scenes go or change places, such a clip keeps its place in the film: it mov
 Over a scene that is taken out it starts where the film goes on, and the answer says so.
 When it would then lie on another clip of its track, nothing is changed and the answer names it.
 Music is only ever a file the creator brought to the media library, whose names and lengths the model is told; it cannot find or make any, nor hear what one sounds like.
-Asking for music replaces what was placed on the music track by hand, and says so.
+Music can be taken out of some scenes and left in the others.
+It asks before it replaces music placed or changed by hand, and a review never proposes to.
 
 A new kind of change is added to `Change`, `readChange` and `work` in `changes.ts` and to `prompt.ts` together.
 The list is the boundary: no operation, id or path from the model reaches the store, which checks the change set as it does every other.
@@ -64,6 +65,7 @@ It asks before it
 
 - replaces clips the creator edited by hand in a scene it has to cut again,
 - changes or takes away words the creator typed in the script, or the title they gave a scene, unless the request is about that line or title alone and they pointed at it: they highlighted most of it, were at its scene, quoted it, or gave the words to put there; an improvement of a review always asks,
+- replaces or takes away music the creator placed or changed on the timeline,
 - gives a video made before #554 the newer cut, which cuts all of it again,
 - has more than 1,200 characters or three scenes narrated again by a voice that may charge, or more than is left of the video's narration limit.
 

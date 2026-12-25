@@ -161,7 +161,7 @@ describe.skipIf(MISSING)(`the Studio end to end in the built app${MISSING ? ` (s
       view = await revisionAfter(id, before);
     }
     expect(track(view, "t-footage")).toHaveLength(1);
-    expect(track(view, "t-music")).toHaveLength(1);
+    expect(track(view, "t-sounds")).toHaveLength(1);
     expect(track(view, "t-images")).toHaveLength(1);
     const footageFrames = track(view, "t-footage")[0].duration;
 

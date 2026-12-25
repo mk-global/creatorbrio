@@ -2993,7 +2993,8 @@ export class Pass {
     const piece = music ? await this.deps.service.musicPiece(music.mediaId) : null;
     if (music && !piece) this.findings.push({ code: "music_missing", severity: "info", message: "The video's music is not in the media library any more, or is too short, so the video has none; import the file again or choose another" });
     if (piece && musicStretches(this.doc).length === 0) this.findings.push({ code: "music_nowhere", severity: "info", message: "The video's music plays nowhere: it plays only under the narrator, and leaves wherever the film speaks or plays by itself, and no such passage is long enough" });
-    const takes = [...new Set([...this.narration.values()].map((n) => n.mediaId))].slice(0, 3);
+    // From the takes in the video, which a pass that stops before it narrates has not read.
+    const takes = [...new Set(this.doc.timeline.tracks.filter((t) => t.id === STUDIO_TRACKS.narration).flatMap((t) => t.clips.flatMap((c) => (c.kind === "audio" ? [c.source.mediaId] : []))))].slice(0, 3);
     const heard = piece ? (await Promise.all(takes.map((id) => this.deps.service.loudness(id)))).filter((l): l is number => l !== null) : [];
     const ops = musicOps(this.doc, piece, heard.length > 0 ? heard.reduce((a, b) => a + b, 0) / heard.length : null);
     if (ops.length === 0) return;

@@ -336,6 +336,11 @@ describe("a narrated run", () => {
     await pass();
     expect(musicOf(await doc())).toEqual(clips);
 
+    // A sound of the person's that is not music is nothing to it, and a song of theirs moves with the scene it starts in.
+    const second = speakingScenes(laid)[1];
+    const from = voiceClip(laid, second)!.start;
+    await personChange([{ op: "addTrack", track: { id: "t-sounds", kind: "audio", role: "sfx", muted: false, clips: [] }, index: laid.timeline.tracks.length }, { op: "insertClip", trackId: "t-sounds", clip: { kind: "audio", id: "slam", start: from, duration: 30, source: { mediaId: media.mediaId, inUs: 0, outUs: 1_000_000 }, gainDb: [] } }]);
+
     // A longer silence makes the video longer, and the music still ends with it.
     const [scene] = speakingScenes(laid);
     await personChange([{ op: "editScene", sceneId: scene.id, patch: { cut: { ...scene.cut, pauses: [{ lineId: scene.scriptLineIds.at(-1)!, ms: 4_000 }] } } }]);
@@ -343,6 +348,7 @@ describe("a narrated run", () => {
     const longer = await doc();
     expect(endOf(longer)).toBeGreaterThan(endOf(laid));
     const refitted = musicOf(longer);
+    expect(longer.timeline.tracks.find((t) => t.id === "t-sounds")!.clips[0].start).toBe(voiceClip(longer, second)!.start);
     expect(refitted.at(-1)!.start + refitted.at(-1)!.duration).toBe(endOf(longer));
 
     // One the person changed themselves is theirs from then on.
@@ -374,12 +380,38 @@ describe("a narrated run", () => {
     await personChange([{ op: "setStoryStructure", structure: { ...made.storyboard!.structure!, music: { mediaId: media.mediaId, level: "present", scenes: [] } } }]);
     expect((await pass()).report.findings.map((f) => f.code)).toContain("music_nowhere");
 
+    // A sound CreatorBrio made has no right on record, so it is never laid, whatever a plan says.
+    const take = voiceClip(made, speakingScenes(made)[0])!.source.mediaId;
+    await personChange([{ op: "setStoryStructure", structure: { ...made.storyboard!.structure!, music: { mediaId: take, level: "quiet", scenes: null } } }]);
+    expect((await pass()).report.findings.map((f) => f.code)).toContain("music_missing");
+    expect((await doc()).timeline.tracks.find((t) => t.id === "t-music")!.clips).toEqual([]);
+
     const gone = { ...made.storyboard!.structure!, music: { mediaId: "f".repeat(64), level: "quiet" as const, scenes: null } };
     await personChange([{ op: "setStoryStructure", structure: gone }]);
     const { report, run } = await pass();
     expect(run.state).toBe("idle");
     expect(report.findings.map((f) => f.code)).toContain("music_missing");
     expect((await doc()).timeline.tracks.find((t) => t.id === "t-music")!.clips).toEqual([]);
+  });
+
+  it("keeps the music at its level when a pass stops before it narrates (#559)", { timeout: 90_000 }, async () => {
+    const file = path.join(await mkdtemp(path.join(tmpdir(), "music-")), "Theme.wav");
+    await writeFile(file, writeWav(Int16Array.from({ length: 40 * 16_000 }, (_, i) => Math.round(Math.sin(i / 9) * 16_000)), 16_000));
+    const { record: media } = await ws.media.importPath(file);
+    await ws.create();
+    await targetTheNarrationMeets();
+    await pass();
+    const structure = (await doc()).storyboard!.structure!;
+    await personChange([{ op: "setStoryStructure", structure: { ...structure, music: { mediaId: media.mediaId, level: "quiet", scenes: null } } }]);
+    await pass();
+    const d = await doc();
+    const gains = (p: Production) => (p.timeline.tracks.find((t) => t.id === "t-music")!.clips as AudioClip[]).map((c) => c.gainDb[0].value);
+    const before = gains(d);
+    expect(before.length).toBeGreaterThan(0);
+    await writeFile(path.join(ws.fakeDir, "output-reviser.json"), JSON.stringify({ nothing: "usable" }));
+    await personChange([{ op: "upsertClaim", claim: sent(claimByText(d, "People who saw"), { text: "In one study of 40 adults, people who saw morning light soon after waking fell asleep earlier that night." }) }]);
+    expect((await pass()).run.state).toBe("failed");
+    expect(gains(await doc())).toEqual(before);
   });
 
   it("re-narrates and re-times only the scene whose line a claim correction rewrote", { timeout: 60_000 }, async () => {

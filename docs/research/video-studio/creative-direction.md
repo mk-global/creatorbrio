@@ -8,9 +8,10 @@ How the product works now is in the architecture documents it links to.
 | Ticket | What it delivers | Merged as |
 |---|---|---|
 | [#554](https://github.com/mk-global/creatorbrio/issues/554) | How a video is cut, in its plan: silences, moments of film, film sound, captions as thoughts, an ending | [PR #561](https://github.com/mk-global/creatorbrio/pull/561), `f40eb08` |
-| [#555](https://github.com/mk-global/creatorbrio/issues/555) | Scripts that leave room, and a voice that keeps its context and tone | its pull request, linked from the ticket |
-| [#556](https://github.com/mk-global/creatorbrio/issues/556), with [#451](https://github.com/mk-global/creatorbrio/issues/451) | Changing a video by talking to it; an accepted length stays accepted | its pull request, linked from the ticket |
+| [#555](https://github.com/mk-global/creatorbrio/issues/555) | Scripts that leave room, and a voice that keeps its context and tone | [PR #563](https://github.com/mk-global/creatorbrio/pull/563), `347ffbc` |
+| [#556](https://github.com/mk-global/creatorbrio/issues/556), with [#451](https://github.com/mk-global/creatorbrio/issues/451) | Changing a video by talking to it; an accepted length stays accepted | [PR #565](https://github.com/mk-global/creatorbrio/pull/565) |
 | [#557](https://github.com/mk-global/creatorbrio/issues/557) | A review of the whole video, whose ideas can be made | its pull request, linked from the ticket |
+| [#566](https://github.com/mk-global/creatorbrio/issues/566) | One take that cannot be had no longer silences a whole video | the pull request of #557 |
 | [#558](https://github.com/mk-global/creatorbrio/issues/558) | A length of the creator's own | [PR #560](https://github.com/mk-global/creatorbrio/pull/560), `e29a9dd` |
 | [#559](https://github.com/mk-global/creatorbrio/issues/559) | The creator's own music, and this record | the pull request that adds this file |
 
@@ -68,7 +69,7 @@ The capability was mostly there and nothing asked for it: the gap was in what th
    What the panel says was done is written from the change itself, not by the model.
 6. **It acts at once, and asks rarely.**
    Reversible edits are made straight away.
-   It asks first when a request replaces work done by hand, buys a lot of narration, or turns on the new cut for a video made before it.
+   It asks first when a request replaces work done by hand, music included, buys a lot of narration, or turns on the new cut for a video made before it.
 7. **What a pass does because of an edit belongs to that edit's undo step.**
 8. **A review is the same editor, asked a different question.**
    Its ideas are changes from the same list, checked before they are shown, so each can be made alone or together.
@@ -95,6 +96,8 @@ The evaluated video was never opened for writing, and its files were compared wi
 | One pause asked for in the editor | Answer in 6 seconds, preview in 10, settled in 17, no narration bought |
 | A review of the untouched video, without telling it what the founder had said | 98 to 135 seconds, 7 ideas; it found nearly all of the founder's points by itself, the missing shot included, and a starting text left on screen by hand that nobody had noticed |
 | "Put my music quietly under the narrator, and show captions on the film's own words too", with an original test piece | Answered in 13 seconds; the music lies under 13 scenes, at the level `quiet`: measured at -10.7 LUFS against a voice near -25.3, it was set 9 dB under the voice in its pauses, and the mix takes it 12 dB lower while the voice speaks; it is absent wherever the film speaks, where the level is the same as before; the export passed its checks at -14.1 LUFS. Measured before the music also stayed down in silences left to the film |
+| Two seconds of quiet asked for in a scene edited by hand | It asked first; after the yes the preview was current in about 3 seconds, and the later scenes had moved to fit |
+| "That's better, but make it slightly shorter", and then an undo | 2 seconds became 1.4, and the undo brought the scene's clips back exactly |
 | Four of its free ideas made in one press | Preview current after 38 seconds, 276 to 284 seconds long, nothing bought, one step to undo |
 
 ### What it costs
@@ -105,7 +108,7 @@ The evaluated video was never opened for writing, and its files were compared wi
 | A request | US$0.05 to 0.09 |
 | A review | About US$0.32 |
 | A pause, a picture, a level, a caption, music | Nothing |
-| A reworded line | Narration for its scene only |
+| A reworded line | Narration for its scene only, and about US$0.39 when its picture is chosen again |
 
 These calls run on the creator's Claude subscription.
 
@@ -127,7 +130,7 @@ The prompts that ran are in the repository and versioned: `autopilot/source-scri
 Each ticket's pull request names its tests, its independent audit and what that found.
 The independent acceptance of this record is the audit and review of the pull request that adds it.
 
-Not judged yet: the creator has not reviewed a video made or edited this way, and no narration was bought for this work, so nobody has heard a voice read a new script with its new context.
+Not judged yet ([#567](https://github.com/mk-global/creatorbrio/issues/567)): the creator has not reviewed a video made or edited this way, and no narration was bought for this work, so nobody has heard a voice read a new script with its new context.
 Whether a video is engaging is its creator's judgement; the measurements above say what changed, not that it is better.
 
 ## Limits
@@ -136,13 +139,16 @@ Whether a video is engaging is its creator's judgement; the measurements above s
 - Finer sound work, such as effects, ambience of its own and music matched to the cut, is not there. ([#276](https://github.com/mk-global/creatorbrio/issues/276))
 - The library's notes, which choose pictures and which the review reads, miss quick acts and sometimes name the wrong speaker. ([#549](https://github.com/mk-global/creatorbrio/issues/549))
 
+- Music the creator placed or changed by hand is theirs, so it is no longer fitted when the video's length changes, and the plan's music can be taken out of whole scenes only, not of a part of one. ([#276](https://github.com/mk-global/creatorbrio/issues/276))
+- A script is sized by words and not yet told how much of the film can play by itself. ([#562](https://github.com/mk-global/creatorbrio/issues/562))
+
 ## Left out of this record
 
-- The evaluated video, its script, pictures, subject and brand, the renders made from it and the founder's instructions, which name them. They are kept privately, and the video's files were compared with checksums taken before the work.
+- The evaluated video, its script, pictures, subject and brand, the renders made from it and the founder's instructions, which name them. They are kept by the repository's maintainer, in this initiative's private folder outside every repository, and the video's files were compared with checksums taken before the work.
 - Raw logs and model answers, for the same reason.
 
 No original report is copied into this record, so there is none to compare with it.
-The founder's instructions are two messages of 2026-12-25, kept privately as they were received, with SHA-256 `bf7ee89092179453e72635e71bc5844e51c9ff9ea0a3523c0bc43c00bfd6bf5a` and `d6ed207b62b02eb41af95f888c3df0c79546444397b55755159c5db7030b615d`; what they ask for is stated here in general terms.
+The founder's instructions are two messages of 2026-12-25, kept in the same private folder as they were received, with SHA-256 `bf7ee89092179453e72635e71bc5844e51c9ff9ea0a3523c0bc43c00bfd6bf5a` and `d6ed207b62b02eb41af95f888c3df0c79546444397b55755159c5db7030b615d`; what they ask for is stated here in general terms.
 Nothing was found missing.
 
 ## Starting again
