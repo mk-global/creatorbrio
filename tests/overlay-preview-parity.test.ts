@@ -38,7 +38,7 @@ const CHROME_MISSING = chromeExecutable() ? null : "no Chromium is installed for
 const W = 1080;
 const H = 1920;
 const FPS = 30;
-const DURATION = 180;
+const DURATION = 200;
 
 function graphic(clipId: string, startFrame: number, durationFrames: number, id: string, params: unknown, trackIndex: number): GraphicPlacement {
   return { clipId, trackId: `track-${trackIndex}`, trackIndex, capability: { id, version: "1.0.0", params: params as JsonValue }, startFrame, durationFrames };
@@ -51,6 +51,7 @@ function graphic(clipId: string, startFrame: number, durationFrames: number, id:
  *   6 frames with a 6-frame pop and the current word in the accent colour,
  *   then four words over [100, 130), one of them `<b>&"'`;
  * - sentence captions [135, 175), centred, fading in over 4 frames;
+ * - the fade to black [180, 200), over the whole picture;
  * - nothing on [130, 135) and [175, 180).
  */
 const PLAN: RenderPlan = {
@@ -81,6 +82,7 @@ const PLAN: RenderPlan = {
       2
     ),
     graphic("clip-sentence", 135, 40, "captions.timed", { preset: "sentence", position: "center", accent: "#00ccff", cues: [{ start: 0, end: 40, text: "A whole sentence fades in at once" }] }, 2),
+    graphic("clip-fade", 180, 20, "graphics.fade", { to: "black" }, 5),
   ],
   captions: [],
   inputs: [],
@@ -109,13 +111,15 @@ const FRAMES: readonly (readonly [number, string])[] = [
   [150, "sentence steady"],
   [174, "sentence last frame"],
   [178, "nothing visible"],
+  [185, "fade to black, early"],
+  [199, "fade to black, last frame"],
 ];
 
 /** The sampled frames on which nothing is visible. */
 const EMPTY = new Set([132, 178]);
 
 /** Negative controls: preview frame N against export frame N + 3, during an animation. */
-const SHIFTED_IN_TIME = [4, 54, 72, 136] as const;
+const SHIFTED_IN_TIME = [4, 54, 72, 136, 185] as const;
 
 /** Negative control: the kinetic captions with a white accent, previewed on a frame with an accented word. */
 const ACCENT_FRAME = 87;
@@ -241,6 +245,9 @@ function compare(preview: Rgba, exported: Rgba): Metrics {
  * over-64 threshold on its own, before the box check.
  */
 const MAX_MEAN = 0.5;
+/** A half-transparent black over the whole picture: one step of rounding in its alpha is every pixel's, not a few edges'. */
+const MAX_MEAN_WHOLE_PICTURE = 1;
+const WHOLE_PICTURE = new Set([185]);
 const MAX_OVER64 = 0.0015;
 const MAX_BOX_DELTA = 2;
 
@@ -402,7 +409,7 @@ describe.skipIf(CHROME_MISSING)(`overlay preview and export parity${CHROME_MISSI
     for (const { n, m } of results) {
       expect(m.boxDelta, `frame ${n}: coverage box`).toBeLessThanOrEqual(MAX_BOX_DELTA);
       expect(m.over64, `frame ${n}: pixels differing by more than 64`).toBeLessThanOrEqual(MAX_OVER64);
-      for (const [c, v] of m.mean.entries()) expect(v, `frame ${n}: mean difference of channel ${"RGBA"[c]}`).toBeLessThanOrEqual(MAX_MEAN);
+      for (const [c, v] of m.mean.entries()) expect(v, `frame ${n}: mean difference of channel ${"RGBA"[c]}`).toBeLessThanOrEqual(WHOLE_PICTURE.has(n) ? MAX_MEAN_WHOLE_PICTURE : MAX_MEAN);
     }
     // Each negative control fails on colour and coverage alone, without relying on the box check.
     for (const { label, m } of controls) expect(pixelsAgree(m), `negative control ${label}`).toBe(false);

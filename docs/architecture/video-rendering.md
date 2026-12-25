@@ -126,9 +126,10 @@ A capability validates its parameters strictly and emits the CSS and markup of o
 
 | Capability | Parameters | Drawing |
 |---|---|---|
-| `captions.timed@1.0.0` | `preset` (`kinetic` or `sentence`), `position` (`lower` or `center`), `accent?` (`#rrggbb`), `cues`: up to 500, each `{ start, end, text }` in whole clip frames, sorted, not overlapping, text 1 to 120 characters, at most 1,500 words per clip | Kinetic pops each word in over about 0.2 s, or until the next word if that is sooner, growing from its left edge so it never covers the word before it, and highlights the newest; sentence fades each cue in. Text is sized per clip so the longest cue fits three lines |
+| `captions.timed@1.0.0` | `preset` (`kinetic` or `sentence`), `position` (`lower` or `center`), `accent?` (`#rrggbb`), `wrap?` (`balanced`: its lines come out about equally long, so no word is left alone on one), `cues`: up to 500, each `{ start, end, text }` in whole clip frames, sorted, not overlapping, text 1 to 120 characters, at most 1,500 words per clip | Kinetic pops each word in over about 0.2 s, or until the next word if that is sooner, growing from its left edge so it never covers the word before it, and highlights the newest; sentence fades each cue in. Text is sized per clip so the longest cue fits three lines |
 | `graphics.lower-third@1.0.0` | `title` (1 to 60), `subtitle?` (up to 80), `accent?` | Slides in over 10 frames and out over the last 8, bottom left, above the caption band |
 | `graphics.title-card@1.0.0` | `title` (1 to 80), `subtitle?` (up to 120), `align` (`center` or `top`), `scrim` | Fades and scales in over 12 frames and out over the last 8; the scrim is a dark card inside the safe zone |
+| `graphics.fade@1.0.0` | `to` (`black`) | The whole canvas goes to black over the clip, above everything else (#554); the film's own sound goes with it, by its clip's fade |
 | `graphics.motion@1.0.0` | `design`, `values?`, `style?`, `speed?`, `place?`, `from?`: a whole motion graphic, read by `src/lib/video/motion/design.ts` | A graphic a person made by describing it, laid out for the canvas and stretched to the clip ([video-motion-graphics.md](video-motion-graphics.md)) |
 
 - Text is counted and drawn in code points after trimming its ends; the stored parameters keep what was sent. Control characters and line and paragraph separators are refused.

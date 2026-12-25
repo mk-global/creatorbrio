@@ -20,6 +20,7 @@ vi.mock("@/lib/video/media/facts", async (importOriginal) => {
 
 import { clearestMoment, measureBlur, momentsOf, stretchAround, type FrameMeasurer } from "@/lib/video/autopilot/held-frames";
 import { digest } from "@/lib/video/autopilot/fingerprint";
+import type { RunRecord } from "@/lib/video/autopilot/types";
 import { Ledger } from "@/lib/video/autopilot/ledger";
 import { Pass, type PassDeps } from "@/lib/video/autopilot/pass";
 import { layoutPictures, lineTimes, type PictureLayout, type SceneShot, type ShownPicture } from "@/lib/video/autopilot/picture-layout";
@@ -301,12 +302,15 @@ const script = (held: unknown, shown: unknown) => ({
 let ws: AutopilotWorkspace;
 let service: ProductionService;
 let calls: ModelCall[];
+/** What a test's run is started with beside its collection. */
+let source: Partial<NonNullable<RunRecord["source"]>> = {};
 
 async function open() {
   ws = await autopilotWorkspace();
   cli.path = ws.claudePath;
   service = new ProductionService(ws.store, ws.media, ws.renders);
   calls = [];
+  source = {};
   await writeFile(path.join(ws.fakeDir, "output-researcher.json"), JSON.stringify(RESEARCH));
   await registerMedia(ws.workdir, [{ mediaId: CLIP, kind: "video", durationUs: 24_000_000 }]);
   // The film's picture size, which a move is worked out in, and a preview file for the measurer to be given.
@@ -326,7 +330,7 @@ async function pass(measureFrames: FrameMeasurer = async (_, moments) => moments
   if (!run) {
     run = l.newRun(8, AT, 100_000);
     run.pipeline = "narrated";
-    run.source = { collectionId: COLLECTION };
+    run.source = { collectionId: COLLECTION, ...source };
   }
   const real = new ModelRuntime(DEFAULT_ROUTES);
   const engine = new StandInNarrationEngine({ plan: "creator" });
@@ -418,17 +422,26 @@ describe("a video made from footage, with pictures", () => {
     await open();
     await write(script(null, null));
     await pass();
+    const directed = await doc();
+    expect(JSON.stringify(directed.storyboard)).not.toContain("pictures");
+    for (const s of [scene, second]) for (const track of ["t-captions", "t-narration"]) expect(slice(onTrack(d, track, s.id))).toEqual(slice(onTrack(directed, track, s.id)));
+    // And without a direction, as every video made before one had (#554): its film silent, and recorded in the form it always was.
+    const { direction, ...structure } = directed.storyboard!.structure!;
+    expect(direction).toBeDefined();
+    const undirected = await ws.store.apply(ID, { id: "cs-undirected", baseRevision: directed.revision, at: AT, by: "user", summary: "As before", ops: [{ op: "setStoryStructure", structure }] } as never);
+    expect(undirected.status, JSON.stringify(undirected)).toBe("applied");
+    await pass();
     const plain = await doc();
-    expect(JSON.stringify(plain.storyboard)).not.toContain("pictures");
     const records = await ledger().listSteps();
     for (const s of [scene, second]) {
       // Its evidence names its footage in the same form as before, so no scene realized earlier is made again.
       const pieces = (onTrack(plain, "t-images", s.id) as VideoClip[]).map((c) => c.source);
-      expect(records.find((x) => x.kind === "realize" && x.unit === s.id)!.inputs.footage).toBe(digest({ kind: "footage", pieces }));
+      expect(records.filter((x) => x.kind === "realize" && x.unit === s.id).map((x) => x.inputs.footage)).toContain(digest({ kind: "footage", pieces }));
       expect(onTrack(plain, "t-images", s.id).map((c) => [c.kind, c.id])).toEqual(onTrack(plain, "t-images", s.id).map((_, i) => ["video", `${s.id}-footage-${i + 1}`]));
       expect(onTrack(plain, "t-titles", s.id)).toEqual([]);
-      for (const track of ["t-captions", "t-narration"]) expect(slice(onTrack(d, track, s.id))).toEqual(slice(onTrack(plain, track, s.id)));
+      expect((onTrack(plain, "t-images", s.id) as VideoClip[]).map((c) => c.audio)).toEqual(pieces.map(() => ({ gainDb: [{ frame: 0, value: -96 }] })));
     }
+    expect(plain.timeline.tracks.find((t) => t.id === "t-fade")!.clips).toEqual([]);
   });
 
   it("holds the clearest frame, chosen once: a restart before the commit measures nothing again and commits the same one", { timeout: 120_000 }, async () => {
@@ -463,7 +476,169 @@ describe("a video made from footage, with pictures", () => {
     expect(run.state, run.reason ?? "").toBe("idle");
     const shown = onTrack(await doc(), "t-images", scene.id) as VideoClip[];
     expect(shown.map((c) => c.kind)).toEqual(shown.map(() => "video"));
-    expect(shown[0].id).toBe(`${scene.id}-footage-1`);
+    expect(shown[0].id).toBe(`${scene.id}-shot-1`);
     expect(shown.every((c) => (c.source as SourceRange).mediaId === CLIP)).toBe(true);
+  });
+
+  it("cuts and sounds as its plan says, and buys no narration for it (#554)", { timeout: 120_000 }, async () => {
+    await write(script(null, null));
+    await pass();
+    const made = await doc();
+    const [quoted, second, third, , last] = made.storyboard!.scenes;
+    const takes = async () => (await ledger().listSteps()).filter((r) => r.kind === "narrate").length;
+    const bought = await takes();
+    const end = (d: Production, sceneId: string) => Math.max(...d.timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter((c) => c.sceneId === sceneId).map((c) => c.start + c.duration)));
+
+    // The film's own words are captioned word for word while it says them, and the video ends on a hold that fades.
+    const cues = (d: Production, sceneId: string) => ((onTrack(d, "t-captions", sceneId)[0] as Extract<Clip, { kind: "graphics" }>).capability.params as { cues: Array<{ start: number; end: number; text: string }> }).cues;
+    expect(cues(made, quoted.id).map((c) => c.text).join(" ")).toBe(AGAIN);
+    const [fade] = onTrack(made, "t-fade", last.id);
+    const [voice] = onTrack(made, "t-narration", last.id);
+    expect([fade.duration, fade.start + fade.duration]).toEqual([30, end(made, last.id)]);
+    expect(end(made, last.id) - voice.start - voice.duration).toBeGreaterThanOrEqual(1.7 * 30);
+
+    // A pause after a line, a moment of film before the next scene, and more room after the quotation.
+    const [first, line] = second.scriptLineIds;
+    const moment: SourceRange = { mediaId: CLIP, inUs: 8_000_000, outUs: 11_000_000 };
+    const { id: _id, status: _s, approvals: _a, comments: _c, provenance: _p, realization: _r, advance: _v, ...plan } = structuredClone(third);
+    const ops = [
+      { op: "editScene", sceneId: second.id, patch: { cut: { pauses: [{ lineId: first, ms: 2_000 }], footage: [{ lineId: line, source: { mediaId: CLIP, inUs: 20_000_000, outUs: 24_000_000 }, atUs: 22_000_000 }] } } },
+      { op: "addScene", afterSceneId: second.id, scene: { ...plan, id: "beat-1", scriptLineIds: [], cut: { moment } } },
+    ];
+    const edited = await ws.store.apply(ID, { id: "cs-cut", baseRevision: made.revision, at: AT, by: "user", summary: "Let it land", ops } as never);
+    expect(edited.status, JSON.stringify(edited)).toBe("applied");
+    await pass();
+    const cut = await doc();
+    expect(await takes()).toBe(bought);
+    const pieces = onTrack(cut, "t-narration", second.id) as Array<Extract<Clip, { kind: "audio" }>>;
+    expect(pieces.map((c) => c.id)).toEqual([`${second.id}-voice`, `${second.id}-voice-2`]);
+    expect(new Set(pieces.map((c) => c.source.mediaId)).size).toBe(1);
+    expect(end(cut, second.id) - end(made, second.id)).toBeGreaterThan(30);
+    // No caption stands through the pause, and the pinned footage starts with its line.
+    const gap = pieces[1].start - onTrack(cut, "t-captions", second.id)[0].start;
+    const before = cues(cut, second.id).filter((c) => c.start < gap - 1).at(-1)!;
+    expect(gap - before.end).toBeGreaterThan(20);
+    const pinned = (onTrack(cut, "t-images", second.id) as VideoClip[]).find((c) => c.source.inUs <= 22_000_000 && 22_000_000 < c.source.outUs)!;
+    expect(Math.abs(pinned.start - pieces[1].start)).toBeLessThanOrEqual(15);
+    const [plays] = onTrack(cut, "t-footage", "beat-1") as VideoClip[];
+    expect([plays.source, plays.audio?.gainDb]).toEqual([moment, []]);
+    expect(cues(cut, "beat-1").map((c) => c.text).join(" ")).toContain("Twenty-one days without");
+
+    // The compiled plan plays every piece, and a later pass changes nothing.
+    const compiled = await service.preview(cut);
+    expect(compiled.ok && compiled.notices).toBeFalsy();
+    if (compiled.ok) for (const c of pieces) expect(compiled.plan.audio.some((a) => a.clipId === c.id)).toBe(true);
+    expect((await pass()).report.committedChangeSets).toBe(0);
+
+    // Taken away again, the scene is as it was, with the same take.
+    const back = await ws.store.apply(ID, { id: "cs-back", baseRevision: (await doc()).revision, at: AT, by: "user", summary: "As it was", ops: [{ op: "editScene", sceneId: second.id, patch: { cut: null } }] } as never);
+    expect(back.status, JSON.stringify(back)).toBe("applied");
+    await pass();
+    for (const track of ["t-captions", "t-narration", "t-images"]) expect(slice(onTrack(await doc(), track, second.id))).toEqual(slice(onTrack(made, track, second.id)));
+    expect(await takes()).toBe(bought);
+  });
+
+  it("captions the film's words beside a caption the person put over them, and never stops for it (#554)", { timeout: 120_000 }, async () => {
+    await write(script(null, null));
+    await pass();
+    const made = await doc();
+    const quoted = made.storyboard!.scenes[0];
+    const [cap] = onTrack(made, "t-captions", quoted.id);
+    const theirs = { kind: "graphics", id: "clip-mine", start: cap.start, duration: 20, layer: "front", capability: { id: "captions.timed", version: "1.0.0", params: { preset: "sentence", position: "lower", cues: [{ start: 0, end: 20, text: "My words" }] } } };
+    // As a video made before its dialogue was captioned: the person's caption lies where the film's would.
+    const structure = made.storyboard!.structure!;
+    const apply = async (id: string, ops: unknown[]) => {
+      const done = await ws.store.apply(ID, { id, baseRevision: (await doc()).revision, at: AT, by: "user", summary: id, ops } as never);
+      expect(done.status, JSON.stringify(done)).toBe("applied");
+    };
+    await apply("cs-off", [{ op: "setStoryStructure", structure: { ...structure, direction: { ...structure.direction!, dialogueCaptions: false } } }]);
+    await pass();
+    expect(onTrack(await doc(), "t-captions", quoted.id)).toEqual([]);
+    await apply("cs-mine", [{ op: "insertClip", trackId: "t-captions", clip: theirs }]);
+    await apply("cs-on", [{ op: "setStoryStructure", structure }]);
+    const { run } = await pass();
+    expect(run.state, run.reason ?? "").toBe("idle");
+    const now = await doc();
+    const all = now.timeline.tracks.find((t) => t.id === "t-captions")!.clips;
+    expect(all.find((c) => c.id === "clip-mine")).toMatchObject({ start: cap.start, duration: 20 });
+    const beside = onTrack(now, "t-captions", quoted.id);
+    for (const c of beside) expect(c.start).toBeGreaterThanOrEqual(cap.start + 20);
+    // Preview and export show them as they are: never the words said under the person's caption as well.
+    const compiled = await service.preview(now);
+    if (!compiled.ok) throw new Error(JSON.stringify(compiled.issues));
+    const shown = compiled.plan.captions.filter((c) => beside.some((b) => b.id === c.clipId));
+    expect(shown.map((c) => [c.startFrame, c.endFrame, c.text])).toEqual(beside.flatMap((b) => ((b as Extract<Clip, { kind: "graphics" }>).capability.params as { cues: Array<{ start: number; end: number; text: string }> }).cues.map((c) => [b.start + c.start, b.start + c.end, c.text])));
+    expect((await pass()).report.committedChangeSets).toBe(0);
+  });
+
+  const change = async (id: string, ops: unknown[]) => {
+    const done = await ws.store.apply(ID, { id, baseRevision: (await doc()).revision, at: AT, by: "user", summary: id, ops } as never);
+    expect(done.status, JSON.stringify(done)).toBe("applied");
+  };
+  const captionsOf = async (sceneId: string) => {
+    const now = await doc();
+    const ids = new Set(onTrack(now, "t-captions", sceneId).map((c) => c.id));
+    const compiled = await service.preview(now);
+    if (!compiled.ok) throw new Error(JSON.stringify(compiled.issues));
+    return compiled.plan.captions.filter((c) => ids.has(c.clipId)).map((c) => ({ start: c.startFrame, text: c.text }));
+  };
+
+  it("keeps a hand edit of a paused scene and of the last one without saying their inputs changed, and their captions follow (#554)", { timeout: 120_000 }, async () => {
+    source = { choosesFootage: true };
+    await write(script(null, null));
+    await pass();
+    const [, second, , , last] = (await doc()).storyboard!.scenes;
+    await change("cs-pause", [{ op: "editScene", sceneId: second.id, patch: { cut: { pauses: [{ lineId: second.scriptLineIds[0], ms: 2_000 }] } } }]);
+    await pass();
+    const before = { paused: await captionsOf(second.id), last: await captionsOf(last.id) };
+    const made = await doc();
+    const [, late] = onTrack(made, "t-narration", second.id);
+    const [end] = onTrack(made, "t-narration", last.id);
+    await change("cs-move", [{ op: "moveClip", clipId: end.id, start: end.start + 20 }, { op: "moveClip", clipId: late.id, start: late.start + 6 }]);
+    // Each phrase of the words that moved is shown when they are said now; the others stay.
+    const after = { paused: await captionsOf(second.id), last: await captionsOf(last.id) };
+    expect(after.last.slice(1)).toEqual(before.last.slice(1).map((c) => ({ ...c, start: c.start + 20 })));
+    expect(after.paused).toEqual(before.paused.map((c) => (c.start >= late.start ? { ...c, start: c.start + 6 } : c)));
+    for (let i = 0; i < 2; i++) expect((await pass()).report.findings.filter((f) => f.code === "hand_edit_kept")).toEqual([]);
+    expect(onTrack(await doc(), "t-narration", last.id)[0].start).toBe(end.start + 20);
+  });
+
+  it("says so and waits when a moment of film cannot be shown, rather than showing a card in its place (#554)", { timeout: 120_000 }, async () => {
+    await write(script(null, null));
+    await pass();
+    const third = (await doc()).storyboard!.scenes[2];
+    const { id: _id, status: _s, approvals: _a, comments: _c, provenance: _p, realization: _r, advance: _v, ...plan } = structuredClone(third);
+    // The film is 24 seconds long.
+    await change("cs-past", [{ op: "addScene", afterSceneId: third.id, scene: { ...plan, id: "beat-1", scriptLineIds: [], cut: { moment: { mediaId: CLIP, inUs: 22_000_000, outUs: 30_000_000 } } } }]);
+    const { report } = await pass();
+    expect(report.findings).toContainEqual(expect.objectContaining({ code: "moment_not_realized", severity: "material", sceneId: "beat-1" }));
+    expect(report.steps.filter((s) => s.kind === "render" && s.outcome !== "skipped")).toEqual([]);
+    expect((await doc()).timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter((c) => c.sceneId === "beat-1"))).toEqual([]);
+    await change("cs-within", [{ op: "editScene", sceneId: "beat-1", patch: { cut: { moment: { mediaId: CLIP, inUs: 20_000_000, outUs: 23_000_000 } } } }]);
+    expect((await pass()).report.findings.map((f) => f.code)).not.toContain("moment_not_realized");
+  });
+
+  it("ends on the last picture held and faded when the film stops on its last words, so nothing said fades away (#554)", { timeout: 120_000 }, async () => {
+    await write(script(null, null));
+    await pass();
+    const made = await doc();
+    const scenes = made.storyboard!.scenes;
+    const quoted = scenes[3];
+    // The person ends on the quotation, cut right after its last word.
+    await change("cs-end", [
+      { op: "reorderScenes", sceneIds: [scenes[0], scenes[1], scenes[2], scenes[4], quoted].map((s) => s.id) },
+      { op: "editScene", sceneId: quoted.id, patch: { cut: { room: { beforeMs: 0, afterMs: 0 } } } },
+    ]);
+    await pass();
+    const now = await doc();
+    const [film, still] = onTrack(now, "t-footage", quoted.id);
+    const [fade] = onTrack(now, "t-fade", quoted.id);
+    expect(film).toMatchObject({ kind: "video", audio: { fadeOutFrames: expect.any(Number) } });
+    expect((film as VideoClip).audio!.fadeOutFrames).toBeLessThan(10);
+    expect(still).toMatchObject({ kind: "still", mediaId: CLIP, start: film.start + film.duration, duration: 54 });
+    expect(fade.start).toBeGreaterThanOrEqual(still.start);
+    expect(fade.start + fade.duration).toBe(still.start + still.duration);
+    expect((await service.preview(now)).ok).toBe(true);
+    expect((await pass()).report.committedChangeSets).toBe(0);
   });
 });

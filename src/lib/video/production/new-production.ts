@@ -20,6 +20,8 @@ export const STUDIO_TRACKS = {
   captions: "t-captions",
   /** Added by automatic production when it first places narration (#348). */
   narration: "t-narration",
+  /** Added by automatic production above every other track, for the fade a video ends with (#554). */
+  fade: "t-fade",
 } as const;
 
 /**

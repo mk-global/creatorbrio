@@ -15,6 +15,7 @@ import { usesDialogue } from "@/lib/video/narration/models";
 import { normalizedText, pronunciationsUsed, spokenText } from "@/lib/video/narration/words";
 import type { NarrationTake, SectionDirection } from "@/lib/video/narration/types";
 import { LIMITS } from "@/lib/video/production/limits";
+import type { TakePiece } from "./take-pieces";
 import { lineNarratable } from "@/lib/video/production/claims";
 import { NARRATION_GENERATOR_ID, spokenWords, type TakeWord } from "@/lib/video/production/narration";
 import { isSafePronunciationKey, isSafePronunciationText } from "@/lib/video/production/shape-narration";
@@ -40,6 +41,8 @@ export interface SceneNarration {
   words: readonly TakeWord[];
   /** The silence kept after it, when the take is one `joinTailMs` decides; else NARRATION_TAIL_MS. */
   tailMs?: number;
+  /** The parts of it played, with the silences between them, when the scene's plan pauses it (#554); absent plays it whole. */
+  pieces?: readonly TakePiece[];
 }
 
 /** The silence after a scene's Eleven v4 take, by what the viewer hears next (`JOIN_TAIL_MS`). */
@@ -89,6 +92,9 @@ export function hasQuotedLine(doc: Production, scene: Scene): boolean {
     return line !== undefined && !isNarratorLine(line);
   });
 }
+
+/** Why a moment of film that plays by itself is not made (#554). */
+export const MOMENT_NOT_REALIZED = "this moment of film cannot be shown: its film cannot be read now, or it ends before the moment does, so the video is not rendered until it can; connect the film's drive, or choose another moment";
 
 /** What the person is told while a dialogue scene cannot be realized as the film (#476, #483). */
 export const DIALOGUE_NOT_REALIZED = "a scene that quotes the source footage cannot be made into video without the source library, so this video is not rendered until it can be; the narrator's scenes are still narrated";

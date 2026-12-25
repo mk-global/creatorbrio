@@ -53,6 +53,8 @@ export const PRODUCTION_MIGRATIONS: readonly ProductionMigration[] = [
   { from: 9, to: 10, migrate: (doc) => ({ ...doc, schemaVersion: 10 }) },
   // Version 11 (#537) only adds a kind of research source, the notes of what is seen in footage.
   { from: 10, to: 11, migrate: (doc) => ({ ...doc, schemaVersion: 11 }) },
+  // Version 12 (#554) only adds a video's optional direction and a scene's optional cut.
+  { from: 11, to: 12, migrate: (doc) => ({ ...doc, schemaVersion: 12 }) },
 ];
 
 export interface AdmissionOptions extends InvariantContext {

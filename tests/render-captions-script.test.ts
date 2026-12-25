@@ -377,6 +377,14 @@ describe("an automatic caption in a narrated scene", () => {
     expect(cuesAt(two(at0, 0, "system"))).toEqual(at0);
   });
 
+  it("shows a trimmed take's last caption to the end of its clip, as it always did, in a video without a direction (#554)", () => {
+    const n = two(realized(TWO), 0, "system");
+    const [voice] = n.p.timeline.tracks[1].clips as Array<{ duration: number; source: { outUs: number } }>;
+    voice.duration = 45;
+    voice.source.outUs = 1_500_000;
+    expect(cuesAt(n).at(-1)!.end).toBe(FRAMES);
+  });
+
   it("follows a moved take in the later half of a split at a cue boundary, even when that half's words are said twice (#366)", () => {
     const TWICE = "Sleep well. Wake up. Sleep well. Wake up.";
     const cues = realized(TWICE);

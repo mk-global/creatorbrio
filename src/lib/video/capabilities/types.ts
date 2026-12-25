@@ -15,7 +15,7 @@
  *     `calc(<seconds>s - var(--t, 0s))` delays, so the export can seek with
  *     `document.getAnimations()` and the preview with the variable alone,
  *   - keep everything it draws inside the safe zone it is given, except a
- *     motion graphic (#528), which can be the whole picture.
+ *     motion graphic (#528), which can be the whole picture, and a fade (#554).
  */
 import type { MotionFontId } from "@/lib/video/motion/fonts";
 import type { JsonValue } from "@/types/production";

@@ -28,6 +28,7 @@ import type {
   ResearchSource,
   ReviewTarget,
   Scene,
+  SceneCut,
   SceneStatus,
   ScriptLine,
   ScriptChapter,
@@ -79,6 +80,8 @@ export interface ScenePatch {
   audio?: AudioPlan;
   captions?: Scene["captions"];
   transitionIn?: TransitionRef | null;
+  /** The whole of the scene's cut (#554); null takes it away. */
+  cut?: SceneCut | null;
   slots?: AssetSlot[];
 }
 

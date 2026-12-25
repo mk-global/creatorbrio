@@ -9,6 +9,7 @@
 
 import {
   CAMERA_MOVES,
+  FILM_SOUNDS,
   SCENE_PURPOSES,
   SCENE_STATUSES,
   SLOT_KINDS,
@@ -53,7 +54,7 @@ export function checkStoryboard(issues: Issues, value: unknown, path: string): v
   array(issues, o.scenes, at(path, "scenes"), C.scenes)?.forEach((s, i) => checkScene(issues, s, at(at(path, "scenes"), i)));
   if (o.structure !== null) {
     const sp = at(path, "structure");
-    const st = shape(issues, o.structure, sp, ["pattern", "hookSceneId", "targetDurationMs", "rationale"], ["plan"]);
+    const st = shape(issues, o.structure, sp, ["pattern", "hookSceneId", "targetDurationMs", "rationale"], ["plan", "direction"]);
     if (st) {
       oneOf(issues, st.pattern, at(sp, "pattern"), STORY_PATTERNS);
       id(issues, st.hookSceneId, at(sp, "hookSceneId"));
@@ -63,6 +64,7 @@ export function checkStoryboard(issues: Issues, value: unknown, path: string): v
         const problem = storyPlanProblem(st.plan);
         if (problem) issues.add(at(sp, "plan"), "invalid_value", problem);
       }
+      if (has(st, "direction")) checkDirection(issues, st.direction, at(sp, "direction"));
     }
   }
   oneOf(issues, o.status, at(path, "status"), ["draft", "in-review", "approved", "locked"]);
@@ -90,7 +92,7 @@ function idList(issues: Issues, value: unknown, path: string, max: number): void
 }
 
 function checkScene(issues: Issues, value: unknown, path: string): void {
-  const o = shape(issues, value, path, SCENE_REQUIRED, ["transitionIn", "realization", "advance"]);
+  const o = shape(issues, value, path, SCENE_REQUIRED, ["transitionIn", "cut", "realization", "advance"]);
   if (!o) return;
   id(issues, o.id, at(path, "id"));
   text(issues, o.title, at(path, "title"), T.title);
@@ -119,6 +121,7 @@ function checkScene(issues: Issues, value: unknown, path: string): void {
   }
 
   if (has(o, "transitionIn")) checkTransition(issues, o.transitionIn, at(path, "transitionIn"));
+  if (has(o, "cut")) checkCut(issues, o.cut, at(path, "cut"));
   oneOf(issues, o.status, at(path, "status"), SCENE_STATUSES);
 
   array(issues, o.approvals, at(path, "approvals"), C.approvals)?.forEach((a, i) => {
@@ -197,6 +200,76 @@ const LAYER_FIELDS: Record<string, { required: readonly string[]; optional: read
   "scene-spec": { required: ["kind", "specId"], optional: [] },
   text: { required: ["kind", "role", "text"], optional: ["claimIds"] },
 };
+
+/** The longest pause, room around dialogue and ending a plan may ask for, in milliseconds (#554). */
+export const CUT_LIMITS = { pauseMs: 8_000, roomMs: 3_000, holdMs: 8_000, fadeMs: 4_000, momentMs: 60_000 } as const;
+
+function checkDirection(issues: Issues, value: unknown, path: string): void {
+  const o = shape(issues, value, path, ["filmSound", "dialogueCaptions", "ending"]);
+  if (!o) return;
+  oneOf(issues, o.filmSound, at(path, "filmSound"), FILM_SOUNDS);
+  bool(issues, o.dialogueCaptions, at(path, "dialogueCaptions"));
+  if (o.ending === null) return;
+  const p = at(path, "ending");
+  const ending = shape(issues, o.ending, p, ["holdMs", "fadeMs"]);
+  if (!ending) return;
+  int(issues, ending.holdMs, at(p, "holdMs"), 0, CUT_LIMITS.holdMs);
+  int(issues, ending.fadeMs, at(p, "fadeMs"), 0, CUT_LIMITS.fadeMs);
+}
+
+function checkFilm(issues: Issues, value: unknown, path: string): { inUs: number; outUs: number } | null {
+  const o = shape(issues, value, path, ["mediaId", "inUs", "outUs"]);
+  if (!o) return null;
+  sha256(issues, o.mediaId, at(path, "mediaId"));
+  const whole = int(issues, o.inUs, at(path, "inUs"), 0, MAX_SOURCE_US) && int(issues, o.outUs, at(path, "outUs"), 1, MAX_SOURCE_US);
+  if (!whole) return null;
+  const range = { inUs: o.inUs as number, outUs: o.outUs as number };
+  if (range.inUs < range.outUs) return range;
+  issues.add(path, "inconsistent", "it must start before it ends");
+  return null;
+}
+
+/** A scene's cut (#554). As with pictures, a line it names is not checked to exist. */
+function checkCut(issues: Issues, value: unknown, path: string): void {
+  const o = shape(issues, value, path, [], ["pauses", "moment", "room", "filmSound", "footage"]);
+  if (!o) return;
+  /** A line named once at most. */
+  const once = (list: unknown, name: string, check: (item: Rec, p: string) => void, required: readonly string[], optional: readonly string[] = []) => {
+    const seen = new Set<unknown>();
+    array(issues, list, at(path, name), C.scriptLineIdsPerScene)?.forEach((v, i) => {
+      const p = at(at(path, name), i);
+      const item = shape(issues, v, p, required, optional);
+      if (!item) return;
+      if (id(issues, item.lineId, at(p, "lineId")) && seen.has(item.lineId)) issues.add(at(p, "lineId"), "duplicate_id", "this line is named already");
+      seen.add(item.lineId);
+      check(item, p);
+    });
+  };
+  if (has(o, "pauses")) once(o.pauses, "pauses", (item, p) => int(issues, item.ms, at(p, "ms"), 0, CUT_LIMITS.pauseMs), ["lineId", "ms"]);
+  if (has(o, "moment")) {
+    const range = checkFilm(issues, o.moment, at(path, "moment"));
+    if (range && range.outUs - range.inUs > CUT_LIMITS.momentMs * 1000) issues.add(at(path, "moment"), "out_of_range", "a moment of film is at most a minute long");
+  }
+  if (has(o, "room")) {
+    const p = at(path, "room");
+    const room = shape(issues, o.room, p, ["beforeMs", "afterMs"]);
+    if (room) for (const side of ["beforeMs", "afterMs"]) int(issues, room[side], at(p, side), 0, CUT_LIMITS.roomMs);
+  }
+  if (has(o, "filmSound")) oneOf(issues, o.filmSound, at(path, "filmSound"), FILM_SOUNDS);
+  if (has(o, "footage")) {
+    once(
+      o.footage,
+      "footage",
+      (item, p) => {
+        const range = checkFilm(issues, item.source, at(p, "source"));
+        if (int(issues, item.atUs, at(p, "atUs"), 0, MAX_SOURCE_US) && range && ((item.atUs as number) < range.inUs || (item.atUs as number) >= range.outUs)) issues.add(at(p, "atUs"), "inconsistent", "the picture must lie in its stretch of film");
+        if (has(item, "hold") && item.hold !== true) issues.add(at(p, "hold"), "invalid_value", "expected true, or no hold");
+      },
+      ["lineId", "source", "atUs"],
+      ["hold"]
+    );
+  }
+}
 
 function checkVisual(issues: Issues, value: unknown, path: string, slotIds: Set<string>): void {
   const o = shape(issues, value, path, ["mode", "description", "layers"], ["camera", "framing", "pictures"]);

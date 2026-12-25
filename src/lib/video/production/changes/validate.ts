@@ -104,6 +104,7 @@ export const SCENE_PATCH_FIELDS = [
   "audio",
   "captions",
   "transitionIn",
+  "cut",
   "slots",
 ] as const;
 

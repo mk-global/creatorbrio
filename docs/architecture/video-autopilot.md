@@ -558,6 +558,45 @@ The finding then says there is no footage left to choose from and does not offer
 A scene that is about videos not watched yet is made with the footage near its evidence, with a `footage_not_watched` finding, and is recorded as made so: watching those videos later never changes a video's pictures by itself.
 A run started before #536 has no `choosesFootage` in its source and keeps the pictures it has.
 
+### How the cut is directed
+
+A video's plan says how it is cut (#554), in optional fields that automatic production, a person and an assistant change alike, each as one undoable step.
+A video whose plan says nothing is cut exactly as it was before: it is never made again because the app learned to do more.
+
+| Where | Field | What it does |
+|---|---|---|
+| `storyboard.structure.direction` | `filmSound` | How much of the film's own sound is heard under the narrator: `off`, `quiet` or `present` |
+| | `dialogueCaptions` | Captions the film's own words while they are heard |
+| | `ending` | How long the last picture stays after the last word, and how long the fade to black lasts |
+| `scene.cut` | `pauses` | The whole silence heard after a line, in milliseconds |
+| | `room` | How much of the film plays before and after a quoted line |
+| | `moment` | A scene with no lines plays this stretch of film, with its own sound |
+| | `filmSound` | This scene's level in place of the video's |
+| | `footage` | The footage shown while a line is said, in place of what was chosen for it |
+
+A new video made from a source collection starts with `DEFAULT_DIRECTION` (`scene-cut.ts`): quiet film sound, captions on dialogue, and an ending that holds 1.8 seconds and fades over one.
+An existing video gets it only when someone turns it on.
+
+**Pauses buy nothing.**
+A take covers a scene, and a pause is made by playing it in pieces (`take-pieces.ts`), cut in the quiet the voice itself left between two lines, which is found in the audio.
+A pause longer than that quiet opens a gap, and a shorter one leaves some of it out.
+The words keep their times inside the pieces, so captions follow, and no caption stands through a silence.
+
+**The film's sound** is the gain of the footage's own clip (`film-sound.ts`), so the preview and the export play the same, and it moves with its picture.
+It is low under the voice, comes up where the narrator is quiet, and is silent around anything said in the film while the narrator speaks, so two people are never heard at once.
+A silence of 1.2 seconds or more is left to the film with all its sound: a song's words are in a transcript too, and muting them there would be a hole.
+A held frame such a silence begins over is let go there: the film moves on from that very frame, with its sound, so the silence is the film's and not a stopped picture without any.
+It stays held when its shot ends too soon to be worth it.
+
+**Room around quoted words** never reaches into the words before or after them, and never starts or ends on a flash of another shot (`withRoom`).
+Film a dialogue scene or a moment plays is not shown again in the scenes beside it.
+When a video ends on a quotation whose film stops at its last word, the last picture is held and faded instead, so nothing said fades away.
+A moment whose film cannot be read, or that lies past its end, is reported (`moment_not_realized`) and the video is not rendered until it can be shown, as with a dialogue scene.
+
+**Captions** of a video with a direction are phrased as thoughts (`caption-phrases.ts`): up to 60 characters, broken at a breath or before a new part of the sentence, with no word or two left alone.
+The film's own words are captioned from the first one said and are gone soon after the last, so none stands through its silence.
+Where a person put a caption of their own over a dialogue scene, theirs stays, and the film's words are captioned beside it.
+
 ### The story as a whole
 
 A source script can have good chapters and still not be a story (#515).
@@ -1002,7 +1041,9 @@ If the run cannot be started after the production was created (its run record ca
 - The outline and the script are never regenerated whole, so a changed instruction does not change an existing video; only lines whose claims changed are revised.
 - In the silent version, and in a scene with no take heard, a scene's length and its caption timing are estimates at the voice's rate when its lines were written ([Length](#length)), not measured speech.
 - The voice's rate is one median per engine, voice and model; it does not separate takes bought at another delivery rate, so a voice narrated often at a rate other than 1 is measured at the mix of its rates.
-- A take covers a whole scene, so a line's own rate, energy and pitch, and a scene's own pauses and emphasis, are not applied; ElevenLabs applies no pauses or emphasis at all and names them in the take's provenance.
+- A pause can follow a line, not a sentence inside one, because a line is the smallest part a plan names.
+- Pieces of a take are cut in the quiet between its words; where the voice left none, the cut is at the next word's reported start, which can be a few hundredths of a second off.
+- A take covers a whole scene, so a line's own rate, energy and pitch, and a scene's own `audio.pauses` and emphasis, are not applied; ElevenLabs applies no pauses or emphasis at all and names them in the take's provenance.
 - A take's media stays in the production's media list after the scene is narrated again, unused, so an undo can bring it back.
 - Editorial review and repair spend model budget per chapter.
   A chapter has two repair rounds in all over its history, each followed by a review (so up to three reviews in a row).
