@@ -533,6 +533,68 @@ describe("an edit while automatic production is on (#556)", () => {
     expect(engine.requests).toHaveLength(bought);
   });
 
+  it("keeps the narration of every other scene when one take cannot be had, says which one waits, and buys only that one later (#566)", { timeout: 180_000 }, async () => {
+    const engine = new StandInNarrationEngine({ plan: "creator" });
+    let refused: NarrationError | null = null;
+    let configured = true;
+    const c = await narratedRun(engine, {
+      narration: () => ({ ...narrating(engine)(), installation: { elevenlabs: { configured }, local: { configured: false } }, engine: () => (refused ? new StandInNarrationEngine({ refuse: refused }) : engine) }),
+    });
+    const before = narrationOf(await doc());
+    expect(before.length).toBeGreaterThan(2);
+    const bought = engine.requests.length;
+    const { scene } = speaking(await doc())[1];
+    const place = (await doc()).storyboard!.scenes.findIndex((s) => s.id === scene.id) + 1;
+    const voices = async () => new Set((await doc()).timeline.tracks.find((t) => t.id === "t-narration")!.clips.map((k) => k.sceneId));
+    const all = await voices();
+
+    refused = new NarrationError("user-correctable", "quota", "The voice service has no characters left this month");
+    await personEdit(c, [{ op: "editScriptLine", lineId: scene.scriptLineIds[0], text: "Light in the morning sets the clock you sleep by.", claimIds: [] }]);
+    const told = await settled(c);
+    expect(told.report!.findings.find((f) => f.code === "narration_quota")).toMatchObject({ severity: "material", message: `The voice service has no characters left this month. Meanwhile scene ${place} is without narration and the others keep theirs` });
+    expect(await voices()).toEqual(new Set([...all].filter((id) => id !== scene.id)));
+
+    refused = null;
+    configured = false;
+    c.notify(ID);
+    const unset = await settled(c);
+    expect(unset.report!.findings.find((f) => f.code === "narration_engine_not_set_up")!.message).toMatch(/^This voice uses ElevenLabs, which is not set up: .* without narration and the others keep theirs$/);
+    expect(await voices()).toEqual(new Set([...all].filter((id) => id !== scene.id)));
+    expect(engine.requests).toHaveLength(bought);
+
+    configured = true;
+    c.notify(ID);
+    await settled(c);
+    expect(engine.requests).toHaveLength(bought + 1);
+    expect(await voices()).toEqual(all);
+  });
+
+  it("never pays for words that were changed while it was narrating the scenes before them (#566)", { timeout: 180_000 }, async () => {
+    const engine = new StandInNarrationEngine({ plan: "creator" });
+    const c = await silentRun(engine);
+    await personEdit(c, [{ op: "updateBrief", patch: { targetDurationMs: { min: 5_000, max: 600_000 } } }]);
+    await settled(c);
+    const told = speaking(await doc());
+    const last = told.at(-1)!;
+    const narrate = engine.narrate.bind(engine);
+    let changed = false;
+    vi.spyOn(engine, "narrate").mockImplementation(async (request) => {
+      if (!changed) {
+        changed = true;
+        const d = await doc();
+        await ws.store.apply(ID, { id: "cs-meanwhile", baseRevision: d.revision, at: new Date().toISOString(), by: "user", summary: "Edit", ops: [{ op: "editScriptLine", lineId: last.scene.scriptLineIds[0], text: "And that is all it takes.", claimIds: [] }] } as never);
+      }
+      return narrate(request);
+    });
+    expect((await c.setNarrationBudget(ID, 100_000)).ok).toBe(true);
+    await settled(c);
+    const said = engine.requests.map((r) => r.text);
+    expect(said).not.toContain(last.text);
+    expect(said.at(-1)).toContain("And that is all it takes.");
+    // What was bought before the change is kept, never bought again.
+    expect(said).toHaveLength(told.length);
+  });
+
   it("warns before it buys words the person was not told about, though they accepted the length of that scene with others (#556)", { timeout: 60_000 }, async () => {
     const engine = new StandInNarrationEngine({ plan: "creator" });
     const c = await narratedRun(engine);
@@ -541,6 +603,13 @@ describe("an edit while automatic production is on (#556)", () => {
     await c.acceptLength(ID, { [scene.id]: narratedWords(await doc(), scene.id) });
     await personEdit(c, [{ op: "updateBrief", patch: { targetDurationMs: { min: 5_000, max: 6_000 } } }, { op: "editScriptLine", lineId: scene.scriptLineIds[0], text: "It is the habit most people skip, every night, for years, without their ever knowing why.", claimIds: [] }]);
     expect(warning(await settled(c))).toBeDefined();
+    expect(engine.requests).toHaveLength(bought);
+    // One stored before it named its words accepts nothing.
+    await ledger().updateRun((r) => ({ ...r!, lengthGranted: { id: "older", scenes: [scene.id] } }) as never);
+    await personEdit(c, [{ op: "updateBrief", patch: { targetDurationMs: { min: 4_000, max: 5_000 } } }]);
+    const again = await settled(c);
+    expect(again.run.state, again.run.reason ?? "").toBe("idle");
+    expect(warning(again)).toBeDefined();
     expect(engine.requests).toHaveLength(bought);
   });
 

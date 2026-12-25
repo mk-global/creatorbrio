@@ -924,6 +924,7 @@ A scene is a script section, so its take is its section's narration; the engines
   Nor does a Resume pressed while a pass is still running (through the API, or a panel that has not caught up): it is followed by one more pass, which goes on only if the running pass left the run listening, so a take whose outcome is unknown when that pass fails is sent again only on a Resume pressed after the failure (#366).
 - **Narration asked for and not made holds review.**
   With a cap set, no voice (`narration_no_voice`), no engine set up (`narration_engine_not_set_up`; for a voice on the local engine, the finding says what is missing, #349) or an engine whose plan refuses the production (`narration_<code>`, in the engine's words) makes the silent version with a material finding, and every material finding whose code starts with `narration_` holds `review`.
+  In a video already narrated, no engine or a refusing one leaves every take in place and only the scenes that need a new one without narration, which the finding names (#566).
   The local engine charges nothing, so its takes are never stopped at the cap and settle to no characters, but a run still narrates only with a cap set.
 - **The voice is fixed before the first take.**
   The production's voice, or else its brand's default, is written with `setVoice`, naming the engine and the model, so a later change to the brand or to an engine's default model never changes a narrated production ([video-narration.md](video-narration.md#configuration)), which only the person moves to the brand's voice, from the run's panel ([video-studio-page.md](video-studio-page.md#automatic-production), #512); it is written again whenever takes are placed on a production without one, as after an undo past it.
@@ -984,7 +985,9 @@ A scene is a script section, so its take is its section's narration; the engines
   Realization places the whole take at the scene's start, makes the scene's clips as long as the take and the silence after it, and times its captions from the take's words as the compiler does (`wordCues`); a scene whose words cannot all be captioned is reported (`captions_unfit`) and not realized.
   The planned length (`durationTargetMs`) stays the estimate made when the scene's lines were written, at the voice's rate then ([Length](#length)), and later scenes ripple as for any change of length.
 - **Never half spoken.**
-  When a scene that needs a new take cannot get one (no engine, a take charged and not delivered, a video longer than the format), the whole video is silent this pass with the finding that says why, and the takes bought are kept; a scene whose text cannot be shown, and the chapters an editorial finding holds, wait while the takes already placed stay.
+  When a scene that needs a new take cannot get one (no engine, a take charged and not delivered), it waits without narration while the takes already placed stay, and with none placed the video is silent, with the finding that says why (#566); a scene whose text cannot be shown, and the chapters an editorial finding holds, wait in the same way.
+  A video longer than the format is silent as a whole, and the takes bought are kept.
+  Before each purchase the pass looks whether the video was edited since it read it, and starts again if so, so words that were just changed are not paid for (#566); a take already asked for is kept and used again when its words come back.
 - **Unchanged, nothing is spent.**
   A pass over an unchanged narrated production reuses every take and check, calls no engine and commits nothing.
 - **The narration check (`check-narration`).**
@@ -1062,7 +1065,7 @@ Files are written atomically; a succeeded step record is replaced only by newer 
 - **The server stopped during a take.** A take whose outcome is unknown keeps its reserved characters, settled at what was reserved as possibly charged with a `narration_outcome_unknown` finding.
   A local take reserves none, so it is never counted as possibly charged and gets no such finding (#349).
   One paid for and kept but not settled or registered is settled from what was kept and registered on Resume without calling the engine again ([Narration](#narration)).
-- **A take failed after a charge.** The video is silent with a `narration_take_failed` finding until what the engine is sent changes, as the finding names, or the person presses "Try once more and resume" once for that request; the failure's code, class, characters and the provider's request id are in the take's step record (`autopilot/steps/`) and the `narration_failed` log event.
+- **A take failed after a charge.** Its scene, or the whole video when no other take is in place, is silent with a `narration_take_failed` finding until what the engine is sent changes, as the finding names, or the person presses "Try once more and resume" once for that request; the failure's code, class, characters and the provider's request id are in the take's step record (`autopilot/steps/`) and the `narration_failed` log event.
   A request tried once more that still did not deliver, or whose outcome is unknown, can only be narrated again by changing its lines, voice or delivery, as the finding names.
 - **The ledger is lost.** Delete nothing else: the next pass verifies and records what the production already holds, and makes only what is missing.
   A script is not made again, and a line's authorship stamp (#380) still says who wrote it, but what its claims said when it was written is lost with the records.
