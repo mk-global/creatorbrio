@@ -91,6 +91,28 @@ describe("a reference's own words", () => {
     expect(copiedFrom({ words: [], marks: ["1917"] }, ["1917"], "")).toEqual(["1917"]);
   });
 
+  it.each([
+    ["a place and a year", { words: ["Paris 1944"], marks: [] }, "The words Paris 1944 fade in.", ["Paris 1944"], []],
+    ["a phrase of small words", { words: ["Up to you"], marks: [] }, "The line Up To You wipes in.", ["Up to you"], []],
+    ["a title of small words", { words: [], marks: ["Up To You"] }, "The title Up To You wipes in.", ["UP TO YOU"], []],
+    ["a title of figures", { words: [], marks: ["9/11"] }, "The title 9/11 falls.", ["9/11"], []],
+    ["a title and its year on two lines", { words: [], marks: ["Blackout 1977"] }, "Blackout slams in, then 1977 counts up.", [], ["Blackout", "1977"]],
+    ["a title and its number on two lines", { words: [], marks: ["Apollo 11"] }, "The Apollo patch turns, then 11 drops in.", [], ["APOLLO", "11"]],
+  ])("are kept out when they are %s", (_, leftOut, what, held, shown) => {
+    const step = readTechnique({ summary: "s", steps: [{ at: 0, what }], leftOut }, 9)!.technique.steps[0].slice(7);
+    expect(step).toContain("\u2026");
+    expect(step).not.toMatch(/paris|1944|up to you|9\/11|blackout|1977|apollo|11/i);
+    expect(copiedFrom(leftOut, [...held, ...shown], "", shown)).toHaveLength(1);
+    expect(copiedFrom(leftOut, [...held, ...shown], [...held, ...shown].join(" "), shown)).toEqual([]);
+  });
+
+  it("leave a measure alone that is also a figure in a name", () => {
+    const what = "It moves about 300 pixels in 1.5 seconds, 11 pixels at a time.";
+    const leftOut = { words: ["300 km", "5 km 10 km"], marks: ["Route 300", "Apollo 11"] };
+    expect(readTechnique({ summary: "s", steps: [{ at: 0, what }], leftOut }, 9)!.technique.steps).toEqual([`0.0 s: ${what}`]);
+    expect(copiedFrom(leftOut, ["11 of 300"], "", ["11 of 300"])).toEqual([]);
+  });
+
   it("are said to be the person's correction only when it was one", () => {
     const { technique } = readTechnique({ summary: "s", steps: [{ at: 0, what: "It grows." }] }, 3)!;
     expect(techniqueBrief(technique)).not.toContain("put right by them");

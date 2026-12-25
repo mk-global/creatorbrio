@@ -138,8 +138,8 @@ The person can see and correct what was understood, and the designer never sees 
 
 **Against copying.** The description is kept apart from what belongs to the video (`LeftOut`: phrases, names, titles, marks), which is taken out of every sentence.
 A longer name is also recognised in parts: a word of it written as a name leaves the description, and a design whose texts together show every word of it counts as holding it.
-A title that is only a small word such as "It", and figures, are nobody's.
-A design that holds a name or mark, or a phrase with two words that say something, is sent back; a correction that does is dropped.
+A title that is only a small word such as "It", and a short figure or a measure, are nobody's; a year or a number that is part of a name or a phrase is ("Paris 1944").
+A design that holds a name or mark, or a phrase with two words that say something or three small ones, is sent back; a correction that does is dropped.
 Words the person asks for, or wrote into the description, are theirs to use.
 This compares words. That no picture, logo or artwork is imitated rests on the designer not being shown any it could recognise.
 

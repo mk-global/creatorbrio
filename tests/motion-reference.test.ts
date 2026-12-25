@@ -89,6 +89,8 @@ const read = async (id: string) => (await call<{ reference: ReferenceView }>("re
 const graphic = async (id: string) => (await call<{ graphic: GraphicView }>("graphic", "GET", { id })).body.graphic;
 const correct = (id: string, a: ReferenceAnimation, change: Record<string, unknown> = {}) =>
   call<{ reference: ReferenceView; error: { code: string } }>("reference", "PUT", { id, body: { animationId: a.id, revision: a.revision, summary: a.technique!.summary, steps: a.technique!.steps, ...change } });
+// These read real video: the same test takes 3 seconds on a quiet machine and 30 on a busy one.
+vi.setConfig({ testTimeout: 120_000 });
 /** A clip of the test's own, so nothing another test did to one matters. */
 let copies = 0;
 const own = async () => {
@@ -407,8 +409,9 @@ describe.skipIf(FFMPEG_MISSING)("making a graphic from it", () => {
     await make(id, animation);
     expect(JSON.stringify((await graphic((await settled())[0].resultId!)).content)).not.toMatch(/deepfield/i);
     expect(made("design")).toHaveLength(2);
-    // Written by them, it is.
-    await correct(id, corrected.body.reference.animations[0], { summary: "Our own Deepfield wordmark grows." });
+    // Written by them, it is, and what they wrote before stays theirs.
+    const both = await correct(id, corrected.body.reference.animations[0], { summary: "Our own Deepfield wordmark grows." });
+    expect(both.body.reference.animations[0].technique!.corrected).toEqual(["Our own Deepfield wordmark grows.", "0.0 s: It grows from the middle."]);
     answers.design = () => designed({ design });
     await make(id, animation);
     expect(JSON.stringify((await graphic((await settled())[0].resultId!)).content)).toContain("Deepfield");

@@ -262,23 +262,29 @@ function together(a: Seen, b: Seen): boolean {
 /** Words as they compare: small letters and digits with one space between them. */
 const bare = (text: string): string => ` ${text.replace(/[\u2120\u2122\u00a9\u00ae]/g, " ").normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim()} `;
 
-const lettersIn = (text: string): string[] => [...new Set(bare(text).trim().split(" "))].filter((word) => /\p{L}/u.test(word) && !SMALL.has(word));
-/**
- * What of the reference counts as copied: a name or mark, and a phrase with two
- * words that say something. An ordinary word alone, small words together and
- * figures are nobody's: a time in the description is not one read on a chart.
- */
-function theirsOf({ words, marks }: LeftOut): string[] {
-  const named = (mark: string) => (lettersIn(mark).length > 0 && bare(mark).trim().length > 1) || /^\d{3,}$/.test(bare(mark).trim());
-  return [...marks.filter(named), ...words.filter((phrase) => lettersIn(phrase).length > 1)];
-}
-
 /** Words too small to stand for a name they are part of. */
 const SMALL = new Set("a an and at by de do for from go he if in is it la le me my no of on or our she so the to up us we who with you your".split(" "));
-/** The words of a name of several, each of which gives it away; none for a name of one word, which counts as a whole. */
+const split = (text: string): string[] => [...new Set(bare(text).trim().split(" "))].filter(Boolean);
+const lettered = (word: string): boolean => /\p{L}/u.test(word);
+/** The words of a text that say something: neither small ones nor short figures, which any description of a movement is full of. */
+const saying = (text: string): string[] => split(text).filter((word) => (lettered(word) ? !SMALL.has(word) : word.length > 2));
+/**
+ * What of the reference counts as copied: a name or mark, unless it is a small
+ * word or a plain figure, and a phrase with two words that say something or
+ * made of three small ones ("up to you"). An ordinary word alone, two small
+ * words together and a measure are nobody's: a time in the description is not
+ * one read on a chart.
+ */
+function theirsOf({ words, marks }: LeftOut): string[] {
+  const named = (mark: string) => (saying(mark).length > 0 && bare(mark).trim().length > 1) || (split(mark).length > 1 && !/^[\d\s.,%]+$/.test(mark));
+  const said = (phrase: string) => saying(phrase).length > 1 || (saying(phrase).length === 0 && split(phrase).filter(lettered).length > 2);
+  return [...marks.filter(named), ...words.filter(said)];
+}
+
+/** The words of a name of several, each of which gives it away, with its figures; none for a name of one word, which counts as a whole. */
 function partsOf(mark: string): string[] {
-  const parts = lettersIn(mark).filter((part) => part.length > 1);
-  return parts.length > 1 ? parts : [];
+  const parts = split(mark).filter((part) => part.length > 1 && !SMALL.has(part));
+  return parts.length > 1 && parts.some(lettered) ? parts : [];
 }
 const wordsIn = (part: string) => new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${part}(?![\\p{L}\\p{M}\\p{N}])`, "giu");
 /** Written as a name is, or in a script that has no capitals. */
@@ -296,8 +302,8 @@ export function copiedFrom(leftOut: LeftOut, held: readonly string[], asked: str
   const all = held.map(bare);
   const viewed = shown.join("\n");
   const whole = theirsOf(leftOut).map(bare).filter((phrase) => !own.includes(phrase) && all.some((text) => text.includes(phrase)));
-  const split = leftOut.marks.filter((mark) => inParts(partsOf(mark), viewed) && !partsOf(mark).every((part) => own.includes(` ${part} `))).map(bare);
-  return [...new Set([...whole, ...split])].map((phrase) => phrase.trim());
+  const spread = leftOut.marks.filter((mark) => inParts(partsOf(mark), viewed) && !partsOf(mark).every((part) => own.includes(` ${part} `))).map(bare);
+  return [...new Set([...whole, ...spread])].map((phrase) => phrase.trim());
 }
 
 /**
@@ -318,7 +324,8 @@ function withoutCopied(text: string, leftOut: LeftOut, whole: string): string {
       out = out.replace(wordsIn(part), (word: string, at: number) => {
         const loud = word.length > 1 && word === word.toUpperCase();
         const begins = /(^|[.!?:]\s*)$/.test(out.slice(0, at));
-        return capital(word) && (all || loud || !begins) ? "\u2026" : word;
+        // A figure of the name alone may be any measure.
+        return capital(word) && (all || (lettered(word) && (loud || !begins))) ? "\u2026" : word;
       });
   }
   return out;
