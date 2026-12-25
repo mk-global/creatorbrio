@@ -31,7 +31,7 @@ Commit `b6d8210`, 2026-12-24.
 
 - A scene summary was written from subtitles and shot times alone; no model saw a picture.
 - Search found exact words only.
-- Research read the whole of the chosen footage in one call of at most 400,000 characters, about three episodes, and refused more.
+- Research read the whole of the chosen footage in one call of at most 120,000 characters, about three episodes, and refused more.
 - Footage under a narrator's line was the shot nearest the passage it cites.
 
 In the first real video made this way, reviewed by its creator, a line about one person could play over another, and a studio logo was once chosen as footage.
