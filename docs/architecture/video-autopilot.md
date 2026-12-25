@@ -596,6 +596,7 @@ It stays held when its shot ends too soon to be worth it.
 **Room around quoted words** never reaches into the words before or after them, and never starts or ends on a flash of another shot (`withRoom`).
 Film a dialogue scene or a moment plays is not shown again in the scenes beside it.
 When a video ends on film, whatever of the ending's hold the film does not give after its last word is given by holding its last picture, and the fade lies at the end of it.
+The last picture stays at least as long as the fade lasts, so nothing said fades away.
 A scene made into a moment shows none of the captions it had before the pass has put its film there.
 A moment whose film cannot be read, or that lies past its end, is reported (`moment_not_realized`) and the video is not rendered until it can be shown, as with a dialogue scene.
 

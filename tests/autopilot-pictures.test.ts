@@ -750,8 +750,8 @@ describe("a video made from footage, with pictures", () => {
       const label = JSON.stringify(ending);
       // The film goes on for a while after its last word, which counts.
       expect(film.start + film.duration - lastWord, label).toBeGreaterThan(15);
-      if (ending.holdMs === 0) expect(still, label).toBeUndefined();
-      else expect(Math.abs(end - lastWord - (ending.holdMs * 30) / 1000), label).toBeLessThanOrEqual(2);
+      // Never shorter than its fade, so that nothing said fades away.
+      expect(Math.abs(end - lastWord - (Math.max(ending.holdMs, ending.fadeMs) * 30) / 1000), label).toBeLessThanOrEqual(2);
       if (ending.fadeMs === 0) expect(fade, label).toBeUndefined();
       else expect([fade.duration, fade.start + fade.duration], label).toEqual([30, end]);
       // The film's sound goes with the picture: by what the fade takes of the film itself.

@@ -19,6 +19,9 @@ const FLASH_US = 500_000;
 
 export const directionOf = (doc: Production): VideoDirection | undefined => doc.storyboard?.structure?.direction;
 
+/** How long the last picture stays after the last word, in milliseconds: at least as long as the fade, so nothing said fades away. */
+export const holdOf = (ending: NonNullable<VideoDirection["ending"]>): number => Math.max(ending.holdMs, ending.fadeMs);
+
 /** A scene that is a moment of film by itself: one with no lines whose cut names it. */
 export const momentOf = (scene: Scene): SourceRange | null => (scene.scriptLineIds.length === 0 ? (scene.cut?.moment ?? null) : null);
 

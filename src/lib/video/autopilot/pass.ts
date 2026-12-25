@@ -81,7 +81,7 @@ import type { MomentIndex } from "@/lib/video/library/understanding/moment-index
 import type { LoadedProduction } from "@/lib/video/production/store/store";
 import { captionTexts } from "@/lib/video/production/caption-source";
 import { filmGain, releaseHolds, voiceSpans } from "./film-sound";
-import { DEFAULT_DIRECTION, directionOf, momentOf, pausesOf, roomOf, withPinned, withRoom, wordsSaid } from "./scene-cut";
+import { DEFAULT_DIRECTION, directionOf, holdOf, momentOf, pausesOf, roomOf, withPinned, withRoom, wordsSaid } from "./scene-cut";
 import { piecesUs, quietIn, takePieces, wordsInPieces, type Quiet } from "./take-pieces";
 
 /** Whether a locked scene shows this script line, which then cannot change (the engine refuses it, #372). */
@@ -2740,8 +2740,8 @@ export class Pass {
     if (!scene) return take;
     const lines = spokenLines(this.doc, scene, this.narratableIds());
     const pauses = pausesOf(scene, lines.map((l) => l.id));
-    const ending = scenes.at(-1) === scene ? directionOf(this.doc)?.ending?.holdMs : undefined;
-    const tailMs = pauses.get(lines.length - 1) ?? ending ?? take.tailMs;
+    const ending = scenes.at(-1) === scene ? directionOf(this.doc)?.ending : null;
+    const tailMs = pauses.get(lines.length - 1) ?? (ending ? holdOf(ending) : take.tailMs);
     pauses.delete(lines.length - 1);
     const pieces = pauses.size > 0 ? takePieces(take, lines.map((l) => l.text), pauses, await this.quietOf(take.mediaId)) : null;
     return { ...take, ...(tailMs !== undefined ? { tailMs } : {}), ...(pieces ? { pieces } : {}) };
@@ -3040,7 +3040,7 @@ export class Pass {
     if (!ending || this.doc.storyboard?.scenes.at(-1)?.id !== scene.id) return {};
     const words = (library.analysis(source.mediaId)?.transcript.words ?? []).filter((w) => w.kind === "word" && w.startUs < source.outUs && w.endUs > source.inUs);
     if (words.length === 0) return {};
-    const ms = ending.holdMs - Math.round(Math.max(0, source.outUs - Math.max(...words.map((w) => w.endUs))) / 1000);
+    const ms = holdOf(ending) - Math.round(Math.max(0, source.outUs - Math.max(...words.map((w) => w.endUs))) / 1000);
     return ms > 0 ? { still: { frameUs: Math.max(source.inUs, source.outUs - framesToSourceSpanUs(1, this.doc.format.fps)), ms } } : {};
   }
 
