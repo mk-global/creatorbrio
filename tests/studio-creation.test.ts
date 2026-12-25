@@ -20,7 +20,7 @@ import { normalizeVideoInstruction, VIDEO_INSTRUCTION_MAX } from "@/lib/video/pr
 import { durationRange, NEW_PRODUCTION_FORMATS, newAutopilotProduction, newEditProduction } from "@/lib/video/production/new-production";
 import { BalanceRow } from "@/components/studio/create/BalanceRow";
 import { balanceFor, BALANCES, composeInstruction, PRESET_DEFERS, presetsFor, remainingCharacters, SOURCE_PRESETS, storedLength, TOPIC_PRESETS, type CreativeDirection } from "@/lib/video/studio/creative-presets";
-import { DEFAULT_PREFS, readDraft, readPrefs, rememberedBrand, startingChoices, writeDraft, writePrefs, emptyDraft } from "@/lib/video/studio/creation-prefs";
+import { DEFAULT_PREFS, readDraft, readPrefs, rememberedBrand, startingChoices, writeDraft, writePrefs, emptyDraft, type VideoFormat } from "@/lib/video/studio/creation-prefs";
 import { draftRendered, generationStages } from "@/lib/video/studio/generation-stages";
 import { lengthWords, mediaLabel, runningTime, thumbnailAtUs } from "@/lib/video/studio/media-labels";
 import { defaultVideoBrand, voiceFor, type NarrationEngines } from "@/lib/video/studio/narration-choice";
@@ -31,7 +31,8 @@ import { nameFromText } from "@/lib/video/studio/production-ids";
 import { startErrorMessage } from "@/lib/video/studio/studio-messages";
 import { searchQuery } from "@/lib/research/search";
 import { withoutSourceLinks } from "@/lib/source-retrieval";
-import { buildStartRequest, DEFAULT_LENGTH, LENGTHS, lengthFor, STUDIO_BUDGET_USD, type StartChoices } from "@/lib/video/studio/video-start";
+import { chosenLength, DEFAULT_LENGTH, durationWords, LENGTHS, typedTime, type TypedTime } from "@/lib/video/studio/video-length";
+import { buildStartRequest, STUDIO_BUDGET_USD, type StartChoices } from "@/lib/video/studio/video-start";
 import { mixFormOf } from "@/lib/playbook-form";
 import { mixProblem, STARTER_PLAYBOOK } from "@/lib/video-playbook";
 import type { Brand } from "@/types/brand";
@@ -69,13 +70,75 @@ describe("the lengths each platform offers (#345, moved for #498)", () => {
     }
   });
 
-  it("keeps a chosen length while the other format offers it and falls back to that format's default when it does not", () => {
-    expect(lengthFor("youtube", null)).toBe(180);
-    expect(lengthFor("instagram-reel", null)).toBe(60);
-    expect(lengthFor("youtube", 60)).toBe(60);
-    expect(lengthFor("instagram-reel", 60)).toBe(60);
-    expect(lengthFor("instagram-reel", 300)).toBe(60);
-    expect(lengthFor("youtube", 30)).toBe(180);
+  it("starts on the format's own length while none was chosen, and keeps a chosen one as it is", () => {
+    expect(chosenLength("youtube", { seconds: null })).toEqual({ problem: null, seconds: 180, range: { min: 153, max: 207 }, aim: 180 });
+    expect(chosenLength("instagram-reel", { seconds: null })).toMatchObject({ problem: null, seconds: 60 });
+    for (const [format, offered] of Object.entries(LENGTHS)) for (const { seconds } of offered) expect(chosenLength(format as VideoFormat, { seconds })).toMatchObject({ problem: null, seconds, aim: seconds });
+  });
+});
+
+describe("a length of the creator's own (#558)", () => {
+  const time = (minutes: string, seconds: string) => ({ minutes, seconds });
+  const own = (format: VideoFormat, typedLength: TypedTime, typedRange?: { atLeast: TypedTime; atMost: TypedTime }) => chosenLength(format, { seconds: 300, typedLength, typedRange });
+
+  it("keeps every whole second the server accepts, in either format, and never replaces one", () => {
+    for (const format of ["youtube", "instagram-reel"] as const) {
+      const { min, max } = durationRange(format);
+      for (let seconds = min; seconds <= max; seconds++) {
+        expect(chosenLength(format, { seconds }).seconds).toBe(seconds);
+        expect(own(format, typedTime(seconds)).seconds).toBe(seconds);
+      }
+    }
+  });
+
+  it("reads minutes and seconds, an empty one as none, and refuses anything else with the range in words", () => {
+    expect(own("youtube", time("7", "30")).seconds).toBe(450);
+    expect(own("youtube", time(" 7 ", "")).seconds).toBe(420);
+    expect(own("youtube", time("", "45")).seconds).toBe(45);
+    expect(own("instagram-reel", time("0", "75")).seconds).toBe(75);
+    for (const typed of [time("", ""), time("7.5", ""), time("-1", "30"), time("7:30", ""), time("five", ""), time("1e2", "")]) {
+      expect(own("youtube", typed), JSON.stringify(typed)).toEqual({ seconds: null, range: null, aim: null, problem: { on: "length", message: "Type the length in whole minutes and seconds. A YouTube video can be 30 seconds to 10 minutes long." } });
+    }
+  });
+
+  it("refuses a length the format cannot have, saying what it can, for one typed and for one kept from the other platform", () => {
+    const message = (format: VideoFormat, seconds: number) => {
+      const typed = own(format, typedTime(seconds));
+      expect(chosenLength(format, { seconds })).toEqual(typed);
+      return typed.problem?.message;
+    };
+    expect(message("youtube", 29)).toBe("29 seconds is too short. A YouTube video can be 30 seconds to 10 minutes long.");
+    expect(message("youtube", 601)).toBe("10 minutes 1 second is too long. A YouTube video can be 30 seconds to 10 minutes long.");
+    expect(message("instagram-reel", 14)).toBe("14 seconds is too short. An Instagram Reel can be 15 to 90 seconds long.");
+    expect(message("instagram-reel", 300)).toBe("5 minutes is too long. An Instagram Reel can be 15 to 90 seconds long.");
+    // One both platforms have is kept.
+    expect(message("instagram-reel", 60)).toBeUndefined();
+    expect(chosenLength("youtube", { seconds: 30 })).toMatchObject({ problem: null, seconds: 30 });
+  });
+
+  it("takes a range around the length, written to its middle, and says what is wrong with one it cannot use", () => {
+    const range = (atLeast: TypedTime, atMost: TypedTime) => own("youtube", time("5", "0"), { atLeast, atMost });
+    expect(range(time("4", "0"), time("7", ""))).toEqual({ problem: null, seconds: 300, range: { min: 240, max: 420 }, aim: 330 });
+    const problem = (atLeast: TypedTime, atMost: TypedTime) => {
+      const chosen = range(atLeast, atMost);
+      expect(chosen).toMatchObject({ seconds: 300, range: null, aim: null, problem: { on: "range" } });
+      return chosen.problem!.message;
+    };
+    expect(problem(time("", ""), time("7", "0"))).toBe("Type the shortest and the longest in whole minutes and seconds, or use the usual range.");
+    expect(problem(time("4", "0"), time("10", "1"))).toBe("The shortest and the longest have to fit too. A YouTube video can be 30 seconds to 10 minutes long.");
+    expect(problem(time("5", "1"), time("7", "0"))).toBe("The length you chose, 5 minutes, has to be between the shortest and the longest.");
+    expect(problem(time("7", "0"), time("4", "0"))).toContain("has to be between");
+    expect(problem(time("5", "0"), time("5", "44"))).toBe("Leave at least 45 seconds between the shortest and the longest, so the script can be written to fit.");
+    // At the ceiling the range opens on the usual one, which is just wide enough, and a narrower one is refused.
+    expect(chosenLength("youtube", { seconds: 600 })).toEqual({ problem: null, seconds: 600, range: { min: 510, max: 600 }, aim: 600 });
+    expect(chosenLength("youtube", { seconds: 600, typedRange: { atLeast: typedTime(510), atMost: typedTime(600) } })).toEqual({ problem: null, seconds: 600, range: { min: 510, max: 600 }, aim: 555 });
+    expect(chosenLength("youtube", { seconds: 600, typedRange: { atLeast: typedTime(511), atMost: typedTime(600) } }).problem?.message).toBe("Leave at least 90 seconds between the shortest and the longest, so the script can be written to fit.");
+    // The length is said first: its range cannot be judged without it.
+    expect(own("youtube", time("", ""), { atLeast: time("4", "0"), atMost: time("7", "0") }).problem?.on).toBe("length");
+  });
+
+  it("says lengths in words", () => {
+    expect([1, 45, 60, 90, 119, 120, 450, 661].map(durationWords)).toEqual(["1 second", "45 seconds", "1 minute", "90 seconds", "119 seconds", "2 minutes", "7 minutes 30 seconds", "11 minutes 1 second"]);
   });
 });
 
@@ -86,6 +149,16 @@ describe("the start request (#498)", () => {
       ok: true,
       request: { instruction: composeInstruction(direction()), format: "youtube", durationSeconds: 300, brandId: "brand-a", budgetUsd: STUDIO_BUDGET_USD, narration: true, collectionId: "films", mediaIds: ["m1", "m2"], title: "Follow the doctor who trusts no one." },
     });
+  });
+
+  it("sends a typed length, and a range only when the creator set one, and refuses either in the words the panel shows (#558)", () => {
+    const typed = buildStartRequest(choices({ typedLength: { minutes: "7", seconds: "30" } }));
+    expect(typed.ok && typed.request).toMatchObject({ durationSeconds: 450 });
+    expect(typed.ok && "durationRange" in typed.request).toBe(false);
+    const ranged = { typedLength: { minutes: "7", seconds: "30" }, typedRange: { atLeast: { minutes: "6", seconds: "0" }, atMost: { minutes: "9", seconds: "0" } } };
+    expect(buildStartRequest(choices(ranged))).toMatchObject({ ok: true, request: { durationSeconds: 450, durationRange: { min: 360, max: 540 } } });
+    expect(buildStartRequest(choices({ format: "instagram-reel" }))).toEqual({ ok: false, message: "5 minutes is too long. An Instagram Reel can be 15 to 90 seconds long." });
+    expect(buildStartRequest(choices({ ...ranged, typedLength: { minutes: "5", seconds: "0" } }))).toEqual({ ok: false, message: "The length you chose, 5 minutes, has to be between the shortest and the longest." });
   });
 
   it("names the chosen media, in the collection's order, only when they are part of it", () => {
@@ -414,6 +487,14 @@ describe("what the Studio remembers (#498)", () => {
     expect(readPrefs(broken)).toEqual(DEFAULT_PREFS);
   });
 
+  it("remembers a typed length for the next video, and nothing the platform cannot have (#558)", () => {
+    const storage = memory();
+    writePrefs({ ...DEFAULT_PREFS, seconds: 450 }, storage);
+    expect(readPrefs(storage).seconds).toBe(450);
+    writePrefs({ ...DEFAULT_PREFS, format: "instagram-reel", seconds: 450 }, storage);
+    expect(readPrefs(storage).seconds).toBeNull();
+  });
+
   it("opens on the last video's brand, unless another was chosen for new work since (#515)", () => {
     const storage = memory();
     writePrefs({ ...DEFAULT_PREFS, brandId: "wellness", chosenBrandId: "default" }, storage);
@@ -454,12 +535,34 @@ describe("the creative direction screen's production panel (#498)", () => {
     expect(html).toContain("Films");
     expect(html).toContain("44 min of footage");
     expect([...html.matchAll(/<option value="(\d+)"/g)].map((m) => Number(m[1]))).toEqual(LENGTHS.youtube.map((l) => l.seconds));
+    expect(html).toContain('<option value="custom">Custom</option>');
+    expect(html).toContain("It may run from 4:15 to 5:45, as the story needs.");
+    expect(html).not.toContain("video-length-minutes");
     expect(html).toContain("Your brand");
     expect(html).toContain("Narrated");
     expect(html).toContain("Local voice · af_heart");
     expect(html).toContain(defaultNarrationCharacters(300).toLocaleString("en-US"));
     expect(html).toContain('aria-label="Balance"');
     expect(html).toContain("Generate draft");
+  });
+
+  it("shows a length that is no quick choice as typed, its range, and an allowance that follows them (#558)", () => {
+    const values = { format: "youtube", seconds: 450, brandId: "b", narration: true, dialogue: "balanced", localVoice: null, budgetUsd: "", narrationCharacters: "" };
+    const typed = render({ values });
+    expect(typed).toMatch(/id="video-length-minutes"[^>]*value="7"/);
+    expect(typed).toMatch(/id="video-length-seconds"[^>]*value="30"/);
+    expect(typed).toContain(`placeholder="${defaultNarrationCharacters(450).toLocaleString("en-US")}"`);
+    const ranged = render({ values: { ...values, typedRange: { atLeast: { minutes: "7", seconds: "0" }, atMost: { minutes: "10", seconds: "0" } } } });
+    expect(ranged).toContain("The script is written for about 8:30, the middle of this range.");
+    expect(ranged).toContain(`placeholder="${defaultNarrationCharacters(510).toLocaleString("en-US")}"`);
+  });
+
+  it("keeps a length the platform cannot have as it was, says so, and works nothing out from it (#558)", () => {
+    const html = render({ values: { format: "instagram-reel", seconds: 300, brandId: "b", narration: true, dialogue: "balanced", localVoice: null, budgetUsd: "", narrationCharacters: "" } });
+    expect(html).toContain("5 minutes is too long. An Instagram Reel can be 15 to 90 seconds long.");
+    expect(html).toMatch(/id="video-length-minutes"[^>]*aria-invalid="true"[^>]*value="5"/);
+    expect(html).not.toContain("s of dialogue");
+    expect(html).not.toContain("Set my own range");
   });
 
   it("offers no balance for a topic video, and turns narration off and says why when the voice cannot narrate", () => {
@@ -583,6 +686,15 @@ describe("why a video was not started, in the creator's words (#498)", () => {
     expect(tooLarge(1)).not.toContain("fewer");
     expect(tooLarge(6)).toContain("the 6 videos you chose");
     expect(tooLarge(6)).toContain("choose fewer videos");
+  });
+
+  it("says a refused length in words, with the server's own range, and never the field (#558)", () => {
+    expect(refused("durationSeconds must be a whole number of seconds from 30 to 600 for this format")).toBe("The video was not started: its length has to be 30 seconds to 10 minutes. Choose another length.");
+    expect(refused("durationSeconds must be a whole number of seconds from 15 to 90 for this format")).toContain("15 to 90 seconds");
+    for (const message of ["durationRange must be { min, max } in whole seconds", "durationRange must be from 30 to 600 seconds for this format"]) {
+      expect(refused(message)).toContain("the shortest and longest length could not be used");
+      expect(refused(message)).not.toContain("durationRange");
+    }
   });
 
   it("keeps the server's own words for any other refusal", () => {

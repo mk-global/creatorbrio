@@ -251,6 +251,12 @@ describe("starting from one instruction", () => {
     expect(await refused({ instruction: "A video", format: "instagram-reel", durationSeconds: 14 })).toBe("invalid_field");
     expect(await refused({ instruction: "A video", format: "youtube", durationSeconds: 60.5 })).toBe("invalid_field");
     expect(await refused({ instruction: "A video", format: "youtube", durationSeconds: "180" })).toBe("invalid_field");
+    expect(await refused({ instruction: "A video", format: "youtube", durationSeconds: 601 })).toBe("invalid_field");
+    // The shortest and longest it may run (#558): exactly two whole numbers, inside the format, around the length, not too close.
+    for (const durationRange of [null, [240, 420], {}, { min: 240 }, { min: 240, max: 420, aim: 300 }, { min: "240", max: 420 }, { min: 240.5, max: 420 }, { min: 29, max: 420 }, { min: 240, max: 601 }, { min: 301, max: 420 }, { min: 240, max: 299 }, { min: 280, max: 324 }]) {
+      expect(await refused({ instruction: "A video", format: "youtube", durationSeconds: 300, durationRange }), JSON.stringify(durationRange)).toBe("invalid_field");
+    }
+    expect(await refused({ instruction: "A video", format: "youtube", durationRange: { min: 240, max: 420 } })).toBe("invalid_field");
     // The narration cap (#348): a whole number of characters from 1 to 200,000.
     for (const narrationCharacters of [0, -1, 200_001, 2.5, "5000", null]) {
       expect(await refused({ instruction: "A video", format: "youtube", narrationCharacters })).toBe("invalid_field");
@@ -268,6 +274,11 @@ describe("starting from one instruction", () => {
     expect(await target({ format: "youtube", durationSeconds: 180 })).toEqual({ min: 153_000, max: 207_000 });
     expect(await target({ format: "instagram-reel", durationSeconds: 90 })).toEqual({ min: 77_000, max: 90_000 });
     expect(await target({ format: "instagram-reel" })).toEqual({ min: 15_000, max: 90_000 });
+    expect(await target({ format: "youtube" })).toEqual({ min: 30_000, max: 600_000 });
+    expect(await target({ format: "youtube", durationSeconds: 600 })).toEqual({ min: 510_000, max: 600_000 });
+    // Any whole second, and the person's own range in place of the 15% (#558).
+    expect(await target({ format: "youtube", durationSeconds: 450 })).toEqual({ min: 383_000, max: 518_000 });
+    expect(await target({ format: "youtube", durationSeconds: 300, durationRange: { min: 240, max: 420 } })).toEqual({ min: 240_000, max: 420_000 });
   });
 
   it("creates the production as the person, brand and format fixed, and starts the run", { timeout: 60_000 }, async () => {
@@ -402,6 +413,13 @@ describe("starting from one instruction", () => {
     const longest = await start({ instruction: "Explain sleep", format: "instagram-reel", narration: true });
     expect((await human("read", of(longest))).body.run.budget.narrationCapCharacters).toBe(defaultNarrationCharacters(90));
     await human("stop", { ...of(longest), body: {} });
+    const youtube = await start({ instruction: "Explain sleep", format: "youtube", narration: true });
+    expect((await human("read", of(youtube))).body.run.budget.narrationCapCharacters).toBe(defaultNarrationCharacters(600));
+    await human("stop", { ...of(youtube), body: {} });
+    // With a range, it covers the length the script is written to, the middle of it (#558).
+    const ranged = await start({ instruction: "Explain sleep", format: "youtube", durationSeconds: 300, durationRange: { min: 240, max: 420 }, narration: true });
+    expect((await human("read", of(ranged))).body.run.budget.narrationCapCharacters).toBe(defaultNarrationCharacters(330));
+    await human("stop", { ...of(ranged), body: {} });
     // A figure the person chose wins; narration turned off is silent, as no cap always was.
     const chosen = await start({ instruction: "Explain sleep", format: "youtube", narration: true, narrationCharacters: 2_000 });
     expect((await human("read", of(chosen))).body.run.budget.narrationCapCharacters).toBe(2_000);

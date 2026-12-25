@@ -17,6 +17,7 @@ vi.mock("@/lib/video/media/facts", async (importOriginal) => {
   return { ...actual, probeFile: (file: string) => probeGenerated(file, actual.UnsupportedMedia) };
 });
 
+import { defaultNarrationCharacters, MAX_NARRATION_CHARACTERS } from "@/lib/video/autopilot/budget-limits";
 import { fingerprint } from "@/lib/video/autopilot/fingerprint";
 import { installationTakes, Ledger, type InstallationTake } from "@/lib/video/autopilot/ledger";
 import { narrateInputs, takeTranscript } from "@/lib/video/autopilot/narration";
@@ -28,10 +29,11 @@ import { ProductionService } from "@/lib/video/autopilot/service";
 import type { ReconcileReport, RunRecord } from "@/lib/video/autopilot/types";
 import { DEFAULT_RATE, measuredRate, MIN_TAKE_WORDS, MIN_TAKES, rateOf, type VoiceKey, type VoiceRate } from "@/lib/video/autopilot/voice-rate";
 import { DEFAULT_NARRATION_MODELS } from "@/lib/video/narration/config";
+import { DIALOGUE_MAX_CHARS } from "@/lib/video/narration/dialogue";
 import { readTranscript } from "@/lib/video/narration/transcripts";
 import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
 import type { NarrationRequest, NarrationTake } from "@/lib/video/narration/types";
-import { durationRange, newAutopilotProduction, targetForDuration, type NewProductionFormat } from "@/lib/video/production/new-production";
+import { durationRange, newAutopilotProduction, targetForDuration, YOUTUBE_LONGEST_SECONDS, type NewProductionFormat } from "@/lib/video/production/new-production";
 import type { SourceOutcome } from "@/lib/source-retrieval";
 import type { BrandNarration } from "@/types/brand";
 import type { Clip, Production, VoiceSettings } from "@/types/production";
@@ -280,6 +282,34 @@ describe("the script's time budget (#396)", () => {
     // Every whole second of both formats was swept (76 of a Reel, 15 to 90, and 571 of a YouTube video, 30 to 600), and the sweep reaches the narrow targets where one count is told.
     expect(lengths).toBe(76 + 571);
     if (rate === DEFAULT_RATE) expect(fallbacks).toBeGreaterThan(0);
+  });
+
+  it("holds a 10 minute video, the longest a person may ask for, within what a script and one narration may hold (#558)", () => {
+    expect(YOUTUBE_LONGEST_SECONDS).toBe(600);
+    const longest = targetForDuration("youtube", YOUTUBE_LONGEST_SECONDS);
+    const most = SCRIPT_LIMITS.chaptersMax * SCRIPT_LIMITS.sectionsPerChapter;
+    // 510 to 600 seconds in 32 sections: at the default rate the one count that errs short, at a measured one a range.
+    expect(scriptBudget(docOf(longest), DEFAULT_RATE)).toEqual({ wpm: 150, targetMs: longest, sections: most, wordsPerPause: 1, words: { min: 1321, max: 1321 }, acceptedWords: { min: 1243, max: 1468 } });
+    expect(scriptBudget(docOf(longest), measured(150)).words).toEqual({ min: 1306, max: 1394 });
+    for (const rate of [DEFAULT_RATE, measured(120), measured(165), measured(180)]) {
+      const { acceptedWords } = scriptBudget(docOf(longest), rate);
+      // The longest script that would be accepted, at the allowance's 6 characters a word, shared evenly among its sections:
+      // each is under a third of what Eleven v4 reads reliably at once, and of the lines a section may have.
+      const perSection = (acceptedWords.max * 6) / most;
+      expect(perSection).toBeLessThan(DIALOGUE_MAX_CHARS / 3);
+      expect(perSection).toBeLessThan((SCRIPT_LIMITS.linesPerSection * SCRIPT_LIMITS.line) / 3);
+    }
+    // Three narrations of it are far inside the largest allowance.
+    expect(defaultNarrationCharacters(YOUTUBE_LONGEST_SECONDS)).toBe(27_000);
+    expect(defaultNarrationCharacters(YOUTUBE_LONGEST_SECONDS)).toBeLessThan(MAX_NARRATION_CHARACTERS);
+    // A script that fills it with full sections, eight lines each, is accepted as it is.
+    const line = words(5);
+    const section = { role: "point", lines: Array.from({ length: SCRIPT_LIMITS.linesPerSection }, () => ({ text: line, claims: [] as string[] })) };
+    const script = {
+      hooks: [{ text: words(5), technique: "question", rationale: "Opens on the viewer." }],
+      chapters: Array.from({ length: SCRIPT_LIMITS.chaptersMax }, (_, c) => ({ title: `Part ${c + 1}`, sections: Array.from({ length: SCRIPT_LIMITS.sectionsPerChapter }, () => section) })),
+    };
+    expect(parseScript(script, [], scriptBudget(docOf(longest), DEFAULT_RATE)).ok).toBe(true);
   });
 
   /** The three targets the limits are checked on: a short Reel, a Reel that ends where its format does, and a long video. */
