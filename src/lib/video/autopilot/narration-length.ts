@@ -47,6 +47,27 @@ export function expectedNarratedMs(doc: Production, takes: ReadonlyMap<string, S
 
 const seconds = (ms: number) => String(Math.round(ms / 100) / 10);
 
+/** How long the video is as its timeline stands, in milliseconds. */
+export function timelineMs(doc: Production): number {
+  return (Math.max(0, ...doc.timeline.tracks.flatMap((t) => t.clips.map((c) => c.start + c.duration))) * 1000) / doc.format.fps;
+}
+
+/** How much longer than the accepted miss a new one may be: a tenth of it, at least a second (#451). */
+const missTolerance = (missMs: number) => Math.max(1000, missMs * 0.1);
+
+/**
+ * Whether the length a person accepted still covers what is expected now
+ * (#451): the same target, missed on the same side, by no more than what they
+ * accepted and a tolerance. A miss that shrinks is always covered.
+ */
+export function stillAccepted(accepted: { expectedMs: number; target: { min: number; max: number } }, ms: number, target: { min: number; max: number }): boolean {
+  if (accepted.target.min !== target.min || accepted.target.max !== target.max) return false;
+  const miss = (at: number) => (at < target.min ? at - target.min : at > target.max ? at - target.max : 0);
+  const [was, now] = [miss(accepted.expectedMs), miss(ms)];
+  if (now === 0) return true;
+  return Math.sign(was) === Math.sign(now) && Math.abs(now) <= Math.abs(was) + missTolerance(Math.abs(was));
+}
+
 /** The code of the warning before narration is bought (#402), which Resume accepts once a report shows it. */
 export const LENGTH_WARNING = "narration_expected_off_target";
 
@@ -61,7 +82,7 @@ export function expectedLengthFinding(ms: number, target: { min: number; max: nu
   return {
     code: LENGTH_WARNING,
     severity: "material",
-    message: `The narration is expected to make the video ${seconds(ms)} seconds long, ${off} the ${seconds(target.min)} to ${seconds(target.max)} seconds the brief asks for, counting the takes already bought as they are and the other lines at ${rate.wpm} words a minute (${from}). Nothing more is narrated and the video is silent until you decide: change the lines in the Outline, or press Resume to narrate it as it is`,
+    message: `The narration is expected to make the video ${seconds(ms)} seconds long, ${off} the ${seconds(target.min)} to ${seconds(target.max)} seconds the brief asks for, counting the takes already bought as they are and the other lines at ${rate.wpm} words a minute (${from}). Nothing more is narrated until you decide: change the lines in the Outline, or press Resume to narrate it as it is`,
   };
 }
 

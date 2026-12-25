@@ -221,7 +221,8 @@ export default function SettingsPage() {
           <p>
             Videos in your Media Library are worked on by themselves: what is said in them and still pictures from them go to Claude through Claude Code, to summarise
             their scenes and understand what happens. Media Library can pause the watching. When you describe a moment to find, your
-            words and the notes of the moments that may answer it go to Claude too; searching for a line of dialogue sends nothing. Your video files and their sound
+            words and the notes of the moments that may answer it go to Claude too, and when you ask the Assistant for a change to a video, your words, the video&apos;s script and
+            the notes of its footage do; searching for a line of dialogue sends nothing. Your video files and their sound
             are never uploaded.
           </p>
           <p>

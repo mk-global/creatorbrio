@@ -38,7 +38,7 @@ export const FIND_REQUEST_MAX = 600;
 /** The most results one request gives. */
 export const FIND_RESULTS_MAX = 20;
 /** The most searches that may call the model at once. */
-export const FIND_AT_ONCE = 3;
+export const FIND_AT_ONCE = 4;
 /** The candidates the model reads, and how many more moments the parts of a story among them may bring. */
 const CANDIDATES = 120;
 const LED_TO = 40;
@@ -179,6 +179,11 @@ export class MomentFinder {
   async holds(mediaIds: readonly string[]): Promise<{ watched: MediaUnderstanding[]; index: MomentIndex; nameOf: (mediaId: string) => string }> {
     const watched = await this.load([...new Set(mediaIds)].sort());
     return { watched: inEpisodes(watched).map((k) => k.understanding), index: this.indexOf(watched, contentOf(watched), false), nameOf: (mediaId) => titleOf(this.known.get(mediaId)?.name ?? "") };
+  }
+
+  /** What is understood of these videos, as it is read by the conversation beside the editor (#556): only those watched, and no index of them is made. */
+  async understood(mediaIds: readonly string[]): Promise<MediaUnderstanding[]> {
+    return (await this.load([...new Set(mediaIds)])).map((k) => k.understanding);
   }
 
   private indexOf(watched: readonly Known[], over: string, printed: boolean): MomentIndex {

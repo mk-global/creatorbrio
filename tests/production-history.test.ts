@@ -206,6 +206,32 @@ describe("an agent run is kept or discarded as one unit", () => {
   });
 });
 
+describe("an automatic follow-up kept as part of the edit it followed (#556)", () => {
+  const followUp = (h: ProductionHistory, runId: string) => ok(change(ok(beginRun(h, { runId })), [{ op: "addMarker", marker: { id: `m-${runId}`, fromFrame: 1, toFrame: 2, note: "made", kind: "note" } }], { by: "agent", runId }));
+  const keep = (h: ProductionHistory, runId: string, fold: boolean) => ok(endRun(h, { runId, decision: "keep", fold, ...restoreArgs() }));
+
+  it("is undone and redone together with it, however many follow-ups there were", () => {
+    const h0 = start();
+    let h = ok(rename(h0, "Edited"));
+    h = keep(followUp(h, "run-1"), "run-1", true);
+    h = keep(followUp(h, "run-2"), "run-2", true);
+    expect(h.undo).toHaveLength(1);
+    expect(h.undo[0].label).toBe("edit");
+    const back = ok(undo(h, restoreArgs()));
+    expect(content(back.current)).toBe(content(h0.current));
+    expect(content(ok(redo(back, restoreArgs())).current)).toBe(content(h.current));
+  });
+
+  it("is a step of its own when nothing it could follow stands just before it, or when it is not asked to fold", () => {
+    expect(keep(followUp(start(), "run-1"), "run-1", true).undo).toHaveLength(1);
+    const edited = ok(rename(start(), "Edited"));
+    expect(keep(followUp(edited, "run-1"), "run-1", false).undo).toHaveLength(2);
+    // After an undo the step now last was not the last thing that happened.
+    const undone = ok(undo(ok(rename(edited, "Again")), restoreArgs()));
+    expect(keep(followUp(undone, "run-1"), "run-1", true).undo).toHaveLength(2);
+  });
+});
+
 describe("property: random undo, redo and edits match a simple model", () => {
   it("always shows the state the model predicts, and every revision is admitted and higher than the last", () => {
     let seed = 0x41d0;

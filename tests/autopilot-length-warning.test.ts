@@ -149,7 +149,7 @@ describe("the warning before narration is bought (#402)", () => {
     expect(warned.report!.steps.filter((s) => s.kind === "narrate").map((s) => s.outcome)).toContain("skipped");
     // The run records the warning as a digest, never the lines.
     const record = (await ledger().readRun())!;
-    expect(record.lengthWarning).toEqual({ key: expect.stringMatching(/^[0-9a-f]{64}$/), pass: warned.report!.pass, accepted: false });
+    expect(record.lengthWarning).toEqual({ key: expect.stringMatching(/^[0-9a-f]{64}$/), pass: warned.report!.pass, accepted: false, expectedMs: expect.any(Number), target: { min: 60_000, max: 120_000 } });
     expect(JSON.stringify(record)).not.toContain("morning light");
 
     // A pass the person did not start with Resume, over the same script, still buys nothing.
@@ -174,10 +174,30 @@ describe("the warning before narration is bought (#402)", () => {
     expect(warning(later)).toBeUndefined();
   });
 
-  it("warns again when what a scene says changes while still outside the target, and buys only that take after Resume", { timeout: 180_000 }, async () => {
+  it("goes on without another warning when an edit leaves the miss about as it was accepted, and buys only that scene's take (#451)", { timeout: 180_000 }, async () => {
     const engine = new StandInNarrationEngine({ plan: "creator" });
     const c = await silentRun(engine);
     await personEdit(c, [{ op: "updateBrief", patch: { targetDurationMs: { min: 60_000, max: 120_000 } } }]);
+    await settled(c);
+    await c.setNarrationBudget(ID, 100_000);
+    await settled(c);
+    await c.resume(ID);
+    await settled(c);
+    const bought = engine.requests.length;
+
+    const { scene } = speaking(await doc())[0];
+    const line = (await doc()).script!.sections.flatMap((s) => s.lines).find((l) => l.id === scene.scriptLineIds[0])!;
+    await personEdit(c, [{ op: "editScriptLine", lineId: line.id, text: `Well, ${line.text}` }]);
+    const after = await settled(c);
+    expect(warning(after)).toBeUndefined();
+    expect(engine.requests).toHaveLength(bought + 1);
+    expect(engine.requests.at(-1)!.text).toMatch(/^Well, /);
+  });
+
+  it("warns again when an edit takes the video further from its target than was accepted, keeps every other scene's narration, and buys only that take after Resume (#451)", { timeout: 180_000 }, async () => {
+    const engine = new StandInNarrationEngine({ plan: "creator" });
+    const c = await silentRun(engine);
+    await personEdit(c, [{ op: "updateBrief", patch: { targetDurationMs: { min: 5_000, max: 15_000 } } }]);
     await settled(c);
     await c.setNarrationBudget(ID, 100_000);
     const first = (await settled(c)).run.lengthWarning!;
@@ -187,12 +207,18 @@ describe("the warning before narration is bought (#402)", () => {
 
     const d = await doc();
     const line = d.script!.sections.flatMap((s) => s.lines).find((l) => l.text !== "" && l.claimIds.length === 0) ?? d.script!.sections[0].lines[0];
-    await personEdit(c, [{ op: "editScriptLine", lineId: line.id, text: `${line.text} It is the habit most people skip.`, claimIds: [] }]);
+    await personEdit(c, [{ op: "editScriptLine", lineId: line.id, text: `${line.text} It is the habit most people skip, and the one that costs them the most, every night, for years, without their ever knowing why.`, claimIds: [] }]);
     const warned = await settled(c);
     expect(engine.requests).toHaveLength(bought);
     expect(warning(warned)).toMatchObject({ severity: "material" });
     // The measured rate of the takes bought is the one this estimate uses now.
     expect(warning(warned)!.message).toMatch(/words a minute \(measured from \d+ takes of this voice\)/);
+    // Only the scene that changed is without its narration; the message says which.
+    const now = await doc();
+    const changed = now.storyboard!.scenes.find((s) => s.scriptLineIds.includes(line.id))!;
+    const voiced = new Set(now.timeline.tracks.find((t) => t.id === "t-narration")!.clips.map((k) => k.sceneId));
+    expect(speaking(now).filter((o) => !voiced.has(o.scene.id)).map((o) => o.scene.id)).toEqual([changed.id]);
+    expect(warning(warned)!.message).toContain(`scene ${now.storyboard!.scenes.indexOf(changed) + 1} is without narration and the others keep theirs`);
     const again = (await ledger().readRun())!.lengthWarning!;
     expect(again.accepted).toBe(false);
     expect(again.key).not.toBe(first.key);
@@ -384,11 +410,8 @@ describe("the warning before narration is bought (#402)", () => {
     const sceneId = failed.report!.findings.find((f) => f.code === "narration_take_failed" && f.retryCharacters !== undefined)!.sceneId!;
     expect(engine.requests).toHaveLength(1);
 
-    // The person rewrites a line of another scene, still outside the target, then presses Try once more.
-    const d = await doc();
-    const other = speaking(d).find((o) => o.scene.id !== sceneId)!.scene;
-    const lineId = other.scriptLineIds.find((id) => d.script!.sections.flatMap((s) => s.lines).some((l) => l.id === id && l.text !== ""))!;
-    await personEdit(c, [{ op: "editScriptLine", lineId, text: "The evening decides more of the night than we think.", claimIds: [] }]);
+    // The person changes the target, still missed, then presses Try once more.
+    await personEdit(c, [{ op: "updateBrief", patch: { targetDurationMs: { min: 70_000, max: 120_000 } } }]);
     expect((await c.retryNarration(ID, sceneId)).ok).toBe(true);
     const warned = await settled(c);
     expect(warning(warned)).toBeDefined();
@@ -431,5 +454,105 @@ describe("the warning before narration is bought (#402)", () => {
     expect(engine.requests.length).toBeGreaterThan(0);
     expect(warning(narrated)).toBeUndefined();
     expect((await ledger().readRun())!.lengthWarning).toBeUndefined();
+  });
+});
+
+describe("an edit while automatic production is on (#556)", () => {
+  const narrationOf = (d: Production) => (d.timeline.tracks.find((t) => t.id === "t-narration")?.clips ?? []).map((k) => [k.sceneId, "source" in k ? k.source.mediaId : null]);
+
+  /** A narrated video whose target its script meets, so no length warning is given. */
+  async function narratedRun(engine: StandInNarrationEngine, overrides: Partial<ConstructorParameters<typeof AutopilotController>[0]> = {}) {
+    const c = await silentRun(engine, overrides);
+    await personEdit(c, [{ op: "updateBrief", patch: { targetDurationMs: { min: 5_000, max: 600_000 } } }]);
+    await settled(c);
+    await c.setNarrationBudget(ID, 100_000);
+    const status = await settled(c);
+    expect(status.run.state, status.run.reason ?? "").toBe("idle");
+    return c;
+  }
+
+  it("removes a sentence without narrating anything again, and one undo brings back the video as it was", { timeout: 180_000 }, async () => {
+    const engine = new StandInNarrationEngine({ plan: "creator" });
+    const c = await narratedRun(engine);
+    const before = await doc();
+    const { scene } = speaking(before).find((o) => o.scene.scriptLineIds.length > 1)!;
+    const bought = engine.requests.length;
+    const steps = async () => {
+      const loaded = await ws.store.load(ID);
+      return loaded.status === "ok" ? loaded.state.history.undo.length : -1;
+    };
+    const depth = await steps();
+
+    await personEdit(c, [{ op: "editScene", sceneId: scene.id, patch: { scriptLineIds: scene.scriptLineIds.slice(1) } }, { op: "removeScriptLine", lineId: scene.scriptLineIds[0] }]);
+    const after = await settled(c);
+    expect(after.run.state, after.run.reason ?? "").toBe("idle");
+    expect(engine.requests).toHaveLength(bought);
+    const cut = await doc();
+    // The same recording, without the sentence; the video is shorter and nothing else moved in it.
+    expect(new Set(narrationOf(cut).map(String))).toEqual(new Set(narrationOf(before).map(String)));
+    const end = (d: Production) => Math.max(...d.timeline.tracks.flatMap((t) => t.clips.map((k) => k.start + k.duration)));
+    expect(end(cut)).toBeLessThan(end(before));
+    expect(after.report!.findings.map((f) => f.code)).not.toContain("narration_differs");
+
+    // What automatic production made of the edit is part of it.
+    expect(await steps()).toBe(depth + 1);
+    const loaded = await ws.store.load(ID);
+    if (loaded.status !== "ok") throw new Error(loaded.status);
+    expect((await ws.store.undo(ID, { changeSetId: "cs-undo", at: new Date().toISOString() }, { expectedGeneration: loaded.state.generation })).status).toBe("applied");
+    expect((await doc()).timeline).toEqual(before.timeline);
+    expect((await doc()).script).toEqual(before.script);
+  });
+
+  it("leaves the finished video until editing stops, then makes it once", { timeout: 180_000 }, async () => {
+    const engine = new StandInNarrationEngine({ plan: "creator" });
+    const c = await narratedRun(engine, { renderIdleMs: 1_500 });
+    const render = (s: Status) => s.report!.steps.find((x) => x.kind === "render");
+    const { scene } = speaking(await doc())[0];
+    await personEdit(c, [{ op: "editScene", sceneId: scene.id, patch: { captions: { emphasisWordIds: [], hidden: true } } }]);
+    const edited = await settled(c);
+    expect(render(edited)).toMatchObject({ outcome: "skipped", why: "the finished video is made once you stop editing" });
+    expect(edited.run).toMatchObject({ state: "idle", renderDue: true });
+
+    await vi.waitFor(async () => expect((await c.status(ID))!.run.renderDue).toBeUndefined(), { timeout: 30_000, interval: 50 });
+    const made = await settled(c);
+    expect(made.report!.trigger).toBe("editing_stopped");
+    expect(render(made)!.outcome).toBe("ran");
+  });
+
+  it("ends its own render for an edit made meanwhile, and deals with the edit at once", { timeout: 180_000 }, async () => {
+    const engine = new StandInNarrationEngine({ plan: "creator" });
+    let rendering: (() => void) | null = null;
+    const c = await narratedRun(engine, { renderIdleMs: 400 });
+    await vi.waitFor(async () => expect((await c.status(ID))!.run.renderDue).toBeUndefined(), { timeout: 30_000, interval: 50 });
+    await settled(c);
+
+    // The render of the next version never ends by itself.
+    const read = c.service.readRender.bind(c.service);
+    const cancelled: string[] = [];
+    const cancel = c.service.cancelRender.bind(c.service);
+    vi.spyOn(c.service, "cancelRender").mockImplementation(async (id, renderId) => {
+      cancelled.push(renderId);
+      await cancel(id, renderId);
+    });
+    const reached = new Promise<void>((r) => (rendering = r));
+    const held = vi.spyOn(c.service, "readRender").mockImplementation(async (id, renderId) => {
+      rendering?.();
+      const job = await read(id, renderId);
+      return job && { ...job, state: "running" as const };
+    });
+    const { scene } = speaking(await doc())[0];
+    await personEdit(c, [{ op: "editScene", sceneId: scene.id, patch: { captions: { emphasisWordIds: [], hidden: true } } }]);
+    await reached;
+    held.mockRestore();
+    const spy = vi.spyOn(c.service, "readRender").mockImplementation(async (id, renderId) => {
+      const job = await read(id, renderId);
+      return job && !cancelled.includes(renderId) ? { ...job, state: "running" as const } : job;
+    });
+    await personEdit(c, [{ op: "editScene", sceneId: scene.id, patch: { captions: { emphasisWordIds: [], hidden: false } } }]);
+    await vi.waitFor(() => expect(cancelled).toHaveLength(1), { timeout: 20_000, interval: 20 });
+    spy.mockRestore();
+    const done = await settled(c);
+    expect(done.run.state).toBe("idle");
+    expect((await doc()).storyboard!.scenes.find((s) => s.id === scene.id)!.captions.hidden).toBeFalsy();
   });
 });

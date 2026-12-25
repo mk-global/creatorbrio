@@ -88,6 +88,8 @@ beforeAll(async () => {
     resume: await import(`${base}/productions/[id]/autopilot/resume/route`),
     budget: await import(`${base}/productions/[id]/autopilot/budget/route`),
     retry: await import(`${base}/productions/[id]/autopilot/retry-narration/route`),
+    assistant: await import(`${base}/productions/[id]/assistant/route`),
+    turn: await import(`${base}/productions/[id]/assistant/[turnId]/route`),
     production: await import(`${base}/productions/[id]/route`),
     collection: await import(`${base}/productions/route`),
     changes: await import(`${base}/productions/[id]/changes/route`),
@@ -766,11 +768,11 @@ describe("edits through the changes route", () => {
     const after = (await human("read", of(id))).body.run;
     expect(after.passes).toBe(first.passes + 1);
     const ran = after.report.steps.filter((s: { outcome: string }) => s.outcome === "ran").map((s: { kind: string; unit: string }) => `${s.kind}:${s.unit}`);
-    expect(ran).toEqual(expect.arrayContaining(["realize:scene-2", "check-scene:scene-2", "render:" + id]));
+    expect(ran).toEqual(expect.arrayContaining(["realize:scene-2", "check-scene:scene-2"]));
+    // The finished video waits until the person stops editing (#556).
+    expect(after.report.steps).toContainEqual(expect.objectContaining({ kind: "render", outcome: "skipped", why: "the finished video is made once you stop editing" }));
     expect(ran).not.toContain("realize:scene-1");
-    // The fake render is not a playable file: the check says so as a finding, and the run stays consistent.
     expect(after.state).toBe("idle");
-    expect(after.report.findings).toEqual(expect.arrayContaining([expect.objectContaining({ code: ENVIRONMENT_FINDING })]));
     expect(await calls()).toBe(FIRST_RUN_CALLS);
   });
 
@@ -1017,5 +1019,67 @@ describe("a video starts from its brand's playbook (#512)", () => {
     expect((await briefOf(one)).playbook).toEqual({ tone: "Dry" });
     expect((await briefOf(await begin(first.id))).playbook).toEqual({ tone: "Deadpan", lessons: [lesson] });
     expect((await human("start", { body: { instruction: "x", format: "youtube", playbook: "yes" } })).body.error.code).toBe("invalid_field");
+  });
+});
+
+describe("the assistant beside the editor (#556)", () => {
+  const said = (answer: unknown) => useAssistantCaller(async () => ({ status: "succeeded", costUsd: 0.05, output: JSON.stringify(answer) }));
+  let useAssistantCaller: typeof import("@/lib/video/assistant/api").useAssistantCaller;
+  let assistantFor: typeof import("@/lib/video/assistant/api").assistantFor;
+  beforeAll(async () => {
+    ({ useAssistantCaller, assistantFor } = await import("@/lib/video/assistant/api"));
+  });
+  afterAll(() => useAssistantCaller(undefined));
+
+  it("is a person's only, reads input strictly and has nothing to change in a video without a script or a run", async () => {
+    const at = of("prod-footage");
+    expect((await call("assistant", { ...at, body: { text: "Shorter" } })).status).toBe(401);
+    expect((await call("assistant", { ...at, token: "a".repeat(43) })).status).toBeGreaterThanOrEqual(401);
+    expect((await call("turn", { params: { id: "prod-footage", turnId: "turn-1" }, body: { action: "undo" } })).status).toBe(401);
+    const { newEditProduction } = await import("@/lib/video/production/new-production");
+    await handlers.apiContext().store.create(newEditProduction({ id: "prod-by-hand", name: "By hand", at: new Date().toISOString(), brandId: "default" } as never));
+    const byHand = of("prod-by-hand");
+    for (const body of [{}, { text: "" }, { text: "x".repeat(2_001) }, { text: "a\u0000b" }, { text: "ok", model: "other" }, { text: "ok", context: [] }, { text: "ok", context: { frame: -1 } }, { text: "ok", context: { clipId: "../x" } }, { text: "ok", context: { scene: "s" } }]) {
+      expect((await human("assistant", { ...byHand, body })).status, JSON.stringify(body).slice(0, 60)).toBe(400);
+    }
+    expect((await human("assistant", byHand)).body.assistant).toEqual({ turns: [], undoable: null });
+    const none = await human("assistant", { ...byHand, body: { text: "Shorter" } });
+    expect([none.status, none.body.error.code]).toEqual([409, "no_video"]);
+    expect((await human("turn", { params: { id: "prod-by-hand", turnId: "turn-1" }, body: { action: "forget" } })).status).toBe(400);
+    expect((await human("turn", { params: { id: "prod-by-hand", turnId: "turn-1" }, body: { action: "agree" } })).body.error.code).toBe("nothing_to_decide");
+  });
+
+  it("changes the video as the person, has automatic production follow, and takes both back as one step", { timeout: 120_000 }, async () => {
+    const id = await start();
+    await controller().idle(id);
+    const store = handlers.apiContext().store;
+    const history = async () => {
+      const loaded = await store.load(id);
+      if (loaded.status !== "ok") throw new Error(loaded.status);
+      return loaded.state.history;
+    };
+    const before = await history();
+    const title = before.current.storyboard!.scenes[0].title;
+    said({ reply: "It has a new title.", question: null, changes: [{ do: "title", scene: "S1", text: "Another title" }], lesson: null });
+    const asked = await human("assistant", { ...of(id), body: { text: "Call it something else", context: { frame: 0 } } });
+    expect(asked.status, asked.text).toBe(202);
+    await assistantFor(handlers.apiContext()).idle(id);
+    const { assistant } = (await human("assistant", of(id))).body;
+    const turn = assistant.turns.at(-1);
+    expect(turn).toMatchObject({ state: turn.asks ? "asking" : "changed", reply: "It has a new title." });
+    if (turn.asks) {
+      expect((await human("turn", { params: { id, turnId: turn.id }, body: { action: "agree" } })).status).toBe(200);
+      await assistantFor(handlers.apiContext()).idle(id);
+    }
+    await new Promise((r) => setTimeout(r, 100));
+    await controller().idle(id);
+    const after = await history();
+    expect(after.current.storyboard!.scenes[0].title).toBe("Another title");
+    expect(after.undo).toHaveLength(before.undo.length + 1);
+    expect((await human("assistant", of(id))).body.assistant.undoable).toBe(turn.id);
+    const undone = await human("turn", { params: { id, turnId: turn.id }, body: { action: "undo" } });
+    expect(undone.body.assistant).toMatchObject({ undoable: null, turns: [{ undone: true }] });
+    expect((await history()).current.storyboard!.scenes[0].title).toBe(title);
+    expect(JSON.stringify(undone.body)).not.toMatch(/costUsd|proposal|"pid"/);
   });
 });

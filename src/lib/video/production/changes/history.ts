@@ -255,13 +255,15 @@ export function beginRun(history: ProductionHistory, run: { runId: string; scope
 }
 
 /**
- * Ends the open run. Keeping folds all of its change sets into one undo step.
+ * Ends the open run. Keeping folds all of its change sets into one undo step,
+ * or, with `fold`, into the step it followed from (#556): what automatic
+ * production made of an edit is undone together with the edit.
  * Discarding restores the content from before the run as a new revision; a run
  * that changed nothing simply closes.
  */
 export function endRun(
   history: ProductionHistory,
-  args: { runId: string; decision: "keep" | "discard"; changeSetId: string; at: string },
+  args: { runId: string; decision: "keep" | "discard"; changeSetId: string; at: string; fold?: boolean },
   context: InvariantContext = {}
 ): HistoryOutcome {
   const run = history.run;
@@ -274,6 +276,10 @@ export function endRun(
 
   if (args.decision === "keep") {
     if (unchanged) return { history: closed, result: noop };
+    const edit = history.undo.at(-1);
+    if (args.fold && edit && edit.after.revision === run.base.revision) {
+      return { history: { ...closed, undo: [...history.undo.slice(0, -1), { ...edit, changeSetIds: [...edit.changeSetIds, ...run.changeSetIds], after: history.current }], redo: [] }, result: noop };
+    }
     const step: HistoryStep = { label: `Agent run ${run.runId}`, changeSetIds: run.changeSetIds, runId: run.runId, before: run.base, after: history.current };
     return { history: { ...closed, undo: pushStep(history.undo, step), redo: [] }, result: noop };
   }

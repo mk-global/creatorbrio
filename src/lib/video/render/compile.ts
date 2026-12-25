@@ -48,7 +48,8 @@
  *   sidecars and overlay alike. The production is not changed.
  * - Narration (#348): a `creatorbrio.narration` take is heard only in a
  *   scene whose lines that may be narrated now it says whole and in order
- *   (`takeSaysOnly`); any other is left out of the mix and named in the
+ *   (`takeSaysOnly`), or of which the clip plays only such lines, whole
+ *   (#556: a line removed is left out of its take); any other is left out of the mix and named in the
  *   result's `notices`. In a scene with a take heard, an automatic captions
  *   clip shows what the takes play instead of the script rule (`remadeFrom`).
  * - Features with no export semantics yet are refused with
@@ -432,6 +433,11 @@ class Compilation {
   }
 
   /** Which takes are heard, by the narration rule, and the words each scene's heard takes play (#348). */
+  /** Whether what is heard of a take is only lines that may be narrated now, each whole: all it says, or all of it this clip plays. */
+  private saysOnly(clip: AudioClip, words: readonly TakeWord[], lines: readonly string[]): boolean {
+    return takeSaysOnly(words, lines) || takeSaysOnly(words.filter((w) => w.startUs >= clip.source.inUs && w.startUs < clip.source.outUs), lines);
+  }
+
   private narrationTakes(): { heard: ReadonlyMap<string, SceneSpeech>; silent: ReadonlyMap<string, CompileNotice> } {
     if (this.takes) return this.takes;
     const heard = new Map<string, SceneSpeech>();
@@ -449,7 +455,7 @@ class Compilation {
           ? "it is not in a scene, so what it says cannot be checked against the script"
           : !words || !this.production.script
             ? "CreatorBrio has no word timings for it, so what it says cannot be checked against the script"
-            : !takeSaysOnly(words, sceneLines(this.production, scene, this.narratable).shown)
+            : !this.saysOnly(clip, words, sceneLines(this.production, scene, this.narratable).shown)
               ? "it says words its scene's lines no longer say, or a line held from narration"
               : null;
         if (why) {

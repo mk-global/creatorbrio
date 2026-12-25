@@ -1,0 +1,388 @@
+/**
+ * The conversation beside the editor (#556), with a stand-in for the model:
+ * what its changes do to a video's plan, what is told of them, when it asks
+ * first, and that one press takes a request back whole.
+ */
+import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { Finder } from "@/lib/video/assistant/changes";
+import { VideoAssistant, type AssistantDeps } from "@/lib/video/assistant/editor";
+import type { AssistantTurn } from "@/lib/video/assistant/types";
+import { applyToHistory, createHistory, undo, type ProductionHistory, type ProductionOp } from "@/lib/video/production/changes";
+import { newAutopilotProduction } from "@/lib/video/production/new-production";
+import type { Production, Scene } from "@/types/production";
+
+const ID = "prod-bakery";
+const AT = "2026-12-20T10:00:00.000Z";
+const FILM = "a".repeat(64);
+
+const LINES: Array<[string, string]> = [
+  ["line-1", "The bakery opens at four, before anyone is awake."],
+  ["line-2", "Its owner has not slept in through a winter yet."],
+  ["line-3", "Then the oven fails."],
+  ["line-4", "Nobody on the street hears about it until noon."],
+];
+
+const scene = (id: string, title: string, scriptLineIds: string[]) => ({
+  id, title, purpose: "point" as const, scriptLineIds, durationTargetMs: { min: 4_000, max: 4_000 },
+  visual: { mode: "title-card" as const, description: "Synthetic", layers: [] }, audio: { sfx: [] }, captions: { emphasisWordIds: [] }, slots: [], frames: [],
+});
+
+let history: ProductionHistory;
+let generation: number;
+let state: string;
+let cap: number;
+let answers: Array<unknown>;
+let heard: string[];
+let notified: string[];
+let film: Finder;
+let workdir: string;
+let assistant: VideoAssistant;
+const cwd = process.cwd();
+
+function edit(ops: ProductionOp[], by: "user" | "system" = "user"): void {
+  const out = applyToHistory(history, { id: `cs-hand-${generation}`, baseRevision: history.current.revision, at: AT, by, summary: "By hand", ops });
+  if (out.result.status !== "applied") throw new Error(JSON.stringify(out.result));
+  history = out.history;
+  generation++;
+}
+const doc = (): Production => history.current;
+const scenes = (): Scene[] => doc().storyboard!.scenes;
+const line = (id: string) => doc().script!.sections.flatMap((s) => s.lines).find((l) => l.id === id);
+
+async function ask(text: string, ...said: unknown[]): Promise<AssistantTurn> {
+  answers = said;
+  await assistant.ask(ID, text, { frame: 30 });
+  await assistant.idle(ID);
+  return (await assistant.view(ID)).turns.at(-1)!;
+}
+const reply = (...changes: unknown[]) => ({ reply: "Done.", question: null, changes, lesson: null });
+
+beforeEach(async () => {
+  workdir = await mkdtemp(path.join(tmpdir(), "assistant-"));
+  await mkdir(path.join(workdir, "data"));
+  process.chdir(workdir);
+  vi.spyOn(console, "info").mockImplementation(() => undefined);
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const created = createHistory(newAutopilotProduction({ id: ID, name: "The bakery", instruction: "A bakery's worst morning.", brandId: "default", format: "youtube", at: AT, fromCollection: true, voice: { voiceId: "voice-1", engine: "elevenlabs", defaultDirection: { rate: 1 }, lexiconId: null } } as never));
+  if (!created.ok) throw new Error(JSON.stringify(created.result));
+  history = created.history;
+  generation = 1;
+  state = "idle";
+  cap = 5_000;
+  heard = [];
+  notified = [];
+  edit([
+    { op: "addMedia", media: { mediaId: FILM, role: "b-roll", label: "Film" } } as ProductionOp,
+    { op: "initScript", origin: "generated" },
+    { op: "addScriptSection", section: { id: "sec-1", role: "hook", lines: [] }, afterSectionId: null },
+    { op: "addScriptSection", section: { id: "sec-2", role: "point", lines: [] }, afterSectionId: "sec-1" },
+    ...LINES.map(([id, text], i): ProductionOp => ({ op: "insertScriptLine", sectionId: i < 2 ? "sec-1" : "sec-2", afterLineId: i % 2 === 0 ? null : LINES[i - 1][0], line: { id, speaker: "narrator", text, claimIds: [], estimatedMs: 3_000 } })),
+    { op: "setScriptChapters", chapters: [{ id: "ch-1", title: "Before dawn", sectionIds: ["sec-1", "sec-2"] }] },
+    { op: "initStoryboard", storyboardId: "board-1" },
+    { op: "addScene", scene: scene("scene-1", "Four o'clock", ["line-1", "line-2"]), afterSceneId: null },
+    { op: "addScene", scene: scene("scene-2", "The oven", ["line-3", "line-4"]), afterSceneId: "scene-1" },
+    { op: "setStoryStructure", structure: { pattern: "story", hookSceneId: "scene-1", targetDurationMs: 60_000, rationale: "Synthetic", direction: { filmSound: "quiet", dialogueCaptions: true, ending: { holdMs: 1_800, fadeMs: 1_000 } } } },
+  ]);
+  film = {
+    film: async (find) =>
+      find.includes("nowhere") ? [] : [
+        { source: { mediaId: FILM, inUs: 40_000_000, outUs: 50_000_000 }, atUs: 42_000_000, shows: "A closed shop front", why: "The street" },
+        { source: { mediaId: FILM, inUs: 10_000_000, outUs: 20_000_000 }, atUs: 12_000_000, shows: "Smoke over a cold oven", why: "The oven" },
+      ],
+    wordless: async (found, ms) => ({ ...found.source, outUs: found.source.inUs + ms * 1000 }),
+    words: async (said) => (said.startsWith("We have no") ? { text: "We have no bread today, Anna.", spoken: { mediaId: FILM, fromWordId: "w1", toWordId: "w6" }, range: { mediaId: FILM, inUs: 1_000_000, outUs: 3_000_000 } } : null),
+  };
+  const deps: AssistantDeps = {
+    store: {
+      load: async () => ({ status: "ok", state: { productionId: ID, generation, history, run: null, recoveryRequired: false, lastEvent: { kind: "change", id: "x" } } }),
+      apply: async (_id: string, cs: unknown) => {
+        const out = applyToHistory(history, cs);
+        history = out.history;
+        return { ...out.result, generation: ++generation };
+      },
+      undo: async (_id: string, args: { changeSetId: string; at: string }) => {
+        const out = undo(history, args);
+        history = out.history;
+        return { ...out.result, generation: ++generation };
+      },
+    } as never,
+    autopilot: {
+      status: async () => ({ run: { state, source: { collectionId: "films" }, budget: { narrationCapCharacters: cap, narrationCharacters: 0 } }, active: false, report: null, progress: null }),
+      notify: (_id: string, cause: string) => void notified.push(cause),
+      acceptLength: async () => undefined,
+    } as never,
+    follows: (s) => s === "idle",
+    understood: async () => [],
+    finder: () => film,
+    now: () => AT,
+    newId: (() => { let n = 0; return (prefix: string) => `${prefix}-new-${++n}`; })(),
+    caller: async ({ content }) => {
+      heard.push(content.map((c) => (c.type === "text" ? c.text : "")).join(""));
+      const next = answers.shift();
+      return next === undefined ? { status: "failed", costUsd: 0, message: "no answer" } : { status: "succeeded", costUsd: 0.05, output: typeof next === "string" ? next : JSON.stringify(next) };
+    },
+  };
+  assistant = new VideoAssistant(deps);
+});
+afterEach(async () => {
+  process.chdir(cwd);
+  vi.restoreAllMocks();
+  await rm(workdir, { recursive: true, force: true });
+});
+
+describe("a request changes the video's plan (#556)", () => {
+  it("searches the footage a few times at once, waits while the library is busy, and lets one failed search cost only its own change", async () => {
+    let going = 0;
+    let most = 0;
+    let refused = false;
+    const inner = film.film;
+    film = {
+      ...film,
+      film: async (find) => {
+        if (!refused) {
+          refused = true;
+          throw Object.assign(new Error("busy"), { code: "busy" });
+        }
+        most = Math.max(most, ++going);
+        await new Promise((r) => setTimeout(r, 5));
+        going--;
+        if (find === "nowhere") throw Object.assign(new Error("no answer"), { code: "no_answer" });
+        return inner(find);
+      },
+    };
+    const wish = (line: string, find: string) => ({ do: "footage", line, find, still: false });
+    const list = [wish("L1", "an oven"), wish("L2", "a street"), wish("L3", "nowhere"), { do: "pause", line: "L1", seconds: 1 }];
+    // The answer whose picture was not found is asked for once more, and then leaves it out.
+    const turn = await ask("Better pictures here", reply(...list), { reply: "Done.", picks: { "1": 1, "2": 1, "3": null } }, reply(list[0], list[3]), { reply: "One new picture.", picks: { "1": 1 } });
+    expect(turn.state, JSON.stringify(turn)).toBe("changed");
+    expect(turn.changes).toContain("1 second of quiet after “" + doc().script!.sections[0].lines[0].text + "”");
+    expect(most).toBeLessThanOrEqual(3);
+
+    film = { ...film, film: async () => { throw Object.assign(new Error("no answer"), { code: "no_answer" }); } };
+    const failed = await ask("And here", reply(wish("L1", "a door")));
+    expect(failed).toMatchObject({ state: "failed", error: expect.stringContaining("could not be searched") });
+  });
+
+  it("captions the film's own words when captions are to be shown throughout, whatever comes first in the list, and asks because the older video is cut again", async () => {
+    const structure = structuredClone(doc().storyboard!.structure!);
+    delete structure.direction;
+    edit([{ op: "setStoryStructure", structure }]);
+    const turn = await ask("I can't follow what they say", reply({ do: "captions", scene: null, show: true }, { do: "film_sound", scene: null, level: "quiet" }));
+    expect(turn.state).toBe("asking");
+    await assistant.decide(ID, turn.id, true);
+    await assistant.idle(ID);
+    expect(doc().storyboard!.structure!.direction).toMatchObject({ dialogueCaptions: true, filmSound: "quiet" });
+  });
+
+  it("tells a rewritten line from where it differs, so two long lines that begin alike do not read the same", async () => {
+    const old = doc().script!.sections[0].lines[1].text;
+    const turn = await ask("Say it differently", reply({ do: "rewrite", line: "L2", text: old.replace("a winter yet.", "a summer either."), tone: null }));
+    expect(turn.changes[0]).toBe("In “Its owner has not slept in…”: “winter yet.” is now “summer either.”");
+  });
+
+  it("adds silence after a line as one step, tells it from the change, buys nothing, and takes it back whole", async () => {
+    const before = JSON.stringify({ ...doc(), revision: 0, updatedAt: "" });
+    const turn = await ask("Let that land", reply({ do: "pause", line: "L2", seconds: 1.5 }));
+    expect(turn).toMatchObject({ state: "changed", about: "0:01", narration: null, asks: null, missed: [], changes: ["1.5 seconds of quiet after “Its owner has not slept in through a winter yet.”"] });
+    expect(scenes()[0].cut).toEqual({ pauses: [{ lineId: "line-2", ms: 1_500 }] });
+    expect(scenes()[1].cut).toBeUndefined();
+    expect(notified).toEqual(["edit"]);
+    expect((await assistant.view(ID)).undoable).toBe(turn.id);
+    await assistant.undo(ID, turn.id);
+    expect(JSON.stringify({ ...doc(), revision: 0, updatedAt: "" })).toBe(before);
+    expect(notified).toEqual(["edit", "history"]);
+    const view = await assistant.view(ID);
+    expect(view.turns.at(-1)!.undone).toBe(true);
+    expect(view.undoable).toBeNull();
+  });
+
+  it("changes only the scene it is asked about, and has only that one spoken again", async () => {
+    const other = JSON.stringify(scenes()[0]);
+    const turn = await ask("Warmer here", reply({ do: "rewrite", line: "L3", text: "And then, the oven dies.", tone: "warm" }));
+    expect(turn.narration).toEqual({ scenes: 1, paid: true, characters: "And then, the oven dies.".length + LINES[3][1].length + 2 });
+    expect(line("line-3")).toMatchObject({ text: "And then, the oven dies.", delivery: { rate: 1, tone: "warm" } });
+    expect(JSON.stringify(scenes()[0])).toBe(other);
+  });
+
+  it("removes a sentence, and a scene with its last one", async () => {
+    expect((await ask("Cut it", reply({ do: "remove_line", line: "L1" }))).narration).toBeNull();
+    expect(line("line-1")).toBeUndefined();
+    expect(scenes()[0].scriptLineIds).toEqual(["line-2"]);
+    await ask("And that one", reply({ do: "remove_line", line: "L1" }));
+    expect(scenes().map((s) => s.id)).toEqual(["scene-2"]);
+    expect(doc().storyboard!.structure!.hookSceneId).toBe("scene-2");
+  });
+
+  it("puts found footage under a line, film by itself and the film's own words where they are asked for", async () => {
+    edit([{ op: "editScene", sceneId: "scene-2", patch: { visual: { ...scenes()[1].visual, pictures: [{ kind: "card", lineId: "line-3", text: "It fails" }] } } }]);
+    const turn = await ask("Show it", reply({ do: "footage", line: "L3", find: "a cold oven, smoking", still: false }, { do: "moment", scene: "S1", find: "an empty street at dawn", seconds: 3 }, { do: "quote", scene: null, words: "We have no bread today" }), { reply: "Now we see it fail.", picks: { "1": 2, "2": 1 } });
+    expect(turn.reply).toBe("Now we see it fail.");
+    expect(heard[1]).toContain("Under the line: Then the oven fails.");
+    expect(turn.changes).toEqual(["New footage under “Then the oven fails.”: Smoke over a cold oven", "3 seconds of film by itself after “Its owner has not slept in through a winter yet.”: A closed shop front", "The film says “We have no bread today, Anna.” first of all"]);
+    const [quote, first, moment, last] = scenes();
+    expect(last.visual.pictures).toBeUndefined();
+    expect(last.cut!.footage).toEqual([{ lineId: "line-3", source: { mediaId: FILM, inUs: 10_000_000, outUs: 20_000_000 }, atUs: 12_000_000 }]);
+    expect(moment).toMatchObject({ scriptLineIds: [], cut: { moment: { mediaId: FILM, inUs: 40_000_000, outUs: 43_000_000 } } });
+    expect(first.id).toBe("scene-1");
+    expect(line(quote.scriptLineIds[0])).toMatchObject({ speaker: "on-camera", text: "We have no bread today, Anna.", spoken: { mediaId: FILM } });
+    expect(doc().script!.chapters![0].sectionIds).toHaveLength(3);
+    expect(turn.narration).toBeNull();
+  });
+
+  it("moves and retitles scenes, sets levels, captions and the ending, and adds a line that rests on the one beside it", async () => {
+    await ask("Do it all", reply(
+      { do: "move_scene", scene: "S2", after: null }, { do: "title", scene: "S1", text: "Dawn" }, { do: "voice", scene: "S1", level: "quieter" }, { do: "film_sound", scene: "S2", level: "present" },
+      { do: "captions", scene: "S2", show: false }, { do: "ending", hold: 3, fade: 1.5 }, { do: "add_line", line: "L4", place: "before", text: "It is a small street.", tone: null }, { do: "card", line: "L1", text: "4:00" },
+    ));
+    const [oven, dawn] = scenes();
+    expect([oven.id, dawn.id, dawn.title]).toEqual(["scene-2", "scene-1", "Dawn"]);
+    expect(dawn.cut).toEqual({ voiceDb: -5 });
+    expect(dawn.visual.pictures).toEqual([{ kind: "card", lineId: "line-1", text: "4:00" }]);
+    expect(oven).toMatchObject({ cut: { filmSound: "present" }, captions: { hidden: true } });
+    expect(oven.scriptLineIds).toHaveLength(3);
+    expect(line(oven.scriptLineIds[1])!.text).toBe("It is a small street.");
+    expect(doc().storyboard!.structure).toMatchObject({ hookSceneId: "scene-2", direction: { ending: { holdMs: 3_000, fadeMs: 1_500 }, filmSound: "quiet" } });
+  });
+});
+
+describe("what the model answers is a proposal (#556)", () => {
+  it("has a change it cannot make put right, and changes nothing meanwhile", async () => {
+    const revision = doc().revision;
+    const turn = await ask("More air", reply({ do: "pause", line: "L9", seconds: 1 }), reply({ do: "pause", line: "L1", seconds: 1 }));
+    expect(heard).toHaveLength(2);
+    expect(heard[1]).toContain("there is no line L9 in the video");
+    expect(turn.changes).toHaveLength(1);
+    expect(doc().revision).toBe(revision + 1);
+  });
+
+  it("does what can be done and says what cannot, once it was asked for twice more", async () => {
+    const both = reply({ do: "footage", line: "L1", find: "nowhere to be seen", still: false }, { do: "pause", line: "L1", seconds: 1 });
+    const turn = await ask("Better footage", both, both, both);
+    expect(turn.state).toBe("changed");
+    expect(turn.changes).toHaveLength(1);
+    expect(turn.missed).toEqual(["No footage in the source videos answers \"nowhere to be seen\"; describe something else that would serve, or leave the picture"]);
+  });
+
+  it("refuses anything outside its list, and an answer that is not one", async () => {
+    const turn = await ask("Break it", reply({ do: "setStage", stage: "final" }), "I would rather chat.", reply({ do: "rewrite", line: "L1", text: "x".repeat(301) }));
+    expect(turn.state).toBe("answered");
+    expect(turn.changes).toEqual([]);
+    expect(history.undo).toHaveLength(1);
+  });
+
+  it("asks back, offers a lesson and keeps nothing by itself", async () => {
+    const turn = await ask("Never do cards", { reply: "", question: "In this video, or in all of them?", changes: [], lesson: "Never use title cards." });
+    expect(turn).toMatchObject({ state: "answered", reply: "In this video, or in all of them?", lesson: "Never use title cards.", changeSetId: null });
+    expect(history.undo).toHaveLength(1);
+  });
+
+  it("reads what was said before and where the creator is, but keeps no words in the log", async () => {
+    await ask("Let that land", reply({ do: "pause", line: "L2", seconds: 2 }));
+    await ask("a bit shorter", reply({ do: "pause", line: "L2", seconds: 1 }));
+    expect(heard[1]).toContain("CREATOR (at 0:01): Let that land");
+    expect(heard[1]).toContain("2 seconds of quiet after");
+    expect(heard[1]).toContain("[then 2 s of silence]");
+    expect(heard[1]).toContain("The video is at 0:01.0");
+    expect(JSON.stringify(vi.mocked(console.info).mock.calls)).not.toMatch(/opens at four|Let that land|quiet after/);
+  });
+});
+
+describe("what waits for the creator's yes (#556)", () => {
+  const handmade = () => {
+    edit([{ op: "insertClip", trackId: doc().timeline.tracks.find((t) => t.kind === "graphics")!.id, clip: { kind: "graphics", id: "by-hand", start: 0, duration: 60, capability: { id: "captions.timed", version: "1.0.0", params: { preset: "sentence", position: "lower", cues: [{ start: 0, end: 60, text: "Mine" }] } }, layer: "front", sceneId: "scene-1" } as never }]);
+  };
+
+  it("replaces work done by hand only after a yes, in one step", async () => {
+    handmade();
+    const clips = () => doc().timeline.tracks.flatMap((t) => t.clips.map((c) => c.id));
+    const turn = await ask("Slow this down", reply({ do: "pause", line: "L1", seconds: 2 }));
+    expect(turn.state).toBe("asking");
+    expect(turn.asks).toContain("You edited “Four o'clock” by hand");
+    expect(scenes()[0].cut).toBeUndefined();
+    await assistant.decide(ID, turn.id, true);
+    await assistant.idle(ID);
+    expect((await assistant.view(ID)).turns.at(-1)).toMatchObject({ state: "changed", asks: null });
+    expect(heard).toHaveLength(1);
+    expect(clips()).not.toContain("by-hand");
+    expect(scenes()[0].cut).toEqual({ pauses: [{ lineId: "line-1", ms: 2_000 }] });
+    await assistant.undo(ID, turn.id);
+    expect(clips()).toContain("by-hand");
+  });
+
+  it("leaves the video alone after a no, and when something else is asked instead", async () => {
+    handmade();
+    const revision = doc().revision;
+    const first = await ask("Slow this down", reply({ do: "pause", line: "L1", seconds: 2 }));
+    await assistant.decide(ID, first.id, false);
+    expect((await assistant.view(ID)).turns.at(-1)!.state).toBe("declined");
+    const second = await ask("Slow this down", reply({ do: "pause", line: "L1", seconds: 2 }));
+    await ask("Never mind", { reply: "All right.", question: null, changes: [], lesson: null });
+    await expect(assistant.decide(ID, second.id, true)).rejects.toMatchObject({ code: "nothing_to_decide" });
+    expect(doc().revision).toBe(revision);
+  });
+
+  it("says what a request buys when it does not fit what is left", async () => {
+    cap = 20;
+    const turn = await ask("Say it better", reply({ do: "rewrite", line: "L1", text: "Four in the morning.", tone: null }));
+    expect(turn.state).toBe("asking");
+    expect(turn.asks).toContain("20 are left in this video's narration budget");
+  });
+
+  it("asks before an older video is cut the newer way as a whole", async () => {
+    const structure = { ...doc().storyboard!.structure! };
+    delete structure.direction;
+    edit([{ op: "setStoryStructure", structure }]);
+    const turn = await ask("End softly", reply({ do: "ending", hold: 2, fade: 1 }));
+    expect(turn.asks).toContain("cuts the whole video again the newer way");
+  });
+});
+
+describe("when nothing can be changed (#556)", () => {
+  it("says that a stopped run would not follow, without asking the model", async () => {
+    state = "stopped";
+    const turn = await ask("Shorter", reply());
+    expect(turn.error).toContain("Press Resume above");
+    expect(heard).toHaveLength(0);
+  });
+
+  it("takes back the last change when told so, whoever made it", async () => {
+    edit([{ op: "renameProduction", name: "Another name" }]);
+    const turn = await ask("Undo that last change.");
+    expect(turn).toMatchObject({ state: "changed", changes: ["Took back: By hand"] });
+    expect(doc().name).not.toBe("Another name");
+    expect(heard).toHaveLength(0);
+  });
+
+  it("works on one request at a time, stops when told, and tells what a stopped server left", async () => {
+    let release = () => undefined as void;
+    const waiting = new Promise<void>((resolve) => (release = resolve));
+    const slow = film.film;
+    film.film = async (...args) => (await waiting, slow(...args));
+    answers = [reply({ do: "footage", line: "L1", find: "a street", still: false })];
+    const turn = await assistant.ask(ID, "Better footage", {});
+    await expect(assistant.ask(ID, "And this", {})).rejects.toMatchObject({ code: "busy" });
+    assistant.stop(ID);
+    release();
+    await assistant.idle(ID);
+    expect((await assistant.view(ID)).turns.find((t) => t.id === turn.id)).toMatchObject({ state: "failed", error: "Stopped. Nothing changed." });
+    expect(history.undo).toHaveLength(1);
+    const file = path.join(workdir, "data", "video-assistant", `${ID}.json`);
+    expect(JSON.parse(await readFile(file, "utf8")).turns).toHaveLength(1);
+  });
+
+  it("is told what was placed by hand outside the scenes, knows words nobody wrote, and takes one away by its label", async () => {
+    const caption = (id: string, start: number, text: string) => ({ op: "insertClip" as const, trackId: "t-captions", clip: { kind: "graphics" as const, id, start, duration: 30, layer: "front" as const, capability: { id: "captions.timed", version: "1.0.0", params: { preset: "sentence", position: "lower", cues: [{ start: 0, end: 30, text }] } } } });
+    edit([caption("mine", 400, "Shot on a phone"), caption("filler", 300, "Your caption")] as never);
+    const turn = await ask("Take away the caption that was left there", reply({ do: "remove_clip", clip: "C1" }));
+    expect(heard[0]).toContain("a caption that reads “Your caption” (the words a new one starts with, never written over)");
+    expect(heard[0]).toMatch(/C2 .* a caption that reads “Shot on a phone”\n/);
+    expect(turn.changes).toEqual(["Removed a caption that reads “Your caption”"]);
+    const left = doc().timeline.tracks.flatMap((t) => t.clips.map((c) => c.id));
+    expect(left).toContain("mine");
+    expect(left).not.toContain("filler");
+  });
+});

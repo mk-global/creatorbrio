@@ -167,13 +167,16 @@ function shotClips(doc: Production, scene: Scene, shots: readonly SceneShot[], b
   });
 }
 
+/** The narrator's level where the scene's plan asks for another than usual (#556). */
+const voiceGain = (scene: Scene): Keyframe<number>[] => (scene.cut?.voiceDb ? [{ frame: 0, value: scene.cut.voiceDb, ease: "hold" }] : []);
+
 /** A narrated scene's take as a clip from `start`: the whole take, its frames the source span's to the nearest frame. */
 function voiceClip(doc: Production, scene: Scene, narration: SceneNarration, start: number, sceneFrames: number): Omit<AudioClip, "provenance"> {
   const fps = doc.format.fps;
   const whole = Math.max(1, Math.round((narration.durationUs * fps) / MICROSECONDS_PER_SECOND));
   const duration = Math.min(whole, sceneFrames);
   const outUs = duration === whole ? narration.durationUs : framesToSourceSpanUs(duration, fps);
-  return { kind: "audio", id: `${scene.id}-voice`, start, duration, source: { mediaId: narration.mediaId, inUs: 0, outUs }, gainDb: [], sceneId: scene.id };
+  return { kind: "audio", id: `${scene.id}-voice`, start, duration, source: { mediaId: narration.mediaId, inUs: 0, outUs }, gainDb: voiceGain(scene), sceneId: scene.id };
 }
 
 /** A narrated scene's take as the clips it plays: the whole take, or its pieces with their silences between them (#554). A piece's frames are rounded down, so it never reaches the word after it. */
@@ -187,7 +190,7 @@ function voiceClips(doc: Production, scene: Scene, narration: SceneNarration, st
     const duration = Math.min(Math.max(1, Math.floor(((piece.outUs - piece.inUs) * fps) / MICROSECONDS_PER_SECOND)), sceneFrames - at);
     if (duration < 1) return [];
     const source = { mediaId: narration.mediaId, inUs: piece.inUs, outUs: piece.inUs + framesToSourceSpanUs(duration, fps) };
-    return [{ kind: "audio", id: i === 0 ? `${scene.id}-voice` : `${scene.id}-voice-${i + 1}`, start: start + at, duration, source, gainDb: [], sceneId: scene.id }];
+    return [{ kind: "audio", id: i === 0 ? `${scene.id}-voice` : `${scene.id}-voice-${i + 1}`, start: start + at, duration, source, gainDb: voiceGain(scene), sceneId: scene.id }];
   });
 }
 

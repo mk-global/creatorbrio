@@ -108,10 +108,10 @@ export class ProductionService {
     });
   }
 
-  /** Keeps the service's own run as one undo step. */
-  keepRun(productionId: string, runId: string): Promise<MutationResult> {
+  /** Keeps the service's own run as one undo step, or, with `fold`, as part of the edit it followed (#556). */
+  keepRun(productionId: string, runId: string, fold = false): Promise<MutationResult> {
     if (!ProductionService.isServiceRun(runId)) throw new Error("not a service run id");
-    return this.#store.endRun(productionId, { runId, decision: "keep", changeSetId: `keep-${randomUUID()}`, at: this.#now() });
+    return this.#store.endRun(productionId, { runId, decision: "keep", changeSetId: `keep-${randomUUID()}`, at: this.#now(), ...(fold ? { fold } : {}) });
   }
 
   /**

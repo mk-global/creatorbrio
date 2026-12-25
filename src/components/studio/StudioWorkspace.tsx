@@ -36,13 +36,13 @@ export function StudioWorkspace({ productionId, placing = null, clip = null, onP
   const [chosenClipId, choose] = useState<string | null>(clip);
   // The left panel's tab, once the person or a selection chose one; until then the story, or the media of a video without one.
   const [chosenTab, setTab] = useState<PanelTab | null>(placing || clip ? "properties" : null);
-  // Selecting a clip opens its properties, except where the person is still placing media.
+  // Selecting a clip opens its properties, except where the person is still placing media, or talks to the assistant about it (#556).
   const [toShow, setToShow] = useState(clip ? { clipId: clip } : null);
   const shown = useRef<object | null>(null);
   const select = useCallback((clipId: string | null, { keepPanel = false, show = false }: { keepPanel?: boolean; show?: boolean } = {}) => {
     choose(clipId);
     setToShow(show && clipId ? { clipId } : null);
-    if (clipId && !keepPanel) setTab("properties");
+    if (clipId && !keepPanel) setTab((tab) => (tab === "assistant" ? tab : "properties"));
   }, []);
   // Progress is offered only for a production an automatic run makes; one made by hand has none to show.
   const [hasRun, setHasRun] = useState(false);
