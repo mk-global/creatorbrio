@@ -554,6 +554,14 @@ export interface Realization {
   materializedAtRevision: number;
   fingerprint: string;
   diverged: boolean;
+  /** How a narrated scene cut the new way (#554) laid its take, so its captions can follow the take however its clips are trimmed, split or moved since. */
+  take?: LaidTake;
+}
+
+/** A take as realization laid it: each clip that played it, `at` frames after the scene's start, with the part of the take it played. */
+export interface LaidTake {
+  mediaId: string;
+  pieces: Array<{ at: number; inUs: number; outUs: number }>;
 }
 
 export interface StoryboardFrame {

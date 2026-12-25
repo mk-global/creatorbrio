@@ -13,6 +13,7 @@ import {
   array,
   at,
   bool,
+  has,
   id,
   int,
   isPlainObject,
@@ -27,7 +28,7 @@ import {
 } from "../primitives";
 import { LIMITS } from "../limits";
 import { checkAudioEntry, checkLineEntry, checkNarrationDirectionEntry, checkSectionEntry, checkVoiceEntry } from "../shape-narration";
-import { ADVANCE_POLICY_PATTERN, MAX_ADVANCE_EVIDENCE } from "../shape-storyboard";
+import { ADVANCE_POLICY_PATTERN, checkLaidTake, MAX_ADVANCE_EVIDENCE } from "../shape-storyboard";
 import { pattern } from "../primitives";
 import { checkTarget, MAX_SCOPE_TARGETS } from "./targets";
 import type { ChangeIssue, ChangeIssueCode, ChangeSet, OpName } from "./types";
@@ -70,11 +71,13 @@ const advanceC: Check = (i, v, p) => {
   array(i, a.evidence, at(p, "evidence"), MAX_ADVANCE_EVIDENCE)?.forEach((e, k) => sha256(i, e, at(at(p, "evidence"), k)));
 };
 
-/** A realization as an operation states it: the clips only; the engine sets the rest. */
+/** A realization as an operation states it: its clips and how it laid its take; the engine sets the rest. */
 const realizationC: Check = (i, v, p) => {
   if (v === null) return;
-  const r = shape(i, v, p, ["clipIds"]);
-  if (r) array(i, r.clipIds, at(p, "clipIds"), LIMITS.count.realizationClips)?.forEach((x, k) => id(i, x, at(at(p, "clipIds"), k)));
+  const r = shape(i, v, p, ["clipIds"], ["take"]);
+  if (!r) return;
+  array(i, r.clipIds, at(p, "clipIds"), LIMITS.count.realizationClips)?.forEach((x, k) => id(i, x, at(at(p, "clipIds"), k)));
+  if (has(r, "take")) checkLaidTake(i, r.take, at(p, "take"));
 };
 
 /** A patch: only the listed fields may appear. Their values are validated once applied. */

@@ -562,12 +562,15 @@ A run started before #536 has no `choosesFootage` in its source and keeps the pi
 
 A video's plan says how it is cut (#554), in optional fields that automatic production, a person and an assistant change alike, each as one undoable step.
 A video whose plan says nothing is cut exactly as it was before: it is never made again because the app learned to do more.
+A scene is cut the new way when its video has a `direction` or the scene has a `cut` of its own (`directsCut`).
+Its captions are phrased as thoughts, end with what says them and follow its take's pieces, and nothing beside it shows again the film it plays.
+Every other scene is cut as before.
 
 | Where | Field | What it does |
 |---|---|---|
 | `storyboard.structure.direction` | `filmSound` | How much of the film's own sound is heard under the narrator: `off`, `quiet` or `present` |
 | | `dialogueCaptions` | Captions the film's own words while they are heard |
-| | `ending` | How long the last picture stays after the last word, and how long the fade to black lasts |
+| | `ending` | How long the last picture stays after the last word, and how long the fade to black at the end of that lasts |
 | `scene.cut` | `pauses` | The whole silence heard after a line, in milliseconds |
 | | `room` | How much of the film plays before and after a quoted line |
 | | `moment` | A scene with no lines plays this stretch of film, with its own sound |
@@ -581,6 +584,8 @@ An existing video gets it only when someone turns it on.
 A take covers a scene, and a pause is made by playing it in pieces (`take-pieces.ts`), cut in the quiet the voice itself left between two lines, which is found in the audio.
 A pause longer than that quiet opens a gap, and a shorter one leaves some of it out.
 The words keep their times inside the pieces, so captions follow, and no caption stands through a silence.
+The quiet is read from the audio, so the scene's realization keeps where each piece was laid (`realization.take`).
+Captions therefore follow a take that is moved, also when its clips were trimmed or split, and a time a person gave a caption stays theirs.
 
 **The film's sound** is the gain of the footage's own clip (`film-sound.ts`), so the preview and the export play the same, and it moves with its picture.
 It is low under the voice, comes up where the narrator is quiet, and is silent around anything said in the film while the narrator speaks, so two people are never heard at once.
@@ -590,10 +595,11 @@ It stays held when its shot ends too soon to be worth it.
 
 **Room around quoted words** never reaches into the words before or after them, and never starts or ends on a flash of another shot (`withRoom`).
 Film a dialogue scene or a moment plays is not shown again in the scenes beside it.
-When a video ends on a quotation whose film stops at its last word, the last picture is held and faded instead, so nothing said fades away.
+When a video ends on film, whatever of the ending's hold the film does not give after its last word is given by holding its last picture, and the fade lies at the end of it.
+A scene made into a moment shows none of the captions it had before the pass has put its film there.
 A moment whose film cannot be read, or that lies past its end, is reported (`moment_not_realized`) and the video is not rendered until it can be shown, as with a dialogue scene.
 
-**Captions** of a video with a direction are phrased as thoughts (`caption-phrases.ts`): up to 60 characters, broken at a breath or before a new part of the sentence, with no word or two left alone.
+**Captions** of a scene cut the new way are phrased as thoughts (`caption-phrases.ts`): up to 60 characters, broken at a breath or before a new part of the sentence, with no word or two left alone.
 The film's own words are captioned from the first one said and are gone soon after the last, so none stands through its silence.
 Where a person put a caption of their own over a dialogue scene, theirs stays, and the film's words are captioned beside it.
 

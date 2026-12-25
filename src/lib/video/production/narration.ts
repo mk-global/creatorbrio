@@ -46,6 +46,20 @@ export function sceneCaption(doc: Production, scene: Scene): string {
   return sceneLines(doc, scene).shown.join(" ");
 }
 
+/**
+ * Whether a moment of film (#554) is what its scene plays: a clip of that film in front, and no narration. A scene just
+ * made into a moment still holds what it narrated or showed before, until the pass makes it again.
+ */
+function playsMoment(doc: Production, scene: Scene): boolean {
+  const moment = scene.cut?.moment;
+  if (!moment || scene.scriptLineIds.length > 0) return false;
+  const own = doc.timeline.tracks.flatMap((track) => (track.clips as Clip[]).filter((c) => c.sceneId === scene.id).map((clip) => ({ track, clip })));
+  return (
+    !own.some(({ track }) => track.kind === "audio" && track.role === "voice") &&
+    own.some(({ track, clip }) => track.kind === "video" && track.role === "a-roll" && clip.kind === "video" && clip.source.mediaId === moment.mediaId && clip.source.inUs < moment.outUs && clip.source.outUs > moment.inUs)
+  );
+}
+
 /** What the compiler does with a captions clip: shows it as stored, or makes its cues again from the scene's text. */
 export type CaptionShown = { kind: "stored" } | { kind: "derived"; text: string; alone: boolean };
 
@@ -102,8 +116,8 @@ export function captionShown(doc: Production, clip: Clip, siblings: number, ok: 
   if (clip.kind !== "graphics" || clip.sceneId === undefined || !doc.script) return stored;
   const scene = doc.storyboard?.scenes.find((s) => s.id === clip.sceneId);
   if (!scene) return stored;
-  // A moment of film (#554) has no lines of its own: its captions are the film's words, and no script line can be held in them.
-  if (scene.cut?.moment && scene.scriptLineIds.length === 0) return stored;
+  // A moment of film (#554) has no lines of its own: once it plays its film, its captions are the film's words, and no script line can be held in them.
+  if (playsMoment(doc, scene)) return stored;
   const { shown, held } = sceneLines(doc, scene, ok);
   const text = shown.join(" ");
   const wanted = captionWords(text);
@@ -116,7 +130,7 @@ export function captionShown(doc: Production, clip: Clip, siblings: number, ok: 
   }
   if (words === null || words === wanted) return stored;
   // A quotation's captions are the film's words as they are said (#554): beside a person's own caption, those said in what it leaves free.
-  if (phrasesCaptions(doc) && quotesFilm(doc, scene) && isRun(words, wanted)) return stored;
+  if (directsCut(doc, scene) && quotesFilm(doc, scene) && isRun(words, wanted)) return stored;
   if (asRealized(doc, scene)) return { kind: "derived", text, alone };
   return isRun(words, wanted) ? stored : { kind: "derived", text, alone };
 }
@@ -148,8 +162,12 @@ export interface TimedWord {
 /** How long a caption stays after what says it has ended, in seconds: longer than any silence between scenes a take keeps by itself. */
 const CAPTION_STAYS_SECONDS = 0.7;
 
-/** Whether a video's captions are phrased as thoughts (#554): those of a video made with a direction. */
-export const phrasesCaptions = (doc: Production): boolean => doc.storyboard?.structure?.direction !== undefined;
+/**
+ * Whether a scene is cut the way #554 directs: in a video with a direction, or with a cut of its own. Its captions are
+ * phrased as thoughts, end with what says them and follow its take's pieces, and nothing beside it shows again the film
+ * it plays. Any other scene is cut as it was before.
+ */
+export const directsCut = (doc: Production, scene: Pick<Scene, "cut">): boolean => doc.storyboard?.structure?.direction !== undefined || scene.cut !== undefined;
 
 /** The words of a text as a take says them: split on white space, in NFC. */
 export function spokenWords(text: string): string[] {
@@ -209,7 +227,7 @@ function evenPhrases(words: readonly TimedWord[]): TimedWord[][] {
  * its end, or until what says it is over (`TimedWord.until`), so no caption
  * stands through a pause (#554). Null when
  * every word cannot be shown whole within the captions limits. `phrased` breaks
- * them as thoughts instead (`captionPhrases`; `phrasesCaptions` decides it), at
+ * them as thoughts instead (`captionPhrases`; `directsCut` decides it), at
  * the video's frame rate. Realization and the compiler both use it, so a scene
  * as realization left it compiles exactly as stored.
  */

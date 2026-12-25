@@ -39,7 +39,7 @@ import { FORBIDDEN_TEXT, textLength } from "@/lib/video/capabilities/params";
 import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
 import type { AudioClip, Clip, GraphicsClip, Keyframe, Production, Scene, SourceRange, StillClip, VideoClip } from "@/types/production";
 import { canonicalJson } from "@/lib/video/production/changes";
-import { phrasesCaptions, playedWords, sceneCaption, sceneLines, wordCues, type TakeWord } from "@/lib/video/production/narration";
+import { directsCut, playedWords, sceneCaption, sceneLines, wordCues, type TakeWord } from "@/lib/video/production/narration";
 import { framesToSourceSpanUs, MICROSECONDS_PER_SECOND } from "@/lib/video/production/time";
 import { clipSlice, digest } from "./fingerprint";
 import { DIALOGUE_MIXED, DIALOGUE_MOVED, DIALOGUE_NOT_REALIZED, MOMENT_NOT_REALIZED, hasQuotedLine, isNarratorLine, NARRATION_TAIL_MS, type SceneNarration } from "./narration";
@@ -191,12 +191,12 @@ function voiceClips(doc: Production, scene: Scene, narration: SceneNarration, st
   });
 }
 
-const phrased = (doc: Production) => (phrasesCaptions(doc) ? { fps: doc.format.fps } : null);
+const phrased = (doc: Production, scene: Scene) => (directsCut(doc, scene) ? { fps: doc.format.fps } : null);
 
 /** A narrated scene's caption cues: the words its take plays, at the frames it says them, as the compiler shows them. Null when they cannot all be shown. */
 function narratedCues(doc: Production, scene: Scene, narration: SceneNarration, start: number, duration: number) {
-  const words = voiceClips(doc, scene, narration, start, duration).flatMap((clip) => playedWords(clip, narration.words, doc.format.fps, phrased(doc) ? "clip" : null));
-  return wordCues(words, start, start + duration, phrased(doc));
+  const words = voiceClips(doc, scene, narration, start, duration).flatMap((clip) => playedWords(clip, narration.words, doc.format.fps, directsCut(doc, scene) ? "clip" : null));
+  return wordCues(words, start, start + duration, phrased(doc, scene));
 }
 
 /** The captions of the film's own words while they are heard (#554): at the times it says them, or, where a person worded a quoted line otherwise, their words over the scene. */
@@ -204,7 +204,7 @@ function filmCues(doc: Production, scene: Scene, source: SourceRange, words: rea
   const caption = sceneCaption(doc, scene);
   const said = words.map((w) => w.text).join(" ");
   if (scene.scriptLineIds.length > 0 && captionWords(caption) !== captionWords(said)) return caption ? cuesOfText(caption, frames) : [];
-  return wordCues(playedWords({ start: 0, source }, words, doc.format.fps, "word"), 0, frames, phrased(doc), true) ?? [];
+  return wordCues(playedWords({ start: 0, source }, words, doc.format.fps, "word"), 0, frames, phrased(doc, scene), true) ?? [];
 }
 
 type Cue = { start: number; end: number; text: string };
@@ -230,7 +230,7 @@ function besideOthers(doc: Production, start: number, frames: number, cues: read
 function captionClip(doc: Production, scene: Scene, start: number, duration: number, cues: readonly Cue[]): { trackId: string; clip: DesiredClip } {
   return {
     trackId: STUDIO_TRACKS.captions,
-    clip: { kind: "graphics", id: `${scene.id}-cap`, start, duration, capability: { ...CAPTIONS, params: { preset: "sentence", position: "lower", ...(phrased(doc) ? { wrap: "balanced" } : {}), cues: cues.map((c) => ({ ...c })) } }, layer: "front", sceneId: scene.id },
+    clip: { kind: "graphics", id: `${scene.id}-cap`, start, duration, capability: { ...CAPTIONS, params: { preset: "sentence", position: "lower", ...(phrased(doc, scene) ? { wrap: "balanced" } : {}), cues: cues.map((c) => ({ ...c })) } }, layer: "front", sceneId: scene.id },
   };
 }
 
@@ -294,7 +294,8 @@ export function desiredClips(doc: Production, scene: Scene, backgroundId: string
     const still = footage.still ? framesFor(doc, footage.still.ms) : 0;
     const shown = cues.length > 0 ? besideOthers(doc, start, frames, cues) : null;
     return [
-      { trackId: STUDIO_TRACKS.footage, clip: filmClip(doc, scene, `${scene.id}-${footage.kind}`, footage.source, start, frames, null, direction || footage.kind === "moment" ? { out: still > 0 ? 0 : fadeFrames } : null) },
+      // The film's sound goes with the picture: what the fade takes of it before a held picture, if any.
+      { trackId: STUDIO_TRACKS.footage, clip: filmClip(doc, scene, `${scene.id}-${footage.kind}`, footage.source, start, frames, null, direction || footage.kind === "moment" ? { out: Math.max(0, fadeFrames - still) } : null) },
       ...(footage.still ? [{ trackId: STUDIO_TRACKS.footage, clip: { kind: "still" as const, id: `${scene.id}-last`, start: start + frames, duration: still, mediaId: footage.source.mediaId, frameUs: footage.still.frameUs, sceneId: scene.id } }] : []),
       ...(shown ? [captionClip(doc, scene, start + shown.from, shown.frames, shown.cues)] : []),
       ...fade(frames + still),
@@ -360,7 +361,10 @@ export function realizeOps(doc: Production, scene: Scene, backgroundId: string, 
       }
     }
   }
-  ops.push({ op: "setSceneRealization", sceneId: scene.id, realization: { clipIds: desired.map((d) => d.clip.id) } });
+  // How the take was laid, for the captions that follow it later (#554); only a scene cut the new way records it.
+  const pieces = desired.flatMap(({ trackId, clip }) => (trackId === STUDIO_TRACKS.narration && clip.kind === "audio" ? [{ at: clip.start - start, inUs: clip.source.inUs, outUs: clip.source.outUs }] : []));
+  const take = narration && pieces.length > 0 && directsCut(doc, scene) ? { mediaId: narration.mediaId, pieces } : null;
+  ops.push({ op: "setSceneRealization", sceneId: scene.id, realization: { clipIds: desired.map((d) => d.clip.id), ...(take ? { take } : {}) } });
   const path: Record<string, Array<"producing" | "realized">> = { proposed: ["producing", "realized"], blocked: ["producing", "realized"], realized: ["producing", "realized"], producing: ["realized"] };
   for (const status of path[scene.status] ?? []) ops.push({ op: "setSceneStatus", sceneId: scene.id, status, advance });
   return ops;

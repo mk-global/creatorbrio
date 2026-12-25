@@ -204,6 +204,13 @@ describe("what a plan may say about its cut", () => {
     ]) expect(cut(bad), JSON.stringify(bad)).not.toEqual([]);
   });
 
+  it("takes the record of how a realization laid its take, and refuses a malformed one", () => {
+    const laid = (take: unknown) => refused((doc) => ((doc as never as { storyboard: { scenes: Array<{ realization?: unknown }> } }).storyboard.scenes[0].realization = { clipIds: [], materializedAtRevision: 0, fingerprint: "f", diverged: false, take })).filter((p) => p.includes(".take"));
+    const piece = { at: 0, inUs: 0, outUs: S };
+    expect(laid({ mediaId: FILM, pieces: [piece, { at: 45, inUs: S, outUs: 2 * S }] })).toEqual([]);
+    for (const bad of [{}, { mediaId: "a", pieces: [] }, { mediaId: FILM }, { mediaId: FILM, pieces: [{ ...piece, at: -1 }] }, { mediaId: FILM, pieces: [{ ...piece, outUs: 0 }] }, { mediaId: FILM, pieces: [{ at: 0, inUs: 0 }] }, { mediaId: FILM, pieces: [], more: 1 }]) expect(laid(bad), JSON.stringify(bad)).not.toEqual([]);
+  });
+
   it("takes a direction within its limits and refuses any other", () => {
     const good = { filmSound: "quiet", dialogueCaptions: true, ending: { holdMs: 8_000, fadeMs: 4_000 } };
     expect([direction(good), direction({ ...good, ending: null })]).toEqual([[], []]);

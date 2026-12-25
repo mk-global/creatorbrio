@@ -57,7 +57,7 @@ import { textHash } from "@/lib/research/synthesis";
 import { findSourceLinks, retrieveLinks, withoutSourceLinks, type SourceOutcome } from "@/lib/source-retrieval";
 import { claimBasis, currentVerification, lineNarratable, narratableClaimIds, needsVerification } from "@/lib/video/production/claims";
 import { isCaptionsClip } from "@/lib/video/capabilities/catalog";
-import { sceneCaption, sceneCaptionSource, type TakeWord } from "@/lib/video/production/narration";
+import { directsCut, sceneCaption, sceneCaptionSource, type TakeWord } from "@/lib/video/production/narration";
 import { isLineRevision, isScriptProposal, lineDigest, narratableClaims, parseScript, proposedLines, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, scriptBudget, scriptInput, scriptOps, type LinePicture, type NarratableClaim, type ScriptBudget, type ScriptLineProposal, type ScriptProposal } from "./script";
 import { parseSourceScript, quotedSpan, resolveEvidence, sourceOffer, sourceScriptInput, sourceScriptInputs, sourceScriptPrompt, SOURCE_SCRIPT_PROMPT_VERSION, SOURCE_SCRIPT_SCHEMA, type SourceOffer } from "./source-script";
 import { isStoryNotes, materialNotes, parseStoryNotes, STORY_REVIEW_SCHEMA, STORY_REVIEW_VERSION, STORY_REWRITE_VERSION, storyEditorPrompt, storyReviewInput, storyRewriteInput, storyRewritePrompt, storySeconds, type StoryNote } from "./story-review";
@@ -3031,13 +3031,17 @@ export class Pass {
     return { words: wordsSaid(analysis, momentOf(scene) ? [source] : quoted) };
   }
 
-  /** The picture the video ends on, held and faded, when its last scene's film stops on its words with no time to fade after them (#554): nothing said is faded away. */
+  /**
+   * The picture the video ends on when its last scene is film (#554): whatever of the ending's hold the film does not
+   * already give after its last word is given by holding its last picture. The fade lies at the end of the hold.
+   */
   private endsOn(scene: Scene, source: SourceRange, library: SourceLibrary): { still?: { frameUs: number; ms: number } } {
     const ending = directionOf(this.doc)?.ending;
-    if (!ending || ending.fadeMs === 0 || this.doc.storyboard?.scenes.at(-1)?.id !== scene.id) return {};
+    if (!ending || this.doc.storyboard?.scenes.at(-1)?.id !== scene.id) return {};
     const words = (library.analysis(source.mediaId)?.transcript.words ?? []).filter((w) => w.kind === "word" && w.startUs < source.outUs && w.endUs > source.inUs);
-    if (words.length === 0 || source.outUs - Math.max(...words.map((w) => w.endUs)) >= ending.fadeMs * 1000) return {};
-    return { still: { frameUs: Math.max(source.inUs, source.outUs - framesToSourceSpanUs(1, this.doc.format.fps)), ms: Math.max(ending.holdMs, ending.fadeMs) } };
+    if (words.length === 0) return {};
+    const ms = ending.holdMs - Math.round(Math.max(0, source.outUs - Math.max(...words.map((w) => w.endUs))) / 1000);
+    return ms > 0 ? { still: { frameUs: Math.max(source.inUs, source.outUs - framesToSourceSpanUs(1, this.doc.format.fps)), ms } } : {};
   }
 
   /** A narrator scene's length in frames, and when each line it narrates now is said in it. */
@@ -3353,7 +3357,7 @@ export class Pass {
         const own = this.choiceFor(scene);
         const choice = own.some((l) => l.moments.length > 0) ? own : null;
         const said = this.saidLines(scene);
-        const chosen = choice && chosenFilm(library, choice, said.lines, this.doc.format.fps, { never, asides, shotsOf: this.shotsIn(library), all: chosenMoments, shorter: directionOf(this.doc) !== undefined || scene.cut !== undefined });
+        const chosen = choice && chosenFilm(library, choice, said.lines, this.doc.format.fps, { never, asides, shotsOf: this.shotsIn(library), all: chosenMoments, shorter: directsCut(this.doc, scene) });
         const film = (frames: number, own: readonly SourceRange[], at: number, to: SourceRange | null): SceneShot | null => {
           const shot = chosen?.(frames, [...placed, ...own, ...stands], at);
           if (shot) return shot.kind === "hold" ? { ...shot, ...this.heldFraming(held.get(shot.mediaId), "push-in", frames) } : shot;
@@ -3462,7 +3466,7 @@ export class Pass {
     }
     const justChosen = picturesOf(scenes.filter(({ scene }) => !out.has(scene.id)).flatMap(({ scene }) => this.choiceFor(scene).flatMap((l) => l.moments)));
     // Film other scenes play for itself, whose room or place can be new (#554): nothing beside it shows it again.
-    const played = directionOf(this.doc) && this.deps.library && this.run.source ? (this.doc.storyboard?.scenes ?? []).filter((s) => hasQuotedLine(this.doc, s) || momentOf(s)).flatMap((s) => this.shownBy(s, this.deps.library!, this.run.source!.collectionId)) : [];
+    const played = this.deps.library && this.run.source ? (this.doc.storyboard?.scenes ?? []).filter((s) => directsCut(this.doc, s) && (hasQuotedLine(this.doc, s) || momentOf(s))).flatMap((s) => this.shownBy(s, this.deps.library!, this.run.source!.collectionId)) : [];
     const inTheWay = (film: SceneFootage) => filmOf(film).some((a) => [...justChosen, ...played].some((b) => a.mediaId === b.mediaId && a.inUs < b.outUs && b.inUs < a.outUs));
     return new Map([...out].filter(([sceneId, film]) => theirs.has(sceneId) || !inTheWay(film)));
   }

@@ -140,8 +140,9 @@ function checkScene(issues: Issues, value: unknown, path: string): void {
 
   if (has(o, "realization")) {
     const rp = at(path, "realization");
-    const r = shape(issues, o.realization, rp, ["clipIds", "materializedAtRevision", "fingerprint", "diverged"]);
+    const r = shape(issues, o.realization, rp, ["clipIds", "materializedAtRevision", "fingerprint", "diverged"], ["take"]);
     if (r) {
+      if (has(r, "take")) checkLaidTake(issues, r.take, at(rp, "take"));
       idList(issues, r.clipIds, at(rp, "clipIds"), C.realizationClips);
       int(issues, r.materializedAtRevision, at(rp, "materializedAtRevision"), 0, Number.MAX_SAFE_INTEGER);
       text(issues, r.fingerprint, at(rp, "fingerprint"), T.fingerprint);
@@ -227,6 +228,20 @@ function checkFilm(issues: Issues, value: unknown, path: string): { inUs: number
   if (range.inUs < range.outUs) return range;
   issues.add(path, "inconsistent", "it must start before it ends");
   return null;
+}
+
+/** How a realization laid its take (#554). */
+export function checkLaidTake(issues: Issues, value: unknown, path: string): void {
+  const o = shape(issues, value, path, ["mediaId", "pieces"]);
+  if (!o) return;
+  sha256(issues, o.mediaId, at(path, "mediaId"));
+  array(issues, o.pieces, at(path, "pieces"), C.realizationClips)?.forEach((v, i) => {
+    const p = at(at(path, "pieces"), i);
+    const piece = shape(issues, v, p, ["at", "inUs", "outUs"]);
+    if (!piece) return;
+    int(issues, piece.at, at(p, "at"), 0, Number.MAX_SAFE_INTEGER);
+    if (int(issues, piece.inUs, at(p, "inUs"), 0, MAX_SOURCE_US) && int(issues, piece.outUs, at(p, "outUs"), 1, MAX_SOURCE_US) && (piece.inUs as number) >= (piece.outUs as number)) issues.add(p, "inconsistent", "it must start before it ends");
+  });
 }
 
 /** A scene's cut (#554). As with pictures, a line it names is not checked to exist. */
