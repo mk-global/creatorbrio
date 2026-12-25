@@ -48,7 +48,7 @@ The screens for making a video and the editor keep their own headers and do not 
 - **A collection's card** says whether it is ready, being prepared or indexed, paused, or needs attention, and how many videos could not be indexed.
 - **A collection** shows its videos by season, from the episode codes in their file names (`seasons.ts`): a frame, the running time, and what each is ready for or why it is not.
   A video its folder has not brought in yet is listed by name under its season.
-  A video plays from its preview copy, a failed analysis can be tried again, and **Find a moment** searches what is said.
+  A video plays from its preview copy, a failed analysis can be tried again, and **Find a moment** searches what happens, what is shown and what is said.
 - **Indexing** goes on in the server when the page is left.
   Each folder shows how many videos are ready, the one in hand and its step, why it paused, those that failed and why, where the originals are and where their index is, with **Pause**, **Resume**, or **Rescan** once it is done, which finds new videos and tries the failed ones again without repeating any that are ready.
 - **Scene summaries** are part of indexing: they are written by themselves once a video is ready, and the page asks for no budget and has no button to start them (#519).
@@ -73,7 +73,9 @@ Choices that are a preference (platform, length, brand, narration, balance) are 
    A collection opens with its ready videos chosen, in order, as many as one video's research is estimated to read from their transcripts' word counts (`footage-fit.ts`); the person may choose others, and only those are researched and used (the run's `mediaIds`, always sent, so a collection that grows afterwards does not change the video).
    Clicking the collection already open keeps its chosen videos; choosing another starts from its own default (#502).
    A selection estimated to be more than research reads is said on the screen, and **Clear selection** starts again; the server is the authority: more than one research call reads is refused when the video is started, before anything is created, and the page asks for fewer videos (or, for one, a shorter one), keeping what the person wrote.
-   **Find a moment**, above the videos, searches what is said in the collection's transcripts and plays the moment from just before the line, with the episode, time and scene summary.
+   **Find a moment**, above the videos, takes a description of what happens, what is shown or what it should mean and gives the moments that [answer it](video-source-library.md#finding-moments), each with its picture, its times, who is there and why, and with how it is told when it is a dream, a memory or a recap (#535).
+   A result opens at the picture that answers best, when there is one, and a request that asks how something changes is answered in the order of the episodes.
+   As **Exact line**, it searches what is said in the collection's transcripts and plays the moment from just before the line, with the episode, time and scene summary.
    This step only chooses footage: it says how far a folder still being indexed is, and **Manage library** opens the collection in Media Library, where footage is added (#507).
    A video becomes choosable when it is ready, while the others are still being processed.
 2. **Creative direction.**

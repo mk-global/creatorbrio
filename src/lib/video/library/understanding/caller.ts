@@ -24,6 +24,10 @@ export interface UnderstandingRequest {
   system: string;
   content: ContentBlock[];
   capUsd: number;
+  /** The understanding's own model, effort and deadline unless a smaller question names others (`find.ts`). */
+  model?: string;
+  effort?: string;
+  timeoutMs?: number;
 }
 
 /** How a call ended. `refused`: Claude would not take this very request, its pictures or words, and charged nothing. `account`: why the person's plan did not carry it, in words for them. */
@@ -86,13 +90,13 @@ export function lastResult(stdout: string): (ReturnType<typeof parseStructuredRe
 }
 
 export function claudeUnderstandingCaller(): UnderstandingCaller {
-  return async ({ system, content, capUsd }, signal) => {
+  return async ({ system, content, capUsd, model, effort, timeoutMs = TIMEOUT_MS }, signal) => {
     const workDir = await mkdtemp(path.join(tmpdir(), "creatorbrio-understanding-"));
     try {
       const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CODE_MAX_OUTPUT_TOKENS: MAX_OUTPUT_TOKENS, DISABLE_PROMPT_CACHING: "1" };
       for (const name of OVERRIDE_VARIABLES) delete env[name];
       const input = `${JSON.stringify({ type: "user", message: { role: "user", content } })}\n`;
-      const made = await runOnSubscription(understandingArgs(system, capUsd), workDir, input, TIMEOUT_MS, signal, env);
+      const made = await runOnSubscription(understandingArgs(system, capUsd, model, effort), workDir, input, timeoutMs, signal, env);
       if (made.refused === "cancelled") return { status: "cancelled", costUsd: null, message: "stopped" };
       if (made.refused) {
         const account = made.started && made.refused === "paid_usage" ? STOPPED_ON_PAID_USAGE : NOT_MADE[made.refused];
