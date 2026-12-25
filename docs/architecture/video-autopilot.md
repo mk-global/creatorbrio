@@ -470,7 +470,21 @@ A collection change that leaves those passages where they were buys no new scrip
 While a script is due, a pass whose library cannot be read, or no longer holds the collection, stops with a reason the person sees before any model call; a script present never reads the library.
 A dialogue scene is then realized as the film saying its words, and the render waits while one lacks its film clip or while the pass reports one it cannot realize (`dialogue_not_realized`, for example without the source library, or a scene that also holds narrator lines; [Narration](#narration), #483, #489).
 A narrator line may also carry a picture (source script prompt version 4, [Pictures](#pictures)).
-Beat scenes in a source script come next under #398.
+
+**Where nobody speaks** (#555, source script prompt version 5).
+The writer decides the script's silences while it writes, and they become the scene's own direction ([How the cut is directed](#how-the-cut-is-directed)), which a person or an assistant changes afterwards like any other.
+The numbers are bounds, never quotas: the prompt asks for them where the story needs them, by the kind of video it is, and an ordinary breath needs none.
+
+| In the answer | Becomes | Bounds |
+|---|---|---|
+| `pause` on a narrator line | `cut.pauses` on its scene | 0.6 to 4 seconds; shorter is an ordinary breath |
+| `room` on a dialogue section | `cut.room.afterMs` on its scene | 0 to 3 seconds; absent means the default room |
+| a `moment` section, naming a claim about something seen | a scene with no lines and `cut.moment` | 1.5 to 10 seconds |
+
+The writer never supplies a time in the footage.
+The server places a moment (`parseMoment`, `wordlessAround`): inside a watched moment the claim rests on, in the nearest stretch where nobody speaks, starting where the words it was given end when it was given some, and never over film a dialogue section or another moment of the script plays.
+A moment that cannot be placed is left out and the script goes on; it is never a reason to refuse one.
+A chapter still needs a section that says something.
 
 ### Pictures
 
@@ -616,13 +630,16 @@ The first section may be a dialogue section, so a video can open on the footage.
 The plan is stored on the storyboard's structure (`structure.plan`, schema 8) and the openings with their reasons on the script; the recorded opening is always the script's real first line.
 A plan that is missing or malformed is left out and never refuses a script.
 
-**Tones.** A narrator line may carry one of the seven narration tones, stored as that line's delivery, apart from its words, its captions and its transcript check ([Eleven v4](video-narration.md#eleven-v4)).
+**Tones.** A tone holds from the line it is given on to the end of its chapter or until another is given, also across footage, although each scene is narrated by a take of its own.
+A narrator line may carry one of the seven narration tones, stored as that line's delivery, apart from its words, its captions and its transcript check ([Eleven v4](video-narration.md#eleven-v4)).
 
 **The review** (`story-review.ts`, `STORY_REVIEW_VERSION`) reads the plan and every line in the order it is heard, the footage's own words included, with estimated times.
+It also reads each silence, how long the film stays after a quotation, and each moment nobody speaks over, so it can say where a line explains what the footage just showed or where a hard moment is talked over.
 It judges the opening, the reason to stay, how parts connect, repetition, what each quotation is for, whether it sounds spoken, and whether the ending answers the opening.
 It judges no facts: the chapter reviews do that afterwards and still fail closed.
 
 **One rewrite.** A material finding buys one rewrite of the whole draft, checked exactly as the draft was, quotations resolved again.
+The rewrite is given the minor notes too, each with its weight, since it is the only one there will be.
 The rewrite is reviewed once, and is kept unless that review finds more material problems than the draft had.
 A rewrite the script's checks refuse leaves the draft in place.
 
@@ -650,6 +667,7 @@ The same module gives a scene's planned length (`durationTargetMs`), the length 
 Both are built on one estimate of a line's words at the rate.
 A measured length always replaces the estimate.
 A dialogue scene (#477) plays a stretch of its source at the source's own pace: its planned length is that stretch, from its first quoted line's start to its last line's end, in whole frames (`dialogueSceneMs`), with no three-second minimum and no 400 ms, and a new script's length is checked counting it so.
+Since #555 that check also counts the room the film keeps around a quotation, each moment, and what each pause adds to an ordinary breath.
 A beat scene keeps its planned length, so there is no second timing system.
 
 The voice's rate is measured, never assumed (`voice-rate.ts`): the median words a minute of the takes this installation already bought with the same engine, voice and model, each timed by its registered audio.
@@ -889,7 +907,7 @@ A scene is a script section, so its take is its section's narration; the engines
   Its fingerprint names the generator and its version, the engine and its adapter version, the model, the voice id, what the engine is sent of the delivery (`deliverySent`) and the scene's text; the delivery is the voice's defaults under the scene's own, with only the pronunciations the text uses (`pronunciationsUsed`, a line's over the scene's over the voice's).
   ElevenLabs is sent only its speed (the rate, clamped to 0.7 to 1.2), its stability (from the energy) and the pronunciations, or on Eleven v4 no speed and the tones ([video-narration.md](video-narration.md#eleven-v4)), so a pitch, a pause, an emphasis or a rate past the clamp buys no new take; the local engine is sent what its declared capabilities apply, the rate within 0.25 to 4 and the pronunciations, so an energy, a pitch, a pause or an emphasis buys no new local take either (#349, [video-narration.md](video-narration.md#the-engine-contract)).
   A spoken line's pauses, emphasis and tone are moved to the take's word positions; a line's own rate, energy and pitch, and a scene's own pauses and emphasis, are not sent.
-  The neighbouring scenes' text is sent for continuity and recorded as digests, never fingerprinted, so a claim correction re-narrates only the scenes whose lines changed, a pronunciation change only the scenes that say the word, and a change of voice, engine or model every scene, with no research, verification or script again.
+  The narrator's nearest words before and after the scene are sent for continuity, also across the footage between them (#555), and recorded as digests, never fingerprinted, so a claim correction re-narrates only the scenes whose lines changed, a pronunciation change only the scenes that say the word, and a change of voice, engine or model every scene, with no research, verification or script again.
 - **A scene the person holds is never narrated.**
   Nothing is bought for a scene `heldBy` names; it is compared with the take its narration clip plays, as its narrate record names it, so it is reported only when its narration would now be made otherwise, and when the rest is narrated and it has no take a material `held_scene_not_narrated` finding names it without holding `review`.
 - **Editorial findings about lines gate narration, not the person's render.**
