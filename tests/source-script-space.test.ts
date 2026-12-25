@@ -42,7 +42,7 @@ const LINE = "Someone is standing at the door.";
 describe("the room a source script asks for", () => {
   it("keeps the silence after a line inside its limits, and none for an ordinary breath", () => {
     const [section] = sections(parsed(answer([says({ text: LINE, pause: 2.5 }, { text: "She knocks.", pause: null }, { text: "She waits.", pause: 30 })])));
-    expect(section.lines.map((l) => l.pauseMs)).toEqual([2_500, undefined, 4_000]);
+    expect(section.lines.map((l) => l.pauseMs)).toEqual([2_500, undefined, 4_000, undefined]);
   });
 
   it("counts silences, the film kept after a quotation, and moments in the script's length", () => {

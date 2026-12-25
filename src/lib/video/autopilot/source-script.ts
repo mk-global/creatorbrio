@@ -493,7 +493,9 @@ function parseDirectedSection(s: Record<string, unknown>, byRef: ReadonlyMap<str
   const lines = parsed.section.lines.map((l, i) => {
     const tone = (NARRATION_TONES as readonly unknown[]).includes(given[i].tone) ? (given[i].tone as NarrationTone) : null;
     const picture = pictureOf(given[i].picture);
-    const pauseMs = lengthFrom(given[i].pause, SPACE_LIMITS.pauseMs);
+    // Anything shorter than the shortest pause, a stated 0 above all, asks for no more than an ordinary breath.
+    const asked = lengthFrom(given[i].pause, { min: 0, max: SPACE_LIMITS.pauseMs.max });
+    const pauseMs = asked !== null && asked >= SPACE_LIMITS.pauseMs.min ? asked : null;
     return { ...l, ...(tone ? { tone } : {}), ...(pauseMs !== null ? { pauseMs } : {}), ...(picture ? { picture } : {}) };
   });
   return { ok: true, section: { ...parsed.section, lines } };
