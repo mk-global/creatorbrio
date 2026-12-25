@@ -4,6 +4,7 @@
  * The video being learned from (#529), played where it lies. With a `stretch`
  * it loops that and nothing else. A video the browser cannot play is shown as
  * pictures of the stretch instead; one that is no longer there is told as that.
+ * One on the web plays in YouTube's own player (#530).
  */
 import { useEffect, useRef, useState, type RefObject } from "react";
 
@@ -12,6 +13,7 @@ import { problemOf } from "../useMotion";
 import { useStudioApi } from "../../workspace";
 import { referencePicturesUrl, referenceVideoUrl } from "@/lib/video/studio/api";
 import { cn } from "@/lib/utils";
+import { WebPlayer } from "./WebPlayer";
 
 interface Props {
   reference: ReferenceView;
@@ -53,7 +55,12 @@ function StretchPictures({ id, startUs, endUs, label }: { id: string; startUs: n
   );
 }
 
-export function ReferencePlayer({ reference, stretch, loop = false, player, onTime, onPlaying, onUnplayable, label, className }: Props) {
+export function ReferencePlayer(props: Props) {
+  const { web, width, height } = props.reference;
+  return web ? <WebPlayer videoId={web.videoId} width={width} height={height} stretch={props.stretch} label={props.label} /> : <FilePlayer {...props} />;
+}
+
+function FilePlayer({ reference, stretch, loop = false, player, onTime, onPlaying, onUnplayable, label, className }: Props) {
   const own = useRef<HTMLVideoElement>(null);
   const video = player ?? own;
   const api = useStudioApi();

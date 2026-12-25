@@ -9,6 +9,7 @@ import { configuredSearchProviders } from "@/lib/research/providers";
 import { braveKeyConfigured } from "@/lib/research/search";
 import { serverRestartRequired } from "@/lib/server-runtime";
 import { providerCredentialsConfigured } from "@/lib/provider-credentials";
+import { watchConfigured } from "@/lib/video/motion/gemini";
 import { localVoiceList, narrationInstallation } from "@/lib/video/narration/config";
 
 /**
@@ -43,6 +44,9 @@ import { localVoiceList, narrationInstallation } from "@/lib/video/narration/con
  * be restarted before routes it has not built yet can answer. Only the
  * boolean is sent, never the path or the version.
  *
+ * `webVideos.configured` says whether a Gemini key is set (#530), with which
+ * public videos can be studied for motion graphics; never the key.
+ *
  * `narration.engines` says which narration engines are set up (#347):
  * ElevenLabs when its key is set, the local engine when its loopback address
  * is valid and whisper.cpp, its model and FFmpeg are here to time its words
@@ -67,6 +71,7 @@ export async function GET() {
         provider: claudeAvailable ? (configuredSearchProviders({ claudeAvailable })[0]?.name ?? null) : null,
       },
     },
+    webVideos: { configured: watchConfigured() },
     narration: { engines: await narration },
   });
 }

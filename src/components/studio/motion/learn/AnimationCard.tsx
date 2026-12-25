@@ -20,7 +20,7 @@ import { problemOf, storedPreview } from "../useMotion";
 import { BrandLook } from "./BrandLook";
 import { ReferencePlayer } from "./ReferencePlayer";
 import { TechniqueForm, type TechniqueWords } from "./TechniqueForm";
-import { COMPARED, STUDIED } from "./sent";
+import { COMPARED, STUDIED, WATCHED } from "./sent";
 
 interface Props {
   reference: ReferenceView;
@@ -85,7 +85,7 @@ export function AnimationCard({ reference, animation, graphic, working, waiting,
 
   const name = technique?.name ?? (problem ? (problem.code === "no_graphic" ? "Nothing to learn from here" : "Could not be studied") : working ? "Being studied" : waiting ? "Next to be studied" : "Not studied");
   return (
-    <li className="panel">
+    <li className="panel scroll-mt-4" data-animation={animation.id}>
       <h3>
         <button type="button" aria-expanded={open} aria-controls={id} onClick={onToggle} className="flex w-full items-center gap-3 px-5 py-4 text-left">
           {working && <Loader2 className="size-4 shrink-0 animate-spin text-create" aria-hidden />}
@@ -114,7 +114,7 @@ export function AnimationCard({ reference, animation, graphic, working, waiting,
             <div role={problem ? "alert" : undefined} className="mt-5 flex flex-wrap items-center gap-3 rounded-[10px] bg-early-bg px-4 py-3 text-[14px] text-ink">
               <span className="min-w-0 flex-1 basis-[240px]">
                 {problem?.message ?? "This was not studied to the end."}
-                {!technique && <span className="mt-0.5 block text-[13px] text-graphite">{STUDIED}</span>}
+                {!technique && <span className="mt-0.5 block text-[13px] text-graphite">{reference.web ? WATCHED : STUDIED}</span>}
               </span>
               {!technique && (
                 <button type="button" className="btn btn-quiet btn-sm" disabled={busy || working} onClick={() => void doing(() => onAsk({ kind: "study", instruction: "", referenceId: reference.id, animationId: animation.id }))}>
@@ -142,7 +142,7 @@ export function AnimationCard({ reference, animation, graphic, working, waiting,
                 action="Change it"
                 rows={2}
               >
-                <span className="text-[13px] text-graphite">{COMPARED}</span>
+                {!reference.web && <span className="text-[13px] text-graphite">{COMPARED}</span>}
               </AskBox>
             </div>
           )}
@@ -171,7 +171,7 @@ export function AnimationCard({ reference, animation, graphic, working, waiting,
                 <div className="mt-3">
                   <BrandLook value={brandId} onChange={setBrandId} />
                 </div>
-                <p className="mt-3 text-[13px] text-graphite">Your own graphic, with its own words, type and colours to set. Nothing written or shown in the video is copied. {COMPARED}</p>
+                <p className="mt-3 text-[13px] text-graphite">Your own graphic, with its own words, type and colours to set. Nothing written or shown in the video is copied. {!reference.web && COMPARED}</p>
                 <div className="mt-3 flex flex-wrap justify-end gap-2">
                   {words && (
                     <button type="button" className="btn btn-quiet btn-sm" disabled={busy} onClick={() => void doing(save)}>

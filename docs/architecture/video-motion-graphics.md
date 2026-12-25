@@ -9,8 +9,9 @@ A graphic is described in ordinary words or learned from a video (#529), watched
 2. **Change** it in words, or set its words, pictures, colours, typefaces, pace and length of hold by hand. Every change is a version to go back to; the last 12 are kept.
 3. **Organise** it: a name, a kind, tags, a collection, a star, and a brand it belongs to, or every brand.
 4. **Make a variation**: at once in a brand's colours and type, or by saying what should differ.
-5. **Learn** one from a video: have its best graphics found, or point at one, and get original graphics that move the same way ([below](#learning-from-a-video)).
-6. **Use it in a video**, a new one or one there is. The video gets a copy of its own, edited in the editor's Properties with its own words, pictures, length, look, place and size.
+5. **Learn** one from a video, on this computer or public on YouTube: have its best graphics found, or point at one, and get original graphics that move the same way ([below](#learning-from-a-video)).
+6. **Research** a subject: have successful channels found, and original graphics made from the techniques they share, to keep or discard ([below](#researching-a-subject)).
+7. **Use it in a video**, a new one or one there is. The video gets a copy of its own, edited in the editor's Properties with its own words, pictures, length, look, place and size.
 
 Seven starters come with the app.
 They are ordinary graphics: they can be changed, varied and deleted, and one that was deleted does not come back.
@@ -80,7 +81,7 @@ Two requests are worked on together and ten may wait; one more is refused.
 Two changes to one graphic are made one after the other, each from what the one before left.
 Making, changing or varying one graphic takes at most five calls, corrections and failed ones included; what studying and searching a video take is [below](#learning-from-a-video). A call may use at most USD 3 at list prices.
 The CLI looks at its ceiling between answers and lets the one that passes it end, so it is told to stop at USD 2 and an answer is kept to 32,000 tokens.
-A call is stopped after six minutes.
+A call is stopped after ten minutes, and a design that took so long is asked for once more with less thinking, within the same five calls.
 There is no total and no budget for a person to set.
 A request that fails says why and stops nothing else, and one whose server stopped is told as that and never sent again by itself.
 A correction never replaces what the person saved in the meantime, and a change keeps what they set by hand while it was being made.
@@ -159,6 +160,55 @@ One search looks through a video at a time, and a request that is refused change
 A video that holds fewer graphics than were asked for is told as that.
 A graphic that cannot be made is told with its reason and stops no other; a failure every further call would meet, such as a used-up plan, stops the search.
 
+## Public videos on YouTube
+
+A person can name a public YouTube video by its address instead of choosing a file (#530).
+It is another source of the same thing: a stored reference holds a `file` or a `web` video, and finding, studying, correcting, making and refining are the steps above.
+
+- **What the address is** is read strictly (`youtube.ts`): only YouTube's own hosts and an id of the right shape, and `t=` becomes the suggested moment.
+- **Whether it is public** is asked of YouTube's oEmbed answer, once, at one fixed address and following no redirect. It gives the title, the channel and the shape. A video that is private, removed or may not be shown elsewhere is told as that, and nothing is tried another way. That answer does not tell an unlisted video from a public one; Gemini takes only public ones and refuses it.
+- **It is watched by Google's Gemini** (`gemini.ts`), which takes a public address, under Google's terms. CreatorBrio never downloads a video, a picture or a caption of it. Looking through a whole video is one request at one picture a second; studying at most eight seconds is one request at 24 pictures a second.
+- **What Gemini is sent** is the address, the seconds, our instructions, what the person asked to look for in this video, and what Gemini itself saw there before. Never a local video, a brand, a script, the library, or the subject of a research.
+- **It plays** in YouTube's own player without cookies, loaded only when the person presses play. That player is the one other site a page of CreatorBrio may frame (`frame-src` in `next.config.ts`).
+- **The graphic says** the title, the channel, the seconds and the address, with a link to the moment. The channel's name is taken out of the description and is one of the things a design may not hold; a name of one word that may be an ordinary one is not told apart at the start of a graphic's name or description, or in its tags.
+
+**It is less exact than a video on this computer**, and the page says so where a video is chosen.
+In a trial on public references, blind judges preferred the graphics made from Claude's reading of the file in each of the four comparisons.
+Gemini's descriptions had the right ideas and lacked detail: how many and how large things are, slow movement during a hold, what draws back before it moves, and what an exit covers.
+The instructions for a video now ask for each of these (`MISSED` in `technique.ts`), which has not been measured yet.
+A graphic of a video on the web is also not compared with the original when the designer looks at its own work, because there are no pictures of it here; the person compares the two on the page.
+
+**Gemini is often overloaded**, and an answer can take more than five minutes to begin, so Node's own `fetch`, which gives up at five, is not used.
+A request has ten minutes and is sent at most four times, half a minute, two and five minutes apart, or later when Google says so.
+After that the work stops with everything kept, and goes on when the person says so; the same holds when the day's allowance is used up or the key is refused.
+A refusal of one video is final for that video.
+One request for a video on the web is worked on at a time, so the other place in the queue stays free for graphics asked for in words.
+
+It needs `GEMINI_API_KEY` in `.env.local`, meant to be a key of a Google AI Studio project **without billing**, which cannot be charged.
+On that free plan Google may use what it is sent to improve its products, which every button that sends something says.
+The key is a provider secret like the others ([design-agent.md](design-agent.md#provider-keys-and-the-legacy-profile)): no Claude process has it in its environment, and it is sent only in a header to Google.
+`GET /api/status` says only whether one is set (`webVideos.configured`).
+`CREATORBRIO_WATCH_STANDIN` puts a server on this computer in the place of YouTube and Gemini, for tests; any other address is ignored.
+
+## Researching a subject
+
+A person says what their videos are about, and gets a set of original graphics made from what successful channels in it do (#530).
+`research.ts` holds what Claude does, `jobs.ts` the steps, and `research-store.ts` what is kept.
+
+1. **Finding videos** (one Claude call with its web search): channels that are successful with the subject and known for design, and videos of theirs, with the reason for each. Nothing of the answer is taken at its word: YouTube must know the video as public and name the same channel, and the title kept is YouTube's. At most two of a channel and six in all.
+2. **Looking through** each video (one Gemini request each). One that may not be opened says so and stops nothing. When not one gave an answer that could be used, the research stops and can be gone on with.
+3. **Choosing** (one Claude call): distinct techniques that are useful for the subject. The same technique seen in several videos is one choice that names all its places, which speaks for it, and one the library already covers is left out. The names and descriptions of the library's graphics go to Claude for this, and never to Gemini.
+4. **Making** each, best first, exactly as from a video: studied, described, made, filed in a collection with the subject's name, for every brand unless the person said otherwise.
+
+The person then sees each graphic with why it was chosen and where it was seen, and **keeps or discards** it.
+Discarding deletes it from the library; a video that uses it keeps its own copy. One that was kept is an ordinary graphic, deleted on its own page.
+While a research works on an animation, studying or making that one by hand is refused, so nothing is paid for twice.
+
+Every step is kept as it ends, so a stop, an overload or a restart loses at most the one request that was under way, and **Go on** repeats nothing that was kept.
+It never goes on by itself, and nothing is ever researched without being asked for: there is no schedule.
+With the usual six graphics it takes at most 32 calls to Claude, on the subscription, and 12 requests to Gemini besides those asked again.
+How good a channel's graphics are cannot be told from a web search, so they are judged only when its video is looked through.
+
 ## Safety
 
 - A design, its content and its style are read field by field: colours, path data, input names and easing against strict patterns, every number in a range, every list bounded. Words are escaped. Nothing written in one can become a rule, an address or markup.
@@ -175,15 +225,17 @@ A graphic that cannot be made is told with its reason and stops no other; a fail
 | File | What it holds |
 |---|---|
 | `data/motion-graphics/<id>.json` | One graphic with its earlier versions. A damaged file hides that graphic only, and the page says so |
-| `data/motion-references/<id>.json` | One video that was studied: where it is, what was read from it and what was made. No picture of it |
+| `data/motion-references/<id>.json` | One video that was studied: where it is, or its public address, title and channel, what was read from it and what was made. No picture of it |
+| `data/motion-research/<id>.json` | One subject that was researched: the videos and why, what was seen in them, what was chosen, what was made and what the person decided |
 | `data/motion-library.json` | Which starters were put in the library |
 | `data/motion-jobs.json` | The latest requests, with what each used. A damaged file is set aside beside the new one when something is asked for next. Also what each month used, which then starts again |
 
 ## API
 
 Under `/api/video/motion`, documented in `api.ts`: `graphics` (list, copy), `graphics/[id]` (read, change by hand, delete), its `restore` and `preview`, `preview` (one being edited), `pictures` (add, see), `jobs` and `jobs/[id]` (ask, follow, stop, dismiss).
-Videos to learn from (`references-api.ts`): `references` (list, choose by path), `references/[id]` (read, correct a description, forget), its `video` (play it, in parts) and `pictures` (a stretch as one picture).
+Videos to learn from (`references-api.ts`): `references` (list, choose by path or by public address), `references/[id]` (read, correct a description, forget), its `video` (play it, in parts) and `pictures` (a stretch as one picture).
 Studying (`study`), looking through (`search`) and making from a description (`create` with `referenceId` and `animationId`) are requests like any other, sent to `jobs`.
+Researching (`research-api.ts`): `research` (list) and `research/[id]` (read, keep or discard a graphic, forget); beginning one and going on with it are requests of the kind `research`, sent to `jobs`.
 A correction names the reading it was made on and is refused with `description_changed` when there is a newer one.
 A save by hand names the version it was made on and is refused with `graphic_changed` when that is no longer the current one.
 
@@ -195,10 +247,9 @@ The media a graphic shows are inputs of the render plan like any clip's, so thei
 
 ## What the next assignments build on
 
-- **Building a library from a domain (#530)** finds videos on the web and studies them as #529 studies a local one: a source of a reference video, not another way to learn. It creates graphics through the same store, with collections, tags and `editorial` to file them by.
 - **Choosing graphics automatically (#531)** reads `editorial` (its purpose, when to use it and when not, mood and energy), its category and its typed inputs, and places one with `placeGraphic()`. A brand's own preferences for pace and energy come between the video's settings and the graphic's there.
 
-None of that exists yet, and nothing here is a stub for it.
+That does not exist yet, and nothing here is a stub for it.
 
 ## Known limits
 
@@ -212,6 +263,9 @@ None of that exists yet, and nothing here is a stub for it.
 - A graphic is changed as a whole, in words or by its properties; there is no layer or keyframe editor.
 - Movement is read from pictures up to thirty times a second, so a time is right to about a tenth of a second and how a movement settles is an estimate. A softly settling movement looks finished about halfway through its time, so the designer is told to give it longer than was read.
   The person's corrections win over it.
+- A graphic learned from a video on the web needs a closer look before it is used than one learned from a file ([above](#public-videos-on-youtube)). Its times are Gemini's, and the length of a video is what Gemini said it is.
+- Gemini's free plan limits how much can be watched in a day, and Google changes the limits. A video that is too long to be looked through at once can still have a moment of it studied.
+- Only YouTube's addresses can be named.
 - A search sees one picture every half second to two seconds, and fewer in a video over 36 minutes: a graphic that is there for less can be missed. Going to its moment finds it.
 - A graphic longer than eight seconds is studied in its first eight.
 - What the format cannot do, such as one shape turning into another or a camera moving through a scene, is replaced by something that feels alike, and the description says so.

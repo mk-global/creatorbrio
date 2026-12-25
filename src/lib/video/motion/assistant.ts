@@ -36,8 +36,8 @@ import { DESIGN_SCHEMA, DESIGNER_PROMPT, REVIEW_PROMPT, REVIEW_SCHEMA } from "./
 import { type CanvasLayout, type ImageValue, type MotionDesign, type MotionGraphic, type MotionValues } from "./types";
 
 export const MOTION_MODEL = "opus";
-/** How long one call may take: several times what one normally does. */
-const TIMEOUT_MS = 360_000;
+/** How long one call may take: several times what one normally does. An ambitious graphic has been seen to need more than six minutes. */
+const TIMEOUT_MS = 600_000;
 /**
  * One call may use at most USD 3 at list prices (the founder's limit). The CLI looks at its
  * ceiling between answers and lets the one that passes it end, so it stops at 2 and an answer
@@ -57,6 +57,8 @@ export interface MotionCall {
   /** Pictures it can read, by file name. */
   files: ReadonlyMap<string, Buffer>;
   effort: "low" | "medium";
+  /** It searches the web and reads nothing else (#530). */
+  web?: true;
   signal: AbortSignal;
   /** Told what the call used, once, when it is known. */
   used?(call: CallUsage): void;
@@ -72,7 +74,7 @@ export type MotionCaller = (call: MotionCall) => Promise<unknown>;
 
 /** Why a graphic could not be made, in words for the person. */
 export class MotionFailure extends Error {
-  constructor(readonly code: "assistant_unavailable" | "assistant_failed" | "no_subscription" | "paid_usage" | "plan_limit" | "timed_out" | "design_refused" | "pictures_refused" | "cancelled", message: string) {
+  constructor(readonly code: "assistant_unavailable" | "assistant_failed" | "no_subscription" | "paid_usage" | "plan_limit" | "timed_out" | "design_refused" | "pictures_refused" | "web_search_refused" | "cancelled", message: string) {
     super(message);
   }
 }
@@ -85,13 +87,13 @@ const REFUSED = {
 } as const;
 
 /** The Claude CLI as the designer's caller: the chosen model and effort, the person's subscription, nothing from their settings. */
-export const claudeMotionCaller = (model = MOTION_MODEL): MotionCaller => async ({ system, schema, input, files, effort, signal, used }) => {
+export const claudeMotionCaller = (model = MOTION_MODEL): MotionCaller => async ({ system, schema, input, files, effort, web, signal, used }) => {
   // Resolved, because the CLI compares the pictures' real place with the folder it may read.
   const workDir = await realpath(await mkdtemp(path.join(/*turbopackIgnore: true*/ os.tmpdir(), "creatorbrio-motion-")));
   try {
     for (const [name, bytes] of files) await writeFile(path.join(/*turbopackIgnore: true*/ workDir, name), bytes);
     const listed = [...files.keys()].map((name) => `- ${path.join(/*turbopackIgnore: true*/ workDir, name)}`);
-    const args = [...structuredClaudeArgs(workDir, { systemPrompt: system, schema, budgetUsd: CAP_USD, stream: true }), "--model", model, "--effort", effort];
+    const args = [...structuredClaudeArgs(workDir, { systemPrompt: system, schema, budgetUsd: CAP_USD, stream: true, ...(web ? { tools: "web-search" as const } : {}) }), "--model", model, "--effort", effort];
     const env = { ...process.env };
     for (const name of OVERRIDE_VARIABLES) delete env[name];
     env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(ANSWER_TOKENS);
@@ -109,9 +111,10 @@ export const claudeMotionCaller = (model = MOTION_MODEL): MotionCaller => async 
     if (outcome.timedOut) throw new MotionFailure("timed_out", "This took too long. Try again, or describe something simpler.");
     // An answer about pictures it was not allowed to open is a guess.
     if (files.size > 0 && (result?.permission_denials?.length ?? 0) > 0) throw new MotionFailure("pictures_refused", "Claude was not allowed to open the pictures, so nothing was taken from its answer. Try again, and update Claude Code if it happens again.");
+    if (web && (result?.permission_denials?.length ?? 0) > 0) throw new MotionFailure("web_search_refused", "Claude's web search is not available on this connection, so no videos can be looked for. You can still name a video yourself.");
     if (outcome.exitCode === 0 && result && !result.is_error && result.structured_output !== undefined) return result.structured_output;
     if (call.atLimit) throw new MotionFailure("plan_limit", "Your Claude plan is at its limit. Try again when it resets.");
-    throw new MotionFailure(result && (result.total_cost_usd ?? 0) > 0 ? "assistant_failed" : "assistant_unavailable", result && (result.total_cost_usd ?? 0) > 0 ? "Claude did not finish this graphic. Try again." : "Claude did not answer. Check that Claude Code is signed in and has usage left.");
+    throw new MotionFailure(result && (result.total_cost_usd ?? 0) > 0 ? "assistant_failed" : "assistant_unavailable", result && (result.total_cost_usd ?? 0) > 0 ? "Claude did not finish its answer. Try again." : "Claude did not answer. Check that Claude Code is signed in and has usage left.");
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }
@@ -175,10 +178,18 @@ export async function makeGraphic(request: MotionRequest, hooks: MakerHooks, opt
   let answer: Record<string, unknown> = {};
   let made: Made | null = null;
   let problems: string[] = [];
+  let effort: MotionCall["effort"] = request.kind === "change" ? "low" : "medium";
   for (let attempt = 0; attempt <= REPAIRS && !made; attempt++) {
     if (attempt > 0) hooks.onStage("checking");
-    const input = attempt === 0 ? asked : `${asked}\n\nYOUR LAST DESIGN could not be drawn:\n${JSON.stringify(answer.design)}\n\nWHY:\n${problems.join("\n")}\n\nReturn the whole answer again with this put right.`;
-    answer = asObject(await caller({ system: DESIGNER_PROMPT, schema: DESIGN_SCHEMA, input, files: new Map(), effort: request.kind === "change" ? "low" : "medium", signal }));
+    const input = problems.length === 0 ? asked : `${asked}\n\nYOUR LAST DESIGN could not be drawn:\n${JSON.stringify(answer.design)}\n\nWHY:\n${problems.join("\n")}\n\nReturn the whole answer again with this put right.`;
+    try {
+      answer = asObject(await caller({ system: DESIGNER_PROMPT, schema: DESIGN_SCHEMA, input, files: new Map(), effort, signal }));
+    } catch (error) {
+      // An ambitious graphic can be thought about for too long: asked once more, to be drawn sooner.
+      if (!(error instanceof MotionFailure && error.code === "timed_out") || effort === "low") throw error;
+      effort = "low";
+      continue;
+    }
     const read = drawable(answer.design, pictures);
     const copied = copiedBy(answer, request);
     if (read.ok && copied.length === 0) made = read;

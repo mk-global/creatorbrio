@@ -42,7 +42,7 @@ export function useMotionLibrary(): MotionLibraryState {
       for (const job of read.jobs) {
         if (job.status === "running") working.current.add(job.id);
         else if (working.current.delete(job.id) && job.status === "done") {
-          if (job.kind === "search" && job.note) toast(job.note);
+          if ((job.kind === "search" || job.kind === "research") && job.note) toast(job.note);
           const name = read.graphics.find((g) => g.id === job.resultId)?.name;
           if (name) toast(`${name} is ready.`);
         }
@@ -146,3 +146,6 @@ export function useDraftPreview(id: string, state: string, layout: CanvasLayout,
   const sameShape = result.key.startsWith(`${id}@`) && result.key.includes(`@${layout}@`);
   return { preview: sameShape ? result.preview : null, error: result.key === key ? result.error : null, busy: result.key !== key };
 }
+
+/** Opens a video that animations are learned from: at a moment its address named, or with one of its animations in view. */
+export type OnLearn = (referenceId: string, to?: { replace?: boolean; atUs?: number | null; animationId?: string }) => void;

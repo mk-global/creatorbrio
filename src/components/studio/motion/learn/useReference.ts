@@ -13,7 +13,8 @@ export function useReference(id: string, jobs: readonly MotionJob[]) {
   const api = useStudioApi();
   const [reference, setReference] = useState<ReferenceView | null>(null);
   const [error, setError] = useState<{ missing: boolean; message: string } | null>(null);
-  const about = jobs.filter((j) => j.reference?.id === id);
+  // A research is about this video only while it works on it.
+  const about = jobs.filter((j) => j.reference?.id === id && (j.kind !== "research" || j.status === "running"));
   const stamp = about.map((j) => `${j.id}${j.status}${j.stage}${j.resultId}${j.progress?.done}`).join();
   // Answers can arrive out of order; only the newest question's is shown.
   const asked = useRef(0);
