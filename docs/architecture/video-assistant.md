@@ -48,7 +48,7 @@ Every improvement is worked into a copy of the plan and tried before it is shown
 The person makes one, several or all.
 They are one change, made like any request, with the same questions first, and it is one step to undo.
 An improvement is left out and told when the words, scene, picture or setting it would replace was changed since the review, so nothing is put over newer work.
-One that no longer fits with the others, for example because its scene is removed by another, is told by its title and stays on offer.
+An improvement is made whole or not at all: one that no longer fits with the others, because something it changes was removed or replaced by an earlier one, is left out with every part of it, is told by its title and stays on offer.
 A review clears a graphic only when it still shows the words a new one starts with; what a person wrote or placed is taken away only when they ask.
 Before it is made the video is kept as a named version (`before-<turn>`), and **Go back to the video before this** brings it back after any number of later changes, also after the video was closed; that too is one step, which can be undone.
 
@@ -62,10 +62,11 @@ Most changes are made at once, because they cost nothing and one press takes the
 It asks before it
 
 - replaces clips the creator edited by hand in a scene it has to cut again,
-- changes or takes away words the creator typed in the script, unless everything the request comes to is about that line, or they had highlighted most of it; an idea of a review always asks,
+- changes or takes away words the creator typed in the script, or the title they gave a scene, when the request comes to more than that line or title and they had not highlighted most of the line; an improvement of a review always asks,
 - gives a video made before #554 the newer cut, which cuts all of it again,
 - has more than 1,200 characters or three scenes narrated again by a voice that may charge, or more than is left of the video's narration limit.
 
+Until then nothing has changed, and the panel says so and lists what would.
 What is tried before the question is what a yes to it does, so a yes can be kept.
 A scene a yes gives up is handed back to automatic production as it stands: it keeps its place, and what lies over or after it, until it is made again.
 A yes covers the scenes named in the question: if another was edited by hand meanwhile, it asks again.

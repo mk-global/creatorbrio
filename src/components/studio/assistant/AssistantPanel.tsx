@@ -150,7 +150,7 @@ export function AssistantPanel({ run, refreshRun, words, onWordsUsed }: { run: A
           </button>
         </div>
         <p className="mt-1.5 text-[11px] leading-snug text-muted-foreground">
-          Your words, the script, what the video was asked to be, your brand&apos;s Video Playbook and notes on the footage go to Claude on your subscription. No picture or sound does.
+          Your words, the script and the words on screen, what the video was asked to be, your brand&apos;s Video Playbook and notes on the footage go to Claude on your subscription. No picture or sound does.
         </p>
       </form>
     </div>

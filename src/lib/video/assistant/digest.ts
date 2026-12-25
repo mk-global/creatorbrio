@@ -14,7 +14,7 @@ import { sceneAt, sceneRanges } from "@/lib/video/studio/story";
 import type { Clip, Production, Scene, SourceRange, VideoClip } from "@/types/production";
 import type { MediaUnderstanding } from "@/types/understanding";
 import type { Refs } from "./changes";
-import { flat } from "./draft";
+import { flat, titleOf } from "./draft";
 import type { AssistantContext, AssistantTurn } from "./types";
 
 const TURNS_READ = 8;
@@ -174,6 +174,7 @@ export function digest({ doc, context, refs, watched, turns, findings, asked, fo
       scene.cut?.filmSound ? `film sound ${scene.cut.filmSound}` : null,
       scene.cut?.voiceDb ? `narrator ${scene.cut.voiceDb < 0 ? "quieter" : "louder"} than usual` : null,
       scene.captions.hidden ? "captions hidden" : null,
+      typed.has(titleOf(scene.id)) ? `titled "${flat(scene.title)}" by the creator` : null,
       held ? `HAND-EDITED (${held})` : null,
     ].filter(Boolean);
     script.push(`${nameOf(refs.scenes, scene.id)} ${range ? `${clock(range.start, doc)}-${clock(range.end, doc)}` : "not placed yet"} [${kind}]${more.length > 0 ? ` (${more.join("; ")})` : ""}`);

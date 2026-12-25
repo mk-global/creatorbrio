@@ -4,6 +4,8 @@
  * pictures stay and what the captions hold. Counted from the timeline, so a
  * review does not have to guess it from the script.
  */
+import { spokenLines } from "@/lib/video/autopilot/narration";
+import { narratableClaimIds } from "@/lib/video/production/claims";
 import { spokenWords } from "@/lib/video/production/narration";
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import type { Clip, Production } from "@/types/production";
@@ -47,10 +49,11 @@ export function measuresOf(doc: Production): string[] {
     out.push(`The narrator speaks for ${Math.round((talk.reduce((n, t) => n + t.end - t.start, 0) / end) * 100)}% of the video. Longest without a rest of ${REST_S} s: ${[...talk].sort((a, b) => b.end - b.start - (a.end - a.start)).slice(0, 3).map((t) => `${at(t)} (${s(t.end - t.start)})`).join(", ")}.`);
     const rests = talk.slice(1).map((t, i) => ({ start: talk[i].end, end: t.start }));
     out.push(`Rests from the narrator: ${rests.length === 0 ? "none" : rests.map((r) => `${at(r)} (${s(r.end - r.start)})`).slice(0, 30).join(", ")}. After the last word: ${s(end - talk[talk.length - 1].end)}.`);
-    const pace = scenes.flatMap((scene) => {
+    const ok = narratableClaimIds(doc);
+    const pace = scenes.flatMap((scene, i) => {
       const heard = voice.filter((c) => c.sceneId === scene.id).reduce((n, c) => n + c.duration, 0);
-      const words = scene.scriptLineIds.reduce((n, id) => n + (lines.get(id) && !lines.get(id)!.spoken ? spokenWords(lines.get(id)!.text).length : 0), 0);
-      return heard > 0 && words > 0 ? [Math.round((words / heard) * fps * 60)] : [];
+      const words = spokenLines(doc, scene, ok).reduce((n, line) => n + spokenWords(line.text).length, 0);
+      return heard > 0 && words > 0 ? [`S${i + 1} ${Math.round((words / heard) * fps * 60)}`] : [];
     });
     if (pace.length > 0) out.push(`Pace of the voice, scene by scene, in words a minute: ${pace.join(", ")}.`);
   }

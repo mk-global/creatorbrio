@@ -65,7 +65,10 @@ function Turn({ turn, last, ...p }: { turn: AssistantTurn; last: boolean } & Omi
           </p>
         ) : (
           <>
-            {turn.reply && <p className="whitespace-pre-wrap break-words">{turn.reply}</p>}
+            {/* What is told as done is not said before it is: a yes is still to come, or never came. */}
+            {turn.reply && !((turn.state === "asking" || turn.state === "declined") && !turn.review) && <p className="whitespace-pre-wrap break-words">{turn.reply}</p>}
+            {turn.state === "asking" && turn.changes.length > 0 && <p>Nothing has changed yet. This would be done:</p>}
+            {turn.state === "declined" && turn.changes.length > 0 && <p>Not done:</p>}
             {turn.error && <p className="text-destructive">{turn.error}</p>}
             {turn.review && <ReviewView review={turn.review} disabled={p.disabled || p.busy || turn.state === "asking"} onApply={(ideas) => p.onAnswer(turn.id, "apply", ideas)} />}
             <Changes changes={turn.changes} />

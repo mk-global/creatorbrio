@@ -46,6 +46,7 @@ export function followLabel(run: Pick<AutopilotRunView, "active" | "state" | "re
     const step = run.progress?.current;
     return step === "narrate" && narrates ? "Speaking the new words…" : step === "render" || step === "check-render" ? "Making the finished video…" : "Fitting the video to the change…";
   }
+  if (run.state === "paused_for_history") return "The preview is up to date. The finished video is made again after your next change, or when you press Continue.";
   if (run.renderDue) return `The preview is up to date. ${RENDER_DUE}`;
   return null;
 }

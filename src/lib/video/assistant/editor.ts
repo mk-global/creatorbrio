@@ -35,7 +35,7 @@ import { jsonObject, clean } from "../library/understanding/answer";
 import { claudeUnderstandingCaller, type UnderstandingCaller } from "../library/understanding/caller";
 import { MAX_CHANGES, narrationFor, readChange, work, type Change, type Finder, type FoundFilm, type Picks, type Refs } from "./changes";
 import { aboutOf, clipInWords, clock, digest, filmShown, neverWrittenOver, refsOf } from "./digest";
-import { changedScenes, draftOf, draftOps, flat, handmade, keptByHand, linesOf, relaid, typedLines, typedLost, type Draft } from "./draft";
+import { changedScenes, draftOf, draftOps, flat, handmade, keptByHand, linesOf, relaid, titleOf, typedLines, typedLost, typedTitles, type Draft } from "./draft";
 import { measuresOf } from "./measures";
 import { ASSISTANT_PROMPT, PICK_PROMPT, repairInput, REVIEW_ASK, REVIEW_PICK_PROMPT, REVIEW_PROMPT, reviewRepairInput } from "./prompt";
 import { ASSISTANT_LIMITS, REVIEW_LIMITS, type AssistantContext, type ReviewIdea, type AssistantTurn, type AssistantView, type WorkStage } from "./types";
@@ -159,13 +159,27 @@ const ownChanges = (turns: readonly StoredTurn[]): Set<string> => new Set(turns.
 /** A turn that came to nothing. */
 const UNDONE = { state: "failed", stage: null, changeSetId: null, changes: [], missed: [], narration: null, lesson: null, proposal: undefined, kept: undefined, from: undefined } as const;
 
-/** A review's changes without the ideas about something that was changed since, and which those are. */
-function stillMeant(asked: Asked & { owners: string[] }, holds: readonly boolean[]): { live: Asked & { owners: string[] }; stale: string[] } {
-  const stale = new Set(asked.owners.filter((_, i) => !holds[i]));
-  const at = asked.changes.flatMap((_, i) => (stale.has(asked.owners[i]) ? [] : [i]));
+/** A review's changes without some of its ideas, and which those are: an idea is made whole or left out whole. */
+type OfReview = Asked & { owners: string[] };
+function without(asked: OfReview, out: (i: number) => boolean): { live: OfReview; left: string[] } {
+  const left = new Set(asked.owners.filter((_, i) => out(i)));
+  const at = asked.changes.flatMap((_, i) => (left.has(asked.owners[i]) ? [] : [i]));
   const picks = new Map(at.flatMap((from, to): Array<[number, FoundFilm]> => (asked.picks.has(from) ? [[to, asked.picks.get(from)!]] : [])));
-  return { live: { ...asked, picks, changes: at.map((i) => asked.changes[i]), was: at.map((i) => asked.was[i]), owners: at.map((i) => asked.owners[i]) }, stale: [...stale] };
+  return { live: { ...asked, picks, changes: at.map((i) => asked.changes[i]), was: at.map((i) => asked.was[i]), owners: at.map((i) => asked.owners[i]) }, left: [...left] };
 }
+
+/** What a change puts something in the place of: two ideas that do so for the same thing cannot both be made. Null for one that only adds. */
+function placeOf(change: Change): string | null {
+  if (change.do === "add_line" || change.do === "moment" || change.do === "quote") return null;
+  if ("line" in change) return `${change.do === "remove_line" ? "rewrite" : change.do === "card" || change.do === "plain_picture" ? "footage" : change.do} ${change.line}`;
+  return `${change.do} ${"clip" in change ? change.clip : "scene" in change ? change.scene : ""}`;
+}
+
+/** Whether a change replaces what an earlier idea does. */
+const taken = ({ changes, owners }: OfReview) => (i: number): boolean => {
+  const place = placeOf(changes[i]);
+  return place !== null && changes.some((c, k) => k < i && owners[k] !== owners[i] && placeOf(c) === place);
+};
 
 /** Whether the video's voice says a line in a tone; a video whose voice is not chosen yet may get one that does. */
 function saysTones({ voice }: Production): boolean {
@@ -484,14 +498,14 @@ export class VideoAssistant {
 
   /** The video as the model reads it, with what its labels stand for. */
   private async written(productionId: string, turn: StoredTurn, context: AssistantContext, whole = false) {
-    const { doc, status, last: step } = await this.read(productionId);
+    const { doc, status, history, last: step } = await this.read(productionId);
     const turns = await this.stored(productionId);
     const own = ownChanges(turns);
     const last = step && (step.changeSetIds.some((id) => own.has(id)) ? ("yours" as const) : step.runId !== null ? ("automatic" as const) : ("by hand" as const));
     const refs = refsOf(doc, context);
     const used = [...new Set(filmShown(doc).map((r) => r.mediaId))];
     const watched = await this.deps.understood(used).catch(() => []);
-    const input = digest({ doc, context, refs, watched, turns: turns.filter((t) => t.id !== turn.id).map((t) => viewOf(t, turns)), findings: status.report?.findings ?? [], asked: whole ? REVIEW_ASK : turn.asked, footage: status.run.source !== undefined, tones: saysTones(doc), typed: typedLines(doc, own), last: whole ? null : last, ...(whole ? { measured: measuresOf(doc) } : {}) });
+    const input = digest({ doc, context, refs, watched, turns: turns.filter((t) => t.id !== turn.id).map((t) => viewOf(t, turns)), findings: status.report?.findings ?? [], asked: whole ? REVIEW_ASK : turn.asked, footage: status.run.source !== undefined, tones: saysTones(doc), typed: new Set([...typedLines(doc, own), ...typedTitles(history.undo, own)]), last: whole ? null : last, ...(whole ? { measured: measuresOf(doc) } : {}) });
     return { doc, refs, input };
   }
 
@@ -546,6 +560,8 @@ export class VideoAssistant {
           refused.push({ idea: raw[i], why: why.map((w) => `"${idea.title}": ${w}`) });
           continue;
         }
+        // One already there, sent again with those it was asked to put right.
+        if (kept.some((k) => JSON.stringify(k.changes) === JSON.stringify(idea.changes))) continue;
         const id = `idea-${ideas.length + 1}`;
         ideas.push({ id, title: idea.title, sceneId: idea.scene, problem: idea.problem, fix: fix || idea.fix, changes: made.changes, narration: this.narrationOf(made.draft, status.run.budget.narrationCapCharacters ?? 0), made: false });
         kept.push({ id, changes: idea.changes, picks: [...picks], was: idea.changes.map((c) => replacedBy(doc, c, refs)) });
@@ -692,20 +708,19 @@ export class VideoAssistant {
     const layout = relaid(draft);
     const kept = new Set(draft.scenes.map((s) => s.id));
     const over = (at: number) => (doc.storyboard?.scenes ?? []).find((s) => !kept.has(s.id) && doc.timeline.tracks.some((t) => (t.clips as Clip[]).some((c) => c.sceneId === s.id && c.start <= at && c.start + c.duration > at)));
-    const notes = (layout?.apart ?? []).flatMap(({ clip, start }) => (over(clip.start) ? [`What you placed over “${over(clip.start)!.title}” by hand, ${clipInWords(clip)}, now starts at ${clock(start, doc)}`] : []));
+    const notes = (layout?.apart ?? []).flatMap(({ clip, start }) => (over(clip.start) ? [`What you placed over “${flat(over(clip.start)!.title)}” by hand, ${clipInWords(clip)}, now starts at ${clock(start, doc)}`] : []));
     return { draft, ...worked, changes: [...worked.changes, ...notes], ops: [...draftOps(draft, replace), ...(layout?.ops ?? [])], blocked: layout?.blocked ?? [] };
   }
 
-  /** Tells of a review's ideas what was not made, by their titles: what was changed since (`stale`), and what did not fit with the others. Counts none as made of which nothing was. */
-  private async unfit(productionId: string, turn: StoredTurn, owners: readonly string[], failed: readonly number[], stale: readonly string[]): Promise<string[]> {
-    const made = new Set(owners.filter((_, i) => !failed.includes(i)));
-    if (turn.from) turn.from = { ...turn.from, ideas: [...made] };
-    if (failed.length === 0 && stale.length === 0) return [];
+  /** Tells of a review's ideas what was not made, by their titles: what was changed since (`stale`), and what did not fit with the others. Only the `made` ones count as made. */
+  private async unfit(productionId: string, turn: StoredTurn, made: readonly string[], unfitting: readonly string[], stale: readonly string[]): Promise<string[]> {
+    if (turn.from) turn.from = { ...turn.from, ideas: [...new Set(made)] };
+    if (unfitting.length === 0 && stale.length === 0) return [];
     const { turns } = await readDataSafe<Stored>(fileOf(productionId), { turns: [] });
     const review = turns.find((t) => t.id === turn.from?.turnId) ?? turn;
     return [
       ...stale.map((id) => `“${titleIn(review, id)}”, because that part of the video was changed since the review`),
-      ...[...new Set(failed.map((i) => owners[i]))].map((id) => `${made.has(id) ? "Part of " : ""}“${titleIn(review, id)}”, because it no longer fits with the other changes`),
+      ...unfitting.map((id) => `“${titleIn(review, id)}”, because it no longer fits with the other changes`),
     ];
   }
 
@@ -721,20 +736,37 @@ export class VideoAssistant {
     const { source } = status.run;
     const finder = source ? this.deps.finder({ collectionId: source.collectionId, mediaIds: source.mediaIds ?? null }) : NO_FILM;
     for (let attempt = 0; attempt < COMMIT_TRIES; attempt++) {
-      const { doc, status: now } = await this.read(productionId);
+      const { doc, status: now, history } = await this.read(productionId);
       // Stopped meanwhile: the plan would change and nothing would make its picture and sound.
       if (!this.deps.follows(now.run.state)) throw new Unable(`${NOT_FOLLOWED} ask again.`);
       const holds = asked.changes.map((c, i) => unchanged(doc, c, asked.refs, asked.was[i]));
-      const { live, stale } = asked.owners ? stillMeant({ ...asked, owners: asked.owners }, holds) : { live: asked, stale: [] };
+      const meant = asked.owners ? without({ ...asked, owners: asked.owners }, (i) => !holds[i]) : { live: asked, left: [] };
+      const stale = meant.left;
+      let live: Asked = meant.live;
       if (stale.length > 0 && live.changes.length === 0) throw new Unable("That part of the video was changed since this review, so nothing changed. Review the video again.");
       if (!asked.owners && !holds.every(Boolean)) throw new Unable("That part of the video was changed since you asked, so nothing was put over it. Ask again.");
       // What is tried before a question is what a yes to it would do, so no yes is asked for that could not be kept.
-      const made = await this.make(doc, live.changes, live.picks, live.refs, finder, agreed ?? "all");
+      const make = (of: Asked) => this.make(doc, of.changes, of.picks, of.refs, finder, agreed ?? "all");
+      const unfitting: string[] = [];
+      if (live.owners) {
+        const { live: apart, left } = without({ ...live, owners: live.owners }, taken({ ...live, owners: live.owners }));
+        live = apart;
+        unfitting.push(...left);
+      }
+      let made = await make(live);
+      // An idea one change of which cannot be made beside the others is left out whole, and the rest worked in anew.
+      while (live.owners && made.failed.length > 0) {
+        const { failed } = made;
+        const { live: apart, left } = without({ ...live, owners: live.owners }, (i) => failed.includes(i));
+        live = apart;
+        unfitting.push(...left);
+        made = await make(live);
+      }
       const held = handmade(made.draft).map((h) => h.scene.id);
       if (signal.aborted) throw new Unable("Stopped.");
       const last = giveUp !== null || agreed !== null;
       if (made.problems.length > 0 && !last) return made.problems;
-      const unfit = live.owners ? await this.unfit(productionId, turn, live.owners, made.failed, stale) : made.problems;
+      const unfit = live.owners ? await this.unfit(productionId, turn, live.owners, unfitting, stale) : made.problems;
       const told = [...missed, ...unfit, ...keptByHand(made.draft)].map((p) => sentence(p));
       if (made.ops.length === 0) {
         if (!last) return ["the changes leave the video exactly as it is"];
@@ -759,7 +791,8 @@ export class VideoAssistant {
       const length = lengthNote(made.draft, narration !== null);
       const result: Partial<StoredTurn> = { stage: null, reply: asked.reply || null, changes: [...made.changes, ...(length ? [length] : [])], missed: told, narration, lesson: asked.lesson };
       const byHand = held;
-      const typed = typedLost(made.draft, typedLines(doc, ownChanges(await this.stored(productionId))), asked.owners ? {} : { line: onlyLine(asked), highlighted: asked.words });
+      const own = ownChanges(await this.stored(productionId));
+      const typed = typedLost(made.draft, new Set([...typedLines(doc, own), ...typedTitles(history.undo, own)]), asked.owners ? {} : { only: onlyAbout(asked), highlighted: asked.words });
       // A yes given before something else was edited by hand is not a yes to losing that too.
       const asks = agreed && byHand.every((id) => agreed.has(id)) ? null : askFirst(made.draft, typed, narration, (now.run.budget.narrationCapCharacters ?? 0) - now.run.budget.narrationCharacters - (now.run.budget.narrationUncertainCharacters ?? 0));
       if (asks) {
@@ -831,8 +864,8 @@ const sentence = (problem: string): string => {
 function askFirst(draft: Draft, typed: readonly string[], narration: AssistantTurn["narration"], left: number): string | null {
   const byHand = handmade(draft);
   const why: string[] = [];
-  if (byHand.length > 0) why.push(`${byHand.length === 1 ? (byHand[0].why.startsWith("marked ") ? `You marked “${byHand[0].scene.title}” ${byHand[0].why.replace(/^marked (.*) by the person$/, "$1")}` : `You edited “${byHand[0].scene.title}” by hand`) : `You edited ${byHand.length} of these scenes by hand`}. To do this, ${byHand.length === 1 ? "it is" : "they are"} made again${byHand.length === 1 && byHand[0].why.startsWith("marked ") ? ", and no longer marked" : " and those edits are lost"}.`);
-  if (typed.length > 0) why.push(typed.length === 1 ? `You wrote “${clean(flat(typed[0]), 160)}” yourself, and this changes it or takes it away.` : `You wrote ${typed.length} of these lines yourself, and this changes them or takes them away.`);
+  if (byHand.length > 0) why.push(`${byHand.length === 1 ? (byHand[0].why.startsWith("marked ") ? `You marked “${flat(byHand[0].scene.title)}” ${byHand[0].why.replace(/^marked (.*) by the person$/, "$1")}` : `You edited “${flat(byHand[0].scene.title)}” by hand`) : `You edited ${byHand.length} of these scenes by hand`}. To do this, ${byHand.length === 1 ? "it is" : "they are"} made again${byHand.length === 1 && byHand[0].why.startsWith("marked ") ? ", and no longer marked" : " and those edits are lost"}.`);
+  if (typed.length > 0) why.push(typed.length === 1 ? `You wrote “${clean(flat(typed[0]), 160)}” yourself, and this changes it or takes it away.` : `You wrote ${typed.length} of these lines and titles yourself, and this changes them or takes them away.`);
   const before = draft.doc.storyboard?.structure?.direction;
   if (!before && draft.structure?.direction) why.push("This video was made before film sound, dialogue captions and endings could be set. Doing this cuts the whole video again the newer way. The words and the voice stay, except where the changes listed say otherwise.");
   if (narration) {
@@ -843,9 +876,9 @@ function askFirst(draft: Draft, typed: readonly string[], narration: AssistantTu
   return why.length > 0 ? why.join(" ") : null;
 }
 
-/** The line every change asked for is about, or null when they are about more than one, or more than a line. */
-function onlyLine({ changes, refs }: Pick<Asked, "changes" | "refs">): string | null {
-  const about = new Set(changes.map((c) => ("line" in c ? (refs.lines.get(c.line) ?? null) : null)));
+/** The line, or the scene's title, every change asked for is about; null when they are about more than one, or more than that. */
+function onlyAbout({ changes, refs }: Pick<Asked, "changes" | "refs">): string | null {
+  const about = new Set(changes.map((c) => ("line" in c ? (refs.lines.get(c.line) ?? null) : c.do === "title" || c.do === "remove_scene" ? titleOf(refs.scenes.get(c.scene) ?? "") : null)));
   return about.size === 1 ? [...about][0] : null;
 }
 
