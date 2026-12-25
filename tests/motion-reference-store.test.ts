@@ -1,0 +1,26 @@
+/** What is kept of a reference video when it has been studied often (#529). */
+import { describe, expect, it } from "vitest";
+
+import { addAnimations, KEPT, newAnimation, type StoredReference } from "@/lib/video/motion/reference-store";
+
+const animation = (n: number, graphicId: string | null) => ({ ...newAnimation({ startUs: n * 1_000_000, endUs: (n + 1) * 1_000_000 }, null), id: `animation-${n}`, graphicId });
+const holding = (animations: StoredReference["animations"]) => ({ animations }) as StoredReference;
+const ids = (reference: StoredReference) => reference.animations.map((a) => a.id);
+
+describe("the animations kept of one video", () => {
+  it("never lets go of one a graphic was made from, however many there are", () => {
+    const reference = holding(Array.from({ length: KEPT }, (_, n) => animation(n, `graphic-${n}`)));
+    const before = ids(reference);
+    addAnimations(reference, [animation(100, null), animation(101, null)]);
+    expect(ids(reference)).toEqual([...before, "animation-100", "animation-101"]);
+  });
+
+  it("lets go of the oldest without a graphic first, and only as many as are too many", () => {
+    const reference = holding(Array.from({ length: KEPT }, (_, n) => animation(n, n === 1 || n === 3 || n === 5 ? null : `graphic-${n}`)));
+    addAnimations(reference, [animation(100, null), animation(101, null)]);
+    expect(reference.animations).toHaveLength(KEPT);
+    expect(ids(reference)).not.toContain("animation-1");
+    expect(ids(reference)).not.toContain("animation-3");
+    expect(ids(reference)).toEqual(expect.arrayContaining(["animation-0", "animation-5", "animation-100", "animation-101"]));
+  });
+});

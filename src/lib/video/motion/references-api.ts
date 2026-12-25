@@ -9,8 +9,8 @@
  * | play it; see a stretch as pictures                | `GET references/[id]/video`, `GET references/[id]/pictures` |
  *
  * Studying, searching and making are requests like any other (`POST jobs`).
- * The video is read where it lies. Its path is never sent back or logged, and
- * neither is its name.
+ * The video is read where it lies. The page is told its name; its path is
+ * never sent back, and neither is logged or sent to Claude.
  */
 import { getBrandById } from "@/lib/brand";
 import { authorize } from "@/lib/video/production/api/handlers";

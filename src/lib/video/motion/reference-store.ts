@@ -13,8 +13,8 @@ import type { LeftOut, ReferenceAnimation, ReferenceSearch, ReferenceView } from
 
 const FOLDER = "motion-references";
 const ID = /^reference-[0-9a-f-]{36}$/;
-/** Animations kept of one video; the oldest without a graphic go first. */
-const KEPT = 40;
+/** Animations kept of one video, unless graphics were made from more: only those without a graphic are let go, oldest first. */
+export const KEPT = 40;
 
 /** `ask` is what the person asked to look at, for when it is studied again. */
 export type StoredAnimation = ReferenceAnimation & { leftOut: LeftOut; ask?: string };
@@ -109,12 +109,13 @@ export const newAnimation = (stretch: { startUs: number; endUs: number }, why: s
   id: `animation-${randomUUID()}`, startUs: stretch.startUs, endUs: stretch.endUs, why, technique: null, leftOut: { words: [], marks: [] }, revision: 0, problem: null, graphicId: null, ...(ask ? { ask } : {}),
 });
 
-/** Adds animations, and lets go of the oldest that nothing was made from when there are too many. */
+/** Adds animations, and lets go of the oldest that nothing was made from when there are too many; a graphic never loses what it was learned from. */
 export function addAnimations(reference: StoredReference, added: StoredAnimation[]): void {
   reference.animations.push(...added);
   for (let over = reference.animations.length - KEPT; over > 0; over--) {
     const at = reference.animations.findIndex((a) => a.graphicId === null && !added.includes(a));
-    reference.animations.splice(at === -1 ? 0 : at, 1);
+    if (at === -1) return;
+    reference.animations.splice(at, 1);
   }
 }
 
