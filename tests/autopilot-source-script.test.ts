@@ -26,6 +26,7 @@ import { DEFAULT_ROUTES, ModelRuntime, type ModelCall } from "@/lib/video/autopi
 import { Ledger } from "@/lib/video/autopilot/ledger";
 import { digest } from "@/lib/video/autopilot/fingerprint";
 import { chapterViews, takenOn, type EditorialFinding } from "@/lib/video/autopilot/editorial";
+import { DEFAULT_ROOM, withRoom } from "@/lib/video/autopilot/scene-cut";
 import { dialogueSceneMs, narratorSceneMs } from "@/lib/video/autopilot/scene-length";
 import { dialogueBoundsBroken, lineDigest, type NarratableClaim } from "@/lib/video/autopilot/script";
 import { parseSourceScript, quotationIn, quotedSpan, resolveEvidence, sourceOffer, sourceScriptInputs, SOURCE_SCRIPT_SCHEMA, SOURCE_SCRIPT_SYSTEM_PROMPT, type SourceOffer } from "@/lib/video/autopilot/source-script";
@@ -53,6 +54,8 @@ const LAST = "Then we don’t close it.";
 const OURS = "The signal is ours now.";
 
 const library = (snapshot: LibrarySnapshot = fixtureSnapshot()) => createSourceLibrary(snapshot);
+/** How long a dialogue section plays its quotations: from the first to the last, with the film kept around them (#554, #555). */
+const playsFor = (lib: SourceLibrary, from: WordSpan, to: WordSpan, fps: number) => dialogueSceneMs([{ range: withRoom(lib.analysis(from.mediaId)!, { ...from.range, outUs: to.range.outUs }, DEFAULT_ROOM) }], fps);
 /** The snapshot with one media's word rewritten. */
 function reworded(snapshot: LibrarySnapshot, from: string, to: string): LibrarySnapshot {
   return { ...snapshot, analyses: snapshot.analyses.map((a) => (a.mediaId === CLIP ? { ...a, transcript: { ...a.transcript, words: a.transcript.words.map((w) => (w.text === from ? { ...w, text: to } : w)) } } : a)) };
@@ -155,6 +158,7 @@ describe("a source script's answer", () => {
     expect(section).toEqual({
       role: "point",
       kind: "dialogue",
+      playsMs: playsFor(lib, door, again, FORMAT.fps),
       lines: [
         { text: DOOR, claimIds: ["claim-door"], quote: { quotation: "open the door, Theo", spoken: door.anchor, range: door.range } },
         { text: AGAIN, claimIds: ["claim-again"], quote: { quotation: AGAIN, spoken: again.anchor, range: again.range } },
@@ -209,7 +213,8 @@ describe("a source script's answer", () => {
     expect(dialogueSceneMs([{ range: door.range }], 30)).toBe(Math.round((Math.round(((door.range.outUs - door.range.inUs) * 30) / 1_000_000) * 1000) / 30));
     expect(dialogueSceneMs([{ range: door.range }], 30)).toBeLessThan(3_000);
     const quoted = dialogue(["C1", DOOR], ["C2", AGAIN]);
-    const stretch = dialogueSceneMs([{ range: door.range }, { range: spanOf(lib, AGAIN).range }], 30);
+    const stretch = playsFor(lib, door, spanOf(lib, AGAIN), 30);
+    expect(stretch).toBeGreaterThan(dialogueSceneMs([{ range: door.range }, { range: spanOf(lib, AGAIN).range }], 30));
     const narrated = narratorSceneMs(NARRATOR_LINES.map((text) => ({ text })), 150) + narratorSceneMs(CLOSING_LINES.map((text) => ({ text })), 150);
     // A target only the quoted footage reaches: accepted, and refused once it starts past the script's whole length.
     expect(parse(scriptWith(quoted), lib, undefined, undefined, { wpm: 150, targetMs: { min: narrated + stretch - 100, max: 600_000 } }).ok).toBe(true);
@@ -375,7 +380,7 @@ describe("a run made from a source collection", () => {
     expect(d.media).toContainEqual({ mediaId: CLIP, role: "a-roll", label: "Quoted footage 1" });
     // The dialogue scene plays its stretch of the footage, in whole frames.
     const scene = d.storyboard!.scenes.find((s) => s.scriptLineIds.includes(quoted[0].id))!;
-    const stretch = dialogueSceneMs([{ range: door.range }, { range: again.range }], d.format.fps);
+    const stretch = playsFor(lib, door, again, d.format.fps);
     expect(scene.durationTargetMs).toEqual({ min: stretch, max: stretch });
     // The director was given the source instructions and the passages it may quote, with their footage and seconds.
     const input = await readFile(path.join(ws.fakeDir, "stdin-director"), "utf8");
@@ -572,15 +577,15 @@ describe("a run made from a source collection", () => {
     await pass();
     vi.restoreAllMocks();
     const stale = (await scriptRecord())!;
-    // "Open the door, Theo." is now said a tenth of a second later: a new input, so the script is bought for where it is now.
-    const later = library(moved(fixtureSnapshot(), 12_000_000, 14_000_000, 100_000));
+    // "Open the door, Theo." is now said three tenths of a second later: a new input, so the script is bought for where it is now.
+    const later = library(moved(fixtureSnapshot(), 12_000_000, 14_000_000, 300_000));
     await pass(later);
     expect(await directorCalls()).toBe(2);
     const d = await doc();
     const scene = d.storyboard!.scenes.find((s) => s.scriptLineIds.includes(lines(d).find((l) => l.speaker === "on-camera")!.id))!;
-    const stretch = dialogueSceneMs([{ range: spanOf(later, DOOR).range }, { range: spanOf(later, AGAIN).range }], d.format.fps);
+    const stretch = playsFor(later, spanOf(later, DOOR), spanOf(later, AGAIN), d.format.fps);
     expect(scene.durationTargetMs).toEqual({ min: stretch, max: stretch });
-    expect(stretch).not.toBe(dialogueSceneMs([{ range: spanOf(library(), DOOR).range }, { range: spanOf(library(), AGAIN).range }], d.format.fps));
+    expect(stretch).not.toBe(playsFor(library(), spanOf(library(), DOOR), spanOf(library(), AGAIN), d.format.fps));
     expect((await ledger().readStep(stale.fingerprint))!.status).toBe("committing");
   });
 

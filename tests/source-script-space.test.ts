@@ -1,0 +1,140 @@
+import { describe, expect, it } from "vitest";
+
+// Where nobody speaks in a source script (#555): a silence after a line, how long the film stays after a quotation, and a
+// moment that plays by itself. What the writer asks for, where in the footage it falls, how long the script is then taken
+// to be, and the scenes it becomes. The library is the synthetic fixture: no model and no film.
+import { FOOTAGE } from "./helpers/source-space";
+import { scriptBudget, scriptOps, expectedSectionMs, isScriptProposal, type NarratableClaim, type ScriptProposal } from "@/lib/video/autopilot/script";
+import { wordlessAround } from "@/lib/video/autopilot/scene-cut";
+import { parseSourceScript, sourceOffer, sourceScriptInput } from "@/lib/video/autopilot/source-script";
+import { storyReviewInput } from "@/lib/video/autopilot/story-review";
+import { joinTailMs } from "@/lib/video/autopilot/narration";
+import { applyChangeSet } from "@/lib/video/production/changes";
+import { newAutopilotProduction } from "@/lib/video/production/new-production";
+import type { Production } from "@/types/production";
+
+const { library, CLIP, COLLECTION, seen, passages } = FOOTAGE;
+const S = 1_000_000;
+const AT = "2026-12-25T00:00:00.000Z";
+const CLAIMS: NarratableClaim[] = [
+  { ref: "C1", id: "claim-door", text: "Someone asks Theo to open the door.", basis: "assessed" },
+  { ref: "C2", id: "claim-look", text: "She waits at the door and nobody answers.", basis: "assessed" },
+];
+const offer = sourceOffer(passages, () => true, (id) => (id === "claim-look" ? [seen] : []));
+const BUDGET = { wpm: 150, targetMs: { min: 5_000, max: 600_000 } };
+const says = (...lines: Array<{ text: string; tone?: string; pause?: number | null }>) => ({ kind: "narrator", role: "point", lines: lines.map((l) => ({ claims: [], tone: null, pause: null, picture: null, ...l })) });
+const plays = (room: number | null) => ({ kind: "dialogue", role: "point", room, lines: [{ claim: "C1", quotation: "Open the door, Theo." }] });
+const moment = (more: object = {}) => ({ kind: "moment", role: "point", claim: "C2", words: null, seconds: 2, purpose: "She waits.", ...more });
+const answer = (first: unknown[], second: unknown[] = [says({ text: "And that is where it ends, for now." })]) => ({
+  hooks: [{ text: "Someone is at the door.", technique: "story", rationale: "It starts there." }],
+  chapters: [{ title: "At the door", sections: first }, { title: "After", sections: second }],
+});
+function parsed(output: unknown): ScriptProposal {
+  const result = parseSourceScript(output, CLAIMS, offer, library, COLLECTION, BUDGET, { maxDurationMs: 3_600_000, fps: 30 });
+  if (!result.ok) throw new Error(result.message);
+  // What is bought can always be committed later, from the record, as it was.
+  expect(isScriptProposal(JSON.parse(JSON.stringify(result.proposal)), new Set(CLAIMS.map((c) => c.id)))).toBe(true);
+  return result.proposal;
+}
+const sections = (p: ScriptProposal) => p.chapters.flatMap((c) => c.sections);
+const LINE = "Someone is standing at the door.";
+
+describe("the room a source script asks for", () => {
+  it("keeps the silence after a line inside its limits, and none for an ordinary breath", () => {
+    const [section] = sections(parsed(answer([says({ text: LINE, pause: 2.5 }, { text: "She knocks.", pause: null }, { text: "She waits.", pause: 30 })])));
+    expect(section.lines.map((l) => l.pauseMs)).toEqual([2_500, undefined, 4_000]);
+  });
+
+  it("counts silences, the film kept after a quotation, and moments in the script's length", () => {
+    const length = (...first: unknown[]) => sections(parsed(answer(first))).slice(0, -1).reduce((sum, s) => sum + expectedSectionMs(s, 150, 30), 0);
+    const line = length(says({ text: LINE }));
+    // The breath every section's estimate already has is not counted twice.
+    expect(length(says({ text: LINE, pause: 2.4 })) - line).toBe(2_000);
+    const at = (room: number | null) => length(says({ text: LINE }), plays(room)) - line;
+    expect(at(2) - at(0)).toBeCloseTo(2_000, -2);
+    expect(at(null)).toBeGreaterThan(at(0));
+    expect(length(says({ text: LINE }), moment()) - line).toBeCloseTo(2_000, -2);
+    // Outside its target it is refused, and what fills the time besides words is named.
+    const long = parseSourceScript(answer([says({ text: LINE, pause: 4 }), plays(3)]), CLAIMS, offer, library, COLLECTION, { wpm: 150, targetMs: { min: 1_000, max: 5_000 } }, { maxDurationMs: 3_600_000, fps: 30 });
+    expect(long.ok ? "" : long.message).toContain("seconds of quoted footage, wordless moments and pauses");
+  });
+
+  it("plays a moment where nobody speaks, inside what is seen, and leaves out one it cannot place without refusing the script", () => {
+    const [, played] = sections(parsed(answer([says({ text: LINE }), moment()])));
+    const { source } = played.moment!;
+    expect([played.kind, played.lines, source.mediaId]).toEqual(["moment", [], CLIP]);
+    expect(source.outUs - source.inUs).toBeCloseTo(2 * S, -5);
+    for (const w of library.analysis(CLIP)!.transcript.words) expect(w.endUs <= source.inUs || w.startUs >= source.outUs, w.text).toBe(true);
+    expect(source.inUs >= seen.moment.startUs && source.outUs <= seen.moment.endUs).toBe(true);
+    const kinds = (first: unknown[]) => sections(parsed(answer(first))).map((s) => s.kind ?? "narrator");
+    // A claim that rests on nothing seen, the film a quotation keeps after it, and the same moment twice.
+    expect(kinds([says({ text: LINE }), moment({ claim: "C1" })])).toEqual(["narrator", "narrator"]);
+    expect(kinds([says({ text: LINE }), moment(), plays(3)])).toEqual(["narrator", "dialogue", "narrator"]);
+    expect(kinds([says({ text: LINE }), moment(), moment()])).toEqual(["narrator", "moment", "narrator"]);
+    const alone = parseSourceScript(answer([moment()]), CLAIMS, offer, library, COLLECTION, BUDGET, { maxDurationMs: 3_600_000, fps: 30 });
+    expect(alone.ok ? "" : alone.message).toContain("no section that says anything");
+  });
+
+  it("finds the nearest quiet stretch, never starting or ending on a flash of another shot", () => {
+    const analysis = library.analysis(CLIP)!;
+    const within = { inUs: 0, outUs: 24 * S };
+    // Said at 16.4 s: a cut at 16 s is too near the words' start to begin a stretch across it.
+    const near = wordlessAround(analysis, within, 15 * S, 10 * S, 1.5 * S, [])!;
+    expect(near.outUs).toBe(16 * S);
+    expect(wordlessAround(analysis, within, 15 * S, 2 * S, 1.5 * S, [{ inUs: 13 * S, outUs: 16 * S }])!.inUs).toBeGreaterThanOrEqual(16 * S);
+    expect(wordlessAround(analysis, { inUs: 4 * S, outUs: 7 * S }, 5 * S, 2 * S, 1.5 * S, [])).toBeNull();
+  });
+});
+
+describe("the plan it becomes", () => {
+  const start = newAutopilotProduction({ id: "auto-space", name: "Space", at: AT, format: "youtube", instruction: "She waits at the door", fromCollection: true });
+  function committed(proposal: ScriptProposal): Production {
+    const doc = structuredClone(start);
+    doc.research = null;
+    for (const s of sections(proposal)) for (const l of s.lines) l.claimIds = [];
+    const ops = scriptOps(proposal, 150, { fps: 30, present: new Set([CLIP]) }).filter((op) => op.op !== "addMedia");
+    const withMedia = { ...doc, media: [{ mediaId: CLIP, role: "a-roll" as const, label: "Film" }] } as Production;
+    const applied = applyChangeSet(withMedia, { id: "cs-1", baseRevision: withMedia.revision, at: AT, by: "user", summary: "Script", ops } as never, { mediaExists: () => true } as never);
+    expect((applied as { status: string }).status, JSON.stringify(applied).slice(0, 600)).toBe("applied");
+    return (applied as unknown as { doc?: Production; production?: Production; current?: Production }).doc ?? (applied as unknown as { production: Production }).production;
+  }
+
+  it("makes a moment a scene of its own between its neighbours, and pauses and room part of their scenes", () => {
+    const doc = committed(parsed(answer([says({ text: LINE, pause: 2 }), moment(), plays(0), says({ text: "Nobody comes." })])));
+    const scenes = doc.storyboard!.scenes;
+    expect(scenes.map((s) => [s.id, s.scriptLineIds])).toEqual([["scene-1", ["line-1"]], ["scene-2", []], ["scene-3", ["line-2"]], ["scene-4", ["line-3"]], ["scene-5", ["line-4"]]]);
+    expect(scenes[0].cut).toEqual({ pauses: [{ lineId: "line-1", ms: 2_000 }] });
+    expect(scenes[1].cut?.moment?.mediaId).toBe(CLIP);
+    expect(scenes[2].cut).toEqual({ room: { beforeMs: 500, afterMs: 0 } });
+    expect(scenes[3].cut).toBeUndefined();
+    expect(doc.script!.chapters!.map((c) => c.sectionIds)).toEqual([["sec-1", "sec-3", "sec-4"], ["sec-5"]]);
+    // The narrator leaves the film the same short silence before a moment as before a quotation.
+    expect(joinTailMs(doc, "scene-1")).toBe(joinTailMs({ ...doc, storyboard: { ...doc.storyboard!, scenes: [scenes[0], scenes[2]] } }, "scene-1"));
+  });
+
+  it("carries a tone into the chapter's next narrated scene, whose take is made by itself, and not into the next chapter", () => {
+    const doc = committed(parsed(answer([says({ text: LINE, tone: "tense" }, { text: "She knocks." }), moment(), says({ text: "Nobody comes." }, { text: "She laughs.", tone: "amused" }), says({ text: "Then she goes." })])));
+    const tones = doc.script!.sections.map((s) => s.lines.map((l) => l.delivery?.tone ?? null));
+    expect(tones).toEqual([["tense", null], ["tense", "amused"], ["amused"], [null]]);
+  });
+});
+
+describe("what the models are told of it", () => {
+  const doc = newAutopilotProduction({ id: "auto-space", name: "Space", at: AT, format: "youtube", instruction: "She waits at the door", fromCollection: true });
+  const budget = scriptBudget(doc, { wpm: 150, takes: 0 } as never);
+
+  it("works the creator's preferred balance out in words and seconds, only where they have one", () => {
+    const plain = sourceScriptInput(doc, "Harbour", CLAIMS, offer, budget);
+    expect(plain).not.toContain("preferredSeconds");
+    const theirs = { ...doc, brief: { ...doc.brief, playbook: { mix: { dialogueSeconds: 60, breathingSeconds: 30 }, lessons: [] } } } as unknown as Production;
+    expect(sourceScriptInput(theirs, "Harbour", CLAIMS, offer, budget)).toMatch(/about \d+ narrator words, \d+ seconds of the footage's own words, and \d+ seconds in which nobody speaks/);
+  });
+
+  it("shows the story editor each silence, each moment and how long the film stays", () => {
+    const input = storyReviewInput(doc, "Harbour", CLAIMS, parsed(answer([says({ text: LINE, pause: 2 }), moment(), plays(0)])), budget);
+    expect(input).toContain("Then a silence of 2.0 seconds.");
+    expect(input).toMatch(/the footage plays for about 2\.0 seconds with nobody speaking:/);
+    expect(input).toContain("The film then leaves the scene at once.");
+    expect(storyReviewInput(doc, "Harbour", CLAIMS, parsed(answer([says({ text: LINE }), plays(2.5)])), budget)).toContain("The film then stays on the scene for up to 2.5 seconds.");
+  });
+});

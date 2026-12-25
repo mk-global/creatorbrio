@@ -1462,7 +1462,7 @@ export class Pass {
     let kept: { proposal: ScriptProposal; review: string } = { proposal: draft, review: first?.fingerprint ?? "none" };
     const material = materialNotes(first?.notes ?? []);
     if (material.length > 0) {
-      const rewritten = await this.rewriteStory(draft, material, claims, source, collectionId, budget);
+      const rewritten = await this.rewriteStory(draft, first!.notes, claims, source, collectionId, budget);
       if (rewritten) {
         const second = await this.reviewStory(rewritten, claims, budget);
         // The rewrite is kept unless its own review finds it worse than the draft was.
@@ -1534,11 +1534,11 @@ export class Pass {
     return { notes: parsed.notes, fingerprint: fp.fingerprint };
   }
 
-  /** The one rewrite of a draft for what its review found (#515), checked as the draft was; null when it was refused, and then the draft stands. */
-  private async rewriteStory(draft: ScriptProposal, material: StoryNote[], claims: NarratableClaim[], source: { offer: SourceOffer; library: SourceLibrary }, collectionId: string, budget: ScriptBudget): Promise<ScriptProposal | null> {
+  /** The one rewrite of a draft for what its review found (#515), its minor points too, checked as the draft was; null when it was refused, and then the draft stands. */
+  private async rewriteStory(draft: ScriptProposal, notes: StoryNote[], claims: NarratableClaim[], source: { offer: SourceOffer; library: SourceLibrary }, collectionId: string, budget: ScriptBudget): Promise<ScriptProposal | null> {
     const started = Date.now();
     const unit = this.productionId;
-    const fp = fingerprint({ kind: "rewrite-story", unit, inputs: { draft, findings: material, prompt: STORY_REWRITE_VERSION, source: SOURCE_SCRIPT_PROMPT_VERSION } });
+    const fp = fingerprint({ kind: "rewrite-story", unit, inputs: { draft, findings: notes, prompt: STORY_REWRITE_VERSION, source: SOURCE_SCRIPT_PROMPT_VERSION } });
     const stored = await this.deps.ledger.readStep(fp.fingerprint);
     if (stored?.status === "succeeded" && isScriptProposal(stored.proposal, this.knownClaimIds())) return stored.proposal;
     // One rewrite: an answer that was refused is not asked for again.
@@ -1552,7 +1552,7 @@ export class Pass {
       exhausted: "the rewrite of the story could not be made",
       systemPrompt: sourceScriptPrompt(source.offer, storyRewritePrompt(this.doc.brief.playbook)),
       schema: SOURCE_SCRIPT_SCHEMA,
-      input: storyRewriteInput(sourceScriptInput(this.doc, this.deps.brand.name, claims, source.offer, budget), claims, draft, material, budget.wpm, fps),
+      input: storyRewriteInput(sourceScriptInput(this.doc, this.deps.brand.name, claims, source.offer, budget), claims, draft, notes, budget.wpm, fps),
     });
     const parsed = parseSourceScript(bought.output, claims, source.offer, source.library, collectionId, budget, { maxDurationMs, fps });
     const paid = { costUsd: bought.costUsd, model: bought.model };
@@ -1562,7 +1562,7 @@ export class Pass {
       return null;
     }
     await this.deps.ledger.writeStep(this.record("rewrite-story", unit, fp, { proposal: parsed.proposal, ...paid }));
-    this.report("rewrite-story", unit, "ran", `the whole story, once, for ${material.length} ${material.length === 1 ? "finding" : "findings"}`, started, bought.costUsd, bought.model);
+    this.report("rewrite-story", unit, "ran", `the whole story, once, for ${notes.length} ${notes.length === 1 ? "finding" : "findings"}`, started, bought.costUsd, bought.model);
     return parsed.proposal;
   }
 
@@ -2397,7 +2397,8 @@ export class Pass {
         continue;
       }
       const last = await this.lastRecord("narrate", scene.id);
-      const context = { previous: order[index - 1]?.text || null, next: order[index + 1]?.text || null };
+      // What the narrator says last before it and next after it, across the film between them, so the voice goes on from where it was (#555).
+      const context = { previous: order.slice(0, index).findLast((o) => o.text !== "")?.text ?? null, next: order.slice(index + 1).find((o) => o.text !== "")?.text ?? null };
       // A take bought before the pass stopped is registered from what was kept, never bought again.
       const kept = await this.keptTake(fp.fingerprint);
       if (kept) {
@@ -3172,7 +3173,8 @@ export class Pass {
     const text = new Map(this.scriptLines().map((l) => [l.id, l.text]));
     /** The whole script, with `find` the scenes a call is for. */
     const scriptFor = (find: { has(sceneId: string): boolean }) =>
-      scenes.map((scene): FootageScene => {
+      // A moment that plays by itself says nothing to choose for (#555); its film is among what is shown.
+      scenes.filter((scene) => !momentOf(scene)).map((scene): FootageScene => {
         if (hasQuotedLine(this.doc, scene)) return { kind: "dialogue", sceneId: scene.id, title: scene.title, lines: scene.scriptLineIds.map((id) => ({ text: text.get(id) ?? "" })) };
         return { kind: "narrator", sceneId: scene.id, title: scene.title, wanted: find.has(scene.id), lines: this.saidLines(scene).lines.map((l) => ({ id: l.lineId, text: l.text, seconds: (l.to - l.from) / fps })) };
       });
