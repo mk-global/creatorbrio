@@ -362,7 +362,7 @@ export class StudioApi {
 
   // -- automatic production (#284) -----------------------------------------------
 
-  startAutopilot(input: { instruction: string; format: "youtube" | "instagram-reel"; brandId?: string; budgetUsd?: number; durationSeconds?: number; narrationCharacters?: number; narration?: boolean; collectionId?: string; mediaIds?: string[]; title?: string; voice?: { engine: "local"; voiceId: string }; playbook?: boolean; mix?: PlaybookMix }): Promise<{ status: "started"; productionId: string; run: AutopilotRunView }> {
+  startAutopilot(input: { instruction: string; format: "youtube" | "instagram-reel"; brandId?: string; budgetUsd?: number; durationSeconds?: number; durationRange?: { min: number; max: number }; narrationCharacters?: number; narration?: boolean; collectionId?: string; mediaIds?: string[]; title?: string; voice?: { engine: "local"; voiceId: string }; playbook?: boolean; mix?: PlaybookMix }): Promise<{ status: "started"; productionId: string; run: AutopilotRunView }> {
     return this.call("POST", "/api/video/autopilot", input);
   }
 
