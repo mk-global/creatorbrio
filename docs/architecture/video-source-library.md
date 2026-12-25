@@ -258,6 +258,7 @@ The log events are `[video library] scenes_media_summarised`, `scenes_media_fail
 
 ### Understanding: moments and stories
 
+How this method was chosen, what it was compared with and what it is worth on real footage is in its [evidence record](../research/video-studio/library-intelligence.md).
 Scene summaries are written from the dialogue alone, so what is only shown is not in them.
 Understanding watches each video with its dialogue, once, and keeps what an editor would want to find later (#534) and what only the pictures can tell (#539): its **moments**, and the **story** of the whole.
 It is made by itself for every video of every collection once its transcript and shots are there, beside scene summaries and never instead of them, and a video can be used before it is there.
