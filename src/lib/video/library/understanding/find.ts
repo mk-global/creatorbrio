@@ -175,12 +175,24 @@ export class MomentFinder {
     return { file, stamp: await stampOf(file), understanding, name: record.originalName, content: digest([record.originalName, understanding.moments, understanding.story]) };
   }
 
+  /** What the watched ones of these videos hold, and the index over what of it can be shown: for a step that chooses moments itself (#536). Spends nothing. */
+  async holds(mediaIds: readonly string[]): Promise<{ watched: MediaUnderstanding[]; index: MomentIndex }> {
+    const watched = await this.load([...new Set(mediaIds)].sort());
+    return { watched: watched.map((k) => k.understanding), index: this.indexOf(watched, contentOf(watched), false) };
+  }
+
+  private indexOf(watched: readonly Known[], over: string, printed: boolean): MomentIndex {
+    const key = `${over} ${printed}`;
+    if (this.index?.key !== key) this.index = { key, index: new MomentIndex(watched.flatMap((k) => findablesOf(k.understanding, titleOf(k.name), printed))) };
+    return this.index.index;
+  }
+
   /** The moments of these videos that answer `request`, best first. Throws `FindFailed`. */
   async find(request: string, mediaIds: readonly string[]): Promise<FindAnswer> {
     const asked = normalRequest(request);
     const watched = await this.load([...new Set(mediaIds)].sort());
     if (watched.length === 0) throw new FindFailed("nothing_watched");
-    const over = digest(watched.map((k) => [k.understanding.mediaId, k.content]));
+    const over = contentOf(watched);
     const key = digest([FIND_VERSION, MODEL, EFFORT, asked, over]);
     const going = this.underWay.get(key);
     if (going) return { ...(await going), kept: true };
@@ -231,10 +243,9 @@ export class MomentFinder {
 
   /** What the model chooses from: what shares the most telling words with `query`, then the moments that the parts of a story among them rest on. */
   private proposed(query: string, printed: boolean, over: string, watched: readonly Known[]): Findable[] {
-    const key = `${over} ${printed}`;
-    if (this.index?.key !== key) this.index = { key, index: new MomentIndex(watched.flatMap((k) => findablesOf(k.understanding, titleOf(k.name), printed))) };
-    const items = this.index.index.items;
-    const nearest = this.index.index.search(query, CANDIDATES);
+    const index = this.indexOf(watched, over, printed);
+    const { items } = index;
+    const nearest = index.search(query, CANDIDATES);
     const parts = nearest.filter((c) => c.part !== null);
     if (parts.length === 0) return nearest;
     const alone = new Map(items.flatMap((i) => (i.part === null ? [[i.moments[0], i] as const] : [])));
@@ -276,6 +287,9 @@ export class MomentFinder {
 
 /** When and how large a file is, so one made anew is noticed; null when it cannot be looked at. */
 const stampOf = (file: string): Promise<string | null> => stat(file).then((s) => `${s.mtimeMs} ${s.size}`, () => null);
+
+/** Of what these videos hold, so what is made from it is kept for that. */
+const contentOf = (watched: readonly Known[]): string => digest(watched.map((k) => [k.understanding.mediaId, k.content]));
 
 /** A video's episode and title, as a person knows it. */
 function titleOf(name: string): string {

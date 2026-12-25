@@ -28,7 +28,7 @@ import { heardLaterTrack } from "@/lib/video/library/analysers";
 import { MAX_SEARCH_LIMIT } from "@/lib/video/library/source-library";
 import { spokenWords } from "@/lib/video/production/narration";
 import { STORY_PLAN_SCHEMA, storyPlanFrom } from "@/lib/story-plan";
-import { NARRATION_TONES, SECTION_ROLES, type NarrationTone, type Production, type ScriptLine } from "@/types/production";
+import { NARRATION_TONES, SECTION_ROLES, type NarrationTone, type Production, type ScriptLine, type SourceRange } from "@/types/production";
 import type { SourceLibrary, TranscriptChunk, WordSpan } from "@/types/source-library";
 import {
   DIALOGUE_LIMITS,
@@ -308,7 +308,7 @@ export function quotationIn(library: SourceLibrary, collectionId: string, quotat
  * an anchor holds the places of words in one transcript, and in another, as after the film's sound was heard again, the
  * same places hold something else. `passages` are what the line's claims cite, where they are now.
  */
-export function quotedSpan(library: SourceLibrary, line: Pick<ScriptLine, "text" | "author" | "spoken">, passages: () => readonly WordSpan[]): WordSpan | null {
+export function quotedSpan(library: SourceLibrary, line: Pick<ScriptLine, "text" | "author" | "spoken">, passages: () => readonly SourceRange[]): WordSpan | null {
   const span = line.spoken ? library.spanOf(line.spoken) : null;
   if (!span || span.text === line.text) return span;
   // Automatic production writes a quoted line in the transcript's own words, so other words are another transcript's.
@@ -317,7 +317,7 @@ export function quotedSpan(library: SourceLibrary, line: Pick<ScriptLine, "text"
   // heard again, the anchor must still be inside a passage the line's claims cite.
   const heard = library.analysis(span.mediaId)?.analysers.transcript;
   if (!heard || !heardLaterTrack(heard)) return span;
-  return passages().some((p) => p.mediaId === span.mediaId && p.range.inUs <= span.range.inUs && span.range.outUs <= p.range.outUs) ? span : null;
+  return passages().some((p) => p.mediaId === span.mediaId && p.inUs <= span.range.inUs && span.range.outUs <= p.outUs) ? span : null;
 }
 
 /**

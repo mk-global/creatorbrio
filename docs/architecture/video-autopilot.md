@@ -32,6 +32,7 @@ Research (#343) runs first in a `narrated` run, and within a narration budget th
 | `review-chapter` (per chapter, narrated runs only) | model (`critic.editorial`) | the lines automatic production wrote in the chapter, the titles it set on its scenes, the chapter's own title and the claims those lines cite, whether any claim assessed as supported may be cited at all, the rubric and prompt versions, and for a run made from a source collection the transcript windows of the observations those lines cite (#482) and the chapter's quoted lines, in place as the film's own words, never judged (#485); the brief, the neighbouring lines, the earlier chapters' lines and the chapter's earlier repair rounds are read as context only | findings against the editorial rubric, kept in the step ledger; see [Editorial review](#editorial-review) |
 | `repair-chapter` (per chapter and round, narrated runs only) | model (`director.script`) | the chapter's lines in their sections with what may change marked, its material findings, the claims it may cite, what its earlier rounds found and changed and the rubric and prompt versions, and for a run made from a source collection the transcript windows of the observations it may cite (#482) and the chapter's quoted lines, in place as the film's own words, never changed (#485); the earlier chapters' lines are read as context only | the chapter as it should read: lines reworded, added, split, moved and removed, in one change set scoped to those lines and the scenes that show them, and remembered as written like the script's lines; at most two rounds per chapter |
 | `narrate` (per scene, narrated runs with a narration budget only) | narration engine | the scene's text, the engine and its adapter version, model, voice, delivery and the pronunciations the text uses | the take, registered as generated media with its word timings beside the production, the narration track and the take's media added by the service; see [Narration](#narration) |
+| `choose-footage` (runs made from a source collection only) | model (`footage.search`, then `footage.editor`) | the whole script, the instruction and the moments of the collection's watched videos; a scene's choice is kept for what its narrator lines say and the prompt version only | for each narrator line, the moments shown while it is said, in order, each with its picture and whether that is held, and why, kept for its scene; see [Footage under narration](#footage-under-narration) |
 | `outline` (walking-skeleton runs only) | model (`director.outline`) | the instruction, format and brand name | script lines (the captions) and storyboard scenes with titles, in one change set |
 | `background` | deterministic | brand colours, canvas | a gradient PNG registered as generated media and added to the production; colours set back to earlier ones name the earlier background the background again |
 | `realize` (per scene) | deterministic | the scene's title, its script lines, its length, the background, canvas, capability versions, its take when it is narrated, and in a run made from a source collection its footage and [pictures](#pictures) | the scene's background still, title card and caption clips, and its take on the narration track when it is narrated, its realization and its automatic advance to `realized`; a narrated scene is as long as its take and 400 ms and its captions are timed from the take's words, and a silent scene's caption longer than one cue's 120 characters is split into phrases of at most 84 that never cross a sentence, each shown for its share of the words; when the scene's length changes, every later clip moves by the same amount in the same change set (the one uniform ripple a scene's scope allows) |
@@ -428,6 +429,7 @@ Sharpness is all that is measured: nothing looks at what the frame shows, so the
 A picture is shown when its line is said, by the take's word timings, or in proportion to the lines' words when there are none.
 A hold lasts about its line, 3 to 6 seconds, and a card 2.5 to 5 seconds, always inside the scene.
 The held shot plays up to the held frame and on from it, as far as the shot, the scene and the spoken part of the film allow, so motion stops and resumes without a jump.
+In a run that chooses footage for its lines ([Footage under narration](#footage-under-narration)) it also stops at titles and printed words, at film another scene shows and at the shot of a picture chosen for a line; the held frame itself stays.
 No piece of motion is shorter than 0.8 s: the picture beside it lasts longer instead.
 The rest of the scene is footage chosen as in any other scene, and what the hold shows is not offered again.
 A picture that would start before the last one ends is left out.
@@ -435,6 +437,57 @@ When the rest of the scene cannot be filled, the scene is realized as one withou
 The clips are `<scene>-shot-<n>`: muted b-roll, a silent held still of the source video, or the brand background under a title card.
 Narration and captions are the same as without pictures, and a scene without pictures has the same clips and the same evidence as before.
 The person can change, move or remove any of them, and a scene edited by hand is never laid out again.
+
+### Footage under narration
+
+Footage near the words a line cites is often a picture of something else: two people talking about a third, or a guest's name printed over an opening scene.
+In a run made from a source collection, the footage under narration is chosen for what each line means (#536, `footage-choice.ts`), from what the library has seen of its videos ([video-source-library.md](video-source-library.md#understanding-moments-and-stories)).
+
+**How it is chosen.**
+After narration, one call puts each narrator line into the words a librarian's notes would hold: who is seen, doing what, with what feeling.
+The library's own index proposes moments for each line from those words.
+The moments a line cites, those its evidence is said in, come before what is proposed for it (at most four): they are offered whatever the search finds, named beside the line, and the editor looks elsewhere only when none of their pictures shows what the line means.
+A line that quotes the film is a dialogue scene and always shows the quoted words themselves.
+One editor's call then reads the whole script with the length of each line and all those moments, and answers each shot of a line with a moment and one of its pictures, and each line with a reason.
+Each moment is read as the search over the library reads it ([Finding moments](video-source-library.md#finding-moments)): the names of who is there and who speaks, one who may not be the speaker said to be that, how it is told, what it means, its feeling, and what each picture shows, is good for and could mean, with the length of the shot around each picture that can be shown.
+It reads at most 250,000 characters, script and notes: the first of what each line is offered, then the lines' others in turn until the next no longer fits.
+It can only name moments and pictures it was offered.
+A picture is not offered when its shot has words printed over it, when its moment has titles or a logo in it, or when the video shows some of its shot already: in a dialogue scene, a held frame, a scene the person edited or locked, or a scene that stands, whether that was chosen or not.
+Nothing is offered or shown of a video the library cannot read now, as when its drive is away, although its notes may still be known.
+A picture is taken once in a video; a moment can come back with another of its pictures.
+A dream, a memory, a recap or anything else that is not the story here and now is marked as that, is to be chosen only for a line that speaks of it so, and is marked in the list the person reads.
+
+**How it is shown.**
+A scene cuts where its lines begin, by the take's word timings, and once for each moment of a line, in pieces of 2 to 6 seconds.
+A piece shows the shot around its picture, as the viewing cut the film, with what is beside it on whole shots when the shot is shorter, and never a title or a shot with words printed over it.
+The picture itself is held instead, with the gentle push-in of any held frame, when the editor asks for that, or when no stretch around it is long enough without printed words or film on screen already.
+When a picture is on screen already, the footage beside it is used, then the footage near the scene's evidence as before.
+That footage first keeps clear of everything the video shows and of the whole of every chosen moment, then only of the chosen pictures, then only of what is shown.
+It comes from a dream, a memory or a recap only when the evidence itself does, or when all other film near is shown already.
+It repeats film only when every kind of film near has been shown.
+Held frames and cards ([Pictures](#pictures)) keep their places, with chosen footage around them.
+
+**What is kept.**
+The choice is one step record per scene, for the text of its narrator lines and `FOOTAGE_CHOICE_VERSION` only.
+The words a scene is searched with are kept the same way, in a `search-footage` record, so a choice that failed is asked for again without buying the search again.
+Watching more videos, a new voice or a moved scene buys nothing.
+Changing a line chooses again for its scene only.
+The other scenes keep the film they were made with, which their `realize` record holds, while their lines' times, their choice or evidence, their pictures and the titles known in the films they show are the same.
+One of them is laid out again all the same when it shows a picture just chosen for another scene, as film near its evidence can when both scenes were waiting for a choice.
+The run view's report carries the choice, and the Story tab lists it as "Why these pictures"; a pass that ends before this step, such as one paused after an undo, carries the last report's.
+
+**When it cannot be made.**
+Nothing here stops a run or holds a review.
+A failed or unusable answer, or a budget that does not cover the calls, is an information finding (`footage_not_chosen`) that says which, and the scenes show the footage near what they cite.
+An answer that names none of the lines is unusable, and a scene none of whose lines is answered is not recorded as chosen: it is the only one asked for again.
+A line given only pictures that lines before it have is not answered either.
+The budget has to cover the search and the editor's call together before the search is bought.
+The next pass tries again, up to three attempts for each of the two calls while the script's narrator lines are the same, whatever the person edits or locks by hand.
+While an attempt is left the finding is marked `resumable`, and the Studio offers **Resume** though the run is up to date; once none is left the finding says so and does not mention Resume.
+When every watched moment is a title or on screen already, or the search finds none of those that are left, the editor is not asked and nothing is recorded as chosen.
+The finding then says there is no footage left to choose from and does not offer Resume; the first pass after more footage is watched, or after a changed line frees some, makes the choice.
+A scene that is about videos not watched yet is made with the footage near its evidence, with a `footage_not_watched` finding, and is recorded as made so: watching those videos later never changes a video's pictures by itself.
+A run started before #536 has no `choosesFootage` in its source and keeps the pictures it has.
 
 ### The story as a whole
 
@@ -698,7 +751,7 @@ A scene is a script section, so its take is its section's narration; the engines
   An anchor names places in one transcript, so in another, as after the film's sound was transcribed again, it can name other words (#544).
   A scene with a line whose words are not where its anchor names them is not realized, with the material finding `dialogue_not_realized` (`quotedSpan`); a line a person reworded keeps its footage while the anchor is in the transcript it was quoted from.
   A scene that also holds narrator lines is not realized: it is held with the material finding `dialogue_not_realized` naming the reason, so its take and captions stay as they are, and narration waits for it (#489).
-  A narrator scene shows the film's footage near the evidence of the first observation it cites (`footageCandidates`) on the b-roll track, in pieces of at most 6 s, muted at -96 dB, under its narration and captions, and keeps the brand background and title card when no footage is found.
+  A narrator scene shows the film's footage near the evidence of the first observation it cites (`footageCandidates`) on the b-roll track, in pieces of at most 6 s, muted at -96 dB, under its narration and captions, and keeps the brand background and title card when no footage is found; where footage was chosen for its lines it shows that instead ([Footage under narration](#footage-under-narration), #536).
   Narrator footage comes only from the stretch of each film between its first and last spoken words, so opening titles and end credits are not shown under narration (#485).
   Lines with a picture chosen for them show a held frame or a card there instead ([Pictures](#pictures), #513).
   Footage media the production does not use yet are registered as b-roll first.
@@ -812,7 +865,7 @@ The attempt-limit message names the part that failed: the search found no pages 
 
 The proposal and its cost are written to the ledger before anything is committed, so a crash between the call and the commit commits the stored proposal on Resume and never buys it again.
 
-Model routes come from `data/video-models.json` when it exists (validated strictly) or the shipped defaults: `director.outline` on `opus` at `medium` effort, a $0.50 cap and a five-minute deadline; `researcher` on `opus` at `medium` effort, a $1 cap and a seven-minute deadline; `verifier` on `opus` at `low` effort, a $0.25 cap and a three-minute deadline; `director.script`, which writes the script, revises its lines and repairs chapters after an editorial review, on `opus` at `medium` effort, a $1 cap and a seven-minute deadline; `critic.editorial`, which reviews one chapter per call, on `opus` at `medium` effort, a $0.50 cap and a five-minute deadline.
+Model routes come from `data/video-models.json` when it exists (validated strictly) or the shipped defaults: `director.outline` on `opus` at `medium` effort, a $0.50 cap and a five-minute deadline; `researcher` on `opus` at `medium` effort, a $1 cap and a seven-minute deadline; `verifier` on `opus` at `low` effort, a $0.25 cap and a three-minute deadline; `director.script`, which writes the script, revises its lines and repairs chapters after an editorial review, on `opus` at `medium` effort, a $1 cap and a seven-minute deadline; `critic.editorial`, which reviews one chapter per call, on `opus` at `medium` effort, a $0.50 cap and a five-minute deadline; `footage.search`, which words the search for footage, on `sonnet` at `low` effort, a $0.25 cap and a three-minute deadline; `footage.editor`, which chooses it, on `opus` at `medium` effort, a $1.25 cap and a seven-minute deadline.
 The child process gets `--model` and `--effort` explicitly, and the shell variables that would change the model, its aliases, the effort or thinking (`ANTHROPIC_MODEL`, the `ANTHROPIC_DEFAULT_*_MODEL` aliases, `ANTHROPIC_SMALL_FAST_MODEL`, `CLAUDE_CODE_EFFORT_LEVEL`, `MAX_THINKING_TOKENS`) are removed from its environment, as is the Brave Search key (`BRAVE_SEARCH_API_KEY`), which no model call needs; the web search's own Claude child is not given it either. Settings files the CLI reads itself still apply; the model that actually answered is recorded from the CLI's own usage report either way.
 
 ## Files
@@ -870,6 +923,7 @@ If the run cannot be started after the production was created (its run record ca
 
 ## Limits
 
+- Footage is chosen from notes made of the videos, not by looking at them again, so a wrong note is a wrong picture; "Why these pictures" shows each picture that was chosen.
 - The whole-story plan, review and rewrite are for videos made from footage. A video about a topic keeps the script step above, with the brand's playbook.
 - The story review reads a transcript's words and estimated times, never the picture or the recorded voice.
 - A chapter repair after the story review can still change a join between two chapters; it is not reviewed as a whole again.

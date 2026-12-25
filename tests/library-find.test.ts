@@ -171,6 +171,18 @@ describe("finding", () => {
     }
   });
 
+  it("gives a step that chooses footage itself what was watched and can be shown, also after a search for printed words", async () => {
+    const f = finder(async (r) => (r.system.includes("prepare a search") ? ok({ notes: ["A title card."], words: ["studio"], printed: true }) : ok({ found: [] })));
+    const shown = async () => {
+      const { watched, index } = await f.holds([FILM, OTHER, FILM]);
+      expect(watched.map((u) => [u.mediaId, u.shots.length])).toEqual([[FILM, SHOTS_A.length]]);
+      return index.items.filter((i) => i.part === null).map((i) => i.moments[0].id);
+    };
+    expect(await shown()).toEqual(["m0001", "m0002", "m0003"]);
+    await f.find("the studio's logo", [FILM]);
+    expect(await shown()).toEqual(["m0001", "m0002", "m0003"]);
+  });
+
   it("asks for titles and printed words only when the request does", async () => {
     const titled = { ...MOMENTS[3], seen: "The letter's title card.", printed: [{ startUs: SHOTS_A[3].startUs, endUs: SHOTS_A[3].endUs, words: "The Letter" }] };
     await understoodFilm(dataDir, FILM, SHOTS_A, MOMENTS.with(3, titled), LINKED);

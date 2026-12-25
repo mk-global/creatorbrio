@@ -35,7 +35,7 @@ import { errorResponse, failureResponse, HttpFailure, okResponse, readJsonObject
 const CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f]/;
 
 export function autopilotFor(ctx: ApiContext) {
-  return autopilotController({ dataDir: ctx.dataDir, store: ctx.store, media: ctx.media, renders: ctx.renders, now: ctx.now });
+  return autopilotController({ dataDir: ctx.dataDir, store: ctx.store, media: ctx.media, renders: ctx.renders, moments: ctx.finder, now: ctx.now });
 }
 
 /** Called after a change set, history command or run end someone applied; a production without a run is left alone. */
@@ -72,6 +72,7 @@ export function runView(status: RunStatus) {
       costUsd: report.costUsd,
       steps: report.steps,
       findings: report.findings,
+      ...(report.footage ? { footage: report.footage } : {}),
     },
     // The source the run reads (#498): its collection and, when the person chose some, its media; null for web research.
     source: r.source ? { collectionId: r.source.collectionId, mediaIds: r.source.mediaIds ?? null } : null,
@@ -201,7 +202,7 @@ export function startAutopilot(request: Request): Promise<Response> {
     const created = await ctx.store.create(document);
     if (created.status !== "applied") return failureResponse(created);
     // A new run researches, checks and scripts (#345); a run started before keeps its own pipeline.
-    const started = await autopilotFor(ctx).start(productionId, (budget as number | undefined) ?? undefined, { pipeline: "narrated", ...(narrationCharacters === undefined ? {} : { narrationCapCharacters: narrationCharacters }), ...(collectionId === undefined ? {} : { source: { collectionId: collectionId as string, ...(mediaIds ? { mediaIds } : {}) } }) });
+    const started = await autopilotFor(ctx).start(productionId, (budget as number | undefined) ?? undefined, { pipeline: "narrated", ...(narrationCharacters === undefined ? {} : { narrationCapCharacters: narrationCharacters }), ...(collectionId === undefined ? {} : { source: { collectionId: collectionId as string, choosesFootage: true as const, ...(mediaIds ? { mediaIds } : {}) } }) });
     if (!started.ok) return controlResponse(started);
     return okResponse({ status: "started", productionId, run: runView(started.status) }, 201);
   });

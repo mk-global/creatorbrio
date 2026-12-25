@@ -61,8 +61,10 @@ export interface PictureLayout {
   /** The longest piece of moving footage, in frames, and the lengths a stretch of it is cut into. */
   longest: number;
   pieces: (frames: number) => number[];
-  /** Other footage of a length, given what the scene shows already; null when the film near it has none. */
-  film: (frames: number, used: readonly SourceRange[]) => SourceRange | null;
+  /** What the film beside a held frame must not show of its video: it stops there. The frame itself is shown all the same. */
+  avoid: (mediaId: string) => readonly SourceRange[];
+  /** What else is shown for a length, given what the scene shows already and how many frames into the scene it starts; null when there is nothing. */
+  film: (frames: number, used: readonly SourceRange[], at: number) => SceneShot | null;
 }
 
 /** When each picture is on screen: about its line, inside the scene, touching what is beside it or leaving room for motion. One that would start before the last ends is left out. */
@@ -83,12 +85,12 @@ function windowsOf({ fps, frames, pictures }: PictureLayout, least: number): Win
   return windows;
 }
 
-/** The frames of its own shot that can play after a held frame, or before it, up to what the scene shows already. */
-function playable(window: Window | undefined, way: "after" | "before", used: readonly SourceRange[], { fps, longest }: PictureLayout): number {
+/** The frames of its own shot that can play after a held frame, or before it, up to what the scene shows already or must not show. */
+function playable(window: Window | undefined, way: "after" | "before", used: readonly SourceRange[], { fps, longest, avoid }: PictureLayout): number {
   if (window?.shows.kind !== "hold") return 0;
   const { mediaId, frameUs, stretch } = window.shows;
   let { inUs, outUs } = stretch;
-  for (const r of used) {
+  for (const r of [...used, ...avoid(mediaId)]) {
     if (r.mediaId !== mediaId) continue;
     if (r.outUs <= frameUs) inUs = Math.max(inUs, r.outUs);
     else if (r.inUs >= frameUs) outUs = Math.min(outUs, r.inUs);
@@ -166,10 +168,10 @@ export function layoutPictures(layout: PictureLayout): SceneShot[] | null {
   for (const [i, gap] of gaps.entries()) {
     if (gap.after) shots.push({ kind: "film", frames: gap.afterFrames, source: gap.after });
     for (const length of gap.fill > 0 ? layout.pieces(gap.fill) : []) {
-      const source = layout.film(length, used);
-      if (!source) return null;
-      used.push(source);
-      shots.push({ kind: "film", frames: length, source });
+      const shot = layout.film(length, used, shots.reduce((sum, s) => sum + s.frames, 0));
+      if (!shot) return null;
+      used.push(...shotRanges([shot]));
+      shots.push(shot);
     }
     if (gap.before) shots.push({ kind: "film", frames: gap.beforeFrames, source: gap.before });
     const window = windows[i];
