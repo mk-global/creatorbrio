@@ -101,6 +101,8 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
     await shows("Label that appears at once", 90_000);
     await done();
     await shows("Made: Learned label");
+    // Before anything else is asked, the page says that pictures go along.
+    await shows("Very small grey pictures of the original go to Claude too");
     const first = await reference();
     expect(first.animations.map((a) => [a.why, a.graphicId !== null])).toEqual([["A red label that says who is seen.", true], ["A box that sits still.", true]]);
     expect((await asked())[0]).toContain("labels");
@@ -123,6 +125,7 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
 
     // A correction is what the next one is made from.
     await press("How it was understood");
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/card.png`, fullPage: true });
     await page.locator('textarea[aria-label="Line 1"]').fill("0.0 s: The label slides in\nfrom the left over half a second.");
     await press("Add a line");
     await page.locator('textarea[aria-label="Line 3"]').fill("It leaves by sliding back.");
@@ -173,6 +176,13 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
     expect(saved).toBe(200);
     await page.reload({ waitUntil: "networkidle0" });
     await shows("Learned from A long one.mp4");
+    // Asked from its own page, weeks later perhaps, it is told as well.
+    await shows("very small grey pictures of it go to Claude too");
+    await press("Make a variation");
+    await page.locator('textarea[placeholder^="Softer shapes"]').fill("Warmer");
+    await page.waitForFunction(() => document.querySelector('[role="dialog"], dialog')?.textContent?.includes("very small grey pictures of it go to Claude too"), { timeout: 15_000 });
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/variation.png` });
+    await press("Cancel");
     await press("Use in a video");
     await press("Reel, 9:16");
     await page.waitForFunction(() => location.search.includes("production="), { timeout: 30_000 });
@@ -215,6 +225,13 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
     }, { timeout: 30_000 });
 
     // A study that was stopped can be asked for again where it stands.
+    // Pictures that cannot be made say so, and the next ones are shown again.
+    await page.$eval('img[alt="The video, as pictures in order"]', (picture) => void picture.dispatchEvent(new Event("error")));
+    await shows("These seconds could not be shown as pictures.");
+    await page.locator('input[id$="-at"]').fill("0:04");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => (document.querySelector<HTMLImageElement>('img[alt="The video, as pictures in order"]')?.naturalWidth ?? 0) > 1_000, { timeout: 30_000 });
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/pictures.png`, fullPage: true });
     await page.locator('input[placeholder^="The way the title"]').fill("take your time");
     await press("Study this");
     await shows("Being studied");

@@ -33,8 +33,16 @@ function StretchPictures({ id, startUs, endUs, label }: { id: string; startUs: n
     const timer = setTimeout(() => setShown({ startUs, endUs }), 350);
     return () => clearTimeout(timer);
   }, [startUs, endUs]);
+  const src = referencePicturesUrl(id, shown);
+  const [failed, setFailed] = useState("");
+  if (failed === src)
+    return (
+      <p role="alert" className="rounded-[10px] bg-early-bg px-4 py-3 text-[14px] text-ink">
+        These seconds could not be shown as pictures. Choose others, or choose the video again.
+      </p>
+    );
   // eslint-disable-next-line @next/next/no-img-element -- a picture made on request, never cached
-  return <img src={referencePicturesUrl(id, shown)} alt={`${label}, as pictures in order`} className="w-full rounded-[10px] shadow-[inset_0_0_0_1px_var(--color-rule)]" />;
+  return <img src={src} onError={() => setFailed(src)} alt={`${label}, as pictures in order`} className="w-full rounded-[10px] shadow-[inset_0_0_0_1px_var(--color-rule)]" />;
 }
 
 export function ReferencePlayer({ reference, stretch, loop = false, player, onTime, onPlaying, onUnplayable, label, className }: Props) {

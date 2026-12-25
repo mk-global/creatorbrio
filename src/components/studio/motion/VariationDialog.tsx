@@ -10,6 +10,7 @@ import { Modal, ModalFooter } from "../library/Modal";
 import { useStudioApi } from "../workspace";
 import type { MotionByHandState } from "./MotionFields";
 import { problemOf } from "./useMotion";
+import { COMPARED_IF_THERE } from "./learn/sent";
 
 export function VariationDialog({ graphic, byHand, beforeAsking, onClose, onMade, onAsked }: { graphic: GraphicView; byHand: MotionByHandState | null; beforeAsking: () => Promise<boolean>; onClose: () => void; onMade: (id: string) => void; onAsked: (job: MotionJob) => void }) {
   const api = useStudioApi();
@@ -66,7 +67,7 @@ export function VariationDialog({ graphic, byHand, beforeAsking, onClose, onMade
             What should be different? <span className="font-normal text-graphite">(optional)</span>
           </label>
           <textarea id={`${id}-words`} rows={3} maxLength={2000} value={words} onChange={(e) => setWords(e.target.value)} placeholder="Softer shapes and a slower, calmer entrance." className="field" />
-          <p className="mt-1.5 text-[13px] text-graphite">{asks ? `The designer makes it, which takes a minute or two. You can carry on meanwhile.${byHand ? " What you set by hand is saved to this graphic first." : ""}` : "Without words it is ready at once."}</p>
+          <p className="mt-1.5 text-[13px] text-graphite">{asks ? `The designer makes it, which takes a minute or two. You can carry on meanwhile.${byHand ? " What you set by hand is saved to this graphic first." : ""}${graphic.learnedFrom ? ` ${COMPARED_IF_THERE}` : ""}` : "Without words it is ready at once."}</p>
         </div>
         <ModalFooter error={error} onCancel={onClose}>
           <button type="submit" className="btn btn-primary" disabled={sending}>

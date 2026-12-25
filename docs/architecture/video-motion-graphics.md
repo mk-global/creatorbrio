@@ -78,7 +78,7 @@ The style is copied into the graphic or the clip: changing a brand changes nothi
 
 Two requests are worked on together and ten may wait; one more is refused.
 Two changes to one graphic are made one after the other, each from what the one before left.
-A request makes at most five calls, corrections and failed ones included, and a call may use at most USD 3 at list prices.
+Making, changing or varying one graphic takes at most five calls, corrections and failed ones included; what studying and searching a video take is [below](#learning-from-a-video). A call may use at most USD 3 at list prices.
 The CLI looks at its ceiling between answers and lets the one that passes it end, so it is told to stop at USD 2 and an answer is kept to 32,000 tokens.
 A call is stopped after six minutes.
 There is no total and no budget for a person to set.
@@ -131,7 +131,7 @@ The words, names, faces, marks and artwork of the video are its own.
 
 1. **Finding** (`findGraphics`, at most two calls): the video is looked through in pictures half a second to two seconds apart, up to 1,080 of them, further apart only in a video over 36 minutes. Claude says where the graphics worth having are, the best first and no two of a kind. A search makes at most eight, five unless the person says otherwise.
 2. **Studying** (`studyTechnique`, one call): at most eight seconds are looked at in up to 120 pictures, thirty a second for a short stretch. Eight seconds limit one examination, not the video: every graphic a search finds has its own. The answer is a description in plain sentences with times, which the person can correct, and what could not be seen for certain.
-3. **Making** (`makeGraphic`): the description is part of the designer's brief, as it stood when the graphic was asked for. When the designer looks at its own work it is also shown the original at the same moments, in grey and only twelve pixels across, so where things are and when they come can be compared, and not even a word that fills the picture can be read. A change asked for later is compared in the same way.
+3. **Making** (`makeGraphic`): the description is part of the designer's brief, as it stood when the graphic was asked for. When the designer looks at its own work it is also shown the original at the same moments, in grey and only twelve pixels across, so where things are and when they come can be compared, and not even a word that fills the picture can be read. A change or a variation asked for later is compared in the same way, for as long as the video is kept among the studied ones, and the page says so where it is asked.
 
 An animation is described before it is made, instead of giving the designer the pictures, for two reasons.
 The person can see and correct what was understood, and the designer never sees the words and artwork it must not copy.

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { brandStyle } from "@/lib/video/motion/brand";
 import type { MotionJob } from "@/lib/video/motion/library-types";
 import { lookEvery } from "@/lib/video/motion/reference";
-import { mostCalls } from "@/lib/video/motion/reference-types";
+import { callsLeft, mostCalls } from "@/lib/video/motion/reference-types";
 import { copiedFrom, readTechnique, shownOf, stretchAround, techniqueBrief } from "@/lib/video/motion/technique";
 import { againOf, clock, inBrandOf, jobStage, momentOf, refreshed, stretchAt } from "@/lib/video/studio/motion-library";
 import { STARTERS } from "@/lib/video/motion/starters";
@@ -30,6 +30,11 @@ describe("moments", () => {
 it("looks often in a short video, every two seconds in most, and less often only when there would be too many", () => {
   expect([20, 60, 180, 1_200, 2_160, 7_200].map((s) => Number(lookEvery(s * S).toFixed(2)))).toEqual([0.5, 0.5, 1.5, 2, 2, 6.67]);
   expect(mostCalls(5)).toBe(32);
+});
+
+it("tells the most calls a stopped search can still make", () => {
+  expect(callsLeft({ count: 5, looked: false }, 0)).toBe(32);
+  expect(callsLeft({ count: 5, looked: true }, 3)).toBe(18);
 });
 
 it("studies a graphic from before it was seen, and always has some of what was seen", () => {

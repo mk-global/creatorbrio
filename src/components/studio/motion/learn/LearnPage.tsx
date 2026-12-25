@@ -20,6 +20,8 @@ import { ChooseVideo } from "./ChooseVideo";
 import { SearchPanel } from "./SearchPanel";
 import { StretchPicker } from "./StretchPicker";
 import { useReference } from "./useReference";
+import { lookedThrough } from "./sent";
+import { callsLeft } from "@/lib/video/motion/reference-types";
 
 interface Props {
   /** The video, or `new` to choose one. */
@@ -124,7 +126,7 @@ function Studied({ id, library, onLibrary, onLearn, onOpen }: Props) {
         <JobList jobs={told} onCancel={cancel} onDismiss={dismiss} onAgain={again} onOpen={onOpen} />
         {stopped && (
           <div className="flex flex-wrap items-center gap-3 rounded-[12px] bg-early-bg px-4 py-3 text-[14px] text-ink">
-            <span className="min-w-0 flex-1 basis-[240px]">{search.looked ? `${left.length === 1 ? "One graphic that was found is" : `${left.length} graphics that were found are`} not made yet.` : "Looking through this video stopped before it was done."} What is done already is not done again.</span>
+            <span className="min-w-0 flex-1 basis-[240px]">{search.looked ? `${left.length === 1 ? "One graphic that was found is" : `${left.length} graphics that were found are`} not made yet.` : "Looking through this video stopped before it was done."} What is done already is not done again. {lookedThrough(callsLeft(search, left.length))}</span>
             <button type="button" className="btn btn-quiet btn-sm" disabled={sending !== null} onClick={() => void request("resume", { kind: "search", instruction: "", resume: true })}>
               Go on
             </button>

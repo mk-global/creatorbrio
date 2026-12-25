@@ -439,7 +439,10 @@ describe.skipIf(SKIP)("the Design C app in a browser", () => {
     expect(settings).not.toMatch(/\bpair/i);
     // Whoever reads what leaves the computer is told about the videos graphics are learned from (#529), here and in the README.
     const leaves = settings.slice(settings.indexOf("What leaves this computer"));
-    for (const told of [leaves, await readFile("README.md", "utf8")]) expect(told).toMatch(/learn from a video you choose, small still pictures of that video/);
+    for (const told of [leaves, await readFile("README.md", "utf8")]) {
+      expect(told).toMatch(/learn from a video you choose, small still pictures of that video/);
+      expect(told).toMatch(/Changing or varying a graphic that was learned from a video sends that description and very small grey pictures of the video again/);
+    }
     expect(unauthorized).toEqual([]);
     await page.close();
   }, 60_000);

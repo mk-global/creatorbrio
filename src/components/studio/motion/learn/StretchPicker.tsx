@@ -7,6 +7,7 @@ import { Loader2, Pause, Play, ScanSearch } from "lucide-react";
 import { REFERENCE_LIMITS, type ReferenceView } from "@/lib/video/motion/reference-types";
 import { clock, momentOf, stretchAt } from "@/lib/video/studio/motion-library";
 import { ReferencePlayer } from "./ReferencePlayer";
+import { STUDIED } from "./sent";
 
 export interface Stretch {
   startUs: number;
@@ -128,7 +129,7 @@ export function StretchPicker({ reference, sending, error, onStudy }: { referenc
         </p>
       )}
       <div className="mt-4 flex flex-wrap items-center gap-3">
-        <p className="min-w-0 flex-1 basis-[240px] text-[13px] text-graphite">Small pictures of these seconds are sent to Claude, in one call on your subscription. At most {REFERENCE_LIMITS.stretchUs / 1e6} seconds, because it looks closely.</p>
+        <p className="min-w-0 flex-1 basis-[240px] text-[13px] text-graphite">{STUDIED} At most {REFERENCE_LIMITS.stretchUs / 1e6} seconds, because it looks closely.</p>
         <button type="submit" className="btn btn-primary ml-auto" disabled={sending}>
           {sending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <ScanSearch className="size-4" aria-hidden />}
           Study this

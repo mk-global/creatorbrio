@@ -33,6 +33,7 @@ export function JobList({ jobs, onCancel, onDismiss, onAgain, onOpen, onOpenVide
                 {KIND[job.kind]}
                 {job.instruction && `: ${job.instruction}`}
               </span>
+              {failed && job.reference && <span className="mt-0.5 block text-[13px] text-graphite">Asked again, it sends small pictures of the video to Claude again.</span>}
             </span>
             {failed ? (
               <>

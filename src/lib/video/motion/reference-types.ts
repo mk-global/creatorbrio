@@ -105,6 +105,8 @@ export interface LearnedFrom {
 /** The most calls to Claude one search can make, what it makes included: two to look, and one study and five for each graphic. */
 export const SEARCH_CALLS = 2;
 export const mostCalls = (count: number): number => SEARCH_CALLS + count * 6;
+/** The most a search that stopped can still make, with `left` of what it found not made yet. */
+export const callsLeft = (search: Pick<ReferenceSearch, "count" | "looked">, left: number): number => mostCalls(search.looked ? left : search.count) - (search.looked ? SEARCH_CALLS : 0);
 
 /** A moment of a video as people write it: 1:23.4 */
 export function clock(us: number): string {

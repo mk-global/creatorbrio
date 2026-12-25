@@ -6,6 +6,7 @@ import { Loader2, Sparkles } from "lucide-react";
 
 import { DEFAULT_FINDS, mostCalls, REFERENCE_LIMITS } from "@/lib/video/motion/reference-types";
 import { BrandLook } from "./BrandLook";
+import { lookedThrough } from "./sent";
 
 export function SearchPanel({ busy, sending, error, onSearch }: { busy: boolean; sending: boolean; error: string | null; onSearch: (search: { count: number; ask: string; brandId: string | null }) => void }) {
   const id = useId();
@@ -42,7 +43,7 @@ export function SearchPanel({ busy, sending, error, onSearch }: { busy: boolean;
           {error}
         </p>
       )}
-      <p className="mt-4 text-[13px] text-graphite">Small pictures of the video are sent to Claude, in at most {mostCalls(count)} calls on your subscription. You can leave this page meanwhile.</p>
+      <p className="mt-4 text-[13px] text-graphite">{lookedThrough(mostCalls(count))} You can leave this page meanwhile.</p>
       <div className="mt-4 flex justify-end">
         <button type="submit" className="btn btn-primary" disabled={busy || sending}>
           {sending ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Sparkles className="size-4" aria-hidden />}

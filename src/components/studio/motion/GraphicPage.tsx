@@ -28,6 +28,7 @@ import { MotionFields, type MotionByHandState } from "./MotionFields";
 import { UseInVideo, type OpenVideo } from "./UseInVideo";
 import { problemOf, useDraftPreview, type MotionLibraryState } from "./useMotion";
 import { VariationDialog } from "./VariationDialog";
+import { COMPARED_IF_THERE } from "./learn/sent";
 
 const LAYOUTS: { id: CanvasLayout; label: string }[] = [
   { id: "wide", label: "16:9" },
@@ -270,7 +271,7 @@ export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo, onLea
             )}
             <LastAnswer jobs={jobs} />
             <AskBox label="Ask for a change" placeholder="Make this animation slower and more sophisticated." value={ask} onChange={setAsk} onSend={() => void request(ask)} sending={asking} error={askError} action="Change it" rows={2}>
-              <span className="text-[13px] text-graphite">{working ? "You can ask again; it is worked on next." : "The version you have now is kept."}</span>
+              <span className="text-[13px] text-graphite">{working ? "You can ask again; it is worked on next." : "The version you have now is kept."}{graphic.learnedFrom && ` ${COMPARED_IF_THERE}`}</span>
             </AskBox>
           </div>
         </div>
