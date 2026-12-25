@@ -41,9 +41,12 @@ Most changes are made at once, because they cost nothing and one press takes the
 It asks before it
 
 - replaces clips the creator edited by hand in a scene it has to cut again,
+- changes or takes away words the creator typed in the script, when the request comes to more lines than that one and they had not highlighted it,
 - gives a video made before #554 the newer cut, which cuts all of it again,
-- has more than 1,200 characters or three scenes narrated again, or more than is left of the video's narration limit.
+- has more than 1,200 characters or three scenes narrated again by a voice that may charge, or more than is left of the video's narration limit.
 
+What is tried before the question is what a yes to it does, so a yes can be kept.
+A scene a yes gives up is handed back to automatic production as it stands: it keeps its place, and what lies over or after it, until it is made again.
 A yes covers the scenes named in the question: if another was edited by hand meanwhile, it asks again.
 What a change would replace is remembered as it was when it was asked for (`unchanged.ts`): when the creator has written or set the same thing themselves since, nothing is put over it, and the answer says so.
 A setting of the whole video, such as the level of the film's sound, leaves a scene edited by hand as it is, and the answer says so.
@@ -54,7 +57,7 @@ A request that waits for an answer is given up when something else is asked.
 A change of cut, picture, caption or level is not narrated again.
 A changed line has its scene narrated again and no other, and the number of characters is shown with the change.
 Narration is bought by automatic production under the video's own limit, as everywhere ([video-autopilot.md](video-autopilot.md#narration)).
-A change with words to speak says how many are spoken again, so the length that comes of it is accepted with it; narration that waits for the person's decision about the length (#402) goes on waiting.
+A change with words to speak says how many are spoken again, so the length that comes of speaking those scenes is accepted with it, and of no others; narration that waits for the person's decision about the length (#402) goes on waiting.
 
 The calls run on the person's Claude subscription or not at all, with at most US$1 of usage a call and 240 seconds.
 What a turn used is kept with the conversation and does not count against the video's own production budget.
@@ -67,7 +70,8 @@ So does the editor's own Undo, and so does saying it.
 Whether a change is in the video is read from the video's history each time, so the conversation is right after an Undo or Redo made anywhere.
 Automatic production then waits, as after every undo, until the next change.
 When two requests came quickly, the work for both joined the second; taking that one back leaves the first to be finished, which happens at once and is undone with the first ([video-autopilot.md](video-autopilot.md#triggers)).
-*Undo your last change* means the assistant's own: when something was changed since, it says so instead of taking that back.
+*Undo that*, in so many words, takes back the last change whoever made it, and says which.
+*Undo your last change*, and anything the model reads as wanting its change taken back, means the assistant's own: when something was changed since, by hand or while it was thinking, it says so instead of taking that back.
 
 ## The finished video
 

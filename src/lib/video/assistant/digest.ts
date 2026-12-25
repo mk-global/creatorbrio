@@ -26,6 +26,10 @@ export const clock = (frame: number, doc: Production): string => {
   const s = secondsAt(frame, doc);
   return `${runningTime(Math.floor(s) * 1_000_000)}.${Math.round((s % 1) * 10) % 10}`;
 };
+/** Words from the production on one line, so nothing in them can stand as a section of what the model reads. */
+const flat = (text: string) => text.replace(/\s+/g, " ").trim();
+/** Words that may run over several lines, set in from the edge for the same reason. */
+const inset = (text: string) => text.replace(/\s*[\n\r\u2028\u2029]\s*/g, "\n  ");
 const cutAt = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max).replace(/\s+\S*$/, "")}…`);
 
 /** Every stretch of film the video shows now, so none is offered again. */
@@ -41,7 +45,7 @@ function seenIn(watched: ReadonlyMap<string, MediaUnderstanding>, range: SourceR
   const m = watched.get(range.mediaId)?.moments.find((x) => middle >= x.startUs && middle < x.endUs);
   if (!m) return "";
   const near = [...m.pictures].filter((p) => p.shows !== "").sort((a, b) => Math.abs(a.atUs - middle) - Math.abs(b.atUs - middle))[0];
-  return cutAt(near && Math.abs(near.atUs - middle) < 4_000_000 ? near.shows : m.seen, SEEN_CHARS);
+  return cutAt(flat(near && Math.abs(near.atUs - middle) < 4_000_000 ? near.shows : m.seen), SEEN_CHARS);
 }
 
 export function refsOf(doc: Production, context: AssistantContext): Refs {
@@ -80,7 +84,7 @@ export function clipInWords(clip: Clip): string {
   if (clip.kind === "video") return "a piece of footage";
   const words = writtenOn(clip.capability.params);
   const what = clip.capability.id.startsWith("captions") ? "a caption" : "a graphic";
-  return words.length > 0 ? `${what} that reads “${cutAt(words.join(" "), 120)}”${words.some((w) => FILLER.has(w)) ? " (the words a new one starts with, never written over)" : ""}` : what;
+  return words.length > 0 ? `${what} that reads “${cutAt(flat(words.join(" ")), 120)}”${words.some((w) => FILLER.has(w)) ? " (the words a new one starts with, never written over)" : ""}` : what;
 }
 
 const nameOf = (map: ReadonlyMap<string, string>, id: string | null | undefined) => [...map].find(([, v]) => v === id)?.[0] ?? null;
@@ -112,6 +116,12 @@ export interface DigestInput {
   asked: string;
   /** Whether the video is made from source footage that can be searched. */
   footage: boolean;
+  /** Whether the video's voice says a line in a tone. */
+  tones: boolean;
+  /** The lines the creator wrote themselves. */
+  typed: ReadonlySet<string>;
+  /** Whose the last change to the video is: the assistant's, automatic production's, or one the creator made by hand; null when there is none. */
+  last: "yours" | "automatic" | "by hand" | null;
 }
 
 /** Where the creator is, as shown beside their message: "1:23, The apology". */
@@ -121,7 +131,7 @@ export function aboutOf(doc: Production, context: AssistantContext): string | nu
   return `${runningTime(Math.floor(context.frame / doc.format.fps) * 1_000_000)}${scene ? `, ${scene.title}` : ""}`;
 }
 
-export function digest({ doc, context, refs, watched, turns, findings, asked, footage }: DigestInput): string {
+export function digest({ doc, context, refs, watched, turns, findings, asked, footage, tones, typed, last }: DigestInput): string {
   const scenes = doc.storyboard?.scenes ?? [];
   const ranges = sceneRanges(doc);
   const lines = new Map((doc.script?.sections ?? []).flatMap((s) => s.lines.map((x) => [x.id, x])));
@@ -133,13 +143,13 @@ export function digest({ doc, context, refs, watched, turns, findings, asked, fo
   const out: string[] = [];
   const seconds = (ms: number) => `${Math.round(ms / 100) / 10} s`;
 
-  out.push(`THE VIDEO: "${doc.name}", ${clock(end, doc)} long; it was asked to be ${seconds(target.min)} to ${seconds(target.max)}.`);
-  if (doc.brief.objective) out.push(`WHAT IT WAS ASKED TO BE:\n${cutAt(doc.brief.objective.value, 2_500)}`);
+  out.push(`THE VIDEO: "${flat(doc.name)}", ${clock(end, doc)} long; it was asked to be ${seconds(target.min)} to ${seconds(target.max)}.`);
+  if (doc.brief.objective) out.push(`WHAT IT WAS ASKED TO BE:\n${inset(cutAt(doc.brief.objective.value, 2_500))}`);
   const rules = playbookFacts(doc.brief.playbook, target, footage);
   if (rules) out.push(`HOW THIS CREATOR'S VIDEOS ARE MADE:\n${cutAt(JSON.stringify(rules), 6_000)}`);
   if (structure?.plan) out.push(`THE STORY AS PLANNED:\n${cutAt(JSON.stringify({ question: structure.plan.question, angle: structure.plan.angle, beats: structure.plan.beats.map((b) => b.beat), ending: structure.plan.ending }), 2_500)}`);
   const direction = structure?.direction;
-  out.push(`THE WHOLE CUT: ${direction ? `film sound under the narrator ${direction.filmSound}; the film's words ${direction.dialogueCaptions ? "captioned" : "not captioned"}; ${direction.ending ? `the last picture holds ${seconds(direction.ending.holdMs)} and fades over ${seconds(direction.ending.fadeMs)}` : "it ends on the last word"}` : "made before film sound, dialogue captions and endings could be directed, so it has none of them"}.${footage ? "" : " It has no source footage to search."}`);
+  out.push(`THE WHOLE CUT: ${direction ? `film sound under the narrator ${direction.filmSound}; the film's words ${direction.dialogueCaptions ? "captioned" : "not captioned"}; ${direction.ending ? `the last picture holds ${seconds(direction.ending.holdMs)} and fades over ${seconds(direction.ending.fadeMs)}` : "it ends on the last word"}` : "made before film sound, dialogue captions and endings could be directed, so it has none of them"}.${footage ? "" : " It has no source footage to search."}${tones ? "" : " The narrator's voice says nothing in a tone, so leave tones out."}`);
 
   const script: string[] = [];
   let chapter: string | null = null;
@@ -147,7 +157,7 @@ export function digest({ doc, context, refs, watched, turns, findings, asked, fo
   for (const scene of scenes) {
     const range = ranges.get(scene.id);
     const title: string | null = chapterOf.get(scene.scriptLineIds[0] ?? "") ?? chapter;
-    if (title !== chapter) script.push(`-- chapter: ${title}`);
+    if (title !== chapter) script.push(`-- chapter: ${flat(title ?? "")}`);
     chapter = title;
     const own = scene.scriptLineIds.flatMap((id) => lines.get(id) ?? []);
     const kind = own.length === 0 ? "a moment of film by itself" : own.some((l) => l.spoken) ? "the film's own words" : "narrator";
@@ -166,11 +176,12 @@ export function digest({ doc, context, refs, watched, turns, findings, asked, fo
       const pause = scene.cut?.pauses?.find((p) => p.lineId === line.id);
       const marks = [
         line.delivery?.tone ? `tone ${line.delivery.tone}` : null,
-        picture ? (picture.kind === "card" ? `card on screen "${picture.text}"` : "a still is held") : null,
+        picture ? (picture.kind === "card" ? `card on screen "${flat(picture.text ?? "")}"` : "a still is held") : null,
+        typed.has(line.id) ? "THE CREATOR'S OWN WORDS" : null,
         silent.has(line.id) ? "NOT SPOKEN: what it cites is not supported" : null,
       ].filter(Boolean);
       const at = times.get(line.id);
-      script.push(`  ${nameOf(refs.lines, line.id)}${at === undefined ? "" : ` ~${clock(Math.round(at), doc)}`}${marks.length > 0 ? ` {${marks.join("; ")}}` : ""}: ${line.text}${pause ? ` [then ${seconds(pause.ms)} of silence]` : ""}`);
+      script.push(`  ${nameOf(refs.lines, line.id)}${at === undefined ? "" : ` ~${clock(Math.round(at), doc)}`}${marks.length > 0 ? ` {${marks.join("; ")}}` : ""}: ${flat(line.text)}${pause ? ` [then ${seconds(pause.ms)} of silence]` : ""}`);
     }
     const shown = clipsOf(doc)
       .filter((c): c is VideoClip => c.kind === "video" && c.sceneId === scene.id)
@@ -185,16 +196,18 @@ export function digest({ doc, context, refs, watched, turns, findings, asked, fo
   if (placed.length > 0) out.push(`PLACED BY HAND, OUTSIDE THE SCENES (C = clip):\n${placed.map((c) => `${nameOf(refs.clips, c.id)} ${clock(c.start, doc)}-${clock(c.start + c.duration, doc)} ${clipInWords(c)}`).join("\n")}`);
 
   const open = findings.filter((f) => f.severity === "material").slice(0, 8);
-  if (open.length > 0) out.push(`WHAT AUTOMATIC PRODUCTION REPORTS:\n${open.map((f) => `- ${cutAt(f.message, 300)}`).join("\n")}`);
+  if (open.length > 0) out.push(`WHAT AUTOMATIC PRODUCTION REPORTS:\n${open.map((f) => `- ${cutAt(flat(f.message), 300)}`).join("\n")}`);
 
   if (turns.length > 0) {
     out.push(
       `THE CONVERSATION SO FAR (labels are those of now, not of then):\n${turns
         .slice(-TURNS_READ)
-        .map((t) => `CREATOR${t.about ? ` (at ${t.about})` : ""}: ${t.asked}\nYOU: ${[t.reply, t.asks, ...t.changes.map((c) => `- ${c}`)].filter(Boolean).join("\n") || (t.error ?? "")}${t.undone ? "\n(The creator took this back.)" : t.state === "declined" ? "\n(The creator said no to this, so it was not done.)" : t.state === "asking" ? "\n(Waiting for the creator's yes; not done.)" : ""}`)
+        .map((t) => `CREATOR${t.about ? ` (at ${flat(t.about)})` : ""}: ${inset(t.asked)}\nYOU: ${[t.reply, t.asks, ...t.changes.map((c) => `- ${c}`)].filter(Boolean).join("\n") || (t.error ?? "")}${t.undone ? "\n(The creator took this back.)" : t.state === "declined" ? "\n(The creator said no to this, so it was not done.)" : t.state === "asking" ? "\n(Waiting for the creator's yes; not done.)" : ""}`)
         .join("\n\n")}`
     );
   }
+
+  if (last) out.push(`THE LAST CHANGE TO THE VIDEO: ${{ yours: "yours, so undo takes it back", automatic: "automatic production's own, so undo is refused", "by hand": "made by the creator by hand after anything of yours, so undo is refused: to bring back something you changed, change it back" }[last]}.`);
 
   const where: string[] = [];
   if (context.frame !== undefined) {
@@ -204,7 +217,7 @@ export function digest({ doc, context, refs, watched, turns, findings, asked, fo
   }
   const clip = context.clipId ? clipsOf(doc).find((c) => c.id === context.clipId) : undefined;
   if (clip) where.push(`Selected (label "selected"): ${clip.kind === "audio" ? "a sound clip" : clip.kind === "graphics" ? `an on-screen ${clip.capability.id.startsWith("captions") ? "caption" : "graphic"}` : clip.kind === "still" ? "a still" : "a piece of footage"} at ${clock(clip.start, doc)}-${clock(clip.start + clip.duration, doc)}${clip.sceneId ? ` in ${nameOf(refs.scenes, clip.sceneId) ?? "no scene"}` : ", placed by hand outside the scenes"}${clip.kind === "video" ? `, showing: ${seenIn(notes, clip.source) || "not described"}` : ""}.`);
-  if (context.words) where.push(`Highlighted words: "${context.words}"`);
+  if (context.words) where.push(`Highlighted words: "${flat(context.words)}"`);
   out.push(`WHERE THE CREATOR IS:\n${where.join("\n") || "Nowhere in particular."}`);
   out.push(`THE CREATOR ASKS:\n${asked}`);
   return out.join("\n\n");

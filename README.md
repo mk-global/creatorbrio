@@ -209,7 +209,7 @@ How the page works is described in [docs/architecture/video-studio-page.md](docs
   It uses your Claude subscription, never an API key, and waits when the plan's limit is reached; if you have turned on paid extra usage in your Claude account, it stops as soon as a call is seen to use it.
   When you describe a moment to find (#535), your words and the notes of up to 160 moments and story parts that may answer it go to Anthropic the same way, also while the watching is paused or off; searching for a line of dialogue sends nothing.
   A video CreatorBrio makes for you sends your instruction and the text it researches the same way.
-  When you ask the Assistant to change a video (#556), your words, what was said before in that conversation, the video's script, how it is cut and the notes of its footage go to Anthropic the same way; no picture or sound does.
+  When you ask the Assistant to change a video (#556), your words, what was said before in that conversation, the video's script and the instruction it was made from, the brand's Video Playbook, how the video is cut and the notes of its footage go to Anthropic the same way; no picture or sound does.
 
 The server listens on this machine only (127.0.0.1), and its API refuses requests from other websites.
 

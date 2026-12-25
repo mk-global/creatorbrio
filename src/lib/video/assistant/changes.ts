@@ -72,7 +72,7 @@ const spoken = (v: unknown, max: number): string | null => {
 /** One change as the model wrote it, or what is wrong with it. */
 export function readChange(value: unknown): { ok: true; change: Change } | { ok: false; message: string } {
   const no = (message: string) => ({ ok: false as const, message });
-  if (!isRecord(value) || typeof value.do !== "string" || !(value.do in FIELDS)) return no(`a change must have "do" as one of: ${Object.keys(FIELDS).join(", ")}`);
+  if (!isRecord(value) || typeof value.do !== "string" || !Object.hasOwn(FIELDS, value.do)) return no(`a change must have "do" as one of: ${Object.keys(FIELDS).join(", ")}`);
   const kind = value.do as Change["do"];
   const out: Record<string, unknown> = { do: kind };
   for (const field of FIELDS[kind]) {
@@ -167,6 +167,8 @@ export interface FoundFilm {
 export interface Finder {
   /** The moments that answer, the best first, whatever the video shows already. */
   film(find: string): Promise<FoundFilm[]>;
+  /** What the searches made so far used, in US dollars. */
+  costUsd?(): number;
   /** The stretch around a found moment that can play by itself, about `ms` long, clear of `avoid`. */
   wordless(found: FoundFilm, ms: number, avoid: readonly SourceRange[]): Promise<SourceRange | null>;
   words(said: string, near: readonly string[]): Promise<{ text: string; spoken: SpokenAnchor; range: SourceRange } | null>;
@@ -183,6 +185,7 @@ const short = (text: string, max = 60): string => {
   const chars = Array.from(text);
   return chars.length <= max ? text : `${chars.slice(0, max).join("").replace(/\s+\S*$/, "")}…`;
 };
+const NO_TONES = "this video's voice says nothing in a tone, so nothing would be heard differently; use silence, the level or other words, or leave it out";
 const quoted = (text: string) => `“${short(text)}”`;
 /** A line before and after, from where it first differs when its beginning is the same. */
 const reworded = (from: string, to: string): string => {
@@ -200,7 +203,7 @@ const NOTHING: VideoDirection = { filmSound: "off", dialogueCaptions: false, end
 export type Picks = ReadonlyMap<number, FoundFilm>;
 
 /** Works the changes into the draft, in order. `usedFilm` is what the video shows now. */
-export async function work(draft: Draft, changes: readonly Change[], refs: Refs, picks: Picks, finder: Finder, { newId, usedFilm, speechMs }: { newId(prefix: string): string; usedFilm: readonly SourceRange[]; speechMs(text: string): number }): Promise<Worked> {
+export async function work(draft: Draft, changes: readonly Change[], refs: Refs, picks: Picks, finder: Finder, { newId, usedFilm, speechMs, tones }: { newId(prefix: string): string; usedFilm: readonly SourceRange[]; speechMs(text: string): number; /** Whether the video's voice says a line in a tone. */ tones: boolean }): Promise<Worked> {
   const done: string[] = [];
   const problems: string[] = [];
   const used = [...usedFilm];
@@ -269,7 +272,7 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
   };
   const narrates = (line: ScriptLine) => line.speaker === "narrator" && !line.spoken;
   const toned = (line: ScriptLine, tone: NarrationTone | null) => {
-    if (tone) line.delivery = { ...(line.delivery ?? { rate: 1 }), tone };
+    if (tone && tones) line.delivery = { ...(line.delivery ?? { rate: 1 }), tone };
   };
 
   for (const [at, change] of changes.entries()) {
@@ -319,6 +322,10 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
       }
       case "rewrite": {
         const old = line!.text;
+        if (old === change.text && !tones) {
+          bad(NO_TONES);
+          break;
+        }
         line!.text = change.text;
         line!.estimatedMs = speechMs(change.text);
         toned(line!, change.tone);
@@ -326,6 +333,10 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
         break;
       }
       case "tone":
+        if (!tones) {
+          bad(NO_TONES);
+          break;
+        }
         toned(line!, change.tone);
         done.push(`${quoted(line!.text)} is said in a ${change.tone} tone`);
         break;

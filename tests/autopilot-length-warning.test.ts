@@ -523,8 +523,8 @@ describe("an edit while automatic production is on (#556)", () => {
     const engine = new StandInNarrationEngine({ plan: "creator" });
     const c = await narratedRun(engine);
     const bought = engine.requests.length;
-    await c.acceptLength(ID);
     const { scene } = speaking(await doc())[0];
+    await c.acceptLength(ID, [scene.id]);
     await personEdit(c, [{ op: "editScene", sceneId: scene.id, patch: { captions: { emphasisWordIds: [], hidden: true } } }]);
     await settled(c);
     expect((await ledger().readRun())!.lengthGranted).toBeUndefined();

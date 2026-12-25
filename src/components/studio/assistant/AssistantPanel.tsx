@@ -87,7 +87,6 @@ export function AssistantPanel({ run, refreshRun, words, onWordsUsed }: { run: A
                 </li>
               ))}
             </ul>
-            <p className="mt-4 text-xs text-muted-foreground">Your words, the script and notes on the footage go to Claude on your Claude subscription. No picture or sound does.</p>
           </div>
         )}
         {view && view.turns.length > 0 && (
@@ -135,6 +134,9 @@ export function AssistantPanel({ run, refreshRun, words, onWordsUsed }: { run: A
             <ArrowUp className="h-4 w-4" aria-hidden />
           </button>
         </div>
+        <p className="mt-1.5 text-[11px] leading-snug text-muted-foreground">
+          Your words, the script, what the video was asked to be, your brand&apos;s Video Playbook and notes on the footage go to Claude on your subscription. No picture or sound does.
+        </p>
       </form>
     </div>
   );

@@ -30,9 +30,13 @@ export interface FilmDeps {
 export function filmFinder({ finder, library, mediaIds, collectionId }: FilmDeps): Finder {
   let read: Promise<SourceLibrary> | null = null;
   const books = () => (read ??= library());
+  let usd = 0;
   return {
+    costUsd: () => usd,
     async film(find) {
-      const { found } = await finder.find(find, await mediaIds());
+      const { found, costUsd, kept } = await finder.find(find, await mediaIds());
+      // An answer kept from an earlier search cost nothing now.
+      if (!kept) usd += costUsd;
       if (found.length === 0) return [];
       const moments = new Map((await finder.understood(found.map((f) => f.mediaId))).map((u: MediaUnderstanding) => [u.mediaId, new Map(u.moments.map((m): [string, Moment] => [m.id, m]))]));
       const lib = await books();

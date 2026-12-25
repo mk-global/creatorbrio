@@ -21,7 +21,8 @@ import { AssistantRefused, VideoAssistant, type AssistantDeps } from "./editor";
 import { filmFinder } from "./film";
 import { ASSISTANT_LIMITS, type AssistantContext } from "./types";
 
-const assistants = new Map<string, VideoAssistant>();
+/** One per data directory, kept on `globalThis` as the run controller is, so a development reload goes on with the same one. */
+const assistants: Map<string, VideoAssistant> = ((globalThis as { __creatorbrioAssistants?: Map<string, VideoAssistant> }).__creatorbrioAssistants ??= new Map());
 let testCaller: AssistantDeps["caller"];
 /** A stand-in for the model, for tests of the routes. */
 export const setAssistantCaller = (caller: AssistantDeps["caller"]): void => {

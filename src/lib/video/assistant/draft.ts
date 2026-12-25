@@ -63,6 +63,22 @@ export function handmade(draft: Draft): Array<{ scene: Scene; why: string }> {
   });
 }
 
+/** The lines a creator wrote in the script themselves: decided by them, and in no change of the assistant's. */
+export function typedLines(doc: Production, assistants: ReadonlySet<string>): Set<string> {
+  return new Set([...linesOf(doc.script?.sections ?? []).values()].filter((l) => !l.spoken && l.author?.by === "user" && !assistants.has(l.author.changeSetId)).map((l) => l.id));
+}
+
+/**
+ * The words a creator wrote themselves that the draft would change or take away without their having asked about them:
+ * a request that comes to one line, or that highlighted it, is about that line.
+ */
+export function typedLost(draft: Draft, typed: ReadonlySet<string>, highlighted?: string): string[] {
+  const now = linesOf(draft.sections);
+  const lost = [...linesOf(draft.doc.script?.sections ?? []).values()].filter((l) => now.get(l.id)?.text !== l.text);
+  if (lost.length < 2) return [];
+  return lost.filter((l) => typed.has(l.id) && !(highlighted && (l.text.includes(highlighted) || highlighted.includes(l.text)))).map((l) => l.text);
+}
+
 /** What a change to the whole video leaves as it is, because the creator edited it by hand: said, never lost without asking. */
 export function keptByHand(draft: Draft): string[] {
   const [was, now] = [draft.doc.storyboard?.structure?.direction, draft.structure?.direction];
@@ -77,35 +93,42 @@ export function keptByHand(draft: Draft): string[] {
   });
 }
 
-/** The clips that go with the draft: those asked to go, and those of the scenes that go or are made again. */
-function clipsRemoved(draft: Draft, replace: ReadonlySet<string>): Set<string> {
+/** The clips that go with the draft: those asked to go, and those of the scenes that go. */
+function clipsRemoved(draft: Draft): Set<string> {
   const kept = new Set(draft.scenes.map((s) => s.id));
-  return new Set([...draft.clips, ...(draft.doc.storyboard?.scenes ?? []).filter((s) => !kept.has(s.id) || replace.has(s.id)).flatMap((s) => clipsOf(draft.doc, s.id))]);
+  return new Set([...draft.clips, ...(draft.doc.storyboard?.scenes ?? []).filter((s) => !kept.has(s.id)).flatMap((s) => clipsOf(draft.doc, s.id))]);
 }
 
 /**
  * How the scenes follow one another once some go or change places, and with them what a person placed outside them; null
  * when neither happens. Done with the change itself: afterwards nothing says where a scene that is gone was.
  */
-export function relaid(draft: Draft, replace: ReadonlySet<string> = new Set()): Layout | null {
+export function relaid(draft: Draft): Layout | null {
   const before = (draft.doc.storyboard?.scenes ?? []).map((s) => s.id);
   const order = draft.scenes.map((s) => s.id);
   const stays = new Set(order);
   const was = new Set(before);
   if (before.every((id) => stays.has(id)) && same(before, order.filter((id) => was.has(id)))) return null;
-  return layoutOps(draft.doc, { order, without: clipsRemoved(draft, replace) });
+  return layoutOps(draft.doc, { order, without: clipsRemoved(draft) });
 }
 
-/** The operations that make the stored plan the drafted one. `replace` names the scenes whose hand edits the person agreed to give up. */
+/**
+ * The operations that make the stored plan the drafted one. `replace` names the scenes whose hand edits the person agreed
+ * to give up: each is handed back to automatic production as it stands, its clips recorded as the scene's realization, so
+ * it keeps its place, and what lies over or after it, until it is made again.
+ */
 export function draftOps(draft: Draft, replace: ReadonlySet<string> = new Set()): ProductionOp[] {
   const { doc } = draft;
   const ops: ProductionOp[] = [];
   const before = doc.storyboard?.scenes ?? [];
   const kept = new Set(draft.scenes.map((s) => s.id));
   const gone = before.filter((s) => !kept.has(s.id));
-  const cleared = before.filter((s) => kept.has(s.id) && replace.has(s.id));
-  for (const clipId of clipsRemoved(draft, replace)) ops.push({ op: "removeClip", clipId, ripple: false });
-  for (const s of cleared) if (s.realization) ops.push({ op: "setSceneRealization", sceneId: s.id, realization: null });
+  for (const clipId of clipsRemoved(draft)) ops.push({ op: "removeClip", clipId, ripple: false });
+  for (const s of before) {
+    if (!kept.has(s.id) || !replace.has(s.id)) continue;
+    const { take } = s.realization ?? {};
+    ops.push({ op: "setSceneRealization", sceneId: s.id, realization: { clipIds: clipsOf(doc, s.id).filter((id) => !draft.clips.has(id)), ...(take ? { take } : {}) } });
+  }
 
   // Footage quoted for the first time joins the production before the line that quotes it.
   const present = new Set(doc.media.map((m) => m.mediaId));
@@ -144,6 +167,8 @@ export function draftOps(draft: Draft, replace: ReadonlySet<string> = new Set())
       return;
     }
     const changed = PLANNED.filter((k) => !same(old[k], scene[k]));
+    // Planned again even when only its words change, so a scene the person had marked is automatic production's to make.
+    if (changed.length === 0 && replace.has(scene.id)) changed.push("title");
     if (changed.length > 0) ops.push({ op: "editScene", sceneId: scene.id, patch: Object.fromEntries(changed.map((k) => [k, scene[k] ?? null])) as ScenePatch });
   });
   for (const s of gone) ops.push({ op: "removeScene", sceneId: s.id });

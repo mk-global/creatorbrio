@@ -9,6 +9,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1047,6 +1048,27 @@ describe("the assistant beside the editor (#556)", () => {
     expect([none.status, none.body.error.code]).toEqual([409, "no_video"]);
     expect((await human("turn", { params: { id: "prod-by-hand", turnId: "turn-1" }, body: { action: "forget" } })).status).toBe(400);
     expect((await human("turn", { params: { id: "prod-by-hand", turnId: "turn-1" }, body: { action: "agree" } })).body.error.code).toBe("nothing_to_decide");
+  });
+
+  it("refuses an agent's own run token for everything it offers", { timeout: 120_000 }, async () => {
+    const id = await start();
+    await controller().idle(id);
+    said({ reply: "A new title.", question: null, changes: [{ do: "title", scene: "S1", text: "Another title" }], lesson: "Short titles." });
+    await human("assistant", { ...of(id), body: { text: "Call it something else" } });
+    await assistantFor(handlers.apiContext()).idle(id);
+    await controller().idle(id);
+    const before = (await human("assistant", of(id))).body.assistant;
+    const { token } = (await human("runs", { ...of(id), body: { scope: ["scene-1"] } })).body;
+    // The token is a real one: it reads the production it was made for.
+    expect((await call("production", { ...of(id), token })).status).toBe(200);
+    expect((await call("assistant", { ...of(id), token })).status).toBe(403);
+    expect((await call("assistant", { ...of(id), token, body: { text: "Shorter" } })).status).toBe(403);
+    for (const action of ["agree", "decline", "undo", "stop", "lesson_kept", "lesson_left"]) {
+      expect((await call("turn", { params: { id, turnId: before.turns.at(-1).id }, token, body: { action } })).status, action).toBe(403);
+    }
+    expect((await human("assistant", of(id))).body.assistant.turns).toEqual(before.turns);
+    expect((await human("turn", { params: { id: "prod-nobody", turnId: "turn-1" }, body: { action: "lesson_kept" } })).status).toBe(409);
+    expect(existsSync(path.join(workdir, "data", "video-assistant", "prod-nobody.json"))).toBe(false);
   });
 
   it("changes the video as the person, has automatic production follow, and takes both back as one step", { timeout: 120_000 }, async () => {

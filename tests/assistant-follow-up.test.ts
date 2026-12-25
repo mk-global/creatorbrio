@@ -194,6 +194,76 @@ describe("what a person placed outside the scenes, when scenes go or change plac
   });
 });
 
+describe("a yes to making a scene edited by hand again (#556)", { timeout: 300_000 }, () => {
+  const byHand = async (sceneId: string) => {
+    const title = clips(await doc()).find((c) => c.id === `${sceneId}-title`) as Extract<Clip, { kind: "graphics" }>;
+    await personEdit({ op: "setGraphicParams", clipId: title.id, params: { ...(title.capability.params as Record<string, unknown>), title: "By hand" } });
+  };
+  const agree = async (text: string, change: unknown) => {
+    const turn = await ask(text, change);
+    expect(turn.state, `${text}: ${turn.error}`).toBe("asking");
+    await assistant.decide(ID, turn.id, true);
+    await assistant.idle(ID);
+    const done = (await assistant.view(ID)).turns.at(-1)!;
+    expect(done.state, `${text}: ${done.error}`).toBe("changed");
+    return { turn: done, status: await settled() };
+  };
+
+  it("is kept for every kind of change", async () => {
+    await video(false);
+    const second = (await doc()).storyboard!.scenes[1].id;
+    await byHand(second);
+    const changes = [
+      { do: "rewrite", line: "L2", text: "Most people blame a bad night on the night.", tone: null },
+      { do: "title", scene: "S2", text: "Other" },
+      { do: "pause", line: "L2", seconds: 2 },
+      { do: "remove_scene", scene: "S2" },
+    ];
+    for (const change of changes) {
+      const { turn, status } = await agree(change.do, change);
+      expect(status.run.state).toBe("idle");
+      const d = await doc();
+      const scene = d.storyboard!.scenes.find((s) => s.id === second);
+      if (scene) {
+        expect(scene.realization).toBeDefined();
+        expect(JSON.stringify(clips(d))).not.toContain("By hand");
+      }
+      await assistant.undo(ID, turn.id);
+      await settled();
+      expect(JSON.stringify(clips(await doc()))).toContain("By hand");
+    }
+  });
+
+  it("leaves what lies over and after the last scene where it is, and makes its ending", async () => {
+    await video(false);
+    const n = (await doc()).storyboard!.scenes.length;
+    await ask("No captions here", { do: "captions", scene: `S${n}`, show: false });
+    await settled();
+    const last = (await doc()).storyboard!.scenes.at(-1)!;
+    const at = range(await doc(), last.id);
+    await personEdit(caption("mine", at.start + 5, 20), caption("end-card", at.end, 60, "Thank you"));
+    await byHand(last.id);
+    await agree("Another title at the end", { do: "title", scene: `S${n}`, text: "A stronger end" });
+    const start = async (id: string) => clips(await doc()).find((c) => c.id === id)!.start;
+    expect(range(await doc(), last.id)).toEqual(at);
+    expect([await start("mine"), await start("end-card")]).toEqual([at.start + 5, at.end]);
+  });
+});
+
+describe("a hand edit of a scene that lost a line (#556)", { timeout: 300_000 }, () => {
+  it.each([[0, 0], [0, 1], [1, 0], [1, 1]])("is not told as changed narration: scene %i, line %i", async (which, drop) => {
+    await video(true);
+    const d = await doc();
+    const scene = d.storyboard!.scenes.filter((s) => s.scriptLineIds.length > 1)[which];
+    const label = `L${d.storyboard!.scenes.flatMap((s) => s.scriptLineIds).indexOf(scene.scriptLineIds[drop]) + 1}`;
+    expect((await ask("Cut that sentence", { do: "remove_line", line: label })).state).toBe("changed");
+    await settled();
+    const title = clips(await doc()).find((c) => c.id === `${scene.id}-title`) as Extract<Clip, { kind: "graphics" }>;
+    const after = await personEdit({ op: "setGraphicParams", clipId: title.id, params: { ...(title.capability.params as Record<string, unknown>), title: "By hand" } });
+    expect(after.report!.findings.map((f) => f.code)).not.toContain("hand_edit_kept");
+  });
+});
+
 describe("what is undone with an edit (#556)", { timeout: 180_000 }, () => {
   it("is not what the person asked for otherwise afterwards", async () => {
     await video(false);
@@ -291,6 +361,27 @@ describe("a request and the run it relies on (#556)", { timeout: 180_000 }, () =
     expect(status.report!.findings.map((f) => f.code)).not.toContain("narration_expected_off_target");
     expect(status.run.lengthGranted).toBeUndefined();
     expect((await doc()).timeline.tracks.find((t) => t.id === "t-narration")!.clips).toHaveLength((await doc()).storyboard!.scenes.length);
+  });
+
+  it("warns of the length before the first take when a small change would have more spoken than it said", async () => {
+    let voice: Record<string, unknown> = {};
+    control = new AutopilotController({
+      dataDir: ws.workdir, store: ws.store, media: ws.media, renders: ws.renders, now: () => new Date().toISOString(),
+      brand: async () => ({ ...BRAND, ...voice }) as never,
+      routes: async () => ({ ok: true, routes: DEFAULT_ROUTES }), debounceMs: 10, pollMs: 10, checkRender: async () => [],
+      retrieve: async (urls) => urls.map((url) => ({ url, host: NARRATED_PAGE.host, ok: true as const, title: NARRATED_PAGE.title, text: NARRATED_PAGE.text, truncated: false })),
+      narration: () => ({ installation: { elevenlabs: { configured: true }, local: { configured: false } }, engine: () => engine, transcriber: { ready: async () => ({ ok: false as const, reason: "no check in this test" }), transcribe: async () => "" } }),
+    });
+    assistant = assistantWith();
+    await control.start(ID, 5, { pipeline: "narrated", narrationCapCharacters: 100_000 });
+    await settled();
+    await personEdit({ op: "updateBrief", patch: { targetDurationMs: { min: 60_000, max: 90_000 } } });
+    voice = { narration: { engine: "elevenlabs", voiceId: "voice-1" } };
+    const turn = await ask("Say this otherwise", { do: "rewrite", line: "L1", text: "What if one small change tonight gave you a calmer morning?", tone: null });
+    expect(turn.narration).toMatchObject({ scenes: 1 });
+    const status = await settled();
+    expect(status.report!.findings.map((f) => f.code)).toContain("narration_expected_off_target");
+    expect(engine.requests).toHaveLength(0);
   });
 
   it("goes on saying what the check of a take found when a line of it is removed", async () => {

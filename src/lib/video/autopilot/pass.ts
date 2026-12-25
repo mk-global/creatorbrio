@@ -326,7 +326,7 @@ export class Pass {
     private readonly trigger: string
   ) {
     this.startedAt = deps.now();
-    this.grantedBefore = run.lengthGranted ?? null;
+    this.grantedBefore = run.lengthGranted?.id ?? null;
   }
 
   private get doc(): Production {
@@ -419,7 +419,7 @@ export class Pass {
         if (Object.keys(granted).length > 0) this.run.narrationRetries = granted;
         else delete this.run.narrationRetries;
         // The length warning (#402): the person accepts it with Resume, perhaps during this pass, so their acceptance of the warning this pass gave is kept.
-        if (onDisk.lengthGranted && onDisk.lengthGranted !== this.spentLengthGrant) this.run.lengthGranted = onDisk.lengthGranted;
+        if (onDisk.lengthGranted && onDisk.lengthGranted.id !== this.spentLengthGrant) this.run.lengthGranted = onDisk.lengthGranted;
         const warned = onDisk.lengthWarning;
         if (!this.lengthWarningWritten) {
           if (warned) this.run.lengthWarning = warned;
@@ -2574,10 +2574,12 @@ export class Pass {
     const ms = expectedNarratedMs(this.doc, known, estimates);
     const bounds = { min: target.min, max: target.max };
     const onDisk = await this.deps.ledger.readRun();
-    // The person asked for this change and was told what it does to the length (#556): it is the acceptance.
     if (onDisk?.lengthGranted) {
-      this.spentLengthGrant = onDisk.lengthGranted;
+      this.spentLengthGrant = onDisk.lengthGranted.id;
       delete this.run.lengthGranted;
+    }
+    // The person asked for this change and was told which scenes are spoken again (#556): that is the acceptance, for those. Anything more is warned of as ever.
+    if (onDisk?.lengthGranted && [...estimates.keys()].every((id) => onDisk.lengthGranted!.scenes.includes(id))) {
       this.run.lengthWarning = { key: "", pass: this.run.passes + 1, accepted: true, expectedMs: Math.round(ms), target: bounds };
       this.lengthWarningWritten = true;
       await this.save();
@@ -2652,15 +2654,23 @@ export class Pass {
     return clip?.kind === "audio" ? clip.source.mediaId : null;
   }
 
-  /** The take a held scene still plays, by its narrate record, so an unchanged held scene is never reported as changed; null when there is none. */
-  private async heldTake(scene: Scene): Promise<{ take: SceneNarration; fingerprint: string } | null> {
+  /**
+   * The take a held scene still plays, by its narrate record, so an unchanged held scene is never reported as changed; null
+   * when there is none. A take kept when a line of its scene went is one sound with two records (#556): it is the one the
+   * scene was last `made` with, else the latest.
+   */
+  private async heldTake(scene: Scene, made: (take: SceneNarration) => boolean): Promise<{ take: SceneNarration; fingerprint: string } | null> {
     const mediaId = this.placedTake(scene.id);
     if (!mediaId) return null;
-    const record = (await this.deps.ledger.listSteps()).find((r) => r.kind === "narrate" && r.unit === scene.id && r.status === "succeeded" && r.outputs.mediaId === mediaId);
-    const durationUs = Number(record?.outputs.durationUs);
-    if (!record || !Number.isSafeInteger(durationUs) || durationUs <= 0) return null;
-    // With its pauses and the silence after it, as realization placed it (#554); without its words when they cannot be read, which only a scene with neither is compared by.
-    return { take: (await this.recordedTake(record)) ?? { mediaId, durationUs, words: [], ...this.tailOf(scene.id, record.inputs) }, fingerprint: record.fingerprint };
+    const records = (await this.deps.ledger.listSteps()).filter((r) => r.kind === "narrate" && r.unit === scene.id && r.status === "succeeded" && r.outputs.mediaId === mediaId);
+    const takes: Array<{ take: SceneNarration; fingerprint: string }> = [];
+    for (const record of records.sort((a, b) => b.at.localeCompare(a.at))) {
+      const durationUs = Number(record.outputs.durationUs);
+      if (!Number.isSafeInteger(durationUs) || durationUs <= 0) continue;
+      // With its pauses and the silence after it, as realization placed it (#554); without its words when they cannot be read, which only a scene with neither is compared by.
+      takes.push({ take: (await this.recordedTake(record)) ?? { mediaId, durationUs, words: [], ...this.tailOf(scene.id, record.inputs) }, fingerprint: record.fingerprint });
+    }
+    return takes.find(({ take }) => made(take)) ?? takes[0] ?? null;
   }
 
   /** The engine for this pass, once: reachable and with a plan that allows the production's use, or why the video is made silent. */
@@ -3702,10 +3712,10 @@ export class Pass {
       // themselves is theirs. It is never regenerated, and named when its inputs
       // changed; a narrated one is compared with the take it still plays (#348).
       const held = heldBy(this.doc, scene);
-      const placed = held ? await this.heldTake(scene) : null;
       const footage = footageOf.get(scene.id) ?? null;
-      const fp = held ? this.realizeFingerprint(scene.id, placed?.take ?? null, footage) : this.realizeFingerprint(scene.id, undefined, footage);
       const last = await this.lastRecord("realize", scene.id);
+      const placed = held ? await this.heldTake(scene, (take) => this.realizeFingerprint(scene.id, take, footage).fingerprint === last?.fingerprint) : null;
+      const fp = held ? this.realizeFingerprint(scene.id, placed?.take ?? null, footage) : this.realizeFingerprint(scene.id, undefined, footage);
       if (held) {
         // What changed: the scene's realize inputs, and its narration when the take it plays is not the one it would be narrated with now.
         const wanted = this.heldNarrate.get(scene.id);
